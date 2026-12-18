@@ -14,7 +14,10 @@ name = "arkhe_verify_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["extended-wasm-api"]
+# Exporta a superfície completa `#[wasm_bindgen]` (utilitários extras além dos 5 pontos de entrada da UI).
+# Builds de produção da UI compilam com `--no-default-features` para manter o binário WASM abaixo de 500 kB.
+extended-wasm-api = []
 # Modo de auditoria opt-in para pacotes `.ovb` pré-migração assinados sob
 # `FIPS204_CTX_HYBRID_PQC_V1` em vez de `FIPS204_CTX_AFIR_V2`.
 # NUNCA habilitar em builds de produção ou bundles WASM padrão.
@@ -27,7 +30,7 @@ c2pa = []
 # Avaliação fail-closed de políticas JSON no verificador WASM canônico.
 policy = []
 # Habilita todos os módulos opcionais do verificador WASM canônico.
-full = ["agi-invariants", "c2pa", "policy"]
+full = ["agi-invariants", "c2pa", "policy", "extended-wasm-api"]
 
 [dependencies]
 arkhe-l10n = { workspace = true }

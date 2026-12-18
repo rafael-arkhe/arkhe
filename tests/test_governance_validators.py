@@ -10,19 +10,21 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
 
-_ARKHE_VALIDATORS_SPEC = importlib.util.find_spec("arkhe_validators")
-if _ARKHE_VALIDATORS_SPEC is not None and _ARKHE_VALIDATORS_SPEC.submodule_search_locations:
-    for _location in _ARKHE_VALIDATORS_SPEC.submodule_search_locations:
-        _pkg_dir = str(pathlib.Path(_location).resolve())
-        if _pkg_dir not in sys.path:
-            sys.path.insert(0, _pkg_dir)
-elif GOVERNANCE_PY_DIR.is_dir() and str(GOVERNANCE_PY_DIR) not in sys.path:
-    sys.path.insert(0, str(GOVERNANCE_PY_DIR))
+if importlib.util.find_spec("arkhe_validators") is not None:
+    from arkhe_validators import (
+        cluster_client,
+        governance_validators,
+        likelihood_analysis,
+        toon_ledger,
+    )
+else:
+    if GOVERNANCE_PY_DIR.is_dir() and str(GOVERNANCE_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
 
-import cluster_client  # noqa: E402
-import governance_validators  # noqa: E402
-import likelihood_analysis  # noqa: E402
-import toon_ledger  # noqa: E402
+    import cluster_client  # noqa: E402
+    import governance_validators  # noqa: E402
+    import likelihood_analysis  # noqa: E402
+    import toon_ledger  # noqa: E402
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):

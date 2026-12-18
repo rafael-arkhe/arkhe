@@ -10,36 +10,7 @@
       name="description"
       content="Bancada desktop Tauri do Arkhe: verificação local de atestações, inspeção nativa de modelos GGUF, perfis de raízes de confiança e atualizações."
     />
-    <script>
-      (() => {
-        try {
-          const storedLocale = window.localStorage.getItem('arkhe-locale');
-          const resolvedLocale =
-            storedLocale === 'pt-BR' || storedLocale === 'pt-PT' || storedLocale === 'en'
-              ? storedLocale
-              : 'pt-BR';
-          document.documentElement.lang = resolvedLocale;
-        } catch {
-          document.documentElement.lang = 'pt-BR';
-        }
-        try {
-          const stored = window.localStorage.getItem('arkhe-theme');
-          const prefersLight =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: light)').matches;
-          const resolved =
-            stored === 'light' || stored === 'dark' ? stored : prefersLight ? 'light' : 'dark';
-          document.documentElement.dataset.theme = resolved;
-        } catch {
-          if (
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: light)').matches
-          ) {
-            document.documentElement.dataset.theme = 'light';
-          }
-        }
-      })();
-    </script>
+    <script type="module" src="/src/app/desktop-bootstrap.ts"></script>
   </head>
   <body>
     <div id="root"></div>

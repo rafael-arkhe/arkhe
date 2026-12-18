@@ -1164,6 +1164,17 @@ def main(argv: list[str] | None = None) -> int:
             "em execuções locais sem o diretório (falha fechada por padrão)."
         ),
     )
+    parser.add_argument(
+        "--rsi-package-root",
+        type=Path,
+        default=None,
+        help="Diretório do pacote arkhe-rsi-jax (falha fechada se ausente).",
+    )
+    parser.add_argument(
+        "--require-rsi",
+        action="store_true",
+        help="Falha fechada se o pacote arkhe-rsi-jax estiver ausente.",
+    )
     args = parser.parse_args(argv)
 
     scripts_dir = str(Path(__file__).resolve().parent)
@@ -1174,6 +1185,10 @@ def main(argv: list[str] | None = None) -> int:
     forwarded = ["--scope", "agi", "--root", str(args.root)]
     if args.skip_external_rsi:
         forwarded.append("--skip-external-rsi")
+    if args.rsi_package_root is not None:
+        forwarded.extend(["--rsi-package-root", str(args.rsi_package_root)])
+    if args.require_rsi:
+        forwarded.append("--require-rsi")
     if args.check:
         forwarded.append("--check")
     else:

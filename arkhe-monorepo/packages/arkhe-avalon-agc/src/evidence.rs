@@ -166,19 +166,91 @@ impl CoherenceEvidence {
             dft_verified,
         }
     }
+}
 
-    /// Canonical SHA3-256 digest. Also the Merkle leaf preimage for any
-    /// batch attestation forest.
+/// Converte `f64` finito em inteiro de ponto fixo ×10⁶ (micros), canonicalizando `-0.0` em `0`.
+#[inline]
+fn f64_to_micros(value: f64) -> i64 {
+    if !value.is_finite() {
+        return 0;
+    }
+    const SCALE: f64 = 1_000_000.0;
+    let scaled = value * SCALE;
+    // Arredondamento determinístico compatível com `no_std` (half away from zero).
+    let rounded = if scaled >= 0.0 {
+        (scaled + 0.5) as i64
+    } else {
+        (scaled - 0.5) as i64
+    };
+    if rounded == 0 {
+        0
+    } else {
+        rounded
+    }
+}
+
+/// Payload canônico em ponto fixo (×10⁶) de [`CoherenceEvidence`] para serialização RFC 8785.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonicalCoherenceEvidencePayload {
+    /// Versão explícita do esquema.
+    pub schema_version: u16,
+    /// `eps_tut` quantizado em micros (`×10⁶`).
+    pub eps_tut_e6: i64,
+    /// `eps_obs` quantizado em micros (`×10⁶`).
+    pub eps_obs_e6: i64,
+    /// Se o limite TUT foi satisfeito.
+    pub bound_satisfied: bool,
+    /// Parâmetro de coerência `r` quantizado em micros (`0..=1_000_000`).
+    pub coherence_r_e6: i64,
+    /// Número de nós osciladores.
+    pub n_nodes: u32,
+    /// Carimbo temporal monotônico em ms.
+    pub timestamp_ms: u64,
+    /// Se a hipótese DFT foi verificada.
+    pub dft_verified: bool,
+}
+
+impl CoherenceEvidence {
+    /// Constrói o payload canônico em ponto fixo (×10⁶) sem floats crus.
+    #[must_use]
+    pub fn canonical_payload(&self) -> CanonicalCoherenceEvidencePayload {
+        CanonicalCoherenceEvidencePayload {
+            schema_version: 2,
+            eps_tut_e6: f64_to_micros(self.eps_tut),
+            eps_obs_e6: f64_to_micros(self.eps_obs),
+            bound_satisfied: self.bound_satisfied,
+            coherence_r_e6: f64_to_micros(self.coherence_r),
+            n_nodes: self.n_nodes,
+            timestamp_ms: self.timestamp_ms,
+            dft_verified: self.dft_verified,
+        }
+    }
+
+    /// Canonical SHA3-256 digest over RFC 8785 (`serde_jcs`) fixed-point micros payload.
+    /// Also the Merkle leaf preimage for any batch attestation forest.
     #[must_use]
     pub fn hash(&self) -> [u8; 32] {
+        let payload = self.canonical_payload();
         let mut hasher = Sha3_256::new();
-        hasher.update(self.eps_tut.to_le_bytes());
-        hasher.update(self.eps_obs.to_le_bytes());
-        hasher.update([u8::from(self.bound_satisfied)]);
-        hasher.update(self.coherence_r.to_le_bytes());
-        hasher.update(self.n_nodes.to_le_bytes());
-        hasher.update(self.timestamp_ms.to_le_bytes());
-        hasher.update([u8::from(self.dft_verified)]);
+        hasher.update(b"arkhe-avalon-coherence-v2\0");
+        #[cfg(feature = "std")]
+        {
+            let jcs_bytes = serde_jcs::to_vec(&payload).expect(
+                "serialização JCS canônica de CanonicalCoherenceEvidencePayload é infalível",
+            );
+            hasher.update(&jcs_bytes);
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            hasher.update(payload.schema_version.to_le_bytes());
+            hasher.update(payload.eps_tut_e6.to_le_bytes());
+            hasher.update(payload.eps_obs_e6.to_le_bytes());
+            hasher.update([u8::from(payload.bound_satisfied)]);
+            hasher.update(payload.coherence_r_e6.to_le_bytes());
+            hasher.update(payload.n_nodes.to_le_bytes());
+            hasher.update(payload.timestamp_ms.to_le_bytes());
+            hasher.update([u8::from(payload.dft_verified)]);
+        }
         hasher.finalize().into()
     }
 }
@@ -261,6 +333,22 @@ mod tests {
         assert_ne!(
             h_no_readback, h_claimed,
             "faked read-back must change digest"
+        );
+    }
+
+    #[test]
+    fn coherence_evidence_hash_uses_canonical_jcs_fixed_point_and_normalizes_zero() {
+        let pos = CoherenceEvidence::from_trusted(0.0_f64, 0.031, true, 0.9, 16, 42, true);
+        let neg = CoherenceEvidence::from_trusted(-0.0_f64, 0.031, true, 0.9, 16, 42, true);
+        assert_eq!(
+            pos.hash(),
+            neg.hash(),
+            "-0.0 e +0.0 devem produzir o mesmo hash"
+        );
+        let jcs = serde_jcs::to_string(&pos.canonical_payload()).unwrap();
+        assert_eq!(
+            jcs,
+            r#"{"bound_satisfied":true,"coherence_r_e6":900000,"dft_verified":true,"eps_obs_e6":31000,"eps_tut_e6":0,"n_nodes":16,"schema_version":2,"timestamp_ms":42}"#
         );
     }
 }

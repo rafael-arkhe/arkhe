@@ -24,6 +24,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -220,9 +221,21 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check_target(path: Path, expected: str, root: Path, manifest_name: str) -> list[str]:
+def check_target(
+    path: Path,
+    expected: str,
+    root: Path,
+    manifest_name: str,
+    rel_label: str | None = None,
+) -> list[str]:
     """Verifica se ``path`` existe e coincide exatamente com ``expected``."""
-    rel = path.relative_to(root).as_posix()
+    if rel_label is not None:
+        rel = rel_label
+    else:
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            rel = path.as_posix()
     if not path.exists():
         return [f"Arquivo gerado ausente: {rel} (execute sync_params.py --generate)"]
 
@@ -345,18 +358,81 @@ def _has_local_rust_lean_bridge(root: Path) -> bool:
     return (root / sync_agi_params.RUST_BRIDGE_LIB_REL).exists()
 
 
-def check_wiring(root: Path, scope: str = "all", *, skip_external_rsi: bool = False) -> list[str]:
+def _resolve_rsi_package_root(
+    root: Path,
+    rsi_package_root: Path | None = None,
+    *,
+    require_rsi: bool = False,
+    skip_external_rsi: bool = False,
+) -> tuple[Path | None, list[str]]:
+    """Resolve o diretório do pacote ``arkhe-rsi-jax`` com semântica fail-closed."""
+    must_require = require_rsi or os.environ.get("ARKHE_REQUIRE_RSI_SYNC") == "1"
+    if rsi_package_root is not None:
+        resolved = rsi_package_root.resolve()
+        if not resolved.is_dir():
+            return (
+                None,
+                [
+                    f"Diretório --rsi-package-root ausente: {resolved}. "
+                    "Informe um diretório válido contendo o pacote arkhe-rsi-jax."
+                ],
+            )
+        return resolved, []
+
+    local_rsi = root / "arkhe-rsi-jax"
+    if skip_external_rsi and not must_require:
+        return None, []
+
+    if local_rsi.is_dir():
+        return local_rsi.resolve(), []
+
+    if must_require:
+        return (
+            None,
+            [
+                "Pacote Python RSI (arkhe-rsi-jax) ausente e sincronização RSI obrigatória "
+                "(--require-rsi / ARKHE_REQUIRE_RSI_SYNC=1). Informe --rsi-package-root <path>."
+            ],
+        )
+
+    return local_rsi, []
+
+
+def _resolve_rsi_file(rsi_package_root: Path, rel_path: Path) -> Path:
+    try:
+        sub_rel = rel_path.relative_to("arkhe-rsi-jax")
+    except ValueError:
+        sub_rel = rel_path
+    return rsi_package_root / sub_rel
+
+
+def check_wiring(
+    root: Path,
+    scope: str = "all",
+    *,
+    rsi_package_root: Path | None = None,
+    require_rsi: bool = False,
+    skip_external_rsi: bool = False,
+) -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
+    effective_rsi_root, errors = _resolve_rsi_package_root(
+        root,
+        rsi_package_root,
+        require_rsi=require_rsi,
+        skip_external_rsi=skip_external_rsi,
+    )
     has_rust_lean_bridge = _has_local_rust_lean_bridge(root)
-    errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
-        if rule.consumer_rel in PYTHON_RSI_CONSUMERS and skip_external_rsi:
+        if rule.consumer_rel in PYTHON_RSI_CONSUMERS:
+            if effective_rsi_root is None:
+                continue
+            consumer_path = _resolve_rsi_file(effective_rsi_root, rule.consumer_rel)
+        elif rule.consumer_rel == sync_agi_params.RUST_BRIDGE_LIB_REL and not has_rust_lean_bridge:
             continue
-        if rule.consumer_rel == sync_agi_params.RUST_BRIDGE_LIB_REL and not has_rust_lean_bridge:
-            continue
-        consumer_path = root / rule.consumer_rel
+        else:
+            consumer_path = root / rule.consumer_rel
         if (
             rule.consumer_rel == sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
             and not consumer_path.exists()
@@ -378,7 +454,12 @@ def check_wiring(root: Path, scope: str = "all", *, skip_external_rsi: bool = Fa
 
 
 def build_targets(
-    root: Path, scope: str = "all", *, skip_external_rsi: bool = False
+    root: Path,
+    scope: str = "all",
+    *,
+    rsi_package_root: Path | None = None,
+    require_rsi: bool = False,
+    skip_external_rsi: bool = False,
 ) -> list[tuple[Path, Path, str, str]]:
     """Carrega manifestos e retorna lista de (path_absoluto, rel, conteúdo, manifesto)."""
     targets: list[tuple[Path, Path, str, str]] = []
@@ -403,6 +484,14 @@ def build_targets(
         )
 
     if scope in ("all", "agi"):
+        effective_rsi_root, rsi_errors = _resolve_rsi_package_root(
+            root,
+            rsi_package_root,
+            require_rsi=require_rsi,
+            skip_external_rsi=skip_external_rsi,
+        )
+        if rsi_errors:
+            raise ValueError("; ".join(rsi_errors))
         agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
         abi_manifest = sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
         abi_manifest_name = sync_agi_params.ABI_MANIFEST_REL.as_posix()
@@ -426,10 +515,10 @@ def build_targets(
                 f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
             ),
         ]
-        if not skip_external_rsi:
+        if effective_rsi_root is not None:
             agi_targets.append(
                 (
-                    root / sync_agi_params.PYTHON_MODULE_REL,
+                    _resolve_rsi_file(effective_rsi_root, sync_agi_params.PYTHON_MODULE_REL),
                     sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.render_python_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
@@ -503,11 +592,35 @@ def main(argv: list[str] | None = None) -> int:
             "em execuções locais onde o diretório não está presente (falha fechada por padrão)."
         ),
     )
+    parser.add_argument(
+        "--rsi-package-root",
+        type=Path,
+        default=None,
+        help=(
+            "Diretório do pacote arkhe-rsi-jax (ex.: ../arkhe-chain/python/packages/arkhe-rsi-jax). "
+            "Falha fechada se o diretório informado não existir."
+        ),
+    )
+    parser.add_argument(
+        "--require-rsi",
+        action="store_true",
+        help=(
+            "Exige validação dos consumidores Python RSI e falha fechada se o pacote "
+            "arkhe-rsi-jax estiver ausente (também ativado por ARKHE_REQUIRE_RSI_SYNC=1)."
+        ),
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    rsi_package_root = args.rsi_package_root
 
     try:
-        targets = build_targets(root, scope=args.scope, skip_external_rsi=args.skip_external_rsi)
+        targets = build_targets(
+            root,
+            scope=args.scope,
+            rsi_package_root=rsi_package_root,
+            require_rsi=args.require_rsi,
+            skip_external_rsi=args.skip_external_rsi,
+        )
         abi_manifest = (
             sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
             if args.scope in ("all", "agi")
@@ -517,12 +630,40 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
+    if args.scope in ("all", "agi"):
+        effective_rsi, _ = _resolve_rsi_package_root(
+            root,
+            rsi_package_root,
+            require_rsi=args.require_rsi,
+            skip_external_rsi=args.skip_external_rsi,
+        )
+        if effective_rsi is None:
+            print(
+                "::warning::Pacote arkhe-rsi-jax ignorado explicitamente (--skip-external-rsi); "
+                "consumidores Python RSI não foram validados.",
+                file=sys.stderr,
+            )
+
     if args.check:
         errors: list[str] = []
-        for target_path, _, expected, manifest_name in targets:
-            errors.extend(check_target(target_path, expected, root, manifest_name))
+        for target_path, rel_path, expected, manifest_name in targets:
+            errors.extend(
+                check_target(
+                    target_path,
+                    expected,
+                    root,
+                    manifest_name,
+                    rel_label=rel_path.as_posix(),
+                )
+            )
         errors.extend(
-            check_wiring(root, scope=args.scope, skip_external_rsi=args.skip_external_rsi)
+            check_wiring(
+                root,
+                scope=args.scope,
+                rsi_package_root=rsi_package_root,
+                require_rsi=args.require_rsi,
+                skip_external_rsi=args.skip_external_rsi,
+            )
         )
         if args.scope in ("all", "agi"):
             assert abi_manifest is not None

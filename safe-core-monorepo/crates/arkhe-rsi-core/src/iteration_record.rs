@@ -1,7 +1,32 @@
 use crate::{CheckpointStatus, Digest, EvaluationResult, RsiError};
-use arkhe_core::hash::blake3_hash;
+use arkhe_core::canonical_receipt::{hash_canonical_jcs, CanonicalReceiptPayload, MicroUnit};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Contexto de domínio canônico para registros de iteração RSI (`serde_jcs` + BLAKE3).
+pub const ITERATION_RECORD_DOMAIN: &[u8] = b"arkhe-rsi-iteration-record-v2";
+
+/// Payload canônico em ponto fixo (×10⁶) serializado via RFC 8785 (`serde_jcs`) para
+/// o cálculo determinístico de [`IterationRecord::hash`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonicalIterationRecordPayload {
+    pub schema_version: u16,
+    pub iteration: u64,
+    pub baseline_id_hex: String,
+    pub candidate_id_hex: Option<String>,
+    pub applied_id_hex: Option<String>,
+    pub final_score_e6: MicroUnit,
+    pub was_applied: bool,
+    pub checkpoint_status: CheckpointStatus,
+    pub previous_hash_hex: Option<String>,
+    pub timestamp_secs: u64,
+    pub rollback_id_hex: Option<String>,
+}
+
+impl CanonicalReceiptPayload for CanonicalIterationRecordPayload {
+    const SCHEMA_VERSION: u16 = 2;
+    const DOMAIN_CONTEXT: &'static [u8] = ITERATION_RECORD_DOMAIN;
+}
 
 /// Registro imutável de uma iteração do loop RSI.
 ///
@@ -60,28 +85,31 @@ impl IterationRecord {
         record
     }
 
-    /// Hash BLAKE3 dos campos que definem a identidade do registro.
+    /// Constrói o payload canônico em ponto fixo ([`MicroUnit`]) deste registro.
+    pub fn canonical_payload(&self) -> CanonicalIterationRecordPayload {
+        let final_score_e6 = MicroUnit::from_f64_checked("final_score", self.final_score).expect(
+            "final_score do IterationRecord deve ser finito e dentro do intervalo de ponto fixo",
+        );
+        CanonicalIterationRecordPayload {
+            schema_version: CanonicalIterationRecordPayload::SCHEMA_VERSION,
+            iteration: self.iteration,
+            baseline_id_hex: hex::encode(self.baseline_id),
+            candidate_id_hex: self.candidate_id.map(hex::encode),
+            applied_id_hex: self.applied_id.map(hex::encode),
+            final_score_e6,
+            was_applied: self.was_applied,
+            checkpoint_status: self.checkpoint_status,
+            previous_hash_hex: self.previous_hash.map(hex::encode),
+            timestamp_secs: self.timestamp_secs,
+            rollback_id_hex: self.rollback_id.map(hex::encode),
+        }
+    }
+
+    /// Hash BLAKE3 canônico sobre a serialização RFC 8785 (`serde_jcs`) em ponto fixo.
     pub fn compute_hash(&self) -> Digest {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&self.iteration.to_le_bytes());
-        buf.extend_from_slice(&self.baseline_id);
-        if let Some(id) = &self.candidate_id {
-            buf.extend_from_slice(id);
-        }
-        if let Some(id) = &self.applied_id {
-            buf.extend_from_slice(id);
-        }
-        buf.extend_from_slice(&self.final_score.to_le_bytes());
-        buf.push(self.was_applied as u8);
-        buf.push(self.checkpoint_status as u8);
-        if let Some(prev) = &self.previous_hash {
-            buf.extend_from_slice(prev);
-        }
-        buf.extend_from_slice(&self.timestamp_secs.to_le_bytes());
-        if let Some(rid) = &self.rollback_id {
-            buf.extend_from_slice(rid);
-        }
-        blake3_hash(&buf)
+        let payload = self.canonical_payload();
+        hash_canonical_jcs(ITERATION_RECORD_DOMAIN, &payload)
+            .expect("serialização JCS canônica de IterationRecord é infalível para campos válidos")
     }
 
     /// Marca este registro como resultado de um rollback, associando-o ao
@@ -160,5 +188,39 @@ mod tests {
 
         assert!(rec2.verify_chain(&rec1).is_ok());
         assert!(rec1.verify_chain(&rec2).is_err());
+    }
+
+    #[test]
+    fn canonical_jcs_hash_is_deterministic_and_normalizes_signed_zero() {
+        let a = Artifact::new(ArtifactKind::Code, "fn main() {}");
+        let mut r_pos = IterationRecord::new(
+            1,
+            a.id,
+            None,
+            Some(a.id),
+            Some(EvaluationResult::new(0.0_f64)),
+            CheckpointStatus::Validated,
+            None,
+        );
+        r_pos.timestamp_secs = 1_700_000_000;
+        r_pos.hash = r_pos.compute_hash();
+
+        let mut r_neg = r_pos.clone();
+        r_neg.final_score = -0.0_f64;
+        r_neg.hash = r_neg.compute_hash();
+
+        assert_eq!(
+            r_pos.canonical_payload().canonical_jcs_bytes().unwrap(),
+            r_neg.canonical_payload().canonical_jcs_bytes().unwrap()
+        );
+        assert_eq!(r_pos.hash, r_neg.hash);
+
+        let jcs =
+            String::from_utf8(r_pos.canonical_payload().canonical_jcs_bytes().unwrap()).unwrap();
+        assert!(jcs.contains(r#""final_score_e6":0"#));
+
+        // Alterar final_score altera o hash.
+        r_neg.final_score = 0.000_001;
+        assert_ne!(r_pos.hash, r_neg.compute_hash());
     }
 }

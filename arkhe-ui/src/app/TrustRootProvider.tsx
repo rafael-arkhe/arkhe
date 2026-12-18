@@ -367,7 +367,8 @@ export function TrustRootProvider({
         name: trimmedName !== '' ? trimmedName : currentCatalog.trustRoots.defaultImportedName,
         description: currentCatalog.trustRoots.defaultSessionDescription,
         trustRootJson,
-        readonly: false,
+        readonly: true,
+        scope: 'session',
         createdAt: new Date().toISOString(),
       };
       const {
@@ -473,18 +474,45 @@ export function TrustRootProvider({
 
   const deleteProfile = useCallback(
     (id: string) => {
-      const nextProfiles = deleteCustomProfile(stateRef.current.customProfiles, id);
-      const nextActiveId =
-        stateRef.current.activeProfileId === id
-          ? DEFAULT_PRESET_ID
-          : stateRef.current.activeProfileId;
-      const nextPreviousId =
-        stateRef.current.previousProfileId === id
-          ? DEFAULT_PRESET_ID
-          : stateRef.current.previousProfileId;
+      const {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: currentActiveId,
+        previousProfileId: currentPreviousId,
+      } = stateRef.current;
+
+      const isSessionTarget = currentSessions.some((profile) => profile.id === id);
+      if (isSessionTarget) {
+        const nextSessions = currentSessions.filter((profile) => profile.id !== id);
+        const wasActive = currentActiveId === id;
+        const restoreCandidate =
+          currentPreviousId &&
+          findProfileById(currentProfiles, currentPreviousId, catalogRef.current)
+            ? currentPreviousId
+            : DEFAULT_PRESET_ID;
+        const nextActiveId = wasActive ? restoreCandidate : currentActiveId;
+        const nextPreviousId = wasActive ? null : currentPreviousId;
+
+        stateRef.current = {
+          customProfiles: currentProfiles,
+          sessionProfiles: nextSessions,
+          activeProfileId: nextActiveId,
+          previousProfileId: nextPreviousId,
+        };
+        setSessionProfiles(nextSessions);
+        if (wasActive) {
+          setActiveProfileId(nextActiveId);
+          setPreviousProfileId(null);
+        }
+        return;
+      }
+
+      const nextProfiles = deleteCustomProfile(currentProfiles, id);
+      const nextActiveId = currentActiveId === id ? DEFAULT_PRESET_ID : currentActiveId;
+      const nextPreviousId = currentPreviousId === id ? DEFAULT_PRESET_ID : currentPreviousId;
       stateRef.current = {
-        ...stateRef.current,
         customProfiles: nextProfiles,
+        sessionProfiles: currentSessions,
         activeProfileId: nextActiveId,
         previousProfileId: nextPreviousId,
       };
