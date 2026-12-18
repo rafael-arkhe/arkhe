@@ -342,6 +342,62 @@ def check_parity(
                     f"{action_gate_path}: `high_s_signature_blocks_execution` deve provar `.REJECTED_INVALID_SIGNATURE`"
                 )
 
+        # Verificações de paridade Seam S6 (L7 fail-closed e teoremas obrigatórios).
+        for required_s6_code in (
+            "WARDEN_HOLD",
+            "REJECTED_AXIOMATIC_INVARIANT",
+            "REJECTED_SEAM_S6_UNAVAILABLE",
+        ):
+            if required_s6_code not in actual_codes:
+                errors.append(
+                    f"{reason_codes_path}: código Seam S6 obrigatório ausente: `{required_s6_code}`"
+                )
+
+        if not re.search(r"^\s*structure\s+SeamS6State\b", ag_source, flags=re.MULTILINE):
+            errors.append(
+                f"{action_gate_path}: estrutura `SeamS6State` ausente (requerida para Seam S6)"
+            )
+
+        eval_s6_block = _extract_top_level_block(ag_source, r"^def\s+evaluateSeamS6\b")
+        if eval_s6_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def evaluateSeamS6` não encontrada"
+            )
+        elif exec_action_block is not None and "evaluateSeamS6" not in exec_action_block:
+            errors.append(
+                f"{action_gate_path}: `executeAction` deve invocar `evaluateSeamS6` antes de `safetyPlane.evaluateAction`"
+            )
+
+        s6_hold_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+s6_hold_zero_chat_calls\b"
+        )
+        if s6_hold_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `s6_hold_zero_chat_calls` não encontrado"
+            )
+        else:
+            if ".WARDEN_HOLD" not in s6_hold_thm or "chat_calls = 0" not in s6_hold_thm:
+                errors.append(
+                    f"{action_gate_path}: `s6_hold_zero_chat_calls` deve provar `.WARDEN_HOLD` e `chat_calls = 0`"
+                )
+
+        s6_axiom_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+s6_axiomatic_violation_blocks_execution\b"
+        )
+        if s6_axiom_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `s6_axiomatic_violation_blocks_execution` não encontrado"
+            )
+        else:
+            if (
+                ".REJECTED_AXIOMATIC_INVARIANT" not in s6_axiom_thm
+                or "chat_calls = 0" not in s6_axiom_thm
+            ):
+                errors.append(
+                    f"{action_gate_path}: `s6_axiomatic_violation_blocks_execution` deve provar "
+                    "`.REJECTED_AXIOMATIC_INVARIANT` e `chat_calls = 0`"
+                )
+
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():
         lean_files_to_scan.append(root_module)
@@ -357,6 +413,10 @@ def check_parity(
         if LEGACY_GATE_STATUS_RE.search(cleaned):
             errors.append(
                 f"{lean_file}: tipo obsoleto `GateStatus` detectado (deve ser removido em favor de `ReasonCode`)"
+            )
+        if re.search(r"\b(?:sorry|admit)\b", cleaned):
+            errors.append(
+                f"{lean_file}: prova incompleta (`sorry`/`admit`) proibida no módulo formal AgievmSeams"
             )
         for symbol in OBSOLETE_SYMBOLS:
             if symbol in raw_source:
@@ -384,6 +444,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     parser.add_argument(
+        "positional_root_module",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Caminho posicional opcional para o módulo raiz AgievmSeams.lean.",
+    )
+    parser.add_argument(
         "--manifest",
         type=Path,
         default=repo_root / "lean-ethereum/agievm_reason_codes.manifest.json",
@@ -402,8 +469,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Caminho para o módulo raiz AgievmSeams.lean.",
     )
     args = parser.parse_args(argv)
+    root_module = args.positional_root_module or args.root_module
 
-    errors, code_count, field_count = check_parity(args.manifest, args.seams_dir, args.root_module)
+    errors, code_count, field_count = check_parity(args.manifest, args.seams_dir, root_module)
     if errors:
         for err in errors:
             print(f"::error::{err}", file=sys.stderr)

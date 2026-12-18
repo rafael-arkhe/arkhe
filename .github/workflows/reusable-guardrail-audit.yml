@@ -144,6 +144,10 @@ jobs:
           else
             echo "skip: no root Cargo.toml found."
           fi
+          if [[ -f "verification/arkhe-proof-release/Cargo.toml" ]]; then
+            cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null
+            echo "ok: cargo metadata --locked --format-version 1 (verification/arkhe-proof-release) passed."
+          fi
 
       - name: Upload guardrail audit report
         if: always()

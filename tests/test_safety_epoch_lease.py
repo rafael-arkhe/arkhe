@@ -1,5 +1,6 @@
 """Unit and adversarial tests for SafetyEpochLease verification in KernelIsolationEngine."""
 
+import json
 import sys
 import tempfile
 import time
@@ -8,7 +9,16 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-LIB_DIR = Path(__file__).resolve().parent.parent / "lib"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+LIB_DIR = REPO_ROOT / "lib"
+GOLDEN_VECTORS_PATH = (
+    REPO_ROOT
+    / "safe-core-monorepo"
+    / "crates"
+    / "arkhe-safety-lease-core"
+    / "fixtures"
+    / "safety_epoch_lease_v2_vectors.json"
+)
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
@@ -304,6 +314,48 @@ class TestSafetyEpochLease(unittest.TestCase):
         with self.assertRaises(SafetyLeaseError) as ctx:
             verifier.verify_lease_at(altered_reason, now_unix, now_mono)
         self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+    def test_cross_repo_golden_vectors_v2_via_pyo3(self):
+        vectors = json.loads(GOLDEN_VECTORS_PATH.read_text(encoding="utf-8"))
+        verifier = SafetyEpochLeaseVerifier(
+            trusted_keys={vectors["signer_key_id"]: vectors["signer_verifying_key_hex"]},
+            min_threshold=1,
+        )
+
+        # 1. Nominal v2 lease (revocation_reason = None, Option tag 0x00)
+        nominal_vec = vectors["nominal_none"]
+        nominal = SafetyEpochLease.from_dict(nominal_vec["lease"])
+        self.assertEqual(
+            nominal.canonical_signing_bytes().hex(),
+            nominal_vec["canonical_signing_bytes_hex"],
+        )
+        verifier.verify_lease_at(nominal, int(nominal_vec["now_unix_secs"]), 100.0)
+
+        # 2. Revoked v2 lease (revocation_reason = Some(...), Option tag 0x01 || len || utf8)
+        revoked_vec = vectors["revoked_some"]
+        revoked = SafetyEpochLease.from_dict(revoked_vec["lease"])
+        self.assertEqual(
+            revoked.canonical_signing_bytes().hex(),
+            revoked_vec["canonical_signing_bytes_hex"],
+        )
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(revoked, int(revoked_vec["now_unix_secs"]), 100.0)
+        self.assertEqual(ctx.exception.code, "LOCAL_ESTOP_REVOKED")
+
+        # Stripping local_estop_revoked or altering revocation_reason invalidates Ed25519 signature
+        stripped = SafetyEpochLease.from_dict(revoked_vec["lease"])
+        stripped.local_estop_revoked = False
+        stripped.revocation_reason = None
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(stripped, int(revoked_vec["now_unix_secs"]), 100.0)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        # 3. Legacy v1 lease rejected fail-closed with UNSUPPORTED_VERSION
+        legacy_vec = vectors["legacy_v1"]
+        legacy = SafetyEpochLease.from_dict(legacy_vec["lease"])
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(legacy, int(legacy_vec["now_unix_secs"]), 100.0)
+        self.assertEqual(ctx.exception.code, "UNSUPPORTED_VERSION")
 
 
 if __name__ == "__main__":
