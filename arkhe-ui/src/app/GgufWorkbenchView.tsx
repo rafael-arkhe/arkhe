@@ -234,6 +234,7 @@ export function GgufWorkbenchView({
   const workbenchRef = useRef<HTMLElement | null>(null);
   const searchInputId = useId();
   const attestationInputId = useId();
+  const exportStaleHintId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -387,7 +388,7 @@ export function GgufWorkbenchView({
 
         if (preset?.autoVerify && attestationJson.trim() !== '' && trustRootJson.trim() !== '') {
           const verified = await verifyModelAttestation(
-            result.inspection.path,
+            null,
             attestationJson,
             trustRootJson,
             catalog,
@@ -647,25 +648,18 @@ export function GgufWorkbenchView({
     const attestationInput = selectedModel.attestationJson;
     const trustRootInput = effectiveTrustRootJson;
     setVerifyingAttestation(true);
-    const result = nativeAvailable
-      ? await verifyModelAttestation(
-          selectedModel.handle ?? selectedModel.inspection.handle ?? '',
-          attestationInput,
-          trustRootInput,
-          catalog,
-        )
-      : await verifyModelAttestation(
-          selectedModel.inspection.path,
-          attestationInput,
-          trustRootInput,
-          catalog,
-          {
+    const approvedHandle = nativeAvailable
+      ? (selectedModel.handle ?? selectedModel.inspection.handle ?? null)
+      : null;
+    const result =
+      approvedHandle !== null
+        ? await verifyModelAttestation(approvedHandle, attestationInput, trustRootInput, catalog)
+        : await verifyModelAttestation(null, attestationInput, trustRootInput, catalog, {
             header: selectedModel.inspection.header,
             digestHex: selectedModel.inspection.digest_hex,
             bytes: selectedModel.inspection.bytes,
             verifyApi: verifyApi ?? undefined,
-          },
-        );
+          });
     if (!mountedRef.current) return;
     setVerifyingAttestation(false);
 
@@ -1048,9 +1042,13 @@ export function GgufWorkbenchView({
                   variant="ghost"
                   size="sm"
                   data-testid="btn-export-gguf-json"
-                  onClick={() =>
-                    downloadGgufJson(selectedModel.inspection, selectedModel.attestationReport)
-                  }
+                  disabled={selectedIsStale}
+                  aria-describedby={selectedIsStale ? exportStaleHintId : undefined}
+                  title={selectedIsStale ? wb.exportStaleHint : undefined}
+                  onClick={() => {
+                    if (selectedIsStale) return;
+                    downloadGgufJson(selectedModel.inspection, selectedModel.attestationReport);
+                  }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.exportJsonButton}</span>
@@ -1060,9 +1058,13 @@ export function GgufWorkbenchView({
                   variant="ghost"
                   size="sm"
                   data-testid="btn-export-gguf-csv"
-                  onClick={() =>
-                    downloadGgufCsv(selectedModel.inspection, selectedModel.attestationReport)
-                  }
+                  disabled={selectedIsStale}
+                  aria-describedby={selectedIsStale ? exportStaleHintId : undefined}
+                  title={selectedIsStale ? wb.exportStaleHint : undefined}
+                  onClick={() => {
+                    if (selectedIsStale) return;
+                    downloadGgufCsv(selectedModel.inspection, selectedModel.attestationReport);
+                  }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.exportCsvButton}</span>
@@ -1072,9 +1074,13 @@ export function GgufWorkbenchView({
                   variant="ghost"
                   size="sm"
                   data-testid="btn-export-gguf-sarif"
-                  onClick={() =>
-                    downloadGgufSarif(selectedModel.inspection, selectedModel.attestationReport)
-                  }
+                  disabled={selectedIsStale}
+                  aria-describedby={selectedIsStale ? exportStaleHintId : undefined}
+                  title={selectedIsStale ? wb.exportStaleHint : undefined}
+                  onClick={() => {
+                    if (selectedIsStale) return;
+                    downloadGgufSarif(selectedModel.inspection, selectedModel.attestationReport);
+                  }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.exportSarifButton}</span>
@@ -1089,6 +1095,17 @@ export function GgufWorkbenchView({
                   <Printer size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.exportPrintButton}</span>
                 </Button>
+                {selectedIsStale && (
+                  <span
+                    id={exportStaleHintId}
+                    className="gguf-export-toolbar__stale-hint"
+                    role="status"
+                    data-testid="gguf-export-stale-hint"
+                  >
+                    <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{wb.exportStaleHint}</span>
+                  </span>
+                )}
               </div>
             </header>
 

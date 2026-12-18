@@ -846,4 +846,56 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
       expect(resultado.report.binding_mode).toBe('full_payload');
     }
   });
+
+  it('usa o verificador WASM no Tauri quando handle é null (modelo demo em memória) sem invocar o IPC', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    const verifyDigestSpy = vi.fn(() =>
+      JSON.stringify({
+        ...RELATORIO_LIGADO_VALIDO,
+        binding_mode: 'full_payload',
+      }),
+    );
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk: () => 0,
+          bytes_processed: () => 0,
+          finalize_json: () => '{}',
+          free: () => {},
+        }),
+        verifyGgufAttestationDigest: verifyDigestSpy,
+      }),
+    );
+
+    const resultado = await verifyModelAttestation(
+      null,
+      '{"attestation":true}',
+      '{"keys":[]}',
+      undefined,
+      {
+        header: RESPOSTA_VALIDA.header,
+        digestHex: SHA256_VAZIO,
+        bytes: 374,
+        verifyApi: api,
+      },
+    );
+
+    api.dispose();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(verifyDigestSpy).toHaveBeenCalledTimes(1);
+    expect(resultado.kind).toBe('verified');
+    if (resultado.kind === 'verified') {
+      expect(resultado.report.ok).toBe(true);
+    }
+  });
+
+  it('devolve `unavailable` no Tauri quando handle é null e não há contexto WASM', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    await expect(verifyModelAttestation(null, '{}', '[]')).resolves.toEqual({
+      kind: 'unavailable',
+    });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
 });

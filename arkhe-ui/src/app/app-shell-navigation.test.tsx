@@ -400,6 +400,82 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(container.querySelector('[data-testid="btn-export-gguf-sarif"]')).not.toBeNull();
   });
 
+  it('supports removing individual GGUF models and clearing the session in web App', async () => {
+    mockNativeInspectionAvailable.mockReturnValue(false);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => container.querySelector('[data-testid="nav-tab-gguf"]') !== null);
+    click(container.querySelector('[data-testid="nav-tab-gguf"]') as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="btn-load-sample-gguf"]') !== null,
+    );
+    click(container.querySelector('[data-testid="btn-load-sample-gguf"]') as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '1',
+    );
+
+    // Add a second GGUF file via the hidden web file input
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="gguf-file-input"]');
+    expect(fileInput).not.toBeNull();
+    const extraFile = new File([new Uint8Array([0x47, 0x47, 0x55, 0x46])], 'extra-model.gguf', {
+      type: 'application/octet-stream',
+    });
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true,
+      value: [extraFile],
+    });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '2',
+    );
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      'extra-model.gguf',
+    );
+
+    // Remove the newly added model -> selection falls back to the demo model
+    const removeExtraBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-remove-model-extra-model.gguf"]',
+    );
+    expect(removeExtraBtn).not.toBeNull();
+    click(removeExtraBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '1',
+    );
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      DEMO_GGUF_FILENAME,
+    );
+
+    // Clear the remaining session -> returns to empty state
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-gguf-models"]',
+    );
+    expect(clearBtn).not.toBeNull();
+    click(clearBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-empty-state"]') !== null,
+    );
+    expect(container.querySelector('[data-testid="gguf-session-count"]')?.textContent).toBe('0');
+    expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
+
   it('unmounts ovb DOM on tab switch while keeping in-flight OVB verification alive and restoring verdict on return', async () => {
     let resolveVerify!: (report: OvbVerificationReport) => void;
     let capturedSignal: AbortSignal | undefined;

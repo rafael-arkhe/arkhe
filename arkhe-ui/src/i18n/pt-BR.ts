@@ -1143,6 +1143,7 @@ export const PT_BR: MessageCatalog = {
       exportCsvButton: 'Exportar CSV',
       exportSarifButton: 'Exportar SARIF',
       exportPrintButton: 'Imprimir',
+      exportStaleHint: 'Reverifique antes de exportar JSON, CSV ou SARIF.',
     },
   },
   intake: {

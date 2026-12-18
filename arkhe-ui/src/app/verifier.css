@@ -4349,6 +4349,14 @@
   border-top: 1px solid var(--border-default);
 }
 
+.gguf-export-toolbar__stale-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  color: var(--status-pending-fg);
+}
+
 .gguf-tab-panel {
   padding-top: 0.75rem;
 }

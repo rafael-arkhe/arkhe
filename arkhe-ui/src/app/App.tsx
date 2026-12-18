@@ -2,10 +2,10 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
-import type { GgufSessionModel } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
+import { useGgufSessionState } from './useGgufSessionState';
 import {
   useOptionalVerificationSession,
   VerificationSessionProvider,
@@ -47,8 +47,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
-  const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
-  const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
+  const ggufSession = useGgufSessionState();
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const openTrustRoots = useCallback(() => {
@@ -74,19 +73,6 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const handleSelectLegacySampleTrustRoot = useCallback(() => {
     selectProfile(DEV_LOCAL_PRESET_ID);
   }, [selectProfile]);
-
-  const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
-    setGgufModels((prev) => {
-      const idx = prev.findIndex((item) => item.id === model.id);
-      if (idx === -1) {
-        return [model, ...prev];
-      }
-      const next = [...prev];
-      next[idx] = model;
-      return next;
-    });
-    setSelectedGgufModelId(model.id);
-  }, []);
 
   useEffect(() => {
     document.title =
@@ -205,10 +191,12 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         <TabPanel value="gguf">
           <Suspense fallback={tabLoadingFallback}>
             <GgufWorkbenchView
-              models={ggufModels}
-              selectedModelId={selectedGgufModelId}
-              onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-              onSelectModel={setSelectedGgufModelId}
+              models={ggufSession.models}
+              selectedModelId={ggufSession.selectedModelId}
+              onAddOrUpdateModel={ggufSession.addOrUpdateModel}
+              onSelectModel={ggufSession.selectModel}
+              onRemoveModel={ggufSession.removeModel}
+              onClearModels={ggufSession.clearModels}
               defaultTrustRootJson={activeProfile.trustRootJson}
               verifyApi={wasm.kind === 'ready' ? wasm.api : null}
               wasmLoading={wasm.kind === 'loading'}

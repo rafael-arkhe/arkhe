@@ -907,6 +907,7 @@ export interface MessageCatalog {
       readonly exportCsvButton: string;
       readonly exportSarifButton: string;
       readonly exportPrintButton: string;
+      readonly exportStaleHint: string;
     };
   };
   readonly intake: {

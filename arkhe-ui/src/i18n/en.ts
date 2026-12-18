@@ -1122,6 +1122,7 @@ export const EN: MessageCatalog = {
       exportCsvButton: 'Export CSV',
       exportSarifButton: 'Export SARIF',
       exportPrintButton: 'Print',
+      exportStaleHint: 'Re-verify before exporting JSON, CSV, or SARIF.',
     },
   },
   intake: {
