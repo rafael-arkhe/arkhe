@@ -102,11 +102,13 @@ export interface MessageCatalog {
   };
   readonly cockpit: {
     readonly tau: {
-      readonly LEMMA: string;
-      readonly CONJECTURE: string;
-      readonly REFUTED: string;
-      readonly PENDING: string;
+      readonly CONFIRMADO: string;
+      readonly DERIVADO: string;
+      readonly HIPÓTESE: string;
+      readonly REPORTADO: string;
+      readonly 'NÃO ENCONTRADO': string;
     };
+    readonly tauDegraded: string;
     readonly triad: {
       readonly integrity: string;
       readonly authority: string;

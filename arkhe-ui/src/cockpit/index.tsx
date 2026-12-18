@@ -66,16 +66,18 @@ export {
 };
 
 const TAU_STYLE: Record<Tau, string> = {
-  LEMMA: 'text-ck-lemma bg-ck-lemma/10 border-ck-lemma/40',
-  CONJECTURE: 'text-ck-conjecture bg-ck-conjecture/10 border-ck-conjecture/40',
-  REFUTED: 'text-ck-refuted bg-ck-refuted/10 border-ck-refuted/40',
-  PENDING: 'text-ck-pending bg-ck-pending/10 border-ck-pending/40',
+  CONFIRMADO: 'text-ck-lemma bg-ck-lemma/10 border-ck-lemma/40',
+  DERIVADO: 'text-ck-pending bg-ck-pending/10 border-ck-pending/40',
+  HIPÓTESE: 'text-ck-conjecture bg-ck-conjecture/10 border-ck-conjecture/40',
+  REPORTADO: 'text-ck-conjecture bg-ck-conjecture/10 border-ck-conjecture/40',
+  'NÃO ENCONTRADO': 'text-ck-refuted bg-ck-refuted/10 border-ck-refuted/40',
 };
 const TAU_STROKE: Record<Tau, string> = {
-  LEMMA: 'stroke-ck-lemma',
-  CONJECTURE: 'stroke-ck-conjecture',
-  REFUTED: 'stroke-ck-refuted',
-  PENDING: 'stroke-ck-pending',
+  CONFIRMADO: 'stroke-ck-lemma',
+  DERIVADO: 'stroke-ck-pending',
+  HIPÓTESE: 'stroke-ck-conjecture',
+  REPORTADO: 'stroke-ck-conjecture',
+  'NÃO ENCONTRADO': 'stroke-ck-refuted',
 };
 
 function formatProofReason(
@@ -127,24 +129,35 @@ function formatGateReason(
   }
 }
 
-/** Emblema de estado epistêmico. O rótulo é sempre textual; a cor apenas reforça. */
+/** Emblema de estado epistêmico ACAL. O rótulo é sempre textual; a cor apenas reforça. */
 export function TauBadge({
   tau,
+  degraded = false,
   children,
   copy,
+  className,
+  'data-testid': dataTestId,
 }: {
   tau: Tau;
+  degraded?: boolean;
   children?: ReactNode;
   copy?: CockpitCopyOverrides;
+  className?: string;
+  'data-testid'?: string;
 }) {
   const { catalog } = useLocale();
   const tauPrefix = copy?.tauPrefix ?? 'τ:';
   const tauLabel = copy?.tauLabels?.[tau] ?? catalog.cockpit.tau[tau];
+  const degradedLabel = copy?.tauDegradedLabel ?? catalog.cockpit.tauDegraded;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[tau]}`}
+      data-testid={dataTestId}
+      data-tau={tau}
+      data-degraded={degraded ? 'true' : undefined}
+      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[tau]}${degraded ? ' border-dashed' : ''}${className ? ` ${className}` : ''}`}
     >
       {tauPrefix} {tauLabel}
+      {degraded ? <span className="font-semibold text-ck-refuted">· {degradedLabel}</span> : null}
       {children ? <span className="text-ck-text-2">· {children}</span> : null}
     </span>
   );

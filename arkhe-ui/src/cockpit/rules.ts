@@ -1,7 +1,13 @@
 // Regras puras de apresentação para os componentes de cockpit do Arkhe.
 // Fail-closed: qualquer evidência ausente ou malformada bloqueia a ação.
 
-export const TAU = Object.freeze(['LEMMA', 'CONJECTURE', 'REFUTED', 'PENDING'] as const);
+export const TAU = Object.freeze([
+  'CONFIRMADO',
+  'DERIVADO',
+  'HIPÓTESE',
+  'REPORTADO',
+  'NÃO ENCONTRADO',
+] as const);
 export type Tau = (typeof TAU)[number];
 
 export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9';
@@ -92,6 +98,7 @@ export interface TriadState {
 export interface CockpitCopy {
   readonly tauPrefix: string;
   readonly tauLabels: Readonly<Record<Tau, string>>;
+  readonly tauDegradedLabel?: string;
   readonly triadTitles: Readonly<Record<TriadKind, string>>;
   readonly layerStackLabel: string;
   readonly layerNames: Readonly<Record<string, string>>;
@@ -129,11 +136,13 @@ const DEFAULT_LAYER_NAMES: Readonly<Record<string, string>> = Object.freeze({
 export const DEFAULT_COCKPIT_COPY: Readonly<CockpitCopy> = Object.freeze({
   tauPrefix: 'τ:',
   tauLabels: Object.freeze({
-    LEMMA: 'Comprovado',
-    CONJECTURE: 'Não comprovado',
-    REFUTED: 'Refutado',
-    PENDING: 'Pendente',
+    CONFIRMADO: 'CONFIRMADO',
+    DERIVADO: 'DERIVADO',
+    HIPÓTESE: 'HIPÓTESE',
+    REPORTADO: 'REPORTADO',
+    'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
   }),
+  tauDegradedLabel: 'ACAL degradado',
   triadTitles: Object.freeze({
     integrity: 'Integridade',
     authority: 'Autoridade',
@@ -195,6 +204,7 @@ export function resolveCockpitCopy(overrides?: CockpitCopyOverrides): CockpitCop
   return {
     tauPrefix: overrides.tauPrefix ?? DEFAULT_COCKPIT_COPY.tauPrefix,
     tauLabels: { ...DEFAULT_COCKPIT_COPY.tauLabels, ...overrides.tauLabels },
+    tauDegradedLabel: overrides.tauDegradedLabel ?? DEFAULT_COCKPIT_COPY.tauDegradedLabel,
     triadTitles: { ...DEFAULT_COCKPIT_COPY.triadTitles, ...overrides.triadTitles },
     layerStackLabel: overrides.layerStackLabel ?? DEFAULT_COCKPIT_COPY.layerStackLabel,
     layerNames: mergeLayerNames(DEFAULT_COCKPIT_COPY.layerNames, overrides.layerNames),
@@ -228,16 +238,16 @@ export function isTau(value: unknown): value is Tau {
 }
 
 /**
- * Estado por camada. Uma camada refutada bloqueia todas as camadas acima dela;
- * estados ausentes ou desconhecidos são tratados como PENDING, nunca LEMMA.
+ * Estado por camada. Uma camada marcada como NÃO ENCONTRADO bloqueia todas as camadas acima dela;
+ * estados ausentes ou desconhecidos são tratados como HIPÓTESE, nunca CONFIRMADO.
  */
 export function cascade(states: Record<string, unknown> = {}): LayerRow[] {
   let blockedBy: LayerId | null = null;
   return LAYERS.map((layer) => {
     const raw = states[layer.id];
-    const tau: Tau = isTau(raw) ? raw : 'PENDING';
+    const tau: Tau = isTau(raw) ? raw : 'HIPÓTESE';
     const row: LayerRow = { ...layer, tau, blockedBy };
-    if (!blockedBy && tau === 'REFUTED') blockedBy = layer.id;
+    if (!blockedBy && tau === 'NÃO ENCONTRADO') blockedBy = layer.id;
     return row;
   });
 }
@@ -257,7 +267,7 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
   if (failed) {
     return {
       verdict: 'Rejected',
-      tau: 'REFUTED',
+      tau: 'NÃO ENCONTRADO',
       reason: `Refuted{${failed.id}}`,
       reasonCode: 'step-failed',
       reasonParams: {
@@ -273,7 +283,7 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
   if (normalized.length === 0) {
     return {
       verdict: 'Incomplete',
-      tau: 'CONJECTURE',
+      tau: 'HIPÓTESE',
       reason: 'Incomplete{no-steps}',
       reasonCode: 'no-steps',
       reasonParams: null,
@@ -285,7 +295,7 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
     const missingTitles = missing.map((s) => s.title);
     return {
       verdict: 'Incomplete',
-      tau: 'CONJECTURE',
+      tau: 'HIPÓTESE',
       reason: `Incomplete{${missingIds.join(',')}}`,
       reasonCode: 'steps-missing',
       reasonParams: {
@@ -297,7 +307,7 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
   }
   return {
     verdict: 'Verified',
-    tau: 'LEMMA',
+    tau: 'CONFIRMADO',
     reason: null,
     reasonCode: null,
     reasonParams: null,
@@ -348,7 +358,7 @@ export function gateState(evidence: Evidence | null | undefined): GateState {
 
 /**
  * Estado do medidor de tríade a partir de observação k-de-n.
- * Um LEMMA alegado sem quórum suficiente é rebaixado para CONJECTURE.
+ * Um CONFIRMADO alegado sem quórum suficiente é rebaixado para HIPÓTESE.
  */
 export function triadState({
   have,
@@ -360,9 +370,9 @@ export function triadState({
   tau?: unknown;
 }): TriadState {
   const valid = Number.isInteger(have) && Number.isInteger(need) && have >= 0 && need > 0;
-  if (!valid) return { tau: 'PENDING', fraction: 0, label: '—' };
+  if (!valid) return { tau: 'NÃO ENCONTRADO', fraction: 0, label: '—' };
   const fraction = Math.min(have / need, 1);
-  let shown: Tau = isTau(tau) ? tau : 'PENDING';
-  if (shown === 'LEMMA' && have < need) shown = 'CONJECTURE';
+  let shown: Tau = isTau(tau) ? tau : 'HIPÓTESE';
+  if (shown === 'CONFIRMADO' && have < need) shown = 'HIPÓTESE';
   return { tau: shown, fraction, label: `${have}/${need}` };
 }

@@ -88,11 +88,13 @@ export const PT_BR: MessageCatalog = {
   },
   cockpit: {
     tau: {
-      LEMMA: 'Comprovado',
-      CONJECTURE: 'Não comprovado',
-      REFUTED: 'Refutado',
-      PENDING: 'Pendente',
+      CONFIRMADO: 'CONFIRMADO',
+      DERIVADO: 'DERIVADO',
+      HIPÓTESE: 'HIPÓTESE',
+      REPORTADO: 'REPORTADO',
+      'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
     },
+    tauDegraded: 'ACAL degradado',
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',
