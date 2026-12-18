@@ -14,7 +14,6 @@ function makeSessionModel(
     inspection: {
       path: '/models/llama-3-8b.gguf',
       bytes: 4_096,
-      inspection_scope: 'full_file',
       digest_hex: 'a'.repeat(64),
       header: {
         ok: true,

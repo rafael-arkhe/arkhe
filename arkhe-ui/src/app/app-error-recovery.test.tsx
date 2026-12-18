@@ -207,6 +207,12 @@ describe('App error hints, technical details, and recovery actions', () => {
       container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]') as HTMLElement,
     );
 
+    await waitForCondition(() => {
+      return (
+        container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]') !== null
+      );
+    });
+
     const fileInput = container.querySelector<HTMLInputElement>(
       '[data-slot="file-dropzone-input"]',
     );

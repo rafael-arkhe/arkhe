@@ -1354,6 +1354,259 @@ class TestPtBrGuard(unittest.TestCase):
             self.assertEqual(rc_new, 1)
             self.assertIn("::error file=src/new_file.mjs,line=1::[locale-format]", out_new)
 
+    def test_parallel_pt_pt_catalog_exempt_only_with_pt_br_sibling(self) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+        # Schema validation rejects wildcards and absolute paths in parallelPtPtCatalogs
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "parallelPtPtCatalogs": ["**/pt-PT.json"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "parallelPtPtCatalogs": ["/locales/pt-PT.json"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            locales_dir = repo / "kernel" / "arkhe-l10n" / "locales"
+            locales_dir.mkdir(parents=True)
+            (locales_dir / "en-US.json").write_text(
+                json.dumps({"file": "File", "record": "Record"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            pt_br_json = locales_dir / "pt-BR.json"
+            pt_br_json.write_text(
+                json.dumps({"file": "Arquivo", "record": "Registro"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            (locales_dir / "pt-PT.json").write_text(
+                json.dumps({"file": "Ficheiro", "record": "Registo canónico"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+            ui_i18n_dir = repo / "arkhe-ui" / "src" / "i18n"
+            ui_i18n_dir.mkdir(parents=True)
+            pt_br_ts = ui_i18n_dir / "pt-BR.ts"
+            pt_br_ts.write_text('export const PT_BR = { file: "Arquivo" };\n', encoding="utf-8")
+            (ui_i18n_dir / "pt-PT.ts").write_text(
+                'export const PT_PT = { file: "Ficheiro", record: "Registo" };\n',
+                encoding="utf-8",
+            )
+
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "parallelPtPtCatalogs": [
+                            "kernel/arkhe-l10n/locales/pt-PT.json",
+                            "arkhe-ui/src/i18n/pt-PT.ts",
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # With valid pt-BR siblings: exempt from i18n-locale-name, pt-pt-file, and pt-pt-term
+            report_path = repo / "report.json"
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["metrics"]["i18n"]["nonPtBrLocaleFiles"], 0)
+            self.assertEqual(report["summary"]["newRegressions"], 0)
+
+            # Removing pt-BR.ts sibling must fail closed for pt-PT.ts
+            pt_br_ts.unlink()
+            rc_missing_ts, out_missing_ts = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_missing_ts, 1)
+            self.assertIn(
+                "::error file=arkhe-ui/src/i18n/pt-PT.ts,line=1::[i18n-locale-name]",
+                out_missing_ts,
+            )
+            self.assertIn(
+                "::error file=arkhe-ui/src/i18n/pt-PT.ts,line=1::[pt-pt-file]",
+                out_missing_ts,
+            )
+            self.assertIn(
+                "::error file=arkhe-ui/src/i18n/pt-PT.ts,line=1::[pt-pt-term]",
+                out_missing_ts,
+            )
+            pt_br_ts.write_text('export const PT_BR = { file: "Arquivo" };\n', encoding="utf-8")
+
+            # Corrupting pt-BR.json sibling must fail closed for pt-PT.json
+            pt_br_json.write_text("{invalid json", encoding="utf-8")
+            rc_bad_json, out_bad_json = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_bad_json, 1)
+            self.assertIn(
+                "::error file=kernel/arkhe-l10n/locales/pt-PT.json,line=1::[i18n-locale-name]",
+                out_bad_json,
+            )
+            self.assertIn(
+                "::error file=kernel/arkhe-l10n/locales/pt-PT.json,line=1::[pt-pt-file]",
+                out_bad_json,
+            )
+            self.assertIn(
+                "::error file=kernel/arkhe-l10n/locales/pt-PT.json",
+                out_bad_json,
+            )
+            self.assertIn("[pt-pt-term]", out_bad_json)
+
+    def test_sealed_t0_markdown_exempt_from_pt_pt_term_when_sha256_matches(self) -> None:
+        t0_doc_body = (
+            "# O que o T0 NÃO afirma\n\n"
+            "Este documento é a declaração pública dos limites do registo T0 do Arkhe.\n"
+            "É o artefacto mais importante do pacote congelado.\n"
+        )
+        manifest_doc_body = (
+            "# Pacote Selado Histórico\n\n"
+            "Este documento preserva o registo canónico e o ficheiro selado sem alterações.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            t0_dir = repo / "arkhe-t0"
+            t0_dir.mkdir(parents=True)
+            t0_doc = t0_dir / "non-claims.md"
+            t0_doc.write_text(t0_doc_body, encoding="utf-8")
+            t0_hash = hashlib.sha256(t0_doc.read_bytes()).hexdigest()
+            (t0_dir / "T0.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "arkhe-t0-v1",
+                        "artifacts": [
+                            {"path": "non-claims.md", "sha256": t0_hash},
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            sealed_dir = repo / "specs" / "frozen"
+            sealed_dir.mkdir(parents=True)
+            manifest_doc = sealed_dir / "record.md"
+            manifest_doc.write_text(manifest_doc_body, encoding="utf-8")
+            manifest_hash = hashlib.sha256(manifest_doc.read_bytes()).hexdigest()
+            (sealed_dir / "MANIFEST.sha256").write_text(
+                f"{manifest_hash}  record.md\n",
+                encoding="utf-8",
+            )
+
+            # Auto-discovered T0.json and MANIFEST.sha256 exempt intact files from pt-pt-term
+            rc_auto_ok, out_auto_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_auto_ok, 0, msg=out_auto_ok)
+
+            # Tampering auto-discovered T0 file revokes exemption and fails closed on pt-pt-term
+            t0_doc.write_text(t0_doc_body + "\nAlteração indevida.\n", encoding="utf-8")
+            rc_tampered_auto, out_tampered_auto = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_tampered_auto, 1)
+            self.assertIn("::error file=arkhe-t0/non-claims.md", out_tampered_auto)
+            self.assertIn("[pt-pt-term]", out_tampered_auto)
+
+            # Restore T0 file and declare manifest via sealedManifestPaths
+            t0_doc.write_text(t0_doc_body, encoding="utf-8")
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "sealedManifestPaths": ["arkhe-t0/T0.json"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            rc_declared_ok, out_declared_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_declared_ok, 0, msg=out_declared_ok)
+
+            # Tampering file in declared sealedManifestPaths fails closed with [sealed-manifest]
+            t0_doc.write_text(t0_doc_body + "\nAdulterado.\n", encoding="utf-8")
+            rc_declared_bad, out_declared_bad = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_declared_bad, 1)
+            self.assertIn(
+                "::error file=arkhe-t0/non-claims.md,line=1::[sealed-manifest]",
+                out_declared_bad,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

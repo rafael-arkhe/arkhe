@@ -46,24 +46,42 @@ pub struct ModelCheckpoint {
     pub created_at_ns: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawModelCheckpoint {
-    version: u64,
-    step: u64,
-    model_hash: [u8; 32],
-    optimizer_state_hash: [u8; 32],
-    parameter_count: u64,
-    quantization: u8,
-    created_at_ns: u64,
-}
+impl ModelCheckpoint {
+    pub fn try_from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < core::mem::size_of::<Self>() {
+            return None;
+        }
+        let version_off = core::mem::offset_of!(Self, version);
+        let step_off = core::mem::offset_of!(Self, step);
+        let model_hash_off = core::mem::offset_of!(Self, model_hash);
+        let optimizer_hash_off = core::mem::offset_of!(Self, optimizer_state_hash);
+        let param_count_off = core::mem::offset_of!(Self, parameter_count);
+        let quant_off = core::mem::offset_of!(Self, quantization);
+        let created_at_off = core::mem::offset_of!(Self, created_at_ns);
 
-const _: () = {
-    assert!(core::mem::size_of::<RawModelCheckpoint>() == core::mem::size_of::<ModelCheckpoint>());
-    assert!(
-        core::mem::align_of::<RawModelCheckpoint>() == core::mem::align_of::<ModelCheckpoint>()
-    );
-};
+        let version = u64::from_le_bytes(data[version_off..version_off + 8].try_into().ok()?);
+        let step = u64::from_le_bytes(data[step_off..step_off + 8].try_into().ok()?);
+        let model_hash: [u8; 32] = data[model_hash_off..model_hash_off + 32].try_into().ok()?;
+        let optimizer_state_hash: [u8; 32] = data[optimizer_hash_off..optimizer_hash_off + 32]
+            .try_into()
+            .ok()?;
+        let parameter_count =
+            u64::from_le_bytes(data[param_count_off..param_count_off + 8].try_into().ok()?);
+        let quantization = QuantizationType::try_from(data[quant_off]).ok()?;
+        let created_at_ns =
+            u64::from_le_bytes(data[created_at_off..created_at_off + 8].try_into().ok()?);
+
+        Some(Self {
+            version,
+            step,
+            model_hash,
+            optimizer_state_hash,
+            parameter_count,
+            quantization,
+            created_at_ns,
+        })
+    }
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -148,64 +166,10 @@ impl ModelLoader {
         }
     }
 
-    /// Carrega um [`ModelCheckpoint`] a partir de um endereço físico bruto fornecido pelo bootloader.
-    ///
-    /// Retorna `false` (fail-closed) se `checkpoint_addr` for nulo, desalinhado ou contiver um
-    /// discriminante inválido para [`QuantizationType`].
-    ///
-    /// # Safety
-    ///
-    /// Quando `checkpoint_addr` for diferente de zero e alinhado a `align_of::<ModelCheckpoint>()`,
-    /// o chamador deve garantir que ele aponta para uma região de memória válida, legível e
-    /// inicializada de pelo menos `size_of::<ModelCheckpoint>()` bytes durante toda a chamada.
-    ///
-    /// ```compile_fail
-    /// use arkhe_kernel_baremetal::model_loader::ModelLoader;
-    /// let mut loader = ModelLoader::new();
-    /// let _ = loader.load_checkpoint(0u64);
-    /// ```
-    pub unsafe fn load_checkpoint(&mut self, checkpoint_addr: u64) -> bool {
-        if checkpoint_addr == 0 {
-            self.state
-                .phase
-                .store(LoadPhase::Failed as u8, Ordering::SeqCst);
-            return false;
-        }
-        let Ok(addr) = usize::try_from(checkpoint_addr) else {
-            self.state
-                .phase
-                .store(LoadPhase::Failed as u8, Ordering::SeqCst);
+    pub fn load_checkpoint(&mut self, checkpoint_bytes: &[u8]) -> bool {
+        let Some(checkpoint) = ModelCheckpoint::try_from_bytes(checkpoint_bytes) else {
             return false;
         };
-        let align = core::mem::align_of::<ModelCheckpoint>();
-        if !addr.is_multiple_of(align) {
-            self.state
-                .phase
-                .store(LoadPhase::Failed as u8, Ordering::SeqCst);
-            return false;
-        }
-
-        // SAFETY: `addr` é não nulo e alinhado; o chamador garante memória válida e inicializada
-        // de `size_of::<ModelCheckpoint>()` bytes. `RawModelCheckpoint` aceita qualquer padrão de
-        // bits (evitando UB em discriminante inválido antes da validação).
-        let raw = unsafe { core::ptr::read_unaligned(addr as *const RawModelCheckpoint) };
-        let Ok(quantization) = QuantizationType::try_from(raw.quantization) else {
-            self.state
-                .phase
-                .store(LoadPhase::Failed as u8, Ordering::SeqCst);
-            return false;
-        };
-
-        let checkpoint = ModelCheckpoint {
-            version: raw.version,
-            step: raw.step,
-            model_hash: raw.model_hash,
-            optimizer_state_hash: raw.optimizer_state_hash,
-            parameter_count: raw.parameter_count,
-            quantization,
-            created_at_ns: raw.created_at_ns,
-        };
-
         self.state
             .phase
             .store(LoadPhase::Distributing as u8, Ordering::SeqCst);
@@ -321,57 +285,62 @@ mod tests {
         assert_eq!(big, 100);
     }
 
+    fn checkpoint_bytes(
+        quant_byte: u8,
+        param_count: u64,
+    ) -> [u8; core::mem::size_of::<ModelCheckpoint>()] {
+        let mut buf = [0u8; core::mem::size_of::<ModelCheckpoint>()];
+        let version_off = core::mem::offset_of!(ModelCheckpoint, version);
+        let step_off = core::mem::offset_of!(ModelCheckpoint, step);
+        let param_off = core::mem::offset_of!(ModelCheckpoint, parameter_count);
+        let quant_off = core::mem::offset_of!(ModelCheckpoint, quantization);
+        let created_off = core::mem::offset_of!(ModelCheckpoint, created_at_ns);
+        buf[version_off..version_off + 8].copy_from_slice(&1u64.to_le_bytes());
+        buf[step_off..step_off + 8].copy_from_slice(&42u64.to_le_bytes());
+        buf[param_off..param_off + 8].copy_from_slice(&param_count.to_le_bytes());
+        buf[quant_off] = quant_byte;
+        buf[created_off..created_off + 8].copy_from_slice(&123_456u64.to_le_bytes());
+        buf
+    }
+
     #[test]
-    fn unsafe_load_checkpoint_rejects_null_and_misaligned_addr() {
+    fn rejects_invalid_quantization_discriminant_in_checkpoint() {
         let mut loader = ModelLoader::new();
-        assert!(!unsafe { loader.load_checkpoint(0u64) });
-        assert_eq!(
-            loader.state.phase.load(Ordering::SeqCst),
-            LoadPhase::Failed as u8
-        );
-        assert!(loader.checkpoint.is_none());
+        assert!(!loader.load_checkpoint(&[]));
+        assert!(!loader.load_checkpoint(&[0u8; 16]));
 
-        assert!(!unsafe { loader.load_checkpoint(1u64) });
-        assert_eq!(
-            loader.state.phase.load(Ordering::SeqCst),
-            LoadPhase::Failed as u8
-        );
+        for invalid_quant in 7u8..=u8::MAX {
+            let bytes = checkpoint_bytes(invalid_quant, 250 * 1024 * 1024 * 8);
+            assert!(
+                !loader.load_checkpoint(&bytes),
+                "quantização inválida {invalid_quant} deve ser rejeitada"
+            );
+            assert!(loader.checkpoint.is_none());
+            assert_eq!(
+                loader.state.phase.load(Ordering::SeqCst),
+                LoadPhase::Idle as u8
+            );
+        }
+    }
 
-        let invalid_raw = RawModelCheckpoint {
-            version: 1,
-            step: 42,
-            model_hash: [0x11; 32],
-            optimizer_state_hash: [0x22; 32],
-            parameter_count: 500 * 1024 * 1024,
-            quantization: 0xFF,
-            created_at_ns: 123_456,
-        };
-        let invalid_addr = (&invalid_raw as *const RawModelCheckpoint as usize) as u64;
-        assert!(!unsafe { loader.load_checkpoint(invalid_addr) });
-        assert_eq!(
-            loader.state.phase.load(Ordering::SeqCst),
-            LoadPhase::Failed as u8
-        );
-        assert!(loader.checkpoint.is_none());
-
-        let valid = ModelCheckpoint {
-            version: 2,
-            step: 100,
-            model_hash: [0xAA; 32],
-            optimizer_state_hash: [0xBB; 32],
-            parameter_count: 500 * 1024 * 1024,
-            quantization: QuantizationType::FP8_E4M3,
-            created_at_ns: 999_999,
-        };
-        let valid_addr = (&valid as *const ModelCheckpoint as usize) as u64;
-        assert!(unsafe { loader.load_checkpoint(valid_addr) });
-        assert_eq!(loader.state.total_parameters, valid.parameter_count);
-        assert_eq!(
-            loader
-                .checkpoint
-                .expect("checkpoint carregado")
-                .quantization,
-            QuantizationType::FP8_E4M3
-        );
+    #[test]
+    fn loads_valid_checkpoint_bytes_for_all_quantizations() {
+        for valid_quant in 0u8..=6u8 {
+            let mut loader = ModelLoader::new();
+            let params = 250 * 1024 * 1024 * 16;
+            let bytes = checkpoint_bytes(valid_quant, params);
+            assert!(loader.load_checkpoint(&bytes));
+            let cp = loader.checkpoint.expect("checkpoint decodificado");
+            assert_eq!(cp.version, 1);
+            assert_eq!(cp.step, 42);
+            assert_eq!(cp.parameter_count, params);
+            assert_eq!(
+                cp.quantization,
+                QuantizationType::try_from(valid_quant).unwrap()
+            );
+            assert_eq!(cp.created_at_ns, 123_456);
+            assert_eq!(loader.state.total_parameters, params);
+            assert_eq!(loader.state.total_layers, 16);
+        }
     }
 }
