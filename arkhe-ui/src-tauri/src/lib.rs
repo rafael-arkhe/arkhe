@@ -44,7 +44,12 @@
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
 //!   substituído; ver `icons/PROVISORIO.md`.
 
+use std::collections::HashMap;
 use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use arkhe_verify::gguf::{
     inspect_gguf_reader, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
@@ -52,6 +57,8 @@ use arkhe_verify::gguf::{
 };
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
+use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 /// Código estável retornado quando um identificador de modelo não foi aprovado
 /// pelo backend nativo nesta sessão ou foi revogado.
@@ -126,44 +133,171 @@ fn classify_io_error_code(err: &std::io::Error) -> &'static str {
     }
 }
 
-/// Abre o arquivo uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
-/// o digest SHA-256 incrementalmente, validando o cabeçalho e extraindo os
-/// metadados KV com orçamento limitado de memória.
-fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
-    let file = std::fs::File::open(&path).map_err(|err| {
+fn mix_u64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+#[derive(Debug, Clone)]
+struct ApprovedModelEntry {
+    canonical_path: PathBuf,
+    display_name: String,
+}
+
+/// Registro de sessão, seguro para acesso concorrente, que mapeia
+/// identificadores opacos (`handle`) para caminhos canônicos de arquivos
+/// regulares explicitamente aprovados pelo usuário via diálogo nativo ou
+/// drag-and-drop nativo no backend Rust.
+#[derive(Debug, Default)]
+pub struct ApprovedModelRegistry {
+    next_id: AtomicU64,
+    entries: RwLock<HashMap<ApprovedModelHandle, ApprovedModelEntry>>,
+}
+
+impl ApprovedModelRegistry {
+    fn generate_handle(&self) -> ApprovedModelHandle {
+        let seq = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0u128, |duration| duration.as_nanos());
+        let mixed = mix_u64(
+            (nanos as u64)
+                ^ ((nanos >> 64) as u64)
+                ^ u64::from(std::process::id()).rotate_left(17)
+                ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
+        format!("gguf-{seq:016x}-{mixed:016x}")
+    }
+
+    /// Canonicaliza `path`, valida que aponta para um arquivo regular e
+    /// registra um identificador opaco para uso exclusivo nesta sessão.
+    pub fn approve_path(&self, path: impl AsRef<Path>) -> Result<ModelSelection, String> {
+        let input = path.as_ref();
+        let display_fallback = input
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("modelo.gguf")
+            .to_string();
+
+        let canonical_path = std::fs::canonicalize(input).map_err(|err| {
+            format!(
+                "[{}] não foi possível ler {display_fallback}: {err}",
+                classify_io_error_code(&err)
+            )
+        })?;
+
+        let metadata = std::fs::metadata(&canonical_path).map_err(|err| {
+            format!(
+                "[{}] não foi possível ler {display_fallback}: {err}",
+                classify_io_error_code(&err)
+            )
+        })?;
+        if !metadata.is_file() {
+            return Err(format!(
+                "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {display_fallback}: o caminho não é um arquivo regular"
+            ));
+        }
+
+        let display_name = canonical_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("modelo.gguf")
+            .to_string();
+
+        let handle = self.generate_handle();
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.insert(
+            handle.clone(),
+            ApprovedModelEntry {
+                canonical_path,
+                display_name: display_name.clone(),
+            },
+        );
+
+        Ok(ModelSelection {
+            handle,
+            display_name,
+        })
+    }
+
+    /// Resolve um identificador opaco previamente aprovado para seu caminho
+    /// canônico e nome de exibição. Rejeita qualquer identificador desconhecido,
+    /// revogado ou caminho bruto com `[ARKHE_GGUF_PATH_NOT_APPROVED]`.
+    pub fn resolve(&self, handle: &str) -> Result<(PathBuf, String), String> {
+        let guard = self
+            .entries
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .get(handle)
+            .map(|entry| (entry.canonical_path.clone(), entry.display_name.clone()))
+            .ok_or_else(|| {
+                format!(
+                    "[{ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão"
+                )
+            })
+    }
+
+    /// Revoga um identificador opaco da sessão corrente.
+    pub fn revoke(&self, handle: &str) -> bool {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.remove(handle).is_some()
+    }
+}
+
+/// Abre o arquivo aprovado uma única vez e lê-o em blocos fixos de 64 KiB,
+/// acumulando o digest SHA-256 incrementalmente, validando o cabeçalho e
+/// extraindo os metadados KV com orçamento limitado de memória.
+fn inspect_gguf_file(
+    handle: ApprovedModelHandle,
+    canonical_path: PathBuf,
+    display_name: String,
+) -> Result<ModelInspection, String> {
+    let file = std::fs::File::open(&canonical_path).map_err(|err| {
         format!(
-            "[{}] não foi possível ler {path}: {err}",
+            "[{}] não foi possível ler {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })?;
     let metadata = file.metadata().map_err(|err| {
         format!(
-            "[{}] não foi possível ler {path}: {err}",
+            "[{}] não foi possível ler {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })?;
     if !metadata.is_file() {
         return Err(format!(
-            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
+            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {display_name}: o caminho não é um arquivo regular"
         ));
     }
 
     let report = inspect_gguf_reader(BufReader::new(file)).map_err(|err| {
         if err.kind() == std::io::ErrorKind::FileTooLarge {
             format!(
-                "[ARKHE_GGUF_FILE_TOO_LARGE] não foi possível ler {path}: tamanho do arquivo excede o limite suportado"
+                "[ARKHE_GGUF_FILE_TOO_LARGE] não foi possível ler {display_name}: tamanho do arquivo excede o limite suportado"
             )
         } else {
             format!(
-                "[{}] não foi possível ler {path}: {err}",
+                "[{}] não foi possível ler {display_name}: {err}",
                 classify_io_error_code(&err)
             )
         }
     })?;
 
     Ok(ModelInspection {
-        handle: path.clone(),
-        path,
+        handle,
+        path: display_name,
         bytes: report.bytes,
         digest_hex: report.digest_hex,
         header: report.header,
@@ -173,84 +307,91 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
     })
 }
 
-/// Lê um arquivo de modelo do disco em streaming e devolve o digest SHA-256 e `parse_header`.
-///
-/// # Porque é que esta função **não** é `pub` — e não deve passar a ser
-///
-/// `#[tauri::command]` num `pub fn` **não compila** (E0255). O macro gera um
-/// `macro_rules! __cmd__<nome>` no módulo e, quando a função é `pub`,
-/// acrescenta `#[macro_export]` ao macro e depois emite
-/// `pub use {__cmd__<nome>, __tauri_command_name_<nome>};` para o macro ser
-/// resolvível pelo mesmo caminho da função (`tauri-macros/src/command/wrapper.rs`,
-/// linhas 163 e 351). O `pub use` reimporta para o mesmo módulo um macro que
-/// acabou de ser definido ali — o mesmo nome, duas vezes, no espaço de nomes
-/// de macros.
-///
-/// A visibilidade herdada (privada) é, por isso, a forma correcta, e é o que o
-/// template da Tauri usa. Funciona porque `generate_handler!` é invocado no
-/// [`run`], que está neste mesmo módulo: um comando privado é invocável pelo
-/// registo e invisível fora dele, que é exactamente o que se quer de uma
-/// fronteira de IPC.
-///
-/// # O I/O vive aqui, e é o ponto
-///
-/// `arkhe-verify` é `&[u8]`-only por desenho, para poder compilar para wasm.
-/// Este comando é o lado que *tem* um sistema de ficheiros: lê o arquivo uma
-/// vez em blocos de 64 KiB (fora do fio principal via `spawn_blocking`) e
-/// entrega os mesmos bytes ao hasher incremental e ao parser do cabeçalho. Ler
-/// uma vez pelo mesmo descritor evita a janela em que o digest e o cabeçalho
-/// descreveriam arquivos diferentes (um ficheiro substituído entre as duas
-/// leituras).
-///
-/// # Nota de segurança: o caminho é entrada não confiável
-///
-/// O `path` vem do frontend, e o frontend corre código que veio da rede. Este
-/// comando lê **qualquer** caminho que lhe seja dado, com os privilégios do
-/// utilizador — não há sandbox de ficheiros. É aceitável enquanto o frontend é
-/// o `dist-app/` embutido neste binário (não há conteúdo remoto: `frontendDist`
-/// é local e não há navegação externa), mas deixa de ser se a app carregar
-/// conteúdo remoto ou executar JS de terceiros. A correcção nessa altura é uma
-/// allowlist de raízes, não uma validação do caminho no frontend.
-///
-/// # Erros
-///
-/// O único `Err` é a falha de leitura (ficheiro ausente, sem permissão,
-/// directoria). Um arquivo que **existe** mas não é um GGUF — ou é um GGUF
-/// truncado — **não** é um erro: é um resultado, e vem em
-/// [`ModelInspection::header`] com `ok: false` e a causa em `error`. Nunca
-/// devolve `Err` por conteúdo.
+/// Abre o seletor nativo de arquivos no processo Rust, registra o caminho
+/// canônico escolhido no [`ApprovedModelRegistry`] e devolve apenas o
+/// identificador opaco e o nome de exibição ao WebView.
 #[tauri::command]
-async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
-    let path_for_err = path.clone();
-    tauri::async_runtime::spawn_blocking(move || inspect_gguf_file(path))
+async fn pick_gguf_model<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    registry: tauri::State<'_, ApprovedModelRegistry>,
+    filter_name: Option<String>,
+) -> Result<Option<ModelSelection>, String> {
+    let label = filter_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Modelo GGUF".to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter(label, &["gguf"])
+        .pick_file(move |selected| {
+            let _ = tx.send(selected);
+        });
+    let selected = tauri::async_runtime::spawn_blocking(move || rx.recv())
         .await
         .map_err(|err| {
-            format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}")
+            format!("[ARKHE_GGUF_READ_FAILED] falha ao aguardar seletor de arquivo: {err}")
         })?
+        .map_err(|err| {
+            format!("[ARKHE_GGUF_READ_FAILED] seletor de arquivo interrompido: {err}")
+        })?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path_buf = file_path.into_path().map_err(|err| {
+        format!(
+            "[{ARKHE_GGUF_PATH_NOT_APPROVED}] caminho selecionado indisponível no sistema de arquivos local: {err}"
+        )
+    })?;
+    let selection = registry.approve_path(&path_buf)?;
+    Ok(Some(selection))
 }
 
-/// Abre o arquivo do modelo e delega a verificação vinculada em streaming
-/// (blocos fixos de 64 KiB) a `arkhe_verify::gguf::verify_model_attestation_reader`.
+/// Lê um arquivo de modelo previamente aprovado do disco em streaming e devolve
+/// o digest SHA-256 e `parse_header`.
+///
+/// Rejeita qualquer identificador desconhecido, revogado ou caminho arbitrário
+/// fornecido pelo WebView com `[ARKHE_GGUF_PATH_NOT_APPROVED]`.
+#[tauri::command]
+async fn inspect_gguf_model(
+    handle: ApprovedModelHandle,
+    registry: tauri::State<'_, ApprovedModelRegistry>,
+) -> Result<ModelInspection, String> {
+    let (canonical_path, display_name) = registry.resolve(&handle)?;
+    let display_for_err = display_name.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_gguf_file(handle, canonical_path, display_name)
+    })
+    .await
+    .map_err(|err| {
+        format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {display_for_err}: {err}")
+    })?
+}
+
+/// Abre o arquivo do modelo aprovado e delega a verificação vinculada em
+/// streaming (blocos fixos de 64 KiB) a
+/// `arkhe_verify::gguf::verify_model_attestation_reader`.
 fn verify_model_attestation_file(
-    path: String,
+    canonical_path: PathBuf,
+    display_name: String,
     attestation_json: String,
     trust_root_json: String,
 ) -> Result<GgufAttestationReport, String> {
-    let file = std::fs::File::open(&path).map_err(|err| {
+    let file = std::fs::File::open(&canonical_path).map_err(|err| {
         format!(
-            "[{}] não foi possível ler {path}: {err}",
+            "[{}] não foi possível ler {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })?;
     let metadata = file.metadata().map_err(|err| {
         format!(
-            "[{}] não foi possível ler {path}: {err}",
+            "[{}] não foi possível ler {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })?;
     if !metadata.is_file() {
         return Err(format!(
-            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
+            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {display_name}: o caminho não é um arquivo regular"
         ));
     }
 
@@ -266,27 +407,70 @@ fn verify_model_attestation_file(
     )
     .map_err(|err| {
         format!(
-            "[{}] não foi possível ler {path}: {err}",
+            "[{}] não foi possível ler {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })
 }
 
-/// Lê o modelo do disco em streaming (blocos de 64 KiB) e delega a verificação
-/// vinculada (`header`, `link`, `payload_is_model`, `attestation`) a
-/// `arkhe_verify::gguf::verify_model_attestation_reader`.
+/// Lê o modelo aprovado do disco em streaming (blocos de 64 KiB) e delega a
+/// verificação vinculada (`header`, `link`, `payload_is_model`, `attestation`)
+/// a `arkhe_verify::gguf::verify_model_attestation_reader`.
+///
+/// Rejeita qualquer identificador desconhecido, revogado ou caminho arbitrário
+/// fornecido pelo WebView com `[ARKHE_GGUF_PATH_NOT_APPROVED]`.
 #[tauri::command]
 async fn verify_model_attestation(
-    path: String,
+    handle: ApprovedModelHandle,
     attestation_json: String,
     trust_root_json: String,
+    registry: tauri::State<'_, ApprovedModelRegistry>,
 ) -> Result<GgufAttestationReport, String> {
-    let path_for_err = path.clone();
+    let (canonical_path, display_name) = registry.resolve(&handle)?;
+    let display_for_err = display_name.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        verify_model_attestation_file(path, attestation_json, trust_root_json)
+        verify_model_attestation_file(
+            canonical_path,
+            display_name,
+            attestation_json,
+            trust_root_json,
+        )
     })
     .await
-    .map_err(|err| format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}"))?
+    .map_err(|err| {
+        format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {display_for_err}: {err}")
+    })?
+}
+
+fn handle_drag_drop_event<R: tauri::Runtime>(
+    window: &tauri::Window<R>,
+    drag_event: &tauri::DragDropEvent,
+) {
+    let payload = match drag_event {
+        tauri::DragDropEvent::Enter { .. } => GgufDragDropPayload::Enter,
+        tauri::DragDropEvent::Over { .. } => GgufDragDropPayload::Over,
+        tauri::DragDropEvent::Leave => GgufDragDropPayload::Leave,
+        tauri::DragDropEvent::Drop { paths, .. } => {
+            let chosen = paths
+                .iter()
+                .find(|path| {
+                    path.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+                })
+                .or_else(|| paths.first());
+            let Some(path) = chosen else {
+                let _ = window.emit(GGUF_DRAG_DROP_EVENT, GgufDragDropPayload::Leave);
+                return;
+            };
+            let registry = window.state::<ApprovedModelRegistry>();
+            match registry.approve_path(path) {
+                Ok(selection) => GgufDragDropPayload::Drop { selection },
+                Err(message) => GgufDragDropPayload::Error { message },
+            }
+        }
+        _ => return,
+    };
+    let _ = window.emit(GGUF_DRAG_DROP_EVENT, payload);
 }
 
 /// A fronteira do IPC: a lista dos comandos que o frontend pode invocar.
@@ -321,10 +505,13 @@ async fn verify_model_attestation(
 /// resultado seria devolver um builder **sem** os comandos registados.
 #[must_use]
 pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![
-        inspect_gguf_model,
-        verify_model_attestation
-    ])
+    builder
+        .manage(ApprovedModelRegistry::default())
+        .invoke_handler(tauri::generate_handler![
+            pick_gguf_model,
+            inspect_gguf_model,
+            verify_model_attestation
+        ])
 }
 
 /// Arranca a janela da app.
@@ -408,7 +595,13 @@ pub fn run() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let builder = registar_comandos(tauri::Builder::default()).plugin(tauri_plugin_dialog::init());
+    let builder = registar_comandos(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(drag_event) = event {
+                handle_drag_drop_event(window, drag_event);
+            }
+        });
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
@@ -444,23 +637,41 @@ mod tests {
         ))
     }
 
-    /// O caminho feliz do delegate: os bytes que o comando lê no disco são os
-    /// mesmos que o núcleo digere.
-    ///
-    /// O digest esperado é a constante conhecida de `SHA-256("")` e
-    /// `SHA-256("GGUF")` — vinda de **fora** desta implementação, para que o
-    /// teste não seja a implementação a concordar consigo mesma.
+    fn inspect_with_registry(
+        registry: &ApprovedModelRegistry,
+        handle: &str,
+    ) -> Result<ModelInspection, String> {
+        let (canonical_path, display_name) = registry.resolve(handle)?;
+        inspect_gguf_file(handle.to_string(), canonical_path, display_name)
+    }
+
+    fn verify_with_registry(
+        registry: &ApprovedModelRegistry,
+        handle: &str,
+        attestation_json: &str,
+        trust_root_json: &str,
+    ) -> Result<GgufAttestationReport, String> {
+        let (canonical_path, display_name) = registry.resolve(handle)?;
+        verify_model_attestation_file(
+            canonical_path,
+            display_name,
+            attestation_json.to_string(),
+            trust_root_json.to_string(),
+        )
+    }
+
     #[test]
     fn inspeciona_bytes_reais_do_disco() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("vazio.bin");
         std::fs::write(&caminho, b"").expect("escrever fixture");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
-            caminho.to_string_lossy().into_owned(),
-        ))
-        .expect("ler a fixture");
+        let inspeccao = inspect_with_registry(&registry, &selection.handle).expect("ler a fixture");
 
         // `SHA-256("")`, do NIST.
+        assert_eq!(inspeccao.handle, selection.handle);
+        assert_eq!(inspeccao.path, selection.display_name);
         assert_eq!(
             inspeccao.digest_hex,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -471,60 +682,76 @@ mod tests {
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
 
-    /// Conteúdo inválido é um **resultado**, não um erro: o comando só devolve
-    /// `Err` quando a leitura falha.
     #[test]
     fn conteudo_invalido_nao_e_erro_de_leitura() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("magic-errado.bin");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
-            caminho.to_string_lossy().into_owned(),
-        ))
-        .expect("conteúdo inválido não é Err");
+        let inspeccao = inspect_with_registry(&registry, &selection.handle)
+            .expect("conteúdo inválido não é Err");
 
-        // `!magic_ok` em vez de `magic_ok == false`: o `clippy::bool_comparison`
-        // recusa a segunda forma, e com `-D warnings` isso é erro. Era o único
-        // lint do `--all-targets` deste pacote que já vinha de trás desta
-        // tarefa; a asserção é a mesma.
         assert!(!inspeccao.header.magic_ok);
         assert!(!inspeccao.header.ok);
         assert!(
             inspeccao.header.error.is_some(),
             "a causa tem de vir preenchida"
         );
-        // O digest é reportado mesmo com o cabeçalho recusado — o dado que
-        // existe não é escondido pela falha.
         assert_eq!(inspeccao.digest_hex.len(), 64);
 
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
 
-    /// Um caminho que não existe é o único caso de `Err`.
     #[test]
     fn caminho_inexistente_e_erro() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("nao-existe.bin");
-        let erro = tauri::async_runtime::block_on(inspect_gguf_model(
-            caminho.to_string_lossy().into_owned(),
-        ))
-        .expect_err("caminho ausente tem de ser Err");
+        let erro = registry
+            .approve_path(&caminho)
+            .expect_err("caminho ausente tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
     }
 
-    /// Um diretório não é um arquivo legível e devolve o código estável de `Err`.
     #[test]
     fn directoria_e_erro() {
+        let registry = ApprovedModelRegistry::default();
         let dir = std::env::temp_dir();
-        let erro =
-            tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
-                .expect_err("directoria tem de ser Err");
+        let erro = registry
+            .approve_path(&dir)
+            .expect_err("diretório tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_NOT_REGULAR_FILE]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
+    }
+
+    #[test]
+    fn rejeita_handle_desconhecido_revogado_ou_caminho_bruto() {
+        let registry = ApprovedModelRegistry::default();
+        let caminho = caminho_temporario("rejeitado.bin");
+        std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+
+        let erro_caminho = inspect_with_registry(&registry, &caminho.to_string_lossy())
+            .expect_err("caminho bruto");
+        assert!(
+            erro_caminho.contains("[ARKHE_GGUF_PATH_NOT_APPROVED]"),
+            "erro inesperado: {erro_caminho}"
+        );
+
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
+        assert!(registry.revoke(&selection.handle));
+        let erro_revogado =
+            inspect_with_registry(&registry, &selection.handle).expect_err("handle revogado");
+        assert!(
+            erro_revogado.contains("[ARKHE_GGUF_PATH_NOT_APPROVED]"),
+            "erro inesperado: {erro_revogado}"
+        );
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
     }
 
     const TEST_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -542,14 +769,17 @@ mod tests {
 
     #[test]
     fn verifica_atestacao_ligada_de_modelo_valido() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("gguf-valido.bin");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let report = tauri::async_runtime::block_on(verify_model_attestation(
-            caminho.to_string_lossy().into_owned(),
-            TEST_GGUF_ATTESTATION_JSON.to_string(),
-            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-        ))
+        let report = verify_with_registry(
+            &registry,
+            &selection.handle,
+            TEST_GGUF_ATTESTATION_JSON,
+            TEST_GGUF_TRUST_ROOT_JSON,
+        )
         .expect("verificação ligada válida não é Err");
 
         assert!(report.ok);
@@ -564,16 +794,19 @@ mod tests {
 
     #[test]
     fn verifica_atestacao_rejeita_modelo_divergente() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("gguf-divergente.bin");
         let mut alterado = synthetic_gguf_bytes();
         *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
         std::fs::write(&caminho, alterado).expect("escrever fixture");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let report = tauri::async_runtime::block_on(verify_model_attestation(
-            caminho.to_string_lossy().into_owned(),
-            TEST_GGUF_ATTESTATION_JSON.to_string(),
-            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-        ))
+        let report = verify_with_registry(
+            &registry,
+            &selection.handle,
+            TEST_GGUF_ATTESTATION_JSON,
+            TEST_GGUF_TRUST_ROOT_JSON,
+        )
         .expect("divergência de modelo é resultado, não Err");
 
         assert!(!report.ok);
@@ -659,13 +892,16 @@ mod tests {
         model.resize(total_len, 0x5Au8);
         let (attestation_json, trust_root_json) = build_signed_attestation(&model);
 
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("gguf-streaming-multi-bloco.bin");
         std::fs::write(&caminho, &model).expect("escrever fixture multi-bloco");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let report = verify_model_attestation_file(
-            caminho.to_string_lossy().into_owned(),
-            attestation_json.clone(),
-            trust_root_json.clone(),
+        let report = verify_with_registry(
+            &registry,
+            &selection.handle,
+            &attestation_json,
+            &trust_root_json,
         )
         .expect("verificação em streaming acima de 64 KiB não é Err");
 
@@ -687,10 +923,11 @@ mod tests {
         *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
         std::fs::write(&caminho, &alterado).expect("reescrever fixture alterada");
 
-        let report_divergente = verify_model_attestation_file(
-            caminho.to_string_lossy().into_owned(),
-            attestation_json,
-            trust_root_json,
+        let report_divergente = verify_with_registry(
+            &registry,
+            &selection.handle,
+            &attestation_json,
+            &trust_root_json,
         )
         .expect("divergência em streaming é resultado, não Err");
 
@@ -727,13 +964,13 @@ mod tests {
         bytes.extend_from_slice(&8192u32.to_le_bytes());
         bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
 
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("gguf-com-kv.gguf");
         std::fs::write(&caminho, &bytes).expect("escrever fixture kv");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture kv");
 
-        let inspection = tauri::async_runtime::block_on(inspect_gguf_model(
-            caminho.to_string_lossy().into_owned(),
-        ))
-        .expect("inspecionar gguf com metadados");
+        let inspection = inspect_with_registry(&registry, &selection.handle)
+            .expect("inspecionar gguf com metadados");
 
         assert!(inspection.header.ok);
         assert_eq!(inspection.bytes, bytes.len() as u64);
@@ -750,14 +987,17 @@ mod tests {
 
     #[test]
     fn verifica_atestacao_recusa_trust_root_invalido() {
+        let registry = ApprovedModelRegistry::default();
         let caminho = caminho_temporario("gguf-tr-invalido.bin");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+        let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
-        let erro = tauri::async_runtime::block_on(verify_model_attestation(
-            caminho.to_string_lossy().into_owned(),
-            TEST_GGUF_ATTESTATION_JSON.to_string(),
-            "nao e json".to_string(),
-        ))
+        let erro = verify_with_registry(
+            &registry,
+            &selection.handle,
+            TEST_GGUF_ATTESTATION_JSON,
+            "nao e json",
+        )
         .expect_err("raiz de confiança inválida tem de ser Err");
 
         assert!(
