@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
@@ -625,6 +629,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(container.querySelector('#web-shell-panel-ovb')).toBeNull();
     const legacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    await waitForCondition(() => legacyPanel?.querySelector('input[type="file"]') !== null);
 
     // Attach a JSON attestation file, edit attestation JSON, and produce a verification report
     const fileInput = legacyPanel?.querySelector<HTMLInputElement>('input[type="file"]');
@@ -755,6 +760,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(container.querySelector('#desktop-shell-panel-ovb')).toBeNull();
     const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
 
     await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
     const attestationTextarea = legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation');
@@ -980,5 +986,129 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(
       container.querySelector('#desktop-shell-panel-updates [data-testid="btn-start-install"]'),
     ).not.toBeNull();
+  });
+});
+
+interface BundleBudgetResult {
+  ok: boolean;
+  distDir: string;
+  entryFile: string | null;
+  entryRawBytes: number;
+  entryGzipBytes: number;
+  vendorFile: string | null;
+  ovbFile: string | null;
+  ovbBytes: number;
+  errors: string[];
+}
+
+async function runValidateBundleBudget(
+  distDir: string,
+  options?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+): Promise<BundleBudgetResult> {
+  const scriptUrl = pathToFileURL(
+    path.resolve(import.meta.dirname, '../../scripts/check-bundle-budget.mjs'),
+  ).href;
+  const mod = (await import(/* @vite-ignore */ scriptUrl)) as {
+    validateBundleBudget: (
+      dir: string,
+      opts?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+    ) => BundleBudgetResult;
+  };
+  return mod.validateBundleBudget(distDir, options);
+}
+
+describe('check-bundle-budget.mjs CI gate', () => {
+  function createSyntheticDist(options?: {
+    entrySource?: string;
+    extraJs?: Record<string, string>;
+    includeVendor?: boolean;
+    includeOvb?: boolean;
+  }): string {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'arkhe-bundle-budget-'));
+    const assetsDir = path.join(dir, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(
+      path.join(dir, 'index.html'),
+      '<!doctype html><html><head><script type="module" src="/assets/index-abc123.js"></script></head><body></body></html>',
+      'utf8',
+    );
+    writeFileSync(
+      path.join(assetsDir, 'index-abc123.js'),
+      options?.entrySource ?? 'console.log("ok");',
+      'utf8',
+    );
+    if (options?.includeVendor !== false) {
+      writeFileSync(path.join(assetsDir, 'vendor-def456.js'), 'export const v = 1;', 'utf8');
+    }
+    if (options?.includeOvb !== false) {
+      const ovbBuf = Buffer.alloc(49_765, 0);
+      ovbBuf[0] = 0x50;
+      ovbBuf[1] = 0x4b;
+      ovbBuf[2] = 0x03;
+      ovbBuf[3] = 0x04;
+      writeFileSync(path.join(assetsDir, 'demo-xyz789.ovb'), ovbBuf);
+    }
+    for (const [name, content] of Object.entries(options?.extraJs ?? {})) {
+      writeFileSync(path.join(assetsDir, name), content, 'utf8');
+    }
+    return dir;
+  }
+
+  it('passes when entry chunk is under budget, vendor chunk and demo.ovb exist, and no excluded modules leak', async () => {
+    const dir = createSyntheticDist({
+      entrySource:
+        'const f=["assets/TrustRootDrawer-1234.js"];const d=()=>import("./GgufWorkbenchView-5678.js").then(e=>({default:e.GgufWorkbenchView}));export{f,d};',
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.ovbBytes).toBe(49_765);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when entry chunk exceeds the configured byte limit', async () => {
+    const dir = createSyntheticDist({
+      entrySource: 'x'.repeat(2048),
+    });
+    try {
+      const result = await runValidateBundleBudget(dir, { maxEntryRawBytes: 1024 });
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('excede o limite bruto'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when entry chunk statically contains TrustRootDrawer or GgufWorkbenchView', async () => {
+    const dir = createSyntheticDist({
+      entrySource:
+        'function TrustRootDrawer(){return null;} function GgufWorkbenchView(){return null;}',
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('TrustRootDrawer'))).toBe(true);
+      expect(result.errors.some((err) => err.includes('GgufWorkbenchView'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when DEMO_OVB_BASE64 leaks into any JS chunk or demo.ovb asset is missing', async () => {
+    const dir = createSyntheticDist({
+      includeOvb: false,
+      extraJs: { 'chunk-leak.js': 'export const DEMO_OVB_BASE64 = "UEsDBBQAAAAIAAAAIQASf753";' },
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('DEMO_OVB_BASE64'))).toBe(true);
+      expect(result.errors.some((err) => err.includes('demo-*.ovb'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

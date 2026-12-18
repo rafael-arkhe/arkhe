@@ -4,6 +4,7 @@
  * Plataforma: AURIX TC4x (bare-metal, zero dependências de SO) / host FFI
  */
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -162,7 +163,7 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
                     : SAFETY_STEP_VETO_FAILED;
             } else {
                 step_result.watchdog_tripped = false;
-                step_result.is_awake = true;
+                step_result.is_awake = awake;
                 step_result.halted = false;
                 step_result.status = vetoed ? SAFETY_STEP_VETO_RECOVERED : SAFETY_STEP_OK;
             }

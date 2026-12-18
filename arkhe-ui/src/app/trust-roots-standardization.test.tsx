@@ -81,9 +81,12 @@ const VALID_REPORT: GgufAttestationReport = {
 };
 
 function makeModel(id: string, overrides: Partial<GgufSessionModel> = {}): GgufSessionModel {
+  const handle = `gguf-handle-${id}`;
   return {
     id,
+    handle,
     inspection: {
+      handle,
       path: `/models/${id}`,
       bytes: 4096,
       digest_hex: SAMPLE_DIGEST,
@@ -373,7 +376,7 @@ describe('GGUF Workbench trust root overrides, staleness detection, and session 
 
     expect(ggufMocks.verifyModelAttestation).toHaveBeenCalledTimes(1);
     expect(ggufMocks.verifyModelAttestation).toHaveBeenCalledWith(
-      '/models/llama-3.gguf',
+      'gguf-handle-llama-3.gguf',
       ATTESTATION_JSON_V1,
       OVERRIDE_TRUST_ROOT_JSON,
       EN,
