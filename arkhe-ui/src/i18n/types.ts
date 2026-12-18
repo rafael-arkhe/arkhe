@@ -132,6 +132,12 @@ export interface MessageCatalog {
     };
     readonly proof: {
       readonly optionalBadge: string;
+      readonly stepStatuses: {
+        readonly pass: string;
+        readonly fail: string;
+        readonly pending: string;
+        readonly skipped: string;
+      };
       readonly verdicts: {
         readonly Verified: string;
         readonly Rejected: string;

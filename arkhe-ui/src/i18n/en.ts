@@ -118,6 +118,12 @@ export const EN: MessageCatalog = {
     },
     proof: {
       optionalBadge: 'optional',
+      stepStatuses: {
+        pass: 'Passed',
+        fail: 'Failed',
+        pending: 'Pending',
+        skipped: 'Skipped',
+      },
       verdicts: {
         Verified: 'Verified',
         Rejected: 'Rejected',
