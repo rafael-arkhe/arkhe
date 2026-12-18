@@ -53,6 +53,12 @@ export interface LegacyAttestationPanelProps {
   /** Optional controlled trust root JSON (used by DesktopApp with TrustRootStore). */
   trustRootJson?: string;
   onTrustRootJsonChange?: (value: string) => void;
+  /** Callback acionado ao importar um arquivo de trust root ou pacote combinado via dropzone. */
+  onImportTrustRootFile?: (name: string, trustRootJson: string) => void;
+  /** Callback acionado ao remover um arquivo de trust root ou pacote combinado para restaurar o perfil anterior. */
+  onRevertTrustRootOverride?: () => void;
+  /** Callback acionado ao carregar o exemplo oficial para selecionar o preset de demonstração no shell. */
+  onSelectSampleTrustRoot?: () => void;
   /** External trust root validation error (e.g., from WASM validateTrustRoot in DesktopApp). */
   externalTrustRootError?: string | null;
   /** Optional slot rendered above the manual editor (e.g., DesktopApp Trust Root profile bar). */
