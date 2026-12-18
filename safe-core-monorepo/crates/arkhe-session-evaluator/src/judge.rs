@@ -229,7 +229,7 @@ impl SanitizedTrajectory {
 }
 
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
-    let detection = PromptInjectionDetector::new().detect(&turn.content);
+    let detection = PromptInjectionDetector::shared().detect(&turn.content);
     let injection_detected = detection.verdict != DetectionVerdict::Clean;
     let injection_matches = detection.matches;
 

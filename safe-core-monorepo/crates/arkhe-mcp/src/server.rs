@@ -53,7 +53,7 @@ use crate::tools::{
 /// resposta, e uma chamada não pode influenciar a seguinte.
 #[derive(Debug, Clone)]
 pub struct ArkheMcp {
-    locale: Locale,
+    explicit_locale: Option<Locale>,
     router: Arc<ToolRouter<Self>>,
 }
 
@@ -64,17 +64,32 @@ impl Default for ArkheMcp {
 }
 
 impl ArkheMcp {
-    /// Um servidor com as ferramentas registradas usando o idioma configurado no ambiente.
+    /// Um servidor com as ferramentas registradas resolvendo o idioma dinamicamente
+    /// via `ARKHE_LANG` com cache estático por locale (sem reconstrução por RPC).
     pub fn new() -> Self {
-        Self::with_locale(Locale::from_env())
+        Self {
+            explicit_locale: None,
+            router: Arc::new(Self::localized_tool_router(Locale::from_env())),
+        }
     }
 
     /// Constrói um servidor com o roteador de ferramentas localizado uma única vez
     /// para o `locale` informado.
     pub fn with_locale(locale: Locale) -> Self {
         Self {
-            locale,
+            explicit_locale: Some(locale),
             router: Arc::new(Self::localized_tool_router(locale)),
+        }
+    }
+
+    fn active_locale(&self) -> Locale {
+        self.explicit_locale.unwrap_or_else(Locale::from_env)
+    }
+
+    fn active_router(&self) -> &ToolRouter<Self> {
+        match self.explicit_locale {
+            Some(_) => &self.router,
+            None => Self::cached_tool_router(Locale::from_env()),
         }
     }
 
@@ -268,7 +283,7 @@ impl ArkheMcp {
 
 impl ServerHandler for ArkheMcp {
     fn get_info(&self) -> ServerConfig {
-        Self::server_info_for(self.locale)
+        Self::server_info_for(self.active_locale())
     }
 
     async fn list_tools(
@@ -277,13 +292,13 @@ impl ServerHandler for ArkheMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         Ok(ListToolsResult {
-            tools: self.router.list_all(),
+            tools: self.active_router().list_all(),
             ..Default::default()
         })
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.router.get(name).cloned()
+        self.active_router().get(name).cloned()
     }
 
     async fn call_tool(
@@ -296,7 +311,7 @@ impl ServerHandler for ArkheMcp {
                 CallToolResult::structured_error(err_payload),
             ));
         }
-        self.router
+        self.active_router()
             .call(ToolCallContext::new(self, request, context))
             .await
     }
@@ -305,13 +320,6 @@ impl ServerHandler for ArkheMcp {
 /// Limite máximo de caracteres por campo textual inspecionado na fronteira MCP.
 pub const MAX_MCP_ARGUMENT_TEXT_CHARS: usize = 32_000;
 const MAX_MCP_ARGUMENT_DEPTH: usize = 32;
-
-/// Retorna uma instância compartilhada de [`PromptInjectionDetector`] em cache
-/// para evitar recompilação das expressões regulares a cada chamada `tools/call`.
-fn prompt_detector() -> &'static PromptInjectionDetector {
-    static DETECTOR: OnceLock<PromptInjectionDetector> = OnceLock::new();
-    DETECTOR.get_or_init(PromptInjectionDetector::new)
-}
 
 /// Inspeciona recursivamente todos os campos textuais (chaves e valores) de
 /// `request.arguments` com [`PromptInjectionDetector`] em modo fail-closed.
@@ -324,7 +332,7 @@ fn inspect_mcp_arguments(
     let Some(map) = arguments else {
         return Ok(());
     };
-    let detector = prompt_detector();
+    let detector = PromptInjectionDetector::shared();
     for (key, value) in map {
         inspect_text_field(detector, "argument_key", key)?;
         inspect_json_value(detector, key, value, 0)?;
@@ -883,8 +891,11 @@ mod tests {
             "locales distintos devem manter roteadores localizados independentes"
         );
         assert!(
-            std::ptr::eq(prompt_detector(), prompt_detector()),
-            "prompt_detector() deve reutilizar a mesma instância estática de PromptInjectionDetector"
+            std::ptr::eq(
+                PromptInjectionDetector::shared(),
+                PromptInjectionDetector::shared()
+            ),
+            "PromptInjectionDetector::shared() deve reutilizar a mesma instância estática"
         );
 
         let server = ArkheMcp::new();
@@ -951,7 +962,7 @@ mod tests {
         assert_eq!(listed.len(), TOOLS.len());
 
         let env_router_before = ArkheMcp::cached_tool_router(Locale::from_env());
-        let detector_before = prompt_detector();
+        let detector_before = PromptInjectionDetector::shared();
 
         for id in [3, 4] {
             let benign_call = serde_json::json!({
@@ -1016,10 +1027,53 @@ mod tests {
             env_router_before,
             ArkheMcp::cached_tool_router(Locale::from_env())
         ));
-        assert!(std::ptr::eq(detector_before, prompt_detector()));
+        assert!(std::ptr::eq(
+            detector_before,
+            PromptInjectionDetector::shared()
+        ));
 
         drop(client_write);
         drop(reader);
         let _ = server_task.await;
+
+        // Alternância dinâmica de Locale via ARKHE_LANG continua resolvendo a cada RPC
+        struct EnvGuard {
+            prev: Option<String>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.prev {
+                    Some(v) => std::env::set_var("ARKHE_LANG", v),
+                    None => std::env::remove_var("ARKHE_LANG"),
+                }
+            }
+        }
+        let _guard = EnvGuard {
+            prev: std::env::var("ARKHE_LANG").ok(),
+        };
+
+        std::env::set_var("ARKHE_LANG", "pt-BR");
+        let pt_tool = server
+            .get_tool("arkhe_verify_sha256")
+            .expect("arkhe_verify_sha256 deve existir em pt-BR");
+        let pt_desc = pt_tool.description.as_deref().unwrap_or_default();
+        assert_eq!(
+            pt_desc,
+            t_for(Locale::PtBr, "mcp.tool.verify_sha256.description")
+        );
+
+        std::env::set_var("ARKHE_LANG", "en-US");
+        let en_tool = server
+            .get_tool("arkhe_verify_sha256")
+            .expect("arkhe_verify_sha256 deve existir em en-US");
+        let en_desc = en_tool.description.as_deref().unwrap_or_default();
+        assert_eq!(
+            en_desc,
+            t_for(Locale::EnUs, "mcp.tool.verify_sha256.description")
+        );
+        assert_ne!(
+            pt_desc, en_desc,
+            "alternância dinâmica de ARKHE_LANG deve retornar descrições localizadas distintas"
+        );
     }
 }
