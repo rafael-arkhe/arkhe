@@ -7,8 +7,16 @@ description = "Foundation types, traits, and error handling for Arkhe OS"
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Habilita assinatura com CSPRNG do sistema operacional via `arkhe-pqc-core/sign`.
+pqc-sign = ["arkhe-pqc-core/sign"]
+
 [dependencies]
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
 serde = { workspace = true }
+serde_jcs = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }
 hex = { workspace = true }

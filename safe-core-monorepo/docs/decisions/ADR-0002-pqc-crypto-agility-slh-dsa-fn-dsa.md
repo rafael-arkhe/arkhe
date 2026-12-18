@@ -2,16 +2,17 @@
 
 **Status:** Aprovada
 **Data:** 2026-12-15
-**Relacionada:** [ADR-0001](ADR-0001-two-pqc-crates.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md)
+**Última atualização de estado:** 2026-12-17
+**Relacionada:** [ADR-0001](ADR-0001-two-pqc-crates.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md), [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml)
 
-## Contexto e Auditoria PQC (2026-12-15)
+## Contexto e Auditoria PQC (atualizada em 2026-12-17)
 
-A auditoria pós-quântica de 2026-12-15 avaliou toda a superfície PQC da pilha Arkhe, cobrindo o núcleo Rust compartilhado, os crates consumidores e os contratos on-chain:
+A auditoria pós-quântica inicial de 2026-12-15 e a verificação de entrega da Fase 1 da Trilha A em 2026-12-17 avaliaram toda a superfície PQC da pilha Arkhe, cobrindo o núcleo Rust compartilhado, os crates consumidores internos/externos e os contratos on-chain:
 
-1. **Núcleo Rust (`arkhe-pqc-core`) e crates consumidores:**
-   - `safe-core-monorepo/crates/arkhe-pqc-core` opera em Rust puro (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"` e `fips203 = "0.4"`, com `ZeroizeOnDrop` herdado dos tipos de chave secreta e separação de features (`verify-only`, `sign`, `kem`, `ml-dsa-65`, `ml-dsa-44`).
-   - É consumido por 12 crates do workspace: `arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`.
-   - `arkhe-verify-primitives` centraliza o registro normativo `Fips204Context::ALL` e o envelope multi-suíte `ReceiptEnvelope` (`AKG-CBOR-v1` + `BLAKE3`, `SuiteId::MlDsa65` como padrão e rejeição fail-closed de downgrade).
+1. **Núcleo Rust (`arkhe-pqc-core` `0.2.0`) e crates consumidores:**
+   - `safe-core-monorepo/crates/arkhe-pqc-core` (`0.2.0`) opera em Rust puro (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"`, `fips203 = "0.4"` (opcional) e `fips205 = "0.4"` (opcional), com `ZeroizeOnDrop` herdado dos tipos de chave secreta, matriz completa de features (`std`, `verify-only`, `sign`, `kem`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `slh-dsa`, `legacy-fips204-context-audit`) e pipeline de empacotamento/release em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml).
+   - É consumido por 12 crates internos do workspace (`arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`) e por 3 repositórios satélites externos (`arkhe-chain` e `arkhe-solana` como consumidores diretos de `slh-dsa`, além de `quadratic-agi` via `arkhe-verify-primitives` com `[patch]` transitório para `arkhe-pqc-core` após a remoção de `arkhe-agi-p2p` em `quadratic-agi#422`).
+   - `arkhe-verify-primitives` (`0.2.0`) centraliza o registro normativo `Fips204Context::ALL` e o envelope multi-suíte `ReceiptEnvelope` (`AKG-CBOR-v1` + `BLAKE3`, rejeição fail-closed de downgrade) com os rótulos canônicos de `SuiteId::as_str()`: `ml-dsa-65` (`SuiteId::MlDsa65 = 1`, padrão), `ml-dsa-44` (`SuiteId::MlDsa44 = 2`, legado RBB), `ed25519` (`SuiteId::Ed25519 = 3`, legado) e `slh-dsa-sha2-128s` (`SuiteId::SlhDsaSha2_128s = 4`, opt-in da Trilha A).
 2. **Contratos on-chain auditados:**
    - **Solidity / EVM:** `PQCVerifier.sol` (verificação ECDSA on-chain combinada com atestação de oráculo off-chain, sem precompile ML-DSA inexistente), `SignatureVerifierRouter.sol` e `PqStarkVerifierAdapter.sol` (verificação indireta via provas STARK/zkVM).
    - **CosmWasm (`arkhe-chain`):** `receipt-anchor` e `proof-scheme-router` (roteamento declarativo por esquema de prova e ancoragem de compromissos/recibos).
@@ -57,20 +58,20 @@ Adota-se uma arquitetura de agilidade criptográfica em três frentes explícita
 | `SLH-DSA-SHA2-128s` | NIST FIPS 205 | Baseada em hash (stateless) | `32 B` | `7.856 B` | **Trilha A (opt-in)** — raiz, recuperação, governança L4, releases/firmware, contingência `ReceiptEnvelope` | Off-chain / zkVM / STARK (nunca direta em EVM/Solana) |
 | `FN-DSA-512` (Falcon) | Rascunho FIPS 206 | Lattice (NTRU) | `897 B` | `666 B` | **Trilha B (adiada)** — bloqueada até FIPS 206 final + crate Rust puro `no_std` auditado | N/A (não adotada; `897 + 666 = 1.563 B > 1.232 B/tx` Solana) |
 
-## Evidências de Testes Verificados (2026-12-15)
+## Evidências de Testes Verificados (2026-12-17)
 
 Estado verificado localmente nos crates PQC do repositório `rafael-arkhe/arkhe`:
 
 | Crate | Comando | Resultado verificado |
 |---|---|---|
-| `arkhe-pqc-core` | `cargo test -p arkhe-pqc-core --all-features` | 5/5 testes aprovados (vetores determinísticos ML-DSA-44/65, rejeição fail-closed de contexto vazio e `> 255 B`, ML-KEM-768/1024) |
+| `arkhe-pqc-core` | `cargo test -p arkhe-pqc-core --all-features` | 8/8 testes aprovados (vetores determinísticos ML-DSA-44/65, SLH-DSA-SHA2-128s via `fips205`, rejeição fail-closed de contexto vazio e `> 255 B`, auditoria legada opt-in `legacy-fips204-context-audit`, ML-KEM-768/1024) |
 | `arkhe-crypto-pqc` | `cargo test -p arkhe-crypto-pqc` | 18/18 testes aprovados (assinatura híbrida Ed25519 + ML-DSA-65, contexto obrigatório sem fallback vazio, ML-KEM-1024) |
 | `arkhe-pqc` | `cargo test -p arkhe-pqc` | 12/12 testes aprovados (rejeição estrita de contexto legado, ML-DSA-65, ML-KEM-768, rotação/revogação) |
 | `arkhe-pqc-identity` | `cargo test -p arkhe-pqc-identity` | 16/16 testes aprovados (1 unitário + 10 KAT + 5 testes de zeroização `miri_zeroize`) |
-| `arkhe-verify-primitives` | `cargo test -p arkhe-verify-primitives --all-features` | 34/34 testes aprovados (29 unitários + 2 `fips204_docs_conformance` + 2 `multi_suite_golden` + 1 `unified_golden_vectors`) |
+| `arkhe-verify-primitives` | `cargo test -p arkhe-verify-primitives --all-features` | 37/37 testes aprovados (30 unitários + 2 `fips204_docs_conformance` + 4 `multi_suite_golden` + 1 `unified_golden_vectors`, cobrindo `SuiteId::SlhDsaSha2_128s = 4`) |
 
-## Pendências e Ações de Convergência
+## Estado das Ações de Convergência e Entregas (2026-12-17)
 
-- **Pendência P0 (cross-repo):** remover o caminho legado `LegacyEmpty` em `rafael-arkhe/arkhe-solana` e `rafael-arkhe/arkhe-os` para que todos os verificadores do ecossistema apliquem exclusivamente a política fail-closed de contexto FIPS 204 não vazio.
-- **Encerramento de auditoria legada (*sunset*):** remover definitivamente as features opt-in `legacy-fips204-context-audit` e `legacy-empty-ctx-verify` após `2027-06-30` (ticket `ARKHE-FIPS204-LEGACY-SUNSET`), conforme `docs/FIPS-204-CONTEXTOS.md`.
-- **Implementação futura da Trilha A:** quando ativada, a integração de `SLH-DSA-SHA2-128s` deve entrar por feature opt-in dedicada em `arkhe-pqc-core` (Rust puro, `#![deny(unsafe_code)]`, `no_std`-ready) e novo discriminante explícito em `arkhe_verify_primitives::SuiteId`, mantendo `SuiteId::MlDsa65` como padrão.
+- **P0 `LegacyEmpty` (CONCLUÍDA em 2026-12-17):** todos os caminhos de aceitação em produção de `LegacyEmpty` foram removidos em `rafael-arkhe/arkhe-solana` (0 ocorrências em `arkhe-attestation`) e em `rafael-arkhe/arkhe-os` (restando apenas teste negativo de rejeição de downgrade em `arkhe-os-verify`). Todos os verificadores ativos do ecossistema aplicam exclusivamente a política fail-closed de contexto FIPS 204 não vazio.
+- **Trilha A — Fase 1 `SLH-DSA-SHA2-128s` (ENTREGUE em 2026-12-17):** `arkhe-pqc-core` `0.2.0` (`feature = "slh-dsa"`, `fips205 = "0.4"`), `SuiteId::SlhDsaSha2_128s = 4` (`slh-dsa-sha2-128s`) em `arkhe-verify-primitives` e os consumidores da Fase 1 foram integrados nos PRs mesclados `rafael-arkhe/arkhe#569`, `rafael-arkhe/arkhe-chain#788`, `rafael-arkhe/arkhe-solana#179` e `rafael-arkhe/quadratic-agi#411` (com remoção subsequente de `arkhe-agi-p2p` em `rafael-arkhe/quadratic-agi#422`), mantendo `SuiteId::MlDsa65` como padrão.
+- **Encerramento de auditoria legada (*sunset*, ativa até `2027-06-30`):** remover definitivamente as features opt-in `legacy-fips204-context-audit` e `legacy-empty-ctx-verify` após `2027-06-30` (ticket `ARKHE-FIPS204-LEGACY-SUNSET`), conforme [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md).

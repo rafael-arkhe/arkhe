@@ -3367,6 +3367,7 @@ footer > span {
   align-items: center;
   gap: 12px;
   padding: 9px 12px;
+  border: 1px solid transparent;
   border-radius: 8px;
   color: var(--arkhe-on-surface);
   text-decoration: none;
@@ -3376,7 +3377,8 @@ footer > span {
   background: var(--arkhe-surface-low);
 }
 .arkhe-launcher-item.active {
-  background: #f0f5ff;
+  background: var(--arkhe-secondary-container);
+  border: 1px solid var(--arkhe-primary);
 }
 .arkhe-launcher-icon {
   width: 32px;

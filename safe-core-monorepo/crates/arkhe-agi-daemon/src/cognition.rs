@@ -6,7 +6,7 @@
 //! por avaliador fixado ou dry-run isolado sem efeitos colaterais em `arkhe-agent-vm`,
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -414,14 +414,42 @@ impl AttestedDryRunVerifier {
         let _ = dry_run_manager.destroy_vm(&vm.id).await;
         let measured_metrics = dry_run_result?;
 
-        let mut digest_hasher = blake3::Hasher::new();
-        digest_hasher.update(b"arkhe-agi-daemon:dry-run-attestation:v1:");
-        digest_hasher.update(payload_digest.payload_digest.as_bytes());
-        digest_hasher.update(&measured_metrics.safety.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.utility.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.capability.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.violations.to_le_bytes());
-        let attestation_digest_hex = hex::encode(digest_hasher.finalize().as_bytes());
+        #[derive(Serialize)]
+        struct CanonicalDryRunAttestation<'a> {
+            schema_version: u16,
+            payload_digest: &'a str,
+            safety_e6: arkhe_core::canonical_receipt::MicroUnit,
+            utility_e6: arkhe_core::canonical_receipt::MicroUnit,
+            capability_e6: arkhe_core::canonical_receipt::MicroUnit,
+            violations: u64,
+        }
+
+        let canonical_dry_run = CanonicalDryRunAttestation {
+            schema_version: 2,
+            payload_digest: &payload_digest.payload_digest,
+            safety_e6: arkhe_core::canonical_receipt::MicroUnit::from_unit_interval(
+                "safety",
+                measured_metrics.safety,
+            )
+            .map_err(|e| DaemonError::Cognition(e.to_string()))?,
+            utility_e6: arkhe_core::canonical_receipt::MicroUnit::from_unit_interval(
+                "utility",
+                measured_metrics.utility,
+            )
+            .map_err(|e| DaemonError::Cognition(e.to_string()))?,
+            capability_e6: arkhe_core::canonical_receipt::MicroUnit::from_unit_interval(
+                "capability",
+                measured_metrics.capability,
+            )
+            .map_err(|e| DaemonError::Cognition(e.to_string()))?,
+            violations: measured_metrics.violations,
+        };
+        let digest = arkhe_core::canonical_receipt::hash_canonical_jcs(
+            b"arkhe-agi-daemon-dry-run-v2",
+            &canonical_dry_run,
+        )
+        .map_err(|e| DaemonError::Cognition(e.to_string()))?;
+        let attestation_digest_hex = hex::encode(digest);
         let attestation_id = format!("dry-run-{}", &attestation_digest_hex[..16]);
 
         Ok(VerifiedAttestation {
@@ -938,8 +966,12 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier`.
+        // 4. Verifica cada passo planejado via `PromptSafetyVerifier` (deduplicando passos idênticos).
+        let mut verified_steps: HashSet<&str> = HashSet::new();
         for (idx, step) in planned_steps.iter().enumerate() {
+            if verified_steps.contains(step.as_str()) {
+                continue;
+            }
             if let SafetyVerdict::Rejected(reason) =
                 self.prompt_verifier.verify("planned_step", step).await
             {
@@ -947,6 +979,7 @@ impl CognitiveStage {
                     "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
                 )));
             }
+            verified_steps.insert(step.as_str());
         }
 
         let plan_summary = format!(
@@ -1024,13 +1057,13 @@ mod tests {
     use crate::attestation::{
         AttestationVerifierConfig, MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation,
     };
+    use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey};
     use arkhe_rsi::RegistryBackend;
-    use ed25519_dalek::SigningKey;
 
-    fn build_verifier(key_id: &str, signing_key: &SigningKey) -> Arc<AttestationVerifier> {
+    fn build_verifier(key_id: &str, signing_key: &MlDsa65PrivateKey) -> Arc<AttestationVerifier> {
         let pinned = PinnedEvaluatorKey {
             key_id: key_id.to_string(),
-            public_key_hex: hex::encode(signing_key.verifying_key().as_bytes()),
+            public_key_hex: hex::encode(signing_key.public_key().to_bytes()),
         };
         Arc::new(
             AttestationVerifier::new(vec![pinned], AttestationVerifierConfig::default())
@@ -1040,7 +1073,7 @@ mod tests {
 
     fn build_signed_rsi_attestation(
         key_id: &str,
-        signing_key: &SigningKey,
+        signing_key: &MlDsa65PrivateKey,
         attestation_id: &str,
         nonce: &str,
         intent: &str,
@@ -1072,15 +1105,16 @@ mod tests {
             issued_at: now_secs,
             signature: Vec::new(),
         };
-        att.sign_with_key(signing_key);
+        att.sign_with_key(signing_key)
+            .expect("assinatura ML-DSA-65 válida");
         att
     }
 
     #[tokio::test]
     async fn seam_cognitive_stage_persists_through_sled_backend() {
         let dir = tempfile::tempdir().expect("tempdir para sled do CognitiveStage");
-        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let key_id = "seam-eval-ed25519-v1";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[7u8; 32]);
+        let key_id = "seam-eval-mldsa65-v2";
         let intent_1 = "Avaliar proposta RSI inicial com persistência em sled.";
         let intent_2 = "Avaliar segunda proposta RSI após reinício do CognitiveStage.";
 
@@ -1254,8 +1288,8 @@ mod tests {
             records: StdMutex::new(Vec::new()),
         };
 
-        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
-        let key_id = "blocking-regression-ed25519-v1";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[11u8; 32]);
+        let key_id = "blocking-regression-mldsa65-v2";
         let verifier = build_verifier(key_id, &signing_key);
         let engine =
             DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
@@ -1314,7 +1348,9 @@ mod tests {
             0.93,
         );
         non_rsi_att.measured_rsi = None;
-        non_rsi_att.sign_with_key(&signing_key);
+        non_rsi_att
+            .sign_with_key(&signing_key)
+            .expect("assinatura ML-DSA-65 válida");
 
         let non_rsi_proposal = tokio::time::timeout(
             Duration::from_secs(2),
@@ -1349,8 +1385,9 @@ mod tests {
         use std::collections::HashSet;
 
         let dir = tempfile::tempdir().expect("tempdir para concorrência RSI em sled");
-        let signing_key = SigningKey::from_bytes(&[13u8; 32]);
-        let key_id = "concurrent-rsi-ed25519-v1";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[13u8; 32]);
+        let signing_key = Arc::new(signing_key);
+        let key_id = "concurrent-rsi-mldsa65-v2";
         let total_calls = 8usize;
 
         let returned_hashes: HashSet<String> = {
@@ -1370,7 +1407,7 @@ mod tests {
             let mut handles = Vec::with_capacity(total_calls);
             for idx in 0..total_calls {
                 let stage_clone = Arc::clone(&stage);
-                let key_clone = signing_key.clone();
+                let key_clone = Arc::clone(&signing_key);
                 handles.push(tokio::spawn(async move {
                     let intent = format!("Proposta RSI paralela #{idx} com persistência em sled.");
                     let att = build_signed_rsi_attestation(
@@ -1437,8 +1474,8 @@ mod tests {
     #[tokio::test]
     async fn rejected_rsi_append_preserves_iteration_counter_and_last_hash() {
         let dir = tempfile::tempdir().expect("tempdir para teste de rejeição RSI");
-        let signing_key = SigningKey::from_bytes(&[17u8; 32]);
-        let key_id = "reject-rsi-ed25519-v1";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[17u8; 32]);
+        let key_id = "reject-rsi-mldsa65-v2";
         let verifier = build_verifier(key_id, &signing_key);
         let engine =
             DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
@@ -1737,8 +1774,9 @@ mod tests {
     #[ignore = "benchmark manual de latência p95 sob carga concorrente de flush no sled"]
     async fn bench_non_rsi_propose_p95_during_sled_rsi_flushes() {
         let dir = tempfile::tempdir().expect("tempdir para benchmark sled");
-        let signing_key = SigningKey::from_bytes(&[9u8; 32]);
-        let key_id = "bench-eval-ed25519-v1";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[9u8; 32]);
+        let signing_key = Arc::new(signing_key);
+        let key_id = "bench-eval-mldsa65-v2";
         let verifier = build_verifier(key_id, &signing_key);
         let engine =
             DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
@@ -1752,7 +1790,7 @@ mod tests {
         for worker in 0..2usize {
             let stage_clone = Arc::clone(&stage);
             let done_clone = Arc::clone(&done);
-            let key_clone = signing_key.clone();
+            let key_clone = Arc::clone(&signing_key);
             rsi_handles.push(tokio::spawn(async move {
                 let mut i = 0u64;
                 while !done_clone.load(std::sync::atomic::Ordering::Relaxed) && i < 60 {
@@ -1799,7 +1837,8 @@ mod tests {
                 0.92,
             );
             att.measured_rsi = None;
-            att.sign_with_key(&signing_key);
+            att.sign_with_key(&signing_key)
+                .expect("assinatura ML-DSA-65 válida");
 
             let start = std::time::Instant::now();
             let proposal = stage

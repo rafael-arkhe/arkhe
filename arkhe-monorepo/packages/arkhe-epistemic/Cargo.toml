@@ -2,13 +2,17 @@
 name = "arkhe-epistemic"
 version = "0.1.0"
 edition = "2021"
-description = "Módulo epistémico do ARKHE — verificação aritmética e ponte Lean"
+description = "Módulo epistêmico do ARKHE — disciplina τ, typestate, AuditLog determinístico, HumanBoundary e ponte Lean"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = ["std"]
+std = ["serde/std", "num-bigint/std", "num-traits/std"]
+
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-num-bigint = "0.4"
-num-traits = "0.2"
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+num-bigint = { version = "0.4", default-features = false }
+num-traits = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"

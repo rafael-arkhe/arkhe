@@ -114,6 +114,20 @@ jobs:
         findings = self._audit_yaml("release.yml", wf)
         self.assertEqual([f.rule for f in findings], ["release-cancel-in-progress"])
 
+    def test_workflow_hygiene_caller_exists_and_invokes_reusable_guard(self) -> None:
+        caller = cwh.DEFAULT_WORKFLOWS_DIR / "workflow-hygiene.yml"
+        self.assertTrue(
+            caller.is_file(),
+            f"Caller workflow ausente: {caller}",
+        )
+        content = caller.read_text(encoding="utf-8")
+        self.assertIn(
+            "./.github/workflows/reusable-workflow-hygiene.yml",
+            content,
+            "workflow-hygiene.yml deve invocar ./.github/workflows/reusable-workflow-hygiene.yml",
+        )
+        self.assertEqual(cwh.audit_workflow_file(caller), [])
+
 
 if __name__ == "__main__":
     unittest.main()

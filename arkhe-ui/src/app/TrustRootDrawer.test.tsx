@@ -11,6 +11,7 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { TrustRootsView } from './TrustRootsView';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
@@ -58,12 +59,12 @@ function FocusRestoreHarness() {
 }
 
 function ProfileSwitchTrigger() {
-  const { createProfile } = useTrustRoots();
+  const { createSessionProfile } = useTrustRoots();
   return (
     <button
       type="button"
       data-testid="activate-empty-session-profile"
-      onClick={() => createProfile('Empty Root', '[]', undefined, true)}
+      onClick={() => createSessionProfile('Empty Root', '[]', true)}
     >
       Activate empty
     </button>
@@ -94,6 +95,51 @@ function ValidationSyncHarness({ verifyApi }: { verifyApi: VerifyApi }) {
         </TrustRootProvider>
       </ThemeProvider>
     </LocaleProvider>
+  );
+}
+
+function SessionHarness({ verifyApi, sessionJson }: { verifyApi: VerifyApi; sessionJson: string }) {
+  const { activeProfile, sessionProfiles, customProfiles, createSessionProfile, selectProfile } =
+    useTrustRoots();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  return (
+    <>
+      <div data-testid="active-profile-id">{activeProfile.id}</div>
+      <div data-testid="active-profile-readonly">{String(activeProfile.readonly)}</div>
+      <div data-testid="session-count">{sessionProfiles.length}</div>
+      <div data-testid="custom-count">{customProfiles.length}</div>
+      <button
+        type="button"
+        data-testid="select-dev-preset"
+        onClick={() => selectProfile(DEV_LOCAL_PRESET_ID)}
+      >
+        Select dev
+      </button>
+      <button
+        type="button"
+        data-testid="create-session-1"
+        onClick={() => createSessionProfile('Dropped Session Root', sessionJson, true)}
+      >
+        Create session 1
+      </button>
+      <button
+        type="button"
+        data-testid="create-session-2"
+        onClick={() => createSessionProfile('Promotable Session Root', sessionJson, true)}
+      >
+        Create session 2
+      </button>
+      <button type="button" data-testid="open-drawer" onClick={() => setDrawerOpen(true)}>
+        Open drawer
+      </button>
+      <TrustRootDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        verifyApi={verifyApi}
+      />
+      <TrustRootsView verifyApi={verifyApi} />
+    </>
   );
 }
 
@@ -453,5 +499,147 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(getStripStatus()?.className).toContain('ovb-pill--warning');
     expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.summaryBar.unverified);
     expect(getDrawerStatus()?.className).toContain('ovb-pill--warning');
+  });
+
+  it('displays read-only session profile in drawer with inspect, promote, and dismiss actions', async () => {
+    const SESSION_KEY = '11'.repeat(32);
+    const SESSION_JSON = JSON.stringify([SESSION_KEY]);
+    const verifyApi = createMockVerifyApi(async () => ({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['1111…1111'],
+      error: null,
+    }));
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <TrustRootProvider verifyApi={verifyApi}>
+            <SessionHarness verifyApi={verifyApi} sessionJson={SESSION_JSON} />
+          </TrustRootProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    // Switch to dev-local first so we can verify previousProfileId restoration on dismiss
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="select-dev-preset"]',
+      ) as HTMLButtonElement,
+    );
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="create-session-1"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const sessionId1 =
+      container.querySelector('[data-testid="active-profile-id"]')?.textContent ?? '';
+    expect(sessionId1.startsWith('session-')).toBe(true);
+    expect(container.querySelector('[data-testid="active-profile-readonly"]')?.textContent).toBe(
+      'true',
+    );
+    expect(container.querySelector('[data-testid="session-count"]')?.textContent).toBe('1');
+
+    // Verify TrustRootSelector includes active session profile and disables Rename
+    const profileSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    );
+    expect(profileSelect).not.toBeNull();
+    expect(profileSelect?.value).toBe(sessionId1);
+    const optionValues = Array.from(profileSelect?.options ?? []).map((opt) => opt.value);
+    expect(optionValues).toContain(sessionId1);
+    const selectorRenameBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-rename-btn"]',
+    );
+    expect(selectorRenameBtn?.disabled).toBe(true);
+
+    // Verify TrustRootsView renders session textarea as readOnly with session banner and duplicate action
+    const viewTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
+    );
+    expect(viewTextarea?.readOnly).toBe(true);
+    expect(
+      container.querySelector('[data-testid="trust-root-readonly-banner"]')?.textContent,
+    ).toContain(EN.trustRoots.view.sessionReadOnlyNotice);
+    expect(container.querySelector('[data-testid="trust-root-duplicate-btn"]')).not.toBeNull();
+
+    // Open drawer and verify Session Profiles section with inspect, export, promote, duplicate, and dismiss
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="open-drawer"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const sessionSection = container.querySelector('[data-testid="trust-root-session-section"]');
+    expect(sessionSection).not.toBeNull();
+    expect(sessionSection?.textContent).toContain(EN.trustRoots.drawer.sessionSectionTitle);
+
+    const readonlyTextarea = container.querySelector<HTMLTextAreaElement>(
+      `[data-testid="trust-root-readonly-json-${sessionId1}"]`,
+    );
+    expect(readonlyTextarea).not.toBeNull();
+    expect(readonlyTextarea?.readOnly).toBe(true);
+    expect(readonlyTextarea?.getAttribute('aria-readonly')).toBe('true');
+
+    expect(
+      container.querySelector(`[data-testid="trust-root-readonly-viewer-${sessionId1}"]`)
+        ?.textContent,
+    ).toContain(EN.trustRoots.drawer.sessionReadOnlyNotice);
+    expect(
+      container.querySelector(`[data-testid="trust-root-duplicate-${sessionId1}"]`),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(`[data-testid="trust-root-export-${sessionId1}"]`),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(`[data-testid="trust-root-promote-${sessionId1}"]`),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(`[data-testid="trust-root-dismiss-${sessionId1}"]`),
+    ).not.toBeNull();
+    // No broken edit or rename controls on session profiles
+    expect(container.querySelector(`[data-testid="trust-root-edit-${sessionId1}"]`)).toBeNull();
+    expect(container.querySelector(`[data-testid="trust-root-rename-${sessionId1}"]`)).toBeNull();
+
+    // Dismiss removes session profile from sessionProfiles and restores previousProfileId
+    click(
+      container.querySelector<HTMLButtonElement>(
+        `[data-testid="trust-root-dismiss-${sessionId1}"]`,
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="session-count"]')?.textContent).toBe('0');
+    expect(container.querySelector('[data-testid="trust-root-session-section"]')).toBeNull();
+    expect(container.querySelector('[data-testid="active-profile-id"]')?.textContent).toBe(
+      DEV_LOCAL_PRESET_ID,
+    );
+
+    // Create a second session profile and promote it to a permanent custom profile
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="create-session-2"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    const sessionId2 =
+      container.querySelector('[data-testid="active-profile-id"]')?.textContent ?? '';
+    expect(sessionId2.startsWith('session-')).toBe(true);
+
+    click(
+      container.querySelector<HTMLButtonElement>(
+        `[data-testid="trust-root-promote-${sessionId2}"]`,
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="session-count"]')?.textContent).toBe('0');
+    expect(container.querySelector('[data-testid="custom-count"]')?.textContent).toBe('1');
+    expect(container.querySelector('[data-testid="active-profile-readonly"]')?.textContent).toBe(
+      'false',
+    );
   });
 });
