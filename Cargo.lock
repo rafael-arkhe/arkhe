@@ -373,9 +373,11 @@ dependencies = [
  "arkhe-agi",
  "arkhe-agi-daemon",
  "arkhe-agi-lean-bridge",
+ "arkhe-epistemic",
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-orchestrator-gate",
  "arkhe-pqc-core",
  "arkhe-prompt-detector",
  "arkhe-rsi",
@@ -1094,6 +1096,7 @@ dependencies = [
 name = "arkhe-orchestrator-gate"
 version = "0.1.0"
 dependencies = [
+ "arkhe-epistemic",
  "arkhe-field-stability",
  "arkhe-lean-bridge",
  "arkhe-pqc-core",
@@ -1185,6 +1188,7 @@ dependencies = [
  "arkhe-inference",
  "arkhe-safe-core",
  "async-trait",
+ "blake3",
  "regex",
  "serde",
  "serde_json",

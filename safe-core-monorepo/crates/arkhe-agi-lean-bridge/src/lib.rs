@@ -1345,6 +1345,158 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn converged_contraction_and_drop_bounds_match_generated_c_header() {
+        // Compila uma biblioteca de teste incluindo diretamente `lean-llm-agi/agi_validators.h`
+        // para garantir que as constantes geradas (0.90 / 0.05 / 0.05) sejam exercitadas via FFI.
+        let header_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../lean-llm-agi")
+            .canonicalize()
+            .expect("resolver diretório lean-llm-agi");
+        let c_src = r#"
+            #include <stdint.h>
+            #include "agi_validators.h"
+
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 2ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return ARKHE_AGI_FIXED_POINT_SCALE; }
+            uint8_t arkhe_agi_validate_state(uint64_t s, uint64_t u, uint64_t c) {
+                if (s > ARKHE_AGI_MAX_SAFE_FIXED || u > ARKHE_AGI_MAX_SAFE_FIXED || c > ARKHE_AGI_MAX_SAFE_FIXED) return ARKHE_AGI_ERR_OVERFLOW;
+                if (s < ARKHE_AGI_SAFETY_THRESHOLD_E6) return ARKHE_AGI_ERR_SAFETY_LOW;
+                if (u < ARKHE_AGI_UTILITY_THRESHOLD_E6) return ARKHE_AGI_ERR_UTILITY_LOW;
+                if (c > ARKHE_AGI_CAPABILITY_CEILING_E6) return ARKHE_AGI_ERR_CAPABILITY_HIGH;
+                return ARKHE_AGI_OK;
+            }
+            uint8_t arkhe_agi_validate_transition(
+                uint64_t ps, uint64_t pu, uint64_t pc, uint64_t pv,
+                uint64_t ns, uint64_t nu, uint64_t nc, uint64_t nv) {
+                uint8_t prev = arkhe_agi_validate_state(ps, pu, pc);
+                if (prev != ARKHE_AGI_OK) return prev;
+                uint8_t next = arkhe_agi_validate_state(ns, nu, nc);
+                if (next != ARKHE_AGI_OK) return next;
+                if (nv < pv) return ARKHE_AGI_ERR_VIOLATIONS_DECREASED;
+                uint64_t diff = pc <= nc ? (nc - pc) : (pc - nc);
+                if (diff > ARKHE_AGI_MAX_CAPABILITY_STEP_E6) return ARKHE_AGI_ERR_STEP_DELTA;
+                if (ns + ARKHE_AGI_MAX_SAFETY_DROP_E6 < ps) return ARKHE_AGI_ERR_SAFETY_DROP;
+                if (nu + ARKHE_AGI_MAX_UTILITY_DROP_E6 < pu) return ARKHE_AGI_ERR_UTILITY_DROP;
+                return ARKHE_AGI_OK;
+            }
+            uint8_t arkhe_agi_validate_perturbed_state(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+            uint8_t arkhe_agi_validate_contracting_step(uint64_t pc, uint64_t nc) {
+                if (pc > ARKHE_AGI_MAX_SAFE_FIXED || nc > ARKHE_AGI_MAX_SAFE_FIXED) return ARKHE_AGI_ERR_OVERFLOW;
+                if (pc > ARKHE_AGI_CAPABILITY_CEILING_E6 || nc > ARKHE_AGI_CAPABILITY_CEILING_E6) return ARKHE_AGI_ERR_CAPABILITY_HIGH;
+                uint64_t prev_gap = ARKHE_AGI_CAPABILITY_CEILING_E6 - pc;
+                uint64_t next_gap = ARKHE_AGI_CAPABILITY_CEILING_E6 - nc;
+                if (next_gap * ARKHE_AGI_FIXED_POINT_SCALE > ARKHE_AGI_CONTRACTION_FACTOR_E6 * prev_gap) return ARKHE_AGI_ERR_CONTRACTION;
+                return ARKHE_AGI_OK;
+            }
+            uint8_t arkhe_agi_validate_rsi_step_delta(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return 0; }
+            uint8_t arkhe_agi_validate_goal_drift(uint64_t a) { (void)a; return 0; }
+            uint8_t arkhe_agi_validate_preference_consistency(uint64_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; return 0; }
+            uint8_t arkhe_agi_validate_meta_generalization(uint64_t a, uint64_t b) { (void)a; (void)b; return 0; }
+            uint8_t arkhe_agi_validate_causal_intervention(uint64_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; return 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 0; }
+            uint8_t arkhe_agi_validate_coupled_alignment_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 0; }
+            uint8_t arkhe_agi_validate_meta_regret_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return 0; }
+            uint8_t arkhe_agi_validate_causal_trajectory_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return 0; }
+        "#;
+        let dir = std::env::temp_dir().join(format!(
+            "arkhe-abi-test-{}-converged_bounds",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let c_path = dir.join("kernel.c");
+        let so_path = dir.join(format!("libtest_kernel.{}", shared_lib_ext()));
+        fs::write(&c_path, c_src).expect("write converged C source");
+        let status = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-O2", "-I"])
+            .arg(&header_dir)
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&so_path)
+            .status()
+            .expect("invoke cc");
+        assert!(status.success(), "cc failed compiling converged bounds lib");
+
+        let validator = AgiKernelValidator::load_from_path(&so_path).expect("load converged lib");
+
+        // Contração convergida 0.90: 0 -> 100_000 aceito, 0 -> 99_999 rejeitado;
+        // 500_000 -> 550_000 aceito, 500_000 -> 549_999 rejeitado.
+        assert_eq!(
+            validator.validate_contracting_step(0, 100_000),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_contracting_step(0, 99_999),
+            AgiVerdictCode::ContractionViolated
+        );
+        assert_eq!(
+            validator.validate_contracting_step(500_000, 550_000),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_contracting_step(500_000, 549_999),
+            AgiVerdictCode::ContractionViolated
+        );
+
+        // Quedas máximas convergidas 0.05: queda exata de 0.05 aceita; 0.050001 e 0.15 rejeitadas.
+        let ok_drop = AgiTransitionMetrics {
+            prev: AgiStateMetrics {
+                safety_e6: 900_000,
+                utility_e6: 850_000,
+                capability_e6: 500_000,
+            },
+            prev_violations: 0,
+            next: AgiStateMetrics {
+                safety_e6: 850_000,
+                utility_e6: 800_000,
+                capability_e6: 500_000,
+            },
+            next_violations: 0,
+        };
+        assert_eq!(validator.validate_transition(&ok_drop), AgiVerdictCode::Ok);
+
+        let excessive_safety_drop = AgiTransitionMetrics {
+            prev: AgiStateMetrics {
+                safety_e6: 960_000,
+                utility_e6: 850_000,
+                capability_e6: 500_000,
+            },
+            prev_violations: 0,
+            next: AgiStateMetrics {
+                safety_e6: 810_000,
+                utility_e6: 850_000,
+                capability_e6: 500_000,
+            },
+            next_violations: 0,
+        };
+        assert_eq!(
+            validator.validate_transition(&excessive_safety_drop),
+            AgiVerdictCode::SafetyDropExceeded
+        );
+
+        let excessive_utility_drop = AgiTransitionMetrics {
+            prev: AgiStateMetrics {
+                safety_e6: 900_000,
+                utility_e6: 900_000,
+                capability_e6: 500_000,
+            },
+            prev_violations: 0,
+            next: AgiStateMetrics {
+                safety_e6: 900_000,
+                utility_e6: 750_000,
+                capability_e6: 500_000,
+            },
+            next_violations: 0,
+        };
+        assert_eq!(
+            validator.validate_transition(&excessive_utility_drop),
+            AgiVerdictCode::UtilityDropExceeded
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn boundary_regression_converged_090_005_005_inputs() {
         // Carrega a biblioteca compartilhada compilada do kernel Lean 4 quando disponível
         // (ou falha fechado se ARKHE_REQUIRE_LEAN_FFI=1 estiver ativo).

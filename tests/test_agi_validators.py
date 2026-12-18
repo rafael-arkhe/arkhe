@@ -201,17 +201,7 @@ class TestLeanAgiValidators(unittest.TestCase):
         )
 
     def test_validate_contracting_step(self) -> None:
-        # prev=0.00 (gap=1.00), next=0.10 (gap=0.90 = 0.9 * 1.00) -> aceito
-        self.assertEqual(
-            agi_validators.validate_agi_contracting_step_e6(0, 100_000),
-            agi_validators.AGI_OK,
-        )
-        # prev=0.00 (gap=1.00), next=0.099999 (gap=0.900001 > 0.90) -> rejeitado
-        self.assertEqual(
-            agi_validators.validate_agi_contracting_step_e6(0, 99_999),
-            agi_validators.AGI_ERR_CONTRACTION,
-        )
-        # prev=0.50 (gap=0.50), next=0.55 (gap=0.45 = 0.9 * 0.50) -> aceito
+        # prev=0.50 (gap=0.50), next=0.55 (gap=0.45 = 0.90 * 0.50) -> aceito
         self.assertEqual(
             agi_validators.validate_agi_contracting_step_e6(500_000, 550_000),
             agi_validators.AGI_OK,
@@ -219,6 +209,16 @@ class TestLeanAgiValidators(unittest.TestCase):
         # prev=0.50 (gap=0.50), next=0.549999 (gap=0.450001 > 0.45) -> rejeitado
         self.assertEqual(
             agi_validators.validate_agi_contracting_step_e6(500_000, 549_999),
+            agi_validators.AGI_ERR_CONTRACTION,
+        )
+        # prev=0.00 (gap=1.00), next=0.10 (gap=0.90 = 0.90 * 1.00) -> aceito
+        self.assertEqual(
+            agi_validators.validate_agi_contracting_step_e6(0, 100_000),
+            agi_validators.AGI_OK,
+        )
+        # prev=0.00 (gap=1.00), next=0.099999 (gap=0.900001 > 0.90) -> rejeitado
+        self.assertEqual(
+            agi_validators.validate_agi_contracting_step_e6(0, 99_999),
             agi_validators.AGI_ERR_CONTRACTION,
         )
         # Acima do teto constitucional -> rejeitado

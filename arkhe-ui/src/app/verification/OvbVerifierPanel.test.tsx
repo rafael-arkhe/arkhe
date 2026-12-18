@@ -12,7 +12,7 @@ import {
   TRUST_ROOT_STORAGE_KEY,
   TRUST_ROOT_STORAGE_VERSION,
 } from '../trust-root-store';
-import { TrustRootProvider } from '../TrustRootProvider';
+import { TrustRootProvider, useTrustRoots } from '../TrustRootProvider';
 import type { OvbBundleInput, VerifyApi, VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
@@ -22,6 +22,24 @@ import {
   readOvbBundleBytes,
 } from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
+
+function SessionActivationTrigger({ existingKey }: { existingKey: string }) {
+  const { activeProfile, createSessionProfile } = useTrustRoots();
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="activate-session-profile"
+        onClick={() =>
+          createSessionProfile('Dropped Partner Root', JSON.stringify([existingKey]), true)
+        }
+      >
+        Activate session
+      </button>
+      <output data-testid="session-active-json">{activeProfile.trustRootJson}</output>
+    </>
+  );
+}
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
 const FULL_MMR_ROOT = '8a4f12c9b04d7e31a8f50c22d91b44e9108a4f12c9b04d7e31a8f50c22d91b44';
@@ -1763,5 +1781,117 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     expect(
       blockedContainer.querySelector('[data-testid="trust-signer-session-only-notice"]'),
     ).not.toBeNull();
+  });
+
+  it('appends signer key to active session profile in memory and auto-re-verifies without persisting to storage', async () => {
+    const EXISTING_KEY = '11'.repeat(32);
+    const SIGNER_PK = 'ef'.repeat(1952);
+    const SIGNER_FP = '99'.repeat(32);
+
+    const backing = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key: string) => backing.get(key) ?? null,
+      key: (index: number) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+    };
+
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeVerifiedReport();
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
+    });
+
+    const validateTrustRoot = vi.fn(async (json: string) => {
+      const parsed = JSON.parse(json) as string[];
+      return { ok: true, keyCount: parsed.length, fingerprints: [], error: null };
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      validateTrustRoot,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-session">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={memoryStorage}>
+            <SessionActivationTrigger existingKey={EXISTING_KEY} />
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await flushAsync();
+
+    // Activate temporary session profile in memory (storage remains empty).
+    click(container.querySelector('[data-testid="activate-session-profile"]') as HTMLButtonElement);
+    await flushAsync();
+    await flushAsync();
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Open TrustSignerDialog from untrusted_signer warning.
+    const trustBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    expect(trustBtn).not.toBeNull();
+    click(trustBtn as HTMLButtonElement);
+
+    // Append mode is selected by default and displays the session-only notice.
+    const appendRadio = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-mode-append"]',
+    );
+    expect(appendRadio?.checked).toBe(true);
+    const sessionNotice = container.querySelector(
+      '[data-testid="trust-signer-session-only-notice"]',
+    );
+    expect(sessionNotice).not.toBeNull();
+    expect(sessionNotice?.textContent).toContain(EN.app.ovb.trustSignerModal.activeSessionNotice);
+
+    // Confirm out-of-band verification and authorize signer into the session profile.
+    click(container.querySelector('[data-testid="trust-signer-oob-checkbox"]') as HTMLInputElement);
+    click(container.querySelector('[data-testid="btn-trust-signer-confirm"]') as HTMLButtonElement);
+    await flushAsync();
+    await flushAsync();
+
+    // In-memory session profile was updated with SIGNER_PK without persisting to localStorage.
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+    const updatedKeys = JSON.parse(
+      container.querySelector('[data-testid="session-active-json"]')?.textContent ?? '[]',
+    ) as string[];
+    expect(updatedKeys).toEqual([EXISTING_KEY, SIGNER_PK]);
+
+    // OvbVerifierPanel automatically re-verified and transitioned to verified.
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('Verified');
   });
 });

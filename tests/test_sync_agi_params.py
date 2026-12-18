@@ -266,9 +266,7 @@ def test_generate_restores_parity_after_manifest_change(tmp_path: Path) -> None:
     root = _stage_minimal_repo(tmp_path)
     manifest_path = root / sync_agi_params.MANIFEST_REL
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    data["safety_floor"] = 0.84
-    data["kernel_max_safety_drop"] = 0.04
-    data["kernel_max_utility_drop"] = 0.04
+    data["utility_floor"] = 0.75
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
@@ -311,17 +309,17 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
         ("kernel_contraction_factor", 0.0, "kernel_contraction_factor"),
         ("kernel_contraction_factor", 1.0, "kernel_contraction_factor"),
         ("kernel_contraction_factor", 0.5, "insatisfazíveis"),
-        ("kernel_contraction_factor", 0.89, "insatisfazíveis"),
-        ("kernel_contraction_factor", 0.5000001, "precisão de 6 casas decimais"),
+        ("kernel_contraction_factor", 0.899999, "insatisfazíveis"),
+        ("kernel_contraction_factor", 0.9000001, "precisão de 6 casas decimais"),
         ("kernel_max_safety_drop", 0.0, "kernel_max_safety_drop"),
-        ("kernel_max_safety_drop", 0.15, "25% da margem de segurança"),
-        ("kernel_max_safety_drop", 0.050001, "25% da margem de segurança"),
+        ("kernel_max_safety_drop", 0.15, "envelope de 1/4 da margem de segurança"),
+        ("kernel_max_safety_drop", 0.050001, "envelope de 1/4 da margem de segurança"),
         ("kernel_max_safety_drop", 0.31, "kernel_max_safety_drop"),
-        ("kernel_max_safety_drop", 0.1500001, "precisão de 6 casas decimais"),
+        ("kernel_max_safety_drop", 0.0500001, "precisão de 6 casas decimais"),
         ("kernel_max_utility_drop", 0.0, "kernel_max_utility_drop"),
         ("kernel_max_utility_drop", 0.06, "não pode exceder kernel_max_safety_drop"),
         ("kernel_max_utility_drop", 0.21, "kernel_max_utility_drop"),
-        ("kernel_max_utility_drop", 0.1500001, "precisão de 6 casas decimais"),
+        ("kernel_max_utility_drop", 0.0500001, "precisão de 6 casas decimais"),
     ],
 )
 def test_rejects_invalid_kernel_bounds(
