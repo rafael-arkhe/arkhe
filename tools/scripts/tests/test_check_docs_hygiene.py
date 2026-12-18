@@ -126,6 +126,79 @@ class TestCheckDocsHygiene(unittest.TestCase):
             )
             self.assertEqual(errors, [(4, "backtick-path", "missing/local/path/")])
 
+    def _seed_pqc_fixture(self, root: Path, adr1_text: str, adr2_text: str) -> None:
+        cargo_toml = root / cdh.PQC_CORE_CARGO_TOML
+        cargo_toml.parent.mkdir(parents=True, exist_ok=True)
+        cargo_toml.write_text(
+            '[package]\nname = "arkhe-pqc-core"\nversion = "0.2.0"\n\n'
+            "[features]\n"
+            'default = ["std", "verify-only", "ml-dsa-65"]\n'
+            "std = []\n"
+            "verify-only = []\n"
+            "slh-dsa = []\n"
+            "legacy-fips204-context-audit = []\n",
+            encoding="utf-8",
+        )
+        envelope_rs = root / cdh.VERIFY_PRIMITIVES_ENVELOPE_RS
+        envelope_rs.parent.mkdir(parents=True, exist_ok=True)
+        envelope_rs.write_text(
+            "impl SuiteId {\n"
+            "    pub const fn as_str(self) -> &'static str {\n"
+            "        match self {\n"
+            '            Self::MlDsa65 => "ml-dsa-65",\n'
+            '            Self::SlhDsaSha2_128s => "slh-dsa-sha2-128s",\n'
+            "        }\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        for doc_rel, content in zip(cdh.PQC_ADR_DOCS, (adr1_text, adr2_text), strict=True):
+            adr_path = root / doc_rel
+            adr_path.parent.mkdir(parents=True, exist_ok=True)
+            adr_path.write_text(content, encoding="utf-8")
+
+    def test_pqc_adr_sync_passes_on_repo_head(self) -> None:
+        for doc_rel in cdh.PQC_ADR_DOCS:
+            self.assertIn(doc_rel, cdh.DEFAULT_DOCS)
+        self.assertEqual(cdh.check_pqc_adr_sync(cdh.ROOT), [])
+
+    def test_pqc_adr_sync_detects_version_feature_and_suite_drift(self) -> None:
+        complete = (
+            "arkhe-pqc-core 0.2.0 features: `std`, `verify-only`, `slh-dsa`, "
+            "`legacy-fips204-context-audit`. SuiteId: `ml-dsa-65`, `slh-dsa-sha2-128s`.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_pqc_fixture(root, complete, complete)
+            self.assertEqual(cdh.check_pqc_adr_sync(root), [])
+
+        # Missing version in ADR-0001
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_pqc_fixture(root, complete.replace("0.2.0", "0.1.0"), complete)
+            errors = cdh.check_pqc_adr_sync(root)
+            self.assertEqual(
+                [(e[0], e[2]) for e in errors], [(cdh.PQC_ADR_DOCS[0], "pqc-adr-version-drift")]
+            )
+
+        # Missing `slh-dsa` feature even when `slh-dsa-sha2-128s` is present
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_pqc_fixture(root, complete, complete.replace("`slh-dsa`, ", ""))
+            errors = cdh.check_pqc_adr_sync(root)
+            self.assertEqual(
+                [(e[0], e[2]) for e in errors], [(cdh.PQC_ADR_DOCS[1], "pqc-adr-feature-drift")]
+            )
+
+        # Missing `slh-dsa-sha2-128s` SuiteId label
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_pqc_fixture(root, complete.replace("`slh-dsa-sha2-128s`", ""), complete)
+            errors = cdh.check_pqc_adr_sync(root)
+            self.assertEqual(
+                [(e[0], e[2]) for e in errors], [(cdh.PQC_ADR_DOCS[0], "pqc-adr-suite-drift")]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

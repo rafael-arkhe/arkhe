@@ -45,6 +45,7 @@
 //!   substituído; ver `icons/PROVISORIO.md`.
 
 use std::io::BufReader;
+use std::path::{Path, PathBuf};
 
 use arkhe_verify::gguf::{
     inspect_gguf_reader, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
@@ -52,6 +53,177 @@ use arkhe_verify::gguf::{
 };
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
+
+/// Código de erro estável emitido quando um caminho de modelo `.gguf` viola a
+/// allowlist de raízes permitidas, não possui extensão `.gguf` ou contém bytes NUL.
+pub const ERR_GGUF_PATH_NOT_ALLOWED: &str = "ARKHE_GGUF_PATH_NOT_ALLOWED";
+
+/// Diretórios raiz permitidos para leitura de modelos `.gguf` via IPC.
+///
+/// Gerenciado como estado Tauri (`tauri::State<'_, AllowedModelRoots>`) para
+/// restringir `inspect_gguf_model` e `verify_model_attestation` a arquivos
+/// `.gguf` canônicos contidos nessas raízes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedModelRoots {
+    roots: Vec<PathBuf>,
+}
+
+impl AllowedModelRoots {
+    /// Cria uma allowlist explícita a partir da lista de diretórios raiz fornecida.
+    #[must_use]
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self { roots }
+    }
+
+    /// Constrói a allowlist padrão de diretórios de modelos do usuário, somada
+    /// a diretórios extras configurados em `ARKHE_ALLOWED_MODEL_DIRS`.
+    #[must_use]
+    pub fn default_roots() -> Self {
+        let mut roots = Vec::new();
+
+        if let Some(extra) = std::env::var_os("ARKHE_ALLOWED_MODEL_DIRS") {
+            for dir in std::env::split_paths(&extra) {
+                if !dir.as_os_str().is_empty() {
+                    roots.push(dir);
+                }
+            }
+        }
+
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            let home_dir = PathBuf::from(home);
+            roots.push(home_dir.join("models"));
+            roots.push(home_dir.join("Models"));
+            roots.push(home_dir.join(".arkhe").join("models"));
+            roots.push(home_dir.join(".cache").join("arkhe").join("models"));
+            roots.push(home_dir.join(".ollama").join("models"));
+            roots.push(home_dir.join(".lmstudio").join("models"));
+            roots.push(home_dir.join(".cache").join("lm-studio").join("models"));
+            roots.push(home_dir.join(".cache").join("huggingface").join("hub"));
+        }
+
+        if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME") {
+            roots.push(PathBuf::from(xdg_data).join("arkhe").join("models"));
+        } else if let Some(home) = std::env::var_os("HOME") {
+            roots.push(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("arkhe")
+                    .join("models"),
+            );
+        }
+
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            roots.push(PathBuf::from(local_app_data).join("arkhe").join("models"));
+        }
+
+        Self { roots }
+    }
+
+    /// Retorna os diretórios raiz configurados nesta allowlist.
+    #[must_use]
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+}
+
+fn has_gguf_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+}
+
+fn path_not_allowed_error(raw: &str, reason: &str) -> String {
+    format!("[{ERR_GGUF_PATH_NOT_ALLOWED}] não foi possível ler {raw}: {reason}")
+}
+
+/// Valida e canonicaliza o caminho de um arquivo `.gguf` contra a allowlist de
+/// diretórios raiz permitidos.
+///
+/// Rejeita com `[ARKHE_GGUF_PATH_NOT_ALLOWED]` qualquer caminho vazio, com
+/// bytes NUL, sem extensão `.gguf`, fora das raízes canônicas permitidas ou
+/// symlinks que escapem dessas raízes.
+pub fn resolve_allowed_gguf_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
+    if raw.is_empty() || raw.contains('\0') {
+        return Err(path_not_allowed_error(
+            raw,
+            "caminho vazio ou contendo byte NUL não é permitido",
+        ));
+    }
+
+    let candidate = Path::new(raw);
+    if !has_gguf_extension(candidate) {
+        return Err(path_not_allowed_error(
+            raw,
+            "apenas arquivos com extensão .gguf são permitidos",
+        ));
+    }
+
+    let canonical_roots: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .collect();
+    if canonical_roots.is_empty() {
+        return Err(path_not_allowed_error(
+            raw,
+            "nenhum diretório raiz de modelos permitido está disponível",
+        ));
+    }
+
+    match std::fs::canonicalize(candidate) {
+        Ok(canonical) => {
+            if !has_gguf_extension(&canonical) {
+                return Err(path_not_allowed_error(
+                    raw,
+                    "o destino canônico do caminho não possui extensão .gguf",
+                ));
+            }
+            if !canonical_roots
+                .iter()
+                .any(|root| canonical.starts_with(root))
+            {
+                return Err(path_not_allowed_error(
+                    raw,
+                    "caminho fora dos diretórios de modelos permitidos",
+                ));
+            }
+            Ok(canonical)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::symlink_metadata(candidate).is_ok_and(|meta| meta.file_type().is_symlink())
+            {
+                return Err(path_not_allowed_error(
+                    raw,
+                    "symlink inválido ou fora dos diretórios de modelos permitidos",
+                ));
+            }
+            let parent_allowed = candidate
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .and_then(|parent| std::fs::canonicalize(parent).ok())
+                .is_some_and(|canonical_parent| {
+                    canonical_roots
+                        .iter()
+                        .any(|root| canonical_parent.starts_with(root))
+                });
+            if parent_allowed {
+                Err(format!(
+                    "[{}] não foi possível ler {raw}: {err}",
+                    classify_io_error_code(&err)
+                ))
+            } else {
+                Err(path_not_allowed_error(
+                    raw,
+                    "caminho fora dos diretórios de modelos permitidos",
+                ))
+            }
+        }
+        Err(_) => Err(path_not_allowed_error(
+            raw,
+            "caminho fora dos diretórios de modelos permitidos ou inacessível",
+        )),
+    }
+}
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -98,8 +270,9 @@ fn classify_io_error_code(err: &std::io::Error) -> &'static str {
 /// Abre o arquivo uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
 /// o digest SHA-256 incrementalmente, validando o cabeçalho e extraindo os
 /// metadados KV com orçamento limitado de memória.
-fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
-    let file = std::fs::File::open(&path).map_err(|err| {
+fn inspect_gguf_file(path: String, allowed_roots: &[PathBuf]) -> Result<ModelInspection, String> {
+    let canonical_path = resolve_allowed_gguf_path(&path, allowed_roots)?;
+    let file = std::fs::File::open(&canonical_path).map_err(|err| {
         format!(
             "[{}] não foi possível ler {path}: {err}",
             classify_io_error_code(&err)
@@ -188,9 +361,13 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
 /// [`ModelInspection::header`] com `ok: false` e a causa em `error`. Nunca
 /// devolve `Err` por conteúdo.
 #[tauri::command]
-async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
+async fn inspect_gguf_model(
+    path: String,
+    allowed_roots: tauri::State<'_, AllowedModelRoots>,
+) -> Result<ModelInspection, String> {
+    let roots = allowed_roots.roots().to_vec();
     let path_for_err = path.clone();
-    tauri::async_runtime::spawn_blocking(move || inspect_gguf_file(path))
+    tauri::async_runtime::spawn_blocking(move || inspect_gguf_file(path, &roots))
         .await
         .map_err(|err| {
             format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}")
@@ -203,8 +380,10 @@ fn verify_model_attestation_file(
     path: String,
     attestation_json: String,
     trust_root_json: String,
+    allowed_roots: &[PathBuf],
 ) -> Result<GgufAttestationReport, String> {
-    let file = std::fs::File::open(&path).map_err(|err| {
+    let canonical_path = resolve_allowed_gguf_path(&path, allowed_roots)?;
+    let file = std::fs::File::open(&canonical_path).map_err(|err| {
         format!(
             "[{}] não foi possível ler {path}: {err}",
             classify_io_error_code(&err)
@@ -248,10 +427,12 @@ async fn verify_model_attestation(
     path: String,
     attestation_json: String,
     trust_root_json: String,
+    allowed_roots: tauri::State<'_, AllowedModelRoots>,
 ) -> Result<GgufAttestationReport, String> {
+    let roots = allowed_roots.roots().to_vec();
     let path_for_err = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        verify_model_attestation_file(path, attestation_json, trust_root_json)
+        verify_model_attestation_file(path, attestation_json, trust_root_json, &roots)
     })
     .await
     .map_err(|err| format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}"))?
@@ -289,10 +470,22 @@ async fn verify_model_attestation(
 /// resultado seria devolver um builder **sem** os comandos registados.
 #[must_use]
 pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![
-        inspect_gguf_model,
-        verify_model_attestation
-    ])
+    registar_comandos_com_raizes(builder, AllowedModelRoots::default_roots())
+}
+
+/// Registra os comandos IPC da aplicação com uma allowlist explícita de raízes
+/// permitidas para leitura de arquivos `.gguf`.
+#[must_use]
+pub fn registar_comandos_com_raizes<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    allowed_roots: AllowedModelRoots,
+) -> tauri::Builder<R> {
+    builder
+        .manage(allowed_roots)
+        .invoke_handler(tauri::generate_handler![
+            inspect_gguf_model,
+            verify_model_attestation
+        ])
 }
 
 /// Arranca a janela da app.
@@ -399,17 +592,18 @@ mod tests {
     // `tauri::test` precisa no Windows. O `build.rs` e o topo daquele ficheiro
     // explicam a cadeia toda.
 
-    /// Um caminho único no directorio temporário, sem trazer uma dependência
-    /// (`tempfile`) só para isto.
-    fn caminho_temporario(nome: &str) -> std::path::PathBuf {
+    /// Cria um diretório raiz temporário único para isolar a allowlist de cada teste.
+    fn raiz_temporaria(nome: &str) -> std::path::PathBuf {
         let unico = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("relógio antes da epoch")
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "arkhe-ui-app-{}-{unico}-{nome}",
+        let dir = std::env::temp_dir().join(format!(
+            "arkhe-ui-app-root-{}-{unico}-{nome}",
             std::process::id()
-        ))
+        ));
+        std::fs::create_dir_all(&dir).expect("criar diretório raiz de teste");
+        dir
     }
 
     /// O caminho feliz do delegate: os bytes que o comando lê no disco são os
@@ -420,12 +614,14 @@ mod tests {
     /// teste não seja a implementação a concordar consigo mesma.
     #[test]
     fn inspeciona_bytes_reais_do_disco() {
-        let caminho = caminho_temporario("vazio.bin");
+        let raiz = raiz_temporaria("vazio");
+        let caminho = raiz.join("vazio.gguf");
         std::fs::write(&caminho, b"").expect("escrever fixture");
 
-        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
+        let inspeccao = inspect_gguf_file(
             caminho.to_string_lossy().into_owned(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect("ler a fixture");
 
         // `SHA-256("")`, do NIST.
@@ -436,19 +632,21 @@ mod tests {
         assert_eq!(inspeccao.bytes, 0);
         assert!(!inspeccao.header.ok, "zero bytes não é um cabeçalho GGUF");
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     /// Conteúdo inválido é um **resultado**, não um erro: o comando só devolve
     /// `Err` quando a leitura falha.
     #[test]
     fn conteudo_invalido_nao_e_erro_de_leitura() {
-        let caminho = caminho_temporario("magic-errado.bin");
+        let raiz = raiz_temporaria("magic-errado");
+        let caminho = raiz.join("magic-errado.gguf");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
 
-        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
+        let inspeccao = inspect_gguf_file(
             caminho.to_string_lossy().into_owned(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect("conteúdo inválido não é Err");
 
         // `!magic_ok` em vez de `magic_ok == false`: o `clippy::bool_comparison`
@@ -465,34 +663,71 @@ mod tests {
         // existe não é escondido pela falha.
         assert_eq!(inspeccao.digest_hex.len(), 64);
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
-    /// Um caminho que não existe é o único caso de `Err`.
+    /// Um caminho `.gguf` ausente dentro da raiz permitida devolve `ARKHE_GGUF_FILE_NOT_FOUND`.
     #[test]
     fn caminho_inexistente_e_erro() {
-        let caminho = caminho_temporario("nao-existe.bin");
-        let erro = tauri::async_runtime::block_on(inspect_gguf_model(
+        let raiz = raiz_temporaria("nao-existe");
+        let caminho = raiz.join("nao-existe.gguf");
+        let erro = inspect_gguf_file(
             caminho.to_string_lossy().into_owned(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect_err("caminho ausente tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     /// Um diretório não é um arquivo legível e devolve o código estável de `Err`.
     #[test]
     fn directoria_e_erro() {
-        let dir = std::env::temp_dir();
-        let erro =
-            tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
-                .expect_err("directoria tem de ser Err");
+        let raiz = raiz_temporaria("dir");
+        let dir = raiz.join("pasta.gguf");
+        std::fs::create_dir_all(&dir).expect("criar subdiretório de teste");
+        let erro = inspect_gguf_file(
+            dir.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect_err("diretório tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_NOT_REGULAR_FILE]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+    }
+
+    #[test]
+    fn resolve_allowed_gguf_path_rejeita_nul_extensao_e_fora_da_raiz() {
+        let raiz = raiz_temporaria("allowlist-unit");
+        let fora = raiz_temporaria("fora-unit");
+        let arquivo_fora = fora.join("secreto.gguf");
+        let arquivo_nao_gguf = raiz.join("notas.txt");
+        std::fs::write(&arquivo_fora, synthetic_gguf_bytes()).expect("escrever arquivo fora");
+        std::fs::write(&arquivo_nao_gguf, b"segredo").expect("escrever arquivo não gguf");
+
+        let err_nul = resolve_allowed_gguf_path("modelo\0.gguf", std::slice::from_ref(&raiz))
+            .expect_err("byte NUL deve ser rejeitado");
+        assert!(err_nul.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
+
+        let err_ext = resolve_allowed_gguf_path(
+            &arquivo_nao_gguf.to_string_lossy(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect_err("extensão não .gguf deve ser rejeitada");
+        assert!(err_ext.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
+
+        let err_fora =
+            resolve_allowed_gguf_path(&arquivo_fora.to_string_lossy(), std::slice::from_ref(&raiz))
+                .expect_err("caminho fora da raiz deve ser rejeitado");
+        assert!(err_fora.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
+
+        std::fs::remove_dir_all(&raiz).expect("remover raiz");
+        std::fs::remove_dir_all(&fora).expect("remover fora");
     }
 
     const TEST_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -510,14 +745,16 @@ mod tests {
 
     #[test]
     fn verifica_atestacao_ligada_de_modelo_valido() {
-        let caminho = caminho_temporario("gguf-valido.bin");
+        let raiz = raiz_temporaria("gguf-valido");
+        let caminho = raiz.join("gguf-valido.gguf");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
 
-        let report = tauri::async_runtime::block_on(verify_model_attestation(
+        let report = verify_model_attestation_file(
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect("verificação ligada válida não é Err");
 
         assert!(report.ok);
@@ -527,21 +764,23 @@ mod tests {
         assert!(report.attestation.ok);
         assert!(report.error.is_none());
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn verifica_atestacao_rejeita_modelo_divergente() {
-        let caminho = caminho_temporario("gguf-divergente.bin");
+        let raiz = raiz_temporaria("gguf-divergente");
+        let caminho = raiz.join("gguf-divergente.gguf");
         let mut alterado = synthetic_gguf_bytes();
         *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
         std::fs::write(&caminho, alterado).expect("escrever fixture");
 
-        let report = tauri::async_runtime::block_on(verify_model_attestation(
+        let report = verify_model_attestation_file(
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect("divergência de modelo é resultado, não Err");
 
         assert!(!report.ok);
@@ -550,7 +789,7 @@ mod tests {
         assert!(!report.payload_is_model);
         assert!(report.error.is_some());
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     fn encode_hex_lower(bytes: &[u8]) -> String {
@@ -627,13 +866,15 @@ mod tests {
         model.resize(total_len, 0x5Au8);
         let (attestation_json, trust_root_json) = build_signed_attestation(&model);
 
-        let caminho = caminho_temporario("gguf-streaming-multi-bloco.bin");
+        let raiz = raiz_temporaria("gguf-streaming");
+        let caminho = raiz.join("gguf-streaming-multi-bloco.gguf");
         std::fs::write(&caminho, &model).expect("escrever fixture multi-bloco");
 
         let report = verify_model_attestation_file(
             caminho.to_string_lossy().into_owned(),
             attestation_json.clone(),
             trust_root_json.clone(),
+            std::slice::from_ref(&raiz),
         )
         .expect("verificação em streaming acima de 64 KiB não é Err");
 
@@ -659,6 +900,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             attestation_json,
             trust_root_json,
+            std::slice::from_ref(&raiz),
         )
         .expect("divergência em streaming é resultado, não Err");
 
@@ -669,7 +911,7 @@ mod tests {
         assert!(!report_divergente.payload_is_model);
         assert!(report_divergente.error.is_some());
 
-        std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
@@ -695,12 +937,14 @@ mod tests {
         bytes.extend_from_slice(&8192u32.to_le_bytes());
         bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
 
-        let caminho = caminho_temporario("gguf-com-kv.gguf");
+        let raiz = raiz_temporaria("gguf-kv");
+        let caminho = raiz.join("gguf-com-kv.gguf");
         std::fs::write(&caminho, &bytes).expect("escrever fixture kv");
 
-        let inspection = tauri::async_runtime::block_on(inspect_gguf_model(
+        let inspection = inspect_gguf_file(
             caminho.to_string_lossy().into_owned(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect("inspecionar gguf com metadados");
 
         assert!(inspection.header.ok);
@@ -713,19 +957,21 @@ mod tests {
         assert_eq!(inspection.metadata_entries[1].key, "llama.context_length");
         assert_eq!(inspection.metadata_entries[1].value, "8192");
 
-        std::fs::remove_file(&caminho).expect("remover fixture kv");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn verifica_atestacao_recusa_trust_root_invalido() {
-        let caminho = caminho_temporario("gguf-tr-invalido.bin");
+        let raiz = raiz_temporaria("gguf-tr-invalido");
+        let caminho = raiz.join("gguf-tr-invalido.gguf");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
 
-        let erro = tauri::async_runtime::block_on(verify_model_attestation(
+        let erro = verify_model_attestation_file(
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             "nao e json".to_string(),
-        ))
+            std::slice::from_ref(&raiz),
+        )
         .expect_err("raiz de confiança inválida tem de ser Err");
 
         assert!(
@@ -734,6 +980,6 @@ mod tests {
             "erro inesperado: {erro}"
         );
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 }

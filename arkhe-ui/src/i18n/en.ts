@@ -626,6 +626,8 @@ export const EN: MessageCatalog = {
         targetCreateOption: 'Clone into a new custom profile',
         targetReadonlyHint: (presetName: string) =>
           `Built-in preset "${presetName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
+        targetSessionReadonlyHint: (profileName: string) =>
+          `Session profile "${profileName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
         profileNameLabel: 'New custom profile name',
         profileNamePlaceholder: 'e.g. Partner Release Signers',
         profileNameRequiredError: 'Enter a name for the new custom profile.',
@@ -1189,6 +1191,10 @@ export const EN: MessageCatalog = {
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
+      sessionSectionTitle: 'Session profiles',
+      sessionReadOnlyNotice:
+        'Session profiles are read-only. Save permanently or duplicate as a custom profile to edit.',
+      dismissButton: 'Dismiss',
       builtInSectionTitle: 'Built-in presets',
       readOnlyBadge: 'Read-only',
       inspectJsonButton: 'Inspect JSON',
@@ -1269,6 +1275,8 @@ export const EN: MessageCatalog = {
     },
     view: {
       readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
+      sessionReadOnlyNotice:
+        'This session profile is read-only. Save it permanently or duplicate it as a custom profile to make changes.',
       duplicateButton: 'Duplicate as custom profile',
       duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
     },

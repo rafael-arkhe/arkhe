@@ -904,7 +904,8 @@ def extract_checkout_path(step: dict[str, Any]) -> str | None:
     uses = step.get("uses")
     if not isinstance(uses, str):
         return None
-    if not uses.strip().lower().startswith("actions/checkout@"):
+    uses_name = uses.strip().lower().split("@", 1)[0]
+    if uses_name != "actions/checkout":
         return None
     with_block = step.get("with")
     if not isinstance(with_block, dict):
@@ -919,7 +920,6 @@ def extract_checkout_path(step: dict[str, Any]) -> str | None:
     normalized = _strip_dot_slash(stripped.replace("\\", "/")).rstrip("/")
     if not normalized or normalized == ".":
         return None
-
     parts = [part for part in normalized.split("/") if part and part != "."]
     if not parts or any(part == ".." for part in parts):
         return None
@@ -930,6 +930,8 @@ def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
     if not checkout_paths:
         return False
     norm = _strip_dot_slash(rel_path.replace("\\", "/")).rstrip("/")
+    if not norm:
+        return False
     return any(norm == prefix or norm.startswith(prefix + "/") for prefix in checkout_paths)
 
 
