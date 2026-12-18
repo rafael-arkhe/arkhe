@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
-import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 import {
   DEFAULT_PRESET_ID,
   DEV_LOCAL_PRESET_ID,
@@ -1049,5 +1049,220 @@ describe('Legacy trust root draft state & report exports', () => {
     expect(malformedStatus?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
     expect(malformedStatus?.className).toContain('ovb-pill--error');
     expect(malformedStatus?.className).not.toContain('ovb-pill--verified');
+  });
+
+  function selectDropzoneFile(container: HTMLElement, file: File): void {
+    const legacySection = container.querySelector<HTMLElement>('.ovb-legacy');
+    const input = legacySection?.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    Object.defineProperty(input as HTMLInputElement, 'files', {
+      value: [file],
+      configurable: true,
+    });
+    act(() => {
+      input?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  it.each([
+    { shellName: 'App', ShellComponent: App },
+    { shellName: 'DesktopApp', ShellComponent: DesktopApp },
+  ])(
+    'synchronizes ActiveTrustRootStrip on trust-root drop, file removal, bundle removal, and Load Sample in $shellName Legacy JSON mode',
+    async ({ ShellComponent }) => {
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <ShellComponent />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const legacyTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="nav-tab-legacy-json"]',
+      );
+      expect(legacyTab).not.toBeNull();
+      click(legacyTab as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const getStripName = () =>
+        container.querySelector<HTMLElement>('[data-testid="legacy-active-trust-root-name"]')
+          ?.textContent;
+      const getSessionBadge = () =>
+        container.querySelector<HTMLElement>(
+          '[data-testid="legacy-active-trust-root-session-badge"]',
+        );
+      const getSubmitBtn = () =>
+        container.querySelector<HTMLButtonElement>('.ovb-legacy button[type="submit"]');
+
+      // Starts on Official Arkhe preset with no session override
+      expect(getStripName()).toBe(EN.trustRoots.presets.officialName);
+      expect(getSessionBadge()).toBeNull();
+      expect(getSubmitBtn()?.disabled).toBe(false);
+
+      // 1. Drop a trust-root file -> activates session profile and updates ActiveTrustRootStrip
+      const droppedFile = new File([customTrustRootJson], 'partner-root.json', {
+        type: 'application/json',
+      });
+      selectDropzoneFile(container, droppedFile);
+      await flushMicrotasks();
+
+      expect(getStripName()).toBe('partner-root.json');
+      expect(getSessionBadge()).not.toBeNull();
+
+      click(getSubmitBtn() as HTMLButtonElement);
+      await flushMicrotasks();
+      expect(mockVerifyAttestation).toHaveBeenLastCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        customTrustRootJson,
+      );
+
+      // 2. Remove the dropped trust-root file -> reverts to previous profile and keeps Verify enabled
+      const removeDroppedBtn = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${EN.app.attestationForm.removeFileAriaLabel('partner-root.json')}"]`,
+      );
+      expect(removeDroppedBtn).not.toBeNull();
+      click(removeDroppedBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(getStripName()).toBe(EN.trustRoots.presets.officialName);
+      expect(getSessionBadge()).toBeNull();
+      expect(getSubmitBtn()?.disabled).toBe(false);
+      expect(container.querySelector('#trust-root-error')).toBeNull();
+
+      click(getSubmitBtn() as HTMLButtonElement);
+      await flushMicrotasks();
+      expect(mockVerifyAttestation).toHaveBeenLastCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+      );
+
+      // 3. Click Load Sample -> selects DEV_LOCAL_PRESET_ID in ActiveTrustRootStrip and produces non-stale verdict
+      const loadSampleBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.ovb-legacy button'),
+      ).find((btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton);
+      expect(loadSampleBtn).not.toBeNull();
+      click(loadSampleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(getStripName()).toBe(EN.trustRoots.presets.devLocalName);
+      expect(mockVerifyAttestation).toHaveBeenLastCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        VALID_SAMPLE_TRUST_ROOT_JSON,
+      );
+      const reportCard = container.querySelector<HTMLElement>(
+        '[data-testid="legacy-attestation-report"]',
+      );
+      expect(reportCard?.getAttribute('data-stale')).toBeNull();
+
+      // 4. Drop and remove a combined bundle -> restores previous profile (dev-local)
+      const bundlePayload = JSON.stringify({
+        attestation: JSON.parse(VALID_SAMPLE_ATTESTATION_JSON),
+        trust_root: JSON.parse(customTrustRootJson),
+      });
+      const bundleFile = new File([bundlePayload], 'partner-bundle.json', {
+        type: 'application/json',
+      });
+      selectDropzoneFile(container, bundleFile);
+      await flushMicrotasks();
+
+      expect(getStripName()).toBe('partner-bundle.json');
+      expect(getSessionBadge()).not.toBeNull();
+
+      const removeBundleBtn = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${EN.app.attestationForm.removeFileAriaLabel('partner-bundle.json')}"]`,
+      );
+      expect(removeBundleBtn).not.toBeNull();
+      click(removeBundleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(getStripName()).toBe(EN.trustRoots.presets.devLocalName);
+      expect(getSessionBadge()).toBeNull();
+    },
+  );
+
+  it('enforces read-only hidden-editor guard and renders visible role="alert" when hideTrustRootEditor={true} omits callbacks', async () => {
+    const api = makeMockApi();
+
+    // Case A: Empty trustRootJson with hideTrustRootEditor={true} renders visible alert instead of silent disabled Verify
+    const { container: emptyContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LegacyAttestationPanel
+          wasm={{ kind: 'ready', api }}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson=""
+          hideTrustRootEditor={true}
+        />
+      </LocaleProvider>,
+    );
+
+    const submitBtnEmpty = emptyContainer.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submitBtnEmpty?.disabled).toBe(true);
+
+    const alertEl = emptyContainer.querySelector<HTMLElement>(
+      '[data-testid="legacy-hidden-trust-root-error"]',
+    );
+    expect(alertEl).not.toBeNull();
+    expect(alertEl?.getAttribute('role')).toBe('alert');
+    expect(alertEl?.id).toBe('trust-root-error');
+    expect(alertEl?.textContent).toBe(EN.app.desktop.validation.trustRootEmpty);
+
+    // Load Sample without onSelectSampleTrustRoot must not mutate hidden trustRootJson or verify with sample root
+    const loadSampleBtn = Array.from(
+      emptyContainer.querySelectorAll<HTMLButtonElement>('button'),
+    ).find((btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton);
+    click(loadSampleBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(mockVerifyAttestation).not.toHaveBeenCalled();
+    expect(
+      emptyContainer.querySelector('[data-testid="legacy-hidden-trust-root-error"]'),
+    ).not.toBeNull();
+    cleanupAll();
+
+    // Case B: Valid read-only trustRootJson with hideTrustRootEditor={true} refuses drop/remove mutations
+    const { container: readonlyContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LegacyAttestationPanel
+          wasm={{ kind: 'ready', api }}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={OFFICIAL_RELEASE_TRUST_ROOT_JSON}
+          hideTrustRootEditor={true}
+        />
+      </LocaleProvider>,
+    );
+
+    const submitBtnReadonly =
+      readonlyContainer.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submitBtnReadonly?.disabled).toBe(false);
+    expect(readonlyContainer.querySelector('#trust-root-error')).toBeNull();
+
+    const droppedFile = new File([customTrustRootJson], 'ignored-root.json', {
+      type: 'application/json',
+    });
+    selectDropzoneFile(readonlyContainer, droppedFile);
+    await flushMicrotasks();
+
+    click(submitBtnReadonly as HTMLButtonElement);
+    await flushMicrotasks();
+    expect(mockVerifyAttestation).toHaveBeenLastCalledWith(
+      VALID_SAMPLE_ATTESTATION_JSON,
+      OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+    );
+
+    const removeBtn = readonlyContainer.querySelector<HTMLButtonElement>(
+      `button[aria-label="${EN.app.attestationForm.removeFileAriaLabel('ignored-root.json')}"]`,
+    );
+    expect(removeBtn).not.toBeNull();
+    click(removeBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // Removing the file does NOT clear read-only trustRootJson or lock Verify disabled
+    expect(submitBtnReadonly?.disabled).toBe(false);
+    expect(readonlyContainer.querySelector('#trust-root-error')).toBeNull();
   });
 });
