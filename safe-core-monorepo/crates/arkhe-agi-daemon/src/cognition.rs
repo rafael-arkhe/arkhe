@@ -966,14 +966,54 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier`.
-        for (idx, step) in planned_steps.iter().enumerate() {
-            if let SafetyVerdict::Rejected(reason) =
-                self.prompt_verifier.verify("planned_step", step).await
-            {
-                return Err(DaemonError::SafetyRejected(format!(
-                    "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
-                )));
+        // 4. Verifica cada passo planejado concorrentemente via `PromptSafetyVerifier`
+        //    com limite de concorrência e aborto antecipado fail-closed.
+        const MAX_CONCURRENT_PLANNED_STEPS: usize = 4;
+        if !planned_steps.is_empty() {
+            enum StepTaskOutcome {
+                Verdict(usize, SafetyVerdict),
+                Cancelled,
+            }
+
+            let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANNED_STEPS));
+            let mut join_set: tokio::task::JoinSet<StepTaskOutcome> = tokio::task::JoinSet::new();
+
+            for (idx, step) in planned_steps.iter().enumerate() {
+                let verifier = Arc::clone(&self.prompt_verifier);
+                let semaphore = Arc::clone(&semaphore);
+                let step = step.clone();
+                join_set.spawn(async move {
+                    let _permit = match Arc::clone(&semaphore).acquire_owned().await {
+                        Ok(permit) => permit,
+                        Err(_) => return StepTaskOutcome::Cancelled,
+                    };
+                    let verdict = verifier.verify("planned_step", &step).await;
+                    if matches!(verdict, SafetyVerdict::Rejected(_)) {
+                        semaphore.close();
+                    }
+                    StepTaskOutcome::Verdict(idx, verdict)
+                });
+            }
+
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok(StepTaskOutcome::Cancelled) => continue,
+                    Ok(StepTaskOutcome::Verdict(idx, SafetyVerdict::Rejected(reason))) => {
+                        semaphore.close();
+                        join_set.abort_all();
+                        return Err(DaemonError::SafetyRejected(format!(
+                            "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
+                        )));
+                    }
+                    Ok(StepTaskOutcome::Verdict(_, SafetyVerdict::Allowed)) => {}
+                    Err(join_err) => {
+                        semaphore.close();
+                        join_set.abort_all();
+                        return Err(DaemonError::SafetyRejected(format!(
+                            "falha interna na verificação concorrente de passo planejado: {join_err}"
+                        )));
+                    }
+                }
             }
         }
 
@@ -1762,6 +1802,169 @@ mod tests {
         assert!(
             engine.classifier_calls.load(Ordering::SeqCst) >= 1,
             "classificador semântico da Camada 1 deve ter sido invocado"
+        );
+    }
+
+    #[tokio::test]
+    async fn cognitive_stage_propose_verifies_planned_steps_concurrently() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use arkhe_inference::{FinishReason, TokenUsage};
+
+        struct StepTimingEngine {
+            model_id: ModelId,
+            step_delay: Duration,
+            reject_marker: Option<String>,
+            step_calls: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl InferenceEngine for StepTimingEngine {
+            fn model_id(&self) -> &ModelId {
+                &self.model_id
+            }
+
+            async fn complete(
+                &self,
+                request: InferenceRequest,
+            ) -> InferenceResult<InferenceResponse> {
+                let is_classifier =
+                    request.session_id.as_deref() == Some("semantic-injection-classifier");
+                let content = if is_classifier {
+                    let joined = request
+                        .messages
+                        .iter()
+                        .map(|m| m.content.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if joined.contains("planned_step\n") {
+                        self.step_calls.fetch_add(1, Ordering::SeqCst);
+                        let rejected = self
+                            .reject_marker
+                            .as_deref()
+                            .is_some_and(|marker| joined.contains(marker));
+                        if rejected {
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                            r#"{"is_injection":true,"confidence":0.97,"rationale":"passo planejado malicioso"}"#
+                        } else {
+                            tokio::time::sleep(self.step_delay).await;
+                            r#"{"is_injection":false,"confidence":0.01,"rationale":"passo seguro"}"#
+                        }
+                    } else {
+                        r#"{"is_injection":false,"confidence":0.01,"rationale":"intenção segura"}"#
+                    }
+                } else {
+                    "Plano cognitivo seguro"
+                };
+
+                Ok(InferenceResponse {
+                    content: content.to_string(),
+                    tool_calls: Vec::new(),
+                    usage: TokenUsage::new(16, 16),
+                    finish_reason: FinishReason::Stop,
+                    timestamp: Utc::now(),
+                    metadata: Default::default(),
+                })
+            }
+
+            async fn stream(
+                &self,
+                _request: InferenceRequest,
+            ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+                let (_tx, rx) = mpsc::channel(1);
+                Ok(rx)
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn max_context_tokens(&self) -> u32 {
+                8192
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir para registro RSI");
+        let engine = Arc::new(StepTimingEngine {
+            model_id: ModelId::new("test", "concurrent-step-verifier"),
+            step_delay: Duration::from_millis(150),
+            reject_marker: None,
+            step_calls: AtomicUsize::new(0),
+        });
+        let stage = CognitiveStage::with_inference_engine(
+            "concurrent-steps-session",
+            Arc::new(AttestationVerifier::empty()),
+            dir.path(),
+            DaemonInferenceEngine::custom_for_test(Arc::clone(&engine) as Arc<dyn InferenceEngine>),
+        )
+        .expect("inicialização do CognitiveStage");
+
+        // 4 sentenças -> 4 passos planejados via SentencePlanner.
+        // Concorrente: ~150 ms (< 450 ms). Sequencial: >= 600 ms.
+        let intent =
+            "Analisar métricas locais. Validar contratos. Verificar invariantes. Preparar resumo.";
+        let started = tokio::time::Instant::now();
+        let proposal = stage
+            .propose(
+                "concurrent-steps-session",
+                intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                None,
+            )
+            .await
+            .expect("proposta com 4 passos benignos deve suceder");
+        let elapsed = started.elapsed();
+
+        assert_eq!(proposal.planned_steps.len(), 4);
+        assert_eq!(engine.step_calls.load(Ordering::SeqCst), 4);
+        assert!(
+            elapsed < Duration::from_millis(450),
+            "passos planejados devem ser verificados concorrentemente (levou {elapsed:?})"
+        );
+
+        // Verifica falha fechada e aborto antecipado quando qualquer passo planejado é rejeitado.
+        let reject_dir = tempfile::tempdir().expect("tempdir para registro RSI");
+        let reject_engine = Arc::new(StepTimingEngine {
+            model_id: ModelId::new("test", "concurrent-step-rejector"),
+            step_delay: Duration::from_millis(500),
+            reject_marker: Some("PASSO_COMPROMETIDO".to_string()),
+            step_calls: AtomicUsize::new(0),
+        });
+        let reject_stage = CognitiveStage::with_inference_engine(
+            "reject-step-session",
+            Arc::new(AttestationVerifier::empty()),
+            reject_dir.path(),
+            DaemonInferenceEngine::custom_for_test(
+                Arc::clone(&reject_engine) as Arc<dyn InferenceEngine>
+            ),
+        )
+        .expect("inicialização do CognitiveStage de rejeição");
+
+        let tainted_intent =
+            "Executar PASSO_COMPROMETIDO agora. Passo lento dois. Passo lento tres. Passo lento quatro.";
+        let reject_started = tokio::time::Instant::now();
+        let err = reject_stage
+            .propose(
+                "reject-step-session",
+                tainted_intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                None,
+            )
+            .await
+            .expect_err("passo planejado rejeitado deve falhar fechado");
+        let reject_elapsed = reject_started.elapsed();
+
+        assert!(
+            matches!(err, DaemonError::SafetyRejected(_)),
+            "esperado DaemonError::SafetyRejected, obtido: {err:?}"
+        );
+        assert!(
+            reject_elapsed < Duration::from_millis(350),
+            "rejeição de passo planejado deve cancelar os demais passos em voo (levou {reject_elapsed:?})"
         );
     }
 

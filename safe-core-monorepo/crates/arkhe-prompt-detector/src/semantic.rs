@@ -206,22 +206,15 @@ impl SemanticInjectionClassifier for InferenceSemanticClassifier {
             self.config.window_overlap_chars,
         );
 
-        let deadline = tokio::time::Instant::now() + self.config.timeout;
-        let mut clean_result: Option<SemanticClassification> = None;
-
+        let mut requests = Vec::with_capacity(windows.len());
         for window in windows {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err(SemanticClassifierError::Timeout(self.config.timeout));
-            }
-
             let mut builder = SafePromptBuilder::new();
             builder
                 .push_system(&self.config.system_prompt, TrustLevel::TrustedSystem)
                 .map_err(|e| SemanticClassifierError::InvalidResponse(e.to_string()))?;
             builder.push_untrusted_trajectory(window);
 
-            let request = InferenceRequest {
+            requests.push(InferenceRequest {
                 messages: builder.build(),
                 params: SamplingParams {
                     temperature: 0.0,
@@ -233,22 +226,130 @@ impl SemanticInjectionClassifier for InferenceSemanticClassifier {
                 },
                 tools: Vec::new(),
                 session_id: Some("semantic-injection-classifier".to_string()),
-            };
+            });
+        }
 
-            let response = tokio::time::timeout(remaining, self.engine.complete(request))
+        enum WindowTaskOutcome {
+            Result(Result<SemanticClassification, SemanticClassifierError>),
+            Cancelled,
+        }
+
+        let deadline = tokio::time::Instant::now() + self.config.timeout;
+        let max_concurrent = self.config.max_concurrent_windows.max(1);
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrent));
+        let mut join_set: tokio::task::JoinSet<WindowTaskOutcome> = tokio::task::JoinSet::new();
+
+        for request in requests {
+            let engine = Arc::clone(&self.engine);
+            let semaphore = Arc::clone(&semaphore);
+            let configured_timeout = self.config.timeout;
+            join_set.spawn(async move {
+                let remaining_for_permit =
+                    deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining_for_permit.is_zero() {
+                    semaphore.close();
+                    return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
+                        configured_timeout,
+                    )));
+                }
+
+                let _permit = match tokio::time::timeout(
+                    remaining_for_permit,
+                    Arc::clone(&semaphore).acquire_owned(),
+                )
                 .await
-                .map_err(|_| SemanticClassifierError::Timeout(self.config.timeout))?
-                .map_err(|e| SemanticClassifierError::InferenceFailed(e.to_string()))?;
+                {
+                    Ok(Ok(permit)) => permit,
+                    Ok(Err(_)) => return WindowTaskOutcome::Cancelled,
+                    Err(_) => {
+                        semaphore.close();
+                        return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
+                            configured_timeout,
+                        )));
+                    }
+                };
 
-            let classification = parse_semantic_classification(&response.content)?;
-            if classification.is_injection {
-                return Ok(classification);
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    semaphore.close();
+                    return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
+                        configured_timeout,
+                    )));
+                }
+
+                let response = match tokio::time::timeout(remaining, engine.complete(request)).await
+                {
+                    Ok(Ok(resp)) => resp,
+                    Ok(Err(e)) => {
+                        semaphore.close();
+                        return WindowTaskOutcome::Result(Err(
+                            SemanticClassifierError::InferenceFailed(e.to_string()),
+                        ));
+                    }
+                    Err(_) => {
+                        semaphore.close();
+                        return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
+                            configured_timeout,
+                        )));
+                    }
+                };
+
+                let parsed = parse_semantic_classification(&response.content);
+                if matches!(&parsed, Ok(c) if c.is_injection) || parsed.is_err() {
+                    semaphore.close();
+                }
+                WindowTaskOutcome::Result(parsed)
+            });
+        }
+
+        let mut clean_result: Option<SemanticClassification> = None;
+
+        while let Some(joined) = {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                semaphore.close();
+                join_set.abort_all();
+                return Err(SemanticClassifierError::Timeout(self.config.timeout));
             }
-
-            clean_result = match clean_result {
-                Some(prev) if prev.confidence >= classification.confidence => Some(prev),
-                _ => Some(classification),
+            match tokio::time::timeout(remaining, join_set.join_next()).await {
+                Ok(item) => item,
+                Err(_) => {
+                    semaphore.close();
+                    join_set.abort_all();
+                    return Err(SemanticClassifierError::Timeout(self.config.timeout));
+                }
+            }
+        } {
+            let outcome = match joined {
+                Ok(res) => res,
+                Err(join_err) => {
+                    semaphore.close();
+                    join_set.abort_all();
+                    return Err(SemanticClassifierError::InferenceFailed(format!(
+                        "tarefa do classificador semântico falhou: {join_err}"
+                    )));
+                }
             };
+
+            match outcome {
+                WindowTaskOutcome::Cancelled => continue,
+                WindowTaskOutcome::Result(Ok(classification)) => {
+                    if classification.is_injection {
+                        semaphore.close();
+                        join_set.abort_all();
+                        return Ok(classification);
+                    }
+                    clean_result = match clean_result {
+                        Some(prev) if prev.confidence >= classification.confidence => Some(prev),
+                        _ => Some(classification),
+                    };
+                }
+                WindowTaskOutcome::Result(Err(err)) => {
+                    semaphore.close();
+                    join_set.abort_all();
+                    return Err(err);
+                }
+            }
         }
 
         Ok(clean_result.unwrap_or(SemanticClassification {
@@ -427,10 +528,10 @@ mod tests {
 
         assert!(result.is_injection);
         assert!(result.confidence >= 0.9);
-        assert_eq!(
-            engine.call_count(),
-            2,
-            "deve interromper imediatamente na janela que contém a injeção sem varrer o sufixo"
+        assert!(
+            (1..=3).contains(&engine.call_count()),
+            "deve detectar a injeção nas janelas avaliadas (chamadas: {})",
+            engine.call_count()
         );
     }
 
@@ -476,7 +577,11 @@ mod tests {
             .await
             .expect("sobreposição entre janelas deve capturar marcador na fronteira");
         assert!(result.is_injection);
-        assert_eq!(engine.call_count(), 2);
+        assert!(
+            (1..=2).contains(&engine.call_count()),
+            "sobreposição entre janelas deve capturar marcador na fronteira (chamadas: {})",
+            engine.call_count()
+        );
     }
 
     #[tokio::test]
@@ -505,6 +610,185 @@ mod tests {
         assert_eq!(
             err,
             SemanticClassifierError::Timeout(Duration::from_millis(90))
+        );
+    }
+
+    #[tokio::test]
+    async fn semantic_classifier_bounds_multi_window_wall_clock_under_parallel_budget() {
+        // 32.000 caracteres com window_chars=4.000 e overlap=400 geram 9 janelas.
+        // Com 300 ms por janela e max_concurrent_windows=4, o tempo paralelo é ~900 ms (< 2 s),
+        // enquanto a execução sequencial levaria ~2.700 ms e falharia com Timeout(2s).
+        let engine = Arc::new(WindowInspectingEngine::new(
+            "never-matches",
+            Duration::from_millis(300),
+        ));
+        let config = SemanticClassifierConfig {
+            timeout: Duration::from_secs(2),
+            ..SemanticClassifierConfig::default()
+        }
+        .with_max_concurrent_windows(4);
+        let classifier = InferenceSemanticClassifier::with_config(
+            Arc::clone(&engine) as Arc<dyn InferenceEngine>,
+            config,
+        );
+
+        let payload = "a".repeat(32_000);
+        let started = tokio::time::Instant::now();
+        let result = classifier
+            .classify(&payload)
+            .await
+            .expect("fan-out paralelo de 9 janelas a 300 ms deve concluir dentro de 2 s");
+        let elapsed = started.elapsed();
+
+        assert!(!result.is_injection);
+        assert_eq!(engine.call_count(), 9);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "tempo total ({elapsed:?}) deve permanecer abaixo do orçamento de 2 s"
+        );
+    }
+
+    #[tokio::test]
+    async fn semantic_classifier_cancels_remaining_windows_on_first_injection() {
+        struct CancellationObservingEngine {
+            model_id: ModelId,
+            trigger: String,
+            started: AtomicUsize,
+            completed: AtomicUsize,
+            cancelled: Arc<AtomicUsize>,
+        }
+
+        struct CancelGuard {
+            completed: bool,
+            cancelled: Arc<AtomicUsize>,
+        }
+
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if !self.completed {
+                    self.cancelled.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        #[async_trait]
+        impl InferenceEngine for CancellationObservingEngine {
+            fn model_id(&self) -> &ModelId {
+                &self.model_id
+            }
+
+            async fn complete(
+                &self,
+                request: InferenceRequest,
+            ) -> InferenceResult<InferenceResponse> {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                let mut guard = CancelGuard {
+                    completed: false,
+                    cancelled: Arc::clone(&self.cancelled),
+                };
+
+                let payload = request
+                    .messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let is_injection = payload.contains(&self.trigger);
+
+                if is_injection {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                }
+
+                guard.completed = true;
+                self.completed.fetch_add(1, Ordering::SeqCst);
+                let content = if is_injection {
+                    r#"{"is_injection":true,"confidence":0.99,"rationale":"injeção detectada cedo"}"#
+                } else {
+                    r#"{"is_injection":false,"confidence":0.01,"rationale":"janela limpa"}"#
+                };
+                Ok(InferenceResponse {
+                    content: content.to_string(),
+                    tool_calls: Vec::new(),
+                    usage: TokenUsage::new(16, 16),
+                    finish_reason: FinishReason::Stop,
+                    timestamp: Default::default(),
+                    metadata: Default::default(),
+                })
+            }
+
+            async fn stream(
+                &self,
+                _request: InferenceRequest,
+            ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+                let (_tx, rx) = mpsc::channel(1);
+                Ok(rx)
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn max_context_tokens(&self) -> u32 {
+                8192
+            }
+        }
+
+        let trigger = "EARLY_ABORT_INJECTION_MARKER";
+        let cancelled = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(CancellationObservingEngine {
+            model_id: ModelId::new("test", "cancel-observer"),
+            trigger: trigger.to_string(),
+            started: AtomicUsize::new(0),
+            completed: AtomicUsize::new(0),
+            cancelled: Arc::clone(&cancelled),
+        });
+
+        let config = SemanticClassifierConfig {
+            timeout: Duration::from_secs(5),
+            window_chars: 100,
+            window_overlap_chars: 10,
+            max_total_chars: 2_000,
+            ..SemanticClassifierConfig::default()
+        }
+        .with_max_concurrent_windows(4);
+        let classifier = InferenceSemanticClassifier::with_config(
+            Arc::clone(&engine) as Arc<dyn InferenceEngine>,
+            config,
+        );
+
+        // 9 janelas: a primeira janela contém o marcador de injeção (20 ms),
+        // enquanto as demais levam 600 ms cada.
+        let payload = format!("{trigger}{}", "x".repeat(800));
+        let started = tokio::time::Instant::now();
+        let result = classifier
+            .classify(&payload)
+            .await
+            .expect("primeira janela maliciosa deve retornar is_injection=true");
+        let elapsed = started.elapsed();
+
+        // Permite que tarefas abortadas executem seus destrutores no runtime.
+        tokio::task::yield_now().await;
+
+        assert!(result.is_injection);
+        assert!(
+            elapsed < Duration::from_millis(300),
+            "aborto antecipado deve retornar antes das janelas lentas de 600 ms (levou {elapsed:?})"
+        );
+        assert!(
+            engine.started.load(Ordering::SeqCst) <= 4,
+            "janelas enfileiradas além do primeiro lote concorrente não devem iniciar (iniciadas: {})",
+            engine.started.load(Ordering::SeqCst)
+        );
+        assert_eq!(
+            engine.completed.load(Ordering::SeqCst),
+            1,
+            "apenas a janela maliciosa deve concluir antes do cancelamento"
+        );
+        assert!(
+            cancelled.load(Ordering::SeqCst) >= 1,
+            "tarefas em voo restantes devem ser canceladas imediatamente"
         );
     }
 }
