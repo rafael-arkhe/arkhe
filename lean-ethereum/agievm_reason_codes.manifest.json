@@ -1,8 +1,12 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "source_repository": "rafael-arkhe/arkhe-chain",
+  "source_commit": "9bec1318f",
   "reason_codes_source": "contracts/agievm/src/ReasonCodes.sol",
   "chat_model_source": "contracts/agievm/src/IChatModel.sol",
+  "safety_plane_source": "contracts/agievm/src/SafetyPlane.sol",
+  "action_gate_source": "contracts/agievm/src/ActionGate.sol",
+  "budget_consumption_mode": "evaluateAction",
   "reason_codes": [
     "APPROVED",
     "REJECTED_SAFETY_PLANE",
@@ -48,15 +52,43 @@
     "REJECTED_LOW_TRUST",
     "REJECTED_NO_MANDATE",
     "REJECTED_INSUFFICIENT_TRUST",
+    "REJECTED_UNREGISTERED_CLAIM",
     "REJECTED_DEPRECATED_PROOF_SCHEME",
     "REJECTED_UNSUPPORTED_PROOF_SCHEME",
     "REJECTED_INVALID_PROOF",
     "REJECTED_MISSING_TEE_ATTESTATION",
     "REJECTED_INVALID_TEE_ATTESTATION",
     "REJECTED_INVALID_ZK_PROOF",
+    "REJECTED_MISSING_IDENTITY_PROOF",
+    "REJECTED_INVALID_IDENTITY_PROOF",
+    "REJECTED_IDENTITY_NULLIFIER_REPLAY",
+    "REJECTED_IDENTITY_EXPIRED",
+    "REJECTED_IDENTITY_REVOKED",
+    "REJECTED_UNAUTHORIZED_ISSUER",
+    "REJECTED_IDENTITY_POLICY_MISMATCH",
+    "G_FAIL",
+    "REJECTED_SEAM_S7_MISSING",
+    "REJECTED_SEAM_S7_FAILED",
     "WARDEN_HOLD",
     "REJECTED_AXIOMATIC_INVARIANT",
     "REJECTED_SEAM_S6_UNAVAILABLE"
+  ],
+  "lean_only_reason_codes": [
+    "WARDEN_HOLD",
+    "REJECTED_AXIOMATIC_INVARIANT",
+    "REJECTED_SEAM_S6_UNAVAILABLE"
+  ],
+  "required_claim_reason_codes": [
+    "REJECTED_UNREGISTERED_CLAIM"
+  ],
+  "required_g0_reason_codes": [
+    "REJECTED_MISSING_IDENTITY_PROOF",
+    "REJECTED_INVALID_IDENTITY_PROOF",
+    "REJECTED_IDENTITY_NULLIFIER_REPLAY",
+    "REJECTED_IDENTITY_EXPIRED",
+    "REJECTED_IDENTITY_REVOKED",
+    "REJECTED_UNAUTHORIZED_ISSUER",
+    "REJECTED_IDENTITY_POLICY_MISMATCH"
   ],
   "answer_fields": [
     "read",
