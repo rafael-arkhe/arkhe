@@ -74,16 +74,16 @@ def SafetyPlane.setProposalVeto
     { sp with
       vetoedProposal := fun h => if h = proposalHash then vetoed else sp.vetoedProposal h }
 
-/-- Avalia puramente a ação na ordem estrita de precedência de `SafetyPlane.isActionAllowed`
-    (`SafetyPlane.sol:L357-L422`):
+/-- Avalia puramente a ação na ordem estrita de precedência de `SafetyPlane.isActionAllowed`:
     0. `permanentSafetyVeto` -> `SAFETY_VETO`
     1. `circuitBreakerTripped` -> `REJECTED_CIRCUIT_BREAKER`
     2. `!isHeartbeatFresh nowTs` -> `REJECTED_INDETERMINATE`
     3. `vetoedProposal || pausedModel` -> `REJECTED_SAFETY_PLANE`
     4. política Aegis inativa ou incompatível -> código de política correspondente
-    5. `!allowedModels` -> `REJECTED_MODEL_NOT_ALLOWED`
-    6. `rateLimitExceeded || janela esgotada` -> `REJECTED_RATE_LIMIT`
-    7. caso contrário -> `(true, APPROVED)`. -/
+    5. `require_registered_claim && !claimRegistered` -> `REJECTED_UNREGISTERED_CLAIM`
+    6. `!allowedModels` -> `REJECTED_MODEL_NOT_ALLOWED`
+    7. `rateLimitExceeded || janela esgotada` -> `REJECTED_RATE_LIMIT`
+    8. caso contrário -> `(true, APPROVED)`. -/
 def SafetyPlane.isActionAllowed
     (sp : SafetyPlane)
     (nowTs : Nat)
@@ -107,6 +107,8 @@ def SafetyPlane.isActionAllowed
       | some expectedModel =>
         if expectedModel != modelId then
           (false, .REJECTED_POLICY_MODEL_MISMATCH)
+        else if sp.require_registered_claim && !sp.claimRegistered proposalHash then
+          (false, .REJECTED_UNREGISTERED_CLAIM)
         else if !sp.allowedModels modelId then
           (false, .REJECTED_MODEL_NOT_ALLOWED)
         else if sp.rateLimitExceeded modelId ||
@@ -115,7 +117,9 @@ def SafetyPlane.isActionAllowed
         else
           (true, .APPROVED)
       | none =>
-        if !sp.allowedModels modelId then
+        if sp.require_registered_claim && !sp.claimRegistered proposalHash then
+          (false, .REJECTED_UNREGISTERED_CLAIM)
+        else if !sp.allowedModels modelId then
           (false, .REJECTED_MODEL_NOT_ALLOWED)
         else if sp.rateLimitExceeded modelId ||
             (sp.max_actions_per_window > 0 && sp.window_action_count >= sp.max_actions_per_window) then
@@ -215,6 +219,23 @@ theorem SafetyPlane.explicit_veto_or_paused_returns_rejected_safety_plane
     sp.isActionAllowed nowTs proposalHash modelId = (false, .REJECTED_SAFETY_PLANE) := by
   simp [SafetyPlane.isActionAllowed, h_no_perm, h_no_cb, h_fresh, h_vp]
 
+/-- Quando `require_registered_claim = true` e a proposta não possui alegação registrada,
+    `isActionAllowed` falha fechado com `REJECTED_UNREGISTERED_CLAIM` antes de `allowedModels`. -/
+theorem SafetyPlane.unregistered_claim_returns_rejected_unregistered_claim
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId)
+    (h_no_perm : sp.permanentSafetyVeto proposalHash = false)
+    (h_no_cb : sp.circuitBreakerTripped = false)
+    (h_fresh : sp.isHeartbeatFresh nowTs = true)
+    (h_no_vp : (sp.vetoedProposal proposalHash || sp.pausedModel modelId) = false)
+    (h_pol : sp.policyStatus = .active none)
+    (h_req_claim : sp.require_registered_claim = true)
+    (h_unreg : sp.claimRegistered proposalHash = false) :
+    sp.isActionAllowed nowTs proposalHash modelId = (false, .REJECTED_UNREGISTERED_CLAIM) := by
+  simp [SafetyPlane.isActionAllowed, h_no_perm, h_no_cb, h_fresh, h_no_vp, h_pol, h_req_claim, h_unreg]
+
 /-- Qualquer rejeição em `isActionAllowed` preserva `sp` intacto em `evaluateAction`. -/
 theorem SafetyPlane.evaluateAction_rejected_preserves_state
     (sp : SafetyPlane)
@@ -275,25 +296,29 @@ theorem SafetyPlane.isActionAllowed_allowed_iff_approved
           | active boundModel =>
             cases boundModel with
             | none =>
-              by_cases h6 : sp.allowedModels modelId = false
-              · simp [h1, h2, h3, h4, h6]
-              · by_cases h7 :
-                    (sp.rateLimitExceeded modelId ||
-                      (sp.max_actions_per_window > 0 &&
-                        sp.window_action_count >= sp.max_actions_per_window)) = true
-                · simp [h1, h2, h3, h4, h6, h7]
-                · simp [h1, h2, h3, h4, h6, h7]
-            | some expectedModel =>
-              by_cases h_mm : (expectedModel != modelId) = true
-              · simp [h1, h2, h3, h4, h_mm]
+              by_cases h5 : (sp.require_registered_claim && !sp.claimRegistered proposalHash) = true
+              · simp [h1, h2, h3, h4, h5]
               · by_cases h6 : sp.allowedModels modelId = false
-                · simp [h1, h2, h3, h4, h_mm, h6]
+                · simp [h1, h2, h3, h4, h5, h6]
                 · by_cases h7 :
                       (sp.rateLimitExceeded modelId ||
                         (sp.max_actions_per_window > 0 &&
                           sp.window_action_count >= sp.max_actions_per_window)) = true
-                  · simp [h1, h2, h3, h4, h_mm, h6, h7]
-                  · simp [h1, h2, h3, h4, h_mm, h6, h7]
+                  · simp [h1, h2, h3, h4, h5, h6, h7]
+                  · simp [h1, h2, h3, h4, h5, h6, h7]
+            | some expectedModel =>
+              by_cases h_mm : (expectedModel != modelId) = true
+              · simp [h1, h2, h3, h4, h_mm]
+              · by_cases h5 : (sp.require_registered_claim && !sp.claimRegistered proposalHash) = true
+                · simp [h1, h2, h3, h4, h_mm, h5]
+                · by_cases h6 : sp.allowedModels modelId = false
+                  · simp [h1, h2, h3, h4, h_mm, h5, h6]
+                  · by_cases h7 :
+                        (sp.rateLimitExceeded modelId ||
+                          (sp.max_actions_per_window > 0 &&
+                            sp.window_action_count >= sp.max_actions_per_window)) = true
+                    · simp [h1, h2, h3, h4, h_mm, h5, h6, h7]
+                    · simp [h1, h2, h3, h4, h_mm, h5, h6, h7]
 
 /-- Invariante fail-closed: `evaluateAction` autoriza se e somente se o código retornado for `APPROVED`. -/
 theorem SafetyPlane.evaluateAction_allowed_iff_approved
@@ -351,6 +376,10 @@ example :
   decide
 example :
     sampleHealthyPlane.isActionAllowed 1030 "prop-1" "model-v2" = (false, .REJECTED_POLICY_MODEL_MISMATCH) := by
+  decide
+example :
+    ({ sampleHealthyPlane with require_registered_claim := true, claimRegistered := fun _ => false }).isActionAllowed
+      1030 "prop-1" "model-v1" = (false, .REJECTED_UNREGISTERED_CLAIM) := by
   decide
 
 end AgievmSeams
