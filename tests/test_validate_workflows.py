@@ -848,3 +848,74 @@ jobs:
     )
     assert proc_fix_again.returncode == 0
     assert wf.read_text(encoding="utf-8") == updated
+
+
+def test_release_arkhe_pqc_core_uses_reusable_publish_and_cache() -> None:
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_path = repo_root / ".github" / "workflows" / "release-arkhe-pqc-core.yml"
+    workflow = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+
+    # 1. test-and-package stages .crate archives and uploads arkhe-pqc-core-crates.
+    test_steps = jobs["test-and-package"]["steps"]
+    package_steps = [
+        step
+        for step in test_steps
+        if isinstance(step.get("run"), str) and "cargo package --locked" in step["run"]
+    ]
+    assert len(package_steps) == 1
+    package_run = package_steps[0]["run"]
+    assert "dist/pqc-crates" in package_run
+    assert "arkhe-pqc-core-${CRATE_VERSION}.crate" in package_run
+    assert "arkhe-verify-primitives-${CRATE_VERSION}.crate" in package_run
+
+    upload_steps = [
+        step
+        for step in test_steps
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/upload-artifact@")
+    ]
+    assert len(upload_steps) == 1
+    upload_with = upload_steps[0]["with"]
+    assert upload_with["name"] == "arkhe-pqc-core-crates"
+    assert upload_with["path"] == "dist/pqc-crates/"
+    assert upload_with["if-no-files-found"] == "error"
+    assert upload_with["retention-days"] == 30
+
+    # 2. publish-crates caches Cargo artifacts with Swatinem/rust-cache after rust-toolchain.
+    publish_steps = jobs["publish-crates"]["steps"]
+    toolchain_idx = next(
+        idx
+        for idx, step in enumerate(publish_steps)
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("dtolnay/rust-toolchain@")
+    )
+    cache_indices = [
+        idx
+        for idx, step in enumerate(publish_steps)
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("Swatinem/rust-cache@")
+    ]
+    assert len(cache_indices) == 1
+    assert cache_indices[0] > toolchain_idx
+    assert publish_steps[cache_indices[0]]["with"]["workspaces"] == "."
+
+    # 3. publish-github-release delegates to reusable-release-publish.yml under a non-PR tag guard.
+    assert "publish-github-release" in jobs
+    release_job = jobs["publish-github-release"]
+    assert release_job["needs"] == ["test-and-package", "publish-crates"]
+    release_if = release_job["if"]
+    assert "github.event_name != 'pull_request'" in release_if
+    assert "startsWith(github.ref, 'refs/tags/arkhe-pqc-core-v')" in release_if
+    assert release_job["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert release_job["uses"] == "./.github/workflows/reusable-release-publish.yml"
+    assert release_job["with"] == {
+        "artifact_pattern": "arkhe-pqc-core-crates",
+        "release_tag": "${{ github.ref_name }}",
+        "release_name": "arkhe-pqc-core v${{ needs.test-and-package.outputs.crate_version }}",
+    }
