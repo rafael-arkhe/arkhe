@@ -1112,7 +1112,13 @@ describe('Legacy trust root draft state & report exports', () => {
       await flushMicrotasks();
 
       expect(getStripName()).toBe('partner-root.json');
-      expect(getSessionBadge()).not.toBeNull();
+      expect(getSessionBadge()?.textContent).toBe(EN.trustRoots.summaryBar.sessionOnlyBadge);
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-promote-btn"]'),
+      ).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-switch-back-btn"]'),
+      ).not.toBeNull();
 
       click(getSubmitBtn() as HTMLButtonElement);
       await flushMicrotasks();

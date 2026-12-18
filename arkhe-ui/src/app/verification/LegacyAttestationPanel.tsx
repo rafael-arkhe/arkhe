@@ -47,10 +47,10 @@ export interface LegacyAttestationPanelProps {
   initialAttestationJson?: string;
   /** Initial value for trust root JSON when uncontrolled (defaults to empty string). */
   initialTrustRootJson?: string;
-  /** Optional controlled attestation JSON (used by DesktopApp to preserve state across tabs). */
+  /** Optional controlled attestation JSON (used by shells to preserve state across tabs). */
   attestationJson?: string;
   onAttestationJsonChange?: (value: string) => void;
-  /** Optional controlled trust root JSON (used by DesktopApp with TrustRootStore). */
+  /** Optional controlled trust root JSON (used by shells with TrustRootStore). */
   trustRootJson?: string;
   onTrustRootJsonChange?: (value: string) => void;
   /** Callback acionado ao importar um arquivo de trust root ou pacote combinado via dropzone. */
@@ -59,11 +59,11 @@ export interface LegacyAttestationPanelProps {
   onRevertTrustRootOverride?: () => void;
   /** Callback acionado ao carregar o exemplo oficial para selecionar o preset de demonstração no shell. */
   onSelectSampleTrustRoot?: () => void;
-  /** External trust root validation error (e.g., from WASM validateTrustRoot in DesktopApp). */
+  /** External trust root validation error (e.g., from WASM validateTrustRoot). */
   externalTrustRootError?: string | null;
-  /** Optional slot rendered above the manual editor (e.g., DesktopApp Trust Root profile bar). */
+  /** Optional slot rendered above the manual editor (e.g., `ActiveTrustRootStrip`). */
   trustRootProfilesSlot?: ReactNode;
-  /** Optional slot rendered at the top of the card (e.g., DesktopApp verification mode tabs). */
+  /** Optional slot rendered at the top of the card (e.g., verification mode tabs). */
   headerSlot?: ReactNode;
   /** Whether the manual JSON editor starts expanded (default: false). */
   defaultManualEditorOpen?: boolean;
