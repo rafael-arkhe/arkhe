@@ -6,6 +6,8 @@ description = "Gate mínimo real de orquestração (bloco 1010, v390.1): invaria
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+# Disciplina epistêmica τ, typestate RawClaim -> LabeledClaim, AuditLog<Clock> e HumanBoundary.
+arkhe-epistemic = { path = "../arkhe-epistemic" }
 # Âncora real 2 — Φ canônico quadrático (gap1_satisfied/phi_default), ledger
 # CoherenceLedger (SHA3-256/Gravity-1) e modelo de decaimento I530 (decay_scaled).
 arkhe-field-stability = { path = "../arkhe-field-stability" }

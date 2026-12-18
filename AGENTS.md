@@ -39,7 +39,7 @@ O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe 
 
 Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
 
-Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+Execute localmente na raiz do repositório após alterar `.github/workflows/**`, `tools/scripts/check_workflow_hygiene.py` ou `**/Cargo.toml`:
 
 ```bash
 python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json --fail-on-stale-baseline true
@@ -632,3 +632,12 @@ python3 -m unittest discover -s tests -p test_governance_validators.py -v
 python3 -m unittest discover -s tests -p test_governance_parity.py -v
 ```
 
+<!-- BEGIN: guardrail-ci-parity -->
+## Guardrails Python de CI (Paridade Local)
+
+Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter paridade local com `.github/workflows/*.yml`:
+
+```bash
+python3 tools/scripts/check_agievm_seams_parity.py
+```
+<!-- END: guardrail-ci-parity -->

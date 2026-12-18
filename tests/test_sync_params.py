@@ -38,6 +38,7 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
+        sync_agi_params.LEAN_VECTORS_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
         Path("lean-llm-agi/agi_validators.h"),
         Path("lean-llm-agi/lean-toolchain"),
@@ -301,6 +302,7 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
         run_governance_c_matrix.WORKFLOW_REL,
         *[Path(h) for h in manifest["common_headers"]],
         *[Path(k["source"]) for k in manifest["kernels"]],
+        *[Path(extra) for k in manifest["kernels"] for extra in k.get("extra_sources", [])],
     ]
     for rel in files_to_copy:
         dst = tmp_path / rel
@@ -328,3 +330,38 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
     )
     wf_dst.write_text(wf_text, encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
+
+
+def test_rsi_package_root_validates_external_package_and_fails_closed_when_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _stage_full_workspace(tmp_path / "repo")
+    # Move o pacote RSI para fora do repositório para simular arkhe-chain/python/packages/arkhe-rsi-jax
+    external_rsi = tmp_path / "external_arkhe_rsi_jax"
+    shutil.move(str(ws / "arkhe-rsi-jax"), str(external_rsi))
+
+    # 1. Com --rsi-package-root apontando para pacote válido externo: deve passar
+    assert (
+        sync_params.main(["--check", "--root", str(ws), "--rsi-package-root", str(external_rsi)])
+        == 0
+    )
+
+    # 2. Com --rsi-package-root apontando para diretório inexistente: falha fechada
+    missing_rsi = tmp_path / "missing_arkhe_rsi_jax"
+    assert (
+        sync_params.main(["--check", "--root", str(ws), "--rsi-package-root", str(missing_rsi)])
+        == 1
+    )
+
+    # 3. Com --require-rsi ou ARKHE_REQUIRE_RSI_SYNC=1 e sem pacote local: falha fechada
+    assert sync_params.main(["--check", "--root", str(ws), "--require-rsi"]) == 1
+    monkeypatch.setenv("ARKHE_REQUIRE_RSI_SYNC", "1")
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    monkeypatch.delenv("ARKHE_REQUIRE_RSI_SYNC", raising=False)
+
+    # 4. Se um consumidor RSI obrigatório estiver ausente no --rsi-package-root: falha fechada
+    (external_rsi / "smt_tanh_audit.py").unlink()
+    assert (
+        sync_params.main(["--check", "--root", str(ws), "--rsi-package-root", str(external_rsi)])
+        == 1
+    )

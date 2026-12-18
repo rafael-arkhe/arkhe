@@ -119,11 +119,16 @@ jobs:
     def test_reusable_workflow_guard_wires_hygiene_checker(self) -> None:
         guard_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-guard.yml"
         legacy_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-hygiene.yml"
+        legacy_caller = REPO_ROOT / ".github" / "workflows" / "workflow-hygiene.yml"
 
         self.assertTrue(guard_path.is_file(), f"Workflow ausente: {guard_path}")
         self.assertFalse(
             legacy_path.exists(),
             "reusable-workflow-hygiene.yml sem chamadores nao deve existir.",
+        )
+        self.assertFalse(
+            legacy_caller.exists(),
+            "workflow-hygiene.yml redundante nao deve existir apos incorporacao em reusable-workflow-guard.yml.",
         )
 
         lines = guard_path.read_text(encoding="utf-8").splitlines()
