@@ -617,25 +617,50 @@ def test_safety_kernel_gate_python_lock_contention_fails_closed():
 
 
 def test_orchestrator_c_gate_custom_threshold_consistency():
-    """SafetyKernelGate respeita target_ratio - tolerance customizado abaixo do padrão."""
+    """SafetyKernelGate respeita target_ratio - tolerance customizado abaixo de ZENO_VETO_THRESHOLD."""
     gate = SafetyKernelGate(target_ratio=0.50, tolerance=0.01)
+    assert gate.watchdog_tripped is False
 
     mid = gate.step(0.55, 1.0, 0.55, 0.45, time_ms=10.0, dt_us=0)
     assert mid["halted"] is False
     assert mid["status"] == "OK"
+    assert mid["is_awake"] is True
     assert mid["watchdog_tripped"] is False
     assert mid["ratio"] == pytest.approx(0.55)
     assert mid["veto_count"] == 0
     assert mid["measurement_count"] == 1
+    assert gate.is_awake is True
     assert gate.veto_count == 0
     assert gate.measurement_count == 1
 
     low = gate.step(0.30, 1.0, 0.30, 0.70, time_ms=20.0, dt_us=0)
     assert low["halted"] is False
     assert low["status"] == "VETO_RECOVERED"
+    assert low["is_awake"] is True
     assert low["watchdog_tripped"] is False
     assert low["ratio"] >= 0.50
     assert low["veto_count"] == 1
     assert low["measurement_count"] == 2
     assert gate.veto_count == 1
     assert gate.measurement_count == 2
+
+    # Limiar efetivo = 0.65 - 0.06 = 0.59; ratio=0.60 deve passar sem falso halt
+    gate_b = SafetyKernelGate(target_ratio=0.65, tolerance=0.06)
+    ok = gate_b.step(0.60, 1.0, 0.60, 0.40, time_ms=1.0, dt_us=0)
+    assert ok["status"] == "OK"
+    assert ok["halted"] is False
+    assert ok["is_awake"] is True
+    assert ok["watchdog_tripped"] is False
+    assert ok["veto_count"] == 0
+    assert ok["measurement_count"] == 1
+    assert ok["ratio"] == pytest.approx(0.60)
+    assert gate_b.is_awake is True
+
+    # ratio=0.58 < 0.59 deve acionar veto e recuperar acima de 0.65
+    recovered = gate_b.step(0.58, 1.0, 0.58, 0.42, time_ms=2.0, dt_us=0)
+    assert recovered["status"] == "VETO_RECOVERED"
+    assert recovered["halted"] is False
+    assert recovered["is_awake"] is True
+    assert recovered["veto_count"] == 1
+    assert recovered["measurement_count"] == 2
+    assert recovered["ratio"] > 0.65

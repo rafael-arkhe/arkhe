@@ -53,6 +53,8 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 arkhe-agi-daemon = { path = ".", features = ["test-utils"] }
+arkhe-epistemic = { path = "../../../arkhe-monorepo/packages/arkhe-epistemic" }
+arkhe-orchestrator-gate = { path = "../../../arkhe-monorepo/packages/arkhe-orchestrator-gate" }
 # Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo
 # separado — nunca como dependência de biblioteca do daemon.
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "sign", "ml-dsa-65"] }

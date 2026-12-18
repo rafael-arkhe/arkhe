@@ -86,6 +86,32 @@ pub enum SafetyVetoStatus {
     Failed = 2,
 }
 
+/// Status de retorno de um passo da sessão unificada (`SafetyStepStatus` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafetyStepStatus {
+    Ok = 0,
+    VetoRecovered = 1,
+    VetoFailed = 2,
+    InvalidInput = 3,
+    WatchdogTripped = 4,
+    Contended = 5,
+    Uninitialized = 6,
+}
+
+/// Resultado de um passo da sessão unificada (`SafetyStepResult` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SafetyStepResult {
+    pub state: CoherenceState,
+    pub status: SafetyStepStatus,
+    pub watchdog_tripped: bool,
+    pub is_awake: bool,
+    pub halted: bool,
+    pub veto_count: u64,
+    pub measurement_count: u64,
+}
+
 /// Callback C de veto compartilhado (`SafetyVetoCallback` em `safety_kernel_contract.h`).
 pub type SafetyVetoCallback =
     unsafe extern "C" fn(ctx: *mut c_void, state: *mut CoherenceState) -> SafetyVetoStatus;
@@ -137,32 +163,6 @@ pub struct SafetyKernelSessionRaw {
     pub initialized: AtomicBool,
 }
 
-/// Status de retorno de um passo da sessão unificada (`SafetyStepStatus` em `safety_kernel_contract.h`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SafetyStepStatus {
-    Ok = 0,
-    VetoRecovered = 1,
-    VetoFailed = 2,
-    InvalidInput = 3,
-    WatchdogTripped = 4,
-    Contended = 5,
-    Uninitialized = 6,
-}
-
-/// Resultado estruturado de um passo da sessão unificada (`SafetyStepResult` em `safety_kernel_contract.h`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SafetyStepResult {
-    pub state: CoherenceState,
-    pub status: SafetyStepStatus,
-    pub watchdog_tripped: bool,
-    pub is_awake: bool,
-    pub halted: bool,
-    pub veto_count: u64,
-    pub measurement_count: u64,
-}
-
 /// Declarações FFI brutas (`extern "C"`).
 pub mod ffi {
     use super::*;
@@ -198,6 +198,9 @@ pub mod ffi {
             size: u32,
         ) -> u32;
         pub fn Zeno_IsInZenoRegime(zeno: *const ZenoState, coh: *const CoherenceState) -> bool;
+        pub fn Zeno_IsWatchdogTripped(zeno: *const ZenoState) -> bool;
+        pub fn Zeno_GetMeasurementCount(zeno: *const ZenoState) -> u64;
+        pub fn Zeno_GetVetoCount(zeno: *const ZenoState) -> u64;
 
         // observador_primordial.c
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);

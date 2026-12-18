@@ -8,6 +8,7 @@ import {
   DEV_LOCAL_PRESET_ID,
   deleteCustomProfile,
   formatTrustRootForExport,
+  isSessionProfile,
   loadTrustRootStore,
   readTrustRootImportFile,
   renameCustomProfile,
@@ -49,6 +50,8 @@ describe('trust-root-store', () => {
     ]);
     for (const preset of BUILT_IN_TRUST_ROOT_PRESETS) {
       expect(preset.readonly).toBe(true);
+      expect(preset.scope).toBe('built-in');
+      expect(isSessionProfile(preset)).toBe(false);
       expect(preset.name.length).toBeGreaterThan(0);
       expect(preset.description.length).toBeGreaterThan(0);
       expect(() => JSON.parse(preset.trustRootJson)).not.toThrow();
@@ -86,7 +89,19 @@ describe('trust-root-store', () => {
       name: 'Equipa Auditoria',
       trustRootJson: custom.trustRootJson,
       readonly: false,
+      scope: 'custom',
     });
+    expect(isSessionProfile(custom)).toBe(false);
+    expect(
+      isSessionProfile({
+        id: 'session-123',
+        name: 'Session Snapshot',
+        description: 'Temp',
+        trustRootJson: '[]',
+        readonly: true,
+        scope: 'session',
+      }),
+    ).toBe(true);
   });
 
   it('degrada de forma limpa quando o armazenamento contém JSON corrompido ou versão inválida', () => {
