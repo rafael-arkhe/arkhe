@@ -952,6 +952,7 @@ dependencies = [
 name = "arkhe-invariant-registry"
 version = "0.1.0"
 dependencies = [
+ "arkhe-epistemic",
  "serde",
  "thiserror 1.0.69",
 ]
