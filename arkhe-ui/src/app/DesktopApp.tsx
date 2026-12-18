@@ -38,6 +38,8 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
+  const ggufModelsRef = useRef<GgufSessionModel[]>(ggufModels);
+  ggufModelsRef.current = ggufModels;
 
   const openTrustRoots = useCallback(() => {
     setDrawerOpen(true);
@@ -61,14 +63,21 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
   }, []);
 
   const handleRemoveGgufModel = useCallback((id: string) => {
-    setGgufModels((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      setSelectedGgufModelId((current) => (current === id ? (next[0]?.id ?? null) : current));
-      return next;
+    const prev = ggufModelsRef.current;
+    const idx = prev.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const next = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+    ggufModelsRef.current = next;
+    setGgufModels(next);
+    setSelectedGgufModelId((currentSelected) => {
+      if (currentSelected !== id) return currentSelected;
+      const fallback = next[idx] ?? next[idx - 1] ?? null;
+      return fallback ? fallback.id : null;
     });
   }, []);
 
   const handleClearGgufModels = useCallback(() => {
+    ggufModelsRef.current = [];
     setGgufModels([]);
     setSelectedGgufModelId(null);
   }, []);

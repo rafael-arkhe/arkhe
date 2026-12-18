@@ -813,6 +813,10 @@ export interface MessageCatalog {
     readonly ggufWorkbench: {
       readonly sidebarTitle: string;
       readonly sidebarEmpty: string;
+      readonly clearModelsButton: string;
+      readonly clearModelsAriaLabel: string;
+      readonly removeModelAriaLabel: (name: string) => string;
+      readonly dialogFilterName: string;
       readonly inspectFileButton: string;
       readonly inspectingButton: string;
       readonly dropzoneHint: string;
@@ -827,10 +831,6 @@ export interface MessageCatalog {
       readonly statusHeaderValid: string;
       readonly statusAttention: string;
       readonly statusFailed: string;
-      readonly dialogFilterName: string;
-      readonly clearModelsButton: string;
-      readonly clearModelsAriaLabel: string;
-      readonly removeModelAriaLabel: (modelName: string) => string;
       readonly staleBannerText: string;
       readonly reverifyNowButton: string;
       readonly copyDigestButton: string;
@@ -884,6 +884,13 @@ export interface MessageCatalog {
       readonly attestationPayloadModeLabel: string;
       readonly attestationPayloadFullValue: string;
       readonly attestationPayloadStreamingValue: string;
+      readonly overrideLabel: (source: string) => string;
+      readonly overrideFallbackSource: string;
+      readonly overrideRevertButton: string;
+      readonly overrideSaveButton: string;
+      readonly overrideGlobalMutedLabel: string;
+      readonly attestationStaleNotice: string;
+      readonly attestationReverifyButton: string;
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
