@@ -4,9 +4,16 @@ on:
   push:
     branches: [main, develop]
     paths:
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-inference/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-prompt-detector/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
       - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
@@ -14,13 +21,21 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-inference/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-prompt-detector/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
       - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
       - '.github/workflows/i18n-catalogs.yml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +48,7 @@ jobs:
   i18n-catalogs:
     name: Validate i18n Catalogs and arkhe-l10n
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
