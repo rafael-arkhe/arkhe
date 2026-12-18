@@ -12,6 +12,8 @@ import {
   TabList,
   TabPanel,
   Tabs,
+  type Tau,
+  TauBadge,
   Textarea,
   useLiveAnnouncer,
   useLocale,
@@ -189,6 +191,24 @@ function modelStatus(
     return { kind: 'attention', badgeStatus: 'pending' };
   }
   return { kind: 'header-valid', badgeStatus: 'pending' };
+}
+
+function resolveGgufTau(kind: ReturnType<typeof modelStatus>['kind']): {
+  tau: Tau;
+  degraded: boolean;
+} {
+  switch (kind) {
+    case 'verified':
+      return { tau: 'CONFIRMADO', degraded: false };
+    case 'stale':
+      return { tau: 'HIPÓTESE', degraded: true };
+    case 'header-valid':
+      return { tau: 'REPORTADO', degraded: false };
+    case 'attention':
+      return { tau: 'HIPÓTESE', degraded: true };
+    case 'failed':
+      return { tau: 'NÃO ENCONTRADO', degraded: true };
+  }
 }
 
 function typeBadgeTone(valueType: string): string {
@@ -736,6 +756,9 @@ export function GgufWorkbenchView({
     ? selectedModel.inspection.bytes > STREAMING_THRESHOLD_BYTES
     : false;
   const selectedBindingMode = selectedModel?.attestationReport?.binding_mode;
+  const selectedTau = selectedModel
+    ? resolveGgufTau(modelStatus(selectedModel, selectedIsStale).kind)
+    : null;
 
   const attestationStages = useMemo(
     () =>
@@ -1021,6 +1044,14 @@ export function GgufWorkbenchView({
                       {wb.bindingNotVerifiedBadge}
                     </StatusBadge>
                   )}
+
+                  {selectedTau ? (
+                    <TauBadge
+                      tau={selectedTau.tau}
+                      degraded={selectedTau.degraded}
+                      data-testid="gguf-tau-badge"
+                    />
+                  ) : null}
                 </div>
               </div>
 

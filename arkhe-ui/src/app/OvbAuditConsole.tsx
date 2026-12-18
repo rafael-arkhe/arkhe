@@ -10,6 +10,8 @@ import {
   TabList,
   TabPanel,
   Tabs,
+  type Tau,
+  TauBadge,
   useLiveAnnouncer,
 } from '@arkhe/ui';
 import {
@@ -150,6 +152,22 @@ function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchSt
   const computed = report?.metadata?.computedMmrRoot ?? null;
   if (!declared || !computed) return 'unavailable';
   return declared === computed ? 'matched' : 'mismatch';
+}
+
+function resolveOvbTau(
+  report: OvbVerificationReport,
+  isTampered: boolean,
+): { tau: Tau; degraded: boolean } {
+  if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
+    return { tau: 'CONFIRMADO', degraded: false };
+  }
+  if (report.verdictKind === 'untrusted_signer' && !isTampered) {
+    return { tau: 'REPORTADO', degraded: false };
+  }
+  if (report.verdictKind === 'policy_violation' && !isTampered) {
+    return { tau: 'HIPÓTESE', degraded: true };
+  }
+  return { tau: 'NÃO ENCONTRADO', degraded: true };
 }
 
 export function OvbAuditConsole({
@@ -347,24 +365,32 @@ export function OvbAuditConsole({
           ) : report ? (
             (() => {
               const formattedVerdict = formatOvbVerdict(report, catalog);
+              const ovbTau = resolveOvbTau(report, isTampered);
               return (
-                <span
-                  className={`ovb-pill ${formattedVerdict.pillClass}`}
-                  role={suppressVerdictLiveRegion ? undefined : 'status'}
-                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-                  data-testid="ovb-overall-verdict"
-                  data-verdict-kind={report.verdictKind}
-                  data-verdict-tone={verdict?.tone}
-                >
-                  {formattedVerdict.tone === 'verified' ? (
-                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : formattedVerdict.tone === 'warning' ? (
-                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                  )}
-                  <span>{formattedVerdict.label}</span>
-                </span>
+                <>
+                  <span
+                    className={`ovb-pill ${formattedVerdict.pillClass}`}
+                    role={suppressVerdictLiveRegion ? undefined : 'status'}
+                    aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                    data-testid="ovb-overall-verdict"
+                    data-verdict-kind={report.verdictKind}
+                    data-verdict-tone={verdict?.tone}
+                  >
+                    {formattedVerdict.tone === 'verified' ? (
+                      <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : formattedVerdict.tone === 'warning' ? (
+                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span>{formattedVerdict.label}</span>
+                  </span>
+                  <TauBadge
+                    tau={ovbTau.tau}
+                    degraded={ovbTau.degraded}
+                    data-testid="ovb-tau-badge"
+                  />
+                </>
               );
             })()
           ) : (

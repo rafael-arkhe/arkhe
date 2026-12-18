@@ -144,12 +144,20 @@ describe('surfaces', () => {
 });
 
 describe('cockpit fail-closed rules', () => {
-  it('validates tau values and cascades refuted layers upward', () => {
-    expect(isTau('LEMMA')).toBe(true);
+  it('validates canonical ACAL tau values, rejects legacy tokens, and cascades NÃO ENCONTRADO upward', () => {
+    expect(isTau('CONFIRMADO')).toBe(true);
+    expect(isTau('DERIVADO')).toBe(true);
+    expect(isTau('HIPÓTESE')).toBe(true);
+    expect(isTau('REPORTADO')).toBe(true);
+    expect(isTau('NÃO ENCONTRADO')).toBe(true);
+    expect(isTau('LEMMA')).toBe(false);
+    expect(isTau('CONJECTURE')).toBe(false);
+    expect(isTau('REFUTED')).toBe(false);
+    expect(isTau('PENDING')).toBe(false);
     expect(isTau('UNKNOWN')).toBe(false);
-    const rows = cascade({ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' });
+    const rows = cascade({ L0: 'CONFIRMADO', L1: 'NÃO ENCONTRADO', L2: 'CONFIRMADO' });
     expect(rows[0].blockedBy).toBeNull();
-    expect(rows[1].tau).toBe('REFUTED');
+    expect(rows[1].tau).toBe('NÃO ENCONTRADO');
     expect(rows[2].blockedBy).toBe('L1');
     expect(rows[9].blockedBy).toBe('L1');
   });
@@ -157,7 +165,7 @@ describe('cockpit fail-closed rules', () => {
   it('derives proofVerdict, gateState, and triadState fail-closed', () => {
     expect(proofVerdict([])).toEqual({
       verdict: 'Incomplete',
-      tau: 'CONJECTURE',
+      tau: 'HIPÓTESE',
       reason: 'Incomplete{no-steps}',
       reasonCode: 'no-steps',
       reasonParams: null,
@@ -170,7 +178,7 @@ describe('cockpit fail-closed rules', () => {
       ]),
     ).toEqual({
       verdict: 'Rejected',
-      tau: 'REFUTED',
+      tau: 'NÃO ENCONTRADO',
       reason: 'Refuted{mmr}',
       reasonCode: 'step-failed',
       reasonParams: { stepId: 'mmr', stepTitle: 'MMR' },
@@ -183,7 +191,7 @@ describe('cockpit fail-closed rules', () => {
       ]),
     ).toEqual({
       verdict: 'Verified',
-      tau: 'LEMMA',
+      tau: 'CONFIRMADO',
       reason: null,
       reasonCode: null,
       reasonParams: null,
@@ -205,13 +213,13 @@ describe('cockpit fail-closed rules', () => {
       reasonDetail: null,
     });
 
-    expect(triadState({ have: 2, need: 3, tau: 'LEMMA' })).toEqual({
-      tau: 'CONJECTURE',
+    expect(triadState({ have: 2, need: 3, tau: 'CONFIRMADO' })).toEqual({
+      tau: 'HIPÓTESE',
       fraction: 2 / 3,
       label: '2/3',
     });
-    expect(triadState({ have: -1, need: 3, tau: 'LEMMA' })).toEqual({
-      tau: 'PENDING',
+    expect(triadState({ have: -1, need: 3, tau: 'CONFIRMADO' })).toEqual({
+      tau: 'NÃO ENCONTRADO',
       fraction: 0,
       label: '—',
     });
@@ -221,8 +229,9 @@ describe('cockpit fail-closed rules', () => {
     const onAction = vi.fn();
     const container = mount(
       <div>
-        <TriadGauge kind="integrity" have={3} need={3} tau="LEMMA" detail="Quórum completo" />
-        <LayerStack states={{ L0: 'LEMMA', L1: 'LEMMA' }} />
+        <TauBadge tau="DERIVADO" degraded data-testid="degraded-tau-badge" />
+        <TriadGauge kind="integrity" have={3} need={3} tau="CONFIRMADO" detail="Quórum completo" />
+        <LayerStack states={{ L0: 'CONFIRMADO', L1: 'CONFIRMADO' }} />
         <ProofStepTree steps={[{ id: 's1', title: 'Hash SHA-256', status: 'pass' }]} />
         <FailClosedGate
           label="Publicar"
@@ -231,12 +240,17 @@ describe('cockpit fail-closed rules', () => {
         />
       </div>,
     );
+    const degradedBadge = container.querySelector('[data-testid="degraded-tau-badge"]');
+    expect(degradedBadge?.getAttribute('data-degraded')).toBe('true');
+    expect(degradedBadge?.textContent).toContain('ACAL degradado');
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
 
   it('keeps blocked LayerStack rows readable without opacity-60 and exposes authority icon semantics', async () => {
-    const container = mount(<LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} />);
+    const container = mount(
+      <LayerStack states={{ L0: 'CONFIRMADO', L1: 'NÃO ENCONTRADO', L2: 'CONFIRMADO' }} />,
+    );
     const items = Array.from(container.querySelectorAll('li'));
     expect(items).toHaveLength(10);
 
@@ -297,11 +311,13 @@ describe('cockpit fail-closed rules', () => {
     const englishCopy: CockpitCopy = {
       tauPrefix: 'Status:',
       tauLabels: {
-        LEMMA: 'Verified',
-        CONJECTURE: 'Conjecture',
-        REFUTED: 'Refuted',
-        PENDING: 'Pending',
+        CONFIRMADO: 'Verified',
+        DERIVADO: 'Derived',
+        HIPÓTESE: 'Hypothesis',
+        REPORTADO: 'Reported',
+        'NÃO ENCONTRADO': 'Not found',
       },
+      tauDegradedLabel: 'ACAL degraded',
       triadTitles: {
         integrity: 'Integrity',
         authority: 'Authority',
@@ -343,16 +359,19 @@ describe('cockpit fail-closed rules', () => {
     const onAction = vi.fn();
     const container = mount(
       <div>
-        <TauBadge tau="LEMMA" copy={englishCopy} />
+        <TauBadge tau="CONFIRMADO" copy={englishCopy} />
         <TriadGauge
           kind="integrity"
           have={3}
           need={3}
-          tau="LEMMA"
+          tau="CONFIRMADO"
           detail="Quorum met"
           copy={englishCopy}
         />
-        <LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} copy={englishCopy} />
+        <LayerStack
+          states={{ L0: 'CONFIRMADO', L1: 'NÃO ENCONTRADO', L2: 'CONFIRMADO' }}
+          copy={englishCopy}
+        />
         <ProofStepTree
           steps={[
             { id: 'sig', title: 'Signature', status: 'pass' },
@@ -416,14 +435,15 @@ describe('cockpit fail-closed rules', () => {
         const container = mount(
           <LocaleProvider defaultLocale={locale}>
             <div>
-              <TauBadge tau="LEMMA" />
-              <TauBadge tau="CONJECTURE" />
-              <TauBadge tau="REFUTED" />
-              <TauBadge tau="PENDING" />
-              <TriadGauge kind="integrity" have={3} need={3} tau="LEMMA" detail="Quorum 3/3" />
-              <TriadGauge kind="authority" have={1} need={2} tau="LEMMA" detail="Quorum 1/2" />
-              <TriadGauge kind="availability" have={0} need={3} tau="PENDING" detail="Offline" />
-              <LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} />
+              <TauBadge tau="CONFIRMADO" />
+              <TauBadge tau="DERIVADO" />
+              <TauBadge tau="HIPÓTESE" />
+              <TauBadge tau="REPORTADO" />
+              <TauBadge tau="NÃO ENCONTRADO" degraded />
+              <TriadGauge kind="integrity" have={3} need={3} tau="CONFIRMADO" detail="Quorum 3/3" />
+              <TriadGauge kind="authority" have={1} need={2} tau="CONFIRMADO" detail="Quorum 1/2" />
+              <TriadGauge kind="availability" have={0} need={3} tau="HIPÓTESE" detail="Offline" />
+              <LayerStack states={{ L0: 'CONFIRMADO', L1: 'NÃO ENCONTRADO', L2: 'CONFIRMADO' }} />
               <ProofStepTree
                 steps={[
                   { id: 'sig', title: 'Signature check', status: 'pass' },
@@ -453,10 +473,12 @@ describe('cockpit fail-closed rules', () => {
           );
         }
 
-        expect(text).toContain(catalog.cockpit.tau.LEMMA);
-        expect(text).toContain(catalog.cockpit.tau.CONJECTURE);
-        expect(text).toContain(catalog.cockpit.tau.REFUTED);
-        expect(text).toContain(catalog.cockpit.tau.PENDING);
+        expect(text).toContain(catalog.cockpit.tau.CONFIRMADO);
+        expect(text).toContain(catalog.cockpit.tau.DERIVADO);
+        expect(text).toContain(catalog.cockpit.tau.HIPÓTESE);
+        expect(text).toContain(catalog.cockpit.tau.REPORTADO);
+        expect(text).toContain(catalog.cockpit.tau['NÃO ENCONTRADO']);
+        expect(text).toContain(catalog.cockpit.tauDegraded);
         expect(text).toContain(catalog.cockpit.triad.integrity);
         expect(text).toContain(catalog.cockpit.triad.authority);
         expect(text).toContain(catalog.cockpit.triad.availability);
