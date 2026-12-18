@@ -2,13 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 46 códigos canônicos de decisão definidos em
-  `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3).
+  Espelho formal std-only em Lean 4 dos códigos canônicos de decisão definidos em
+  `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
+  incluindo OpenAC+ G0, AEGIS claims, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 46 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol:L7-L66`). -/
+/-- Os códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -61,13 +62,27 @@ inductive ReasonCode where
   | REJECTED_LOW_TRUST
   | REJECTED_NO_MANDATE
   | REJECTED_INSUFFICIENT_TRUST
+  -- Códigos canônicos de alegações AEGIS no SafetyPlane
+  | REJECTED_UNREGISTERED_CLAIM
   -- Códigos de verificação duplo fator ZK/PQ + TEE e ciclo de vida de esquemas de prova
   | REJECTED_DEPRECATED_PROOF_SCHEME
   | REJECTED_UNSUPPORTED_PROOF_SCHEME
-  | REJECTED_INVALID_PROOF
   | REJECTED_MISSING_TEE_ATTESTATION
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
+  | REJECTED_INVALID_PROOF
+  -- Códigos canônicos do portão de identidade OpenAC+ G0 (Fase 0)
+  | REJECTED_MISSING_IDENTITY_PROOF
+  | REJECTED_INVALID_IDENTITY_PROOF
+  | REJECTED_IDENTITY_NULLIFIER_REPLAY
+  | REJECTED_IDENTITY_EXPIRED
+  | REJECTED_IDENTITY_REVOKED
+  | REJECTED_UNAUTHORIZED_ISSUER
+  | REJECTED_IDENTITY_POLICY_MISMATCH
+  -- Códigos canônicos do Seam S7 e estado terminal de curto-circuito G_FAIL
+  | G_FAIL
+  | REJECTED_SEAM_S7_MISSING
+  | REJECTED_SEAM_S7_FAILED
   -- Códigos canônicos do Seam S6 (enforcement constitucional L7 e estado HOLD)
   | WARDEN_HOLD
   | REJECTED_AXIOMATIC_INVARIANT
@@ -115,6 +130,15 @@ theorem ReasonCode.axiomaticInvariant_isBlocking :
 theorem ReasonCode.seamS6Unavailable_isBlocking :
     ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := rfl
 
+/-- `G_FAIL` é estritamente bloqueante (estado terminal de curto-circuito fail-closed). -/
+theorem ReasonCode.gFail_isBlocking : ReasonCode.G_FAIL.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_MISSING` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
+
 example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
@@ -127,8 +151,19 @@ example : ReasonCode.APPROVED.isApproved = true := by decide
 example : ReasonCode.APPROVED.isBlocking = false := by decide
 example : ReasonCode.SAFETY_VETO.isBlocking = true := by decide
 example : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := by decide
+example : ReasonCode.G_FAIL.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := by decide
 example : ReasonCode.AUTHORIZED_FOR_INTEGRATION.isIntegrationAuthorized = true := by decide
 example : ReasonCode.REJECTED_HIGH_S_SIGNATURE.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_TEE_ATTESTATION.isBlocking = true := by decide
+example : ReasonCode.REJECTED_UNREGISTERED_CLAIM.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MISSING_IDENTITY_PROOF.isBlocking = true := by decide
+example : ReasonCode.REJECTED_INVALID_IDENTITY_PROOF.isBlocking = true := by decide
+example : ReasonCode.REJECTED_IDENTITY_NULLIFIER_REPLAY.isBlocking = true := by decide
+example : ReasonCode.REJECTED_IDENTITY_EXPIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_IDENTITY_REVOKED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_UNAUTHORIZED_ISSUER.isBlocking = true := by decide
+example : ReasonCode.REJECTED_IDENTITY_POLICY_MISMATCH.isBlocking = true := by decide
 
 end AgievmSeams

@@ -1,28 +1,30 @@
 #!/usr/bin/env python3
-"""Verifica paridade entre `lean-ethereum/AgievmSeams/` e o manifesto/contratos canônicos AGIEVM.
+"""Verifica paridade entre `lean-ethereum/AgievmSeams/` e o manifesto canônico gerado por `arkhe-chain`.
 
 Valida:
-1. Todos os 46 construtores de `inductive ReasonCode` em `AgievmSeams/ReasonCodes.lean`
-   correspondem exatamente a `lean-ethereum/agievm_reason_codes.manifest.json`
-   (preservando `REJECTED_HIGH_S_SIGNATURE` para paridade com `ReasonCodes.sol:L51`).
-2. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
-   exatamente a `["read", "reply", "seed"]` (sem `model_id`).
-3. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de
+1. Integridade do manifesto canônico `lean-ethereum/agievm_manifest.json` (sincronizado de
+   `rafael-arkhe/arkhe-chain:contracts/agievm/abi/manifest.json`), incluindo `seams_sha256`
+   e digest SHA-256 opcional/fixado via `--expected-manifest-sha256`.
+2. Todos os construtores canônicos de `ReasonCodes.sol` listados em `seams.reason_codes`
+   existem em `AgievmSeams/ReasonCodes.lean` (admitindo apenas extensões pendentes explícitas
+   de Seam S6 até sincronização em `arkhe-chain`).
+3. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
+   exatamente a `seams.answer_fields` (`["read", "reply", "seed"]`, sem `model_id`).
+4. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de
    `SafetyPlane`, `ActionGate` e `GateStatus`.
-4. O tipo legado `GateStatus` não existe em `AgievmSeams.lean` nem em `AgievmSeams/`.
-5. Semântica high-s em `AgievmSeams/ActionGate.lean`: `checkSignature` e o teorema
-   `high_s_signature_blocks_execution` mapeiam assinaturas high-s para
-   `.REJECTED_INVALID_SIGNATURE` (`ECDSAVerifier.sol:L43-L46` / `P256Verifier.sol:L50-L53`).
-6. Efeito colateral em `AgievmSeams/SafetyPlane.lean`: `SafetyPlane.evaluateAction` retorna
-   `Bool × ReasonCode × SafetyPlane` e incrementa `window_action_count + 1`
-   (`SafetyPlane.sol:L440`), propagado na etapa 1 de `executeAction` em `ActionGate.lean`.
-7. Zero referências a símbolos ou citações de linha obsoletas (`_preflightAndResolve`,
-   `ActionGate.sol:L858`, `L978`, `L1006`, `L1121`, `L1196`).
+5. O tipo legado `GateStatus` e o símbolo obsoleto `_preflightAndResolve` não existem.
+6. `SafetyPlane.lean` modela `require_registered_claim` (`REJECTED_UNREGISTERED_CLAIM`)
+   antes de `allowedModels`, conforme `seams.safety_plane_checks`, e preserva
+   `window_action_count + 1` em `evaluateAction`.
+7. `ActionGate.lean` modela OpenAC+ G0 etapa 0 (`verifyIdentityG0`) estritamente antes de
+   `safetyPlane.evaluateAction` e etapa 7 (`consumeIdentityG0`) estritamente antes de
+   `IChatModel.chat`, conforme `seams.action_gate_steps`, além de semântica high-s e Seam S6.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -48,12 +50,16 @@ IMPORT_LINE_RE = re.compile(r"^\s*import\s+([A-Za-z0-9_.]+)", re.MULTILINE)
 LEGACY_GATE_STATUS_RE = re.compile(r"\bGateStatus\b")
 
 OBSOLETE_SYMBOLS = ("_preflightAndResolve",)
-OBSOLETE_ACTION_GATE_CITATIONS = (
-    "ActionGate.sol:L1121",
-    "ActionGate.sol:L978",
-    "ActionGate.sol:L1006",
-    "ActionGate.sol:L1196",
-    "ActionGate.sol:L858",
+SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
+FORBIDDEN_ANSWER_FIELDS = ("model_id",)
+FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
+# Extensões Seam S6 presentes em Lean enquanto arkhe-chain#843 sincroniza ReasonCodes.sol.
+PENDING_SEAM_S6_LEAN_CODES = frozenset(
+    {
+        "WARDEN_HOLD",
+        "REJECTED_AXIOMATIC_INVARIANT",
+        "REJECTED_SEAM_S6_UNAVAILABLE",
+    }
 )
 
 
@@ -165,27 +171,79 @@ def parse_replay_signature(replay_path: Path) -> tuple[str, list[str]]:
     return match.group(1), imports
 
 
-def check_parity(
-    manifest_path: Path, seams_dir: Path, root_module: Path
-) -> tuple[list[str], int, int]:
-    """Valida paridade completa entre o manifesto canônico, contratos Solidity e os módulos Lean `AgievmSeams`."""
+def verify_seams_manifest_integrity(
+    manifest_path: Path, expected_manifest_sha256: str | None = None
+) -> tuple[dict | None, list[str]]:
+    """Carrega e valida a integridade criptográfica do manifesto canônico `arkhe-chain`."""
     errors: list[str] = []
-
     if not manifest_path.is_file():
-        return [f"manifesto canônico não encontrado: {manifest_path}"], 0, 0
+        return None, [f"manifesto canônico não encontrado: {manifest_path}"]
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    expected_codes: list[str] = manifest.get("reason_codes", [])
-    expected_answer_fields: list[str] = manifest.get("answer_fields", [])
-    forbidden_answer_fields: list[str] = manifest.get("forbidden_answer_fields", ["model_id"])
-    forbidden_replay_deps: list[str] = manifest.get(
-        "replay_forbidden_dependencies", ["SafetyPlane", "ActionGate", "GateStatus"]
-    )
+    raw_bytes = manifest_path.read_bytes()
+    actual_file_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if expected_manifest_sha256:
+        normalized_expected = expected_manifest_sha256.strip().lower()
+        if actual_file_sha != normalized_expected:
+            errors.append(
+                f"{manifest_path}: SHA-256 diverge do digest fixado "
+                f"(atual={actual_file_sha}, esperado={normalized_expected})"
+            )
+
+    try:
+        manifest = json.loads(raw_bytes.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        return None, errors + [f"{manifest_path}: JSON inválido: {exc}"]
+
+    seams = manifest.get("seams")
+    if not isinstance(seams, dict):
+        return None, errors + [
+            f"{manifest_path}: seção obrigatória `seams` ausente (regenere via arkhe-chain export_abis.py)"
+        ]
+
+    if seams.get("schema_version") != SEAMS_SCHEMA_VERSION:
+        errors.append(
+            f"{manifest_path}: `seams.schema_version` inválido "
+            f"(atual={seams.get('schema_version')!r}, esperado={SEAMS_SCHEMA_VERSION!r})"
+        )
+
+    recorded_seams_sha = seams.get("seams_sha256")
+    seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
+    computed_seams_sha = hashlib.sha256(
+        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    if not isinstance(recorded_seams_sha, str) or recorded_seams_sha != computed_seams_sha:
+        errors.append(
+            f"{manifest_path}: `seams.seams_sha256` inválido "
+            f"(registrado={recorded_seams_sha!r}, calculado={computed_seams_sha})"
+        )
+
+    return seams, errors
+
+
+def check_parity(
+    manifest_path: Path,
+    seams_dir: Path,
+    root_module: Path,
+    expected_manifest_sha256: str | None = None,
+) -> tuple[list[str], int, int, int]:
+    """Valida paridade completa entre o manifesto canônico de `arkhe-chain` e os módulos Lean `AgievmSeams`."""
+    seams, errors = verify_seams_manifest_integrity(manifest_path, expected_manifest_sha256)
+    if seams is None:
+        return errors, 0, 0, 0
+
+    expected_codes: list[str] = seams.get("reason_codes", [])
+    expected_answer_fields: list[str] = seams.get("answer_fields", [])
+    expected_gate_steps: list[str] = seams.get("action_gate_steps", [])
+    expected_safety_checks: list[str] = seams.get("safety_plane_checks", [])
 
     if not expected_codes:
-        errors.append(f"{manifest_path}: lista `reason_codes` vazia")
+        errors.append(f"{manifest_path}: lista `seams.reason_codes` vazia")
     if not expected_answer_fields:
-        errors.append(f"{manifest_path}: lista `answer_fields` vazia")
+        errors.append(f"{manifest_path}: lista `seams.answer_fields` vazia")
+    if not expected_gate_steps:
+        errors.append(f"{manifest_path}: lista `seams.action_gate_steps` vazia")
+    if not expected_safety_checks:
+        errors.append(f"{manifest_path}: lista `seams.safety_plane_checks` vazia")
 
     reason_codes_path = seams_dir / "ReasonCodes.lean"
     chat_model_path = seams_dir / "ChatModel.lean"
@@ -210,8 +268,13 @@ def check_parity(
                     f"{reason_codes_path}: construtores duplicados em ReasonCode: {duplicates}"
                 )
 
+            expected_code_set = set(expected_codes)
             missing_codes = [c for c in expected_codes if c not in seen]
-            extra_codes = [c for c in actual_codes if c not in set(expected_codes)]
+            extra_codes = [
+                c
+                for c in actual_codes
+                if c not in expected_code_set and c not in PENDING_SEAM_S6_LEAN_CODES
+            ]
             for code in missing_codes:
                 errors.append(f"{reason_codes_path}: código canônico ausente em ReasonCode: {code}")
             for code in extra_codes:
@@ -227,7 +290,7 @@ def check_parity(
     else:
         try:
             actual_fields = parse_answer_fields(chat_model_path)
-            for forbidden in forbidden_answer_fields:
+            for forbidden in FORBIDDEN_ANSWER_FIELDS:
                 if forbidden in actual_fields:
                     errors.append(
                         f"{chat_model_path}: campo proibido `{forbidden}` presente em `IChatModel.Answer`"
@@ -245,7 +308,7 @@ def check_parity(
     else:
         try:
             replay_sig, replay_imports = parse_replay_signature(replay_path)
-            for dep in forbidden_replay_deps:
+            for dep in FORBIDDEN_REPLAY_DEPS:
                 if re.search(rf"\b{re.escape(dep)}\b", replay_sig):
                     errors.append(f"{replay_path}: `def replay` acoplado a `{dep}` (violação S3)")
                 if any(dep in imp for imp in replay_imports):
@@ -280,7 +343,43 @@ def check_parity(
             if "window_action_count + 1" not in eval_action_block:
                 errors.append(
                     f"{safety_plane_path}: `SafetyPlane.evaluateAction` deve incrementar "
-                    "`window_action_count + 1` (SafetyPlane.sol:L440)"
+                    "`window_action_count + 1`"
+                )
+
+        if "require_registered_claim" in expected_safety_checks:
+            is_allowed_block = _extract_top_level_block(
+                sp_source, r"^def\s+SafetyPlane\.isActionAllowed\b"
+            )
+            if "require_registered_claim" not in sp_source:
+                errors.append(
+                    f"{safety_plane_path}: campo `require_registered_claim` ausente em `SafetyPlane`"
+                )
+            if is_allowed_block is None:
+                errors.append(
+                    f"{safety_plane_path}: definição `def SafetyPlane.isActionAllowed` não encontrada"
+                )
+            else:
+                claim_idx = is_allowed_block.find("require_registered_claim")
+                unreg_idx = is_allowed_block.find(".REJECTED_UNREGISTERED_CLAIM")
+                allowed_models_idx = is_allowed_block.find("!sp.allowedModels")
+                if claim_idx == -1 or unreg_idx == -1:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.isActionAllowed` deve aplicar "
+                        "`require_registered_claim` retornando `.REJECTED_UNREGISTERED_CLAIM`"
+                    )
+                elif allowed_models_idx != -1 and claim_idx > allowed_models_idx:
+                    errors.append(
+                        f"{safety_plane_path}: `require_registered_claim` deve preceder `!sp.allowedModels` "
+                        "em `SafetyPlane.isActionAllowed`"
+                    )
+
+            if not re.search(
+                r"^theorem\s+SafetyPlane\.unregistered_claim_returns_rejected_unregistered_claim\b",
+                sp_source,
+                flags=re.MULTILINE,
+            ):
+                errors.append(
+                    f"{safety_plane_path}: teorema `SafetyPlane.unregistered_claim_returns_rejected_unregistered_claim` não encontrado"
                 )
 
     if not action_gate_path.is_file():
@@ -342,6 +441,93 @@ def check_parity(
                     f"{action_gate_path}: `high_s_signature_blocks_execution` deve provar `.REJECTED_INVALID_SIGNATURE`"
                 )
 
+        # Verificações de paridade OpenAC+ G0 (etapa 0 antes de etapa 1; etapa 7 antes de IChatModel.chat).
+        if "verify_identity_g0" in expected_gate_steps:
+            verify_g0_block = _extract_top_level_block(ag_source, r"^def\s+verifyIdentityG0\b")
+            if verify_g0_block is None:
+                errors.append(f"{action_gate_path}: definição `def verifyIdentityG0` não encontrada")
+            if exec_action_block is not None:
+                g0_idx = exec_action_block.find("verifyIdentityG0")
+                sp_idx = exec_action_block.find("safetyPlane.evaluateAction")
+                if g0_idx == -1:
+                    errors.append(
+                        f"{action_gate_path}: etapa 0 de `executeAction` deve invocar `verifyIdentityG0`"
+                    )
+                elif (
+                    "safety_plane_evaluate_action" in expected_gate_steps
+                    and expected_gate_steps.index("verify_identity_g0")
+                    < expected_gate_steps.index("safety_plane_evaluate_action")
+                    and sp_idx != -1
+                    and g0_idx > sp_idx
+                ):
+                    errors.append(
+                        f"{action_gate_path}: `verifyIdentityG0` (etapa 0) deve preceder `safetyPlane.evaluateAction` (etapa 1)"
+                    )
+
+            g0_rej_thm = _extract_top_level_block(
+                ag_source, r"^theorem\s+g0_rejection_blocks_execution\b"
+            )
+            if g0_rej_thm is None:
+                errors.append(
+                    f"{action_gate_path}: teorema `g0_rejection_blocks_execution` não encontrado"
+                )
+            elif "chat_calls = 0" not in g0_rej_thm or "answer = none" not in g0_rej_thm:
+                errors.append(
+                    f"{action_gate_path}: `g0_rejection_blocks_execution` deve provar `chat_calls = 0` e `answer = none`"
+                )
+
+        if "consume_identity_g0" in expected_gate_steps:
+            consume_g0_block = _extract_top_level_block(ag_source, r"^def\s+consumeIdentityG0\b")
+            if consume_g0_block is None:
+                errors.append(f"{action_gate_path}: definição `def consumeIdentityG0` não encontrada")
+            if exec_action_block is not None:
+                consume_idx = exec_action_block.find("consumeIdentityG0")
+                chat_idx = exec_action_block.find("entry.model.chat")
+                if consume_idx == -1:
+                    errors.append(
+                        f"{action_gate_path}: etapa 7 de `executeAction` deve invocar `consumeIdentityG0`"
+                    )
+                elif (
+                    "chat_model_chat" in expected_gate_steps
+                    and expected_gate_steps.index("consume_identity_g0")
+                    < expected_gate_steps.index("chat_model_chat")
+                    and chat_idx != -1
+                    and consume_idx > chat_idx
+                ):
+                    errors.append(
+                        f"{action_gate_path}: `consumeIdentityG0` (etapa 7) deve preceder `entry.model.chat`"
+                    )
+
+            g0_consume_thm = _extract_top_level_block(
+                ag_source, r"^theorem\s+g0_consume_rejection_blocks_execution\b"
+            )
+            if g0_consume_thm is None:
+                errors.append(
+                    f"{action_gate_path}: teorema `g0_consume_rejection_blocks_execution` não encontrado"
+                )
+            elif "chat_calls = 0" not in g0_consume_thm or "answer = none" not in g0_consume_thm:
+                errors.append(
+                    f"{action_gate_path}: `g0_consume_rejection_blocks_execution` deve provar `chat_calls = 0` e `answer = none`"
+                )
+
+        if "require_registered_claim" in expected_safety_checks:
+            unreg_thm = _extract_top_level_block(
+                ag_source, r"^theorem\s+unregistered_claim_blocks_execution\b"
+            )
+            if unreg_thm is None:
+                errors.append(
+                    f"{action_gate_path}: teorema `unregistered_claim_blocks_execution` não encontrado"
+                )
+            elif (
+                ".REJECTED_UNREGISTERED_CLAIM" not in unreg_thm
+                or "chat_calls = 0" not in unreg_thm
+                or "answer = none" not in unreg_thm
+            ):
+                errors.append(
+                    f"{action_gate_path}: `unregistered_claim_blocks_execution` deve provar "
+                    "`.REJECTED_UNREGISTERED_CLAIM`, `chat_calls = 0` e `answer = none`"
+                )
+
         # Verificações de paridade Seam S6 (L7 fail-closed e teoremas obrigatórios).
         for required_s6_code in (
             "WARDEN_HOLD",
@@ -360,21 +546,15 @@ def check_parity(
 
         eval_s6_block = _extract_top_level_block(ag_source, r"^def\s+evaluateSeamS6\b")
         if eval_s6_block is None:
-            errors.append(
-                f"{action_gate_path}: definição `def evaluateSeamS6` não encontrada"
-            )
+            errors.append(f"{action_gate_path}: definição `def evaluateSeamS6` não encontrada")
         elif exec_action_block is not None and "evaluateSeamS6" not in exec_action_block:
             errors.append(
                 f"{action_gate_path}: `executeAction` deve invocar `evaluateSeamS6` antes de `safetyPlane.evaluateAction`"
             )
 
-        s6_hold_thm = _extract_top_level_block(
-            ag_source, r"^theorem\s+s6_hold_zero_chat_calls\b"
-        )
+        s6_hold_thm = _extract_top_level_block(ag_source, r"^theorem\s+s6_hold_zero_chat_calls\b")
         if s6_hold_thm is None:
-            errors.append(
-                f"{action_gate_path}: teorema `s6_hold_zero_chat_calls` não encontrado"
-            )
+            errors.append(f"{action_gate_path}: teorema `s6_hold_zero_chat_calls` não encontrado")
         else:
             if ".WARDEN_HOLD" not in s6_hold_thm or "chat_calls = 0" not in s6_hold_thm:
                 errors.append(
@@ -424,23 +604,16 @@ def check_parity(
                     f"{lean_file}: referência ao símbolo obsoleto `{symbol}` encontrada "
                     "(substituir por `ActionGate._preflightAndExecute`)"
                 )
-        for citation in OBSOLETE_ACTION_GATE_CITATIONS:
-            if citation in raw_source:
-                errors.append(
-                    f"{lean_file}: citação de linha obsoleta `{citation}` encontrada "
-                    "(alinhar ao ActionGate.sol canônico de 1021 linhas)"
-                )
 
-    return errors, len(actual_codes), len(actual_fields)
+    return errors, len(expected_codes), len(actual_codes), len(actual_fields)
 
 
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
         description=(
-            "Verifica paridade entre os módulos Lean `lean-ethereum/AgievmSeams/`, "
-            "o manifesto canônico `lean-ethereum/agievm_reason_codes.manifest.json` e "
-            "os contratos Solidity canônicos do AGIEVM."
+            "Verifica paridade entre os módulos Lean `lean-ethereum/AgievmSeams/` e "
+            "o manifesto canônico `lean-ethereum/agievm_manifest.json` gerado por `arkhe-chain`."
         )
     )
     parser.add_argument(
@@ -453,8 +626,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=repo_root / "lean-ethereum/agievm_reason_codes.manifest.json",
-        help="Caminho para agievm_reason_codes.manifest.json.",
+        default=repo_root / "lean-ethereum/agievm_manifest.json",
+        help="Caminho para o manifesto canônico gerado por arkhe-chain (contracts/agievm/abi/manifest.json).",
+    )
+    parser.add_argument(
+        "--expected-manifest-sha256",
+        type=str,
+        default=None,
+        help="SHA-256 imutável esperado do arquivo de manifesto canônico.",
     )
     parser.add_argument(
         "--seams-dir",
@@ -471,17 +650,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root_module = args.positional_root_module or args.root_module
 
-    errors, code_count, field_count = check_parity(args.manifest, args.seams_dir, root_module)
+    errors, expected_code_count, actual_code_count, field_count = check_parity(
+        args.manifest,
+        args.seams_dir,
+        root_module,
+        expected_manifest_sha256=args.expected_manifest_sha256,
+    )
     if errors:
         for err in errors:
             print(f"::error::{err}", file=sys.stderr)
         return 1
 
     print(
-        f"ok: {code_count}/{code_count} construtores `ReasonCode`, "
+        f"ok: {expected_code_count}/{expected_code_count} códigos Solidity "
+        f"({actual_code_count} construtores `ReasonCode` incluindo Seam S6), "
         f"{field_count}/{field_count} campos de `IChatModel.Answer` (read, reply, seed), "
-        f"semântica high-s/SafetyPlane.evaluateAction/citações Solidity e `replay()` S3 "
-        f"desacoplado sincronizados com {args.manifest}."
+        f"OpenAC+ G0 (etapas 0 e 7), `require_registered_claim`, high-s e `replay()` S3 "
+        f"sincronizados com {args.manifest}."
     )
     return 0
 

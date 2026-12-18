@@ -22,6 +22,9 @@ import { VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 export const TRUST_ROOT_STORAGE_KEY = 'arkhe.trust-root-profiles.v1';
 export const TRUST_ROOT_STORAGE_VERSION = 1 as const;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+export const SESSION_PROFILE_ID_PREFIX = 'session-';
+
+export type TrustRootProfileScope = 'preset' | 'custom' | 'session';
 
 export interface TrustRootProfile {
   id: string;
@@ -29,6 +32,7 @@ export interface TrustRootProfile {
   description: string;
   trustRootJson: string;
   readonly: boolean;
+  scope?: TrustRootProfileScope;
   createdAt?: string;
 }
 
@@ -75,6 +79,7 @@ export function getBuiltInTrustRootPresets(
       description: catalog.trustRoots.presets.officialDescription,
       trustRootJson: OFFICIAL_RELEASE_TRUST_ROOT_JSON,
       readonly: true,
+      scope: 'preset' as const,
     }),
     Object.freeze({
       id: DEV_LOCAL_PRESET_ID,
@@ -82,6 +87,7 @@ export function getBuiltInTrustRootPresets(
       description: catalog.trustRoots.presets.devLocalDescription,
       trustRootJson: VALID_SAMPLE_TRUST_ROOT_JSON,
       readonly: true,
+      scope: 'preset' as const,
     }),
   ]);
 }
@@ -95,6 +101,14 @@ export function getDefaultPreset(catalog: MessageCatalog = PT_BR): TrustRootProf
 
 export function isBuiltInPresetId(id: string): boolean {
   return BUILT_IN_TRUST_ROOT_PRESETS.some((preset) => preset.id === id);
+}
+
+export function isSessionProfileId(id: string): boolean {
+  return id.startsWith(SESSION_PROFILE_ID_PREFIX);
+}
+
+export function isSessionProfile(profile: Pick<TrustRootProfile, 'id' | 'scope'>): boolean {
+  return profile.scope === 'session' || isSessionProfileId(profile.id);
 }
 
 export function findProfileById(
@@ -161,6 +175,7 @@ function parsePersistedCustomProfiles(
           : catalog.trustRoots.defaultCustomDescription,
       trustRootJson: entry.trustRootJson,
       readonly: false,
+      scope: 'custom',
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
     });
   }
@@ -265,11 +280,15 @@ export function saveTrustRootStore(
     };
   }
 
+  const persistedActiveId = isSessionProfileId(state.activeProfileId)
+    ? DEFAULT_PRESET_ID
+    : state.activeProfileId;
+
   const payload: PersistedPayloadV1 = {
     version: TRUST_ROOT_STORAGE_VERSION,
-    activeProfileId: state.activeProfileId,
+    activeProfileId: persistedActiveId,
     customProfiles: state.customProfiles
-      .filter((profile) => !profile.readonly)
+      .filter((profile) => !profile.readonly && !isSessionProfile(profile))
       .map((profile) => ({
         id: profile.id,
         name: profile.name,
@@ -309,10 +328,15 @@ export function createCustomProfile(
     description: description ?? catalog.trustRoots.defaultCustomDescription,
     trustRootJson,
     readonly: false,
+    scope: 'custom',
     createdAt: new Date().toISOString(),
   };
 }
 
+/**
+ * Renomeia um perfil editável (personalizado ou temporário de sessão) em uma lista,
+ * preservando predefinições integradas e perfis somente leitura intactos.
+ */
 export function renameCustomProfile(
   profiles: readonly TrustRootProfile[],
   id: string,
@@ -327,6 +351,10 @@ export function renameCustomProfile(
   );
 }
 
+/**
+ * Atualiza o JSON de um perfil editável (personalizado ou temporário de sessão) em uma lista,
+ * preservando predefinições integradas e perfis somente leitura intactos.
+ */
 export function updateCustomProfileJson(
   profiles: readonly TrustRootProfile[],
   id: string,
@@ -340,6 +368,10 @@ export function updateCustomProfileJson(
   );
 }
 
+/**
+ * Remove um perfil editável (personalizado ou temporário de sessão) de uma lista,
+ * preservando predefinições integradas intactas.
+ */
 export function deleteCustomProfile(
   profiles: readonly TrustRootProfile[],
   id: string,
