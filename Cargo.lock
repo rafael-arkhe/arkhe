@@ -373,9 +373,11 @@ dependencies = [
  "arkhe-agi",
  "arkhe-agi-daemon",
  "arkhe-agi-lean-bridge",
+ "arkhe-epistemic",
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-orchestrator-gate",
  "arkhe-pqc-core",
  "arkhe-prompt-detector",
  "arkhe-rsi",
@@ -442,6 +444,7 @@ name = "arkhe-avalon-agc"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_jcs",
  "sha3",
 ]
 
@@ -745,12 +748,11 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=3efae30be7dbf1a9e448743e8aac4a73f1bc7627#3efae30be7dbf1a9e448743e8aac4a73f1bc7627"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost 0.13.5",
- "protoc-bin-vendored",
  "rustls 0.23.49",
  "thiserror 2.0.21",
  "tonic 0.12.3",
@@ -882,6 +884,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.4",
  "serde",
+ "serde_jcs",
  "serde_json",
  "sha2 0.10.9",
  "sha3",
@@ -953,6 +956,7 @@ dependencies = [
 name = "arkhe-invariant-registry"
 version = "0.1.0"
 dependencies = [
+ "arkhe-epistemic",
  "serde",
  "thiserror 1.0.69",
 ]
@@ -991,6 +995,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
+ "arkhe-prompt-detector",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -1091,8 +1096,13 @@ dependencies = [
 name = "arkhe-orchestrator-gate"
 version = "0.1.0"
 dependencies = [
+ "arkhe-epistemic",
  "arkhe-field-stability",
  "arkhe-lean-bridge",
+ "arkhe-pqc-core",
+ "arkhe-safe-core",
+ "hex",
+ "serde",
 ]
 
 [[package]]
@@ -1287,6 +1297,7 @@ name = "arkhe-rsi-core"
 version = "0.1.0"
 dependencies = [
  "arkhe-safe-core",
+ "hex",
  "serde",
  "thiserror 1.0.69",
 ]
@@ -1314,12 +1325,15 @@ dependencies = [
 name = "arkhe-safe-core"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "async-trait",
  "blake3",
  "chrono",
  "hex",
  "serde",
+ "serde_jcs",
  "serde_json",
+ "subtle",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -1401,6 +1415,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
@@ -1528,6 +1543,7 @@ dependencies = [
  "nalgebra 0.32.6",
  "rand 0.8.8",
  "serde",
+ "serde_jcs",
  "sha2 0.10.9",
  "tokio",
 ]
@@ -10963,6 +10979,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
+
+[[package]]
 name = "safe_arch"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11433,6 +11455,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_jcs"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a376ee3ba15fdd56647768ab705b2a92af1dc1802d8f9283840c3e33e1fce27"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

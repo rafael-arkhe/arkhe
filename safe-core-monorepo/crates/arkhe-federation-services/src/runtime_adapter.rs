@@ -59,6 +59,16 @@ impl ArkheRuntimeFederationAdapter {
         Self::from_delegated_hmac(base_url, delegation_key.into_bytes(), actor)
     }
 
+    /// Constrói o adaptador via [`Self::from_env`] somente quando `ARKHE_RUNTIME_URL` estiver
+    /// definido e não vazio. Se `ARKHE_RUNTIME_URL` estiver definido mas `ARKHE_RUNTIME_DELEGATION_KEY`
+    /// estiver ausente ou inválido, falha fechado (`Err`).
+    pub fn from_env_if_configured() -> Result<Option<Self>, RuntimeClientError> {
+        match std::env::var("ARKHE_RUNTIME_URL") {
+            Ok(url) if !url.trim().is_empty() => Self::from_env().map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// Retorna o cliente canônico subjacente.
     #[must_use]
     pub fn inner(&self) -> &ArkheRuntimeClient {

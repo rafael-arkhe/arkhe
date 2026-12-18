@@ -10,5 +10,8 @@ keywords = ["arkhe", "invariants", "registry", "namespace"]
 serde = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+arkhe-epistemic = { path = "../arkhe-epistemic" }
+
 [lints]
 workspace = true
