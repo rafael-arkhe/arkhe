@@ -2,6 +2,10 @@
   "hub_repo": "rafael-arkhe/arkhe",
   "workflow_path": ".github/workflows/guardrail-audit.yml",
   "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+  "hub_paths": [
+    ".github/workflows/reusable-guardrail-audit.yml",
+    "tools/scripts/audit_guardrails.py"
+  ],
   "max_lag_commits": 0,
   "repositories": [
     {
