@@ -16,6 +16,7 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use thiserror::Error;
@@ -147,10 +148,18 @@ pub struct SanitizedTrajectory {
     pub injection_tainted: bool,
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static LAYER0_PASS_COUNTER: std::cell::Cell<usize>;
+}
+
 impl SanitizedTrajectory {
     /// Constrói uma trajetória sanitizada removendo turnos de sistema,
     /// removendo tokens de controle e aplicando o detector determinístico (Camada 0).
     pub fn from_trajectory(trajectory: &SessionTrajectory, max_turn_chars: usize) -> Self {
+        #[cfg(test)]
+        let _ = LAYER0_PASS_COUNTER.try_with(|counter| counter.set(counter.get() + 1));
+
         let turns: Vec<SanitizedTurn> = trajectory
             .turns
             .iter()
@@ -181,12 +190,21 @@ impl SanitizedTrajectory {
         let mut sanitized = Self::from_trajectory(trajectory, max_turn_chars);
 
         if let Some(classifier) = semantic_classifier {
+            let mut seen_verdicts: HashMap<String, bool> = HashMap::new();
             for turn in &mut sanitized.turns {
                 if turn.injection_detected {
                     continue;
                 }
+                if let Some(&is_injection) = seen_verdicts.get(&turn.content) {
+                    if is_injection {
+                        turn.injection_detected = true;
+                        sanitized.injection_tainted = true;
+                    }
+                    continue;
+                }
                 match classify_with_timeout(classifier, &turn.content, semantic_timeout).await {
                     Ok(classification) => {
+                        seen_verdicts.insert(turn.content.clone(), classification.is_injection);
                         if classification.is_injection {
                             turn.injection_detected = true;
                             sanitized.injection_tainted = true;

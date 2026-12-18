@@ -7,12 +7,14 @@
   `rafael-arkhe/arkhe-chain/contracts/agievm/src/` e ao verificador externo S3 em
   `rafael-arkhe/quadratic-agi/tools/agievm_verifier/src/agievm_verifier/client.py`:
 
-    - `AgievmSeams.ReasonCodes`: os códigos canônicos de decisão (`ReasonCodes.sol`, OpenAC+ G0, Seam S7/G_FAIL e Seam S6).
+    - `AgievmSeams.ReasonCodes`: os códigos canônicos de decisão (`ReasonCodes.sol`, OpenAC+ G0, L7, Seam S6, `G_FAIL`, `REJECTED_SEAM_S7_MISSING` e `REJECTED_SEAM_S7_FAILED`).
     - `AgievmSeams.ChatModel`: interface Stage 0 `IChatModel` (`Answer { read, reply, seed }`).
     - `AgievmSeams.ModelRegistry`: registro append-only e ciclo de vida de esquemas de prova.
     - `AgievmSeams.SafetyPlane`: precedência fail-closed, `require_registered_claim`, efeito colateral de janela em
       `evaluateAction` e irreversibilidade de `SAFETY_VETO`.
-    - `AgievmSeams.ActionGate`: pipeline fail-closed com OpenAC+ G0 (etapas 0 e 7) e precedência L7 Seam S6 (`ActionGate._preflightAndExecute`).
+    - `AgievmSeams.ActionGate`: pipeline fail-closed com OpenAC+ G0 (etapas 0 e 7), precedência L7 Seam S6
+      (`ActionGate._preflightAndExecute`), conjunção `S3 && S7 -> E_EXEC` e curto-circuito
+      `G0-G4 -> G_FAIL`.
     - `AgievmSeams.Replay`: reexecução S3 direta e desacoplada de `SafetyPlane`/`ActionGate`.
 
   Compatível com: Lean 4 (v4.32.0) — apenas biblioteca padrão, sem Mathlib,
