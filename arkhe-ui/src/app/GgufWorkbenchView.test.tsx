@@ -2,13 +2,17 @@ import { LocaleProvider } from '@arkhe/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, render } from '../../test/render';
+import { PT_BR } from '../i18n/pt-BR';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 
-function makeSessionModel(overrides?: Partial<GgufSessionModel>): GgufSessionModel {
+function makeSessionModel(
+  tensorCount: number | null,
+  metadataKvCount: number | null,
+): GgufSessionModel {
   return {
     id: 'model-1',
     inspection: {
-      path: '/models/arkhe-7b.gguf',
+      path: '/models/llama-3-8b.gguf',
       bytes: 4_096,
       inspection_scope: 'full_file',
       digest_hex: 'a'.repeat(64),
@@ -17,14 +21,14 @@ function makeSessionModel(overrides?: Partial<GgufSessionModel>): GgufSessionMod
         magic_ok: true,
         available_bytes: 4_096,
         version: 3,
-        tensor_count: 12_500,
-        metadata_kv_count: 1_234,
+        tensor_count: tensorCount,
+        metadata_kv_count: metadataKvCount,
         error: null,
       },
       metadata_entries: [
         {
           key: 'general.architecture',
-          value_type: 'String',
+          value_type: 'string',
           value: 'llama',
           truncated: false,
         },
@@ -35,20 +39,27 @@ function makeSessionModel(overrides?: Partial<GgufSessionModel>): GgufSessionMod
     attestationReport: null,
     attestationError: null,
     attestationJson: '',
-    ...overrides,
   };
+}
+
+function getStatValue(container: HTMLElement, label: string): string | null {
+  const cards = Array.from(container.querySelectorAll('.gguf-stat-card'));
+  const match = cards.find(
+    (card) => card.querySelector('.gguf-stat-card__label')?.textContent?.trim() === label,
+  );
+  return match?.querySelector('.gguf-stat-card__value')?.textContent?.trim() ?? null;
 }
 
 describe('GgufWorkbenchView locale formatting', () => {
   afterEach(() => {
     cleanupAll();
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
-  it('formats tensor_count and metadata_kv_count with pt-BR thousands separators', () => {
-    const model = makeSessionModel();
+  it('formata tensor_count e metadata_kv_count em pt-BR via formatLocaleCount', () => {
+    const model = makeSessionModel(12_500, 1_234);
     const { container } = render(
-      <LocaleProvider initialLocale="pt-BR">
+      <LocaleProvider>
         <GgufWorkbenchView
           models={[model]}
           selectedModelId={model.id}
@@ -60,33 +71,17 @@ describe('GgufWorkbenchView locale formatting', () => {
       </LocaleProvider>,
     );
 
-    const values = Array.from(container.querySelectorAll('.gguf-stat-card__value')).map(
-      (node) => node.textContent?.trim() ?? '',
-    );
+    const tensorsValue = getStatValue(container, PT_BR.app.ggufWorkbench.overviewTensors);
+    const kvCountValue = getStatValue(container, PT_BR.app.ggufWorkbench.overviewKvCount);
 
-    expect(values).toContain('12.500');
-    expect(values).toContain('1.234');
-    expect(values).not.toContain('12,500');
-    expect(values).not.toContain('1,234');
+    expect(tensorsValue).toBe('12.500');
+    expect(kvCountValue).toBe('1.234');
   });
 
-  it('renders em dash fallback when tensor_count or metadata_kv_count is null', () => {
-    const model = makeSessionModel({
-      inspection: {
-        ...makeSessionModel().inspection,
-        header: {
-          ok: true,
-          magic_ok: true,
-          available_bytes: 4_096,
-          version: 3,
-          tensor_count: null,
-          metadata_kv_count: null,
-          error: null,
-        },
-      },
-    });
+  it('mantém traço (—) quando tensor_count ou metadata_kv_count são nulos', () => {
+    const model = makeSessionModel(null, null);
     const { container } = render(
-      <LocaleProvider initialLocale="pt-BR">
+      <LocaleProvider>
         <GgufWorkbenchView
           models={[model]}
           selectedModelId={model.id}
@@ -98,10 +93,7 @@ describe('GgufWorkbenchView locale formatting', () => {
       </LocaleProvider>,
     );
 
-    const values = Array.from(container.querySelectorAll('.gguf-stat-card__value')).map(
-      (node) => node.textContent?.trim() ?? '',
-    );
-
-    expect(values.filter((v) => v === '—').length).toBeGreaterThanOrEqual(2);
+    expect(getStatValue(container, PT_BR.app.ggufWorkbench.overviewTensors)).toBe('—');
+    expect(getStatValue(container, PT_BR.app.ggufWorkbench.overviewKvCount)).toBe('—');
   });
 });
