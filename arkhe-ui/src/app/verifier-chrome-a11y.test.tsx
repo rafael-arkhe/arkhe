@@ -28,6 +28,7 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import type { TrustRootProfile } from './trust-root-store';
 import { VerifierShell } from './VerifierShell';
 import { TrustSignerDialog } from './verification/TrustSignerDialog';
 import type { OvbVerificationReport } from './verify-protocol';
@@ -593,6 +594,22 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
     it('renders TrustSignerDialog with @arkhe/ui Input, required/invalid ARIA error linkage, and zero axe violations', async () => {
       applyTheme(theme);
 
+      const activeProfile: TrustRootProfile = {
+        id: 'official-release',
+        name: 'Official Arkhe Release',
+        description: 'Built-in preset',
+        trustRootJson: '[]',
+        readonly: true,
+        source: 'preset',
+      };
+      const validateTrustRoot = vi.fn().mockResolvedValue({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['cd'.repeat(32)],
+        error: null,
+      });
+      const onCreateProfile = vi.fn();
+
       const { container } = render(
         <LocaleProvider defaultLocale="en">
           <ThemeProvider>
@@ -600,23 +617,11 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
               open
               signerPublicKey={'ab'.repeat(32)}
               signerKeyFingerprint={'cd'.repeat(32)}
-              activeProfile={{
-                id: 'official-release',
-                name: 'Official Arkhe Release',
-                description: 'Built-in preset',
-                trustRootJson: '[]',
-                readonly: true,
-                source: 'preset',
-              }}
+              activeProfile={activeProfile}
               storageAvailable
               catalog={EN}
-              validateTrustRoot={vi.fn().mockResolvedValue({
-                ok: true,
-                keyCount: 1,
-                fingerprints: ['cd'.repeat(32)],
-                error: null,
-              })}
-              onCreateProfile={vi.fn()}
+              validateTrustRoot={validateTrustRoot}
+              onCreateProfile={onCreateProfile}
               onUpdateProfileJson={vi.fn()}
               onClose={vi.fn()}
             />
@@ -657,10 +662,13 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         '[data-testid="trust-signer-error"]',
       );
       expect(errorBanner).not.toBeNull();
+      expect(errorBanner?.getAttribute('role')).toBe('alert');
       const errorId = errorBanner?.getAttribute('id');
       expect(errorId).toBeTruthy();
       expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
       expect(nameInput?.getAttribute('aria-describedby')).toBe(errorId);
+      expect(validateTrustRoot).not.toHaveBeenCalled();
+      expect(onCreateProfile).not.toHaveBeenCalled();
 
       const results = await axe.run(container);
       expect(results.violations).toEqual([]);
