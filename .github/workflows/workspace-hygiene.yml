@@ -11,8 +11,8 @@ name: Workspace Hygiene (fresh checkout)
 on:
   push:
     paths:
-      - "arkhe-monorepo/Cargo.toml"
-      - "arkhe-monorepo/Cargo.lock"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
@@ -24,8 +24,8 @@ on:
       - "**/.github/workflows/**"
   pull_request:
     paths:
-      - "arkhe-monorepo/Cargo.toml"
-      - "arkhe-monorepo/Cargo.lock"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"

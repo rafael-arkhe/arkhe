@@ -73,6 +73,7 @@ export function TrustSignerDialog({
   const titleId = useId();
   const descId = useId();
   const profileNameId = useId();
+  const errorId = useId();
   const oobCheckboxId = useId();
 
   // Reset form state whenever the dialog opens or the active profile / signer changes.
@@ -143,8 +144,7 @@ export function TrustSignerDialog({
 
   const effectiveMode: TargetMode = isReadonlyPreset ? 'create' : targetMode;
   const trimmedProfileName = profileName.trim();
-  const canSubmit =
-    oobConfirmed && !submitting && (effectiveMode === 'append' || trimmedProfileName.length > 0);
+  const canSubmit = oobConfirmed && !submitting;
 
   const handleConfirm = async () => {
     if (!oobConfirmed || submitting) return;
@@ -342,6 +342,10 @@ export function TrustSignerDialog({
                   data-testid="trust-signer-profile-name-input"
                   value={profileName}
                   placeholder={m.profileNamePlaceholder}
+                  required
+                  aria-required="true"
+                  aria-invalid={errorMessage !== null ? true : undefined}
+                  aria-describedby={errorMessage !== null ? errorId : undefined}
                   onChange={(event) => {
                     setProfileName(event.target.value);
                     if (errorMessage) setErrorMessage(null);
@@ -375,6 +379,7 @@ export function TrustSignerDialog({
 
           {errorMessage !== null && (
             <div
+              id={errorId}
               className="ovb-trust-signer-modal__error"
               role="alert"
               data-testid="trust-signer-error"

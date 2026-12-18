@@ -1,4 +1,10 @@
-use arkhe_epistemic::{a, verify_a_neq_p3_minus_p2};
+use arkhe_epistemic::{
+    a, verify_a_neq_p3_minus_p2, AuditLog, BoundaryDecision, ConsentScope, EpistemicError,
+    EvidenceKind, EvidenceRef, FixedClock, HumanBoundary, ImpactLevel, ImputationPoint,
+    LabeledClaim, OperatorId, RawClaim, StrictConsentBoundary, Tau,
+};
+
+const SAMPLE_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
 fn test_a051193() {
@@ -18,4 +24,108 @@ fn test_verify_a_neq_p3_minus_p2() {
 fn test_non_prime_returns_false() {
     assert!(!verify_a_neq_p3_minus_p2(4));
     assert!(!verify_a_neq_p3_minus_p2(1));
+}
+
+#[test]
+fn test_tau_five_labels_and_typestate_transitions() {
+    let ev = EvidenceRef::new(
+        "file://arkhe-epistemic/tests/epistemic_test.rs",
+        SAMPLE_SHA256,
+        1_700_000_010,
+        EvidenceKind::TestLog,
+    )
+    .expect("evidência válida");
+
+    let confirmed: LabeledClaim = RawClaim::new("a(3) != 3^3 - 3^2")
+        .unwrap()
+        .confirm(vec![ev.clone()])
+        .unwrap();
+    let reported = RawClaim::new("relato externo")
+        .unwrap()
+        .report(vec![ev.clone()])
+        .unwrap();
+    let derived = RawClaim::new("derivado por aritmética")
+        .unwrap()
+        .derive(vec![ev])
+        .unwrap();
+    let hypothesis = RawClaim::new("limiar candidato").unwrap().hypothesize();
+    let not_found = RawClaim::new("substrato ausente").unwrap().mark_not_found();
+
+    assert_eq!(confirmed.tau(), Tau::Confirmado);
+    assert_eq!(reported.tau(), Tau::Reportado);
+    assert_eq!(derived.tau(), Tau::Derivado);
+    assert_eq!(hypothesis.tau(), Tau::Hipotese);
+    assert_eq!(not_found.tau(), Tau::NaoEncontrado);
+}
+
+#[test]
+fn test_audit_log_deterministic_clock_and_human_boundary_flow() {
+    let op = OperatorId::new("op:auditor-1").unwrap();
+    let point =
+        ImputationPoint::new("ip-epistemic-01", "arkhe-epistemic", "aprovar alegação").unwrap();
+    let scope =
+        ConsentScope::new("registrar_auditoria", "audit_log", 2_000, ImpactLevel::High).unwrap();
+    let mut boundary = StrictConsentBoundary::new(vec![op.clone()]);
+
+    let ev = EvidenceRef::new(
+        "artifact://arkhe/proof.json",
+        SAMPLE_SHA256,
+        1_500,
+        EvidenceKind::FormalProof,
+    )
+    .unwrap();
+    let claim = RawClaim::new("teorema A051193 verificado")
+        .unwrap()
+        .confirm(vec![ev])
+        .unwrap();
+
+    let mut log_a = AuditLog::new(FixedClock::new(1_600));
+    let mut log_b = AuditLog::new(FixedClock::new(1_600));
+
+    let decision = boundary
+        .request_consent(&op, &claim, &point, &scope, 1_600)
+        .unwrap();
+    assert!(matches!(
+        decision,
+        BoundaryDecision::Approved {
+            decided_at: 1_600,
+            ..
+        }
+    ));
+
+    log_a
+        .append_with_imputation(claim.clone(), op.clone(), point.clone())
+        .unwrap();
+    log_b.append_with_imputation(claim, op, point).unwrap();
+
+    // Determinismo estrito: mesmo relógio injetado => entradas idênticas bit-a-bit.
+    assert_eq!(log_a.entries(), log_b.entries());
+    assert_eq!(log_a.entries()[0].recorded_at, 1_600);
+}
+
+#[test]
+fn test_negative_control_invalid_evidence_and_non_monotonic_clock_rejected() {
+    let forged_ev = EvidenceRef {
+        uri: String::from("artifact://forged"),
+        sha256: String::from("not-a-valid-sha256"),
+        retrieved_at: 10,
+        kind: EvidenceKind::TestLog,
+    };
+    let err = RawClaim::new("alegação forjada")
+        .unwrap()
+        .confirm(vec![forged_ev])
+        .unwrap_err();
+    assert!(matches!(err, EpistemicError::InvalidSha256(_)));
+
+    let mut log = AuditLog::new(FixedClock::new(500));
+    log.append(RawClaim::new("c1").unwrap().hypothesize())
+        .unwrap();
+    log.clock_mut().set(499);
+    assert!(matches!(
+        log.append(RawClaim::new("c2").unwrap().hypothesize()),
+        Err(EpistemicError::NonMonotonicClock {
+            previous: 500,
+            observed: 499
+        })
+    ));
 }

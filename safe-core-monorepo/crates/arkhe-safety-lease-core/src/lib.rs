@@ -5,8 +5,19 @@
 //! and `revocation_reason` so revocation state cannot be stripped or forged without invalidating
 //! the Ed25519 signature.
 
+pub mod authority;
+
+pub use authority::{
+    AUTHORITY_TOKEN_DOMAIN, AuthorityError, AuthorityToken, DEFAULT_REVOCATION_TABLE_PATH,
+    GraduatedResponse, GraduatedStage, LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION,
+    LiveRevocationTable, PROVISIONAL_PERMISSION_DOMAIN, ProvisionalPermissionState,
+    ProvisionalPermissionToken, REVOCATION_TABLE_PATH_ENV, SharedMemoryRevocationBus,
+    StageTransitionReceipt,
+};
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -16,10 +27,13 @@ use std::{
 use thiserror::Error;
 
 pub const SAFETY_EPOCH_LEASE_DOMAIN: &[u8] = b"ARKHE:SAFETY:EPOCH_LEASE:v2\0";
+pub const EVM_HEARTBEAT_PROOF_DOMAIN: &[u8] = b"ARKHE:SAFETY:EVM_HEARTBEAT_PROOF:v1\0";
 pub const SAFETY_EPOCH_LEASE_VERSION: u32 = 2;
 pub const DEFAULT_MAX_CLOCK_SKEW_SECS: u64 = 5;
 pub const DEFAULT_SAFETY_LEASE_BUS_PATH: &str = "/dev/shm/arkhe-safety-epoch-lease.json";
 pub const SAFETY_LEASE_BUS_PATH_ENV: &str = "ARKHE_SAFETY_LEASE_PATH";
+pub const GOLDEN_VECTORS_V2_JSON: &str =
+    include_str!("../fixtures/safety_epoch_lease_v2_vectors.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SafetyLeaseError {
@@ -53,9 +67,7 @@ pub enum SafetyLeaseError {
     FutureIssued,
     #[error("block height replay detected: provided={provided}, last_seen={last_seen}")]
     BlockHeightReplay { provided: u64, last_seen: u64 },
-    #[error(
-        "epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}"
-    )]
+    #[error("epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}")]
     EpochReplay {
         height: u64,
         provided: u64,
@@ -99,6 +111,22 @@ fn default_clock_skew_secs() -> u64 {
 
 fn default_threshold() -> u32 {
     1
+}
+
+/// Computes the deterministic 32-byte SHA-256 proof hash passed to
+/// `SafetyPlane.sol::recordHeartbeat` and embedded in [`SafetyEpochLease::evm_proof_hash`].
+pub fn derive_evm_proof_hash(
+    juno_block_height: u64,
+    juno_block_time_secs: u64,
+    juno_block_hash: &str,
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(EVM_HEARTBEAT_PROOF_DOMAIN);
+    hasher.update(juno_block_height.to_le_bytes());
+    hasher.update(juno_block_time_secs.to_le_bytes());
+    hasher.update((juno_block_hash.len() as u32).to_le_bytes());
+    hasher.update(juno_block_hash.as_bytes());
+    hasher.finalize().into()
 }
 
 /// Canonical v2 binary payload encoder shared by Rust and Python PyO3 bindings.
@@ -190,6 +218,27 @@ impl SafetyEpochLease {
             signature_hex: hex::encode(sig.to_bytes()),
         });
     }
+
+    /// Constructs a host-local immediate revocation record for shared memory.
+    pub fn local_revocation(reason: impl Into<String>, now_unix_secs: u64) -> Self {
+        Self {
+            version: SAFETY_EPOCH_LEASE_VERSION,
+            epoch_id: u64::MAX,
+            juno_block_height: 0,
+            juno_block_time_secs: 0,
+            juno_block_hash: String::new(),
+            evm_proof_hash: String::new(),
+            global_estop: true,
+            safety_veto_active: false,
+            local_estop_revoked: true,
+            revocation_reason: Some(reason.into()),
+            issued_at_unix_secs: now_unix_secs,
+            ttl_secs: 0,
+            max_clock_skew_secs: DEFAULT_MAX_CLOCK_SKEW_SECS,
+            threshold: 1,
+            signatures: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -200,6 +249,14 @@ pub struct SharedMemoryLeaseBus {
 impl SharedMemoryLeaseBus {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
+    }
+
+    pub fn from_env() -> Option<Self> {
+        std::env::var(SAFETY_LEASE_BUS_PATH_ENV)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(Self::new)
     }
 
     pub fn path(&self) -> &Path {
@@ -234,6 +291,23 @@ impl SharedMemoryLeaseBus {
             .map_err(|e| SafetyLeaseError::Unavailable(format!("{}: {e}", self.path.display())))?;
         serde_json::from_slice::<SafetyEpochLease>(&raw)
             .map_err(|e| SafetyLeaseError::Corrupted(e.to_string()))
+    }
+
+    /// Immediately invalidates the host-local lease in shared memory upon local E-stop
+    /// so all other processes on the same host fail closed without waiting for the next block.
+    pub fn invalidate_local(&self, reason: impl Into<String>) -> Result<(), SafetyLeaseError> {
+        let reason_str = reason.into();
+        let now_unix = current_unix_secs();
+        let revoked = match self.read_lease() {
+            Ok(mut existing) => {
+                existing.local_estop_revoked = true;
+                existing.global_estop = true;
+                existing.revocation_reason = Some(reason_str);
+                existing
+            }
+            Err(_) => SafetyEpochLease::local_revocation(reason_str, now_unix),
+        };
+        self.write_lease(&revoked)
     }
 }
 
@@ -275,6 +349,20 @@ impl SafetyEpochLeaseVerifier {
         self
     }
 
+    /// Returns the bound [`SharedMemoryLeaseBus`], if any.
+    pub fn bus(&self) -> Option<&SharedMemoryLeaseBus> {
+        self.bus.as_ref()
+    }
+
+    /// Intentionally poisons the internal state mutex for fail-closed consumer tests.
+    #[cfg(feature = "test-support")]
+    pub fn poison_state_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = self.state.lock().unwrap();
+            panic!("intentional poison for fail-closed test");
+        }));
+    }
+
     pub fn verify_from_bus(&self) -> Result<SafetyEpochLease, SafetyLeaseError> {
         let bus = self
             .bus
@@ -293,20 +381,6 @@ impl SafetyEpochLeaseVerifier {
     ) -> Result<(), SafetyLeaseError> {
         if lease.version != SAFETY_EPOCH_LEASE_VERSION {
             return Err(SafetyLeaseError::UnsupportedVersion(lease.version));
-        }
-        if lease.local_estop_revoked {
-            return Err(SafetyLeaseError::LocalEStopRevoked(
-                lease
-                    .revocation_reason
-                    .clone()
-                    .unwrap_or_else(|| "local_estop".into()),
-            ));
-        }
-        if lease.global_estop {
-            return Err(SafetyLeaseError::GlobalEStopActive);
-        }
-        if lease.safety_veto_active {
-            return Err(SafetyLeaseError::OnChainVetoActive);
         }
         if lease.juno_block_height == 0 || lease.juno_block_time_secs == 0 {
             return Err(SafetyLeaseError::InvalidAnchor(
@@ -378,6 +452,21 @@ impl SafetyEpochLeaseVerifier {
             });
         }
 
+        if lease.local_estop_revoked {
+            return Err(SafetyLeaseError::LocalEStopRevoked(
+                lease
+                    .revocation_reason
+                    .clone()
+                    .unwrap_or_else(|| "local_estop".into()),
+            ));
+        }
+        if lease.global_estop {
+            return Err(SafetyLeaseError::GlobalEStopActive);
+        }
+        if lease.safety_veto_active {
+            return Err(SafetyLeaseError::OnChainVetoActive);
+        }
+
         if now_unix_secs.saturating_add(lease.max_clock_skew_secs) < lease.issued_at_unix_secs {
             return Err(SafetyLeaseError::FutureIssued);
         }
@@ -389,7 +478,9 @@ impl SafetyEpochLeaseVerifier {
             return Err(SafetyLeaseError::ExpiredWallClock);
         }
 
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().map_err(|_| {
+            SafetyLeaseError::Unavailable("safety epoch lease verifier state lock poisoned".into())
+        })?;
         if lease.juno_block_height < state.max_seen_height {
             return Err(SafetyLeaseError::BlockHeightReplay {
                 provided: lease.juno_block_height,
@@ -497,9 +588,11 @@ mod tests {
 
         // Nominal v2 lease passes
         let nominal = sample_lease(&sk, false, None);
-        assert!(nominal
-            .canonical_signing_bytes()
-            .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0"));
+        assert!(
+            nominal
+                .canonical_signing_bytes()
+                .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0")
+        );
         assert!(verifier.verify_lease_at(&nominal, now, mono).is_ok());
 
         // Stripping local_estop_revoked from a signed revoked lease MUST fail signature verification
@@ -524,6 +617,108 @@ mod tests {
         v1.version = 1;
         assert_eq!(
             verifier.verify_lease_at(&v1, now, mono),
+            Err(SafetyLeaseError::UnsupportedVersion(1))
+        );
+    }
+
+    #[test]
+    fn poisoned_state_mutex_fails_closed_with_unavailable() {
+        let signing_key = SigningKey::from_bytes(&[0x42u8; 32]);
+        let verifier = SafetyEpochLeaseVerifier::with_single_key(
+            "dist-poison-v1",
+            signing_key.verifying_key(),
+        );
+        let now = 1_700_000_005;
+        let lease = sample_lease(&signing_key, false, None);
+        let mut lease = lease;
+        lease.signatures.clear();
+        lease.sign_with("dist-poison-v1", &signing_key);
+
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = verifier.state.lock().unwrap();
+            panic!("intentional poison for fail-closed test");
+        }));
+
+        let err = verifier
+            .verify_lease_at(&lease, now, Instant::now())
+            .expect_err("poisoned mutex must fail closed");
+        assert!(
+            matches!(err, SafetyLeaseError::Unavailable(_)),
+            "expected SafetyLeaseError::Unavailable on poisoned mutex, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn golden_vectors_v2_match_canonical_encoding_and_verification() {
+        #[derive(Deserialize)]
+        struct VectorEntry {
+            now_unix_secs: u64,
+            expected_evm_proof_hash: String,
+            canonical_signing_bytes_hex: String,
+            lease: SafetyEpochLease,
+        }
+
+        #[derive(Deserialize)]
+        struct GoldenVectors {
+            signer_key_id: String,
+            signer_verifying_key_hex: String,
+            nominal_none: VectorEntry,
+            revoked_some: VectorEntry,
+            legacy_v1: VectorEntry,
+        }
+
+        let vectors: GoldenVectors =
+            serde_json::from_str(GOLDEN_VECTORS_V2_JSON).expect("parse golden v2 vectors");
+        let vk_bytes: [u8; 32] = hex::decode(&vectors.signer_verifying_key_hex)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let vk = VerifyingKey::from_bytes(&vk_bytes).unwrap();
+        let verifier = SafetyEpochLeaseVerifier::with_single_key(&vectors.signer_key_id, vk);
+        let mono = Instant::now();
+
+        // 1. Nominal (revocation_reason = None, Option tag 0x00)
+        let nominal = &vectors.nominal_none;
+        assert_eq!(
+            hex::encode(derive_evm_proof_hash(
+                nominal.lease.juno_block_height,
+                nominal.lease.juno_block_time_secs,
+                &nominal.lease.juno_block_hash,
+            )),
+            nominal.expected_evm_proof_hash
+        );
+        assert_eq!(
+            hex::encode(nominal.lease.canonical_signing_bytes()),
+            nominal.canonical_signing_bytes_hex
+        );
+        verifier
+            .verify_lease_at(&nominal.lease, nominal.now_unix_secs, mono)
+            .expect("golden nominal v2 lease must verify");
+
+        // 2. Revoked (revocation_reason = Some(...), Option tag 0x01 || len || utf8)
+        let revoked = &vectors.revoked_some;
+        assert_eq!(
+            hex::encode(revoked.lease.canonical_signing_bytes()),
+            revoked.canonical_signing_bytes_hex
+        );
+        assert_eq!(
+            verifier.verify_lease_at(&revoked.lease, revoked.now_unix_secs, mono),
+            Err(SafetyLeaseError::LocalEStopRevoked(
+                "local_hardware_estop".into()
+            ))
+        );
+        let mut stripped = revoked.lease.clone();
+        stripped.local_estop_revoked = false;
+        stripped.revocation_reason = None;
+        assert!(matches!(
+            verifier.verify_lease_at(&stripped, revoked.now_unix_secs, mono),
+            Err(SafetyLeaseError::InvalidSignature { .. })
+        ));
+
+        // 3. Legacy v1 rejected fail-closed
+        let legacy = &vectors.legacy_v1;
+        assert_eq!(
+            verifier.verify_lease_at(&legacy.lease, legacy.now_unix_secs, mono),
             Err(SafetyLeaseError::UnsupportedVersion(1))
         );
     }

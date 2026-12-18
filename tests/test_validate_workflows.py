@@ -627,7 +627,9 @@ jobs:
     missing_msgs = [f.message for f in findings_bad if f.rule == "missing-script"]
     assert any(".late-tools/run.py" in msg for msg in missing_msgs)
     assert any("scripts/really_missing.py" in msg for msg in missing_msgs)
-    assert not any(".canonical-humanoid-spec/scripts/verify_spec_lock.py" in msg for msg in missing_msgs)
+    assert not any(
+        ".canonical-humanoid-spec/scripts/verify_spec_lock.py" in msg for msg in missing_msgs
+    )
 
     proc_bad = subprocess.run(
         [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],

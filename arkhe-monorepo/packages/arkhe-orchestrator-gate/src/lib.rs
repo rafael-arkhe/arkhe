@@ -40,8 +40,9 @@ pub mod gate;
 
 pub use gate::{
     allowed, commitments, evaluate, i535a_commits_le_proofs, is_well_formed, phi_to_x1e4, proofs,
-    reject_message, retained_after, GateAudit, GateDecision, GateVerdict, RejectReason,
-    TranscriptStep, CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, SCALE_X1E4,
+    reject_message, retained_after, sign_decision_receipt, verify_decision_receipt, GateAudit,
+    GateDecision, GateDecisionReceiptPayload, GateVerdict, RejectReason, TranscriptStep,
+    CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, GATE_RECEIPT_FIPS204_CONTEXT, SCALE_X1E4,
 };
 
 /// Nomes exatos das invariantes do gate (ordem do `#check` no núcleo

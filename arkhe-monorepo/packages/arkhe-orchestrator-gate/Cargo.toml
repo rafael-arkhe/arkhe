@@ -9,10 +9,14 @@ license = "MIT OR Apache-2.0"
 # Âncora real 2 — Φ canônico quadrático (gap1_satisfied/phi_default), ledger
 # CoherenceLedger (SHA3-256/Gravity-1) e modelo de decaimento I530 (decay_scaled).
 arkhe-field-stability = { path = "../arkhe-field-stability" }
+arkhe-pqc-core = { workspace = true, default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
+arkhe-safe-core = { path = "../../../safe-core-monorepo/crates/arkhe-safe-core" }
+serde = { workspace = true }
 
 [dev-dependencies]
 # Âncora real 1 — Ponte FFI ao kernel Lean (LeanKernel → KernelVerdict::is_sound).
 arkhe-lean-bridge = { path = "../arkhe-lean-bridge" }
+hex = { workspace = true }
 
 [lints]
 workspace = true
