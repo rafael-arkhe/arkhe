@@ -294,7 +294,7 @@ static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t 
     SAFETY_ATOMIC_STORE_DOUBLE(&zeno->ratio, coh->ratio);
 
     SAFETY_SEQ_WRITE_END(&zeno->seq);
-    return vetoed;
+    return vetoed || tripped;
 }
 
 /**
@@ -447,10 +447,19 @@ bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cy
     }
 
     for (uint32_t i = 0U; i < total_cycles; i++) {
-        (void)Zeno_Measure(zeno, coh, dt_us);
+        uint64_t prev_meas = SAFETY_ATOMIC_LOAD_U64(&zeno->measurement_count);
+        bool vetoed = Zeno_Measure(zeno, coh, dt_us);
         if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
             *coh = ZENO_FAIL_CLOSED_STATE;
             return false;
+        }
+        if (vetoed) {
+            uint64_t next_meas = SAFETY_ATOMIC_LOAD_U64(&zeno->measurement_count);
+            if ((prev_meas < UINT64_MAX && next_meas == prev_meas) ||
+                SAFETY_PROCESSING_IS_SET(&zeno->is_processing)) {
+                *coh = ZENO_FAIL_CLOSED_STATE;
+                return false;
+            }
         }
     }
 
