@@ -38,7 +38,7 @@ use arkhe_evidence_client::{
     TeePlatform,
 };
 use arkhe_inference::ToolDefinition;
-use arkhe_pqc_core::generate_ml_dsa_65_keypair;
+use arkhe_pqc_core::{generate_ml_dsa_65_keypair, keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey};
 use arkhe_tee::derive_report_data;
 use async_trait::async_trait;
 use chrono::Utc;
@@ -611,7 +611,7 @@ async fn spawn_evidence_service_process(
 /// Constrói e assina uma `ProtoMetricAttestation` válida para a intenção e ferramentas informadas.
 #[allow(clippy::too_many_arguments)]
 fn build_signed_proto_attestation(
-    signing_key: &SigningKey,
+    signing_key: &MlDsa65PrivateKey,
     key_id: &str,
     attestation_id: &str,
     nonce: &str,
@@ -642,7 +642,8 @@ fn build_signed_proto_attestation(
         issued_at,
         signature: Vec::new(),
     };
-    att.sign_with_key(signing_key);
+    att.sign_with_key(signing_key)
+        .expect("assinatura ML-DSA-65 válida");
 
     ProtoMetricAttestation {
         attestation_id: att.attestation_id,
@@ -669,8 +670,8 @@ fn build_signed_proto_attestation(
     }
 }
 
-fn evaluator_verifier(key_id: &str, signing_key: &SigningKey) -> Arc<AttestationVerifier> {
-    let pk_hex = hex::encode(signing_key.verifying_key().to_bytes());
+fn evaluator_verifier(key_id: &str, signing_key: &MlDsa65PrivateKey) -> Arc<AttestationVerifier> {
+    let pk_hex = hex::encode(signing_key.public_key().to_bytes());
     Arc::new(
         AttestationVerifier::new(
             vec![PinnedEvaluatorKey {
@@ -796,9 +797,9 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
     let evidence = EvidenceStage::from_mtls(mtls_cfg).expect("mtls evidence stage");
     let evidence_client = evidence.client();
 
-    // 2. Monta as 5 camadas com chave Ed25519 de avaliador fixada e ponte FFI real `LeanBridgeValidator`.
-    let eval_key = SigningKey::from_bytes(&[42u8; 32]);
-    let eval_key_id = "eval-ci-ed25519-v1";
+    // 2. Monta as 5 camadas com chave ML-DSA-65 de avaliador fixada e ponte FFI real `LeanBridgeValidator`.
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[42u8; 32]);
+    let eval_key_id = "eval-ci-mldsa65-v2";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let lean = LeanBridgeValidator::load_from_path(&so_path).expect("load lean kernel so");
@@ -1572,8 +1573,8 @@ async fn external_arkhe_chain_requires_signed_attestation_and_forwards_after_tee
     let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
     let evidence_client = evidence.client();
 
-    let eval_key = SigningKey::from_bytes(&[99u8; 32]);
-    let eval_key_id = "eval-chain-ed25519";
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[99u8; 32]);
+    let eval_key_id = "eval-chain-mldsa65-v2";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
@@ -1764,8 +1765,8 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
     let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
     let evidence_client = evidence.client();
 
-    let eval_key = SigningKey::from_bytes(&[77u8; 32]);
-    let eval_key_id = "eval-sec-ed25519";
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[77u8; 32]);
+    let eval_key_id = "eval-sec-mldsa65-v2";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
@@ -1801,7 +1802,9 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         issued_at: now_unix_secs(),
         signature: Vec::new(),
     };
-    signed.sign_with_key(&eval_key);
+    signed
+        .sign_with_key(&eval_key)
+        .expect("assinatura ML-DSA-65 válida");
 
     let proposal = cognition
         .propose(
@@ -1864,8 +1867,8 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
 async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
     let tmp = TempDir::new().expect("tempdir");
     let so_path = compile_agi_kernel_test_so(tmp.path());
-    let eval_key = SigningKey::from_bytes(&[77u8; 32]);
-    let eval_key_id = "eval-sec-ed25519";
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[77u8; 32]);
+    let eval_key_id = "eval-sec-mldsa65-v2";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
