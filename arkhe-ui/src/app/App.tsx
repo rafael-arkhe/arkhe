@@ -31,7 +31,7 @@ const TrustRootDrawer = lazy(() =>
   })),
 );
 
-type VerifierMode = 'ovb' | 'legacy-json' | 'gguf';
+type VerifierMode = 'ovb' | 'gguf' | 'legacy-json';
 
 interface AppShellProps {
   wasm: WasmState;
@@ -62,29 +62,30 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
     setGgufModels((prev) => {
       const idx = prev.findIndex((item) => item.id === model.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = model;
-        return next;
+      if (idx === -1) {
+        return [model, ...prev];
       }
-      return [model, ...prev];
+      const next = [...prev];
+      next[idx] = model;
+      return next;
     });
+    setSelectedGgufModelId(model.id);
   }, []);
 
   useEffect(() => {
     document.title =
-      mode === 'legacy-json'
-        ? catalog.app.documentTitles.legacy
-        : mode === 'gguf'
-          ? catalog.app.documentTitles.gguf
+      mode === 'gguf'
+        ? catalog.app.documentTitles.gguf
+        : mode === 'legacy-json'
+          ? catalog.app.documentTitles.legacy
           : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
-      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
       { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
+      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
     ],
     [
       catalog.app.ovb.navSwitchMode,
@@ -95,15 +96,15 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
 
   const headerCopy = useMemo(() => {
     switch (mode) {
-      case 'legacy-json':
-        return {
-          title: catalog.app.workflows.verify.title,
-          subtitle: catalog.app.workflows.verify.lede,
-        };
       case 'gguf':
         return {
           title: catalog.app.workflows.gguf.title,
           subtitle: catalog.app.workflows.gguf.lede,
+        };
+      case 'legacy-json':
+        return {
+          title: catalog.app.workflows.verify.title,
+          subtitle: catalog.app.workflows.verify.lede,
         };
       default:
         return {
@@ -185,6 +186,21 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
+        <TabPanel value="gguf">
+          <Suspense fallback={tabLoadingFallback}>
+            <GgufWorkbenchView
+              models={ggufModels}
+              selectedModelId={selectedGgufModelId}
+              onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+              onSelectModel={setSelectedGgufModelId}
+              defaultTrustRootJson={activeProfile.trustRootJson}
+              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              wasmLoading={wasm.kind === 'loading'}
+              onOpenTrustRoots={openTrustRoots}
+            />
+          </Suspense>
+        </TabPanel>
+
         <TabPanel value="legacy-json">
           <Suspense fallback={tabLoadingFallback}>
             <LegacyAttestationPanel
@@ -204,20 +220,6 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
                   announce(message, 'polite');
                 }
               }}
-            />
-          </Suspense>
-        </TabPanel>
-
-        <TabPanel value="gguf">
-          <Suspense fallback={tabLoadingFallback}>
-            <GgufWorkbenchView
-              models={ggufModels}
-              selectedModelId={selectedGgufModelId}
-              onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-              onSelectModel={setSelectedGgufModelId}
-              defaultTrustRootJson={activeProfile.trustRootJson}
-              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-              onOpenTrustRoots={openTrustRoots}
             />
           </Suspense>
         </TabPanel>

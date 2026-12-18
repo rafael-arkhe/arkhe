@@ -23,7 +23,6 @@ import {
   Cpu,
   Download,
   FileSearch,
-  FileSpreadsheet,
   HardDrive,
   Info,
   Layers,
@@ -50,25 +49,24 @@ import {
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { formatLocaleCount } from './formatters';
 import {
-  BROWSER_GGUF_MAX_HASH_BYTES,
   type GgufAttestationReport,
   type GgufMetadataEntry,
-  inspectGgufBrowserFile,
+  type GgufStreamProgress,
+  inspectGgufFile,
   inspectGgufModel,
   type ModelInspection,
   nativeInspectionAvailable,
   pickGgufModelFile,
   subscribeGgufFileDrop,
-  verifyBrowserModelAttestation,
   verifyModelAttestation,
 } from './gguf-adapter';
 import {
-  createSampleGgufFile,
-  getSampleGgufBytes,
-  SAMPLE_GGUF_ATTESTATION_JSON,
-  SAMPLE_GGUF_TRUST_ROOT_JSON,
+  createDemoGgufFile,
+  DEMO_GGUF_ATTESTATION_JSON,
+  DEMO_GGUF_FILENAME,
+  DEMO_GGUF_TRUST_ROOT_JSON,
 } from './gguf-demo-fixture';
-import { downloadGgufInspectionCsv, downloadGgufInspectionJson } from './gguf-export';
+import { downloadGgufCsv, downloadGgufJson, downloadGgufSarif } from './gguf-export';
 import { parseIntakeFiles } from './intake-parser';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -220,6 +218,7 @@ export function GgufWorkbenchView({
 
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [inspecting, setInspecting] = useState(false);
+  const [streamProgress, setStreamProgress] = useState<GgufStreamProgress | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [metadataQuery, setMetadataQuery] = useState('');
@@ -227,18 +226,18 @@ export function GgufWorkbenchView({
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
 
   const mountedRef = useRef(true);
-  const workbenchRef = useRef<HTMLElement | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const browserModelBytesRef = useRef<Map<string, Uint8Array>>(new Map());
+  const workbenchRef = useRef<HTMLElement | null>(null);
   const searchInputId = useId();
   const attestationInputId = useId();
-  const canInspectBrowser = verifyApi !== null && typeof verifyApi.inspectGgufPrefix === 'function';
-  const canInspect = nativeAvailable || canInspectBrowser;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
     };
   }, []);
 
@@ -314,15 +313,143 @@ export function GgufWorkbenchView({
     [selectedOverrideJson],
   );
 
-  // Reset search query when switching between models via event handler
+  // Reset search query and cancel active browser stream when switching models
   const handleSelectModel = useCallback(
     (id: string) => {
+      if (streamAbortRef.current) {
+        streamAbortRef.current.abort();
+        streamAbortRef.current = null;
+      }
       setMetadataQuery('');
       setIntakeErrors([]);
       onSelectModel(id);
     },
     [onSelectModel],
   );
+
+  const handleCancelStream = useCallback(() => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+  }, []);
+
+  const handleInspectFile = useCallback(
+    async (
+      file: File | Blob,
+      preset?: {
+        displayName?: string;
+        attestationJson?: string;
+        trustRootJson?: string;
+        autoVerify?: boolean;
+      },
+    ) => {
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
+      setInspecting(true);
+      setInspectError(null);
+      setStreamProgress({ bytesProcessed: 0, totalBytes: file.size, percent: 0 });
+
+      const result = await inspectGgufFile(file, {
+        signal: controller.signal,
+        displayName: preset?.displayName,
+        verifyApi: verifyApi ?? undefined,
+        onProgress: (progress) => {
+          if (mountedRef.current && streamAbortRef.current === controller) {
+            setStreamProgress(progress);
+          }
+        },
+      });
+
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
+      if (!mountedRef.current) return;
+      setInspecting(false);
+      setStreamProgress(null);
+
+      if (result.kind === 'inspected') {
+        const existing = models.find((m) => m.inspection.path === result.inspection.path);
+        const attestationJson = preset?.attestationJson ?? existing?.attestationJson ?? '';
+        const trustRootJson = preset?.trustRootJson ?? effectiveTrustRootJson;
+
+        if (preset?.trustRootJson !== undefined) {
+          const profileName = preset.displayName ?? catalog.trustRoots.defaultImportedName;
+          trustRootContext?.createSessionProfile(profileName, preset.trustRootJson, true);
+        }
+
+        let attestationReport: GgufAttestationReport | null = null;
+        let attestationError: string | null = null;
+        let verifiedInputsSnapshot: VerdictInputSnapshot | null = null;
+
+        if (preset?.autoVerify && attestationJson.trim() !== '' && trustRootJson.trim() !== '') {
+          const verified = await verifyModelAttestation(
+            result.inspection.path,
+            attestationJson,
+            trustRootJson,
+            catalog,
+            {
+              header: result.inspection.header,
+              digestHex: result.inspection.digest_hex,
+              bytes: result.inspection.bytes,
+              verifyApi: verifyApi ?? undefined,
+            },
+          );
+          if (!mountedRef.current) return;
+          if (verified.kind === 'verified') {
+            attestationReport = verified.report;
+            verifiedInputsSnapshot = {
+              attestationJson,
+              trustRootJson,
+            };
+          } else if (verified.kind === 'failed') {
+            attestationError = verified.message;
+          }
+        }
+
+        const nextModel: GgufSessionModel = {
+          id: existing?.id ?? result.inspection.path,
+          inspection: result.inspection,
+          attestationReport,
+          attestationError,
+          attestationJson,
+          trustRootJson: existing?.trustRootJson ?? defaultTrustRootJson,
+          trustRootOverrideJson: existing?.trustRootOverrideJson ?? null,
+          trustRootOverrideSource: existing?.trustRootOverrideSource ?? null,
+          verifiedSnapshot: verifiedInputsSnapshot,
+          verifiedInputsSnapshot,
+        };
+        onAddOrUpdateModel(nextModel);
+        onSelectModel(nextModel.id);
+        return;
+      }
+
+      if (result.kind === 'failed') {
+        setInspectError(result.message);
+      }
+    },
+    [
+      catalog,
+      defaultTrustRootJson,
+      effectiveTrustRootJson,
+      models,
+      onAddOrUpdateModel,
+      onSelectModel,
+      trustRootContext,
+      verifyApi,
+    ],
+  );
+
+  const handleLoadSampleModel = useCallback(() => {
+    if (inspecting) return;
+    const demoFile = createDemoGgufFile();
+    void handleInspectFile(demoFile, {
+      displayName: DEMO_GGUF_FILENAME,
+      attestationJson: DEMO_GGUF_ATTESTATION_JSON,
+      trustRootJson: DEMO_GGUF_TRUST_ROOT_JSON,
+      autoVerify: true,
+    });
+  }, [inspecting, handleInspectFile]);
 
   const handleInspectPath = useCallback(
     async (filePath: string) => {
@@ -358,127 +485,8 @@ export function GgufWorkbenchView({
     [catalog, defaultTrustRootJson, models, onAddOrUpdateModel, onSelectModel],
   );
 
-  const handleInspectBrowserFile = useCallback(
-    async (
-      file: File,
-      options?: {
-        attestationJson?: string;
-        trustRootJson?: string;
-        autoVerify?: boolean;
-        rawBytes?: Uint8Array;
-      },
-    ) => {
-      if (!verifyApi || typeof verifyApi.inspectGgufPrefix !== 'function') return;
-      setInspecting(true);
-      setInspectError(null);
-      const result = await inspectGgufBrowserFile(file, verifyApi, { catalog });
-      if (!mountedRef.current) return;
-
-      if (result.kind === 'inspected') {
-        const existing = models.find((m) => m.inspection.path === result.inspection.path);
-        const modelId = existing?.id ?? result.inspection.path;
-        let storedBytes: Uint8Array | null = null;
-        if (file.size <= BROWSER_GGUF_MAX_HASH_BYTES) {
-          storedBytes = options?.rawBytes ?? new Uint8Array(await file.arrayBuffer());
-          if (!mountedRef.current) return;
-          browserModelBytesRef.current.set(modelId, storedBytes);
-        } else {
-          browserModelBytesRef.current.delete(modelId);
-        }
-
-        const attestationJson = options?.attestationJson ?? existing?.attestationJson ?? '';
-        const trustRootJson = options?.trustRootJson ?? effectiveTrustRootJson;
-
-        if (
-          options?.trustRootJson !== undefined &&
-          trustRootContext &&
-          effectiveTrustRootJson !== options.trustRootJson
-        ) {
-          const matchingPreset = trustRootContext.presets.find(
-            (preset) => preset.trustRootJson === options.trustRootJson,
-          );
-          if (matchingPreset) {
-            trustRootContext.selectProfile(matchingPreset.id);
-          } else {
-            trustRootContext.createSessionProfile(file.name, options.trustRootJson, true);
-          }
-        }
-
-        let attestationReport: GgufAttestationReport | null = null;
-        let attestationError: string | null = null;
-        let verifiedInputsSnapshot: VerdictInputSnapshot | null = null;
-        if (options?.autoVerify && attestationJson.trim() !== '' && trustRootJson.trim() !== '') {
-          const verified = await verifyBrowserModelAttestation(
-            result.inspection,
-            storedBytes,
-            attestationJson,
-            trustRootJson,
-            verifyApi,
-          );
-          if (!mountedRef.current) return;
-          if (verified.kind === 'verified') {
-            attestationReport = verified.report;
-            verifiedInputsSnapshot = {
-              attestationJson,
-              trustRootJson,
-            };
-          } else if (verified.kind === 'failed') {
-            attestationError = verified.message;
-          }
-        }
-
-        setInspecting(false);
-        const nextModel: GgufSessionModel = {
-          id: modelId,
-          inspection: result.inspection,
-          attestationReport,
-          attestationError,
-          attestationJson,
-          trustRootJson: existing?.trustRootJson ?? defaultTrustRootJson,
-          trustRootOverrideJson: existing?.trustRootOverrideJson ?? null,
-          trustRootOverrideSource: existing?.trustRootOverrideSource ?? null,
-          verifiedSnapshot: verifiedInputsSnapshot,
-          verifiedInputsSnapshot,
-        };
-        onAddOrUpdateModel(nextModel);
-        onSelectModel(nextModel.id);
-        return;
-      }
-
-      setInspecting(false);
-      if (result.kind === 'failed') {
-        setInspectError(result.message);
-      }
-    },
-    [
-      verifyApi,
-      catalog,
-      defaultTrustRootJson,
-      models,
-      effectiveTrustRootJson,
-      trustRootContext,
-      onAddOrUpdateModel,
-      onSelectModel,
-    ],
-  );
-
-  const onLoadSample = useCallback(async () => {
-    if (inspecting || !canInspectBrowser) return;
-    const sampleFile = createSampleGgufFile();
-    const rawBytes = getSampleGgufBytes();
-    await handleInspectBrowserFile(sampleFile, {
-      attestationJson: SAMPLE_GGUF_ATTESTATION_JSON,
-      trustRootJson: SAMPLE_GGUF_TRUST_ROOT_JSON,
-      autoVerify: true,
-      rawBytes,
-    });
-    if (mountedRef.current) {
-      announce(wb.sampleLoadedAnnouncement(sampleFile.name), 'polite');
-    }
-  }, [inspecting, canInspectBrowser, handleInspectBrowserFile, announce, wb]);
-
   const onPickFile = useCallback(async () => {
-    if (!canInspect || inspecting) return;
+    if (inspecting) return;
     setInspectError(null);
     if (!nativeAvailable) {
       fileInputRef.current?.click();
@@ -491,41 +499,39 @@ export function GgufWorkbenchView({
     } else if (picked.kind === 'failed') {
       setInspectError(picked.message);
     }
-  }, [canInspect, nativeAvailable, inspecting, catalog, handleInspectPath]);
+  }, [nativeAvailable, inspecting, catalog, handleInspectPath]);
 
-  const onBrowserFileInputChange = useCallback(
+  const onBrowserFileChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
       event.target.value = '';
       if (file) {
-        void handleInspectBrowserFile(file);
+        void handleInspectFile(file);
       }
     },
-    [handleInspectBrowserFile],
+    [handleInspectFile],
   );
 
-  // Browser HTML5 drag-and-drop listeners (attached via ref to keep <section> non-interactive)
+  // Browser drag-and-drop subscription when outside Tauri
   useEffect(() => {
-    if (nativeAvailable || !canInspectBrowser) return undefined;
+    if (nativeAvailable) return undefined;
     const node = workbenchRef.current;
     if (!node) return undefined;
 
-    const handleDragOver = (event: globalThis.DragEvent) => {
+    const handleDragOver = (event: DragEvent) => {
       event.preventDefault();
       setDragActive(true);
     };
-    const handleDragLeave = (event: globalThis.DragEvent) => {
+    const handleDragLeave = (event: DragEvent) => {
       if (node.contains(event.relatedTarget as Node | null)) return;
       setDragActive(false);
     };
-    const handleDrop = (event: globalThis.DragEvent) => {
+    const handleDrop = (event: DragEvent) => {
       event.preventDefault();
       setDragActive(false);
-      const files = Array.from(event.dataTransfer?.files ?? []);
-      const ggufFile =
-        files.find((f) => f.name.toLowerCase().endsWith('.gguf')) ?? files[0] ?? null;
-      if (ggufFile) {
-        void handleInspectBrowserFile(ggufFile);
+      const file = event.dataTransfer?.files?.[0];
+      if (file) {
+        void handleInspectFile(file);
       }
     };
 
@@ -537,7 +543,7 @@ export function GgufWorkbenchView({
       node.removeEventListener('dragleave', handleDragLeave);
       node.removeEventListener('drop', handleDrop);
     };
-  }, [nativeAvailable, canInspectBrowser, handleInspectBrowserFile]);
+  }, [nativeAvailable, handleInspectFile]);
 
   // Native Tauri drag-and-drop subscription
   useEffect(() => {
@@ -630,8 +636,6 @@ export function GgufWorkbenchView({
 
   const runVerifyAttestation = useCallback(async () => {
     if (!selectedModel || verifyingAttestation) return;
-    const activeVerifyApi = verifyApi;
-    if (!nativeAvailable && activeVerifyApi === null) return;
     if (selectedModel.attestationJson.trim() === '' || effectiveTrustRootJson.trim() === '') return;
     const attestationInput = selectedModel.attestationJson;
     const trustRootInput = effectiveTrustRootJson;
@@ -643,12 +647,17 @@ export function GgufWorkbenchView({
           trustRootInput,
           catalog,
         )
-      : await verifyBrowserModelAttestation(
-          selectedModel.inspection,
-          browserModelBytesRef.current.get(selectedModel.id) ?? null,
+      : await verifyModelAttestation(
+          selectedModel.inspection.path,
           attestationInput,
           trustRootInput,
-          activeVerifyApi as VerifyApi,
+          catalog,
+          {
+            header: selectedModel.inspection.header,
+            digestHex: selectedModel.inspection.digest_hex,
+            bytes: selectedModel.inspection.bytes,
+            verifyApi: verifyApi ?? undefined,
+          },
         );
     if (!mountedRef.current) return;
     setVerifyingAttestation(false);
@@ -682,8 +691,8 @@ export function GgufWorkbenchView({
     selectedModel,
     effectiveTrustRootJson,
     nativeAvailable,
-    verifyApi,
     verifyingAttestation,
+    verifyApi,
     catalog,
     wb,
     announce,
@@ -697,30 +706,6 @@ export function GgufWorkbenchView({
     },
     [runVerifyAttestation],
   );
-
-  const handleExportJson = useCallback(() => {
-    if (!selectedModel) return;
-    const { filename } = downloadGgufInspectionJson(
-      selectedModel.inspection,
-      selectedModel.attestationReport,
-    );
-    announce(wb.exportJsonAnnouncement(filename), 'polite');
-  }, [selectedModel, announce, wb]);
-
-  const handleExportCsv = useCallback(() => {
-    if (!selectedModel) return;
-    const { filename } = downloadGgufInspectionCsv(
-      selectedModel.inspection,
-      selectedModel.attestationReport,
-    );
-    announce(wb.exportCsvAnnouncement(filename), 'polite');
-  }, [selectedModel, announce, wb]);
-
-  const handlePrintSummary = useCallback(() => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
-    }
-  }, []);
 
   const statusLabel = (kind: ReturnType<typeof modelStatus>['kind']): string => {
     switch (kind) {
@@ -745,14 +730,6 @@ export function GgufWorkbenchView({
     : false;
   const selectedBindingMode = selectedModel?.attestationReport?.binding_mode;
 
-  const selectedIsPrefixOnly = selectedModel
-    ? selectedModel.inspection.digest_hex === null ||
-      selectedModel.inspection.inspection_scope === 'prefix_only'
-    : false;
-  const canVerifySelectedAttestation = selectedModel
-    ? nativeAvailable || (verifyApi !== null && !selectedIsPrefixOnly)
-    : false;
-
   const attestationStages = useMemo(
     () =>
       [
@@ -776,9 +753,10 @@ export function GgufWorkbenchView({
           type="file"
           accept=".gguf"
           className="sr-only"
-          aria-label={wb.inspectFileButton}
+          tabIndex={-1}
+          aria-hidden="true"
           data-testid="gguf-file-input"
-          onChange={onBrowserFileInputChange}
+          onChange={onBrowserFileChange}
         />
       )}
 
@@ -808,33 +786,71 @@ export function GgufWorkbenchView({
           <Button
             type="button"
             variant="primary"
-            className="ovb-btn--full gguf-sidebar__action-btn"
+            className="ovb-btn--full"
             data-testid="btn-inspect-gguf"
-            disabled={!canInspect || inspecting}
+            disabled={inspecting}
             onClick={() => void onPickFile()}
           >
             <FileSearch size={16} strokeWidth={1.75} aria-hidden="true" />
             <span>{inspecting ? wb.inspectingButton : wb.inspectFileButton}</span>
           </Button>
-          {canInspectBrowser && (
-            <Button
-              type="button"
-              variant="secondary"
-              className="ovb-btn--full gguf-sidebar__action-btn"
-              data-testid="btn-load-sample-gguf"
-              disabled={inspecting}
-              onClick={() => void onLoadSample()}
-            >
-              <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span>{wb.loadSampleButton}</span>
-            </Button>
-          )}
-          {canInspect && (
-            <p className="gguf-sidebar__drop-hint">
-              {dragActive ? wb.dropzoneActive : wb.dropzoneHint}
-            </p>
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ovb-btn--full"
+            data-testid="btn-load-sample-gguf-sidebar"
+            disabled={inspecting}
+            onClick={handleLoadSampleModel}
+          >
+            <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>{wb.loadSampleModelButton}</span>
+          </Button>
+          <p className="gguf-sidebar__drop-hint">
+            {dragActive ? wb.dropzoneActive : wb.dropzoneHint}
+          </p>
         </div>
+
+        {inspecting && streamProgress !== null && (
+          <div
+            className="gguf-stream-progress"
+            role="status"
+            aria-live="polite"
+            data-testid="gguf-stream-progress"
+          >
+            <div className="gguf-stream-progress__row">
+              <span className="gguf-stream-progress__label">
+                {wb.streamingProgressLabel(
+                  formatModelBytes(streamProgress.bytesProcessed),
+                  formatModelBytes(streamProgress.totalBytes),
+                  streamProgress.percent,
+                )}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="btn-cancel-gguf-stream"
+                onClick={handleCancelStream}
+              >
+                <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{wb.cancelStreamingButton}</span>
+              </Button>
+            </div>
+            <div
+              className="gguf-stream-progress__track"
+              role="progressbar"
+              aria-valuenow={streamProgress.percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="gguf-stream-progress__fill"
+                style={{ width: `${streamProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {inspectError !== null && (
           <div className="ovb-error-banner gguf-sidebar__error" role="alert">
@@ -923,31 +939,27 @@ export function GgufWorkbenchView({
               <Cpu size={28} strokeWidth={1.75} />
             </div>
             <h2 className="gguf-empty-card__title">{wb.emptyStateTitle}</h2>
-            <p className="gguf-empty-card__desc">
-              {nativeAvailable ? wb.emptyStateDescription : wb.browserEmptyDescription}
-            </p>
+            <p className="gguf-empty-card__desc">{wb.emptyStateDescription}</p>
             <div className="gguf-empty-card__actions">
               <Button
                 type="button"
                 variant="primary"
-                disabled={!canInspect || inspecting}
+                disabled={inspecting}
                 onClick={() => void onPickFile()}
               >
                 <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
                 <span>{inspecting ? wb.inspectingButton : wb.inspectFileButton}</span>
               </Button>
-              {canInspectBrowser && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid="btn-load-sample-gguf-empty"
-                  disabled={inspecting}
-                  onClick={() => void onLoadSample()}
-                >
-                  <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{wb.loadSampleButton}</span>
-                </Button>
-              )}
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="btn-load-sample-gguf"
+                disabled={inspecting}
+                onClick={handleLoadSampleModel}
+              >
+                <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{wb.loadSampleModelButton}</span>
+              </Button>
             </div>
           </div>
         ) : (
@@ -961,118 +973,116 @@ export function GgufWorkbenchView({
                   </h2>
                   <p className="gguf-model-header__path">{selectedModel.inspection.path}</p>
                 </div>
-                <div className="gguf-model-header__right">
-                  <div className="gguf-model-header__badges">
-                    {selectedModel.inspection.header.ok &&
-                    selectedModel.inspection.header.version !== null &&
-                    selectedModel.inspection.header.tensor_count !== null ? (
-                      <Badge status="verified">
-                        {wb.headerVersionBadge(
-                          selectedModel.inspection.header.version,
-                          selectedModel.inspection.header.tensor_count,
-                        )}
-                      </Badge>
-                    ) : (
-                      <Badge status="error">{wb.headerInvalidBadge}</Badge>
-                    )}
+                <div className="gguf-model-header__badges">
+                  {selectedModel.inspection.header.ok &&
+                  selectedModel.inspection.header.version !== null &&
+                  selectedModel.inspection.header.tensor_count !== null ? (
+                    <Badge status="verified">
+                      {wb.headerVersionBadge(
+                        selectedModel.inspection.header.version,
+                        selectedModel.inspection.header.tensor_count,
+                      )}
+                    </Badge>
+                  ) : (
+                    <Badge status="error">{wb.headerInvalidBadge}</Badge>
+                  )}
 
-                    {selectedIsPrefixOnly ? (
-                      <Badge status="pending" data-testid="gguf-prefix-only-badge">
-                        {wb.browserPrefixOnlyBadge}
-                      </Badge>
-                    ) : selectedIsStale ? (
-                      <StatusBadge
-                        status="pending"
-                        data-testid="gguf-binding-badge"
-                        data-stale="true"
-                      >
-                        {wb.statusStale}
-                      </StatusBadge>
-                    ) : selectedBindingMode === 'streaming_digest' ? (
-                      <StatusBadge
-                        status={selectedModel.attestationReport?.ok ? 'verified' : 'error'}
-                        data-testid="gguf-binding-badge"
-                      >
-                        {wb.bindingStreamingDigestBadge}
-                      </StatusBadge>
-                    ) : selectedBindingMode === 'full_payload' ? (
-                      <StatusBadge
-                        status={selectedModel.attestationReport?.ok ? 'verified' : 'error'}
-                        data-testid="gguf-binding-badge"
-                      >
-                        {wb.bindingFullPayloadBadge}
-                      </StatusBadge>
-                    ) : (
-                      <StatusBadge status="pending" data-testid="gguf-binding-badge">
-                        {wb.bindingNotVerifiedBadge}
-                      </StatusBadge>
-                    )}
-                  </div>
-
-                  <div className="gguf-model-header__actions ovb-no-print">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-testid="btn-gguf-export-csv"
-                      onClick={handleExportCsv}
+                  {selectedIsStale ? (
+                    <StatusBadge
+                      status="pending"
+                      data-testid="gguf-binding-badge"
+                      data-stale="true"
                     >
-                      <FileSpreadsheet size={14} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{wb.exportCsvButton}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-testid="btn-gguf-print"
-                      onClick={handlePrintSummary}
+                      {wb.statusStale}
+                    </StatusBadge>
+                  ) : selectedBindingMode === 'streaming_digest' ? (
+                    <StatusBadge
+                      status={selectedModel.attestationReport?.ok ? 'verified' : 'error'}
+                      data-testid="gguf-binding-badge"
                     >
-                      <Printer size={14} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{wb.printSummaryButton}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      data-testid="btn-gguf-export-json"
-                      onClick={handleExportJson}
+                      {wb.bindingStreamingDigestBadge}
+                    </StatusBadge>
+                  ) : selectedBindingMode === 'full_payload' ? (
+                    <StatusBadge
+                      status={selectedModel.attestationReport?.ok ? 'verified' : 'error'}
+                      data-testid="gguf-binding-badge"
                     >
-                      <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{wb.exportJsonButton}</span>
-                    </Button>
-                  </div>
+                      {wb.bindingFullPayloadBadge}
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge status="pending" data-testid="gguf-binding-badge">
+                      {wb.bindingNotVerifiedBadge}
+                    </StatusBadge>
+                  )}
                 </div>
               </div>
 
-              {selectedModel.inspection.digest_hex !== null ? (
-                <DigestField
-                  key={selectedModel.id}
-                  value={selectedModel.inspection.digest_hex}
-                  label={catalog.app.inspectionCard.facts.digest}
-                  layout="bar"
-                  prefix="sha256"
-                  revealable={false}
-                  copyButtonLabel={wb.copyDigestButton}
-                  copiedButtonLabel={wb.copiedDigestButton}
-                  announcement={catalog.app.ggufForm.copyDigestAnnouncement}
-                  valueTestId="gguf-active-digest"
-                  copyButtonTestId="btn-copy-gguf-digest"
-                />
-              ) : (
-                <div
-                  className="gguf-notice gguf-notice--info"
-                  role="status"
-                  data-testid="gguf-prefix-only-notice"
+              <DigestField
+                key={selectedModel.id}
+                value={selectedModel.inspection.digest_hex}
+                label={catalog.app.inspectionCard.facts.digest}
+                layout="bar"
+                prefix="sha256"
+                revealable={false}
+                copyButtonLabel={wb.copyDigestButton}
+                copiedButtonLabel={wb.copiedDigestButton}
+                announcement={catalog.app.ggufForm.copyDigestAnnouncement}
+                valueTestId="gguf-active-digest"
+                copyButtonTestId="btn-copy-gguf-digest"
+              />
+
+              <div
+                className="gguf-export-toolbar"
+                role="toolbar"
+                aria-label={wb.exportToolbarAriaLabel}
+              >
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="btn-export-gguf-json"
+                  onClick={() =>
+                    downloadGgufJson(selectedModel.inspection, selectedModel.attestationReport)
+                  }
                 >
-                  <Info
-                    size={16}
-                    strokeWidth={1.75}
-                    className="gguf-notice__icon"
-                    aria-hidden="true"
-                  />
-                  <span>{wb.browserPrefixOnlyNotice}</span>
-                </div>
-              )}
+                  <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.exportJsonButton}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="btn-export-gguf-csv"
+                  onClick={() =>
+                    downloadGgufCsv(selectedModel.inspection, selectedModel.attestationReport)
+                  }
+                >
+                  <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.exportCsvButton}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="btn-export-gguf-sarif"
+                  onClick={() =>
+                    downloadGgufSarif(selectedModel.inspection, selectedModel.attestationReport)
+                  }
+                >
+                  <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.exportSarifButton}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="btn-print-gguf-report"
+                  onClick={() => window.print()}
+                >
+                  <Printer size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.exportPrintButton}</span>
+                </Button>
+              </div>
             </header>
 
             {/* Detail Tabs */}
@@ -1201,12 +1211,7 @@ export function GgufWorkbenchView({
                       role="status"
                       data-testid="gguf-kv-truncated-notice"
                     >
-                      <AlertTriangle
-                        size={16}
-                        strokeWidth={1.75}
-                        className="gguf-notice__icon"
-                        aria-hidden="true"
-                      />
+                      <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
                       <span>{wb.metadataTruncatedNotice}</span>
                     </div>
                   )}
@@ -1255,15 +1260,9 @@ export function GgufWorkbenchView({
                       <table className="gguf-kv-table" data-testid="gguf-kv-table">
                         <thead>
                           <tr>
-                            <th scope="col" className="gguf-kv-table__th">
-                              {wb.metadataColumnKey}
-                            </th>
-                            <th scope="col" className="gguf-kv-table__th">
-                              {wb.metadataColumnType}
-                            </th>
-                            <th scope="col" className="gguf-kv-table__th">
-                              {wb.metadataColumnValue}
-                            </th>
+                            <th scope="col">{wb.metadataColumnKey}</th>
+                            <th scope="col">{wb.metadataColumnType}</th>
+                            <th scope="col">{wb.metadataColumnValue}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1299,18 +1298,11 @@ export function GgufWorkbenchView({
               <TabPanel value="attestation" className="gguf-tab-panel">
                 <div className="gguf-attestation" data-testid="gguf-panel-attestation">
                   <div className="gguf-notice gguf-notice--info" role="status">
-                    <Info
-                      size={16}
-                      strokeWidth={1.75}
-                      className="gguf-notice__icon"
-                      aria-hidden="true"
-                    />
+                    <Info size={16} strokeWidth={1.75} aria-hidden="true" />
                     <span>
-                      {!nativeAvailable && selectedIsPrefixOnly
-                        ? wb.browserAttestationUnavailableNote
-                        : selectedIsStreamingSize
-                          ? wb.attestationStreamingNote
-                          : wb.attestationFullPayloadNote}
+                      {selectedIsStreamingSize
+                        ? wb.attestationStreamingNote
+                        : wb.attestationFullPayloadNote}
                     </span>
                   </div>
 
@@ -1442,7 +1434,6 @@ export function GgufWorkbenchView({
                         variant="primary"
                         data-testid="btn-verify-gguf-attestation"
                         disabled={
-                          !canVerifySelectedAttestation ||
                           verifyingAttestation ||
                           selectedModel.attestationJson.trim() === '' ||
                           effectiveTrustRootJson.trim() === ''
@@ -1498,7 +1489,6 @@ export function GgufWorkbenchView({
                             size="xs"
                             data-testid="btn-reverify-gguf-attestation"
                             disabled={
-                              !canVerifySelectedAttestation ||
                               verifyingAttestation ||
                               selectedModel.attestationJson.trim() === '' ||
                               effectiveTrustRootJson.trim() === ''
@@ -1612,7 +1602,7 @@ export function GgufWorkbenchView({
             <footer className="gguf-footer">
               <span>{wb.footerLocalOnly}</span>
               <span aria-hidden="true">·</span>
-              <span>{nativeAvailable ? wb.footerChunkInfo : wb.footerBrowserPrefixInfo}</span>
+              <span>{nativeAvailable ? wb.footerChunkInfo : wb.footerWebChunkInfo}</span>
               <span aria-hidden="true">·</span>
               <span>{wb.footerSessionOnly}</span>
             </footer>

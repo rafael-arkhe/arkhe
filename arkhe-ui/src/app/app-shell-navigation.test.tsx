@@ -8,6 +8,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
+import { DEMO_GGUF_DIGEST_HEX, DEMO_GGUF_FILENAME } from './gguf-demo-fixture';
 import { TrustRootProvider } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import type {
@@ -18,6 +19,8 @@ import type {
   UpdateRelaunchResult,
 } from './updater-adapter';
 import type {
+  GgufAttestationReport,
+  GgufStreamInspection,
   OvbVerificationReport,
   TrustRootValidation,
   VerifyApi,
@@ -63,8 +66,9 @@ function makeOvbReport(authorized: boolean): OvbVerificationReport {
 const {
   mockVerifyOvbBundle,
   mockValidateTrustRoot,
+  mockInspectGgufStream,
+  mockVerifyGgufAttestationDigest,
   mockVerifyAttestation,
-  mockInspectGgufPrefix,
   mockUpdaterRuntimeAvailable,
   mockCheckForUpdate,
   mockInstallUpdate,
@@ -81,6 +85,8 @@ const {
       ) => Promise<OvbVerificationReport>
     >(),
   mockValidateTrustRoot: vi.fn<(json: string) => Promise<TrustRootValidation>>(),
+  mockInspectGgufStream: vi.fn<(file: Blob) => Promise<GgufStreamInspection>>(),
+  mockVerifyGgufAttestationDigest: vi.fn<() => Promise<GgufAttestationReport>>(),
   mockVerifyAttestation:
     vi.fn<
       (
@@ -95,7 +101,6 @@ const {
         error: string | null;
       }>
     >(),
-  mockInspectGgufPrefix: vi.fn(),
   mockUpdaterRuntimeAvailable: vi.fn<() => boolean>(() => false),
   mockCheckForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
   mockInstallUpdate:
@@ -122,7 +127,8 @@ vi.mock('./verify-adapter', () => ({
         options?: VerifyRequestOptions,
       ) => mockVerifyOvbBundle(bytes, trustRootJson, options),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
-      inspectGgufPrefix: (...args: unknown[]) => mockInspectGgufPrefix(...args),
+      inspectGgufStream: (file: Blob) => mockInspectGgufStream(file),
+      verifyGgufAttestationDigest: () => mockVerifyGgufAttestationDigest(),
       dispose: () => undefined,
     }),
   ),
@@ -181,30 +187,54 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       quorum: true,
       error: null,
     });
-    mockInspectGgufPrefix.mockResolvedValue({
-      bytes: 190,
-      inspection_scope: 'full_file',
-      digest_hex: 'ad8b14728a8432b46013525ef47e1a0bae27859eff1ae46208f9ebe61b518327',
+    mockInspectGgufStream.mockResolvedValue({
+      bytes: 374,
+      digest_hex: DEMO_GGUF_DIGEST_HEX,
       header: {
         ok: true,
         magic_ok: true,
-        available_bytes: 190,
+        available_bytes: 374,
         version: 3,
-        tensor_count: 0,
-        metadata_kv_count: 4,
+        tensor_count: 4,
+        metadata_kv_count: 6,
         error: null,
       },
       metadata_entries: [
         { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
-        {
-          key: 'general.name',
-          value_type: 'string',
-          value: 'arkhe-sample-tiny-v3',
-          truncated: false,
-        },
       ],
       metadata_truncated: false,
       metadata_error: null,
+    });
+    mockVerifyGgufAttestationDigest.mockResolvedValue({
+      ok: true,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 374,
+        version: 3,
+        tensor_count: 4,
+        metadata_kv_count: 6,
+        error: null,
+      },
+      model_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      declared_payload_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      link: {
+        ok: true,
+        expected_hex: DEMO_GGUF_DIGEST_HEX,
+        computed_hex: DEMO_GGUF_DIGEST_HEX,
+        error: null,
+      },
+      payload_is_model: true,
+      binding_mode: 'full_payload',
+      attestation: {
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      },
+      error: null,
     });
   });
 
@@ -309,7 +339,19 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     );
   });
 
-  it('renders nav-tab-gguf in the web shell, opens GgufWorkbenchView without browser fallback, and loads the sample fixture with export controls', async () => {
+  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+  });
+
+  it('exposes the GGUF tab in web mode without browser fallback gate and streams the bundled sample model', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -322,14 +364,12 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       </LocaleProvider>,
     );
 
-    await waitForCondition(
-      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
-    );
+    await waitForCondition(() => container.querySelector('[data-testid="nav-tab-gguf"]') !== null);
 
     const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     expect(ggufTab).not.toBeNull();
-
     click(ggufTab as HTMLElement);
+
     expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
     await waitForCondition(
       () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
@@ -338,33 +378,22 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
     expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
 
-    const sampleBtn = container.querySelector<HTMLButtonElement>(
+    const loadSampleBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-load-sample-gguf"]',
     );
-    expect(sampleBtn).not.toBeNull();
-    click(sampleBtn as HTMLElement);
+    expect(loadSampleBtn).not.toBeNull();
+    click(loadSampleBtn as HTMLElement);
 
     await waitForCondition(
-      () => container.querySelector('[data-testid="gguf-model-header"]') !== null,
+      () => container.querySelector('[data-testid="gguf-active-model-name"]') !== null,
     );
-    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
-      'arkhe-sample-tiny-v3.gguf',
-    );
-    expect(container.querySelector('[data-testid="btn-gguf-export-csv"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-print"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-export-json"]')).not.toBeNull();
-  });
 
-  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(mockInspectGgufStream).toHaveBeenCalledTimes(1);
+    expect(mockVerifyGgufAttestationDigest).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      DEMO_GGUF_FILENAME,
+    );
+    expect(container.querySelector('[data-testid="btn-export-gguf-sarif"]')).not.toBeNull();
   });
 
   it('unmounts ovb DOM on tab switch while keeping in-flight OVB verification alive and restoring verdict on return', async () => {
