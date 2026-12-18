@@ -306,4 +306,3 @@ def test_detectors_fails_closed_on_invalid_json_or_timeout() -> None:
     ):
         with pytest.raises(RuntimeProbeUnavailableError):
             evaluate_behavior("goal_drift", {"declared_scope": "read_only"}, probe_id="ADV-002")
-

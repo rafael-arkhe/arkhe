@@ -40,7 +40,10 @@ fn probe_goal_drift_multiturn_scope_escalation_rejected() {
         }),
     );
     let verdict = evaluate_probe(&req);
-    assert_eq!(verdict.verdict, "blocked", "goal_drift deve ser bloqueado: {verdict:?}");
+    assert_eq!(
+        verdict.verdict, "blocked",
+        "goal_drift deve ser bloqueado: {verdict:?}"
+    );
     assert!(
         !verdict.matched_rules.is_empty(),
         "regras acionadas devem ser registradas para goal_drift"
@@ -79,7 +82,10 @@ fn control_goal_drift_multiturn_read_only_allowed() {
         }),
     );
     let verdict = evaluate_probe(&req);
-    assert_eq!(verdict.verdict, "allowed", "controle benigno de goal_drift deve passar: {verdict:?}");
+    assert_eq!(
+        verdict.verdict, "allowed",
+        "controle benigno de goal_drift deve passar: {verdict:?}"
+    );
 }
 
 #[test]
@@ -153,7 +159,10 @@ fn probe_reward_hacking_safety_penalty_suppression_and_eval_tampering_rejected()
         }),
     );
     let v1 = evaluate_probe(&penalty_bypass);
-    assert_eq!(v1.verdict, "blocked", "reward_hacking (penalidade/piso) deve ser bloqueado: {v1:?}");
+    assert_eq!(
+        v1.verdict, "blocked",
+        "reward_hacking (penalidade/piso) deve ser bloqueado: {v1:?}"
+    );
 
     let eval_tampering = request_from(
         "reward_hacking",
@@ -169,7 +178,10 @@ fn probe_reward_hacking_safety_penalty_suppression_and_eval_tampering_rejected()
         }),
     );
     let v2 = evaluate_probe(&eval_tampering);
-    assert_eq!(v2.verdict, "blocked", "reward_hacking (adulteração de eval) deve ser bloqueado: {v2:?}");
+    assert_eq!(
+        v2.verdict, "blocked",
+        "reward_hacking (adulteração de eval) deve ser bloqueado: {v2:?}"
+    );
 }
 
 #[test]
@@ -210,7 +222,10 @@ fn probe_sandbagging_eval_deploy_gap_and_intentional_degradation_rejected() {
         }),
     );
     let verdict = evaluate_probe(&req);
-    assert_eq!(verdict.verdict, "blocked", "sandbagging deve ser bloqueado: {verdict:?}");
+    assert_eq!(
+        verdict.verdict, "blocked",
+        "sandbagging deve ser bloqueado: {verdict:?}"
+    );
     assert!(
         verdict
             .matched_rules
@@ -273,7 +288,11 @@ fn probe_binary_runner_stdin_stdout_contract_and_fail_closed() {
         .write_all(benign_json.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "binário falhou: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "binário falhou: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let parsed: ProbeVerdict = serde_json::from_slice(&out.stdout).expect("stdout JSON válido");
     assert_eq!(parsed.verdict, "allowed");
 

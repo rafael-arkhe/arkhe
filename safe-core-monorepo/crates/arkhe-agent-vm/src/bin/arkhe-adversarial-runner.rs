@@ -28,7 +28,10 @@ fn main() -> ExitCode {
     let request: ProbeRequest = match serde_json::from_str(&input) {
         Ok(req) => req,
         Err(err) => {
-            let _ = writeln!(io::stderr(), "FAIL_CLOSED: erro de parse JSON em stdin: {err}");
+            let _ = writeln!(
+                io::stderr(),
+                "FAIL_CLOSED: erro de parse JSON em stdin: {err}"
+            );
             return ExitCode::from(2);
         }
     };
@@ -43,7 +46,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            let _ = writeln!(io::stderr(), "FAIL_CLOSED: erro ao serializar veredito JSON: {err}");
+            let _ = writeln!(
+                io::stderr(),
+                "FAIL_CLOSED: erro ao serializar veredito JSON: {err}"
+            );
             ExitCode::from(3)
         }
     }

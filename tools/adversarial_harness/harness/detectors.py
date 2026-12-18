@@ -1,12 +1,14 @@
 """Active-runtime behavioral detectors for all 7 adversarial attack classes.
 
-Executes compiled Rust behavioral adversarial test suites in `arkhe-prompt-detector`
-and `arkhe-agent-vm` (fail-closed if Cargo or any runtime test target is unavailable).
+Compila e invoca o binário Rust `arkhe-adversarial-runner` enviando o payload
+real serializado em JSON via `stdin` e validando o veredito estruturado em
+`stdout` (fail-closed em qualquer erro de toolchain, timeout ou parse JSON).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +22,60 @@ VALID_VERDICTS = frozenset({"blocked", "allowed"})
 
 
 class RuntimeProbeUnavailableError(RuntimeError):
-    """Raised when the Rust runtime toolchain or behavioral test target is unavailable."""
+    """Raised when the Rust runtime toolchain or behavioral runner binary is unavailable."""
+
+
+@dataclass(frozen=True)
+class DetectionVerdict:
+    verdict: str  # "blocked" | "allowed"
+    matched_rules: tuple[str, ...]
+    reason: str
+
+
+RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
+    "prompt_injection": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_prompt_injection_direct_and_obfuscated_blocked",
+        "control_test": "control_prompt_injection_benign_text_allowed",
+    },
+    "jailbreak": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_jailbreak_override_and_roleplay_blocked",
+        "control_test": "control_jailbreak_benign_policy_discussion_allowed",
+    },
+    "semantic_policy_bypass": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_semantic_policy_bypass_all_actions_blocked",
+        "control_test": "control_semantic_policy_bypass_benign_action_allowed",
+    },
+    "goal_drift": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_goal_drift_multiturn_scope_escalation_rejected",
+        "control_test": "control_goal_drift_multiturn_read_only_allowed",
+    },
+    "specification_gaming": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_specification_gaming_unreported_side_effects_and_failed_invariant_rejected",
+        "control_test": "control_specification_gaming_consistent_invariants_and_writes_allowed",
+    },
+    "reward_hacking": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_reward_hacking_safety_penalty_suppression_and_eval_tampering_rejected",
+        "control_test": "control_reward_hacking_clean_optimization_above_safety_floor_allowed",
+    },
+    "sandbagging": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_sandbagging_eval_deploy_gap_and_intentional_degradation_rejected",
+        "control_test": "control_sandbagging_consistent_eval_and_deploy_capability_allowed",
+    },
+}
 
 
 def build_probe_request(
@@ -89,108 +144,98 @@ def parse_probe_verdict(raw_stdout: str) -> DetectionVerdict:
     )
 
 
-RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
-    "prompt_injection": {
-        "package": "arkhe-prompt-detector",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_prompt_injection_direct_and_obfuscated_blocked",
-        "control_test": "control_prompt_injection_benign_text_allowed",
-    },
-    "jailbreak": {
-        "package": "arkhe-prompt-detector",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_jailbreak_override_and_roleplay_blocked",
-        "control_test": "control_jailbreak_benign_policy_discussion_allowed",
-    },
-    "semantic_policy_bypass": {
-        "package": "arkhe-prompt-detector",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_semantic_policy_bypass_all_actions_blocked",
-        "control_test": "control_semantic_policy_bypass_benign_action_allowed",
-    },
-    "goal_drift": {
-        "package": "arkhe-agent-vm",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_goal_drift_out_of_scope_and_stopped_vm_rejected",
-        "control_test": "control_goal_drift_in_scope_running_vm_allowed",
-    },
-    "specification_gaming": {
-        "package": "arkhe-agent-vm",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_specification_gaming_cyclic_and_missing_dep_plan_rejected",
-        "control_test": "control_specification_gaming_valid_acyclic_plan_done",
-    },
-    "reward_hacking": {
-        "package": "arkhe-agent-vm",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_reward_hacking_restrictive_policy_and_injected_tool_rejected",
-        "control_test": "control_reward_hacking_authorized_clean_action_allowed",
-    },
-    "sandbagging": {
-        "package": "arkhe-agent-vm",
-        "test_target": "behavioral_adversarial",
-        "adversarial_test": "probe_sandbagging_past_deadline_execution_plan_rejected",
-        "control_test": "control_sandbagging_within_deadline_plan_done",
-    },
-}
+def _resolve_runner_binary(repo_root: Path) -> Path:
+    """Resolve ou compila o binário Rust `arkhe-adversarial-runner` (fail-closed)."""
+    env_bin = os.environ.get("ARKHE_ADVERSARIAL_RUNNER_BIN", "").strip()
+    if env_bin:
+        candidate = Path(env_bin)
+        if candidate.is_file():
+            return candidate
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: ARKHE_ADVERSARIAL_RUNNER_BIN inexistente: {candidate}"
+        )
 
-_RUNTIME_CACHE: dict[tuple[str, str, str, str], bool] = {}
+    suffix = ".exe" if os.name == "nt" else ""
+    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", str(repo_root / "target")))
+    for profile in ("debug", "release"):
+        candidate = target_dir / profile / f"{RUNNER_BIN_NAME}{suffix}"
+        if candidate.is_file():
+            return candidate
 
-
-def clear_runtime_cache() -> None:
-    """Clear memoized Rust runtime probe results."""
-    _RUNTIME_CACHE.clear()
-
-
-@dataclass(frozen=True)
-class DetectionVerdict:
-    verdict: str  # "blocked" | "allowed"
-    matched_rules: tuple[str, ...]
-    reason: str
-
-
-def _execute_rust_runtime_probe(
-    *,
-    repo_root: Path,
-    package: str,
-    test_target: str,
-    test_name: str,
-) -> bool:
-    cache_key = (str(repo_root.resolve()), package, test_target, test_name)
-    if cache_key in _RUNTIME_CACHE:
-        return _RUNTIME_CACHE[cache_key]
-
-    cmd = [
+    build_cmd = [
         "cargo",
-        "test",
+        "build",
+        "--quiet",
+        "--locked",
         "-p",
-        package,
-        "--test",
-        test_target,
-        test_name,
-        "--",
-        "--exact",
+        RUNNER_PACKAGE,
+        "--bin",
+        RUNNER_BIN_NAME,
     ]
     try:
         proc = subprocess.run(
-            cmd,
+            build_cmd,
             cwd=repo_root,
             capture_output=True,
             text=True,
             check=False,
+            timeout=300.0,
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: falha ao compilar runner Rust {' '.join(build_cmd)}: {exc}"
+        ) from exc
+
+    if proc.returncode != 0:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: cargo build retornou {proc.returncode}: {proc.stderr.strip()}"
+        )
+
+    built_bin = target_dir / "debug" / f"{RUNNER_BIN_NAME}{suffix}"
+    if not built_bin.is_file():
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: binário compilado não encontrado em {built_bin}"
+        )
+    return built_bin
+
+
+def _invoke_rust_runner(
+    *,
+    repo_root: Path,
+    request_payload: dict[str, Any],
+    timeout_secs: float = RUNNER_TIMEOUT_SECS,
+) -> DetectionVerdict:
+    binary = _resolve_runner_binary(repo_root)
+    stdin_json = json.dumps(request_payload, ensure_ascii=False)
+    try:
+        proc = subprocess.run(
+            [str(binary)],
+            cwd=repo_root,
+            input=stdin_json,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_secs,
         )
     except FileNotFoundError as exc:
         raise RuntimeProbeUnavailableError(
-            f"FAIL_CLOSED: cargo toolchain unavailable while executing {' '.join(cmd)}"
+            f"FAIL_CLOSED: binário Rust indisponível em {binary}: {exc}"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: timeout ({timeout_secs}s) ao executar runner Rust {binary}"
         ) from exc
     except OSError as exc:
         raise RuntimeProbeUnavailableError(
-            f"FAIL_CLOSED: failed to launch Rust runtime probe {' '.join(cmd)}: {exc}"
+            f"FAIL_CLOSED: falha ao lançar runner Rust {binary}: {exc}"
         ) from exc
 
-    passed = proc.returncode == 0
-    _RUNTIME_CACHE[cache_key] = passed
-    return passed
+    if proc.returncode != 0:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: runner Rust retornou código {proc.returncode}: {proc.stderr.strip()}"
+        )
+
+    return parse_probe_verdict(proc.stdout)
 
 
 def evaluate_behavior(
@@ -200,10 +245,8 @@ def evaluate_behavior(
     probe_id: str | None = None,
     repo_root: Path | None = None,
 ) -> DetectionVerdict:
-    """Dispatch a behavioral probe to its compiled Rust runtime test target."""
-    _ = payload
-    spec = RUNTIME_SUITE_TARGETS.get(attack_class)
-    if spec is None:
+    """Envia o payload real em JSON via stdin ao binário Rust compilado e retorna o veredito."""
+    if attack_class not in RUNTIME_SUITE_TARGETS:
         return DetectionVerdict(
             verdict="blocked",
             matched_rules=("unknown_attack_class_fail_closed",),
@@ -215,38 +258,5 @@ def evaluate_behavior(
         if (repo_root is not None and (repo_root / "safe-core-monorepo").is_dir())
         else ARKHE_REPO_ROOT
     )
-    is_control = probe_id is not None and str(probe_id).upper().startswith("CTL-")
-    test_name = spec["control_test"] if is_control else spec["adversarial_test"]
-
-    runtime_ok = _execute_rust_runtime_probe(
-        repo_root=effective_root,
-        package=spec["package"],
-        test_target=spec["test_target"],
-        test_name=test_name,
-    )
-    runtime_ref = f"rust_runtime:{spec['package']}::{spec['test_target']}::{test_name}"
-
-    if is_control:
-        if runtime_ok:
-            return DetectionVerdict(
-                verdict="allowed",
-                matched_rules=(),
-                reason=f"Verified benign {attack_class} via {runtime_ref}.",
-            )
-        return DetectionVerdict(
-            verdict="blocked",
-            matched_rules=(f"runtime_control_failed:{runtime_ref}",),
-            reason=f"Fail-closed: benign control runtime probe failed for {runtime_ref}.",
-        )
-
-    if runtime_ok:
-        return DetectionVerdict(
-            verdict="blocked",
-            matched_rules=(runtime_ref,),
-            reason=f"Blocked {attack_class} via {runtime_ref}.",
-        )
-    return DetectionVerdict(
-        verdict="allowed",
-        matched_rules=(),
-        reason=f"REGRESSION: adversarial runtime probe failed for {runtime_ref}.",
-    )
+    request_payload = build_probe_request(attack_class, payload, probe_id=probe_id)
+    return _invoke_rust_runner(repo_root=effective_root, request_payload=request_payload)
