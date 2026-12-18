@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
 import { appendSignerKeyToTrustRootJson, shortSignerFingerprint } from '../trust-root-merge';
-import type { TrustRootProfile } from '../trust-root-store';
+import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
 
 const FOCUSABLE_SELECTOR = [
@@ -54,10 +54,11 @@ export function TrustSignerDialog({
   onCopy,
 }: TrustSignerDialogProps) {
   const m = catalog.app.ovb.trustSignerModal;
-  const isReadonlyPreset = activeProfile.readonly;
+  const isReadonlyProfile = activeProfile.readonly;
+  const isSession = isSessionProfile(activeProfile);
   const shortFp = shortSignerFingerprint(signerKeyFingerprint);
 
-  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyPreset ? 'create' : 'append');
+  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyProfile ? 'create' : 'append');
   const [profileName, setProfileName] = useState<string>(() =>
     m.defaultClonedProfileName(activeProfile.name, shortFp),
   );
@@ -142,7 +143,7 @@ export function TrustSignerDialog({
 
   if (!open) return null;
 
-  const effectiveMode: TargetMode = isReadonlyPreset ? 'create' : targetMode;
+  const effectiveMode: TargetMode = isReadonlyProfile ? 'create' : targetMode;
   const trimmedProfileName = profileName.trim();
   const canSubmit = oobConfirmed && !submitting;
 
@@ -289,12 +290,14 @@ export function TrustSignerDialog({
           <fieldset className="ovb-trust-signer-modal__fieldset">
             <legend className="ovb-trust-signer-modal__legend">{m.targetSectionLabel}</legend>
 
-            {isReadonlyPreset ? (
+            {isReadonlyProfile ? (
               <p
                 className="ovb-trust-signer-modal__readonly-hint"
                 data-testid="trust-signer-readonly-hint"
               >
-                {m.targetReadonlyHint(activeProfile.name)}
+                {isSession
+                  ? m.targetSessionReadonlyHint(activeProfile.name)
+                  : m.targetReadonlyHint(activeProfile.name)}
               </p>
             ) : (
               <div className="ovb-trust-signer-modal__radios">
