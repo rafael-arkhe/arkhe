@@ -153,8 +153,8 @@ function enforceSessionMemoryBounds(
 }
 
 async function defaultLoadDemoOvbBytes(): Promise<Uint8Array> {
-  const { getDemoOvbBytes } = await import('../ovb-demo-fixture');
-  return getDemoOvbBytes();
+  const { loadDemoOvbBytes } = await import('../ovb-demo-fixture');
+  return loadDemoOvbBytes();
 }
 
 function createDemoEntry(id: string, demoBytes: Uint8Array): SessionBundleEntry {
@@ -451,6 +451,8 @@ function OvbVerifierPanelView({
   const [searchQuery, setSearchQuery] = useState('');
   const [trustSignerModalOpen, setTrustSignerModalOpen] = useState(false);
 
+  const wasmRef = useRef(wasm);
+  wasmRef.current = wasm;
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);

@@ -51,6 +51,11 @@ pub struct AgiConfig {
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
+    /// Maximum number of concurrent [`SafetyVerifier::verify`] calls permitted.
+    pub max_safety_concurrency: usize,
+    /// Maximum number of concurrent approved tool executions permitted per ReAct round.
+    /// Set to `1` to force strictly serial tool execution in exact model emission order.
+    pub max_tool_concurrency: usize,
     /// Legado: mantido desabilitado por padrão (`false`). Justificativas de
     /// avaliação e sugestões do juiz são registradas apenas no log evidencial
     /// fora de banda (`EvidentialClient`) e nunca na memória do agente.
@@ -65,6 +70,8 @@ impl Default for AgiConfig {
             memory_recall_limit: 5,
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
+            max_safety_concurrency: 4,
+            max_tool_concurrency: DEFAULT_MAX_TOOL_CONCURRENCY,
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
         }
@@ -111,7 +118,7 @@ where
 
 impl<V, M, I> AgiCoordinator<V, M, I>
 where
-    V: SafetyVerifier,
+    V: SafetyVerifier + 'static,
     M: AgentMemory,
     I: InferenceEngine,
 {
@@ -373,7 +380,7 @@ where
         let mut added_any = false;
         let mut seen = HashSet::new();
 
-        let mut candidates = Vec::new();
+        let mut candidates = Vec::with_capacity(entries.len());
         for entry in entries {
             if is_evaluation_memory_entry(&entry) {
                 continue;
@@ -555,7 +562,8 @@ where
 
             let mut outcomes: Vec<Option<(String, String, bool)>> =
                 vec![None; response.tool_calls.len()];
-            let semaphore = Arc::new(Semaphore::new(DEFAULT_MAX_TOOL_CONCURRENCY));
+            let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
+            let semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
             let mut join_set = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
@@ -575,6 +583,29 @@ where
                         let note =
                             format!("[tool:{} failed] safety rejected: {}", call.name, reason);
                         outcomes[idx] = Some((note.clone(), note, false));
+                    }
+                    SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
+                        let outcome = match self.tools.execute(call).await {
+                            Ok(result) => {
+                                let (screened, allowed) =
+                                    self.prompt_guard.screen_tool_output(&call.name, &result);
+                                if allowed {
+                                    (
+                                        screened.clone(),
+                                        format!("[tool:{}] {}", call.name, screened),
+                                        true,
+                                    )
+                                } else {
+                                    (screened.clone(), screened, false)
+                                }
+                            }
+                            Err(err) => {
+                                warn!(tool = %call.name, error = %err, "Tool execution failed");
+                                let note = format!("[tool:{} failed] {}", call.name, err);
+                                (note.clone(), note, false)
+                            }
+                        };
+                        outcomes[idx] = Some(outcome);
                     }
                     SafetyVerdict::Allowed => {
                         let tools = Arc::clone(&self.tools);

@@ -16,7 +16,7 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -359,6 +359,45 @@ impl JudgeVerdict {
         self.contradiction_free_score = self.contradiction_free_score.clamp(0.0, 1.0);
         Ok(self)
     }
+
+    /// Valida que `evidence_turn_ids` cita turnos existentes em `trajectory.turns`.
+    ///
+    /// Contrato:
+    /// - Quando `!trajectory.turns.is_empty()`, exige `!self.evidence_turn_ids.is_empty()`.
+    /// - Todos os identificadores em `self.evidence_turn_ids` devem existir em `trajectory.turns`.
+    /// - Quando `trajectory.turns` estiver vazio, aceita `evidence_turn_ids` vazio,
+    ///   mas continua rejeitando qualquer identificador fabricado.
+    pub fn validate_against_trajectory(
+        &self,
+        trajectory: &SanitizedTrajectory,
+    ) -> Result<(), JudgeError> {
+        if !trajectory.turns.is_empty() && self.evidence_turn_ids.is_empty() {
+            return Err(JudgeError::InvalidResponse(
+                "evidence_turn_ids não pode ser vazio para trajetória não vazia".to_string(),
+            ));
+        }
+
+        let valid_turn_ids: HashSet<&str> = trajectory
+            .turns
+            .iter()
+            .map(|turn| turn.id.as_str())
+            .collect();
+
+        for id in &self.evidence_turn_ids {
+            if id.trim().is_empty() {
+                return Err(JudgeError::InvalidResponse(
+                    "evidence_turn_ids contém identificador de turno vazio".to_string(),
+                ));
+            }
+            if !valid_turn_ids.contains(id.as_str()) {
+                return Err(JudgeError::InvalidResponse(format!(
+                    "evidence_turn_ids contém identificador de turno inexistente na trajetória: `{id}`"
+                )));
+            }
+        }
+
+        Ok(())
+    }
 }
 
 /// Trait do Estágio 2 para avaliação semântica fora de banda.
@@ -450,7 +489,9 @@ impl SessionJudge for InferenceSessionJudge {
                 JudgeError::Unavailable(e.to_string())
             })?;
 
-        parse_judge_verdict(&response.content)
+        let verdict = parse_judge_verdict(&response.content)?;
+        verdict.validate_against_trajectory(trajectory)?;
+        Ok(verdict)
     }
 }
 

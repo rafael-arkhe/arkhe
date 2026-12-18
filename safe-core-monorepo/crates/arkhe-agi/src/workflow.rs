@@ -34,6 +34,8 @@ pub struct WorkflowConfig {
     pub max_nodes: usize,
     /// Maximum number of independent tool tasks executed concurrently.
     pub max_concurrency: usize,
+    /// Maximum number of concurrent [`SafetyVerifier::verify`] calls permitted.
+    pub max_safety_concurrency: usize,
     /// Maximum iterative `ChatMessage::tool` rounds inside a single node.
     pub max_tool_rounds: usize,
     /// Maximum number of bounded replan iterations allowed per workflow run.
@@ -57,6 +59,7 @@ impl Default for WorkflowConfig {
         Self {
             max_nodes: DEFAULT_MAX_PLAN_NODES,
             max_concurrency: 4,
+            max_safety_concurrency: 4,
             max_tool_rounds: 4,
             max_replans: 2,
             memory_limit_per_layer: 4,
@@ -142,7 +145,7 @@ where
 
 impl<V, M, I> WorkflowRuntime<V, M, I>
 where
-    V: SafetyVerifier,
+    V: SafetyVerifier + 'static,
     M: AgentMemory,
     I: InferenceEngine,
 {
@@ -810,6 +813,7 @@ where
                 cfg.memory_limit_per_layer,
             )
             .await;
+
         let mut retrieved_entries = Vec::with_capacity(raw_retrieved.len());
         let mut node_tainted = false;
         let memory_verdicts = if raw_retrieved.is_empty() {

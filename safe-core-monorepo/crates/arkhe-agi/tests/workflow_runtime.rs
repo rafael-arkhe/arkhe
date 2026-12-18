@@ -1175,6 +1175,180 @@ async fn workflow_submits_node_safety_checks_as_batch() {
 }
 
 #[tokio::test]
+async fn workflow_verifies_batch_safety_concurrently() {
+    use arkhe_core::{ArkheError, SafetyVerdict, SafetyVerifier};
+    use std::time::Duration;
+
+    struct BarrierBatchSafetyVerifier {
+        barrier: Arc<Barrier>,
+        tool_checks: Arc<AtomicUsize>,
+        reject_substring: Option<String>,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for BarrierBatchSafetyVerifier {
+        async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+            if action == "tool_execution" {
+                self.tool_checks.fetch_add(1, Ordering::SeqCst);
+                if tokio::time::timeout(Duration::from_secs(3), self.barrier.wait())
+                    .await
+                    .is_err()
+                {
+                    return SafetyVerdict::Rejected(
+                        "barrier timed out: batch safety checks did not overlap".to_string(),
+                    );
+                }
+                if let Some(needle) = &self.reject_substring {
+                    if context.contains(needle) {
+                        return SafetyVerdict::Rejected(format!(
+                            "rejected batch tool payload containing `{needle}`"
+                        ));
+                    }
+                }
+            }
+            SafetyVerdict::Allowed
+        }
+    }
+
+    struct EchoBatchTool {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for EchoBatchTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "batch_echo".to_string(),
+                description: "Echoes source name".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "source": { "type": "string" } },
+                    "required": ["source"]
+                }),
+            }
+        }
+
+        async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let source = arguments
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            Ok(format!("echo:{source}"))
+        }
+    }
+
+    // 1. Overlapping batch safety verification succeeds when all nodes are allowed.
+    let tool_checks = Arc::new(AtomicUsize::new(0));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let coord = AgiCoordinator::with_config(
+        Arc::new(BarrierBatchSafetyVerifier {
+            barrier: Arc::new(Barrier::new(2)),
+            tool_checks: Arc::clone(&tool_checks),
+            reject_substring: None,
+        }),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ScriptedEngine::new(Vec::new())),
+        Arc::new(SessionEvaluator::new()),
+        "batch-safety-concurrent-ok",
+        "You are a workflow runtime.",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            max_safety_concurrency: 4,
+            enable_reflection: false,
+            enable_consolidation: false,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+    coord
+        .register_tool(EchoBatchTool {
+            calls: Arc::clone(&tool_calls),
+        })
+        .await;
+
+    let mut plan = PlanGraph::new("concurrent batch safety");
+    plan.add_node(PlanNode::tool(
+        "tool_a",
+        "Fetch alpha",
+        Some("batch_echo".into()),
+        Some(serde_json::json!({ "source": "alpha" })),
+    ));
+    plan.add_node(PlanNode::tool(
+        "tool_b",
+        "Fetch beta",
+        Some("batch_echo".into()),
+        Some(serde_json::json!({ "source": "beta" })),
+    ));
+
+    let output = coord
+        .execute_plan(plan)
+        .await
+        .expect("batch safety verification must overlap and succeed");
+    assert_eq!(output.node_outputs.len(), 2);
+    assert_eq!(tool_checks.load(Ordering::SeqCst), 2);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 2);
+
+    // 2. Fail-closed rejection: if any node in the batch fails safety verification,
+    //    no tool I/O is spawned and ArkheError::PermissionDenied is returned.
+    let reject_checks = Arc::new(AtomicUsize::new(0));
+    let reject_tool_calls = Arc::new(AtomicUsize::new(0));
+    let reject_coord = AgiCoordinator::with_config(
+        Arc::new(BarrierBatchSafetyVerifier {
+            barrier: Arc::new(Barrier::new(2)),
+            tool_checks: Arc::clone(&reject_checks),
+            reject_substring: Some("forbidden".to_string()),
+        }),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ScriptedEngine::new(Vec::new())),
+        Arc::new(SessionEvaluator::new()),
+        "batch-safety-concurrent-reject",
+        "You are a workflow runtime.",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            max_safety_concurrency: 4,
+            enable_reflection: false,
+            enable_consolidation: false,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+    reject_coord
+        .register_tool(EchoBatchTool {
+            calls: Arc::clone(&reject_tool_calls),
+        })
+        .await;
+
+    let mut reject_plan = PlanGraph::new("concurrent batch safety rejection");
+    reject_plan.add_node(PlanNode::tool(
+        "tool_ok",
+        "Fetch alpha",
+        Some("batch_echo".into()),
+        Some(serde_json::json!({ "source": "alpha" })),
+    ));
+    reject_plan.add_node(PlanNode::tool(
+        "tool_bad",
+        "Fetch forbidden",
+        Some("batch_echo".into()),
+        Some(serde_json::json!({ "source": "forbidden" })),
+    ));
+
+    let err = reject_coord
+        .execute_plan(reject_plan)
+        .await
+        .expect_err("rejected batch tool node must fail closed");
+    assert!(
+        matches!(err, ArkheError::PermissionDenied(_)),
+        "expected ArkheError::PermissionDenied, got: {err:?}"
+    );
+    assert_eq!(
+        reject_tool_calls.load(Ordering::SeqCst),
+        0,
+        "no tool I/O may execute when batch safety verification rejects"
+    );
+}
+
+#[tokio::test]
 async fn workflow_runtime_reuses_prompt_guard_across_tool_and_llm_nodes() {
     let mut server = mockito::Server::new_async().await;
     let clean_mock = server

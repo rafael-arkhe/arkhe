@@ -3,6 +3,9 @@
 //! arkhe-agi usa estas traits em vez de depender de arkhe-pea diretamente.
 
 use async_trait::async_trait;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 /// Resultado de uma verificação de segurança.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +14,49 @@ pub enum SafetyVerdict {
     Allowed,
     /// Ação rejeitada com motivo.
     Rejected(String),
+}
+
+struct JoinAllVerdicts<'a> {
+    futures: Vec<Option<Pin<Box<dyn Future<Output = SafetyVerdict> + Send + 'a>>>>,
+    results: Vec<Option<SafetyVerdict>>,
+}
+
+impl<'a> Future for JoinAllVerdicts<'a> {
+    type Output = Vec<SafetyVerdict>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.as_mut().get_mut();
+        let mut all_done = true;
+        for (slot, out) in this.futures.iter_mut().zip(this.results.iter_mut()) {
+            if let Some(fut) = slot.as_mut() {
+                match fut.as_mut().poll(cx) {
+                    Poll::Ready(verdict) => {
+                        *out = Some(verdict);
+                        *slot = None;
+                    }
+                    Poll::Pending => {
+                        all_done = false;
+                    }
+                }
+            }
+        }
+        if all_done {
+            let verdicts = this
+                .results
+                .iter_mut()
+                .map(|v| {
+                    v.take().unwrap_or_else(|| {
+                        SafetyVerdict::Rejected(
+                            "verificação concorrente em lote não produziu veredito".to_string(),
+                        )
+                    })
+                })
+                .collect();
+            Poll::Ready(verdicts)
+        } else {
+            Poll::Pending
+        }
+    }
 }
 
 /// Trait para verificação de segurança de intenções.
@@ -22,16 +68,20 @@ pub trait SafetyVerifier: Send + Sync {
     /// Verifica se uma ação é segura.
     async fn verify(&self, action: &str, context: &str) -> SafetyVerdict;
 
-    /// Verifica um lote de pares `(action, context)` preservando a ordem de entrada.
+    /// Verifica um lote de pares `(action, context)` concorrentemente preservando a ordem de entrada.
     ///
-    /// A implementação padrão delega sequencialmente para [`SafetyVerifier::verify`],
-    /// mantendo compatibilidade com todas as implementações existentes.
+    /// A implementação padrão executa [`SafetyVerifier::verify`] concorrentemente para todos os
+    /// itens do lote, mantendo compatibilidade com todas as implementações existentes.
     async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
-        let mut verdicts = Vec::with_capacity(items.len());
-        for &(action, context) in items {
-            verdicts.push(self.verify(action, context).await);
+        if items.is_empty() {
+            return Vec::new();
         }
-        verdicts
+        let futures = items
+            .iter()
+            .map(|&(action, context)| Some(self.verify(action, context)))
+            .collect();
+        let results = vec![None; items.len()];
+        JoinAllVerdicts { futures, results }.await
     }
 }
 

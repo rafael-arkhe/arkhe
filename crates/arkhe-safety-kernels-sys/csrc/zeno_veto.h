@@ -102,6 +102,12 @@ double Zeno_GetVetoRate(const ZenoState *zeno, uint32_t window_size);
 bool Zeno_RunCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us);
 
 /**
+ * @brief Continua o loop de medição Zeno sobre uma instância já inicializada, preservando limiares e watchdog (Z5).
+ * @return true se concluiu todos os ciclos sem exaustão do watchdog; false em falha (escreve estado fail-closed em coh).
+ */
+bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us);
+
+/**
  * @brief Indica se o watchdog (Z5) do Zeno foi disparado (fail-closed em NULL).
  */
 bool Zeno_IsWatchdogTripped(const ZenoState *zeno);

@@ -108,6 +108,14 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       rollupOptions: {
         input: resolve(import.meta.dirname, isDesktop ? 'desktop.html' : 'index.html'),
+        output: {
+          manualChunks(id) {
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler|lucide-react)[\\/]/.test(id)) {
+              return 'vendor';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

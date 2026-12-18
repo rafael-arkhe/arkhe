@@ -29,13 +29,13 @@ import { createRequire } from 'node:module';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from './ovb-demo-fixture';
+import { loadDemoOvbBytes } from './ovb-demo-fixture';
 import {
   tamperAttestationJson,
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
-import { OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
+import { DEMO_OVB_TRUST_ROOT_JSON, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import {
   createEphemeralVerifyApi,
   initVerifyFromBytes,
@@ -310,8 +310,8 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(wrongLength.error).toContain('esperava 32 bytes');
   });
 
-  it('POSITIVO (.ovb): demo.ovb passa todas as 10 fases e 45 passos com ML-DSA-65, trust root e MMR', () => {
-    const demoBytes = getDemoOvbBytes();
+  it('POSITIVO (.ovb): demo.ovb passa todas as 10 fases e 45 passos com ML-DSA-65, trust root e MMR', async () => {
+    const demoBytes = await loadDemoOvbBytes();
     const report = verify.verifyOvbBundle(demoBytes, OFFICIAL_RELEASE_TRUST_ROOT_JSON);
 
     expect(report.ok).toBe(true);
@@ -328,8 +328,8 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(report.error).toBeNull();
   });
 
-  it('NEGATIVO (.ovb trust root): pacote assinado por chave ML-DSA-65 fora do trust root falha na Fase 3 (passo 3.6)', () => {
-    const demoBytes = getDemoOvbBytes();
+  it('NEGATIVO (.ovb trust root): pacote assinado por chave ML-DSA-65 fora do trust root falha na Fase 3 (passo 3.6)', async () => {
+    const demoBytes = await loadDemoOvbBytes();
     const report = verify.verifyOvbBundle(demoBytes, VALID_SAMPLE_TRUST_ROOT_JSON);
 
     expect(report.ok).toBe(false);
@@ -361,8 +361,8 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     }
   });
 
-  it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', () => {
-    const demoBytes = getDemoOvbBytes();
+  it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', async () => {
+    const demoBytes = await loadDemoOvbBytes();
     const tampered = verify.tamperOvbReceiptByte(demoBytes, 3);
     expect(tampered.length).toBeGreaterThan(0);
 
