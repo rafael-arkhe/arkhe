@@ -533,3 +533,24 @@ impl DeterministicContainment {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporal_chain_safe_api_excludes_raw_pointer_genesis() {
+        // Garante o contrato `unsafe fn(&mut TemporalHashChain, u64) -> bool`:
+        // como `arkhe-agi-daemon` aplica `#![deny(unsafe_code)]`, chamadores seguros não podem
+        // invocar `import_genesis(0)` diretamente, e reverter a assinatura para `fn(...) -> ()`
+        // falha a compilação deste teste de consumidor.
+        let _raw_genesis_contract: unsafe fn(&mut TemporalHashChain, u64) -> bool =
+            TemporalHashChain::import_genesis;
+
+        let mut chain = TemporalHashChain::new(1);
+        let hash = chain.add_block(b"arkhe-agi-daemon:safe-containment-event");
+        assert_ne!(hash, [0u8; 32]);
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert!(chain.verify_integrity());
+    }
+}
