@@ -25,6 +25,7 @@
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use arkhe_l10n::{t_for, Locale};
 use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
@@ -45,17 +46,36 @@ use crate::tools::{
 
 /// O servidor MCP do Arkhe.
 ///
-/// Um tipo sem estado, e isso é deliberado: as ferramentas são funções
-/// puras sobre os argumentos — não há sessão, cache nem acúmulo entre chamadas.
-/// Verificar duas vezes a mesma prova dá a mesma resposta, e uma chamada não
-/// pode influenciar a seguinte.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ArkheMcp;
+/// Mantém o roteador localizado imutável em um [`Arc`] construído uma única
+/// vez na inicialização (`new` ou `with_locale`), enquanto cada ferramenta
+/// permanece uma função pura sobre os argumentos — sem sessão, cache nem
+/// acúmulo entre chamadas. Verificar duas vezes a mesma prova dá a mesma
+/// resposta, e uma chamada não pode influenciar a seguinte.
+#[derive(Debug, Clone)]
+pub struct ArkheMcp {
+    locale: Locale,
+    router: Arc<ToolRouter<Self>>,
+}
+
+impl Default for ArkheMcp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ArkheMcp {
-    /// Um servidor com as ferramentas registradas.
-    pub const fn new() -> Self {
-        Self
+    /// Um servidor com as ferramentas registradas usando o idioma configurado no ambiente.
+    pub fn new() -> Self {
+        Self::with_locale(Locale::from_env())
+    }
+
+    /// Constrói um servidor com o roteador de ferramentas localizado uma única vez
+    /// para o `locale` informado.
+    pub fn with_locale(locale: Locale) -> Self {
+        Self {
+            locale,
+            router: Arc::new(Self::localized_tool_router(locale)),
+        }
     }
 
     /// Constrói o roteador de ferramentas com descrições localizadas dinamicamente
@@ -501,7 +521,7 @@ mod tests {
 
     #[test]
     fn the_handler_advertises_the_tools_capability() {
-        let info = ArkheMcp.get_info();
+        let info = ArkheMcp::new().get_info();
 
         assert!(
             info.capabilities.tools.is_some(),
