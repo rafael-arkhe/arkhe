@@ -40,7 +40,11 @@ def validate_glossary(glossary: Any, schema: dict[str, Any] | None = None) -> li
         "forbiddenPtPtTerms",
         "canonicalPtBrTerms",
     ]
-    allowed_keys = set(required_keys) | {"unaccentedPtWords", "forbiddenEnglishUiLabels"}
+    allowed_keys = set(required_keys) | {
+        "unaccentedPtWords",
+        "forbiddenEnglishUiLabels",
+        "epistemicClarity",
+    }
     if schema and isinstance(schema.get("properties"), dict):
         allowed_keys = set(schema["properties"].keys())
     if schema and isinstance(schema.get("required"), list):
@@ -131,6 +135,39 @@ def validate_glossary(glossary: Any, schema: dict[str, Any] | None = None) -> li
         elif any(not isinstance(x, str) or not x.strip() for x in labels):
             errors.append("Itens de 'forbiddenEnglishUiLabels' devem ser strings não vazias.")
 
+    if "epistemicClarity" in glossary:
+        epistemic = glossary["epistemicClarity"]
+        if not isinstance(epistemic, dict):
+            errors.append("Campo 'epistemicClarity' deve ser um objeto JSON.")
+        else:
+            extra_ep = sorted(
+                set(epistemic.keys()) - {"canonicalTauLabels", "forbiddenAnthropomorphicUiTerms"}
+            )
+            if extra_ep:
+                errors.append(
+                    f"Campos não permitidos em 'epistemicClarity': {', '.join(extra_ep)}."
+                )
+            tau_labels = epistemic.get("canonicalTauLabels")
+            if (
+                not isinstance(tau_labels, list)
+                or len(tau_labels) < 5
+                or len(tau_labels) != len(set(tau_labels))
+                or any(not isinstance(x, str) or not x.strip() for x in tau_labels)
+            ):
+                errors.append(
+                    "Campo 'epistemicClarity.canonicalTauLabels' deve ser uma lista com ao menos 5 rótulos τ únicos e não vazios."
+                )
+            forbidden_anthro = epistemic.get("forbiddenAnthropomorphicUiTerms")
+            if (
+                not isinstance(forbidden_anthro, list)
+                or not forbidden_anthro
+                or len(forbidden_anthro) != len(set(forbidden_anthro))
+                or any(not isinstance(x, str) or not x.strip() for x in forbidden_anthro)
+            ):
+                errors.append(
+                    "Campo 'epistemicClarity.forbiddenAnthropomorphicUiTerms' deve ser uma lista não vazia de termos únicos."
+                )
+
     return errors
 
 
@@ -214,6 +251,31 @@ def render_glossary_markdown(glossary: dict[str, Any]) -> str:
         )
         for label in sorted(forbidden_en, key=str.casefold):
             lines.append(f"- `{label}`")
+
+    epistemic = glossary.get("epistemicClarity") or {}
+    if epistemic:
+        lines.extend(
+            [
+                "",
+                "## Clareza Epistêmica ACAL e Disciplina τ",
+                "",
+                "Rótulos `τ` canônicos (alinhados a `AcalTauLabel` em `acal-ipc/v2`):",
+                "",
+            ]
+        )
+        for tau_label in epistemic.get("canonicalTauLabels") or []:
+            lines.append(f"- `{tau_label}`")
+        forbidden_anthro = epistemic.get("forbiddenAnthropomorphicUiTerms") or []
+        if forbidden_anthro:
+            lines.extend(
+                [
+                    "",
+                    "Termos antropomórficos enganosos proibidos em interfaces e catálogos `pt-BR`:",
+                    "",
+                ]
+            )
+            for term in sorted(forbidden_anthro, key=str.casefold):
+                lines.append(f"- `{term}`")
 
     lines.extend(
         [

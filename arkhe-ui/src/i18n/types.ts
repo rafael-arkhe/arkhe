@@ -17,12 +17,7 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   return value === 'pt-BR' || value === 'pt-PT' || value === 'en';
 }
 
-export type AcalTauLabel =
-  | 'CONFIRMADO'
-  | 'REPORTADO'
-  | 'DERIVADO'
-  | 'HIPÓTESE'
-  | 'NÃO ENCONTRADO';
+export type AcalTauLabel = 'CONFIRMADO' | 'REPORTADO' | 'DERIVADO' | 'HIPÓTESE' | 'NÃO ENCONTRADO';
 
 export interface ErrorMessageEntry {
   readonly summary: string;

@@ -19,6 +19,10 @@ on:
         description: "Verificar idioma pt-BR em todos os arquivos Markdown governados do repositório"
         type: boolean
         default: true
+      check_epistemic_clarity:
+        description: "Bloquear linguagem antropomórfica enganosa e exigir disciplina epistêmica τ em catálogos pt-BR"
+        type: boolean
+        default: true
       baseline_path:
         description: "Caminho opcional do arquivo de baseline por repositório"
         type: string
@@ -114,6 +118,7 @@ jobs:
           CHECK_PT_PT_LEXICON: ${{ inputs.check_pt_pt_lexicon }}
           CHECK_I18N_CATALOGS: ${{ inputs.check_i18n_catalogs }}
           CHECK_DOCS_LANGUAGE: ${{ inputs.check_docs_language }}
+          CHECK_EPISTEMIC_CLARITY: ${{ inputs.check_epistemic_clarity }}
           BASELINE_PATH: ${{ inputs.baseline_path }}
           CONFIG_PATH: ${{ inputs.config_path }}
           FAIL_ON_REGRESSION: ${{ inputs.fail_on_regression }}
@@ -138,6 +143,7 @@ jobs:
             "--check-pt-pt-lexicon" "${CHECK_PT_PT_LEXICON:-true}"
             "--check-i18n-catalogs" "${CHECK_I18N_CATALOGS:-true}"
             "--check-docs-language" "${CHECK_DOCS_LANGUAGE:-true}"
+            "--check-epistemic-clarity" "${CHECK_EPISTEMIC_CLARITY:-true}"
             "--fail-on-regression" "${FAIL_ON_REGRESSION:-true}"
             "--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-true}"
           )

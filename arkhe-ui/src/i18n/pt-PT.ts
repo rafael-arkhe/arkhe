@@ -93,6 +93,19 @@ export const PT_PT: MessageCatalog = {
       REFUTED: 'Refutado',
       PENDING: 'Pendente',
     },
+    acalTau: {
+      labels: {
+        CONFIRMADO: 'CONFIRMADO',
+        REPORTADO: 'REPORTADO',
+        DERIVADO: 'DERIVADO',
+        HIPÓTESE: 'HIPÓTESE',
+        'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
+      },
+      observationalOnlyNotice:
+        'Autoridade estritamente observacional (apenas leitura): métricas ACAL não autorizam acções nem substituem o portão de contenção.',
+      functionalIndicatorNotice:
+        'Indicadores funcionais ACAL (GWT+HOT, AST, τ): medidas matemáticas e operacionais — não implicam consciência fenomenal ou senciência.',
+    },
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',

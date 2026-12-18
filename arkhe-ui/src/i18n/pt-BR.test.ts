@@ -122,4 +122,19 @@ describe('PT_BR message catalog', () => {
     expect(PT_BR.app.ovb.phases.file_integrity).toBe('5. Integridade de arquivos');
     expect(PT_BR.app.ovb.wasmReady).toBe('Verificador local: pronto');
   });
+
+  it('mapeia os 5 rótulos canônicos AcalTauLabel e o aviso de autoridade observacional em cockpit.acalTau', () => {
+    expect(PT_BR.cockpit.acalTau.labels).toEqual({
+      CONFIRMADO: 'CONFIRMADO',
+      REPORTADO: 'REPORTADO',
+      DERIVADO: 'DERIVADO',
+      HIPÓTESE: 'HIPÓTESE',
+      'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
+    });
+    expect(PT_BR.cockpit.acalTau.observationalOnlyNotice).toMatch(/observacional/i);
+    expect(PT_BR.cockpit.acalTau.observationalOnlyNotice).toMatch(/portão de contenção/i);
+    expect(PT_BR.cockpit.acalTau.functionalIndicatorNotice).toMatch(
+      /não implicam consciência fenomenal/i,
+    );
+  });
 });
