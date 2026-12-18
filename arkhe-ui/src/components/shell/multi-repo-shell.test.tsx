@@ -576,6 +576,10 @@ describe('AppLauncher and surface primitives', () => {
       'https://core.arkhe.example',
       'https://govtech.arkhe.example',
     ]);
+    expect(links[0]?.getAttribute('class')).toBe('arkhe-launcher-item active');
+    expect(links[0]?.getAttribute('aria-current')).toBe('page');
+    expect(links[1]?.getAttribute('class')).toBe('arkhe-launcher-item');
+    expect(links[1]?.getAttribute('aria-current')).toBeNull();
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);

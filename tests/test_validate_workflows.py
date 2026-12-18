@@ -642,47 +642,18 @@ jobs:
     assert "scripts/really_missing.py" in proc_bad.stdout
 
 
-def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
+def test_extract_checkout_path_handles_static_and_dynamic_inputs() -> None:
     mod = _load_validator_module()
 
-    wf = tmp_path / ".github" / "workflows" / "sparse.yml"
-    _write(
-        wf,
-        """
-name: Sparse Checkout Tools
-on: [push]
-jobs:
-  checked_out:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Run before checkout (must still be flagged)
-        run: python3 .i18n-kit/packages/i18n-kit/bin/early.py
-      - name: Checkout i18n kit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: rafael-arkhe/arkhe-chain
-          sparse-checkout: packages/i18n-kit
-          path: .i18n-kit
-      - name: Checkout external lean repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: rafael-arkhe/arkhe
-          path: external/arkhe
-      - name: Invoke checked-out script
-        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check --repo-root .
-      - name: Run inside checked-out working directory
-        working-directory: external/arkhe/lean-llm-agi
-        run: echo ok
-      - name: Invoke missing repo script outside checkout prefixes
-        run: python3 scripts/definitely_missing.py
-  other_job:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout path from another job must not leak here
-        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check
-""".lstrip(),
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "with": {"path": ".adversarial-harness-tools"},
+            }
+        )
+        == ".adversarial-harness-tools"
     )
-
     assert (
         mod.extract_checkout_path(
             {
@@ -696,7 +667,35 @@ jobs:
         mod.extract_checkout_path(
             {
                 "uses": "actions/checkout@v4",
-                "with": {"path": "${{ inputs.dir }}"},
+                "with": {"path": "./external/arkhe/"},
+            }
+        )
+        == "external/arkhe"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout",
+                "with": {"path": "source"},
+            }
+        )
+        == "source"
+    )
+    # Dynamic expressions, non-checkout actions, missing/root/escaping paths return None.
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "${{ inputs.checkout_dir }}"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/setup-python@v5",
+                "with": {"path": "tools"},
             }
         )
         is None
@@ -710,21 +709,99 @@ jobs:
         )
         is None
     )
-
-    findings = mod.validate_workflow_file(tmp_path, wf)
-    missing_scripts = [f.message for f in findings if f.rule == "missing-script"]
-    missing_wds = [f.message for f in findings if f.rule == "missing-working-directory"]
-
-    # Checked-out script and working-directory in the same job after checkout are NOT flagged.
-    assert not any("Job 'checked_out'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
-    assert not any("external/arkhe/lean-llm-agi" in m for m in missing_wds)
-
-    # Step before checkout, unrelated missing script, and script in another job ARE still flagged.
-    assert any("Job 'checked_out'" in m and "early.py" in m for m in missing_scripts)
-    assert any(
-        "Job 'checked_out'" in m and "scripts/definitely_missing.py" in m for m in missing_scripts
+    assert mod.extract_checkout_path({"uses": "actions/checkout@v4"}) is None
+    assert mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "."}}) is None
+    assert (
+        mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "../escape"}})
+        is None
     )
-    assert any("Job 'other_job'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
+
+
+def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    ok_wf = tmp_path / ".github" / "workflows" / "sparse-ok.yml"
+    _write(
+        ok_wf,
+        """
+name: Sparse Checkout OK
+on: [push]
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Sparse checkout tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: .adversarial-harness-tools
+          sparse-checkout: tools/adversarial_harness
+      - name: Checkout external repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: external/arkhe
+      - name: Run sparse-checked-out script
+        run: python3 .adversarial-harness-tools/tools/adversarial_harness/run_harness.py
+      - name: Run inside checked-out working directory
+        working-directory: external/arkhe/lean-llm-agi
+        run: echo ok
+""".lstrip(),
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, ok_wf)
+    assert not [f for f in findings if f.rule in {"missing-script", "missing-working-directory"}]
+
+    proc_ok = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_ok.returncode == 0, proc_ok.stdout + proc_ok.stderr
+
+    # Genuine missing scripts, scripts run before checkout, and scripts in other jobs must fail.
+    bad_wf = tmp_path / ".github" / "workflows" / "sparse-bad.yml"
+    _write(
+        bad_wf,
+        """
+name: Sparse Checkout Bad
+on: [push]
+jobs:
+  ordered:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run before checkout
+        run: python3 .i18n-kit/bin/early.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          path: .i18n-kit
+      - name: Run genuine missing script outside checkout prefix
+        run: python3 scripts/definitely_missing.py
+  other_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run without checkout in this job
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs
+""".lstrip(),
+    )
+
+    bad_findings = mod.validate_workflow_file(tmp_path, bad_wf)
+    missing_msgs = [f.message for f in bad_findings if f.rule == "missing-script"]
+    assert any(".i18n-kit/bin/early.py" in m for m in missing_msgs)
+    assert any("scripts/definitely_missing.py" in m for m in missing_msgs)
+    assert any(".i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs" in m for m in missing_msgs)
+
+    proc_fail = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fail.returncode == 1
+    assert "scripts/definitely_missing.py" in proc_fail.stdout
 
 
 def test_fix_paths_rewrites_cargo_deps_and_prunes_dead_paths(tmp_path: Path) -> None:
@@ -848,3 +925,74 @@ jobs:
     )
     assert proc_fix_again.returncode == 0
     assert wf.read_text(encoding="utf-8") == updated
+
+
+def test_release_arkhe_pqc_core_uses_reusable_publish_and_cache() -> None:
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_path = repo_root / ".github" / "workflows" / "release-arkhe-pqc-core.yml"
+    workflow = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+
+    # 1. test-and-package stages .crate archives and uploads arkhe-pqc-core-crates.
+    test_steps = jobs["test-and-package"]["steps"]
+    package_steps = [
+        step
+        for step in test_steps
+        if isinstance(step.get("run"), str) and "cargo package --locked" in step["run"]
+    ]
+    assert len(package_steps) == 1
+    package_run = package_steps[0]["run"]
+    assert "dist/pqc-crates" in package_run
+    assert "arkhe-pqc-core-${CRATE_VERSION}.crate" in package_run
+    assert "arkhe-verify-primitives-${CRATE_VERSION}.crate" in package_run
+
+    upload_steps = [
+        step
+        for step in test_steps
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/upload-artifact@")
+    ]
+    assert len(upload_steps) == 1
+    upload_with = upload_steps[0]["with"]
+    assert upload_with["name"] == "arkhe-pqc-core-crates"
+    assert upload_with["path"] == "dist/pqc-crates/"
+    assert upload_with["if-no-files-found"] == "error"
+    assert upload_with["retention-days"] == 30
+
+    # 2. publish-crates caches Cargo artifacts with Swatinem/rust-cache after rust-toolchain.
+    publish_steps = jobs["publish-crates"]["steps"]
+    toolchain_idx = next(
+        idx
+        for idx, step in enumerate(publish_steps)
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("dtolnay/rust-toolchain@")
+    )
+    cache_indices = [
+        idx
+        for idx, step in enumerate(publish_steps)
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("Swatinem/rust-cache@")
+    ]
+    assert len(cache_indices) == 1
+    assert cache_indices[0] > toolchain_idx
+    assert publish_steps[cache_indices[0]]["with"]["workspaces"] == "."
+
+    # 3. publish-github-release delegates to reusable-release-publish.yml under a non-PR tag guard.
+    assert "publish-github-release" in jobs
+    release_job = jobs["publish-github-release"]
+    assert release_job["needs"] == ["test-and-package", "publish-crates"]
+    release_if = release_job["if"]
+    assert "github.event_name != 'pull_request'" in release_if
+    assert "startsWith(github.ref, 'refs/tags/arkhe-pqc-core-v')" in release_if
+    assert release_job["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert release_job["uses"] == "./.github/workflows/reusable-release-publish.yml"
+    assert release_job["with"] == {
+        "artifact_pattern": "arkhe-pqc-core-crates",
+        "release_tag": "${{ github.ref_name }}",
+        "release_name": "arkhe-pqc-core v${{ needs.test-and-package.outputs.crate_version }}",
+    }

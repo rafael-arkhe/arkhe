@@ -52,7 +52,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
     def test_repository_state_passes_parity(self) -> None:
         proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("46/46 construtores `ReasonCode`", proc.stdout)
+        self.assertIn("56/56 construtores `ReasonCode`", proc.stdout)
         self.assertIn("3/3 campos de `IChatModel.Answer`", proc.stdout)
 
     def test_fails_when_safety_veto_is_removed(self) -> None:
@@ -78,6 +78,18 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc = _run_parity(manifest, seams_dir, root_module)
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("REJECTED_INDETERMINATE", proc.stderr)
+
+    def test_fails_when_g_fail_or_seam_s7_code_is_removed(self) -> None:
+        for code in ("G_FAIL", "REJECTED_SEAM_S7_MISSING", "REJECTED_SEAM_S7_FAILED"):
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+                rc_path = seams_dir / "ReasonCodes.lean"
+                content = rc_path.read_text(encoding="utf-8").replace(f"  | {code}\n", "")
+                rc_path.write_text(content, encoding="utf-8")
+
+                proc = _run_parity(manifest, seams_dir, root_module)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(code, proc.stderr)
 
     def test_fails_when_answer_read_is_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
