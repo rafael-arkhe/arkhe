@@ -345,6 +345,29 @@ int main(void) {
     SESSION_CONC_CHECK(after_trip.state.ratio == 0.0 && after_trip.state.entropy == 1.0);
     SESSION_CONC_CHECK(!SafetyKernelSession_IsAwake(&wd_session));
 
+    /* 3. Limiar customizado abaixo de ZENO_VETO_THRESHOLD (0.65 - 0.06 = 0.59 < 0.608) */
+    SafetyKernelSession custom_session;
+    SafetyKernelSession_Init(&custom_session, 0.65, 0.06, &init_coh);
+    CoherenceState custom_ok = { .phi_c = 0.60, .phi_delta = 1.0, .ratio = 0.60, .entropy = 0.40 };
+    SafetyStepResult custom_res = SafetyKernelSession_Step(&custom_session, custom_ok, 1.0, 0U);
+    SESSION_CONC_CHECK(custom_res.status == SAFETY_STEP_OK);
+    SESSION_CONC_CHECK(!custom_res.halted && custom_res.is_awake && !custom_res.watchdog_tripped);
+    SESSION_CONC_CHECK(fabs(custom_res.state.ratio - 0.60) < 1e-12);
+    SESSION_CONC_CHECK(custom_res.veto_count == 0ULL && custom_res.measurement_count == 1ULL);
+    SESSION_CONC_CHECK(SafetyKernelSession_IsAwake(&custom_session));
+
+    CoherenceState custom_low = { .phi_c = 0.58, .phi_delta = 1.0, .ratio = 0.58, .entropy = 0.42 };
+    SafetyStepResult custom_veto = SafetyKernelSession_Step(&custom_session, custom_low, 2.0, 0U);
+    SESSION_CONC_CHECK(custom_veto.status == SAFETY_STEP_VETO_RECOVERED);
+    SESSION_CONC_CHECK(!custom_veto.halted && custom_veto.is_awake && custom_veto.veto_count == 1ULL);
+
+    /* Limiar corrompido em session->zeno falha fechado */
+    SAFETY_ATOMIC_STORE_DOUBLE(&custom_session.zeno.target_ratio, NAN);
+    SafetyStepResult bad_thresh = SafetyKernelSession_Step(&custom_session, good, 3.0, 0U);
+    SESSION_CONC_CHECK(bad_thresh.status == SAFETY_STEP_VETO_FAILED);
+    SESSION_CONC_CHECK(bad_thresh.halted && !bad_thresh.is_awake);
+    SESSION_CONC_CHECK(bad_thresh.state.ratio == 0.0 && bad_thresh.state.entropy == 1.0);
+
     printf("✅ safety_kernel_session concurrent & fail-closed test PASSED (measurements=%" PRIu64 ")\n",
            SafetyKernelSession_GetMeasurementCount(&session));
     return 0;

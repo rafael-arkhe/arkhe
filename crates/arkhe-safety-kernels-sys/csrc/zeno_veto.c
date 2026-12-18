@@ -1320,6 +1320,45 @@ void test_zeno_reentrancy_and_seqlock_contention(void) {
     printf("✅ test_zeno_reentrancy_and_seqlock_contention PASSED\n");
 }
 
+void test_run_cycles_preserves_watchdog_and_thresholds(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+
+    /* Limiar customizado (0.65 - 0.06 = 0.59) e contadores preservados por Zeno_RunCycles */
+    Zeno_Init(&zeno, 0.65, 0.06, &coh);
+    coh = (CoherenceState){ .phi_c = 0.60, .phi_delta = 1.00, .ratio = 0.60, .entropy = 0.40 };
+    assert(Zeno_Measure(&zeno, &coh, 0U) == false);
+    assert(Zeno_GetMeasurementCount(&zeno) == 1ULL);
+    assert(Zeno_GetVetoCount(&zeno) == 0ULL);
+
+    assert(Zeno_RunCycles(&zeno, &coh, 5U, 0U) == true);
+    assert(Zeno_IsWatchdogTripped(&zeno) == false);
+    assert(Zeno_GetMeasurementCount(&zeno) == 6ULL);
+    assert(Zeno_GetVetoCount(&zeno) == 0ULL);
+    assert(fabs(coh.ratio - 0.60) < 1e-12);
+
+    /* Watchdog disparado não pode ser resetado por Zeno_RunCycles e zera *coh */
+    assert(Zeno_RunCycles(&zeno, &coh, 64U, 100U) == false);
+    assert(Zeno_IsWatchdogTripped(&zeno) == true);
+    coh = (CoherenceState){ .phi_c = 0.85, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
+    assert(Zeno_RunCycles(&zeno, &coh, 10U, 1U) == false);
+    assert(Zeno_IsWatchdogTripped(&zeno) == true);
+    assert(coh.phi_c == 0.0 && coh.phi_delta == 1.0 && coh.ratio == 0.0 && coh.entropy == 1.0);
+
+    /* ZenoState não inicializado (zerado) falha fechado em Zeno_RunCycles */
+    ZenoState zero_zeno = {0};
+    coh = (CoherenceState){ .phi_c = 0.85, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
+    assert(Zeno_RunCycles(&zero_zeno, &coh, 5U, 1U) == false);
+    assert(coh.phi_c == 0.0 && coh.phi_delta == 1.0 && coh.ratio == 0.0 && coh.entropy == 1.0);
+
+    /* Getters atômicos fail-closed em NULL */
+    assert(Zeno_IsWatchdogTripped(NULL) == true);
+    assert(Zeno_GetMeasurementCount(NULL) == 0ULL);
+    assert(Zeno_GetVetoCount(NULL) == 0ULL);
+
+    printf("✅ test_run_cycles_preserves_watchdog_and_thresholds PASSED\n");
+}
+
 int main(void) {
     printf("=== ZENO VETO UNIT TESTS ===\n");
     test_zeno_init();
@@ -1344,6 +1383,7 @@ int main(void) {
     test_zeno_veto_bridge_watchdog_trip();
     test_zeno_forged_coherence_rejected();
     test_zeno_reentrancy_and_seqlock_contention();
+    test_run_cycles_preserves_watchdog_and_thresholds();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }
@@ -1390,6 +1430,10 @@ static void *zeno_conc_reader_thread(void *arg) {
         ZENO_CONC_CHECK(isfinite(veto_rate) && veto_rate >= 0.0 && veto_rate <= 1.0);
 
         (void)Zeno_IsInZenoRegime(ctx->zeno, &probe);
+        (void)Zeno_IsWatchdogTripped(ctx->zeno);
+        uint64_t vetos = Zeno_GetVetoCount(ctx->zeno);
+        uint64_t meas = Zeno_GetMeasurementCount(ctx->zeno);
+        ZENO_CONC_CHECK(vetos <= meas || meas == UINT64_MAX);
 
         uint32_t n = Zeno_ExportToProtocol(ctx->zeno, &probe, buf, sizeof(buf));
         ZENO_CONC_CHECK(n < sizeof(buf));
