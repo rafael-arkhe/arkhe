@@ -1042,6 +1042,10 @@ export const PT_PT: MessageCatalog = {
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',
       sidebarEmpty: 'Nenhum modelo inspeccionado nesta sessão.',
+      clearModelsButton: 'Limpar',
+      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
+      removeModelAriaLabel: (name: string) => `Remover ${name} da sessão`,
+      dialogFilterName: 'Modelo GGUF',
       inspectFileButton: 'Inspeccionar ficheiro .gguf',
       inspectingButton: 'A inspeccionar…',
       dropzoneHint: 'Ou arraste um ficheiro .gguf para esta janela',
@@ -1059,10 +1063,6 @@ export const PT_PT: MessageCatalog = {
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
-      dialogFilterName: 'Modelo GGUF',
-      clearModelsButton: 'Limpar',
-      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
-      removeModelAriaLabel: (modelName: string) => `Remover ${modelName}`,
       staleBannerText:
         'A raiz de confiança activa ou o JSON de atestação foi alterado. Verifique novamente para actualizar o veredicto.',
       reverifyNowButton: 'Verificar novamente',
@@ -1124,25 +1124,28 @@ export const PT_PT: MessageCatalog = {
       attestationPayloadModeLabel: 'Modo de vinculação',
       attestationPayloadFullValue: 'Carga completa (byte a byte)',
       attestationPayloadStreamingValue: 'Resumo em streaming (acima de 256 MiB)',
+      overrideLabel: (source: string) =>
+        `Substituição da raiz de confiança deste modelo: ${source}`,
+      overrideFallbackSource: 'ficheiro carregado',
+      overrideRevertButton: 'Reverter para o perfil activo',
+      overrideSaveButton: 'Guardar em Raízes de Confiança',
+      overrideGlobalMutedLabel: 'Perfil global (substituído):',
+      attestationStaleNotice:
+        'Os dados de entrada ou a raiz de confiança mudaram desde a última verificação.',
+      attestationReverifyButton: 'Re-verificar agora',
       footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
       footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
       footerChunkInfo: 'Leitura em streaming de 64 KiB',
-      footerBrowserPrefixInfo: 'Prefixo até 2 MiB · SHA-256 completo até 32 MiB',
-      loadSampleButton: 'Carregar modelo GGUF de exemplo',
-      browserEmptyDescription:
-        'Seleccione ou arraste um ficheiro .gguf para ler o cabeçalho e extrair metadados KV localmente via WASM (até 2 MiB de prefixo). Modelos até 32 MiB também calculam o SHA-256 completo e permitem verificar atestações no navegador.',
-      browserPrefixOnlyBadge: 'Apenas prefixo (>32 MiB)',
-      browserPrefixOnlyNotice:
-        'Inspecção por prefixo no navegador (até 2 MiB): este ficheiro excede 32 MiB, pelo que o resumo SHA-256 completo e a verificação de atestação não foram executados aqui. Utilize a aplicação de ambiente de trabalho Arkhe ou o arkhe-cli para hash completo em streaming.',
-      browserAttestationUnavailableNote:
-        'A verificação de atestação no navegador está disponível para modelos até 32 MiB. Para ficheiros maiores, utilize a aplicação de ambiente de trabalho Arkhe ou o arkhe-cli.',
+      footerWebChunkInfo: 'Leitura em streaming WASM de 4 MiB',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `A calcular SHA-256 em streaming… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancelar',
+      loadSampleModelButton: 'Carregar modelo de exemplo',
+      exportToolbarAriaLabel: 'Exportar relatório GGUF',
       exportJsonButton: 'Exportar JSON',
       exportCsvButton: 'Exportar CSV',
-      printSummaryButton: 'Imprimir resumo',
-      exportJsonAnnouncement: (filename: string) => `Relatório JSON exportado: ${filename}.`,
-      exportCsvAnnouncement: (filename: string) => `Resumo CSV exportado: ${filename}.`,
-      sampleLoadedAnnouncement: (filename: string) =>
-        `Modelo GGUF de exemplo carregado e inspeccionado: ${filename}.`,
+      exportSarifButton: 'Exportar SARIF',
+      exportPrintButton: 'Imprimir',
     },
   },
   intake: {

@@ -20,7 +20,7 @@
 | Zeroização de chave secreta | Herdada (`ZeroizeOnDrop` via `fips204::ml_dsa_65::PrivateKey` e tipos `fips203`/`fips205`) | Herdada de `arkhe-pqc-core` + `ZeroizeOnDrop` nos tipos híbridos |
 | Contexto FIPS 204 | Contexto não vazio obrigatório (`1..=255 B`) em modo fail-closed ([`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md)); auditoria legada opt-in via `legacy-fips204-context-audit` | Contextos registrados de `arkhe-verify-primitives::Fips204Context` |
 | Consumidores diretos | 12 crates internos do workspace + 3 consumidores satélites externos (`arkhe-chain`, `arkhe-solana`, `quadratic-agi`) | `arkhe-web3-security`, `arkhe-agent-vm` (AAVM) e consumidores de assinatura híbrida |
-| CI e release | Matriz de features, verificação `wasm32` e `cargo package --locked` em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml) | Coberto pelo CI de `safe-core-monorepo` |
+| CI e release | Matriz de features, verificação `wasm32`, `cargo package --locked` e testes de conformidade de ADRs em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml) | Coberto pelo CI de `safe-core-monorepo` |
 
 Para a decisão vigente de agilidade criptográfica (SLH-DSA / FIPS 205 e FN-DSA / rascunho FIPS 206), consulte [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md).
 
@@ -50,4 +50,4 @@ Ambos os crates permaneciam no workspace, mantidos de forma independente:
 
 - Qualquer componente que exigisse zeroização de chave secreta deveria usar `arkhe-crypto-pqc`, e não a versão `pqcrypto-*` de `arkhe-pqc-core` — requisito que guiou a integração inicial em `arkhe-agent-vm` (AAVM, `AAVMManager::create_vm`).
 - A verificação cruzada inicial confirmou que ambas as implementações concordavam com o tamanho de assinatura ML-DSA-65 de `3.309` bytes (`fips204::ml_dsa_65::SIG_LEN` e `pqcrypto_dilithium::dilithium3::signature_bytes()`).
-- Com a consolidação atual em `arkhe-pqc-core` (Rust puro, `fips204`/`fips203`), todas as camadas do workspace passaram a compartilhar uma única implementação auditada com `ZeroizeOnDrop`, suporte `no_std`/`verify-only` (WASM) e rejeição fail-closed de contexto FIPS 204 vazio.
+- Com a consolidação atual em `arkhe-pqc-core` `0.2.0` (Rust puro, `fips204`/`fips203`/`fips205`), todas as camadas do workspace e os repositórios satélites passaram a compartilhar uma única implementação auditada com `ZeroizeOnDrop`, suporte `no_std`/`verify-only` (WASM) e rejeição fail-closed de contexto FIPS 204 vazio.

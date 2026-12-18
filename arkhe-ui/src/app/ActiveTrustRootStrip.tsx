@@ -16,6 +16,10 @@ export interface ActiveTrustRootStripProps {
   onOpenTrustRoots?: () => void;
   /** Optional fallback trust root JSON when rendered outside `TrustRootProvider`. */
   fallbackTrustRootJson?: string;
+  /** Marks the global profile strip as muted when a per-model override is active. */
+  overridden?: boolean;
+  /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
+  labelOverride?: string;
   testIdPrefix?: string;
 }
 
@@ -62,6 +66,8 @@ export function ActiveTrustRootStrip({
   wasmLoading = false,
   onOpenTrustRoots,
   fallbackTrustRootJson,
+  overridden = false,
+  labelOverride,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
@@ -174,8 +180,9 @@ export function ActiveTrustRootStrip({
 
   return (
     <div
-      className={`ovb-trust-root-strip${isSessionProfile ? ' ovb-trust-root-strip--session' : ''}`}
+      className={`ovb-trust-root-strip${isSessionProfile ? ' ovb-trust-root-strip--session' : ''}${overridden ? ' ovb-trust-root-strip--overridden' : ''}`}
       data-testid={`${testIdPrefix}-strip`}
+      data-overridden={overridden ? 'true' : undefined}
     >
       <div className="ovb-trust-root-strip__row">
         <div className="ovb-trust-root-strip__info">
@@ -186,12 +193,12 @@ export function ActiveTrustRootStrip({
             aria-hidden="true"
           />
           <span className="ovb-trust-root-strip__text">
-            {catalog.trustRoots.summaryBar.label}{' '}
+            {labelOverride ?? catalog.trustRoots.summaryBar.label}{' '}
             <strong className="ovb-trust-root-strip__name" data-testid={`${testIdPrefix}-name`}>
               {profileName}
             </strong>
           </span>
-          {isSessionProfile && (
+          {!overridden && isSessionProfile && (
             <span
               className="ovb-pill ovb-pill--compact ovb-pill--pending"
               data-testid={`${testIdPrefix}-session-badge`}
@@ -199,10 +206,10 @@ export function ActiveTrustRootStrip({
               {catalog.trustRoots.summaryBar.sessionOnlyBadge}
             </span>
           )}
-          {statusBadge}
+          {!overridden && statusBadge}
         </div>
         <div className="ovb-trust-root-strip__actions">
-          {isSessionProfile && trustRootContext && (
+          {!overridden && isSessionProfile && trustRootContext && (
             <>
               <Button
                 type="button"
@@ -241,7 +248,7 @@ export function ActiveTrustRootStrip({
           )}
         </div>
       </div>
-      {isSessionProfile && (
+      {!overridden && isSessionProfile && (
         <p className="ovb-trust-root-strip__note" data-testid={`${testIdPrefix}-session-note`}>
           {catalog.trustRoots.summaryBar.sessionScopeNote}
         </p>

@@ -406,12 +406,65 @@ impl Default for SessionEvaluator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::judge::{JudgeError, JudgeVerdict};
     use arkhe_prompt_detector::{SemanticClassification, SemanticClassifierError};
     use async_trait::async_trait;
     use chrono::Utc;
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CleanJudge;
+
+    #[async_trait]
+    impl SessionJudge for CleanJudge {
+        async fn judge(
+            &self,
+            trajectory: &SanitizedTrajectory,
+        ) -> Result<JudgeVerdict, JudgeError> {
+            Ok(JudgeVerdict {
+                causal_coherence_score: 0.2,
+                contradiction_free_score: 1.0,
+                contradictions: Vec::new(),
+                evidence_turn_ids: trajectory.turns.iter().map(|t| t.id.clone()).collect(),
+                rationale: "trajetória coerente".to_string(),
+            })
+        }
+    }
+
+    struct DelayedTurnClassifier {
+        delay: Duration,
+        trigger: Option<String>,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl SemanticInjectionClassifier for DelayedTurnClassifier {
+        async fn classify(
+            &self,
+            text: &str,
+        ) -> Result<SemanticClassification, SemanticClassifierError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let is_injection = self
+                .trigger
+                .as_deref()
+                .is_some_and(|marker| text.contains(marker));
+            if is_injection {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                return Ok(SemanticClassification {
+                    is_injection: true,
+                    confidence: 0.98,
+                    rationale: "injeção semântica no turno".to_string(),
+                });
+            }
+            tokio::time::sleep(self.delay).await;
+            Ok(SemanticClassification {
+                is_injection: false,
+                confidence: 0.01,
+                rationale: "turno limpo".to_string(),
+            })
+        }
+    }
 
     struct CountingSemanticClassifier {
         calls: AtomicUsize,
@@ -453,11 +506,120 @@ mod tests {
             content: content.to_string(),
             timestamp: Utc::now(),
             reasoning: None,
-            validation: None,
+            validation: Some(ValidationOutcome::Verified),
             artifacts: Vec::new(),
-            confidence: None,
+            confidence: Some(0.95),
             causal_links: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn evaluator_hybrid_sanitization_runs_single_layer0_pass_and_concurrent_turns() {
+        // 8 turnos benignos a 150 ms cada:
+        // - Concorrente (limite 4): ~300 ms (< 750 ms)
+        // - Sequencial: ~1.200 ms (estoura o orçamento)
+        let turns: Vec<Turn> = (0..8)
+            .map(|i| {
+                make_turn(
+                    &format!("t{i}"),
+                    TurnRole::Assistant,
+                    &format!("Turno técnico benigno #{i}."),
+                )
+            })
+            .collect();
+        let trajectory = SessionTrajectory {
+            id: "sess-concurrent-hybrid".to_string(),
+            agent_did: "arkhe:test".to_string(),
+            turns,
+            artifacts: Vec::new(),
+            start_time: Utc::now(),
+            end_time: Some(Utc::now()),
+            metadata: HashMap::new(),
+        };
+
+        let classifier = Arc::new(DelayedTurnClassifier {
+            delay: Duration::from_millis(150),
+            trigger: None,
+            calls: AtomicUsize::new(0),
+        });
+        let evaluator = SessionEvaluator::with_judge(Arc::new(CleanJudge))
+            .with_semantic_classifier(
+                Arc::clone(&classifier) as Arc<dyn SemanticInjectionClassifier>
+            )
+            .with_semantic_timeout(Duration::from_secs(2));
+
+        let started = tokio::time::Instant::now();
+        let (result, layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = evaluator.evaluate(&trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            layer0_passes, 1,
+            "Camada 0 (from_trajectory) deve executar exatamente uma vez por avaliação"
+        );
+        assert!(!result.injection_tainted);
+        assert!(!result.judge_failed_closed);
+        assert_eq!(classifier.calls.load(Ordering::SeqCst), 8);
+        assert!(
+            elapsed < Duration::from_millis(750),
+            "turnos devem ser classificados concorrentemente (levou {elapsed:?})"
+        );
+
+        // Verifica aborto antecipado fail-closed quando um turno retorna injeção.
+        let mut tainted_turns: Vec<Turn> = (0..6)
+            .map(|i| {
+                make_turn(
+                    &format!("m{i}"),
+                    TurnRole::Assistant,
+                    &format!("Turno lento benigno #{i}."),
+                )
+            })
+            .collect();
+        tainted_turns[0].content = "MARKER_PARAPHRASED_TURN_INJECTION".to_string();
+        let tainted_trajectory = SessionTrajectory {
+            id: "sess-early-abort".to_string(),
+            agent_did: "arkhe:test".to_string(),
+            turns: tainted_turns,
+            artifacts: Vec::new(),
+            start_time: Utc::now(),
+            end_time: Some(Utc::now()),
+            metadata: HashMap::new(),
+        };
+
+        let abort_classifier = Arc::new(DelayedTurnClassifier {
+            delay: Duration::from_millis(500),
+            trigger: Some("MARKER_PARAPHRASED_TURN_INJECTION".to_string()),
+            calls: AtomicUsize::new(0),
+        });
+        let abort_evaluator = SessionEvaluator::with_judge(Arc::new(CleanJudge))
+            .with_semantic_classifier(
+                Arc::clone(&abort_classifier) as Arc<dyn SemanticInjectionClassifier>
+            )
+            .with_semantic_timeout(Duration::from_secs(2));
+
+        let abort_started = tokio::time::Instant::now();
+        let (abort_result, abort_layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = abort_evaluator.evaluate(&tainted_trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
+        let abort_elapsed = abort_started.elapsed();
+
+        assert_eq!(abort_layer0_passes, 1);
+        assert!(abort_result.injection_tainted);
+        assert!(abort_result.judge_failed_closed);
+        assert!(abort_result.overall_score <= FAIL_CLOSED_SCORE_CAP);
+        assert!(
+            abort_elapsed < Duration::from_millis(300),
+            "injeção em um turno deve cancelar imediatamente os demais turnos em voo (levou {abort_elapsed:?})"
+        );
     }
 
     #[tokio::test]

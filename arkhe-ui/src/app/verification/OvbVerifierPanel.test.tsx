@@ -240,12 +240,21 @@ async function flushAsync(): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await flushAsync();
+  }
+}
+
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
     const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await waitForCondition(() => verifyOvbBundle.mock.calls.length >= 1);
     await flushAsync();
 
     expect(verifyOvbBundle).toHaveBeenCalledTimes(1);

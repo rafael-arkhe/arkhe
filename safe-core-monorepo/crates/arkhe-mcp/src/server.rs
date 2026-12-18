@@ -25,7 +25,7 @@
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use arkhe_l10n::{t_for, Locale};
 use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
@@ -46,17 +46,51 @@ use crate::tools::{
 
 /// O servidor MCP do Arkhe.
 ///
-/// Um tipo sem estado, e isso é deliberado: as ferramentas são funções
-/// puras sobre os argumentos — não há sessão, cache nem acúmulo entre chamadas.
-/// Verificar duas vezes a mesma prova dá a mesma resposta, e uma chamada não
-/// pode influenciar a seguinte.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ArkheMcp;
+/// Mantém o roteador localizado imutável em um [`Arc`] construído uma única
+/// vez na inicialização (`new` ou `with_locale`), enquanto cada ferramenta
+/// permanece uma função pura sobre os argumentos — sem sessão, cache nem
+/// acúmulo entre chamadas. Verificar duas vezes a mesma prova dá a mesma
+/// resposta, e uma chamada não pode influenciar a seguinte.
+#[derive(Debug, Clone)]
+pub struct ArkheMcp {
+    explicit_locale: Option<Locale>,
+    router: Arc<ToolRouter<Self>>,
+}
+
+impl Default for ArkheMcp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ArkheMcp {
-    /// Um servidor com as ferramentas registradas.
-    pub const fn new() -> Self {
-        Self
+    /// Um servidor com as ferramentas registradas resolvendo o idioma dinamicamente
+    /// via `ARKHE_LANG` com cache estático por locale (sem reconstrução por RPC).
+    pub fn new() -> Self {
+        Self {
+            explicit_locale: None,
+            router: Arc::new(Self::localized_tool_router(Locale::from_env())),
+        }
+    }
+
+    /// Constrói um servidor com o roteador de ferramentas localizado uma única vez
+    /// para o `locale` informado.
+    pub fn with_locale(locale: Locale) -> Self {
+        Self {
+            explicit_locale: Some(locale),
+            router: Arc::new(Self::localized_tool_router(locale)),
+        }
+    }
+
+    fn active_locale(&self) -> Locale {
+        self.explicit_locale.unwrap_or_else(Locale::from_env)
+    }
+
+    fn active_router(&self) -> &ToolRouter<Self> {
+        match self.explicit_locale {
+            Some(_) => &self.router,
+            None => Self::cached_tool_router(Locale::from_env()),
+        }
     }
 
     /// Constrói o roteador de ferramentas com descrições localizadas dinamicamente
@@ -249,7 +283,7 @@ impl ArkheMcp {
 
 impl ServerHandler for ArkheMcp {
     fn get_info(&self) -> ServerConfig {
-        Self::server_info_for(Locale::from_env())
+        Self::server_info_for(self.active_locale())
     }
 
     async fn list_tools(
@@ -257,16 +291,14 @@ impl ServerHandler for ArkheMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let router = Self::cached_tool_router(Locale::from_env());
         Ok(ListToolsResult {
-            tools: router.list_all(),
+            tools: self.active_router().list_all(),
             ..Default::default()
         })
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        let router = Self::cached_tool_router(Locale::from_env());
-        router.get(name).cloned()
+        self.active_router().get(name).cloned()
     }
 
     async fn call_tool(
@@ -279,8 +311,7 @@ impl ServerHandler for ArkheMcp {
                 CallToolResult::structured_error(err_payload),
             ));
         }
-        let router = Self::cached_tool_router(Locale::from_env());
-        router
+        self.active_router()
             .call(ToolCallContext::new(self, request, context))
             .await
     }
@@ -516,7 +547,7 @@ mod tests {
 
     #[test]
     fn the_handler_advertises_the_tools_capability() {
-        let info = ArkheMcp.get_info();
+        let info = ArkheMcp::new().get_info();
 
         assert!(
             info.capabilities.tools.is_some(),
@@ -686,6 +717,143 @@ mod tests {
             Some(true),
             "SHA-256 válido de 'hello' deve ser aprovado por arkhe-verify"
         );
+
+        drop(client_write);
+        drop(reader);
+        let _ = server_task.await;
+    }
+
+    #[tokio::test]
+    async fn mcp_server_with_locale_reuses_prebuilt_router_without_rebuilding() {
+        use rmcp::ServiceExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let en_server = ArkheMcp::with_locale(Locale::EnUs);
+        let en_clone = en_server.clone();
+        let pt_server = ArkheMcp::with_locale(Locale::PtBr);
+
+        assert!(
+            Arc::ptr_eq(&en_server.router, &en_clone.router),
+            "clonar ArkheMcp deve compartilhar o mesmo Arc<ToolRouter<Self>> sem reconstruir"
+        );
+        assert!(!Arc::ptr_eq(&en_server.router, &pt_server.router));
+
+        let en_tool = en_server
+            .get_tool("arkhe_verify_sha256")
+            .expect("arkhe_verify_sha256 deve existir no roteador en-US");
+        let pt_tool = pt_server
+            .get_tool("arkhe_verify_sha256")
+            .expect("arkhe_verify_sha256 deve existir no roteador pt-BR");
+        assert_ne!(
+            en_tool.description, pt_tool.description,
+            "get_tool deve servir a descrição localizada do roteador armazenado"
+        );
+        assert!(en_server
+            .get_info()
+            .instructions
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Arkhe verification server"));
+
+        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        let served = en_server.clone();
+        let server_task = tokio::spawn(async move {
+            let service = served
+                .serve(server_io)
+                .await
+                .expect("servidor MCP com locale explícito deve inicializar sobre duplex");
+            let _ = service.waiting().await;
+        });
+
+        let (client_read, mut client_write) = tokio::io::split(client_io);
+        let mut reader = BufReader::new(client_read);
+
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "locale-test-client", "version": "0.1.0" }
+            }
+        });
+        client_write
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let init_resp: Value = serde_json::from_str(&line).unwrap();
+        assert!(init_resp.get("result").is_some());
+
+        let initialized_notif = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        });
+        client_write
+            .write_all(format!("{initialized_notif}\n").as_bytes())
+            .await
+            .unwrap();
+
+        let list_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list"
+        });
+        client_write
+            .write_all(format!("{list_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let list_resp: Value = serde_json::from_str(&line).unwrap();
+        let listed_tools = list_resp
+            .get("result")
+            .and_then(|r| r.get("tools"))
+            .and_then(Value::as_array)
+            .expect("tools/list deve retornar array de ferramentas");
+        assert_eq!(listed_tools.len(), TOOLS.len());
+        let listed_sha = listed_tools
+            .iter()
+            .find(|t| t.get("name").and_then(Value::as_str) == Some("arkhe_verify_sha256"))
+            .expect("arkhe_verify_sha256 deve constar em tools/list");
+        assert_eq!(
+            listed_sha.get("description").and_then(Value::as_str),
+            en_tool.description.as_deref(),
+            "tools/list deve servir a mesma descrição pré-construída de self.router"
+        );
+
+        let call_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "arkhe_verify_sha256",
+                "arguments": {
+                    "payload_b64": "aGVsbG8=",
+                    "expected_hex": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                }
+            }
+        });
+        client_write
+            .write_all(format!("{call_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let call_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            call_resp
+                .get("result")
+                .and_then(|r| r.get("structuredContent"))
+                .and_then(|s| s.get("ok"))
+                .and_then(Value::as_bool),
+            Some(true),
+            "tools/call deve despachar via self.router"
+        );
+
+        assert!(Arc::ptr_eq(&en_server.router, &en_clone.router));
 
         drop(client_write);
         drop(reader);

@@ -16,11 +16,17 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::{poll_fn, Future};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
+
+/// Número máximo padrão de turnos classificados concorrentemente na Camada 1.
+const DEFAULT_MAX_CONCURRENT_TURNS: usize = 4;
 
 /// Teto máximo da pontuação geral quando o Estágio 2 falha fechado (juiz
 /// indisponível, erro de inferência, resposta inválida ou timeout).
@@ -190,35 +196,88 @@ impl SanitizedTrajectory {
         let mut sanitized = Self::from_trajectory(trajectory, max_turn_chars);
 
         if let Some(classifier) = semantic_classifier {
-            let mut seen_verdicts: HashMap<String, bool> = HashMap::new();
-            for turn in &mut sanitized.turns {
+            let mut content_to_group: HashMap<String, usize> = HashMap::new();
+            let mut grouped_turns: Vec<(String, Vec<usize>)> = Vec::new();
+            for (idx, turn) in sanitized.turns.iter().enumerate() {
                 if turn.injection_detected {
                     continue;
                 }
-                if let Some(&is_injection) = seen_verdicts.get(&turn.content) {
-                    if is_injection {
-                        turn.injection_detected = true;
-                        sanitized.injection_tainted = true;
-                    }
-                    continue;
+                if let Some(&group_idx) = content_to_group.get(&turn.content) {
+                    grouped_turns[group_idx].1.push(idx);
+                } else {
+                    let group_idx = grouped_turns.len();
+                    content_to_group.insert(turn.content.clone(), group_idx);
+                    grouped_turns.push((turn.content.clone(), vec![idx]));
                 }
-                match classify_with_timeout(classifier, &turn.content, semantic_timeout).await {
+            }
+            let mut pending: VecDeque<(String, Vec<usize>)> = grouped_turns.into();
+
+            type TurnClassifyFuture<'a> = Pin<
+                Box<
+                    dyn Future<
+                            Output = (
+                                Vec<usize>,
+                                Result<
+                                    arkhe_prompt_detector::SemanticClassification,
+                                    arkhe_prompt_detector::SemanticClassifierError,
+                                >,
+                            ),
+                        > + Send
+                        + 'a,
+                >,
+            >;
+
+            let mut in_flight: Vec<TurnClassifyFuture<'_>> =
+                Vec::with_capacity(DEFAULT_MAX_CONCURRENT_TURNS);
+
+            while !pending.is_empty() || !in_flight.is_empty() {
+                while in_flight.len() < DEFAULT_MAX_CONCURRENT_TURNS {
+                    let Some((content, turn_indices)) = pending.pop_front() else {
+                        break;
+                    };
+                    in_flight.push(Box::pin(async move {
+                        let outcome =
+                            classify_with_timeout(classifier, &content, semantic_timeout).await;
+                        (turn_indices, outcome)
+                    }));
+                }
+
+                let (turn_indices, outcome) = poll_fn(|cx| {
+                    for pos in 0..in_flight.len() {
+                        if let Poll::Ready(res) = in_flight[pos].as_mut().poll(cx) {
+                            drop(in_flight.swap_remove(pos));
+                            return Poll::Ready(res);
+                        }
+                    }
+                    Poll::Pending
+                })
+                .await;
+
+                match outcome {
                     Ok(classification) => {
-                        seen_verdicts.insert(turn.content.clone(), classification.is_injection);
                         if classification.is_injection {
-                            turn.injection_detected = true;
+                            for idx in turn_indices {
+                                sanitized.turns[idx].injection_detected = true;
+                            }
                             sanitized.injection_tainted = true;
+                            in_flight.clear();
+                            break;
                         }
                     }
                     Err(err) => {
+                        let first_idx = turn_indices[0];
                         warn!(
                             session = %sanitized.session_id,
-                            turn_id = %turn.id,
+                            turn_id = %sanitized.turns[first_idx].id,
                             error = %err,
                             "Semantic injection classifier failed closed on turn; marking trajectory tainted"
                         );
-                        turn.injection_detected = true;
+                        for idx in turn_indices {
+                            sanitized.turns[idx].injection_detected = true;
+                        }
                         sanitized.injection_tainted = true;
+                        in_flight.clear();
+                        break;
                     }
                 }
             }

@@ -44,6 +44,7 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
+      - "tools/governance_py/**"
       - "pyproject.toml"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
@@ -87,6 +88,7 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
+      - "tools/governance_py/**"
       - "pyproject.toml"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
@@ -113,7 +115,7 @@ jobs:
       - name: Verify unified parameter sync, declarative wiring, and C kernel manifest coverage
         run: |
           set -euo pipefail
-          python3 tools/scripts/sync_params.py --check
+          python3 tools/scripts/sync_params.py --check --skip-external-rsi
           python3 tools/scripts/run_governance_c_matrix.py --check-coverage
 
       - name: Block axiom, sorry, admit, and vacuous True theorems
@@ -151,26 +153,14 @@ jobs:
             --lean-libdir "${LEAN_LIBDIR}" \
             --gov-lib "${GOV_LIB}"
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install arkhe-ecosystem Python packages from pyproject.toml
-        run: |
-          set -euo pipefail
-          python3 -m pip install --no-cache-dir "uv>=0.6,<1.0"
-          uv sync --no-dev
-
-      - name: Run Python governance validator selftests and Lean-C parity suites
+      - name: Run Python ctypes validator selftests, parity suite, and integration tests
         env:
-          ARKHE_GOVERNANCE_LIB: ${{ github.workspace }}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
+          PYTHONPATH: tools/governance_py
         run: |
           set -euo pipefail
-          ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
-          export ARKHE_LEAN_LIBDIR
-          uv run python3 -m arkhe_validators.toon_ledger
-          uv run python3 -m arkhe_validators.likelihood_analysis
-          uv run python3 -m arkhe_validators.cluster_client
-          uv run python3 -m arkhe_validators.thermodynamics_simulator
-          uv run python3 -m unittest discover -s tests -p test_governance_validators.py -v
-          uv run python3 -m unittest discover -s tests -p test_governance_parity.py -v
+          python3 tools/governance_py/toon_ledger.py
+          python3 tools/governance_py/likelihood_analysis.py
+          python3 tools/governance_py/cluster_client.py
+          python3 tools/governance_py/thermodynamics_simulator.py
+          python3 -m unittest discover -s tests -p test_governance_validators.py -v
+          python3 -m unittest discover -s tests -p test_governance_parity.py -v
