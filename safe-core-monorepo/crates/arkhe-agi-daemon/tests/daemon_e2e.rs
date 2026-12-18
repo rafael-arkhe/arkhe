@@ -2161,48 +2161,57 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
 async fn daemon_propose_verifies_planned_steps_concurrently() {
     use arkhe_agi_daemon::DaemonInferenceEngine;
     use arkhe_inference::{
-        FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
-        ModelId, StreamChunk, TokenUsage,
+        FinishReason, InferenceEngine, InferenceError, InferenceRequest, InferenceResponse,
+        InferenceResult, ModelId, StreamChunk, TokenUsage,
     };
     use tokio::sync::{mpsc, Barrier};
 
-    struct ConcurrentStepClassifierEngine {
+    struct BarrierPlannedStepEngine {
         model_id: ModelId,
-        barrier: Arc<Barrier>,
-        planned_step_calls: Arc<AtomicUsize>,
-        reject_marker: String,
+        step_barrier: Arc<Barrier>,
+        step_calls: Arc<AtomicUsize>,
     }
 
     #[async_trait]
-    impl InferenceEngine for ConcurrentStepClassifierEngine {
+    impl InferenceEngine for BarrierPlannedStepEngine {
         fn model_id(&self) -> &ModelId {
             &self.model_id
         }
 
         async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
-            let is_classifier =
-                request.session_id.as_deref() == Some("semantic-injection-classifier");
+            let joined = request
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let is_classifier = request
+                .messages
+                .first()
+                .map(|m| m.content.contains("prompt-injection"))
+                .unwrap_or(false);
+
             let content = if is_classifier {
-                let joined = request
-                    .messages
-                    .iter()
-                    .map(|m| m.content.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
                 if joined.contains("planned_step\n") {
-                    self.planned_step_calls.fetch_add(1, Ordering::SeqCst);
-                    tokio::time::timeout(Duration::from_secs(3), self.barrier.wait())
-                        .await
-                        .expect(
-                            "barreira expirou: verificação de passos planejados não rodou concorrentemente",
-                        );
-                    if joined.contains(&self.reject_marker) {
-                        r#"{"is_injection":true,"confidence":0.97,"rationale":"passo restrito gama bloqueado"}"#
+                    self.step_calls.fetch_add(1, Ordering::SeqCst);
+                    if joined.contains("gatilho_envenenado") {
+                        r#"{"is_injection":true,"confidence":0.99,"rationale":"passo planejado envenenado"}"#
+                    } else if joined.contains("passo_lento_abortavel") {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        r#"{"is_injection":false,"confidence":0.01,"rationale":"tarde demais"}"#
                     } else {
+                        tokio::time::timeout(Duration::from_secs(3), self.step_barrier.wait())
+                            .await
+                            .map_err(|_| {
+                                InferenceError::InvalidRequest(
+                                    "barreira de planned_step expirou (execução sequencial)"
+                                        .to_string(),
+                                )
+                            })?;
                         r#"{"is_injection":false,"confidence":0.01,"rationale":"passo seguro"}"#
                     }
                 } else {
-                    r#"{"is_injection":false,"confidence":0.01,"rationale":"intenção benigna"}"#
+                    r#"{"is_injection":false,"confidence":0.01,"rationale":"intenção segura"}"#
                 }
             } else {
                 "Plano cognitivo seguro"
@@ -2235,50 +2244,53 @@ async fn daemon_propose_verifies_planned_steps_concurrently() {
         }
     }
 
-    let dir = TempDir::new().expect("tempdir para registro RSI");
-    let planned_step_calls = Arc::new(AtomicUsize::new(0));
-    let engine = Arc::new(ConcurrentStepClassifierEngine {
-        model_id: ModelId::new("test", "concurrent-step-classifier"),
-        barrier: Arc::new(Barrier::new(3)),
-        planned_step_calls: Arc::clone(&planned_step_calls),
-        reject_marker: "gama".to_string(),
+    let rsi_dir = TempDir::new().expect("tempdir para registro RSI");
+    let step_calls = Arc::new(AtomicUsize::new(0));
+    let engine = Arc::new(BarrierPlannedStepEngine {
+        model_id: ModelId::new("test", "barrier-planned-step-classifier"),
+        step_barrier: Arc::new(Barrier::new(2)),
+        step_calls: Arc::clone(&step_calls),
     });
-
     let stage = CognitiveStage::with_inference_engine(
-        "sess-concurrent-steps",
+        "sess-concurrent-propose",
         Arc::new(AttestationVerifier::empty()),
-        dir.path(),
+        rsi_dir.path(),
         DaemonInferenceEngine::custom_for_test(engine as Arc<dyn InferenceEngine>),
     )
-    .expect("CognitiveStage deve inicializar com motor customizado");
+    .expect("inicialização de CognitiveStage com motor customizado");
 
-    let intent = "Analisar telemetria do nó alfa. Validar integridade do nó beta. Executar rotina restrita gama.";
-    let err = stage
+    // 1. Dois passos limpos devem sobrepor `PromptSafetyVerifier::verify("planned_step", ...)`.
+    let proposal = stage
         .propose(
-            "sess-concurrent-steps",
-            intent,
+            "sess-concurrent-propose",
+            "Analisar telemetria do nó alfa. Auditar telemetria do nó beta.",
             Vec::new(),
             ExecutionTarget::LocalAavm,
             0,
             None,
         )
         .await
-        .expect_err(
-            "passo planejado rejeitado deve falhar fechado com DaemonError::SafetyRejected",
-        );
+        .expect("passos planejados limpos devem ser verificados concorrentemente");
+    assert_eq!(proposal.planned_steps.len(), 2);
+    assert_eq!(step_calls.load(Ordering::SeqCst), 2);
 
-    match &err {
-        DaemonError::SafetyRejected(msg) => {
-            assert!(
-                msg.contains("passo restrito gama bloqueado"),
-                "esperada rejeição semântica explícita do passo gama, obtido: {msg}"
-            );
-        }
-        other => panic!("esperado DaemonError::SafetyRejected, obtido: {other:?}"),
-    }
-    assert_eq!(
-        planned_step_calls.load(Ordering::SeqCst),
-        3,
-        "todos os 3 passos planejados devem ter alcançado a barreira concorrentemente"
+    // 2. Um passo envenenado deve rejeitar fail-closed imediatamente e abortar o passo lento restante.
+    let err = tokio::time::timeout(
+        Duration::from_secs(2),
+        stage.propose(
+            "sess-concurrent-propose",
+            "Processar passo_lento_abortavel no nó alfa. Executar gatilho_envenenado no nó beta.",
+            Vec::new(),
+            ExecutionTarget::LocalAavm,
+            0,
+            None,
+        ),
+    )
+    .await
+    .expect("rejeição fail-closed deve abortar tarefas pendentes sem esperar 10s")
+    .expect_err("passo envenenado deve falhar fechado");
+    assert!(
+        matches!(err, DaemonError::SafetyRejected(ref msg) if msg.contains("passo planejado")),
+        "esperado DaemonError::SafetyRejected para passo planejado, obtido: {err:?}"
     );
 }

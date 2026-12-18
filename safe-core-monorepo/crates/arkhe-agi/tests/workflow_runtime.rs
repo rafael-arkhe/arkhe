@@ -1088,6 +1088,245 @@ async fn feature_gated_candle_engine_backend_wires_into_coordinator() {
 }
 
 #[tokio::test]
+async fn workflow_verifies_batch_safety_and_memory_concurrently() {
+    use arkhe_core::{ArkheError, SafetyVerdict, SafetyVerifier};
+
+    struct WorkflowBarrierSafetyVerifier {
+        llm_batch_barrier: Arc<Barrier>,
+        tool_batch_barrier: Arc<Barrier>,
+        memory_barrier: Arc<Barrier>,
+        llm_checks: AtomicUsize,
+        tool_checks: AtomicUsize,
+        memory_checks: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for WorkflowBarrierSafetyVerifier {
+        async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+            match action {
+                "llm_inference" if context.starts_with("Batch tool node ") => {
+                    self.llm_checks.fetch_add(1, Ordering::SeqCst);
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.llm_batch_barrier.wait(),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return SafetyVerdict::Rejected(
+                            "barreira de llm_inference em lote expirou".to_string(),
+                        );
+                    }
+                    SafetyVerdict::Allowed
+                }
+                "tool_execution" => {
+                    self.tool_checks.fetch_add(1, Ordering::SeqCst);
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.tool_batch_barrier.wait(),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return SafetyVerdict::Rejected(
+                            "barreira de tool_execution em lote expirou".to_string(),
+                        );
+                    }
+                    SafetyVerdict::Allowed
+                }
+                "memory_recall" => {
+                    self.memory_checks.fetch_add(1, Ordering::SeqCst);
+                    if context.contains("poisoned_mem") {
+                        return SafetyVerdict::Rejected("memória envenenada".to_string());
+                    }
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.memory_barrier.wait(),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return SafetyVerdict::Rejected(
+                            "barreira de memory_recall em WorkflowRuntime expirou".to_string(),
+                        );
+                    }
+                    SafetyVerdict::Allowed
+                }
+                _ => SafetyVerdict::Allowed,
+            }
+        }
+    }
+
+    let verifier = Arc::new(WorkflowBarrierSafetyVerifier {
+        llm_batch_barrier: Arc::new(Barrier::new(2)),
+        tool_batch_barrier: Arc::new(Barrier::new(2)),
+        memory_barrier: Arc::new(Barrier::new(2)),
+        llm_checks: AtomicUsize::new(0),
+        tool_checks: AtomicUsize::new(0),
+        memory_checks: AtomicUsize::new(0),
+    });
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let now = chrono::Utc::now();
+    for (key, value) in [
+        ("wf-mem-1", "telemetria workflow concorrente fonte A"),
+        ("wf-mem-2", "telemetria workflow concorrente fonte B"),
+        ("wf-mem-bad", "telemetria workflow concorrente poisoned_mem"),
+    ] {
+        memory
+            .store(MemoryEntry {
+                key: key.to_string(),
+                value: value.to_string(),
+                score: 0.9,
+                layer: MemoryLayer::Semantic,
+                timestamp: now,
+                tainted: false,
+            })
+            .await
+            .unwrap();
+    }
+
+    let coord = AgiCoordinator::with_config(
+        Arc::clone(&verifier),
+        Arc::clone(&memory),
+        Arc::new(ScriptedEngine::new(Vec::new())),
+        Arc::new(SessionEvaluator::new()),
+        "wf-concurrent-safety-session",
+        "You are a workflow runtime.",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            max_concurrency: 4,
+            max_safety_concurrency: 4,
+            enable_reflection: false,
+            enable_consolidation: false,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    coord
+        .register_tool(BarrierTool {
+            barrier: Arc::new(Barrier::new(2)),
+            calls: Arc::clone(&tool_calls),
+        })
+        .await;
+
+    let plan = PlanGraph {
+        goal: "Batch safety and memory recall concurrency".to_string(),
+        nodes: vec![
+            PlanNode::tool(
+                "t1",
+                "Batch tool node A",
+                Some("parallel_fetch".to_string()),
+                Some(serde_json::json!({ "source": "a" })),
+            ),
+            PlanNode::tool(
+                "t2",
+                "Batch tool node B",
+                Some("parallel_fetch".to_string()),
+                Some(serde_json::json!({ "source": "b" })),
+            ),
+            PlanNode::retrieve(
+                "r1",
+                "telemetria workflow concorrente",
+                vec![MemoryLayer::Semantic],
+            ),
+        ],
+        edges: vec![
+            PlanEdge {
+                from: "t1".to_string(),
+                to: "r1".to_string(),
+                relation: CausalRelation::Premise,
+            },
+            PlanEdge {
+                from: "t2".to_string(),
+                to: "r1".to_string(),
+                relation: CausalRelation::Premise,
+            },
+        ],
+    };
+
+    let output = coord.execute_plan(plan).await.unwrap();
+    assert_eq!(verifier.llm_checks.load(Ordering::SeqCst), 2);
+    assert_eq!(verifier.tool_checks.load(Ordering::SeqCst), 2);
+    assert_eq!(verifier.memory_checks.load(Ordering::SeqCst), 3);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 2);
+    assert!(output.final_response.contains("fonte A"));
+    assert!(output.final_response.contains("fonte B"));
+    assert!(!output.final_response.contains("poisoned_mem"));
+
+    // Verifica rejeição fail-closed no lote: se um nó falha na segurança, nenhuma ferramenta executa.
+    struct RejectOneNodeVerifier;
+    #[async_trait::async_trait]
+    impl SafetyVerifier for RejectOneNodeVerifier {
+        async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+            if action == "llm_inference" && context.contains("poisoned_batch_node") {
+                return SafetyVerdict::Rejected("nó bloqueado no lote".to_string());
+            }
+            if action == "llm_inference" && context.contains("slow_batch_node") {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
+            SafetyVerdict::Allowed
+        }
+    }
+
+    let blocked_tool_calls = Arc::new(AtomicUsize::new(0));
+    let fail_closed_coord = AgiCoordinator::with_config(
+        Arc::new(RejectOneNodeVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ScriptedEngine::new(Vec::new())),
+        Arc::new(SessionEvaluator::new()),
+        "wf-batch-fail-closed",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            max_concurrency: 4,
+            max_safety_concurrency: 4,
+            enable_reflection: false,
+            enable_consolidation: false,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+    fail_closed_coord
+        .register_tool(BarrierTool {
+            barrier: Arc::new(Barrier::new(1)),
+            calls: Arc::clone(&blocked_tool_calls),
+        })
+        .await;
+
+    let fail_plan = PlanGraph {
+        goal: "Fail-closed batch safety".to_string(),
+        nodes: vec![
+            PlanNode::tool(
+                "slow",
+                "slow_batch_node",
+                Some("parallel_fetch".to_string()),
+                Some(serde_json::json!({ "source": "slow" })),
+            ),
+            PlanNode::tool(
+                "bad",
+                "poisoned_batch_node",
+                Some("parallel_fetch".to_string()),
+                Some(serde_json::json!({ "source": "bad" })),
+            ),
+        ],
+        edges: Vec::new(),
+    };
+
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        fail_closed_coord.execute_plan(fail_plan),
+    )
+    .await
+    .expect("rejeição fail-closed deve abortar tarefas restantes imediatamente")
+    .expect_err("lote com nó rejeitado deve falhar fechado");
+    assert!(matches!(err, ArkheError::PermissionDenied(_)));
+    assert_eq!(blocked_tool_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn workflow_verifies_batch_safety_concurrently() {
     use arkhe_core::{ArkheError, SafetyVerdict, SafetyVerifier};
     use std::time::Duration;

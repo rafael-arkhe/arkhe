@@ -1874,6 +1874,352 @@ async fn bench_retrieve_for_planning_2000_entries_25_keywords() {
 }
 
 #[tokio::test]
+async fn coordinator_verifies_memories_and_tools_concurrently() {
+    use arkhe_agi::{Tool, ToolError};
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Barrier;
+
+    struct BarrierSafetyVerifier {
+        memory_barrier: Arc<Barrier>,
+        tool_barrier: Arc<Barrier>,
+        memory_checks: AtomicUsize,
+        tool_checks: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for BarrierSafetyVerifier {
+        async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+            match action {
+                "memory_recall" => {
+                    self.memory_checks.fetch_add(1, Ordering::SeqCst);
+                    if context.contains("poisoned-memory") {
+                        return SafetyVerdict::Rejected("memória bloqueada".to_string());
+                    }
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.memory_barrier.wait(),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return SafetyVerdict::Rejected(
+                            "barreira de memory_recall expirou (execução sequencial)".to_string(),
+                        );
+                    }
+                    SafetyVerdict::Allowed
+                }
+                "tool_execution" => {
+                    self.tool_checks.fetch_add(1, Ordering::SeqCst);
+                    if context.contains("forbidden") {
+                        return SafetyVerdict::Rejected("ferramenta proibida".to_string());
+                    }
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.tool_barrier.wait(),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return SafetyVerdict::Rejected(
+                            "barreira de tool_execution expirou (execução sequencial)".to_string(),
+                        );
+                    }
+                    SafetyVerdict::Allowed
+                }
+                _ => SafetyVerdict::Allowed,
+            }
+        }
+    }
+
+    struct ConcurrentEchoTool {
+        barrier: Arc<Barrier>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ConcurrentEchoTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "concurrent_echo".to_string(),
+                description: "Executa eco concorrente sincronizado por barreira".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "label": { "type": "string" } },
+                    "required": ["label"]
+                }),
+            }
+        }
+
+        async fn execute(&self, arguments: &serde_json::Value) -> Result<String, ToolError> {
+            let label = arguments
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::timeout(std::time::Duration::from_secs(3), self.barrier.wait())
+                .await
+                .map_err(|_| ToolError::Failed {
+                    tool: "concurrent_echo".to_string(),
+                    reason: "barreira de ferramenta expirou (execução sequencial)".to_string(),
+                })?;
+            // A primeira chamada termina depois da segunda para provar preservação de ordem.
+            if label == "alpha" {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+            Ok(format!("echo:{label}"))
+        }
+    }
+
+    struct MultiToolScriptedEngine {
+        model_id: ModelId,
+        responses: Mutex<VecDeque<InferenceResponse>>,
+        seen_requests: Mutex<Vec<InferenceRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceEngine for MultiToolScriptedEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            self.seen_requests.lock().await.push(request);
+            let mut queue = self.responses.lock().await;
+            Ok(queue.pop_front().unwrap_or_else(|| InferenceResponse {
+                content: "Síntese final concluída.".to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(10, 10),
+                finish_reason: FinishReason::Stop,
+                timestamp: chrono::Utc::now(),
+                metadata: Default::default(),
+            }))
+        }
+    }
+
+    let safety = Arc::new(BarrierSafetyVerifier {
+        memory_barrier: Arc::new(Barrier::new(2)),
+        tool_barrier: Arc::new(Barrier::new(2)),
+        memory_checks: AtomicUsize::new(0),
+        tool_checks: AtomicUsize::new(0),
+    });
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let now = chrono::Utc::now();
+    for (key, value) in [
+        ("m1", "telemetria concorrente nodo alpha"),
+        ("m2", "telemetria concorrente nodo beta"),
+        ("m3", "telemetria concorrente poisoned-memory"),
+    ] {
+        memory
+            .store(MemoryEntry {
+                key: key.to_string(),
+                value: value.to_string(),
+                score: 0.9,
+                layer: MemoryLayer::Semantic,
+                timestamp: now,
+                tainted: false,
+            })
+            .await
+            .unwrap();
+    }
+
+    let engine = Arc::new(MultiToolScriptedEngine {
+        model_id: ModelId::new("test", "multi-tool-scripted"),
+        responses: Mutex::new(VecDeque::from(vec![
+            InferenceResponse {
+                content: "Chamando ferramentas em paralelo".to_string(),
+                tool_calls: vec![
+                    ToolCall {
+                        id: "call-1".to_string(),
+                        name: "concurrent_echo".to_string(),
+                        arguments: serde_json::json!({ "label": "alpha" }),
+                    },
+                    ToolCall {
+                        id: "call-2".to_string(),
+                        name: "concurrent_echo".to_string(),
+                        arguments: serde_json::json!({ "label": "beta" }),
+                    },
+                    ToolCall {
+                        id: "call-3".to_string(),
+                        name: "concurrent_echo".to_string(),
+                        arguments: serde_json::json!({ "label": "forbidden" }),
+                    },
+                ],
+                usage: TokenUsage::new(10, 10),
+                finish_reason: FinishReason::ToolCall,
+                timestamp: now,
+                metadata: Default::default(),
+            },
+            InferenceResponse {
+                content: "Todas as ferramentas foram processadas na ordem correta.".to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(10, 10),
+                finish_reason: FinishReason::Stop,
+                timestamp: now,
+                metadata: Default::default(),
+            },
+        ])),
+        seen_requests: Mutex::new(Vec::new()),
+    });
+
+    let tool_calls_executed = Arc::new(AtomicUsize::new(0));
+    let coord = AgiCoordinator::new(
+        Arc::clone(&safety),
+        Arc::clone(&memory),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "concurrent-coordinator-session",
+        "You are a concise coordinator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_safety_concurrency: 4,
+        max_tool_concurrency: 4,
+        ..AgiConfig::default()
+    });
+    coord
+        .register_tool(ConcurrentEchoTool {
+            barrier: Arc::new(Barrier::new(2)),
+            calls: Arc::clone(&tool_calls_executed),
+        })
+        .await;
+
+    let reply = coord.process("telemetria concorrente").await.unwrap();
+    assert!(reply.contains("ordem correta"));
+    assert_eq!(safety.memory_checks.load(Ordering::SeqCst), 3);
+    assert_eq!(safety.tool_checks.load(Ordering::SeqCst), 3);
+    assert_eq!(tool_calls_executed.load(Ordering::SeqCst), 2);
+
+    let seen = engine.seen_requests.lock().await;
+    assert_eq!(seen.len(), 2);
+    // Verifica que apenas as 2 memórias aprovadas entraram no prompt inicial.
+    let initial_memory_msg = seen[0]
+        .messages
+        .iter()
+        .find(|m| m.content.contains("Recalled memory:"))
+        .expect("prompt inicial deve conter bloco de memória recuperada");
+    assert!(initial_memory_msg.content.contains("nodo alpha"));
+    assert!(initial_memory_msg.content.contains("nodo beta"));
+    assert!(!initial_memory_msg.content.contains("poisoned-memory"));
+
+    // Verifica ordem determinística exata das mensagens de ferramenta no follow-up.
+    let tool_msgs: Vec<_> = seen[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::Tool)
+        .collect();
+    assert_eq!(tool_msgs.len(), 3);
+    assert!(tool_msgs[0].content.contains("echo:alpha"));
+    assert!(tool_msgs[1].content.contains("echo:beta"));
+    assert!(tool_msgs[2]
+        .content
+        .contains("[tool:concurrent_echo failed] safety rejected: ferramenta proibida"));
+
+    // Verifica fallback sequencial em ordem quando `max_tool_concurrency == 1`.
+    struct SequentialTrackingTool {
+        in_flight: Arc<AtomicUsize>,
+        max_observed: Arc<AtomicUsize>,
+        order: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for SequentialTrackingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "seq_tool".to_string(),
+                description: "Registra ordem e concorrência máxima".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "step": { "type": "string" } },
+                    "required": ["step"]
+                }),
+            }
+        }
+
+        async fn execute(&self, arguments: &serde_json::Value) -> Result<String, ToolError> {
+            let step = arguments
+                .get("step")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_observed.fetch_max(active, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            self.order.lock().await.push(step.clone());
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok(format!("done:{step}"))
+        }
+    }
+
+    let seq_engine = Arc::new(MultiToolScriptedEngine {
+        model_id: ModelId::new("test", "seq-fallback"),
+        responses: Mutex::new(VecDeque::from(vec![
+            InferenceResponse {
+                content: "Chamando ferramentas com estado".to_string(),
+                tool_calls: vec![
+                    ToolCall {
+                        id: "seq-1".to_string(),
+                        name: "seq_tool".to_string(),
+                        arguments: serde_json::json!({ "step": "first" }),
+                    },
+                    ToolCall {
+                        id: "seq-2".to_string(),
+                        name: "seq_tool".to_string(),
+                        arguments: serde_json::json!({ "step": "second" }),
+                    },
+                ],
+                usage: TokenUsage::new(5, 5),
+                finish_reason: FinishReason::ToolCall,
+                timestamp: now,
+                metadata: Default::default(),
+            },
+            InferenceResponse {
+                content: "Execução sequencial concluída.".to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(5, 5),
+                finish_reason: FinishReason::Stop,
+                timestamp: now,
+                metadata: Default::default(),
+            },
+        ])),
+        seen_requests: Mutex::new(Vec::new()),
+    });
+
+    let max_observed = Arc::new(AtomicUsize::new(0));
+    let exec_order = Arc::new(Mutex::new(Vec::new()));
+    let seq_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        seq_engine,
+        Arc::new(SessionEvaluator::new()),
+        "seq-fallback-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_tool_concurrency: 1,
+        ..AgiConfig::default()
+    });
+    seq_coord
+        .register_tool(SequentialTrackingTool {
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            max_observed: Arc::clone(&max_observed),
+            order: Arc::clone(&exec_order),
+        })
+        .await;
+
+    seq_coord
+        .process("executar ferramentas com estado")
+        .await
+        .unwrap();
+    assert_eq!(max_observed.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *exec_order.lock().await,
+        vec!["first".to_string(), "second".to_string()]
+    );
+}
+
+#[tokio::test]
 async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
     use arkhe_agi::{Tool, ToolError};
     use arkhe_inference::ToolDefinition;
@@ -2016,6 +2362,7 @@ async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
     )
     .with_agi_config(AgiConfig {
         max_safety_concurrency: 4,
+        max_tool_concurrency: 1,
         ..AgiConfig::default()
     });
 
@@ -2041,7 +2388,7 @@ async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
     assert_eq!(
         max_in_flight.load(Ordering::SeqCst),
         1,
-        "approved ReAct tools must execute strictly serially (never overlapping)"
+        "approved ReAct tools must execute strictly serially when max_tool_concurrency == 1"
     );
     assert_eq!(
         *call_order.lock().await,
