@@ -62,7 +62,16 @@
     "sealedManifestPaths": {
       "type": "array",
       "uniqueItems": true,
-      "description": "Caminhos relativos POSIX de manifestos criptográficos selados (MANIFEST.sha256 ou T0.json) cujos documentos íntegros ficam isentos da regra docs-language.",
+      "description": "Caminhos relativos POSIX de manifestos criptográficos selados (MANIFEST.sha256 ou T0.json) cujos documentos íntegros ficam isentos das regras docs-language e pt-pt-term.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "parallelPtPtCatalogs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Caminhos relativos POSIX sem coringas de catálogos i18n paralelos pt-PT intencionais, isentos das regras i18n-locale-name, pt-pt-file e pt-pt-term apenas quando existir um catálogo irmão pt-BR válido no mesmo diretório.",
       "items": {
         "type": "string",
         "minLength": 1

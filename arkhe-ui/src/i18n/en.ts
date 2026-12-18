@@ -623,11 +623,11 @@ export const EN: MessageCatalog = {
         targetSectionLabel: 'Target trust root profile',
         targetAppendOption: (profileName: string) =>
           `Append key to active custom profile (${profileName})`,
+        targetAppendSessionOption: (profileName: string) =>
+          `Append key to active session profile (${profileName})`,
         targetCreateOption: 'Clone into a new custom profile',
         targetReadonlyHint: (presetName: string) =>
           `Built-in preset "${presetName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
-        targetSessionReadonlyHint: (profileName: string) =>
-          `Session profile "${profileName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
         profileNameLabel: 'New custom profile name',
         profileNamePlaceholder: 'e.g. Partner Release Signers',
         profileNameRequiredError: 'Enter a name for the new custom profile.',
@@ -639,6 +639,8 @@ export const EN: MessageCatalog = {
           'I verified this BLAKE3 signer fingerprint out-of-band and want to trust this ML-DSA-65 key.',
         sessionOnlyNotice:
           'Browser storage is unavailable. This custom profile will remain active for this session only.',
+        activeSessionNotice:
+          'This updates the temporary session profile in memory only and will not be saved to browser storage.',
         validationFailedFallback: 'The updated trust root failed validation and was not saved.',
         cancelButton: 'Cancel',
         confirmButton: 'Authorize signer and re-verify',
@@ -647,6 +649,8 @@ export const EN: MessageCatalog = {
           `Created custom trust root profile "${profileName}" and started re-verification.`,
         announceProfileUpdated: (profileName: string) =>
           `Updated custom trust root profile "${profileName}" and started re-verification.`,
+        announceSessionProfileUpdated: (profileName: string) =>
+          `Updated session trust root profile "${profileName}" in memory and started re-verification.`,
       },
       configureTrustRootButton: 'Configure trust root',
       phases: {
@@ -1017,6 +1021,10 @@ export const EN: MessageCatalog = {
     ggufWorkbench: {
       sidebarTitle: 'Session models',
       sidebarEmpty: 'No models inspected in this session yet.',
+      clearModelsButton: 'Clear',
+      clearModelsAriaLabel: 'Clear all session models',
+      removeModelAriaLabel: (name: string) => `Remove ${name} from session`,
+      dialogFilterName: 'GGUF model',
       inspectFileButton: 'Inspect .gguf file',
       inspectingButton: 'Inspecting…',
       dropzoneHint: 'Or drop a .gguf file onto this window',
@@ -1033,10 +1041,6 @@ export const EN: MessageCatalog = {
       statusHeaderValid: 'Header valid',
       statusAttention: 'Attention',
       statusFailed: 'Failed',
-      dialogFilterName: 'GGUF model',
-      clearModelsButton: 'Clear',
-      clearModelsAriaLabel: 'Clear all session models',
-      removeModelAriaLabel: (modelName: string) => `Remove ${modelName}`,
       staleBannerText:
         'Active trust root or attestation JSON changed. Re-verify to update verdict.',
       reverifyNowButton: 'Re-verify now',
@@ -1098,25 +1102,26 @@ export const EN: MessageCatalog = {
       attestationPayloadModeLabel: 'Binding mode',
       attestationPayloadFullValue: 'Full payload (byte-for-byte)',
       attestationPayloadStreamingValue: 'Streaming digest (over 256 MiB)',
+      overrideLabel: (source: string) => `Per-model trust root override: ${source}`,
+      overrideFallbackSource: 'dropped file',
+      overrideRevertButton: 'Revert to active profile',
+      overrideSaveButton: 'Save to Trust Roots',
+      overrideGlobalMutedLabel: 'Global profile (overridden):',
+      attestationStaleNotice: 'Inputs or trust root changed since last verification.',
+      attestationReverifyButton: 'Re-verify now',
       footerLocalOnly: '100% local verification · Zero bytes sent over the network',
       footerSessionOnly: 'Session model history kept in memory only',
       footerChunkInfo: '64 KiB streaming pass',
-      footerBrowserPrefixInfo: '2 MiB prefix read · Full SHA-256 up to 32 MiB',
-      loadSampleButton: 'Load sample GGUF model',
-      browserEmptyDescription:
-        'Select or drop a .gguf file to parse its header and bounded KV metadata locally via WASM (up to 2 MiB prefix). Files up to 32 MiB also compute a full SHA-256 digest and support in-browser attestation verification.',
-      browserPrefixOnlyBadge: 'Prefix only (>32 MiB)',
-      browserPrefixOnlyNotice:
-        'Browser prefix inspection (up to 2 MiB): this file exceeds 32 MiB, so full-file SHA-256 hashing and attestation verification were skipped. Use the Arkhe desktop app or arkhe-cli for full streaming hashing.',
-      browserAttestationUnavailableNote:
-        'In-browser attestation verification is available for models up to 32 MiB. For larger files, use the Arkhe desktop app or arkhe-cli.',
+      footerWebChunkInfo: '4 MiB WASM streaming pass',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `Streaming SHA-256… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancel',
+      loadSampleModelButton: 'Load sample model',
+      exportToolbarAriaLabel: 'Export GGUF report',
       exportJsonButton: 'Export JSON',
       exportCsvButton: 'Export CSV',
-      printSummaryButton: 'Print summary',
-      exportJsonAnnouncement: (filename: string) => `Exported JSON report: ${filename}.`,
-      exportCsvAnnouncement: (filename: string) => `Exported CSV summary: ${filename}.`,
-      sampleLoadedAnnouncement: (filename: string) =>
-        `Sample GGUF model loaded and inspected: ${filename}.`,
+      exportSarifButton: 'Export SARIF',
+      exportPrintButton: 'Print',
     },
   },
   intake: {
@@ -1191,11 +1196,10 @@ export const EN: MessageCatalog = {
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
-      sessionSectionTitle: 'Session profiles',
-      sessionReadOnlyNotice:
-        'Session profiles are read-only. Save permanently or duplicate as a custom profile to edit.',
-      dismissButton: 'Dismiss',
       builtInSectionTitle: 'Built-in presets',
+      sessionSectionTitle: 'Session profiles',
+      sessionCount: (count: number) => `${count} temporary`,
+      savePermanentlyButton: 'Save permanently',
       readOnlyBadge: 'Read-only',
       inspectJsonButton: 'Inspect JSON',
       hideJsonButton: 'Hide JSON',
@@ -1249,6 +1253,7 @@ export const EN: MessageCatalog = {
       profileLabel: 'Trust root profile',
       builtInBadge: 'Built-in · Read-only',
       customBadge: 'Custom',
+      sessionBadge: 'Session only',
       importButton: 'Import .json',
       exportButton: 'Export .json',
       renameButton: 'Rename',
@@ -1275,10 +1280,11 @@ export const EN: MessageCatalog = {
     },
     view: {
       readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
-      sessionReadOnlyNotice:
-        'This session profile is read-only. Save it permanently or duplicate it as a custom profile to make changes.',
       duplicateButton: 'Duplicate as custom profile',
       duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
+      sessionNotice:
+        'This temporary profile is active for this session only and edits remain in memory. Save it permanently to reuse it across sessions.',
+      savePermanentlyButton: 'Save permanently',
     },
   },
   errors: {

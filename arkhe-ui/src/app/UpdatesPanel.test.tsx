@@ -1,11 +1,12 @@
 import { LocaleProvider } from '@arkhe/ui';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import type {
   UpdateCheck,
+  UpdateDownloadProgress,
   UpdateInfo,
   UpdateInstallResult,
   UpdateRelaunchResult,
@@ -13,7 +14,13 @@ import type {
 
 const mockUpdaterRuntimeAvailable = vi.fn<() => boolean>();
 const mockCheckForUpdate = vi.fn<() => Promise<UpdateCheck>>();
-const mockInstallUpdate = vi.fn<() => Promise<UpdateInstallResult>>();
+const mockInstallUpdate =
+  vi.fn<
+    (
+      info: UpdateInfo,
+      onProgress?: (progress: UpdateDownloadProgress) => void,
+    ) => Promise<UpdateInstallResult>
+  >();
 const mockRelaunchApp = vi.fn<() => Promise<UpdateRelaunchResult>>();
 
 vi.mock('./verify-adapter', () => ({
@@ -23,11 +30,31 @@ vi.mock('./verify-adapter', () => ({
 vi.mock('./updater-adapter', () => ({
   updaterRuntimeAvailable: () => mockUpdaterRuntimeAvailable(),
   checkForUpdate: () => mockCheckForUpdate(),
-  installUpdate: () => mockInstallUpdate(),
+  installUpdate: (info: UpdateInfo, onProgress?: (progress: UpdateDownloadProgress) => void) =>
+    mockInstallUpdate(info, onProgress),
   relaunchApp: () => mockRelaunchApp(),
 }));
 
 import { UpdatesPanel } from './UpdatesPanel';
+import { UpdatesSessionProvider } from './UpdatesSessionProvider';
+
+function ToggleableUpdatesPanelHarness() {
+  const [mounted, setMounted] = useState(true);
+  return (
+    <LocaleProvider>
+      <UpdatesSessionProvider>
+        <button
+          type="button"
+          data-testid="toggle-updates-panel"
+          onClick={() => setMounted((prev) => !prev)}
+        >
+          toggle
+        </button>
+        {mounted && <UpdatesPanel />}
+      </UpdatesSessionProvider>
+    </LocaleProvider>
+  );
+}
 
 const SAMPLE_UPDATE: UpdateInfo = {
   updateAvailable: true,
@@ -170,6 +197,81 @@ describe('UpdatesPanel restart flow', () => {
     const failedNotice = container.querySelector('[data-testid="update-restart-failed-notice"]');
     expect(failedNotice).not.toBeNull();
     expect(failedNotice?.textContent).toContain(PT_BR.app.updateResultCard.restartFailedNotice);
+    expect(restartBtn?.disabled).toBe(false);
+  });
+
+  it('persists active check, download progress, and installed restart state across unmount/remount inside UpdatesSessionProvider', async () => {
+    let resolveCheck!: (value: UpdateCheck) => void;
+    mockCheckForUpdate.mockImplementation(
+      () =>
+        new Promise<UpdateCheck>((resolve) => {
+          resolveCheck = resolve;
+        }),
+    );
+
+    let emitProgress: ((progress: UpdateDownloadProgress) => void) | undefined;
+    let resolveInstall!: (value: UpdateInstallResult) => void;
+    mockInstallUpdate.mockImplementation(
+      (_info, onProgress) =>
+        new Promise<UpdateInstallResult>((resolve) => {
+          emitProgress = onProgress;
+          resolveInstall = resolve;
+        }),
+    );
+
+    const { container } = render(<ToggleableUpdatesPanelHarness />);
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="toggle-updates-panel"]',
+    );
+    expect(toggleBtn).not.toBeNull();
+
+    // Offline-first: never calls checkForUpdate on mount
+    expect(mockCheckForUpdate).not.toHaveBeenCalled();
+
+    // Start check, unmount UpdatesPanel, resolve check while unmounted, remount
+    click(container.querySelector('[data-testid="btn-check-updates"]') as HTMLElement);
+    expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
+
+    click(toggleBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="updates-panel"]')).toBeNull();
+
+    await act(async () => {
+      resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    click(toggleBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="update-result-available"]')).not.toBeNull();
+
+    // Confirm install, emit progress, unmount, finish install while unmounted, remount
+    click(container.querySelector('[data-testid="btn-start-install"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-confirm-install"]') as HTMLElement);
+
+    await act(async () => {
+      emitProgress?.({ phase: 'downloading', downloaded: 512, total: 1024 });
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="update-progress-stats"]')?.textContent).toContain(
+      '50%',
+    );
+
+    click(toggleBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="updates-panel"]')).toBeNull();
+
+    await act(async () => {
+      emitProgress?.({ phase: 'finished', downloaded: 1024, total: 1024 });
+      resolveInstall({ kind: 'installed', update: SAMPLE_UPDATE });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    click(toggleBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="update-installed-notice"]')).not.toBeNull();
+    const restartBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-restart-now"]',
+    );
+    expect(restartBtn).not.toBeNull();
     expect(restartBtn?.disabled).toBe(false);
   });
 });

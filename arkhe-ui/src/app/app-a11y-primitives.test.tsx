@@ -200,7 +200,14 @@ describe('App accessibility — errors, live status regions, headings, and local
     expect(toggleLegacy).not.toBeNull();
     if (toggleLegacy) click(toggleLegacy);
 
-    const dropzone = container.querySelector<HTMLElement>('[data-slot="file-dropzone"]');
+    let dropzone: HTMLElement | null = null;
+    for (let i = 0; i < 100; i += 1) {
+      dropzone = container.querySelector<HTMLElement>('[data-slot="file-dropzone"]');
+      if (dropzone) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
     expect(dropzone).not.toBeNull();
     if (dropzone) {
       dropFiles(dropzone, [
