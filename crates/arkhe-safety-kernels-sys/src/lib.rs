@@ -1,6 +1,7 @@
 //! Bindings FFI seguros em Rust para os kernels de segurança em C do Arkhe:
 //! - `zeno_veto.c` (Efeito Zeno como mecanismo de veto de coerência)
 //! - `observador_primordial.c` (Observador Primordial reentrante)
+//! - `safety_kernel_session.c` (Sessão unificada fail-closed Observador + Zeno)
 //! - `metatron_unitary_kernel.c` (Evolução unitária 13-dimensional do Cubo de Metatron)
 
 #![allow(unsafe_code)]
@@ -306,9 +307,10 @@ impl ZenoKernel {
         unsafe { ffi::Zeno_Measure(self.state.as_mut(), coh, dt_us) }
     }
 
-    /// Executa `total_cycles` ciclos consecutivos. Retorna `true` se o watchdog não disparou.
+    /// Executa `total_cycles` ciclos consecutivos preservando limiares configurados e estado do watchdog.
+    /// Retorna `true` se o watchdog não disparou.
     pub fn run_cycles(&mut self, coh: &mut CoherenceState, total_cycles: u32, dt_us: u32) -> bool {
-        unsafe { ffi::Zeno_RunCycles(self.state.as_mut(), coh, total_cycles, dt_us) }
+        unsafe { ffi::Zeno_ContinueCycles(self.state.as_mut(), coh, total_cycles, dt_us) }
     }
 
     /// Retorna a taxa de estabilização atual.
@@ -334,6 +336,105 @@ impl ZenoKernel {
     /// Total de vetos acionados.
     pub fn veto_count(&self) -> u64 {
         self.state.veto_count.load(Ordering::Relaxed)
+    }
+
+    /// Indica se o watchdog persistente (Z5) foi disparado.
+    pub fn watchdog_tripped(&self) -> bool {
+        self.state.watchdog_tripped.load(Ordering::Relaxed)
+    }
+}
+
+/// Wrapper Rust seguro para a sessão unificada fail-closed (`safety_kernel_session.c`).
+pub struct SafetyKernelSession {
+    raw: Box<SafetyKernelSessionRaw>,
+}
+
+impl SafetyKernelSession {
+    /// Inicializa uma sessão unificada fail-closed (Observador + Zeno) com limiares configurados.
+    pub fn new(target_ratio: f64, tolerance: f64) -> Self {
+        let c_size = unsafe { ffi::SafetyKernelSession_Size() };
+        assert_eq!(
+            std::mem::size_of::<SafetyKernelSessionRaw>(),
+            c_size,
+            "divergência de ABI entre SafetyKernelSessionRaw e SafetyKernelSession C"
+        );
+        let mut raw = Box::new(SafetyKernelSessionRaw {
+            observer: PrimordialState {
+                observation_count: 0,
+                awake_count: 0,
+                asleep_count: 0,
+                total_awake_time: 0.0,
+                last_coherence: 0.0,
+                last_awake_start: f64::NAN,
+                is_awake: false,
+                was_awake: false,
+                is_processing: 0,
+                seq: 0,
+                history: [ObservadorHistoryEntry {
+                    time: 0.0,
+                    phi_c: 0.0,
+                    phi_delta: 0.0,
+                    ratio: 0.0,
+                    is_awake: false,
+                }; OBSERVADOR_MAX_HISTORY],
+                history_ptr: 0,
+            },
+            zeno: ZenoState {
+                phi_c: 0.0,
+                phi_delta: 0.0,
+                ratio: 0.0,
+                measurement_count: AtomicU64::new(0),
+                veto_count: AtomicU64::new(0),
+                target_ratio: 0.0,
+                tolerance: 0.0,
+                stabilization_rate: 0.0,
+                watchdog_tripped: AtomicBool::new(false),
+                consecutive_vetos: 0,
+                window_cycles: 0,
+                window_vetos: 0,
+                watchdog_strikes: 0,
+                is_processing: 0,
+                seq: 0,
+                ratio_history: [0.0; ZENO_MAX_VETO_HISTORY],
+                history_ptr: 0,
+            },
+            is_processing: AtomicBool::new(false),
+            initialized: AtomicBool::new(false),
+        });
+        unsafe {
+            ffi::SafetyKernelSession_Init(
+                raw.as_mut(),
+                target_ratio,
+                tolerance,
+                std::ptr::null_mut(),
+            );
+        }
+        Self { raw }
+    }
+
+    /// Executa um passo unificado da sessão protegido por trava única e watchdog persistente.
+    pub fn step(&mut self, state: CoherenceState, time_ms: f64, dt_us: u32) -> SafetyStepResult {
+        unsafe { ffi::SafetyKernelSession_Step(self.raw.as_mut(), state, time_ms, dt_us) }
+    }
+
+    /// Indica se o watchdog persistente da sessão foi disparado.
+    pub fn is_watchdog_tripped(&self) -> bool {
+        unsafe { ffi::SafetyKernelSession_IsWatchdogTripped(self.raw.as_ref()) }
+    }
+
+    /// Indica se o observador da sessão está desperto.
+    pub fn is_awake(&self) -> bool {
+        unsafe { ffi::SafetyKernelSession_IsAwake(self.raw.as_ref()) }
+    }
+
+    /// Retorna o total de vetos registrados na sessão.
+    pub fn veto_count(&self) -> u64 {
+        unsafe { ffi::SafetyKernelSession_GetVetoCount(self.raw.as_ref()) }
+    }
+
+    /// Retorna o total de medições registradas na sessão.
+    pub fn measurement_count(&self) -> u64 {
+        unsafe { ffi::SafetyKernelSession_GetMeasurementCount(self.raw.as_ref()) }
     }
 }
 
@@ -526,6 +627,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
         assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
+        assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
+            ffi::SafetyKernelSession_Size()
+        });
     }
 
     #[test]
