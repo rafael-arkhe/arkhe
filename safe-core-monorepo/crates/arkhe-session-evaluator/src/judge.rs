@@ -16,7 +16,7 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
@@ -210,13 +210,8 @@ impl SanitizedTrajectory {
     }
 }
 
-fn prompt_detector() -> &'static PromptInjectionDetector {
-    static DETECTOR: OnceLock<PromptInjectionDetector> = OnceLock::new();
-    DETECTOR.get_or_init(PromptInjectionDetector::new)
-}
-
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
-    let detection = prompt_detector().detect(&turn.content);
+    let detection = PromptInjectionDetector::shared().detect(&turn.content);
     let injection_detected = detection.verdict != DetectionVerdict::Clean;
     let injection_matches = detection.matches;
 
