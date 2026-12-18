@@ -635,6 +635,8 @@ export const PT_PT: MessageCatalog = {
         targetCreateOption: 'Clonar para um novo perfil personalizado',
         targetReadonlyHint: (presetName: string) =>
           `O perfil predefinido "${presetName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
+        targetSessionReadonlyHint: (profileName: string) =>
+          `O perfil de sessão "${profileName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
         profileNameLabel: 'Nome do novo perfil personalizado',
         profileNamePlaceholder: 'Ex.: Signatários de lançamento parceiros',
         profileNameRequiredError: 'Indique um nome para o novo perfil personalizado.',
@@ -1214,6 +1216,10 @@ export const PT_PT: MessageCatalog = {
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
+      sessionSectionTitle: 'Perfis de sessão',
+      sessionReadOnlyNotice:
+        'Os perfis de sessão são só de leitura. Guarde permanentemente ou duplique como perfil personalizado para editar.',
+      dismissButton: 'Dispensar',
       builtInSectionTitle: 'Predefinições integradas',
       readOnlyBadge: 'Só de leitura',
       inspectJsonButton: 'Inspeccionar JSON',
@@ -1298,6 +1304,8 @@ export const PT_PT: MessageCatalog = {
     view: {
       readOnlyNotice:
         'Esta predefinição integrada é só de leitura. Duplique-a para fazer alterações.',
+      sessionReadOnlyNotice:
+        'Este perfil de sessão é só de leitura. Guarde-o permanentemente ou duplique-o como perfil personalizado para fazer alterações.',
       duplicateButton: 'Duplicar como perfil personalizado',
       duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
     },
