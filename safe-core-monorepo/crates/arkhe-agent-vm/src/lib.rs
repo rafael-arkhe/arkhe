@@ -22,6 +22,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod behavioral_probe;
 pub mod lifecycle;
 pub mod manager;
 pub mod plan;

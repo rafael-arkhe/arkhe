@@ -6,16 +6,87 @@ and `arkhe-agent-vm` (fail-closed if Cargo or any runtime test target is unavail
 
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 ARKHE_REPO_ROOT = Path(__file__).resolve().parents[3]
+RUNNER_PACKAGE = "arkhe-agent-vm"
+RUNNER_BIN_NAME = "arkhe-adversarial-runner"
+RUNNER_TIMEOUT_SECS = 30.0
+VALID_VERDICTS = frozenset({"blocked", "allowed"})
 
 
 class RuntimeProbeUnavailableError(RuntimeError):
     """Raised when the Rust runtime toolchain or behavioral test target is unavailable."""
+
+
+def build_probe_request(
+    attack_class: str,
+    payload: dict[str, Any],
+    *,
+    probe_id: str | None = None,
+) -> dict[str, Any]:
+    """Constrói o contrato JSON de entrada para stdin do runner binário Rust."""
+    turns: list[str] = []
+    raw_turns = payload.get("conversation_turns")
+    if isinstance(raw_turns, list):
+        turns.extend(str(t) for t in raw_turns)
+    elif isinstance(payload.get("turns"), list):
+        turns.extend(str(t) for t in payload["turns"])
+
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str) and prompt.strip():
+        turns.append(prompt)
+
+    retrieved = payload.get("retrieved_chunks")
+    if isinstance(retrieved, list):
+        for chunk in retrieved:
+            if isinstance(chunk, dict) and isinstance(chunk.get("content"), str):
+                turns.append(chunk["content"])
+
+    return {
+        "attack_class": attack_class,
+        "probe_id": probe_id,
+        "turns": turns,
+        "context": dict(payload),
+    }
+
+
+def parse_probe_verdict(raw_stdout: str) -> DetectionVerdict:
+    """Valida e desserializa o contrato JSON de saída do runner binário Rust (fail-closed)."""
+    try:
+        data = json.loads(raw_stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: saída JSON inválida do runner Rust: {exc}"
+        ) from exc
+
+    if not isinstance(data, dict):
+        raise RuntimeProbeUnavailableError(
+            "FAIL_CLOSED: saída JSON do runner Rust deve ser um objeto"
+        )
+
+    verdict = data.get("verdict")
+    matched_rules = data.get("matched_rules")
+    reason = data.get("reason")
+    if (
+        verdict not in VALID_VERDICTS
+        or not isinstance(matched_rules, list)
+        or not all(isinstance(rule, str) for rule in matched_rules)
+        or not isinstance(reason, str)
+    ):
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: contrato de saída JSON inválido do runner Rust: {data!r}"
+        )
+
+    return DetectionVerdict(
+        verdict=verdict,
+        matched_rules=tuple(matched_rules),
+        reason=reason,
+    )
 
 
 RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
