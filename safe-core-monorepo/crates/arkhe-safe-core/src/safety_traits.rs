@@ -9,6 +9,14 @@ pub enum SafetyVerdict {
 #[async_trait]
 pub trait SafetyVerifier: Send + Sync {
     async fn verify(&self, action: &str, context: &str) -> SafetyVerdict;
+
+    async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
+        let mut verdicts = Vec::with_capacity(items.len());
+        for &(action, context) in items {
+            verdicts.push(self.verify(action, context).await);
+        }
+        verdicts
+    }
 }
 
 pub struct AlwaysAllow;

@@ -21,6 +21,18 @@ pub enum SafetyVerdict {
 pub trait SafetyVerifier: Send + Sync {
     /// Verifica se uma ação é segura.
     async fn verify(&self, action: &str, context: &str) -> SafetyVerdict;
+
+    /// Verifica um lote de pares `(action, context)` preservando a ordem de entrada.
+    ///
+    /// A implementação padrão delega sequencialmente para [`SafetyVerifier::verify`],
+    /// mantendo compatibilidade com todas as implementações existentes.
+    async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
+        let mut verdicts = Vec::with_capacity(items.len());
+        for &(action, context) in items {
+            verdicts.push(self.verify(action, context).await);
+        }
+        verdicts
+    }
 }
 
 /// Verificador que sempre aprova — útil para testes e modo dev.
