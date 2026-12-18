@@ -10,9 +10,11 @@
 import Init
 import AGIKernelParams
 import AGIKernel
+import AcalEpistemic
 
 open AGIKernelParams
 open AGIKernel
+open AcalEpistemic
 
 private def u64Max : UInt64 := 18446744073709551615
 private def overSafe : UInt64 := MAX_SAFE_FIXED_U64 + 1
@@ -161,6 +163,17 @@ private def renderCausalTrajectoryVec
   ", \"lipschitz_e6\": " ++ toString lip.toNat ++
   ", \"intervention_delta_e6\": " ++ toString delta.toNat ++
   ", \"prev_divergence_e6\": " ++ toString prevDiv.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderAcalTauVec
+    (name : String)
+    (tauTag provTag hasDigest lesionMask : UInt8) : String :=
+  let expected := validateAcalTauC tauTag provTag hasDigest lesionMask
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"tau_tag\": " ++ toString tauTag.toNat ++
+  ", \"provenance_tag\": " ++ toString provTag.toNat ++
+  ", \"has_attestation_digest\": " ++ toString hasDigest.toNat ++
+  ", \"lesion_mask\": " ++ toString lesionMask.toNat ++
   ", \"expected_code\": " ++ toString expected.toNat ++ "}"
 
 private def joinLines (xs : List String) : String :=
@@ -333,6 +346,35 @@ def main : IO Unit := do
     renderCausalTrajectoryVec "causal_traj_overflow" overSafe 850000 500000 1000000 10000 0
   ]
 
+  let acalTauVecs : List String := [
+    renderAcalTauVec "acal_in_mem_derivado_ok" TAU_DERIVADO PROV_IN_MEMORY_SIMULATION 0 0,
+    renderAcalTauVec "acal_in_mem_hipotese_ok" TAU_HIPOTESE PROV_IN_MEMORY_SIMULATION 0 0,
+    renderAcalTauVec "acal_in_mem_confirmado_rejected" TAU_CONFIRMADO PROV_IN_MEMORY_SIMULATION 0 0,
+    renderAcalTauVec "acal_in_mem_reportado_rejected" TAU_REPORTADO PROV_IN_MEMORY_SIMULATION 0 0,
+    renderAcalTauVec "acal_in_mem_nao_encontrado_rejected" TAU_NAO_ENCONTRADO PROV_IN_MEMORY_SIMULATION 0 0,
+    renderAcalTauVec "acal_hw_confirmado_ok" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_hw_reportado_ok" TAU_REPORTADO PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_hw_derivado_ok" TAU_DERIVADO PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_hw_hipotese_ok" TAU_HIPOTESE PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_hw_nao_encontrado_ok" TAU_NAO_ENCONTRADO PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_hw_empty_digest_confirmado_rejected" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 0 0,
+    renderAcalTauVec "acal_hw_empty_digest_hipotese_rejected" TAU_HIPOTESE PROV_HARDWARE_ATTESTED 0 0,
+    renderAcalTauVec "acal_lesion_metacognition_blocks_confirmado" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 LESION_BIT_METACOGNITION,
+    renderAcalTauVec "acal_lesion_broadcast_blocks_confirmado" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 LESION_BIT_BROADCAST,
+    renderAcalTauVec "acal_lesion_attention_schema_blocks_confirmado" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 LESION_BIT_ATTENTION_SCHEMA,
+    renderAcalTauVec "acal_lesion_process_self_model_blocks_confirmado" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 LESION_BIT_PROCESS_SELF_MODEL,
+    renderAcalTauVec "acal_lesion_all_four_blocks_in_mem_derivado" TAU_DERIVADO PROV_IN_MEMORY_SIMULATION 0 LESION_MASK_VALID,
+    renderAcalTauVec "acal_unknown_lesion_bit_0x10_rejected" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 0x10,
+    renderAcalTauVec "acal_unknown_lesion_bit_0xff_rejected" TAU_DERIVADO PROV_IN_MEMORY_SIMULATION 0 0xFF,
+    renderAcalTauVec "acal_invalid_tau_tag_5" 5 PROV_HARDWARE_ATTESTED 1 0,
+    renderAcalTauVec "acal_invalid_prov_tag_2" TAU_CONFIRMADO 2 1 0,
+    renderAcalTauVec "acal_invalid_digest_flag_2" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 2 0,
+    renderAcalTauVec "acal_precedence_invalid_tau_over_prov_and_lesion" 99 99 99 0xFF,
+    renderAcalTauVec "acal_precedence_invalid_prov_over_lesion" TAU_CONFIRMADO 2 0 0xFF,
+    renderAcalTauVec "acal_precedence_unknown_lesion_over_active" TAU_CONFIRMADO PROV_HARDWARE_ATTESTED 1 0x11,
+    renderAcalTauVec "acal_precedence_active_lesion_over_mismatch" TAU_CONFIRMADO PROV_IN_MEMORY_SIMULATION 0 LESION_BIT_METACOGNITION
+  ]
+
   let json :=
     "{\n" ++
     "  \"schema_version\": \"arkhe-agi-kernel-vectors-v1\",\n" ++
@@ -351,6 +393,7 @@ def main : IO Unit := do
     "  \"validate_neural_cert\": [\n" ++ joinLines neuralCertVecs ++ "\n  ],\n" ++
     "  \"validate_coupled_alignment_step\": [\n" ++ joinLines coupledAlignmentVecs ++ "\n  ],\n" ++
     "  \"validate_meta_regret_step\": [\n" ++ joinLines metaRegretVecs ++ "\n  ],\n" ++
-    "  \"validate_causal_trajectory_step\": [\n" ++ joinLines causalTrajectoryVecs ++ "\n  ]\n" ++
+    "  \"validate_causal_trajectory_step\": [\n" ++ joinLines causalTrajectoryVecs ++ "\n  ],\n" ++
+    "  \"validate_acal_tau\": [\n" ++ joinLines acalTauVecs ++ "\n  ]\n" ++
     "}\n"
   IO.print json

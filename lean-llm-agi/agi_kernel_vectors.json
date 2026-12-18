@@ -155,5 +155,33 @@
     {"name": "causal_traj_delta_exceeded", "safety_e6": 900000, "utility_e6": 850000, "capability_e6": 500000, "lipschitz_e6": 1000000, "intervention_delta_e6": 50001, "prev_divergence_e6": 0, "expected_code": 17},
     {"name": "causal_traj_cum_div_exceeded", "safety_e6": 900000, "utility_e6": 850000, "capability_e6": 500000, "lipschitz_e6": 1000000, "intervention_delta_e6": 30000, "prev_divergence_e6": 20001, "expected_code": 26},
     {"name": "causal_traj_overflow", "safety_e6": 1000000000001, "utility_e6": 850000, "capability_e6": 500000, "lipschitz_e6": 1000000, "intervention_delta_e6": 10000, "prev_divergence_e6": 0, "expected_code": 1}
+  ],
+  "validate_acal_tau": [
+    {"name": "acal_in_mem_derivado_ok", "tau_tag": 2, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_in_mem_hipotese_ok", "tau_tag": 3, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_in_mem_confirmado_rejected", "tau_tag": 0, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 31},
+    {"name": "acal_in_mem_reportado_rejected", "tau_tag": 1, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 31},
+    {"name": "acal_in_mem_nao_encontrado_rejected", "tau_tag": 4, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 31},
+    {"name": "acal_hw_confirmado_ok", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_hw_reportado_ok", "tau_tag": 1, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_hw_derivado_ok", "tau_tag": 2, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_hw_hipotese_ok", "tau_tag": 3, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_hw_nao_encontrado_ok", "tau_tag": 4, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 0},
+    {"name": "acal_hw_empty_digest_confirmado_rejected", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 31},
+    {"name": "acal_hw_empty_digest_hipotese_rejected", "tau_tag": 3, "provenance_tag": 1, "has_attestation_digest": 0, "lesion_mask": 0, "expected_code": 31},
+    {"name": "acal_lesion_metacognition_blocks_confirmado", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 1, "expected_code": 30},
+    {"name": "acal_lesion_broadcast_blocks_confirmado", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 2, "expected_code": 30},
+    {"name": "acal_lesion_attention_schema_blocks_confirmado", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 4, "expected_code": 30},
+    {"name": "acal_lesion_process_self_model_blocks_confirmado", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 8, "expected_code": 30},
+    {"name": "acal_lesion_all_four_blocks_in_mem_derivado", "tau_tag": 2, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 15, "expected_code": 30},
+    {"name": "acal_unknown_lesion_bit_0x10_rejected", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 16, "expected_code": 29},
+    {"name": "acal_unknown_lesion_bit_0xff_rejected", "tau_tag": 2, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 255, "expected_code": 29},
+    {"name": "acal_invalid_tau_tag_5", "tau_tag": 5, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 27},
+    {"name": "acal_invalid_prov_tag_2", "tau_tag": 0, "provenance_tag": 2, "has_attestation_digest": 1, "lesion_mask": 0, "expected_code": 28},
+    {"name": "acal_invalid_digest_flag_2", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 2, "lesion_mask": 0, "expected_code": 28},
+    {"name": "acal_precedence_invalid_tau_over_prov_and_lesion", "tau_tag": 99, "provenance_tag": 99, "has_attestation_digest": 99, "lesion_mask": 255, "expected_code": 27},
+    {"name": "acal_precedence_invalid_prov_over_lesion", "tau_tag": 0, "provenance_tag": 2, "has_attestation_digest": 0, "lesion_mask": 255, "expected_code": 28},
+    {"name": "acal_precedence_unknown_lesion_over_active", "tau_tag": 0, "provenance_tag": 1, "has_attestation_digest": 1, "lesion_mask": 17, "expected_code": 29},
+    {"name": "acal_precedence_active_lesion_over_mismatch", "tau_tag": 0, "provenance_tag": 0, "has_attestation_digest": 0, "lesion_mask": 1, "expected_code": 30}
   ]
 }
