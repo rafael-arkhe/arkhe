@@ -59,7 +59,7 @@ def acalIpcSchemaVersion : String := "acal-ipc/v2"
 
 /-- Verifica se uma cadeia de caracteres contém ao menos um caractere não-espaço. -/
 def hasNonWhitespaceChar (s : String) : Bool :=
-  s.any (fun c => !c.isWhitespace)
+  s.toList.any (fun c => !c.isWhitespace)
 
 namespace AcalProvenance
 
@@ -93,5 +93,105 @@ def isValidAcalClaim
     (tauStatus : TauEpistemicStatus)
     (seedCount : Nat) : Bool :=
   provenance.validateTau tauStatus && hasSufficientSeeds seedCount
+
+-- ============================================================================
+-- TEOREMAS ESTRUTURAIS FAIL-CLOSED (SEM AXIOMAS FENOMENAIS, ZERO `sorry`)
+-- ============================================================================
+
+/-- Regra fail-closed central: simulação em memória NUNCA pode emitir `CONFIRMADO`. -/
+theorem inMemory_confirmado_rejected :
+    AcalProvenance.validateTau .inMemorySimulation .confirmado = false := by
+  decide
+
+/-- Simulação em memória rejeita `REPORTADO` em modo fail-closed. -/
+theorem inMemory_reportado_rejected :
+    AcalProvenance.validateTau .inMemorySimulation .reportado = false := by
+  decide
+
+/-- Simulação em memória rejeita `NÃO ENCONTRADO` em modo fail-closed. -/
+theorem inMemory_naoEncontrado_rejected :
+    AcalProvenance.validateTau .inMemorySimulation .naoEncontrado = false := by
+  decide
+
+/-- Simulação em memória aceita `DERIVADO`. -/
+theorem inMemory_derivado_accepted :
+    AcalProvenance.validateTau .inMemorySimulation .derivado = true := by
+  decide
+
+/-- Simulação em memória aceita `HIPÓTESE`. -/
+theorem inMemory_hipotese_accepted :
+    AcalProvenance.validateTau .inMemorySimulation .hipotese = true := by
+  decide
+
+/-- Caracterização exata: `inMemorySimulation` é válido se, e somente se,
+    o rótulo `τ` for `DERIVADO` ou `HIPÓTESE`. -/
+theorem inMemory_only_derivado_or_hipotese (tauStatus : TauEpistemicStatus) :
+    AcalProvenance.validateTau .inMemorySimulation tauStatus = true ↔
+      (tauStatus = .derivado ∨ tauStatus = .hipotese) := by
+  cases tauStatus <;> decide
+
+/-- Atestação de hardware com digest vazio falha fechado para qualquer rótulo `τ`. -/
+theorem hardware_empty_digest_rejected (tauStatus : TauEpistemicStatus) :
+    AcalProvenance.validateTau (.hardwareAttested "") tauStatus = false := by
+  cases tauStatus <;> decide
+
+/-- Atestação de hardware com digest composto apenas por espaços falha fechado. -/
+theorem hardware_whitespace_digest_rejected (tauStatus : TauEpistemicStatus) :
+    AcalProvenance.validateTau (.hardwareAttested "   ") tauStatus = false := by
+  cases tauStatus <;> decide
+
+/-- Atestação de hardware com digest não vazio é aceita para qualquer rótulo `τ`. -/
+theorem hardware_nonempty_digest_accepted
+    (digest : String)
+    (tauStatus : TauEpistemicStatus)
+    (h_nonempty : hasNonWhitespaceChar digest = true) :
+    AcalProvenance.validateTau (.hardwareAttested digest) tauStatus = true := by
+  simpa [AcalProvenance.validateTau] using h_nonempty
+
+/-- Nenhum estado pode atingir `CONFIRMADO` sem proveniência `hardwareAttested`
+    com `attestationDigest` não vazio (sem promoção indevida de simulação em memória). -/
+theorem confirmado_requires_hardware_attested (provenance : AcalProvenance) :
+    AcalProvenance.validateTau provenance .confirmado = true →
+      ∃ digest, provenance = .hardwareAttested digest ∧ hasNonWhitespaceChar digest = true := by
+  cases provenance with
+  | inMemorySimulation =>
+    intro h
+    simp [AcalProvenance.validateTau] at h
+  | hardwareAttested digest =>
+    intro h
+    exact ⟨digest, rfl, by simpa [AcalProvenance.validateTau] using h⟩
+
+/-- Qualquer experimento com menos de 20 seeds (`n < minBaselineSeeds`) falha fechado. -/
+theorem insufficient_seeds_rejected (n : Nat) (h : n < minBaselineSeeds) :
+    hasSufficientSeeds n = false := by
+  unfold hasSufficientSeeds
+  exact decide_eq_false (Nat.not_le.mpr h)
+
+/-- O piso exato `n = 20` satisfaz o requisito mínimo de seeds. -/
+theorem min_baseline_seeds_sufficient :
+    hasSufficientSeeds minBaselineSeeds = true := by
+  decide
+
+/-- A configuração canônica (`n = 32`) satisfaz o requisito mínimo de seeds (`32 >= 20`). -/
+theorem canonical_seeds_sufficient :
+    hasSufficientSeeds canonicalBaselineSeeds = true := by
+  decide
+
+/-- Qualquer reivindicação ACAL com `inMemorySimulation + CONFIRMADO` é rejeitada
+    independentemente da quantidade de seeds `n`. -/
+theorem acal_claim_fail_closed_in_memory_confirmado (n : Nat) :
+    isValidAcalClaim .inMemorySimulation .confirmado n = false := by
+  simp [isValidAcalClaim, AcalProvenance.validateTau]
+
+/-- Toda reivindicação ACAL válida exige simultaneamente `validateTau = true` e `n >= 20`. -/
+theorem acal_claim_requires_min_seeds
+    (provenance : AcalProvenance)
+    (tauStatus : TauEpistemicStatus)
+    (n : Nat)
+    (h : isValidAcalClaim provenance tauStatus n = true) :
+    provenance.validateTau tauStatus = true ∧ minBaselineSeeds ≤ n := by
+  unfold isValidAcalClaim hasSufficientSeeds at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h
 
 end Arkhe.AcalTau
