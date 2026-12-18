@@ -473,8 +473,8 @@ mod tests {
         assert_eq!(Tau::Confirmado.to_string(), "CONFIRMADO");
         assert_eq!(Tau::Reportado.to_string(), "REPORTADO");
         assert_eq!(Tau::Derivado.to_string(), "DERIVADO");
-        assert_eq!(Tau::Hipotese.to_string(), "HIPOTESE");
-        assert_eq!(Tau::NaoEncontrado.to_string(), "NAO_ENCONTRADO");
+        assert_eq!(Tau::Hipotese.to_string(), "HIPÓTESE");
+        assert_eq!(Tau::NaoEncontrado.to_string(), "NÃO ENCONTRADO");
         assert!(Tau::Confirmado.requires_evidence());
         assert!(Tau::Reportado.requires_evidence());
         assert!(!Tau::Derivado.requires_evidence());
