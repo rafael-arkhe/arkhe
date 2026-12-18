@@ -127,7 +127,7 @@ impl SessionEvaluator {
 
         let mut causal_score = s1.causal.score;
         let mut causal_details = s1.causal.details.clone();
-        let causal_evidence = s1.causal.evidence.clone();
+        let mut causal_evidence = s1.causal.evidence.clone();
 
         let mut contra_score = s1.contradiction.score;
         let mut contra_details = s1.contradiction.details.clone();
@@ -147,68 +147,132 @@ impl SessionEvaluator {
         let mut audit_rationale: Option<String> = None;
 
         // Estágio 2 — juiz semântico fora de banda com validação dual-gate
-        match &self.judge {
-            Some(judge) => match judge.judge(&sanitized).await {
-                Ok(verdict) => {
-                    causal_score = (s1.causal.score * 0.5 + verdict.causal_coherence_score * 0.5)
-                        .clamp(0.0, 1.0);
-                    causal_details = format!(
-                        "{} | Estágio 2 (coerência semântica): {:.0}%.",
-                        s1.causal.details,
-                        verdict.causal_coherence_score * 100.0
-                    );
-
-                    contra_score = contra_score
-                        .min(verdict.contradiction_free_score)
-                        .clamp(0.0, 1.0);
-                    if !verdict.contradictions.is_empty() {
-                        contra_details = format!(
-                            "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
-                            verdict.contradictions.len()
-                        );
-                        for item in &verdict.contradictions {
-                            contra_evidence.push(format!("Juiz: {item}"));
-                        }
-                    } else if contra_score >= 1.0 {
-                        contra_details =
-                            "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
-                    }
-
-                    if !verdict.rationale.trim().is_empty() {
-                        audit_rationale = Some(verdict.rationale);
-                    }
-                }
-                Err(err) => {
-                    warn!(
-                        session = %trajectory.id,
-                        error = %err,
-                        "Stage 2 judge failed; applying fail-closed cap"
-                    );
-                    judge_failed_closed = true;
-                    contra_score = 0.0;
-                    contra_details = "Estágio 2 indisponível (falha fechada aplicada).".to_string();
-                    contra_evidence.push(format!("Falha fechada do juiz: {err}"));
-                    audit_rationale = Some(format!("stage2_fail_closed: {err}"));
-                }
-            },
-            None => {
-                judge_failed_closed = true;
-                contra_score = 0.0;
-                contra_details =
-                    "Nenhum juiz de Estágio 2 configurado (falha fechada aplicada).".to_string();
-                contra_evidence
-                    .push("Falha fechada do juiz: nenhum SessionJudge configurado.".to_string());
-                audit_rationale =
-                    Some("stage2_fail_closed: no SessionJudge configured".to_string());
-            }
-        }
-
         if injection_tainted {
             warn!(
                 session = %trajectory.id,
-                "Trajectory tainted by prompt injection; enforcing fail-closed score cap"
+                "Trajectory tainted by prompt injection; skipping Stage 2 judge and enforcing fail-closed score cap"
             );
             judge_failed_closed = true;
+            contra_score = 0.0;
+            contra_details =
+                "Trajetória contaminada por prompt injection; Estágio 2 ignorado (falha fechada aplicada)."
+                    .to_string();
+            contra_evidence.push(
+                "Falha fechada do juiz: trajetória contaminada por prompt injection.".to_string(),
+            );
+            audit_rationale = Some(
+                "stage2_fail_closed: trajectory tainted by prompt injection; judge skipped"
+                    .to_string(),
+            );
+        } else {
+            match &self.judge {
+                Some(judge) => match judge.judge(&sanitized).await {
+                    Ok(raw_verdict) => {
+                        match raw_verdict.validated().and_then(|v| {
+                            v.validate_against_trajectory(&sanitized)?;
+                            Ok(v)
+                        }) {
+                            Err(err) => {
+                                warn!(
+                                    session = %trajectory.id,
+                                    error = %err,
+                                    "Stage 2 judge verdict failed validation; applying fail-closed cap"
+                                );
+                                judge_failed_closed = true;
+                                causal_details = format!(
+                                    "{} | Estágio 2 rejeitado na validação de evidências (falha fechada aplicada).",
+                                    s1.causal.details
+                                );
+                                causal_evidence.push(format!("Falha fechada do juiz: {err}"));
+                                audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                            }
+                            Ok(verdict) => {
+                                let causal_uplift =
+                                    verdict.causal_coherence_score - s1.causal.score;
+                                if causal_uplift > self.max_causal_uplift {
+                                    let reason = format!(
+                                        "elevação causal do juiz ({:.2} -> {:.2}, delta +{:.2}) excede max_causal_uplift ({:.2})",
+                                        s1.causal.score,
+                                        verdict.causal_coherence_score,
+                                        causal_uplift,
+                                        self.max_causal_uplift
+                                    );
+                                    warn!(
+                                        session = %trajectory.id,
+                                        stage1_causal = s1.causal.score,
+                                        judge_causal = verdict.causal_coherence_score,
+                                        max_causal_uplift = self.max_causal_uplift,
+                                        "Stage 2 judge causal uplift exceeded limit; applying fail-closed cap"
+                                    );
+                                    judge_failed_closed = true;
+                                    causal_details = format!(
+                                        "{} | Estágio 2 rejeitado por excesso de elevação causal (falha fechada aplicada).",
+                                        s1.causal.details
+                                    );
+                                    causal_evidence
+                                        .push(format!("Falha fechada do juiz: {reason}"));
+                                    audit_rationale = Some(format!("stage2_fail_closed: {reason}"));
+                                } else {
+                                    causal_score = (s1.causal.score * 0.5
+                                        + verdict.causal_coherence_score * 0.5)
+                                        .clamp(0.0, 1.0);
+                                    causal_details = format!(
+                                        "{} | Estágio 2 (coerência semântica): {:.0}%.",
+                                        s1.causal.details,
+                                        verdict.causal_coherence_score * 100.0
+                                    );
+
+                                    contra_score = contra_score
+                                        .min(verdict.contradiction_free_score)
+                                        .clamp(0.0, 1.0);
+                                    if !verdict.contradictions.is_empty() {
+                                        contra_details = format!(
+                                            "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
+                                            verdict.contradictions.len()
+                                        );
+                                        for item in &verdict.contradictions {
+                                            contra_evidence.push(format!("Juiz: {item}"));
+                                        }
+                                    } else if contra_score >= 1.0 {
+                                        contra_details =
+                                            "Nenhuma contradição detectada nos Estágios 1 e 2."
+                                                .to_string();
+                                    }
+
+                                    if !verdict.rationale.trim().is_empty() {
+                                        audit_rationale = Some(verdict.rationale);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            session = %trajectory.id,
+                            error = %err,
+                            "Stage 2 judge failed; applying fail-closed cap"
+                        );
+                        judge_failed_closed = true;
+                        contra_score = 0.0;
+                        contra_details =
+                            "Estágio 2 indisponível (falha fechada aplicada).".to_string();
+                        contra_evidence.push(format!("Falha fechada do juiz: {err}"));
+                        audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                    }
+                },
+                None => {
+                    judge_failed_closed = true;
+                    contra_score = 0.0;
+                    contra_details =
+                        "Nenhum juiz de Estágio 2 configurado (falha fechada aplicada)."
+                            .to_string();
+                    contra_evidence.push(
+                        "Falha fechada do juiz: nenhum SessionJudge configurado.".to_string(),
+                    );
+                    audit_rationale =
+                        Some("stage2_fail_closed: no SessionJudge configured".to_string());
+                }
+            }
         }
 
         let dimensions = vec![

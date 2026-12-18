@@ -16,7 +16,7 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use thiserror::Error;
@@ -317,7 +317,31 @@ impl JudgeVerdict {
         &self,
         trajectory: &SanitizedTrajectory,
     ) -> Result<(), JudgeError> {
-        let _ = trajectory;
+        if !trajectory.turns.is_empty() && self.evidence_turn_ids.is_empty() {
+            return Err(JudgeError::InvalidResponse(
+                "evidence_turn_ids não pode ser vazio para trajetória não vazia".to_string(),
+            ));
+        }
+
+        let valid_turn_ids: HashSet<&str> = trajectory
+            .turns
+            .iter()
+            .map(|turn| turn.id.as_str())
+            .collect();
+
+        for id in &self.evidence_turn_ids {
+            if id.trim().is_empty() {
+                return Err(JudgeError::InvalidResponse(
+                    "evidence_turn_ids contém identificador de turno vazio".to_string(),
+                ));
+            }
+            if !valid_turn_ids.contains(id.as_str()) {
+                return Err(JudgeError::InvalidResponse(format!(
+                    "evidence_turn_ids contém identificador de turno inexistente na trajetória: `{id}`"
+                )));
+            }
+        }
+
         Ok(())
     }
 }
@@ -411,7 +435,9 @@ impl SessionJudge for InferenceSessionJudge {
                 JudgeError::Unavailable(e.to_string())
             })?;
 
-        parse_judge_verdict(&response.content)
+        let verdict = parse_judge_verdict(&response.content)?;
+        verdict.validate_against_trajectory(trajectory)?;
+        Ok(verdict)
     }
 }
 
