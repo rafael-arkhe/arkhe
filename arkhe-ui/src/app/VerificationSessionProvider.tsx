@@ -13,9 +13,9 @@ import {
 } from 'react';
 
 import type { MappedError, OvbErrorCategory } from './error-mapper';
-import type { AttachedFileMeta } from './intake-parser';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import type { LegacyAttachedFile } from './verification/LegacyAttestationPanel';
 import type { VerdictInputSnapshot } from './verification/useVerdictStaleness';
 import type { AttestationReport, OvbVerificationReport } from './verify-adapter';
 import { defaultWorkerPoolConcurrency, type VerifyWorkerPool } from './verify-worker-pool';
@@ -110,8 +110,8 @@ export interface OvbSessionController {
 export interface LegacyAttestationSessionController {
   attestationJson: string;
   setAttestationJson: Dispatch<SetStateAction<string>>;
-  attachedFiles: AttachedFileMeta[];
-  setAttachedFiles: Dispatch<SetStateAction<AttachedFileMeta[]>>;
+  attachedFiles: LegacyAttachedFile[];
+  setAttachedFiles: Dispatch<SetStateAction<LegacyAttachedFile[]>>;
   intakeErrors: string[];
   setIntakeErrors: Dispatch<SetStateAction<string[]>>;
   intakeAnnouncement: string;
@@ -418,7 +418,7 @@ export function useLegacyAttestationSessionController(
   initialAttestationJson = VALID_SAMPLE_ATTESTATION_JSON,
 ): LegacyAttestationSessionController {
   const [attestationJson, setAttestationJson] = useState(initialAttestationJson);
-  const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<LegacyAttachedFile[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [verifying, setVerifying] = useState(false);

@@ -186,7 +186,6 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
             hideTrustRootEditor={true}
             trustRootProfilesSlot={
               <ActiveTrustRootStrip

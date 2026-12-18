@@ -121,12 +121,14 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     // Start Evidence Anchor mTLS server
     let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let anc_addr = anc_listener.local_addr().unwrap();
-    let anc_svc = EvidenceAnchorGrpcService::new(
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
         anc_key.clone(),
-        rt_key.verifying_key(),
+        vec![rt_key.verifying_key()],
+        1,
         vec!["runtime.arkhe.local".into()],
         Arc::new(LocalDevSimulatorClient::new()),
-    );
+    )
+    .unwrap();
     tokio::spawn(async move {
         Server::builder()
             .tls_config(anc_tls.server_tls_config())
@@ -269,6 +271,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
             protocol_version: PROTOCOL_VERSION.into(),
             envelope: Some(env),
             receipt: Some(rcpt),
+            attestations: vec![],
         })
         .await
         .unwrap()
@@ -331,12 +334,14 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
 
     let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let anc_addr = anc_listener.local_addr().unwrap();
-    let anc_svc = EvidenceAnchorGrpcService::new(
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
         anc_key,
-        rt_key.verifying_key(),
+        vec![rt_key.verifying_key()],
+        1,
         vec!["runtime.arkhe.local".into()],
         Arc::new(LocalDevSimulatorClient::new()),
-    );
+    )
+    .unwrap();
     tokio::spawn(async move {
         Server::builder()
             .tls_config(anc_tls.server_tls_config())
@@ -508,6 +513,7 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
             protocol_version: PROTOCOL_VERSION.into(),
             envelope: Some(forged_env),
             receipt: Some(trusted_rcpt),
+            attestations: vec![],
         })
         .await
         .unwrap_err();
@@ -519,11 +525,167 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
             protocol_version: PROTOCOL_VERSION.into(),
             envelope: Some(trusted_env),
             receipt: Some(forged_rcpt),
+            attestations: vec![],
         })
         .await
         .unwrap_err();
     assert_eq!(err_forged_rcpt.code(), tonic::Code::PermissionDenied);
     assert!(err_forged_rcpt.message().contains("untrusted signer"));
+}
+
+#[tokio::test]
+async fn mtls_evidence_anchor_enforces_multi_hub_quorum() {
+    use arkhe_federation_proto::{sign_attestation, CrossValidationAttestation};
+
+    let pki = TestPki::new();
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let anc_key = SigningKey::from_bytes(&[70u8; 32]);
+    let hub1_key = SigningKey::from_bytes(&[71u8; 32]);
+    let hub2_key = SigningKey::from_bytes(&[72u8; 32]);
+    let hub3_key = SigningKey::from_bytes(&[73u8; 32]);
+
+    // Fail-closed config checks: k==0, k>n, duplicate keys.
+    assert!(EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![hub1_key.verifying_key(), hub2_key.verifying_key()],
+        0,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .is_err());
+    assert!(EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![hub1_key.verifying_key(), hub2_key.verifying_key()],
+        3,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .is_err());
+    assert!(EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![hub1_key.verifying_key(), hub1_key.verifying_key()],
+        2,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .is_err());
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![
+            hub1_key.verifying_key(),
+            hub2_key.verifying_key(),
+            hub3_key.verifying_key(),
+        ],
+        2,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap();
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: vec![0x11; 32],
+        payload_digest: vec![0x22; 32],
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![vec![0x33; 32]],
+        tenant_id: "tenant-quorum".into(),
+        anchored_checkpoint_hash: vec![],
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_evidence(&mut env, &hub1_key);
+
+    let mut rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-quorum-1".into(),
+        intent_digest: vec![0x11; 32],
+        proposal_digest: vec![0x22; 32],
+        verdict_digest: vec![0x33; 32],
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        evidence_anchor_digest: vec![],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_005,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_receipt(&mut rcpt, &hub1_key);
+
+    let make_att = |hub_id: &str, region_id: &str, key: &SigningKey| {
+        let mut att = CrossValidationAttestation {
+            protocol_version: PROTOCOL_VERSION.into(),
+            hub_id: hub_id.into(),
+            region_id: region_id.into(),
+            subject_digest: vec![0x22; 32],
+            approved: true,
+            verdict_code: AgiVerdictCode::Ok as i32,
+            attested_at_unix: 1_735_000_004,
+            canonical_digest: vec![],
+            signer_public_key: vec![],
+            signature: vec![],
+        };
+        sign_attestation(&mut att, key);
+        att
+    };
+
+    let att1 = make_att("hub-1", "us-east-1", &hub1_key);
+    let att2 = make_att("hub-2", "eu-west-1", &hub2_key);
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch);
+
+    // 1 attestation (or duplicate signer) must fail closed with QUORUM_NOT_MET.
+    let err_single = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env.clone()),
+            receipt: Some(rcpt.clone()),
+            attestations: vec![att1.clone(), att1.clone()],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_single.code(), tonic::Code::FailedPrecondition);
+    assert!(err_single.message().contains("QUORUM_NOT_MET"));
+
+    // 2 distinct trusted hub attestations satisfy 2-of-3 quorum and succeed.
+    let resp = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env),
+            receipt: Some(rcpt),
+            attestations: vec![att1, att2],
+        })
+        .await
+        .expect("2-of-3 quorum anchor must succeed")
+        .into_inner();
+    verify_anchor_response(&resp, &anc_key.verifying_key()).unwrap();
 }
 
 #[test]

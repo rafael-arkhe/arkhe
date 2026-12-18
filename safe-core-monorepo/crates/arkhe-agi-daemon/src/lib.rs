@@ -40,8 +40,9 @@ pub mod provenance;
 
 pub use attestation::{
     compute_canonical_payload_digest, compute_intent_hash, compute_tool_arguments_hash,
-    AttestationSource, AttestationVerifier, AttestationVerifierConfig, CanonicalPayloadDigest,
-    MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
+    AttestationSource, AttestationVerifier, AttestationVerifierConfig,
+    CanonicalMetricAttestationPayload, CanonicalPayloadDigest, MeasuredRsiDelta,
+    PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
     default_rsi_registry_path, AttestedDryRunVerifier, CognitiveProposal, CognitiveStage,
