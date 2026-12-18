@@ -614,3 +614,28 @@ def test_safety_kernel_gate_python_lock_contention_fails_closed():
     assert contended["ratio"] == 0.0
     assert contended["entropy"] == 1.0
     assert gate.measurement_count == before_measurements
+
+
+def test_orchestrator_c_gate_custom_threshold_consistency():
+    """SafetyKernelGate respeita target_ratio - tolerance customizado abaixo do padrão."""
+    gate = SafetyKernelGate(target_ratio=0.50, tolerance=0.01)
+
+    mid = gate.step(0.55, 1.0, 0.55, 0.45, time_ms=10.0, dt_us=0)
+    assert mid["halted"] is False
+    assert mid["status"] == "OK"
+    assert mid["watchdog_tripped"] is False
+    assert mid["ratio"] == pytest.approx(0.55)
+    assert mid["veto_count"] == 0
+    assert mid["measurement_count"] == 1
+    assert gate.veto_count == 0
+    assert gate.measurement_count == 1
+
+    low = gate.step(0.30, 1.0, 0.30, 0.70, time_ms=20.0, dt_us=0)
+    assert low["halted"] is False
+    assert low["status"] == "VETO_RECOVERED"
+    assert low["watchdog_tripped"] is False
+    assert low["ratio"] >= 0.50
+    assert low["veto_count"] == 1
+    assert low["measurement_count"] == 2
+    assert gate.veto_count == 1
+    assert gate.measurement_count == 2
