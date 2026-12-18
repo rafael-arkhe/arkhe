@@ -9,12 +9,18 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod canonical_receipt;
 pub mod error;
 pub mod hash;
 pub mod memory_traits;
 pub mod safety;
 pub mod typed_value;
 
+pub use canonical_receipt::{
+    encode_canonical_jcs, hash_canonical_jcs, sign_canonical_jcs_deterministic,
+    verify_canonical_jcs, BasisPoints, CanonicalReceiptError, CanonicalReceiptPayload, MicroUnit,
+    SignedCanonicalReceipt, BASIS_POINTS_SCALE, MICRO_UNIT_SCALE,
+};
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{AgentMemory, InMemoryAgentMemory, MemoryEntry, MemoryLayer};
 pub use safety::{AlwaysAllowVerifier, AlwaysRejectVerifier, SafetyVerdict, SafetyVerifier};
