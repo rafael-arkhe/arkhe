@@ -20,6 +20,12 @@ pub struct TemporalBlock {
     pub signature: [u8; 64],
 }
 
+impl TemporalBlock {
+    pub fn try_from_bytes(_data: &[u8]) -> Option<Self> {
+        None
+    }
+}
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct ChainHeader {
@@ -120,9 +126,12 @@ impl TemporalHashChain {
         }
     }
 
-    pub fn import_genesis(&mut self, genesis_addr: u64) {
+    pub fn import_genesis(&mut self, genesis_bytes: &[u8]) -> bool {
+        if genesis_bytes.len() < core::mem::size_of::<TemporalBlock>() {
+            return false;
+        }
         unsafe {
-            let genesis: &TemporalBlock = &*(genesis_addr as *const TemporalBlock);
+            let genesis: &TemporalBlock = &*(genesis_bytes.as_ptr() as *const TemporalBlock);
             let hash = self.calculate_block_hash(genesis);
             self.header.genesis_hash = hash;
             self.header.head_hash = hash;
@@ -133,6 +142,7 @@ impl TemporalHashChain {
                 is_valid: true,
             });
         }
+        true
     }
 
     pub fn add_block(&mut self, data: &[u8]) -> [u8; 32] {

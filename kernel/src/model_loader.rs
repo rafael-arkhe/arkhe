@@ -46,8 +46,14 @@ pub struct ModelCheckpoint {
     pub created_at_ns: u64,
 }
 
+impl ModelCheckpoint {
+    pub fn try_from_bytes(_data: &[u8]) -> Option<Self> {
+        None
+    }
+}
+
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum QuantizationType {
     FP32 = 0,
     FP16 = 1,
@@ -57,6 +63,23 @@ pub enum QuantizationType {
     FP8_E4M3 = 4,
     FP4 = 5,
     NF4 = 6,
+}
+
+impl TryFrom<u8> for QuantizationType {
+    type Error = ();
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::FP32),
+            1 => Ok(Self::FP16),
+            2 => Ok(Self::BF16),
+            3 => Ok(Self::INT8),
+            4 => Ok(Self::FP8_E4M3),
+            5 => Ok(Self::FP4),
+            6 => Ok(Self::NF4),
+            _ => Err(()),
+        }
+    }
 }
 
 #[repr(C)]
@@ -112,10 +135,14 @@ impl ModelLoader {
         }
     }
 
-    pub fn load_checkpoint(&mut self, checkpoint_addr: u64) -> bool {
+    pub fn load_checkpoint(&mut self, checkpoint_bytes: &[u8]) -> bool {
+        if checkpoint_bytes.len() < core::mem::size_of::<ModelCheckpoint>() {
+            return false;
+        }
         self.state.phase = AtomicU8::new(LoadPhase::Distributing as u8);
         unsafe {
-            let checkpoint: &ModelCheckpoint = &*(checkpoint_addr as *const ModelCheckpoint);
+            let checkpoint: &ModelCheckpoint =
+                &*(checkpoint_bytes.as_ptr() as *const ModelCheckpoint);
             self.checkpoint = Some(*checkpoint);
             self.state.total_parameters = checkpoint.parameter_count;
             self.state.total_layers = self.calculate_layers(checkpoint.parameter_count);
