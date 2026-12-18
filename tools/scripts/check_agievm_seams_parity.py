@@ -360,21 +360,15 @@ def check_parity(
 
         eval_s6_block = _extract_top_level_block(ag_source, r"^def\s+evaluateSeamS6\b")
         if eval_s6_block is None:
-            errors.append(
-                f"{action_gate_path}: definição `def evaluateSeamS6` não encontrada"
-            )
+            errors.append(f"{action_gate_path}: definição `def evaluateSeamS6` não encontrada")
         elif exec_action_block is not None and "evaluateSeamS6" not in exec_action_block:
             errors.append(
                 f"{action_gate_path}: `executeAction` deve invocar `evaluateSeamS6` antes de `safetyPlane.evaluateAction`"
             )
 
-        s6_hold_thm = _extract_top_level_block(
-            ag_source, r"^theorem\s+s6_hold_zero_chat_calls\b"
-        )
+        s6_hold_thm = _extract_top_level_block(ag_source, r"^theorem\s+s6_hold_zero_chat_calls\b")
         if s6_hold_thm is None:
-            errors.append(
-                f"{action_gate_path}: teorema `s6_hold_zero_chat_calls` não encontrado"
-            )
+            errors.append(f"{action_gate_path}: teorema `s6_hold_zero_chat_calls` não encontrado")
         else:
             if ".WARDEN_HOLD" not in s6_hold_thm or "chat_calls = 0" not in s6_hold_thm:
                 errors.append(
