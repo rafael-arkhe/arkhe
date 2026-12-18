@@ -59,6 +59,7 @@ export interface PendingDropzoneTrustRoot {
 export interface TrustRootSelectorProps {
   builtInPresets?: readonly TrustRootProfile[];
   customProfiles?: readonly TrustRootProfile[];
+  sessionProfiles?: readonly TrustRootProfile[];
   activeProfile?: TrustRootProfile;
   trustRootJson?: string;
   trustRootInputId?: string;
@@ -109,6 +110,7 @@ function parseFallbackKeyFingerprints(json: string): string[] {
 export function TrustRootSelector({
   builtInPresets: propBuiltInPresets,
   customProfiles: propCustomProfiles,
+  sessionProfiles: propSessionProfiles,
   activeProfile: propActiveProfile,
   trustRootJson: propTrustRootJson,
   trustRootInputId: propTrustRootInputId,
@@ -144,6 +146,7 @@ export function TrustRootSelector({
 
   const builtInPresets = propBuiltInPresets ?? ctx?.presets ?? getBuiltInTrustRootPresets(catalog);
   const customProfiles = propCustomProfiles ?? ctx?.customProfiles ?? [];
+  const sessionProfiles = propSessionProfiles ?? ctx?.sessionProfiles ?? [];
   const activeProfile = propActiveProfile ?? ctx?.activeProfile ?? getDefaultPreset(catalog);
   const storageNotice = propStorageNotice !== undefined ? propStorageNotice : (ctx?.notice ?? null);
 
@@ -508,6 +511,11 @@ export function TrustRootSelector({
             {builtInPresets.map((preset) => (
               <option key={preset.id} value={preset.id}>
                 {preset.name}
+              </option>
+            ))}
+            {sessionProfiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
               </option>
             ))}
             {customProfiles.map((profile) => (
