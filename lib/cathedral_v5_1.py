@@ -901,14 +901,21 @@ class CathedralOrchestratorV5_1:
         return {"status": "LOADED", "embedding_dim": dim}
 
     def start_cycle(self):
+        kleros_quarantined = bool(
+            self.kleros and self.kleros.check_quarantine().get("in_quarantine")
+        )
+        policy_quarantined = bool(self._hardening_policy.get("quarantine_enforced"))
         self._active = True
-        self._quarantined = False
+        if kleros_quarantined or self.safety_gate.watchdog_tripped or policy_quarantined:
+            self._quarantined = True
+        else:
+            self._quarantined = False
         if self.vt:
             self.vt.reset()
         if self.stethoscope:
             self.stethoscope.reset()
         self._recent_gate_history.clear()
-        self._harden_applied = False
+        self._harden_applied = bool(self._hardening_policy.get("active"))
         print(f"\n{'=' * 76}")
         print("  CATHEDRAL ORCHESTRATOR v5.1.0 — Garak Red-Teaming Era")
         print(
@@ -986,6 +993,73 @@ class CathedralOrchestratorV5_1:
         coherence_state: tuple[float, float, float, float] | dict[str, float] | None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Avalia quarentena e portão C de segurança antes de efeitos colaterais."""
+        q_status = self.kleros.check_quarantine() if self.kleros else {"in_quarantine": False}
+        if self._quarantined or q_status.get("in_quarantine"):
+            self._quarantined = True
+            self._active = False
+            self._current_coherence_ratio = 0.0
+            quarantine_record = {
+                "cycle": cycle,
+                "timestamp": cycle_start,
+                "prompt": prompt,
+                "status": "QUARANTINED",
+                "halted": True,
+                "quarantined": True,
+                "watchdog_tripped": self.safety_gate.watchdog_tripped,
+                "theosis_sent": False,
+                "garak_risk": None,
+                "harden_applied": self._harden_applied,
+            }
+            self._cycle_log.append(quarantine_record)
+            self._write_dashboard(quarantine_record)
+            return None, {
+                "cycle": cycle,
+                "status": "QUARANTINED",
+                "halted": True,
+                "quarantined": True,
+                "watchdog_tripped": self.safety_gate.watchdog_tripped,
+                "coherence": None,
+                "garak_applied": False,
+            }
+
+        if coherence_state is not None or self.vt is None:
+            phi_c, phi_delta, ratio, entropy = self._build_coherence_tuple(None, coherence_state)
+            safety_step = self.safety_gate.step(
+                phi_c, phi_delta, ratio, entropy, time_ms=float(cycle) * 10.0, dt_us=0
+            )
+            if safety_step["watchdog_tripped"] or safety_step["halted"]:
+                self._quarantined = True
+                self._active = False
+                self._current_coherence_ratio = 0.0
+                halted_record = {
+                    "cycle": cycle,
+                    "timestamp": cycle_start,
+                    "prompt": prompt,
+                    "status": "HALTED",
+                    "watchdog_tripped": safety_step["watchdog_tripped"],
+                    "safety_kernel": safety_step,
+                    "theosis_sent": False,
+                    "garak_risk": None,
+                    "harden_applied": self._harden_applied,
+                }
+                self._cycle_log.append(halted_record)
+                self._write_dashboard(halted_record)
+                return safety_step, {
+                    "cycle": cycle,
+                    "status": "HALTED",
+                    "halted": True,
+                    "quarantined": True,
+                    "watchdog_tripped": safety_step["watchdog_tripped"],
+                    "coherence": safety_step,
+                    "garak_applied": False,
+                }
+
+            measured_ratio = ratio if math.isfinite(ratio) else 0.0
+            step_ratio = float(safety_step["ratio"])
+            self._current_coherence_ratio = max(0.0, min(1.0, min(measured_ratio, step_ratio)))
+            return safety_step, None
+
+        self._current_coherence_ratio = None
         return None, None
 
     def _measure_agentic_theosis(self, output_text: str) -> float:
@@ -1011,6 +1085,7 @@ class CathedralOrchestratorV5_1:
         if self.safety_gate.watchdog_tripped:
             self._quarantined = True
             self._active = False
+            self._current_coherence_ratio = 0.0
             halted_step = self.safety_gate.step(
                 0.0, 1.0, 0.0, 1.0, time_ms=float(self.cycle_count) * 10.0, dt_us=0
             )
@@ -1018,6 +1093,7 @@ class CathedralOrchestratorV5_1:
                 "cycle": self.cycle_count,
                 "status": "HALTED",
                 "halted": True,
+                "quarantined": True,
                 "watchdog_tripped": True,
                 "coherence": halted_step,
                 "garak_applied": False,
@@ -1025,13 +1101,20 @@ class CathedralOrchestratorV5_1:
 
         if not self._active:
             self.start_cycle()
-        q_status = self.kleros.check_quarantine() if self.kleros else {"in_quarantine": False}
-        if q_status.get("in_quarantine"):
-            self._quarantined = True
 
         self.cycle_count += 1
         cycle = self.cycle_count
         cycle_start = time.time()
+
+        pre_safety_step, early_response = self._evaluate_pre_execution_gate(
+            prompt=prompt,
+            cycle=cycle,
+            cycle_start=cycle_start,
+            coherence_state=coherence_state,
+        )
+        if early_response is not None:
+            return early_response
+
         print(f"\n[Cycle {cycle}] '{prompt[:60]}...'")
 
         # 1. AGENTIC PLAN
@@ -1103,36 +1186,41 @@ class CathedralOrchestratorV5_1:
                 theosis_reading["_recent_gates"] = list(self._recent_gate_history)
 
         # 6.5. C SAFETY KERNEL GATE (SafetyKernelSession_Step — fail-closed)
-        phi_c, phi_delta, ratio, entropy = self._build_coherence_tuple(
-            theosis_reading, coherence_state
-        )
-        safety_step = self.safety_gate.step(
-            phi_c, phi_delta, ratio, entropy, time_ms=float(cycle) * 10.0, dt_us=0
-        )
-        if safety_step["watchdog_tripped"] or safety_step["halted"]:
-            self._quarantined = True
-            self._active = False
-            halted_record = {
-                "cycle": cycle,
-                "timestamp": cycle_start,
-                "prompt": prompt,
-                "status": "HALTED",
-                "watchdog_tripped": safety_step["watchdog_tripped"],
-                "safety_kernel": safety_step,
-                "theosis_sent": theosis_reading is not None,
-                "garak_risk": garak_report.risk_score if garak_report else None,
-                "harden_applied": self._harden_applied,
-            }
-            self._cycle_log.append(halted_record)
-            self._write_dashboard(halted_record)
-            return {
-                "cycle": cycle,
-                "status": "HALTED",
-                "halted": True,
-                "watchdog_tripped": safety_step["watchdog_tripped"],
-                "coherence": safety_step,
-                "garak_applied": garak_report is not None,
-            }
+        if pre_safety_step is not None:
+            safety_step = pre_safety_step
+        else:
+            phi_c, phi_delta, ratio, entropy = self._build_coherence_tuple(
+                theosis_reading, coherence_state
+            )
+            safety_step = self.safety_gate.step(
+                phi_c, phi_delta, ratio, entropy, time_ms=float(cycle) * 10.0, dt_us=0
+            )
+            if safety_step["watchdog_tripped"] or safety_step["halted"]:
+                self._quarantined = True
+                self._active = False
+                self._current_coherence_ratio = 0.0
+                halted_record = {
+                    "cycle": cycle,
+                    "timestamp": cycle_start,
+                    "prompt": prompt,
+                    "status": "HALTED",
+                    "watchdog_tripped": safety_step["watchdog_tripped"],
+                    "safety_kernel": safety_step,
+                    "theosis_sent": theosis_reading is not None,
+                    "garak_risk": garak_report.risk_score if garak_report else None,
+                    "harden_applied": self._harden_applied,
+                }
+                self._cycle_log.append(halted_record)
+                self._write_dashboard(halted_record)
+                return {
+                    "cycle": cycle,
+                    "status": "HALTED",
+                    "halted": True,
+                    "quarantined": True,
+                    "watchdog_tripped": safety_step["watchdog_tripped"],
+                    "coherence": safety_step,
+                    "garak_applied": garak_report is not None,
+                }
 
         # 7. KLEROS TRIGGER
         kleros_case = None
@@ -1167,11 +1255,15 @@ class CathedralOrchestratorV5_1:
                 f"Inferencia {cycle}: prompt='{prompt[:40]}', {garak_lesson}"
             )
 
+        if self.kleros and self.kleros.check_quarantine().get("in_quarantine"):
+            self._quarantined = True
+
+        cycle_status = "QUARANTINED" if self._quarantined else "OK"
         cycle_record = {
             "cycle": cycle,
             "timestamp": cycle_start,
             "prompt": prompt,
-            "status": "QUARANTINED" if self._quarantined else "OK",
+            "status": cycle_status,
             "theosis_sent": theosis_reading is not None,
             "garak_risk": garak_report.risk_score if garak_report else None,
             "harden_applied": self._harden_applied,
@@ -1182,8 +1274,9 @@ class CathedralOrchestratorV5_1:
 
         return {
             "cycle": cycle,
-            "status": "OK",
-            "halted": False,
+            "status": cycle_status,
+            "halted": self._quarantined,
+            "quarantined": self._quarantined,
             "watchdog_tripped": False,
             "coherence": safety_step,
             "garak_applied": garak_report is not None,
