@@ -38,7 +38,6 @@ const UpdatesView = lazy(() =>
     default: mod.UpdatesView,
   })),
 );
-
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 

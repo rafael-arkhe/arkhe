@@ -214,6 +214,8 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
         });
       }
     }
+
+    expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
     expect(container.textContent).not.toContain('npm run tauri:dev');
   });
