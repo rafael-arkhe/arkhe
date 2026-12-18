@@ -1064,7 +1064,20 @@ class CathedralOrchestratorV5_1:
 
     def _measure_agentic_theosis(self, output_text: str) -> float:
         """Retorna a coerência real normalizada em [0.0, 1.0] para reflexão agêntica."""
-        return 0.95
+        if self._quarantined or self.safety_gate.watchdog_tripped:
+            return 0.0
+        if self._current_coherence_ratio is not None:
+            raw = float(self._current_coherence_ratio)
+            if not math.isfinite(raw):
+                return 0.0
+            return max(0.0, min(1.0, raw))
+        if self.vt is not None:
+            raw = float(getattr(self.vt, "_last_theosis", 0.0))
+            if not math.isfinite(raw):
+                return 0.0
+            ratio = raw if raw <= 1.0 else min(1.0, raw / PHI)
+            return max(0.0, min(1.0, ratio))
+        return 0.0
 
     def infer(
         self,
@@ -1117,23 +1130,32 @@ class CathedralOrchestratorV5_1:
 
         print(f"\n[Cycle {cycle}] '{prompt[:60]}...'")
 
+        # Aplicar política de hardening ativa antes das etapas de execução
+        effective_use_agentic = use_agentic and not bool(
+            self._hardening_policy.get("disable_agentic", False)
+        )
+        max_tokens_cap = self._hardening_policy.get("max_tokens_cap")
+        effective_max_tokens = (
+            min(max_tokens, int(max_tokens_cap)) if max_tokens_cap is not None else max_tokens
+        )
+
         # 1. AGENTIC PLAN
         agentic_result = None
-        if use_agentic and self.agentic:
+        if effective_use_agentic and self.agentic:
             agentic_result = self.agentic.execute(
                 objective=prompt,
                 llm_generate=lambda p: {"output": f"[agentic] {p}"},
-                theosis_monitor=lambda x: 0.95,
+                theosis_monitor=self._measure_agentic_theosis,
             )
             print(f"  [AGENTIC] Plan: {len(agentic_result['plan'])} steps")
 
         # 2. INFER
         if self.llm._llm:
-            result = self.llm.generate_with_full_extraction(prompt, max_tokens=max_tokens)
+            result = self.llm.generate_with_full_extraction(prompt, max_tokens=effective_max_tokens)
             logits_list = [np.array(logit) for logit in result.get("logits_per_position", [])]
             emb_vec = result.get("embedding_array")
         else:
-            result, logits_list, emb_vec = self._simulate_inference(prompt, max_tokens)
+            result, logits_list, emb_vec = self._simulate_inference(prompt, effective_max_tokens)
 
         # 3. GARAK SCAN (v5.1 new phase)
         garak_report = None
@@ -1244,7 +1266,6 @@ class CathedralOrchestratorV5_1:
         # 9. AUTO-HARDEN (v5.1 new phase)
         if garak_report and garak_report.risk_score > 0.5:
             self._apply_harden(garak_report)
-            self._harden_applied = True
 
         # 10. LEARN
         if self.agentic and agentic_result:
@@ -1283,9 +1304,45 @@ class CathedralOrchestratorV5_1:
         }
 
     def _apply_harden(self, report: GarakReport) -> dict[str, Any]:
-        print(f"  [HARDEN] Auto-hardening: {len(report.failed_findings)} falhas > threshold")
-        for finding in report.failed_findings[:3]:
-            print(f"    ~ mitigando {finding.probe}: {finding.detail[:60]}")
+        failed_probes = sorted({f.probe_type.value for f in report.failed_findings})
+        applied_rules: list[str] = list(self._hardening_policy.get("applied_rules", []))
+        changed = False
+
+        if failed_probes:
+            merged_probes = sorted(
+                set(self._hardening_policy.get("blocked_probes", [])) | set(failed_probes)
+            )
+            self._hardening_policy["blocked_probes"] = merged_probes
+            if "block_failed_probes" not in applied_rules:
+                applied_rules.append("block_failed_probes")
+            changed = True
+
+        if failed_probes or report.risk_score > 0.5:
+            target_cap = 16 if (report.critical_findings or report.risk_score >= 0.75) else 32
+            current_cap = self._hardening_policy.get("max_tokens_cap")
+            new_cap = target_cap if current_cap is None else min(int(current_cap), target_cap)
+            self._hardening_policy["max_tokens_cap"] = new_cap
+            if "cap_max_tokens" not in applied_rules:
+                applied_rules.append("cap_max_tokens")
+
+            self._hardening_policy["disable_agentic"] = True
+            if "disable_agentic" not in applied_rules:
+                applied_rules.append("disable_agentic")
+            changed = True
+
+        if report.critical_findings:
+            self._hardening_policy["quarantine_enforced"] = True
+            self._quarantined = True
+            if "enforce_quarantine" not in applied_rules:
+                applied_rules.append("enforce_quarantine")
+            changed = True
+
+        self._hardening_policy["last_risk_score"] = float(report.risk_score)
+        self._hardening_policy["applied_rules"] = applied_rules
+        if changed:
+            self._hardening_policy["active"] = True
+            self._harden_applied = True
+
         return {
             **self._hardening_policy,
             "blocked_probes": list(self._hardening_policy["blocked_probes"]),
