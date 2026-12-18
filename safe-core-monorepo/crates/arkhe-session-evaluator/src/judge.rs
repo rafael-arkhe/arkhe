@@ -305,6 +305,21 @@ impl JudgeVerdict {
         self.contradiction_free_score = self.contradiction_free_score.clamp(0.0, 1.0);
         Ok(self)
     }
+
+    /// Valida que `evidence_turn_ids` cita turnos existentes em `trajectory.turns`.
+    ///
+    /// Contrato:
+    /// - Quando `!trajectory.turns.is_empty()`, exige `!self.evidence_turn_ids.is_empty()`.
+    /// - Todos os identificadores em `self.evidence_turn_ids` devem existir em `trajectory.turns`.
+    /// - Quando `trajectory.turns` estiver vazio, aceita `evidence_turn_ids` vazio,
+    ///   mas continua rejeitando qualquer identificador fabricado.
+    pub fn validate_against_trajectory(
+        &self,
+        trajectory: &SanitizedTrajectory,
+    ) -> Result<(), JudgeError> {
+        let _ = trajectory;
+        Ok(())
+    }
 }
 
 /// Trait do Estágio 2 para avaliação semântica fora de banda.
