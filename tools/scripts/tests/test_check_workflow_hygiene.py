@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -113,6 +115,59 @@ jobs:
 """
         findings = self._audit_yaml("release.yml", wf)
         self.assertEqual([f.rule for f in findings], ["release-cancel-in-progress"])
+
+    def test_reusable_workflow_guard_wires_hygiene_checker(self) -> None:
+        guard_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-guard.yml"
+        legacy_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-hygiene.yml"
+
+        self.assertTrue(guard_path.is_file(), f"Workflow ausente: {guard_path}")
+        self.assertFalse(
+            legacy_path.exists(),
+            "reusable-workflow-hygiene.yml sem chamadores nao deve existir.",
+        )
+
+        lines = guard_path.read_text(encoding="utf-8").splitlines()
+
+        sparse_entries: list[str] = []
+        in_sparse = False
+        sparse_indent = 0
+        for raw in lines:
+            cleaned = cwh._strip_comment(raw).rstrip()
+            if not cleaned:
+                continue
+            indent = cwh._indent_of(cleaned)
+            if in_sparse:
+                if indent <= sparse_indent:
+                    in_sparse = False
+                else:
+                    sparse_entries.append(cleaned.strip())
+                    continue
+            if re.match(r"^\s+sparse-checkout\s*:\s*\|", cleaned):
+                in_sparse = True
+                sparse_indent = indent
+
+        self.assertIn(
+            "tools/scripts/validate_workflows.py",
+            sparse_entries,
+            "sparse-checkout deve incluir tools/scripts/validate_workflows.py.",
+        )
+        self.assertIn(
+            "tools/scripts/check_workflow_hygiene.py",
+            sparse_entries,
+            "sparse-checkout deve incluir tools/scripts/check_workflow_hygiene.py.",
+        )
+
+        exec_pattern = re.compile(
+            r'^\s+python3\s+"?\$\{TOOL_ROOT\}/tools/scripts/check_workflow_hygiene\.py"?'
+            r"\s+--workflows-dir\s+\.github/workflows\s*$"
+        )
+        has_hygiene_exec = any(
+            exec_pattern.match(cwh._strip_comment(raw).rstrip()) for raw in lines
+        )
+        self.assertTrue(
+            has_hygiene_exec,
+            "reusable-workflow-guard.yml deve executar check_workflow_hygiene.py em modo estrito.",
+        )
 
 
 if __name__ == "__main__":
