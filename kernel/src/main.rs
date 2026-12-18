@@ -21,8 +21,8 @@ mod bare {
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     use arkhe_kernel_baremetal::inference_loop::InferenceLoop;
-    use arkhe_kernel_baremetal::model_loader::ModelLoader;
-    use arkhe_kernel_baremetal::temporal_chain::TemporalHashChain;
+    use arkhe_kernel_baremetal::model_loader::{ModelCheckpoint, ModelLoader};
+    use arkhe_kernel_baremetal::temporal_chain::{TemporalBlock, TemporalHashChain};
     use arkhe_kernel_baremetal::{orbital_mesh, qart_engine, qip_engine, watchdog};
 
     static KERNEL_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -78,6 +78,22 @@ mod bare {
         data.len() >= 4 && data[0..4] == [b'A', b'R', b'T', 0]
     }
 
+    /// Valida que o endereço físico fornecido pelo bootloader é não-nulo e alinhado
+    /// para `T`, construindo uma fatia de bytes de `size_of::<T>()` para decodificação segura.
+    ///
+    /// # Safety
+    /// Quando `addr` é não-nulo e alinhado, o bootloader deve ter mapeado pelo menos
+    /// `size_of::<T>()` bytes legíveis nesse endereço.
+    unsafe fn validated_boot_slice<T>(addr: u64) -> Option<&'static [u8]> {
+        let addr_usize = usize::try_from(addr).ok()?;
+        let align = core::mem::align_of::<T>();
+        if addr_usize == 0 || !addr_usize.is_multiple_of(align) {
+            return None;
+        }
+        let ptr = addr_usize as *const u8;
+        Some(unsafe { core::slice::from_raw_parts(ptr, core::mem::size_of::<T>()) })
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn kernel_main(bootloader_info: *const BootInfo) -> ! {
         let boot_info = unsafe { &*bootloader_info };
@@ -96,17 +112,21 @@ mod bare {
 
         let config = KernelConfig::default();
         let mut chain = TemporalHashChain::new(config.total_shards);
-        // SAFETY: `boot_info.genesis_block_addr` é fornecido pelo bootloader com um `TemporalBlock`
-        // inicializado em memória física; endereços nulos ou desalinhados falham fechado.
-        let _ = unsafe { chain.import_genesis(boot_info.genesis_block_addr) };
+        if let Some(genesis_bytes) =
+            unsafe { validated_boot_slice::<TemporalBlock>(boot_info.genesis_block_addr) }
+        {
+            chain.import_genesis(genesis_bytes);
+        }
 
         watchdog::init(core::time::Duration::from_secs(30));
         KERNEL_RUNNING.store(true, Ordering::SeqCst);
 
         let mut model_loader = ModelLoader::new();
-        // SAFETY: `boot_info.checkpoint_addr` é fornecido pelo bootloader com um `ModelCheckpoint`
-        // inicializado em memória física; endereços nulos, desalinhados ou inválidos falham fechado.
-        let _ = unsafe { model_loader.load_checkpoint(boot_info.checkpoint_addr) };
+        if let Some(checkpoint_bytes) =
+            unsafe { validated_boot_slice::<ModelCheckpoint>(boot_info.checkpoint_addr) }
+        {
+            model_loader.load_checkpoint(checkpoint_bytes);
+        }
 
         let mut qip = if config.qip_enabled {
             Some(qip_engine::QIPEngine::new())

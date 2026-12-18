@@ -4,11 +4,13 @@
 //! Ed25519 do `WorkIntent`, executa planejamento determinístico via `arkhe_agi::planner`
 //! e emite uma `CognitiveProposal` assinada.
 
+use crate::quarantine::L10QuarantineState;
 use crate::runtime_adapter::ArkheRuntimeFederationAdapter;
 use arkhe_agi::planner::{SentencePlanner, TaskPlanner};
 use arkhe_federation_proto::{
-    ensure_protocol_version, sign_proposal, validate_request_peer_identity, verify_work_intent,
-    CognitionService, CognitiveProposal, ProposeRequest, ProposeResponse, PROTOCOL_VERSION,
+    advance_logical_clock, ensure_protocol_version, sign_proposal, validate_request_peer_identity,
+    verify_work_intent, CognitionService, CognitiveProposal, ProposeRequest, ProposeResponse,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -25,6 +27,7 @@ pub struct CognitionGrpcService {
     planner: Arc<dyn TaskPlanner>,
     model_id: String,
     runtime_adapter: Option<ArkheRuntimeFederationAdapter>,
+    quarantine_state: Option<Arc<L10QuarantineState>>,
 }
 
 impl CognitionGrpcService {
@@ -42,7 +45,21 @@ impl CognitionGrpcService {
             planner: Arc::new(SentencePlanner),
             model_id: "arkhe-agi/sentence-planner-v1".to_string(),
             runtime_adapter: None,
+            quarantine_state: None,
         }
+    }
+
+    /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
+    #[must_use]
+    pub fn with_quarantine_state(mut self, state: Option<Arc<L10QuarantineState>>) -> Self {
+        self.quarantine_state = state;
+        self
+    }
+
+    /// Retorna o estado de quarentena L10 conectado, quando configurado.
+    #[must_use]
+    pub fn quarantine_state(&self) -> Option<&Arc<L10QuarantineState>> {
+        self.quarantine_state.as_ref()
     }
 
     /// Conecta opcionalmente o adaptador canônico [`ArkheRuntimeFederationAdapter`] ao serviço.
@@ -87,6 +104,9 @@ impl CognitionService for CognitionGrpcService {
     ) -> Result<Response<ProposeResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("cognition")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -139,6 +159,8 @@ impl CognitionService for CognitionGrpcService {
         let (safety_e6, utility_e6, capability_e6, confidence_bps) =
             derive_constitutional_metrics(&prompt, plan_steps.len());
 
+        let proposal_clock =
+            advance_logical_clock(None, intent.logical_clock.as_ref(), "cognition");
         let mut proposal = CognitiveProposal {
             protocol_version: PROTOCOL_VERSION.to_string(),
             proposal_id: format!("prop-{}", Uuid::new_v4()),
@@ -160,9 +182,20 @@ impl CognitionService for CognitionGrpcService {
             meta_train_loss_e6: Some(100_000),
             meta_eval_loss_e6: Some(140_000),
             causal_intervention_error_e6: Some(10_000),
+            logical_clock: Some(proposal_clock),
             ..Default::default()
         };
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "cognition",
+                "proposal_emitted",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("proposal_id={}", proposal.proposal_id),
+            )?;
+        }
 
         tracing::info!(
             event = "cognition.proposal_emitted",

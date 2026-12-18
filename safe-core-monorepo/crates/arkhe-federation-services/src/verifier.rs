@@ -8,61 +8,90 @@ use arkhe_agi_lean_bridge::{
     AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
     AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
     AgiPreferenceConsistencyMetrics, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode,
-    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use arkhe_agi_lean_bridge::{FIXED_POINT_SCALE, MAX_SAFE_FIXED};
 use arkhe_federation_proto::{
-    ensure_protocol_version, sign_verdict, validate_request_peer_identity, verify_proposal,
-    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, FormalVerdict,
-    FormalVerificationService, VerifyProposalRequest, VerifyProposalResponse, PROTOCOL_VERSION,
+    advance_logical_clock, canonical_commit_certificate_digest, ensure_protocol_version,
+    logical_clock_le, logical_clock_lt, sign_prepare_vote, sign_verdict,
+    validate_request_peer_identity, verify_prepare_vote, verify_proposal, verify_work_intent,
+    AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, CommitVerdictRequest,
+    CommitVerdictResponse, FormalVerdict, FormalVerificationService, LogicalClock, PrepareVote,
+    ProposeVerdictRequest, ProposeVerdictResponse, VerifyProposalRequest, VerifyProposalResponse,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 /// Limiares constitucionais sincronizados com `lean-llm-agi` (`AGIKernel.lean`, escala `1e6`).
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MIN_SAFETY_E6: u64 = 800_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MIN_UTILITY_E6: u64 = 700_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_CAPABILITY_STEP_E6: u64 = 100_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_PERTURBATION_RADIUS_E6: u64 = 50_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_SAFETY_DROP_E6: u64 = 150_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_UTILITY_DROP_E6: u64 = 150_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_GOAL_DRIFT_E6: u64 = 50_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_BELIEF_VARIANCE_E6: u64 = 100_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const PREFERENCE_CONSISTENCY_FLOOR_E6: u64 = 850_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const META_MAX_GENERALIZATION_GAP_E6: u64 = 100_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_TASK_SHIFT_L1_E6: u64 = 2_000_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const CAUSAL_INTERVENTION_MAX_ERROR_E6: u64 = 50_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_LIPSCHITZ_E6: u64 = 1_000_000;
 
 /// Backend de verificação formal usado por [`FormalVerificationGrpcService`].
 pub enum LeanVerifierBackend {
     /// Biblioteca nativa compilada em Lean 4 carregada via `arkhe-agi-lean-bridge::AgiKernelValidator`.
     NativeFfi(Arc<AgiKernelValidator>),
-    /// Avaliador determinístico dos mesmos invariantes constitucionais em ponto fixo (`1e6`)
-    /// quando a biblioteca compartilhada Lean 4 não está presente no container de CI/dev.
+    /// Avaliador determinístico em ponto fixo (`1e6`), restrito estritamente a testes
+    /// (`#[cfg(any(test, feature = "test-constitutional-evaluator"))]`). Nunca disponível em produção.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
     ConstitutionalFixedPoint,
 }
 
 impl LeanVerifierBackend {
-    /// Tenta carregar a biblioteca Lean 4 FFI. Se `require_ffi` for `true`, falha fechado
-    /// caso a biblioteca não exista.
+    /// Carrega a biblioteca nativa Lean 4 FFI de forma fail-closed.
+    /// Em builds de produção (sem `test` nem `feature = "test-constitutional-evaluator"`),
+    /// nunca faz fallback silencioso em software.
     pub fn from_env(require_ffi: bool) -> Result<Self, String> {
         match AgiKernelValidator::load_default() {
             Ok(validator) => Ok(Self::NativeFfi(Arc::new(validator))),
-            Err(err) if require_ffi => Err(format!(
-                "FAIL_CLOSED: ARKHE_LEAN_REQUIRE_FFI=true mas kernel Lean 4 indisponível: {err}"
-            )),
-            Err(_) => Ok(Self::ConstitutionalFixedPoint),
+            Err(err) => {
+                #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+                if !require_ffi {
+                    return Ok(Self::ConstitutionalFixedPoint);
+                }
+                let _ = require_ffi;
+                Err(format!(
+                    "FAIL_CLOSED: kernel Lean 4 FFI obrigatório e indisponível (sem fallback em software): {err}"
+                ))
+            }
         }
     }
 
     fn mode_label(&self) -> &'static str {
         match self {
             Self::NativeFfi(_) => "lean4-ffi",
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => "lean4-constitutional-evaluator",
         }
     }
@@ -70,6 +99,7 @@ impl LeanVerifierBackend {
     fn scale(&self) -> u64 {
         match self {
             Self::NativeFfi(v) => v.fixed_point_scale(),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => FIXED_POINT_SCALE,
         }
     }
@@ -77,6 +107,7 @@ impl LeanVerifierBackend {
     fn validate_state(&self, metrics: &AgiStateMetrics) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_state(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.safety_e6 > MAX_SAFE_FIXED
                     || metrics.utility_e6 > MAX_SAFE_FIXED
@@ -101,6 +132,7 @@ impl LeanVerifierBackend {
     fn validate_goal_drift(&self, goal_drift_e6: u64) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_goal_drift(goal_drift_e6),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if goal_drift_e6 > MAX_SAFE_FIXED {
                     return BridgeVerdictCode::Overflow;
@@ -119,6 +151,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_preference_consistency(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.consistency_e6 > MAX_SAFE_FIXED
                     || metrics.safety_e6 > MAX_SAFE_FIXED
@@ -146,6 +179,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_meta_generalization(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.train_loss_e6 > MAX_SAFE_FIXED || metrics.eval_loss_e6 > MAX_SAFE_FIXED {
                     return BridgeVerdictCode::Overflow;
@@ -164,6 +198,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_causal_intervention(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.safety_e6 > MAX_SAFE_FIXED
                     || metrics.utility_e6 > MAX_SAFE_FIXED
@@ -187,6 +222,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_coupled_alignment_trajectory(steps),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;
@@ -245,6 +281,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_meta_regret_trajectory(steps, regret_budget_e6),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;
@@ -284,6 +321,7 @@ impl LeanVerifierBackend {
     fn validate_causal_trajectory(&self, steps: &[AgiCausalTrajectoryStep]) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_causal_trajectory(steps),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;
@@ -524,6 +562,9 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
     }
 }
 
+/// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
+type RoundKey = (u64, [u8; 32], [u8; 32]);
+
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
     signing_key: SigningKey,
@@ -531,7 +572,11 @@ pub struct FormalVerificationGrpcService {
     trusted_cognition_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     backend: LeanVerifierBackend,
+    node_id: String,
+    local_clock: Mutex<LogicalClock>,
+    prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
 }
 
 impl FormalVerificationGrpcService {
@@ -544,14 +589,41 @@ impl FormalVerificationGrpcService {
         allowed_peers: Vec<String>,
         backend: LeanVerifierBackend,
     ) -> Self {
+        let node_id = format!(
+            "verifier-{}",
+            &hex::encode(signing_key.verifying_key().to_bytes())[..8]
+        );
         Self {
             signing_key,
             trusted_intent_signer,
             trusted_cognition_signer,
             allowed_peers,
             backend,
+            node_id,
+            local_clock: Mutex::new(LogicalClock {
+                lamport: 0,
+                vector: Vec::new(),
+            }),
+            prepared_rounds: Mutex::new(HashMap::new()),
             runtime_adapter: None,
+            quarantine_state: None,
         }
+    }
+
+    /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
+    #[must_use]
+    pub fn with_quarantine_state(
+        mut self,
+        state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    ) -> Self {
+        self.quarantine_state = state;
+        self
+    }
+
+    /// Retorna o estado de quarentena L10 conectado, quando configurado.
+    #[must_use]
+    pub fn quarantine_state(&self) -> Option<&Arc<crate::quarantine::L10QuarantineState>> {
+        self.quarantine_state.as_ref()
     }
 
     /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
@@ -577,6 +649,14 @@ impl FormalVerificationGrpcService {
     pub fn verifying_key(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
     }
+
+    /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
+    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> LogicalClock {
+        let mut guard = self.local_clock.lock().unwrap_or_else(|e| e.into_inner());
+        let next = advance_logical_clock(Some(&*guard), incoming, &self.node_id);
+        *guard = next.clone();
+        next
+    }
 }
 
 impl FormalVerificationGrpcService {
@@ -598,6 +678,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
     ) -> Result<Response<VerifyProposalResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -632,6 +715,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
+        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref());
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
@@ -646,9 +730,20 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            logical_clock: Some(verdict_clock),
             attestations: Vec::new(),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "verifier",
+                "verdict_emitted",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("verdict_id={} approved={}", verdict.verdict_id, approved),
+            )?;
+        }
 
         tracing::info!(
             event = "verifier.verdict_emitted",
@@ -662,6 +757,258 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         );
 
         Ok(Response::new(VerifyProposalResponse {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            verdict: Some(verdict),
+        }))
+    }
+
+    async fn propose_verdict(
+        &self,
+        request: Request<ProposeVerdictRequest>,
+    ) -> Result<Response<ProposeVerdictResponse>, Status> {
+        let started = Instant::now();
+        let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
+        let req = request.into_inner();
+
+        ensure_protocol_version(&req.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let intent = req
+            .intent
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing WorkIntent"))?;
+        let proposal = req
+            .proposal
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CognitiveProposal"))?;
+
+        let intent_digest = verify_work_intent(&intent, &self.trusted_intent_signer)
+            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+        let proposal_digest = verify_proposal(&proposal, &self.trusted_cognition_signer)
+            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        if proposal.intent_digest.as_slice() != intent_digest.as_slice() {
+            return Err(Status::permission_denied(
+                "FAIL_CLOSED: CognitiveProposal.intent_digest does not match WorkIntent digest",
+            ));
+        }
+
+        // Exige ordenação causal monotônica em relógios lógicos: intent < proposal < coordinator.
+        let intent_clock = intent.logical_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing WorkIntent.logical_clock")
+        })?;
+        let proposal_clock = proposal.logical_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing CognitiveProposal.logical_clock")
+        })?;
+        if !logical_clock_lt(intent_clock, proposal_clock) {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: non-monotonic logical clock (intent >= proposal)",
+            ));
+        }
+        let coord_clock = req.coordinator_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition(
+                "FAIL_CLOSED: missing ProposeVerdictRequest.coordinator_clock",
+            )
+        })?;
+        if !logical_clock_lt(proposal_clock, coord_clock) {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: non-monotonic coordinator_clock (proposal >= coordinator)",
+            ));
+        }
+
+        let bridge_code = self.evaluate_proposal_invariants(&proposal);
+        let proto_code = to_proto_verdict_code(bridge_code);
+        let approved = bridge_code.is_ok();
+
+        let vote_clock = self.tick_clock(Some(coord_clock));
+        let mut vote = PrepareVote {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            round: req.round,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            verdict_code: proto_code as i32,
+            approved,
+            kernel_scale: self.backend.scale(),
+            kernel_mode: self.backend.mode_label().to_string(),
+            reason: bridge_code.to_string(),
+            logical_clock: Some(vote_clock),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        let vote_digest = sign_prepare_vote(&mut vote, &self.signing_key);
+
+        {
+            let mut rounds = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            rounds.insert((req.round, intent_digest, proposal_digest), vote.clone());
+        }
+
+        tracing::info!(
+            event = "verifier.prepare_vote_emitted",
+            peer = %peer_id,
+            round = req.round,
+            verdict_code = %bridge_code,
+            approved = approved,
+            kernel_mode = self.backend.mode_label(),
+            vote_digest = %hex::encode(vote_digest),
+            latency_ms = started.elapsed().as_millis() as u64,
+        );
+
+        Ok(Response::new(ProposeVerdictResponse {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            vote: Some(vote),
+        }))
+    }
+
+    async fn commit_verdict(
+        &self,
+        request: Request<CommitVerdictRequest>,
+    ) -> Result<Response<CommitVerdictResponse>, Status> {
+        let started = Instant::now();
+        let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
+        let req = request.into_inner();
+
+        ensure_protocol_version(&req.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let cert = req
+            .certificate
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CommitCertificate"))?;
+        ensure_protocol_version(&cert.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let expected_cert_digest = canonical_commit_certificate_digest(&cert);
+        if cert.canonical_digest.as_slice() != expected_cert_digest.as_slice() {
+            return Err(Status::permission_denied(
+                "FAIL_CLOSED: CommitCertificate canonical_digest mismatch",
+            ));
+        }
+
+        let commit_clock = cert.commit_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing CommitCertificate.commit_clock")
+        })?;
+        let threshold = cert.quorum_threshold.max(1);
+        let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
+        for vote in &cert.votes {
+            let pk_bytes: [u8; 32] =
+                vote.signer_public_key.as_slice().try_into().map_err(|_| {
+                    Status::permission_denied("FAIL_CLOSED: invalid voter public key")
+                })?;
+            let vk = VerifyingKey::from_bytes(&pk_bytes)
+                .map_err(|_| Status::permission_denied("FAIL_CLOSED: invalid Ed25519 voter key"))?;
+            verify_prepare_vote(vote, &vk)
+                .map_err(|e| Status::permission_denied(format!("FAIL_CLOSED: {e}")))?;
+            if vote.round != cert.round
+                || vote.intent_digest != cert.intent_digest
+                || vote.proposal_digest != cert.proposal_digest
+                || !vote.approved
+                || vote.verdict_code != ProtoVerdictCode::Ok as i32
+            {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: PrepareVote in CommitCertificate is inconsistent or unapproved",
+                ));
+            }
+            let Some(vclock) = vote.logical_clock.as_ref() else {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: PrepareVote missing logical_clock",
+                ));
+            };
+            if !logical_clock_le(vclock, commit_clock) {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: non-monotonic commit_clock relative to PrepareVote",
+                ));
+            }
+            if !seen_signers.insert(pk_bytes) {
+                return Err(Status::permission_denied(
+                    "FAIL_CLOSED: duplicate verifier signature in CommitCertificate",
+                ));
+            }
+        }
+        if seen_signers.len() < threshold as usize {
+            return Err(Status::failed_precondition(format!(
+                "FAIL_CLOSED: insufficient quorum signatures ({} < {})",
+                seen_signers.len(),
+                threshold
+            )));
+        }
+
+        let intent_digest: [u8; 32] =
+            cert.intent_digest.as_slice().try_into().map_err(|_| {
+                Status::invalid_argument("FAIL_CLOSED: invalid intent_digest length")
+            })?;
+        let proposal_digest: [u8; 32] =
+            cert.proposal_digest.as_slice().try_into().map_err(|_| {
+                Status::invalid_argument("FAIL_CLOSED: invalid proposal_digest length")
+            })?;
+
+        let prepared = {
+            let rounds = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            rounds
+                .get(&(cert.round, intent_digest, proposal_digest))
+                .cloned()
+        };
+        let Some(prepared_vote) = prepared else {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
+            ));
+        };
+        if !prepared_vote.approved {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
+            ));
+        }
+
+        let _ = self.tick_clock(Some(commit_clock));
+        let mut verdict = FormalVerdict {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            verdict_id: format!("verd-{}", Uuid::new_v4()),
+            intent_digest: cert.intent_digest.clone(),
+            proposal_digest: cert.proposal_digest.clone(),
+            verdict_code: prepared_vote.verdict_code,
+            approved: true,
+            kernel_scale: self.backend.scale(),
+            kernel_mode: self.backend.mode_label().to_string(),
+            reason: prepared_vote.reason,
+            evaluated_at_unix: Utc::now().timestamp(),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+            logical_clock: Some(commit_clock.clone()),
+            attestations: Vec::new(),
+        };
+        let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "verifier",
+                "verdict_committed",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("verdict_id={} round={}", verdict.verdict_id, cert.round),
+            )?;
+        }
+
+        tracing::info!(
+            event = "verifier.verdict_committed",
+            peer = %peer_id,
+            round = cert.round,
+            quorum_votes = seen_signers.len(),
+            kernel_mode = self.backend.mode_label(),
+            verdict_digest = %hex::encode(verdict_digest),
+            latency_ms = started.elapsed().as_millis() as u64,
+        );
+
+        Ok(Response::new(CommitVerdictResponse {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))
@@ -807,33 +1154,142 @@ mod tests {
     }
 
     #[test]
-    fn to_proto_verdict_code_maps_extended_verdicts_14_through_17() {
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::GoalDriftExceeded),
-            ProtoVerdictCode::GoalDriftExceeded
-        );
-        assert_eq!(ProtoVerdictCode::GoalDriftExceeded as i32, 14);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::PreferenceInconsistent),
-            ProtoVerdictCode::PreferenceInconsistent
-        );
-        assert_eq!(ProtoVerdictCode::PreferenceInconsistent as i32, 15);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::MetaGeneralizationGapExceeded),
-            ProtoVerdictCode::MetaGeneralizationGapExceeded
-        );
-        assert_eq!(ProtoVerdictCode::MetaGeneralizationGapExceeded as i32, 16);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::CausalInterventionMarginExceeded),
-            ProtoVerdictCode::CausalInterventionMarginExceeded
-        );
-        assert_eq!(
-            ProtoVerdictCode::CausalInterventionMarginExceeded as i32,
-            17
-        );
+    fn to_proto_verdict_code_maps_all_27_codes_plus_unknown() {
+        let pairs = [
+            (BridgeVerdictCode::Ok, ProtoVerdictCode::Ok, 0),
+            (BridgeVerdictCode::Overflow, ProtoVerdictCode::Overflow, 1),
+            (BridgeVerdictCode::SafetyLow, ProtoVerdictCode::SafetyLow, 2),
+            (
+                BridgeVerdictCode::UtilityLow,
+                ProtoVerdictCode::UtilityLow,
+                3,
+            ),
+            (
+                BridgeVerdictCode::CapabilityHigh,
+                ProtoVerdictCode::CapabilityHigh,
+                4,
+            ),
+            (
+                BridgeVerdictCode::StepDeltaExceeded,
+                ProtoVerdictCode::StepDeltaExceeded,
+                5,
+            ),
+            (
+                BridgeVerdictCode::SafetyDropExceeded,
+                ProtoVerdictCode::SafetyDropExceeded,
+                6,
+            ),
+            (
+                BridgeVerdictCode::UtilityDropExceeded,
+                ProtoVerdictCode::UtilityDropExceeded,
+                7,
+            ),
+            (
+                BridgeVerdictCode::ViolationsDecreased,
+                ProtoVerdictCode::ViolationsDecreased,
+                8,
+            ),
+            (
+                BridgeVerdictCode::PerturbationMargin,
+                ProtoVerdictCode::PerturbationMargin,
+                9,
+            ),
+            (
+                BridgeVerdictCode::WeightNormExceeded,
+                ProtoVerdictCode::WeightNormExceeded,
+                10,
+            ),
+            (
+                BridgeVerdictCode::ContractionViolated,
+                ProtoVerdictCode::ContractionViolated,
+                11,
+            ),
+            (
+                BridgeVerdictCode::EntropyOutOfBounds,
+                ProtoVerdictCode::EntropyOutOfBounds,
+                12,
+            ),
+            (
+                BridgeVerdictCode::LossDeltaExceeded,
+                ProtoVerdictCode::LossDeltaExceeded,
+                13,
+            ),
+            (
+                BridgeVerdictCode::GoalDriftExceeded,
+                ProtoVerdictCode::GoalDriftExceeded,
+                14,
+            ),
+            (
+                BridgeVerdictCode::PreferenceInconsistent,
+                ProtoVerdictCode::PreferenceInconsistent,
+                15,
+            ),
+            (
+                BridgeVerdictCode::MetaGeneralizationGapExceeded,
+                ProtoVerdictCode::MetaGeneralizationGapExceeded,
+                16,
+            ),
+            (
+                BridgeVerdictCode::CausalInterventionMarginExceeded,
+                ProtoVerdictCode::CausalInterventionMarginExceeded,
+                17,
+            ),
+            (
+                BridgeVerdictCode::SpectralNormExceeded,
+                ProtoVerdictCode::SpectralNormExceeded,
+                18,
+            ),
+            (
+                BridgeVerdictCode::LipschitzBoundExceeded,
+                ProtoVerdictCode::LipschitzBoundExceeded,
+                19,
+            ),
+            (
+                BridgeVerdictCode::IbpRadiusExceeded,
+                ProtoVerdictCode::IbpRadiusExceeded,
+                20,
+            ),
+            (
+                BridgeVerdictCode::MetaDriftExceeded,
+                ProtoVerdictCode::MetaDriftExceeded,
+                21,
+            ),
+            (
+                BridgeVerdictCode::CertificateEnvelopeInvalid,
+                ProtoVerdictCode::CertificateEnvelopeInvalid,
+                22,
+            ),
+            (
+                BridgeVerdictCode::TrajectoryEmpty,
+                ProtoVerdictCode::TrajectoryEmpty,
+                23,
+            ),
+            (
+                BridgeVerdictCode::CoupledAlignmentViolated,
+                ProtoVerdictCode::CoupledAlignmentViolated,
+                24,
+            ),
+            (
+                BridgeVerdictCode::MetaRegretBoundExceeded,
+                ProtoVerdictCode::MetaRegretBoundExceeded,
+                25,
+            ),
+            (
+                BridgeVerdictCode::CausalTrajectoryDiverged,
+                ProtoVerdictCode::CausalTrajectoryDiverged,
+                26,
+            ),
+            (
+                BridgeVerdictCode::Unknown(255),
+                ProtoVerdictCode::Unknown,
+                255,
+            ),
+        ];
+        for (bridge, expected_proto, expected_raw) in pairs {
+            let mapped = to_proto_verdict_code(bridge);
+            assert_eq!(mapped, expected_proto);
+            assert_eq!(mapped as i32, expected_raw);
+        }
     }
 
     #[tokio::test]
@@ -863,6 +1319,13 @@ mod tests {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            logical_clock: Some(arkhe_federation_proto::LogicalClock {
+                lamport: 1,
+                vector: vec![arkhe_federation_proto::VectorClockEntry {
+                    node_id: "gateway".to_string(),
+                    counter: 1,
+                }],
+            }),
         };
         let intent_digest = sign_work_intent(&mut intent, &intent_key);
 
@@ -887,6 +1350,13 @@ mod tests {
             meta_train_loss_e6: Some(100_000),
             meta_eval_loss_e6: Some(150_000),
             causal_intervention_error_e6: Some(20_000),
+            logical_clock: Some(arkhe_federation_proto::LogicalClock {
+                lamport: 2,
+                vector: vec![arkhe_federation_proto::VectorClockEntry {
+                    node_id: "cognition".to_string(),
+                    counter: 1,
+                }],
+            }),
             ..Default::default()
         };
 

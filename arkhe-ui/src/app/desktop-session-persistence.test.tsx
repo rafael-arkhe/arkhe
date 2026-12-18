@@ -275,6 +275,7 @@ describe('DesktopApp tab-switch session persistence', () => {
 
     // Switch to updates tab and start an update check
     click(updatesTab as HTMLElement);
+    await waitForCondition(() => container.querySelector('[data-testid="updates-panel"]') !== null);
     expect(container.querySelector('[data-testid="updates-panel"]')).not.toBeNull();
 
     click(container.querySelector('[data-testid="btn-check-updates"]') as HTMLElement);

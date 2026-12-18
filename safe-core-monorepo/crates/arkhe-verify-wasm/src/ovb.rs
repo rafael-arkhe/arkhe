@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
-use crate::l10n::{t_fmt_for, t_for};
 use arkhe_l10n::Locale;
 use arkhe_verify_primitives::signature::Fips204Context;
 use serde::{Deserialize, Serialize};
@@ -20,6 +19,7 @@ use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOA
 use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
 use crate::error::VerifyError;
 use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
+use crate::l10n::{t_fmt_for, t_for};
 use crate::mmr::{compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign,

@@ -7,6 +7,8 @@ on:
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - "safe-core-monorepo/docs/decisions/ADR-0001-two-pqc-crates.md"
+      - "safe-core-monorepo/docs/decisions/ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md"
       - ".github/workflows/release-arkhe-pqc-core.yml"
     tags:
       - "arkhe-pqc-core-v*"
@@ -16,6 +18,8 @@ on:
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - "safe-core-monorepo/docs/decisions/ADR-0001-two-pqc-crates.md"
+      - "safe-core-monorepo/docs/decisions/ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md"
       - ".github/workflows/release-arkhe-pqc-core.yml"
   workflow_dispatch:
 

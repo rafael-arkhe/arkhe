@@ -1,21 +1,37 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
-import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import type { GgufSessionModel } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import {
   useOptionalVerificationSession,
   VerificationSessionProvider,
 } from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
-import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 
-type VerifierMode = 'ovb' | 'legacy-json' | 'gguf';
+const LegacyAttestationPanel = lazy(() =>
+  import('./verification/LegacyAttestationPanel').then((mod) => ({
+    default: mod.LegacyAttestationPanel,
+  })),
+);
+
+const GgufWorkbenchView = lazy(() =>
+  import('./GgufWorkbenchView').then((mod) => ({
+    default: mod.GgufWorkbenchView,
+  })),
+);
+
+const TrustRootDrawer = lazy(() =>
+  import('./TrustRootDrawer').then((mod) => ({
+    default: mod.TrustRootDrawer,
+  })),
+);
+
+type VerifierMode = 'ovb' | 'gguf' | 'legacy-json';
 
 interface AppShellProps {
   wasm: WasmState;
@@ -29,11 +45,13 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMounted, setDrawerMounted] = useState(false);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const openTrustRoots = useCallback(() => {
+    setDrawerMounted(true);
     setDrawerOpen(true);
   }, []);
 
@@ -44,29 +62,30 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
     setGgufModels((prev) => {
       const idx = prev.findIndex((item) => item.id === model.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = model;
-        return next;
+      if (idx === -1) {
+        return [model, ...prev];
       }
-      return [model, ...prev];
+      const next = [...prev];
+      next[idx] = model;
+      return next;
     });
+    setSelectedGgufModelId(model.id);
   }, []);
 
   useEffect(() => {
     document.title =
-      mode === 'legacy-json'
-        ? catalog.app.documentTitles.legacy
-        : mode === 'gguf'
-          ? catalog.app.documentTitles.gguf
+      mode === 'gguf'
+        ? catalog.app.documentTitles.gguf
+        : mode === 'legacy-json'
+          ? catalog.app.documentTitles.legacy
           : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
-      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
       { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
+      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
     ],
     [
       catalog.app.ovb.navSwitchMode,
@@ -77,15 +96,15 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
 
   const headerCopy = useMemo(() => {
     switch (mode) {
-      case 'legacy-json':
-        return {
-          title: catalog.app.workflows.verify.title,
-          subtitle: catalog.app.workflows.verify.lede,
-        };
       case 'gguf':
         return {
           title: catalog.app.workflows.gguf.title,
           subtitle: catalog.app.workflows.gguf.lede,
+        };
+      case 'legacy-json':
+        return {
+          title: catalog.app.workflows.verify.title,
+          subtitle: catalog.app.workflows.verify.lede,
         };
       default:
         return {
@@ -136,6 +155,12 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
     </section>
   );
 
+  const tabLoadingFallback = (
+    <div className="ovb-card" role="status" aria-live="polite">
+      {catalog.app.attestationForm.loadingHint}
+    </div>
+  );
+
   return (
     <>
       <VerifierShell
@@ -161,46 +186,55 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json">
-          <LegacyAttestationPanel
-            wasm={wasm}
-            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            hideTrustRootEditor={true}
-            trustRootProfilesSlot={
-              <ActiveTrustRootStrip
-                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-                wasmLoading={wasm.kind === 'loading'}
-                onOpenTrustRoots={openTrustRoots}
-                testIdPrefix="legacy-active-trust-root"
-              />
-            }
-            onAnnounceResult={(message) => {
-              if (message) {
-                announce(message, 'polite');
-              }
-            }}
-          />
+        <TabPanel value="gguf">
+          <Suspense fallback={tabLoadingFallback}>
+            <GgufWorkbenchView
+              models={ggufModels}
+              selectedModelId={selectedGgufModelId}
+              onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+              onSelectModel={setSelectedGgufModelId}
+              defaultTrustRootJson={activeProfile.trustRootJson}
+              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              wasmLoading={wasm.kind === 'loading'}
+              onOpenTrustRoots={openTrustRoots}
+            />
+          </Suspense>
         </TabPanel>
 
-        <TabPanel value="gguf" keepMounted>
-          <GgufWorkbenchView
-            models={ggufModels}
-            selectedModelId={selectedGgufModelId}
-            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-            onSelectModel={setSelectedGgufModelId}
-            defaultTrustRootJson={activeProfile.trustRootJson}
-            verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-            onOpenTrustRoots={openTrustRoots}
-          />
+        <TabPanel value="legacy-json">
+          <Suspense fallback={tabLoadingFallback}>
+            <LegacyAttestationPanel
+              wasm={wasm}
+              initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+              hideTrustRootEditor={true}
+              trustRootProfilesSlot={
+                <ActiveTrustRootStrip
+                  verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                  wasmLoading={wasm.kind === 'loading'}
+                  onOpenTrustRoots={openTrustRoots}
+                  testIdPrefix="legacy-active-trust-root"
+                />
+              }
+              onAnnounceResult={(message) => {
+                if (message) {
+                  announce(message, 'polite');
+                }
+              }}
+            />
+          </Suspense>
         </TabPanel>
       </VerifierShell>
 
-      <TrustRootDrawer
-        open={drawerOpen}
-        onClose={closeTrustRoots}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        fallbackFocusRef={topbarTriggerRef}
-      />
+      {drawerMounted && (
+        <Suspense fallback={null}>
+          <TrustRootDrawer
+            open={drawerOpen}
+            onClose={closeTrustRoots}
+            verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+            fallbackFocusRef={topbarTriggerRef}
+          />
+        </Suspense>
+      )}
     </>
   );
 }
