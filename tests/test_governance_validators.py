@@ -2,22 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
-import pathlib
-import sys
 import unittest
 
-_ARKHE_VALIDATORS_SPEC = importlib.util.find_spec("arkhe_validators")
-if _ARKHE_VALIDATORS_SPEC is not None and _ARKHE_VALIDATORS_SPEC.submodule_search_locations:
-    for _location in _ARKHE_VALIDATORS_SPEC.submodule_search_locations:
-        _pkg_dir = str(pathlib.Path(_location).resolve())
-        if _pkg_dir not in sys.path:
-            sys.path.insert(0, _pkg_dir)
-
-import cluster_client  # noqa: E402
-import governance_validators  # noqa: E402
-import likelihood_analysis  # noqa: E402
-import toon_ledger  # noqa: E402
+from arkhe_validators import (
+    cluster_client,
+    governance_validators,
+    likelihood_analysis,
+    toon_ledger,
+)
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):

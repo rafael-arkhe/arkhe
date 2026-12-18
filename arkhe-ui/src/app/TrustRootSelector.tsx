@@ -35,6 +35,7 @@ import {
   formatTrustRootForExport,
   getBuiltInTrustRootPresets,
   getDefaultPreset,
+  isSessionProfile,
   readTrustRootImportFile,
   type TrustRootProfile,
 } from './trust-root-store';
@@ -654,7 +655,11 @@ export function TrustRootSelector({
                 {activeProfile.description}
               </span>
               <Badge status="pending" data-testid="trust-root-kind-badge">
-                {activeProfile.readonly ? picker.builtInBadge : picker.customBadge}
+                {isSessionProfile(activeProfile)
+                  ? picker.sessionBadge
+                  : activeProfile.readonly
+                    ? picker.builtInBadge
+                    : picker.customBadge}
               </Badge>
             </div>
             <p className={styles.scopeNote}>{picker.scopeNote}</p>

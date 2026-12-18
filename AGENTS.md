@@ -98,7 +98,7 @@ Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) co
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
 - Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
-- Job `guardrail-hub-drift` em `.github/workflows/guardrail-hub-drift.yml` (executa `tools/scripts/check_guardrail_hub_drift.py` em agendamento diário somente leitura para detectar SHAs desatualizados ou `validate_ci_parity: false` nos repositórios vinculados listados em `tools/scripts/guardrail-hub-manifest.json`).
+- Job `guardrail-hub-drift` em `.github/workflows/guardrail-hub-drift.yml` (executa `tools/scripts/check_guardrail_hub_drift.py` em agendamento diário somente leitura com `GUARDRAIL_HUB_READ_TOKEN` para detectar SHAs desatualizados em relação aos caminhos `hub_paths` ou `validate_ci_parity: false` nos repositórios vinculados listados em `tools/scripts/guardrail-hub-manifest.json`).
 
 Execute o portão unificado de preflight localmente em um único comando antes de enviar um branch:
 
@@ -115,8 +115,9 @@ Para sincronizar automaticamente a paridade de guardrails Python de CI em um rep
 python3 tools/scripts/sync_guardrail_parity.py --repo-root . --check
 # Gerar/atualizar hooks ausentes em .pre-commit-config.yaml e comandos em AGENTS.md:
 python3 tools/scripts/sync_guardrail_parity.py --repo-root . --write
-# Auditar drift de SHA do hub e flag validate_ci_parity nos repositórios vinculados:
-python3 tools/scripts/check_guardrail_hub_drift.py --repo-root .
+# Auditar drift de SHA do hub (filtrado pelos caminhos `hub_paths` do manifesto ou `--hub-paths`) e flag validate_ci_parity nos repositórios vinculados:
+python3 tools/scripts/check_guardrail_hub_drift.py --repo-root . --source local
+python3 tools/scripts/check_guardrail_hub_drift.py --repo-root . --hub-paths .github/workflows/reusable-guardrail-audit.yml tools/scripts/audit_guardrails.py
 ```
 
 Para executar apenas a auditoria centralizada ou scripts rápidos individuais:
