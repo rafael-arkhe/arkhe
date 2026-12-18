@@ -605,7 +605,7 @@ fn print_report(
 fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
     let summary = t_for(locale, "verify.gate0.not_run_summary");
     let reason = t_for(locale, "verify.gate0.not_run_reason");
-    let not_run = |key: &str| Gate::skipped(locale, t_for(locale, key), summary, reason);
+    let not_run = |key: &str| Gate::skipped(locale, t_for(locale, key).to_owned(), summary, reason);
     vec![
         not_run("verify.gate.header"),
         not_run("verify.gate.digest"),
