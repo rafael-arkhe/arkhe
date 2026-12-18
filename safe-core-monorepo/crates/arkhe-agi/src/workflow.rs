@@ -270,6 +270,7 @@ where
 
         // Outer loop supports both failure-driven replanning and reflection-driven replanning.
         let mut final_reflection: Option<ReflectionReport> = None;
+        let guard = PromptGuard::new(cfg.prompt_guard.clone());
 
         loop {
             match self
@@ -286,6 +287,7 @@ where
                     metrics,
                     attestor,
                     &cfg,
+                    &guard,
                 )
                 .await
             {
@@ -438,6 +440,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         cfg: &WorkflowConfig,
+        guard: &PromptGuard,
     ) -> Result<(), NodeExecError> {
         let mut completed_in_plan: HashSet<String> = HashSet::new();
         let mut pending: Vec<PlanNode> = plan.nodes.clone();
@@ -489,6 +492,7 @@ where
                         metrics,
                         attestor,
                         cfg,
+                        guard,
                     )
                     .await?;
 
@@ -515,6 +519,7 @@ where
                         metrics,
                         attestor,
                         cfg,
+                        guard,
                     )
                     .await?;
 
@@ -562,6 +567,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         cfg: &WorkflowConfig,
+        guard: &PromptGuard,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
         // Verify safety for every node in the batch before spawning any tool I/O.
@@ -635,7 +641,6 @@ where
             }
         }
 
-        let guard = PromptGuard::new(cfg.prompt_guard.clone());
         let mut records = Vec::with_capacity(nodes.len());
         for (idx, item) in raw_results.into_iter().enumerate() {
             let node = &nodes[idx];
@@ -756,6 +761,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         cfg: &WorkflowConfig,
+        guard: &PromptGuard,
     ) -> Result<NodeExecutionRecord, NodeExecError> {
         let total_start = std::time::Instant::now();
 
@@ -876,7 +882,6 @@ where
         }
 
         // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
-        let guard = PromptGuard::new(cfg.prompt_guard.clone());
         let mut prompt_builder = SafePromptBuilder::new();
         prompt_builder
             .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
