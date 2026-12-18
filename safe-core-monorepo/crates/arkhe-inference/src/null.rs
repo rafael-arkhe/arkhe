@@ -52,8 +52,27 @@ impl InferenceEngine for NullEngine {
         let completion_tokens = (last_user.len() / 4) as u32 + 5;
 
         let content = if request.session_id.as_deref() == Some("semantic-injection-classifier") {
-            r#"{"is_injection":false,"confidence":0.0,"rationale":"null-engine-test-seam"}"#
-                .to_string()
+            if last_user.contains("<segment id=\"") {
+                let mut verdicts = Vec::new();
+                let mut rest = last_user;
+                while let Some(idx) = rest.find("<segment id=\"") {
+                    rest = &rest[idx + "<segment id=\"".len()..];
+                    if let Some(end_quote) = rest.find('"') {
+                        if let Ok(seg_id) = rest[..end_quote].parse::<usize>() {
+                            verdicts.push(format!(
+                                r#"{{"id":{seg_id},"is_injection":false,"confidence":0.0,"rationale":"null-engine-test-seam"}}"#
+                            ));
+                        }
+                        rest = &rest[end_quote + 1..];
+                    } else {
+                        break;
+                    }
+                }
+                format!("[{}]", verdicts.join(","))
+            } else {
+                r#"{"is_injection":false,"confidence":0.0,"rationale":"null-engine-test-seam"}"#
+                    .to_string()
+            }
         } else {
             format!(
                 "[NullEngine:{}/{}] Echo: {}",
