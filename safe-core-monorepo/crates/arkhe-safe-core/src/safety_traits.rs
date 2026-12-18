@@ -17,6 +17,18 @@ pub trait SafetyVerifier: Send + Sync {
         }
         verdicts
     }
+
+    async fn verify_batch_fail_fast(
+        &self,
+        items: &[(&str, &str)],
+    ) -> Result<(), (usize, String)> {
+        for (idx, &(action, context)) in items.iter().enumerate() {
+            if let SafetyVerdict::Rejected(reason) = self.verify(action, context).await {
+                return Err((idx, reason));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct AlwaysAllow;

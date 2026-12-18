@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 pub use semantic::{
-    classify_with_timeout, parse_semantic_classification, InferenceSemanticClassifier,
-    SemanticClassification, SemanticClassifierConfig, SemanticClassifierError,
-    SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
+    classify_batch_with_timeout, classify_with_timeout, parse_semantic_classification,
+    parse_semantic_classification_batch, BatchSemanticClassificationItem,
+    InferenceSemanticClassifier, SemanticClassification, SemanticClassifierConfig,
+    SemanticClassifierError, SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
 };
 
 /// Ações padrão historicamente inspecionadas por [`PromptGuardVerifier`].

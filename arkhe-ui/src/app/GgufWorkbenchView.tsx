@@ -387,7 +387,7 @@ export function GgufWorkbenchView({
 
         if (preset?.autoVerify && attestationJson.trim() !== '' && trustRootJson.trim() !== '') {
           const verified = await verifyModelAttestation(
-            result.inspection.path,
+            result.inspection.handle ?? null,
             attestationJson,
             trustRootJson,
             catalog,
@@ -647,25 +647,16 @@ export function GgufWorkbenchView({
     const attestationInput = selectedModel.attestationJson;
     const trustRootInput = effectiveTrustRootJson;
     setVerifyingAttestation(true);
-    const result = nativeAvailable
-      ? await verifyModelAttestation(
-          selectedModel.handle ?? selectedModel.inspection.handle ?? '',
-          attestationInput,
-          trustRootInput,
-          catalog,
-        )
-      : await verifyModelAttestation(
-          selectedModel.inspection.path,
-          attestationInput,
-          trustRootInput,
-          catalog,
-          {
+    const handle = selectedModel.handle ?? selectedModel.inspection.handle ?? null;
+    const result =
+      nativeAvailable && handle !== null
+        ? await verifyModelAttestation(handle, attestationInput, trustRootInput, catalog)
+        : await verifyModelAttestation(handle, attestationInput, trustRootInput, catalog, {
             header: selectedModel.inspection.header,
             digestHex: selectedModel.inspection.digest_hex,
             bytes: selectedModel.inspection.bytes,
             verifyApi: verifyApi ?? undefined,
-          },
-        );
+          });
     if (!mountedRef.current) return;
     setVerifyingAttestation(false);
 

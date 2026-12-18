@@ -34,7 +34,8 @@ pub struct WorkflowConfig {
     pub max_nodes: usize,
     /// Maximum number of independent tool tasks executed concurrently.
     pub max_concurrency: usize,
-    /// Maximum number of concurrent [`SafetyVerifier::verify`] calls permitted.
+    /// Limite máximo de verificações assíncronas de segurança (`SafetyVerifier::verify`)
+    /// executadas concorrentemente em lotes de nós e recuperação de memória.
     pub max_safety_concurrency: usize,
     /// Maximum iterative `ChatMessage::tool` rounds inside a single node.
     pub max_tool_rounds: usize,
@@ -574,7 +575,7 @@ where
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
-        // Verify safety for every node in the batch in one verify_batch call before spawning any tool I/O.
+        // Verify safety for every node in the batch in one fail-fast batch call before spawning any tool I/O.
         let tool_payloads: Vec<(String, String)> = nodes
             .iter()
             .map(|node| {
@@ -592,39 +593,28 @@ where
             safety_items.push(("llm_inference", node.prompt.as_str()));
             safety_items.push(("tool_execution", tool_payload.as_str()));
         }
-        let safety_verdicts = if safety_items.is_empty() {
-            Vec::new()
-        } else {
-            self.safety.verify_batch(&safety_items).await
-        };
-        for (idx, (node, (tool_name, _))) in nodes.iter().zip(&tool_payloads).enumerate() {
-            let prompt_verdict = safety_verdicts.get(idx * 2).cloned().unwrap_or_else(|| {
-                SafetyVerdict::Rejected(
-                    "verificador de segurança em lote não retornou veredito".to_string(),
-                )
-            });
-            if let SafetyVerdict::Rejected(reason) = prompt_verdict {
-                warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
-                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
-            }
-            let tool_verdict = safety_verdicts
-                .get(idx * 2 + 1)
-                .cloned()
-                .unwrap_or_else(|| {
-                    SafetyVerdict::Rejected(
-                        "verificador de segurança em lote não retornou veredito".to_string(),
-                    )
-                });
-            if let SafetyVerdict::Rejected(reason) = tool_verdict {
+        if let Err((idx, reason)) = self.safety.verify_batch_fail_fast(&safety_items).await {
+            let node_idx = idx / 2;
+            let node_id = nodes
+                .get(node_idx)
+                .map(|n| n.id.as_str())
+                .unwrap_or("unknown");
+            if idx % 2 == 0 {
+                warn!(session = %session_id, node = %node_id, reason = %reason, "Safety rejected tool node");
+            } else {
+                let tool_name = tool_payloads
+                    .get(node_idx)
+                    .map(|(name, _)| name.as_str())
+                    .unwrap_or("");
                 warn!(
                     session = %session_id,
-                    node = %node.id,
+                    node = %node_id,
                     tool = %tool_name,
                     reason = %reason,
                     "Tool call rejected by safety verifier"
                 );
-                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
             }
+            return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
         }
         let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
 
@@ -813,7 +803,6 @@ where
                 cfg.memory_limit_per_layer,
             )
             .await;
-
         let mut retrieved_entries = Vec::with_capacity(raw_retrieved.len());
         let mut node_tainted = false;
         let memory_verdicts = if raw_retrieved.is_empty() {

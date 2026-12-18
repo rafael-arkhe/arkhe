@@ -51,10 +51,11 @@ pub struct AgiConfig {
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
-    /// Maximum number of concurrent [`SafetyVerifier::verify`] calls permitted.
+    /// Limite máximo de verificações assíncronas de segurança (`SafetyVerifier::verify`)
+    /// executadas concorrentemente em lote.
     pub max_safety_concurrency: usize,
-    /// Maximum number of concurrent approved tool executions permitted per ReAct round.
-    /// Set to `1` to force strictly serial tool execution in exact model emission order.
+    /// Limite máximo de chamadas de ferramentas executadas concorrentemente por rodada ReAct.
+    /// Definir como `1` força execução sequencial em ordem para ferramentas com estado.
     pub max_tool_concurrency: usize,
     /// Legado: mantido desabilitado por padrão (`false`). Justificativas de
     /// avaliação e sugestões do juiz são registradas apenas no log evidencial
@@ -379,8 +380,8 @@ where
         let mut used_body_chars = 0usize;
         let mut added_any = false;
         let mut seen = HashSet::new();
+        let mut candidates: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
 
-        let mut candidates = Vec::with_capacity(entries.len());
         for entry in entries {
             if is_evaluation_memory_entry(&entry) {
                 continue;
@@ -406,7 +407,6 @@ where
         };
 
         for (idx, entry) in candidates.into_iter().enumerate() {
-            let value = entry.value.trim();
             let verdict = verdicts.get(idx).cloned().unwrap_or_else(|| {
                 SafetyVerdict::Rejected(
                     "verificador de segurança em lote não retornou veredito".to_string(),
@@ -420,6 +420,7 @@ where
                 );
                 continue;
             }
+            let value = entry.value.trim();
 
             let sanitized = match self.prompt_guard.screen(value) {
                 ScreenOutcome::Allowed { sanitized, .. } => sanitized,
@@ -560,11 +561,12 @@ where
                 .collect();
             let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
 
-            let mut outcomes: Vec<Option<(String, String, bool)>> =
+            type ToolOutcome = (String, String, bool, chrono::DateTime<chrono::Utc>);
+            let mut ordered_outcomes: Vec<Option<ToolOutcome>> =
                 vec![None; response.tool_calls.len()];
             let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
-            let semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
-            let mut join_set = JoinSet::new();
+            let tool_semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
+            let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
                 let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
@@ -582,7 +584,8 @@ where
                         );
                         let note =
                             format!("[tool:{} failed] safety rejected: {}", call.name, reason);
-                        outcomes[idx] = Some((note.clone(), note, false));
+                        ordered_outcomes[idx] =
+                            Some((note.clone(), note, false, chrono::Utc::now()));
                     }
                     SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
                         let outcome = match self.tools.execute(call).await {
@@ -594,64 +597,90 @@ where
                                         screened.clone(),
                                         format!("[tool:{}] {}", call.name, screened),
                                         true,
+                                        chrono::Utc::now(),
                                     )
                                 } else {
-                                    (screened.clone(), screened, false)
+                                    (screened.clone(), screened, false, chrono::Utc::now())
                                 }
                             }
                             Err(err) => {
                                 warn!(tool = %call.name, error = %err, "Tool execution failed");
                                 let note = format!("[tool:{} failed] {}", call.name, err);
-                                (note.clone(), note, false)
+                                (note.clone(), note, false, chrono::Utc::now())
                             }
                         };
-                        outcomes[idx] = Some(outcome);
+                        ordered_outcomes[idx] = Some(outcome);
                     }
                     SafetyVerdict::Allowed => {
+                        let Ok(permit) = Arc::clone(&tool_semaphore).acquire_owned().await else {
+                            let note = format!(
+                                "[tool:{} failed] semáforo de ferramentas encerrado",
+                                call.name
+                            );
+                            ordered_outcomes[idx] =
+                                Some((note.clone(), note, false, chrono::Utc::now()));
+                            continue;
+                        };
                         let tools = Arc::clone(&self.tools);
-                        let sem = Arc::clone(&semaphore);
-                        let call_cloned = call.clone();
-                        join_set.spawn(async move {
-                            let _permit = sem.acquire_owned().await;
-                            let result = tools.execute(&call_cloned).await;
-                            (idx, call_cloned.name, result)
+                        let prompt_guard = self.prompt_guard.clone();
+                        let call_owned = call.clone();
+                        tool_join_set.spawn(async move {
+                            let _permit = permit;
+                            let outcome = match tools.execute(&call_owned).await {
+                                Ok(result) => {
+                                    let (screened, allowed) =
+                                        prompt_guard.screen_tool_output(&call_owned.name, &result);
+                                    if allowed {
+                                        (
+                                            screened.clone(),
+                                            format!("[tool:{}] {}", call_owned.name, screened),
+                                            true,
+                                            chrono::Utc::now(),
+                                        )
+                                    } else {
+                                        (screened.clone(), screened, false, chrono::Utc::now())
+                                    }
+                                }
+                                Err(err) => {
+                                    warn!(
+                                        tool = %call_owned.name,
+                                        error = %err,
+                                        "Tool execution failed"
+                                    );
+                                    let note = format!("[tool:{} failed] {}", call_owned.name, err);
+                                    (note.clone(), note, false, chrono::Utc::now())
+                                }
+                            };
+                            (idx, outcome)
                         });
                     }
                 }
             }
 
-            while let Some(joined) = join_set.join_next().await {
+            while let Some(joined) = tool_join_set.join_next().await {
                 match joined {
-                    Ok((idx, tool_name, Ok(result))) => {
-                        let (screened, allowed) =
-                            self.prompt_guard.screen_tool_output(&tool_name, &result);
-                        let outcome = if allowed {
-                            (
-                                screened.clone(),
-                                format!("[tool:{}] {}", tool_name, screened),
-                                true,
-                            )
-                        } else {
-                            (screened.clone(), screened, false)
-                        };
-                        outcomes[idx] = Some(outcome);
-                    }
-                    Ok((idx, tool_name, Err(err))) => {
-                        warn!(tool = %tool_name, error = %err, "Tool execution failed");
-                        let note = format!("[tool:{} failed] {}", tool_name, err);
-                        outcomes[idx] = Some((note.clone(), note, false));
+                    Ok((idx, outcome)) => {
+                        ordered_outcomes[idx] = Some(outcome);
                     }
                     Err(join_err) => {
-                        warn!(error = %join_err, "Tool execution task panicked");
+                        warn!(
+                            session = %session_id,
+                            error = %join_err,
+                            "Tarefa de execução de ferramenta entrou em pânico"
+                        );
                     }
                 }
             }
 
-            for (call, outcome) in response.tool_calls.iter().zip(outcomes) {
-                let (tool_result_text, formatted_note, succeeded) = outcome.unwrap_or_else(|| {
-                    let note = format!("[tool:{} failed] task aborted", call.name);
-                    (note.clone(), note, false)
-                });
+            for (call, outcome) in response.tool_calls.iter().zip(ordered_outcomes) {
+                let (tool_result_text, formatted_note, succeeded, tool_ts) = outcome
+                    .unwrap_or_else(|| {
+                        let note = format!(
+                            "[tool:{} failed] tarefa de ferramenta interrompida",
+                            call.name
+                        );
+                        (note.clone(), note, false, chrono::Utc::now())
+                    });
 
                 if !succeeded {
                     all_tools_succeeded = false;
@@ -660,7 +689,6 @@ where
 
                 let tool_msg =
                     SafePromptBuilder::format_tool_message(&call.name, &tool_result_text, &call.id);
-                let tool_ts = chrono::Utc::now();
                 messages.push(tool_msg.clone());
                 tool_turns.push(RecordedToolTurn {
                     message: tool_msg,
