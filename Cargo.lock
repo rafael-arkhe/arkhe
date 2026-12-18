@@ -1094,6 +1094,7 @@ dependencies = [
 name = "arkhe-orchestrator-gate"
 version = "0.1.0"
 dependencies = [
+ "arkhe-epistemic",
  "arkhe-field-stability",
  "arkhe-lean-bridge",
  "arkhe-pqc-core",
