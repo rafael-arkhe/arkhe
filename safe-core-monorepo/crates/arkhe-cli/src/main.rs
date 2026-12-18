@@ -537,6 +537,43 @@ enum TrustRootCommands {
         #[arg(long = "trust-root")]
         trust_root: Option<PathBuf>,
     },
+    /// Remove uma ou mais chaves públicas (hex, arquivo `.pub` ou impressão digital curta) do trust root local
+    #[command(alias = "rm")]
+    Remove {
+        /// Chave pública em hex ou caminho para arquivo `.pub` (pode ser repetido)
+        #[arg(
+            long = "public-key",
+            value_name = "KEY",
+            required_unless_present_any = ["keys", "fingerprints"]
+        )]
+        public_keys: Vec<String>,
+        /// Chaves públicas posicionais em hex ou caminhos para arquivos `.pub`
+        #[arg(
+            value_name = "KEY",
+            required_unless_present_any = ["public_keys", "fingerprints"]
+        )]
+        keys: Vec<String>,
+        /// Impressão digital curta (`xxxx…yyyy` ou `xxxx...yyyy`) da chave a remover (pode ser repetido)
+        #[arg(
+            long = "fingerprint",
+            value_name = "FP",
+            required_unless_present_any = ["public_keys", "keys"]
+        )]
+        fingerprints: Vec<String>,
+        /// Permite remover a última chave restante, deixando o trust root vazio (`[]`)
+        #[arg(long = "allow-empty")]
+        allow_empty: bool,
+        /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+    },
+    /// Ativa um perfil nomeado de $ARKHE_HOME/trust-roots/<PROFILE>.json como trust root ativo
+    #[command(alias = "switch")]
+    Use {
+        /// Nome do perfil em $ARKHE_HOME/trust-roots/ (sem extensão `.json`)
+        #[arg(value_name = "PROFILE")]
+        profile: String,
+    },
 }
 
 fn build_localized_command(locale: Locale) -> ClapCommand {
@@ -704,6 +741,30 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
                     })
                     .mut_arg("trust_root", |a| {
                         a.help(t_for(locale, "cli.trust_root.add.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("remove", |c| {
+                c.about(t_for(locale, "cli.trust_root.remove.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.keys"))
+                    })
+                    .mut_arg("fingerprints", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.fingerprint"))
+                    })
+                    .mut_arg("allow_empty", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.allow_empty"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("use", |c| {
+                c.about(t_for(locale, "cli.trust_root.use.about"))
+                    .mut_arg("profile", |a| {
+                        a.help(t_for(locale, "cli.trust_root.use.arg.profile"))
                     })
             })
     });
@@ -1986,6 +2047,14 @@ fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode
             combined.extend(keys);
             run_trust_root_add(&combined, trust_root.as_deref(), locale)
         }
+        TrustRootCommands::Remove {
+            public_keys: _,
+            keys: _,
+            fingerprints: _,
+            allow_empty: _,
+            trust_root: _,
+        } => bail!("trust-root remove not yet implemented"),
+        TrustRootCommands::Use { profile: _ } => bail!("trust-root use not yet implemented"),
     }
 }
 
