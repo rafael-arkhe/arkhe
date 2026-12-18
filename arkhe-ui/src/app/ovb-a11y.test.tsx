@@ -162,6 +162,11 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
     );
     expect(toggleBtn).not.toBeNull();
     if (toggleBtn) click(toggleBtn);
+    for (let i = 0; i < 40 && !container.querySelector('form button[type="submit"]'); i += 1) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
 
     let submitBtn: HTMLButtonElement | null = null;
     for (let i = 0; i < 100; i += 1) {

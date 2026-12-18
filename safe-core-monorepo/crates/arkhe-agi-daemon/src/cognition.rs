@@ -969,7 +969,6 @@ impl CognitiveStage {
 
         // 4. Verifica cada passo planejado único concorrentemente via `PromptSafetyVerifier`
         //    com deduplicação, limite de concorrência configurável e aborto antecipado fail-closed.
-        let safety_concurrency = self.coordinator.config().max_safety_concurrency.max(1);
         let mut seen_steps: HashSet<&str> = HashSet::new();
         let unique_steps: Vec<(usize, String)> = planned_steps
             .iter()
@@ -983,7 +982,9 @@ impl CognitiveStage {
                 Cancelled,
             }
 
-            let semaphore = Arc::new(Semaphore::new(safety_concurrency));
+            let semaphore = Arc::new(Semaphore::new(
+                self.coordinator.config().max_safety_concurrency.max(1),
+            ));
             let mut join_set: JoinSet<StepTaskOutcome> = JoinSet::new();
 
             for (idx, step) in unique_steps {

@@ -31,8 +31,6 @@ import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../sample-fixtures';
-import { useOptionalTrustRoots } from '../TrustRootProvider';
-import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from '../trust-root-store';
 import {
   type LegacyAttestationSessionController,
   useLegacyAttestationSessionController,
@@ -49,7 +47,7 @@ import {
 import { useVerdictStaleness } from './useVerdictStaleness';
 
 export interface LegacyAttachedFile extends AttachedFileMeta {
-  /** Session profile ID created in `TrustRootProvider` when this file supplied a trust root. */
+  /** Optional session profile ID associated with a dropped trust root file. */
   sessionProfileId?: string;
 }
 
@@ -57,18 +55,20 @@ export interface LegacyAttestationPanelProps {
   wasm: WasmState;
   /** Initial value for attestation JSON when uncontrolled (defaults to empty string). */
   initialAttestationJson?: string;
-  /** Initial value for trust root JSON when uncontrolled and outside `TrustRootProvider` (defaults to empty string). */
+  /** Initial value for trust root JSON when uncontrolled (defaults to empty string). */
   initialTrustRootJson?: string;
   /** Optional controlled attestation JSON (used by shells to preserve state across tabs). */
   attestationJson?: string;
   onAttestationJsonChange?: (value: string) => void;
-  /**
-   * Optional controlled trust root JSON (paired with `onTrustRootJsonChange`).
-   * When omitted inside `TrustRootProvider`, the active profile from `TrustRootProvider`
-   * is used directly as the single source of truth.
-   */
+  /** Optional controlled trust root JSON (used by shells with TrustRootStore). */
   trustRootJson?: string;
   onTrustRootJsonChange?: (value: string) => void;
+  /** Callback acionado ao importar um arquivo de trust root ou pacote combinado via dropzone. */
+  onImportTrustRootFile?: (name: string, trustRootJson: string) => void;
+  /** Callback acionado ao remover um arquivo de trust root ou pacote combinado para restaurar o perfil anterior. */
+  onRevertTrustRootOverride?: () => void;
+  /** Callback acionado ao carregar o exemplo oficial para selecionar o preset de demonstração no shell. */
+  onSelectSampleTrustRoot?: () => void;
   /** External trust root validation error (e.g., from WASM validateTrustRoot). */
   externalTrustRootError?: string | null;
   /** Optional slot rendered above the manual editor (e.g., `ActiveTrustRootStrip`). */
@@ -77,7 +77,7 @@ export interface LegacyAttestationPanelProps {
   headerSlot?: ReactNode;
   /** Whether the manual JSON editor starts expanded (default: false). */
   defaultManualEditorOpen?: boolean;
-  /** Hide the raw trust root textarea when managed via `TrustRootProvider`. */
+  /** Hide the raw trust root textarea when managed via the Trust Roots tab. */
   hideTrustRootEditor?: boolean;
   /** Callback to announce verification results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
@@ -106,6 +106,9 @@ function LegacyAttestationPanelView({
   onAttestationJsonChange,
   trustRootJson: controlledTrustRoot,
   onTrustRootJsonChange,
+  onImportTrustRootFile,
+  onRevertTrustRootOverride,
+  onSelectSampleTrustRoot,
   externalTrustRootError = null,
   trustRootProfilesSlot,
   headerSlot,
@@ -135,15 +138,15 @@ function LegacyAttestationPanelView({
   } = session;
 
   const { catalog } = useLocale();
-  const trustRootContext = useOptionalTrustRoots();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
   const isAttestationControlled =
     controlledAttestation !== undefined && onAttestationJsonChange !== undefined;
+  const isTrustRootExternallyManaged = hideTrustRootEditor && controlledTrustRoot !== undefined;
   const isTrustRootControlled =
-    controlledTrustRoot !== undefined && onTrustRootJsonChange !== undefined;
-  const isTrustRootContextBound = !isTrustRootControlled && trustRootContext !== null;
+    controlledTrustRoot !== undefined &&
+    (onTrustRootJsonChange !== undefined || hideTrustRootEditor);
 
   const [uncontrolledTrustRoot, setUncontrolledTrustRoot] = useState(
     controlledTrustRoot ?? initialTrustRootJson,
@@ -156,17 +159,13 @@ function LegacyAttestationPanelView({
   }, [isAttestationControlled, controlledAttestation, setSessionAttestationJson]);
 
   useEffect(() => {
-    if (!isTrustRootControlled && !isTrustRootContextBound && controlledTrustRoot !== undefined) {
+    if (!isTrustRootControlled && controlledTrustRoot !== undefined) {
       setUncontrolledTrustRoot(controlledTrustRoot);
     }
-  }, [isTrustRootControlled, isTrustRootContextBound, controlledTrustRoot]);
+  }, [isTrustRootControlled, controlledTrustRoot]);
 
   const attestationJson = isAttestationControlled ? controlledAttestation : sessionAttestationJson;
-  const trustRootJson = isTrustRootControlled
-    ? controlledTrustRoot
-    : isTrustRootContextBound
-      ? trustRootContext.activeProfile.trustRootJson
-      : uncontrolledTrustRoot;
+  const trustRootJson = isTrustRootControlled ? controlledTrustRoot : uncontrolledTrustRoot;
 
   const setAttestationJson = useCallback(
     (next: string) => {
@@ -183,11 +182,11 @@ function LegacyAttestationPanelView({
     (next: string) => {
       if (onTrustRootJsonChange) {
         onTrustRootJsonChange(next);
-      } else {
+      } else if (!isTrustRootExternallyManaged) {
         setUncontrolledTrustRoot(next);
       }
     },
-    [onTrustRootJsonChange],
+    [onTrustRootJsonChange, isTrustRootExternallyManaged],
   );
 
   const [manualEditorOpen, setManualEditorOpen] = useState(defaultManualEditorOpen);
@@ -359,32 +358,20 @@ function LegacyAttestationPanelView({
         if (result.attestationJson !== undefined) {
           setAttestationJson(result.attestationJson);
         }
-        let createdSessionProfileId: string | undefined;
         if (result.trustRootJson !== undefined) {
-          if (isTrustRootContextBound && trustRootContext) {
+          if (onImportTrustRootFile) {
             const trustRootFile = [...result.attached]
               .reverse()
               .find((item) => item.role === 'trust-root' || item.role === 'bundle');
             const profileName = trustRootFile?.name ?? activeCatalog.trustRoots.defaultImportedName;
-            const created = trustRootContext.createSessionProfile(
-              profileName,
-              result.trustRootJson,
-              true,
-            );
-            createdSessionProfileId = created.id;
-          } else {
+            onImportTrustRootFile(profileName, result.trustRootJson);
+          } else if (!isTrustRootExternallyManaged) {
             setTrustRootJson(result.trustRootJson);
           }
         }
         if (result.attached.length > 0) {
-          const nextAttached: LegacyAttachedFile[] = result.attached.map((item) =>
-            createdSessionProfileId !== undefined &&
-            (item.role === 'trust-root' || item.role === 'bundle')
-              ? { ...item, sessionProfileId: createdSessionProfileId }
-              : item,
-          );
-          setAttachedFiles(nextAttached);
-          const summary = nextAttached
+          setAttachedFiles(result.attached);
+          const summary = result.attached
             .map((item) =>
               activeCatalog.app.attestationForm.fileLoadedAnnouncement(
                 item.name,
@@ -400,10 +387,10 @@ function LegacyAttestationPanelView({
       });
     },
     [
-      isTrustRootContextBound,
-      trustRootContext,
       setAttestationJson,
       setTrustRootJson,
+      onImportTrustRootFile,
+      isTrustRootExternallyManaged,
       setIntakeAnnouncement,
       setIntakeErrors,
       setAttachedFiles,
@@ -412,20 +399,15 @@ function LegacyAttestationPanelView({
   );
 
   const onRemoveFile = useCallback(
-    (file: LegacyAttachedFile) => {
+    (file: AttachedFileMeta) => {
       setAttachedFiles((prev) => prev.filter((item) => item.id !== file.id));
       if (file.role === 'attestation' || file.role === 'bundle') {
         setAttestationJson('');
       }
       if (file.role === 'trust-root' || file.role === 'bundle') {
-        if (isTrustRootContextBound && trustRootContext) {
-          if (
-            file.sessionProfileId !== undefined &&
-            trustRootContext.activeProfileId === file.sessionProfileId
-          ) {
-            trustRootContext.selectProfile(trustRootContext.previousProfileId ?? DEFAULT_PRESET_ID);
-          }
-        } else {
+        if (onRevertTrustRootOverride) {
+          onRevertTrustRootOverride();
+        } else if (!isTrustRootExternallyManaged) {
           setTrustRootJson('');
         }
       }
@@ -434,10 +416,10 @@ function LegacyAttestationPanelView({
       );
     },
     [
-      isTrustRootContextBound,
-      trustRootContext,
       setAttestationJson,
       setTrustRootJson,
+      onRevertTrustRootOverride,
+      isTrustRootExternallyManaged,
       setIntakeAnnouncement,
       setAttachedFiles,
     ],
@@ -454,23 +436,39 @@ function LegacyAttestationPanelView({
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    if (isTrustRootContextBound && trustRootContext) {
-      trustRootContext.selectProfile(DEV_LOCAL_PRESET_ID);
-    } else {
-      setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
-    }
     setIntakeErrors([]);
     setFailure(null);
+    if (onSelectSampleTrustRoot) {
+      onSelectSampleTrustRoot();
+      if (wasm.kind === 'ready' && !verifying) {
+        runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
+      }
+      return;
+    }
+    if (isTrustRootExternallyManaged) {
+      if (
+        wasm.kind === 'ready' &&
+        !verifying &&
+        trustRootJson.trim() !== '' &&
+        trustRootValidationError === null
+      ) {
+        runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, trustRootJson);
+      }
+      return;
+    }
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     if (wasm.kind === 'ready' && !verifying) {
       runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
   }, [
     wasm,
     verifying,
-    isTrustRootContextBound,
-    trustRootContext,
     setAttestationJson,
     setTrustRootJson,
+    onSelectSampleTrustRoot,
+    isTrustRootExternallyManaged,
+    trustRootJson,
+    trustRootValidationError,
     runVerification,
     setFailure,
     setIntakeErrors,
@@ -478,33 +476,45 @@ function LegacyAttestationPanelView({
 
   const onTamperSample = useCallback(() => {
     if (wasm.kind !== 'ready' || verifying) return;
-    const useExistingInputs =
+    const canTamperCurrent =
       attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson);
-    const base = useExistingInputs ? attestationJson : VALID_SAMPLE_ATTESTATION_JSON;
-    const useSampleTrustRoot = !(trustRootJson.trim() !== '' && useExistingInputs);
-    const nextTrustRoot = useSampleTrustRoot ? VALID_SAMPLE_TRUST_ROOT_JSON : trustRootJson;
+    const base = canTamperCurrent ? attestationJson : VALID_SAMPLE_ATTESTATION_JSON;
+    const keepCurrentTrustRoot = trustRootJson.trim() !== '' && canTamperCurrent;
     const tampered = tamperAttestationJson(base);
     setAttestationJson(tampered);
-    if (useSampleTrustRoot) {
-      if (isTrustRootContextBound && trustRootContext) {
-        trustRootContext.selectProfile(DEV_LOCAL_PRESET_ID);
-      } else {
-        setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
-      }
-    } else if (!isTrustRootContextBound) {
-      setTrustRootJson(nextTrustRoot);
-    }
     setFailure(null);
-    runVerification(wasm.api, tampered, nextTrustRoot);
+
+    if (keepCurrentTrustRoot) {
+      if (trustRootValidationError !== null) return;
+      runVerification(wasm.api, tampered, trustRootJson);
+      return;
+    }
+
+    if (onSelectSampleTrustRoot) {
+      onSelectSampleTrustRoot();
+      runVerification(wasm.api, tampered, VALID_SAMPLE_TRUST_ROOT_JSON);
+      return;
+    }
+
+    if (isTrustRootExternallyManaged) {
+      if (trustRootJson.trim() !== '' && trustRootValidationError === null) {
+        runVerification(wasm.api, tampered, trustRootJson);
+      }
+      return;
+    }
+
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    runVerification(wasm.api, tampered, VALID_SAMPLE_TRUST_ROOT_JSON);
   }, [
     wasm,
     verifying,
     attestationJson,
     trustRootJson,
-    isTrustRootContextBound,
-    trustRootContext,
+    trustRootValidationError,
     setAttestationJson,
     setTrustRootJson,
+    onSelectSampleTrustRoot,
+    isTrustRootExternallyManaged,
     runVerification,
     setFailure,
   ]);
@@ -741,6 +751,17 @@ function LegacyAttestationPanelView({
               )}
             </div>
           </div>
+
+          {hideTrustRootEditor && trustRootValidationError !== null && (
+            <p
+              id="trust-root-error"
+              className="app-form__error"
+              data-testid="legacy-hidden-trust-root-error"
+              role="alert"
+            >
+              {trustRootValidationError}
+            </p>
+          )}
 
           <div className="app-chamber__footer-actions">
             <Button type="submit" disabled={!canSubmit} aria-busy={isBusy ? 'true' : 'false'}>

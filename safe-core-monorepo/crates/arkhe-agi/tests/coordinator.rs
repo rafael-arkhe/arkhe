@@ -1168,13 +1168,13 @@ async fn trigger_replan_strips_evaluator_suggestions_and_judge_rationale() {
     impl SessionJudge for StaticJudge {
         async fn judge(
             &self,
-            _trajectory: &SanitizedTrajectory,
+            trajectory: &SanitizedTrajectory,
         ) -> Result<JudgeVerdict, JudgeError> {
             Ok(JudgeVerdict {
                 causal_coherence_score: 0.1,
                 contradiction_free_score: 0.1,
                 contradictions: vec!["Secret rubric contradiction detail".into()],
-                evidence_turn_ids: Vec::new(),
+                evidence_turn_ids: trajectory.turns.iter().map(|t| t.id.clone()).collect(),
                 rationale: "Confidential judge rationale must stay in audit sink".into(),
             })
         }
@@ -2216,5 +2216,187 @@ async fn coordinator_verifies_memories_and_tools_concurrently() {
     assert_eq!(
         *exec_order.lock().await,
         vec!["first".to_string(), "second".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
+    use arkhe_agi::{Tool, ToolError};
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::Barrier;
+
+    struct BarrierSafetyVerifier {
+        barrier: Arc<Barrier>,
+        tool_checks: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for BarrierSafetyVerifier {
+        async fn verify(&self, action: &str, _context: &str) -> SafetyVerdict {
+            if action == "tool_execution" {
+                self.tool_checks.fetch_add(1, Ordering::SeqCst);
+                if tokio::time::timeout(Duration::from_secs(3), self.barrier.wait())
+                    .await
+                    .is_err()
+                {
+                    return SafetyVerdict::Rejected(
+                        "barrier timed out: tool safety checks did not run concurrently"
+                            .to_string(),
+                    );
+                }
+            }
+            SafetyVerdict::Allowed
+        }
+    }
+
+    struct OrderedSerialTool {
+        in_flight: Arc<AtomicUsize>,
+        max_in_flight: Arc<AtomicUsize>,
+        call_order: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for OrderedSerialTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "ordered_mutator".to_string(),
+                description: "Records execution order and verifies strictly serial invocation"
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "step": { "type": "string" } },
+                    "required": ["step"]
+                }),
+            }
+        }
+
+        async fn execute(&self, arguments: &serde_json::Value) -> Result<String, ToolError> {
+            let current = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(current, Ordering::SeqCst);
+            let step = arguments
+                .get("step")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+            // Sleep briefly so any accidental concurrent execution would overlap in_flight > 1.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.call_order.lock().await.push(step.clone());
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok(format!("completed:{step}"))
+        }
+    }
+
+    struct MultiToolTurnEngine {
+        model_id: ModelId,
+        turn: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceEngine for MultiToolTurnEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, _request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            let turn = self.turn.fetch_add(1, Ordering::SeqCst);
+            if turn == 0 {
+                Ok(InferenceResponse {
+                    content: "Executing ordered mutating tools".to_string(),
+                    tool_calls: vec![
+                        ToolCall {
+                            id: "call-1".to_string(),
+                            name: "ordered_mutator".to_string(),
+                            arguments: serde_json::json!({ "step": "first" }),
+                        },
+                        ToolCall {
+                            id: "call-2".to_string(),
+                            name: "ordered_mutator".to_string(),
+                            arguments: serde_json::json!({ "step": "second" }),
+                        },
+                        ToolCall {
+                            id: "call-3".to_string(),
+                            name: "ordered_mutator".to_string(),
+                            arguments: serde_json::json!({ "step": "third" }),
+                        },
+                    ],
+                    usage: TokenUsage::new(10, 10),
+                    finish_reason: FinishReason::ToolCall,
+                    timestamp: chrono::Utc::now(),
+                    metadata: Default::default(),
+                })
+            } else {
+                Ok(InferenceResponse {
+                    content: "All three ordered tools finished cleanly.".to_string(),
+                    tool_calls: Vec::new(),
+                    usage: TokenUsage::new(10, 10),
+                    finish_reason: FinishReason::Stop,
+                    timestamp: chrono::Utc::now(),
+                    metadata: Default::default(),
+                })
+            }
+        }
+    }
+
+    let tool_checks = Arc::new(AtomicUsize::new(0));
+    let safety = Arc::new(BarrierSafetyVerifier {
+        barrier: Arc::new(Barrier::new(3)),
+        tool_checks: Arc::clone(&tool_checks),
+    });
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let max_in_flight = Arc::new(AtomicUsize::new(0));
+    let call_order = Arc::new(Mutex::new(Vec::new()));
+
+    let coord = AgiCoordinator::new(
+        safety,
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(MultiToolTurnEngine {
+            model_id: ModelId::new("test", "multi-tool-engine"),
+            turn: AtomicUsize::new(0),
+        }),
+        Arc::new(SessionEvaluator::new()),
+        "concurrent-safety-serial-tools",
+        "You are a careful operator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_safety_concurrency: 4,
+        max_tool_concurrency: 1,
+        ..AgiConfig::default()
+    });
+
+    coord
+        .register_tool(OrderedSerialTool {
+            in_flight: Arc::clone(&in_flight),
+            max_in_flight: Arc::clone(&max_in_flight),
+            call_order: Arc::clone(&call_order),
+        })
+        .await;
+
+    let answer = coord
+        .process("Write file then read it in order.")
+        .await
+        .expect("process must succeed once all 3 tool safety checks pass concurrently");
+
+    assert_eq!(answer, "All three ordered tools finished cleanly.");
+    assert_eq!(
+        tool_checks.load(Ordering::SeqCst),
+        3,
+        "all 3 tool calls must have been verified concurrently"
+    );
+    assert_eq!(
+        max_in_flight.load(Ordering::SeqCst),
+        1,
+        "approved ReAct tools must execute strictly serially when max_tool_concurrency == 1"
+    );
+    assert_eq!(
+        *call_order.lock().await,
+        vec![
+            "first".to_string(),
+            "second".to_string(),
+            "third".to_string()
+        ],
+        "approved ReAct tools must execute in exact model emission order"
     );
 }

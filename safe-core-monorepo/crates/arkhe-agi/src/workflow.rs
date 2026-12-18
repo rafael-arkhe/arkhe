@@ -633,8 +633,8 @@ where
                 }
                 Err(join_err) => {
                     safety_join_set.abort_all();
-                    return Err(NodeExecError::Fatal(ArkheError::Internal(format!(
-                        "safety verification task panicked: {join_err}"
+                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(format!(
+                        "safety verification task failed: {join_err}"
                     ))));
                 }
             }

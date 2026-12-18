@@ -5,6 +5,7 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import type { GgufSessionModel } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import { UpdatesSessionProvider, useOptionalUpdatesSession } from './UpdatesSessionProvider';
 import {
   useOptionalVerificationSession,
@@ -37,7 +38,6 @@ const UpdatesView = lazy(() =>
     default: mod.UpdatesView,
   })),
 );
-
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
@@ -51,7 +51,7 @@ interface DesktopAppShellProps {
 
 function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShellProps) {
   const { catalog } = useLocale();
-  const { activeProfile } = useTrustRoots();
+  const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
@@ -71,6 +71,21 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
   const closeTrustRoots = useCallback(() => {
     setDrawerOpen(false);
   }, []);
+
+  const handleImportLegacyTrustRootFile = useCallback(
+    (name: string, trustRootJson: string) => {
+      createSessionProfile(name, trustRootJson, true);
+    },
+    [createSessionProfile],
+  );
+
+  const handleRevertLegacyTrustRootOverride = useCallback(() => {
+    selectProfile(previousProfileId ?? DEFAULT_PRESET_ID);
+  }, [previousProfileId, selectProfile]);
+
+  const handleSelectLegacySampleTrustRoot = useCallback(() => {
+    selectProfile(DEV_LOCAL_PRESET_ID);
+  }, [selectProfile]);
 
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
     setGgufModels((prev) => {
@@ -225,7 +240,11 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
             <LegacyAttestationPanel
               wasm={wasm}
               initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+              trustRootJson={activeProfile.trustRootJson}
               hideTrustRootEditor={true}
+              onImportTrustRootFile={handleImportLegacyTrustRootFile}
+              onRevertTrustRootOverride={handleRevertLegacyTrustRootOverride}
+              onSelectSampleTrustRoot={handleSelectLegacySampleTrustRoot}
               trustRootProfilesSlot={
                 <ActiveTrustRootStrip
                   verifyApi={wasm.kind === 'ready' ? wasm.api : null}

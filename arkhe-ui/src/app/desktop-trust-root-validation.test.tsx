@@ -129,8 +129,9 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
     expect(topbarTrigger).not.toBeNull();
     click(topbarTrigger as HTMLElement);
 
-    // Active profile validation dispatches once when drawer opens
+    // Active profile validation dispatches once when lazy TrustRootDrawer mounts
     await act(async () => {
+      await vi.dynamicImportSettled();
       await Promise.resolve();
     });
     expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(1);
