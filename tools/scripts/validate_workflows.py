@@ -49,7 +49,7 @@ except ImportError as exc:  # pragma: no cover - runtime dependency check
 
 
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
-NON_BASELINABLE_RULES = frozenset({"yaml-syntax", "empty-workflow"})
+NON_BASELINABLE_RULES = frozenset({"yaml-syntax", "empty-workflow", "duplicate-key"})
 INTERPRETERS = {"python", "python3", "bash", "sh", "node"}
 INLINE_CODE_FLAGS = {"-c", "-m", "-e", "--eval", "-p", "--print", "-u"}
 SCRIPT_SUFFIXES = (".py", ".sh", ".mjs", ".cjs", ".js")
@@ -112,6 +112,16 @@ CARGO_BUILD_SUBCOMMANDS = {
     "doc",
     "kani",
 }
+RUNTIME_DIR_ACTIONS = {
+    "actions/checkout",
+    "actions/download-artifact",
+}
+NON_SUPPRESSIBLE_RULES = {
+    "yaml-syntax",
+    "empty-workflow",
+    "duplicate-key",
+}
+NON_SUPPRESSIBLE_SHELLCHECK_CODES_RE = re.compile(r"\b(?:SC1009|SC1072|SC1073)\b")
 
 
 @dataclass(frozen=True)
@@ -802,6 +812,59 @@ def resolve_working_directories(
     return [], False
 
 
+def _normalize_rel_dir(raw_path: str) -> str:
+    cleaned = _strip_dot_slash(raw_path).rstrip("/")
+    if not cleaned or cleaned == ".":
+        return ""
+    return Path(cleaned).as_posix().rstrip("/")
+
+
+def _extract_step_runtime_dirs(
+    step: dict[str, Any],
+    matrix: dict[str, Any] | None,
+) -> set[str]:
+    uses = step.get("uses")
+    if not isinstance(uses, str):
+        return set()
+    action_ref = uses.split("@", 1)[0].strip()
+    if action_ref not in RUNTIME_DIR_ACTIONS:
+        return set()
+    step_with = step.get("with")
+    if not isinstance(step_with, dict):
+        return set()
+    raw_path = step_with.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return set()
+    dirs, resolvable = resolve_working_directories(raw_path, matrix)
+    if not resolvable:
+        return set()
+    runtime_dirs: set[str] = set()
+    for d in dirs:
+        norm = _normalize_rel_dir(d)
+        if norm and not norm.startswith("../"):
+            runtime_dirs.add(norm)
+    return runtime_dirs
+
+
+def _is_under_runtime_dir(rel_path: str, runtime_dirs: set[str]) -> bool:
+    if not runtime_dirs:
+        return False
+    norm = _normalize_rel_dir(rel_path)
+    if not norm:
+        return False
+    return any(norm == rd or norm.startswith(rd + "/") for rd in runtime_dirs)
+
+
+def is_non_suppressible(finding: Finding) -> bool:
+    if finding.rule in NON_SUPPRESSIBLE_RULES:
+        return True
+    if finding.rule == "actionlint:shellcheck" and NON_SUPPRESSIBLE_SHELLCHECK_CODES_RE.search(
+        finding.message
+    ):
+        return True
+    return False
+
+
 def join_continuations(script: str) -> list[str]:
     """Join backslash-continued lines in a shell script."""
     lines: list[str] = []
@@ -1056,13 +1119,11 @@ def validate_workflow_file(
         if not isinstance(steps, list):
             continue
 
-        checkout_paths: set[str] = set()
+        runtime_dirs: set[str] = set()
         for step in steps:
             if not isinstance(step, dict):
                 continue
-            checkout_path = extract_checkout_path(step)
-            if checkout_path:
-                checkout_paths.add(checkout_path)
+            runtime_dirs.update(_extract_step_runtime_dirs(step, matrix))
 
             step_wd = step.get("working-directory")
             if isinstance(step_wd, str):
@@ -1071,7 +1132,7 @@ def validate_workflow_file(
                     for d in dirs:
                         if (
                             d
-                            and not _is_under_checkout_path(d, checkout_paths)
+                            and not _is_under_runtime_dir(d, runtime_dirs)
                             and not (repo_root / d).is_dir()
                         ):
                             findings.append(
@@ -1106,7 +1167,7 @@ def validate_workflow_file(
                         continue
                     if not target.exists():
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
-                        if _is_under_checkout_path(rel_target, checkout_paths):
+                        if _is_under_runtime_dir(rel_target, runtime_dirs):
                             continue
                         findings.append(
                             Finding(
@@ -1302,7 +1363,7 @@ def load_baseline(baseline_path: Path | None) -> dict[str, BaselineEntry]:
 
 def write_baseline(baseline_path: Path, findings: list[Finding], repository_name: str) -> None:
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    eligible = [f for f in findings if f.rule not in NON_BASELINABLE_RULES]
+    eligible = [f for f in findings if not is_non_suppressible(f)]
     fingerprints = sorted({f.fingerprint() for f in eligible})
 
     existing_schema = 1
@@ -1492,7 +1553,7 @@ def main() -> int:
     baselined: list[Finding] = []
     for f in unique_findings:
         fp = f.fingerprint()
-        if f.rule in NON_BASELINABLE_RULES or f.file in strict_set:
+        if is_non_suppressible(f) or f.file in strict_set:
             regressions.append(f)
         elif fp in baseline_entries and fp not in expired_fingerprints:
             baselined.append(f)
