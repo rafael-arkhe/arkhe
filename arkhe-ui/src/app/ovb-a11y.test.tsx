@@ -168,7 +168,14 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
       });
     }
 
-    const submitBtn = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    let submitBtn: HTMLButtonElement | null = null;
+    for (let i = 0; i < 100; i += 1) {
+      submitBtn = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+      if (submitBtn) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
     expect(submitBtn).not.toBeNull();
     submitBtn?.focus();
     const form = container.querySelector<HTMLFormElement>('form');

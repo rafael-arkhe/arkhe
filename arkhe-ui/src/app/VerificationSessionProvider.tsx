@@ -67,6 +67,8 @@ export interface OvbSessionController {
   selectedIdRef: MutableRefObject<string | null>;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   nextEntryIdRef: MutableRefObject<number>;
+  userAddedBundleRef: MutableRefObject<boolean>;
+  demoLoadedRef: MutableRefObject<boolean>;
   ovbError: MappedError<OvbErrorCategory> | null;
   setOvbError: Dispatch<SetStateAction<MappedError<OvbErrorCategory> | null>>;
   recoveryError: OvbRecoveryErrorState | null;
@@ -88,7 +90,6 @@ export interface OvbSessionController {
   tamperRunning: boolean;
   setTamperRunning: Dispatch<SetStateAction<boolean>>;
   mountedRef: MutableRefObject<boolean>;
-  demoSeededRef: MutableRefObject<boolean>;
   queueRunningRef: MutableRefObject<boolean>;
   cancelRequestedRef: MutableRefObject<boolean>;
   batchRunSeqRef: MutableRefObject<number>;
@@ -133,6 +134,8 @@ export interface VerificationSessionContextValue {
   legacy: LegacyAttestationSessionController;
 }
 
+export const DEMO_OVB_FILENAME = 'demo.ovb';
+
 /**
  * Controlador de sessão OVB compartilhado entre `VerificationSessionProvider`
  * e o fallback isolado de `OvbVerifierPanel`.
@@ -141,7 +144,9 @@ export interface VerificationSessionContextValue {
  * deste controlador (o provedor na raiz do shell ou o painel isolado) é desmontado.
  */
 export function useOvbSessionController(): OvbSessionController {
-  const nextEntryIdRef = useRef(2);
+  const nextEntryIdRef = useRef(1);
+  const userAddedBundleRef = useRef(false);
+  const demoLoadedRef = useRef(false);
   const [entries, setEntries] = useState<SessionBundleEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
@@ -157,7 +162,6 @@ export function useOvbSessionController(): OvbSessionController {
   const [tamperRunning, setTamperRunning] = useState(false);
 
   const mountedRef = useRef(true);
-  const demoSeededRef = useRef(false);
   const entriesRef = useRef(entries);
   const pendingEntryPatchesRef = useRef<Map<string, Partial<SessionBundleEntry>>>(new Map());
   const pendingBatchProgressRef = useRef<OvbBatchProgress | null>(null);
@@ -321,6 +325,8 @@ export function useOvbSessionController(): OvbSessionController {
       selectedIdRef,
       setSelectedId,
       nextEntryIdRef,
+      userAddedBundleRef,
+      demoLoadedRef,
       ovbError,
       setOvbError,
       recoveryError,
@@ -342,7 +348,6 @@ export function useOvbSessionController(): OvbSessionController {
       tamperRunning,
       setTamperRunning,
       mountedRef,
-      demoSeededRef,
       queueRunningRef,
       cancelRequestedRef,
       batchRunSeqRef,

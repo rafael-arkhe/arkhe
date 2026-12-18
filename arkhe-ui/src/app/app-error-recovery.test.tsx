@@ -208,7 +208,9 @@ describe('App error hints, technical details, and recovery actions', () => {
     );
 
     await waitForCondition(() => {
-      return container.querySelector('[data-slot="file-dropzone-input"]') !== null;
+      return (
+        container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]') !== null
+      );
     });
 
     const fileInput = container.querySelector<HTMLInputElement>(

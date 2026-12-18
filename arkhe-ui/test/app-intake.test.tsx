@@ -136,9 +136,10 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     if (legacyTab) {
       click(legacyTab);
-      await act(async () => {
-        await vi.dynamicImportSettled();
-      });
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('[data-slot="file-dropzone"]')) break;
+        await flushAsync();
+      }
     }
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
@@ -207,9 +208,10 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     if (legacyTab) {
       click(legacyTab);
-      await act(async () => {
-        await vi.dynamicImportSettled();
-      });
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('[data-slot="file-dropzone"]')) break;
+        await flushAsync();
+      }
     }
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));

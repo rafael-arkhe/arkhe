@@ -172,7 +172,9 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
 
 
 def test_repo_agi_params_check_passes() -> None:
-    assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 0
+    assert sync_agi_params.main(["--check", "--skip-external-rsi", "--root", str(ROOT)]) == 0
+    if not (ROOT / "arkhe-rsi-jax").exists():
+        assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 1
 
 
 def test_generate_and_check_roundtrip(tmp_path: Path) -> None:

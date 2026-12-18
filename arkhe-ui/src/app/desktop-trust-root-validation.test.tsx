@@ -68,6 +68,8 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
   });
 
   it('debounces rapid trustRootJson edits by 250ms, deduplicates TrustRootsView + TrustRootSelector, aborts superseded in-flight calls via AbortSignal, and ignores AbortError', async () => {
+    // Pre-warm lazy TrustRootDrawer chunk before enabling fake timers
+    await import('./TrustRootDrawer');
     vi.useFakeTimers();
 
     const signals: AbortSignal[] = [];

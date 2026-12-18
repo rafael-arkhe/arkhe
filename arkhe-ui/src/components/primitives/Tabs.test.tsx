@@ -11,40 +11,6 @@ function pressKey(el: Element, key: string): void {
   });
 }
 
-function DeferredChild({ onMount }: { onMount: () => void }) {
-  const [count, setCount] = useState(() => {
-    onMount();
-    return 0;
-  });
-  return (
-    <button type="button" data-testid="deferred-counter" onClick={() => setCount((c) => c + 1)}>
-      count:{count}
-    </button>
-  );
-}
-
-function LazyTabsHarness({ onMount }: { onMount: () => void }) {
-  const [value, setValue] = useState<'one' | 'two'>('one');
-  return (
-    <Tabs value={value} onValueChange={setValue} idPrefix="lazy">
-      <TabList aria-label="Abas sob demanda">
-        <Tab value="one" data-testid="lazy-tab-one">
-          Primeira
-        </Tab>
-        <Tab value="two" data-testid="lazy-tab-two">
-          Segunda
-        </Tab>
-      </TabList>
-      <TabPanel value="one" keepMounted data-testid="lazy-panel-one">
-        Conteúdo 1
-      </TabPanel>
-      <TabPanel value="two" mountOnFirstVisit data-testid="lazy-panel-two">
-        <DeferredChild onMount={onMount} />
-      </TabPanel>
-    </Tabs>
-  );
-}
-
 function TabsHarness({ disableMiddle = false, keepMounted = false }) {
   const [value, setValue] = useState<'one' | 'two' | 'three'>('one');
   return (
@@ -68,6 +34,45 @@ function TabsHarness({ disableMiddle = false, keepMounted = false }) {
       </TabPanel>
       <TabPanel value="three" keepMounted={keepMounted} data-testid="panel-three">
         Conteúdo 3
+      </TabPanel>
+    </Tabs>
+  );
+}
+
+function StatefulSecondPanel({ onMount }: { onMount: () => void }) {
+  const [draft, setDraft] = useState('inicial');
+  const [mountedOnce] = useState(() => {
+    onMount();
+    return true;
+  });
+  return (
+    <div data-testid="second-panel-content" data-mounted={String(mountedOnce)}>
+      <input
+        aria-label="Campo da segunda aba"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+    </div>
+  );
+}
+
+function LazyTabsHarness({ onSecondMount }: { onSecondMount: () => void }) {
+  const [value, setValue] = useState<'one' | 'two'>('one');
+  return (
+    <Tabs value={value} onValueChange={setValue} idPrefix="lazy">
+      <TabList aria-label="Abas sob demanda">
+        <Tab value="one" data-testid="lazy-tab-one">
+          Primeira
+        </Tab>
+        <Tab value="two" data-testid="lazy-tab-two">
+          Segunda
+        </Tab>
+      </TabList>
+      <TabPanel value="one" mountOnFirstVisit data-testid="lazy-panel-one">
+        <div data-testid="first-panel-content">Conteúdo 1</div>
+      </TabPanel>
+      <TabPanel value="two" mountOnFirstVisit data-testid="lazy-panel-two">
+        <StatefulSecondPanel onMount={onSecondMount} />
       </TabPanel>
     </Tabs>
   );
@@ -169,45 +174,62 @@ describe('Tabs primitive', () => {
     expect(document.activeElement).toBe(tabThree);
   });
 
-  it('defers child mount until first visit when mountOnFirstVisit is true while preserving aria-controls and state', () => {
-    let mountCount = 0;
+  it('defers child mounting until first visit and keeps children mounted afterward when mountOnFirstVisit is true', async () => {
+    let secondPanelMounts = 0;
 
     const { container } = render(
       <LazyTabsHarness
-        onMount={() => {
-          mountCount += 1;
+        onSecondMount={() => {
+          secondPanelMounts += 1;
         }}
       />,
     );
 
+    const panelOne = container.querySelector<HTMLDivElement>('[data-testid="lazy-panel-one"]');
+    const panelTwo = container.querySelector<HTMLDivElement>('[data-testid="lazy-panel-two"]');
     const tabOne = container.querySelector<HTMLButtonElement>('[data-testid="lazy-tab-one"]');
     const tabTwo = container.querySelector<HTMLButtonElement>('[data-testid="lazy-tab-two"]');
-    const panelTwo = container.querySelector<HTMLDivElement>('[data-testid="lazy-panel-two"]');
 
+    expect(panelOne).not.toBeNull();
     expect(panelTwo).not.toBeNull();
-    expect(panelTwo?.id).toBe('lazy-panel-two');
-    expect(tabTwo?.getAttribute('aria-controls')).toBe('lazy-panel-two');
+    expect(panelOne?.hidden).toBe(false);
     expect(panelTwo?.hidden).toBe(true);
-    expect(mountCount).toBe(0);
-    expect(container.querySelector('[data-testid="deferred-counter"]')).toBeNull();
+    expect(tabTwo?.getAttribute('aria-controls')).toBe('lazy-panel-two');
+    expect(panelTwo?.id).toBe('lazy-panel-two');
 
+    // Before first visit, panelTwo exists in DOM for aria-controls but its children have not mounted.
+    expect(secondPanelMounts).toBe(0);
+    expect(container.querySelector('[data-testid="second-panel-content"]')).toBeNull();
+
+    // First visit mounts children once.
     click(tabTwo as HTMLElement);
     expect(panelTwo?.hidden).toBe(false);
-    expect(mountCount).toBe(1);
-    const counter = container.querySelector<HTMLButtonElement>('[data-testid="deferred-counter"]');
-    expect(counter?.textContent).toBe('count:0');
+    expect(secondPanelMounts).toBe(1);
+    const input = panelTwo?.querySelector<HTMLInputElement>('input');
+    expect(input).not.toBeNull();
 
-    click(counter as HTMLElement);
-    expect(counter?.textContent).toBe('count:1');
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      valueSetter?.call(input, 'editado');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(input?.value).toBe('editado');
 
-    // Switch away and back: state is preserved and child is not remounted
+    // Switching away keeps children mounted and preserves state; returning does not remount.
     click(tabOne as HTMLElement);
     expect(panelTwo?.hidden).toBe(true);
+    expect(container.querySelector('[data-testid="second-panel-content"]')).not.toBeNull();
+
     click(tabTwo as HTMLElement);
-    expect(panelTwo?.hidden).toBe(false);
-    expect(mountCount).toBe(1);
-    expect(
-      container.querySelector<HTMLButtonElement>('[data-testid="deferred-counter"]')?.textContent,
-    ).toBe('count:1');
+    expect(secondPanelMounts).toBe(1);
+    expect(panelTwo?.querySelector<HTMLInputElement>('input')?.value).toBe('editado');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'aria-required-children'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

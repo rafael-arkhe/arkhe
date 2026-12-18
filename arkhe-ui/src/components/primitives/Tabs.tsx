@@ -259,9 +259,9 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
    */
   keepMounted?: boolean;
   /**
-   * Quando `true`, mantém o contêiner `role="tabpanel"` no DOM para preservar
-   * `aria-controls`, mas adia a montagem dos filhos até a primeira visita da
-   * aba e preserva o estado interno nas trocas seguintes.
+   * Quando `true`, mantém o contêiner `<div role="tabpanel" hidden>` no DOM
+   * para preservar a validade de `aria-controls`, mas só monta os filhos na
+   * primeira vez em que a aba fica ativa e os mantém montados depois disso.
    */
   mountOnFirstVisit?: boolean;
 }
@@ -286,7 +286,7 @@ export function TabPanel({
     return null;
   }
 
-  const shouldRenderChildren = isSelected || keepMounted || (mountOnFirstVisit && hasVisited);
+  const shouldRenderChildren = !mountOnFirstVisit || isSelected || hasVisited;
 
   return (
     <div

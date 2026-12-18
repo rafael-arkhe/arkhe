@@ -40,7 +40,6 @@ import {
 import { ActiveTrustRootStrip } from '../ActiveTrustRootStrip';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
-import { DEMO_OVB_FILENAME, loadDemoOvbBytes } from '../ovb-demo-fixture';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
@@ -50,6 +49,7 @@ import {
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import {
+  DEMO_OVB_FILENAME,
   type OvbSessionController,
   type SessionBundleEntry,
   type SessionBundleStatus,
@@ -152,8 +152,13 @@ function enforceSessionMemoryBounds(
   return bounded;
 }
 
-function createInitialDemoEntry(id: string, bytes: Uint8Array): SessionBundleEntry {
-  const bundle = bytesToBlob(bytes);
+async function defaultLoadDemoOvbBytes(): Promise<Uint8Array> {
+  const { loadDemoOvbBytes } = await import('../ovb-demo-fixture');
+  return loadDemoOvbBytes();
+}
+
+function createDemoEntry(id: string, demoBytes: Uint8Array): SessionBundleEntry {
+  const bundle = bytesToBlob(demoBytes);
   return {
     id,
     name: DEMO_OVB_FILENAME,
@@ -168,6 +173,7 @@ function createInitialDemoEntry(id: string, bytes: Uint8Array): SessionBundleEnt
     stale: false,
   };
 }
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const nodes = container.querySelectorAll<HTMLElement>(
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -338,6 +344,8 @@ export interface OvbVerifierPanelProps {
   verifyTimeoutMs?: number;
   /** Optional override for directory selection support detection (primarily for tests). */
   directorySelectionSupported?: boolean;
+  /** Optional async loader for the embedded demo.ovb fixture (defaults to dynamic import). */
+  loadDemoOvbBytes?: () => Promise<Uint8Array>;
 }
 
 export function OvbVerifierPanel(props: OvbVerifierPanelProps) {
@@ -362,6 +370,7 @@ function OvbVerifierPanelView({
   timeoutMs,
   verifyTimeoutMs,
   directorySelectionSupported,
+  loadDemoOvbBytes,
 }: OvbVerifierPanelProps & { session: OvbSessionController }) {
   const {
     entries,
@@ -371,6 +380,8 @@ function OvbVerifierPanelView({
     selectedIdRef,
     setSelectedId,
     nextEntryIdRef,
+    userAddedBundleRef,
+    demoLoadedRef,
     ovbError,
     setOvbError,
     recoveryError,
@@ -392,7 +403,6 @@ function OvbVerifierPanelView({
     tamperRunning,
     setTamperRunning,
     mountedRef,
-    demoSeededRef,
     queueRunningRef,
     cancelRequestedRef,
     batchRunSeqRef,
@@ -410,7 +420,6 @@ function OvbVerifierPanelView({
     queueEntryPatch,
     queueBatchProgress,
   } = session;
-
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const canSelectDirectory = useMemo(
     () => directorySelectionSupported ?? supportsDirectorySelection(),
@@ -435,6 +444,8 @@ function OvbVerifierPanelView({
   const workersSelectId = useId();
   const failFastSwitchId = useId();
 
+  const loadDemoOvbBytesRef = useRef(loadDemoOvbBytes);
+  loadDemoOvbBytesRef.current = loadDemoOvbBytes;
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -448,6 +459,47 @@ function OvbVerifierPanelView({
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
+      return;
+    }
+    let cancelled = false;
+    const loader = loadDemoOvbBytesRef.current ?? defaultLoadDemoOvbBytes;
+    void loader()
+      .then((demoBytes) => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          demoLoadedRef.current ||
+          userAddedBundleRef.current ||
+          entriesRef.current.length > 0
+        ) {
+          return;
+        }
+        demoLoadedRef.current = true;
+        const id = `ovb-${nextEntryIdRef.current++}`;
+        const demoEntry = createDemoEntry(id, demoBytes);
+        updateEntries((prev) => (prev.length > 0 ? prev : [demoEntry]));
+        setSelectedId((prev) => prev ?? id);
+        setQueueTick((t) => t + 1);
+      })
+      .catch(() => {
+        // Ignora falha ao carregar o pacote de demonstração para manter o envio manual disponível.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    demoLoadedRef,
+    entriesRef,
+    mountedRef,
+    nextEntryIdRef,
+    setQueueTick,
+    setSelectedId,
+    updateEntries,
+    userAddedBundleRef,
+  ]);
 
   const announcePolite = useCallback(
     (message: string) => {
@@ -938,44 +990,6 @@ function OvbVerifierPanelView({
     ],
   );
 
-  // Carrega o ativo estático demo.ovb em paralelo ao arranque sem bloquear o bundle JS inicial.
-  useEffect(() => {
-    if (demoSeededRef.current || entriesRef.current.length > 0) return;
-    let cancelled = false;
-    void loadDemoOvbBytes()
-      .then((bytes) => {
-        if (cancelled || !mountedRef.current || demoSeededRef.current) return;
-        if (entriesRef.current.length > 0) {
-          demoSeededRef.current = true;
-          return;
-        }
-        demoSeededRef.current = true;
-        const demoEntry = createInitialDemoEntry('ovb-1', bytes);
-        updateEntries((prev) => (prev.length === 0 ? [demoEntry] : prev));
-        setSelectedId((prev) => prev ?? demoEntry.id);
-        setQueueTick((t) => t + 1);
-        if (wasmRef.current.kind === 'ready') {
-          void drainQueue(wasmRef.current.api);
-        }
-      })
-      .catch((error: unknown) => {
-        if (cancelled || !mountedRef.current) return;
-        setOvbError(mapOvbError(error, catalogRef.current));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    demoSeededRef,
-    drainQueue,
-    entriesRef,
-    mountedRef,
-    setOvbError,
-    setQueueTick,
-    setSelectedId,
-    updateEntries,
-  ]);
-
   // Trigger sequential queue drain whenever WASM becomes ready or new items are queued.
   // biome-ignore lint/correctness/useExhaustiveDependencies: queueTick intentionally re-triggers queue draining
   useEffect(() => {
@@ -1026,6 +1040,7 @@ function OvbVerifierPanelView({
   const enqueueDiscoveredFiles = useCallback(
     (discovered: readonly DiscoveredOvbFile[]) => {
       if (discovered.length === 0) return;
+      userAddedBundleRef.current = true;
       cancelRequestedRef.current = false;
       setHaltedByFailFast(false);
       setRecoveryError(null);
@@ -1113,6 +1128,7 @@ function OvbVerifierPanelView({
       setHaltedByFailFast,
       mountedRef.current,
       cancelRequestedRef,
+      userAddedBundleRef,
     ],
   );
 
