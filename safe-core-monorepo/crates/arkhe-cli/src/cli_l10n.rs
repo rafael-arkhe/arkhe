@@ -64,14 +64,14 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Examples:\n  arkhe completion bash > ~/.local/share/bash-completion/completions/arkhe\n  arkhe completion zsh > ~/.zfunc/_arkhe\n  arkhe completion fish > ~/.config/fish/completions/arkhe.fish\n  arkhe completion powershell > arkhe.ps1",
         ),
         "cli.trust_root.about" => (
-            "Inspeciona, lista perfis e adiciona chaves ao trust root local",
-            "Inspeciona, lista perfis e adiciona chaves ao trust root local",
-            "Inspect, list profiles, and add keys to the local trust root",
+            "Inspeciona, lista perfis, ativa perfis e gerencia chaves no trust root local",
+            "Inspeciona, lista perfis, ativa perfis e gere chaves no trust root local",
+            "Inspect, list profiles, switch profiles, and manage keys in the local trust root",
         ),
         "cli.trust_root.examples" => (
-            "Exemplos:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./assinante.pub",
-            "Exemplos:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./assinante.pub",
-            "Examples:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./signer.pub",
+            "Exemplos:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./assinante.pub\n  arkhe trust-root remove --fingerprint ab12…cd34\n  arkhe trust-root use prod",
+            "Exemplos:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./assinante.pub\n  arkhe trust-root remove --fingerprint ab12…cd34\n  arkhe trust-root use prod",
+            "Examples:\n  arkhe trust-root inspect\n  arkhe trust-root inspect --json\n  arkhe trust-root list\n  arkhe trust-root add --public-key ./signer.pub\n  arkhe trust-root remove --fingerprint ab12…cd34\n  arkhe trust-root use prod",
         ),
         "cli.trust_root.inspect.about" => (
             "Inspeciona o trust root ativo (caminho, contagem de chaves e impressões digitais)",
@@ -118,6 +118,46 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Ficheiro JSON de trust root alvo (predefinição: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)",
             "Target trust root JSON file (default: $ARKHE_HOME/trusted_root.json or ~/.arkhe/trusted_root.json)",
         ),
+        "cli.trust_root.remove.about" => (
+            "Remove uma ou mais chaves públicas (hex, arquivo .pub ou impressão digital curta) do trust root local",
+            "Remove uma ou mais chaves públicas (hex, ficheiro .pub ou impressão digital curta) do trust root local",
+            "Remove one or more public keys (hex, .pub file, or short fingerprint) from the local trust root",
+        ),
+        "cli.trust_root.remove.flag.public_key" => (
+            "Chave pública em hex ou caminho para um arquivo .pub a remover (pode ser repetido)",
+            "Chave pública em hex ou caminho para um ficheiro .pub a remover (pode ser repetido)",
+            "Public key in hex or path to a .pub file to remove (repeatable)",
+        ),
+        "cli.trust_root.remove.flag.keys" => (
+            "Chaves públicas posicionais em hex ou caminhos para arquivos .pub a remover",
+            "Chaves públicas posicionais em hex ou caminhos para ficheiros .pub a remover",
+            "Positional public keys in hex or paths to .pub files to remove",
+        ),
+        "cli.trust_root.remove.flag.fingerprint" => (
+            "Impressão digital curta (xxxx…yyyy ou xxxx...yyyy) da chave a remover (pode ser repetido)",
+            "Impressão digital curta (xxxx…yyyy ou xxxx...yyyy) da chave a remover (pode ser repetido)",
+            "Short fingerprint (xxxx…yyyy or xxxx...yyyy) of the key to remove (repeatable)",
+        ),
+        "cli.trust_root.remove.flag.allow_empty" => (
+            "Permite remover a última chave restante, deixando o trust root vazio ([])",
+            "Permite remover a última chave restante, deixando o trust root vazio ([])",
+            "Allow removing the last remaining key, leaving an empty trust root ([])",
+        ),
+        "cli.trust_root.remove.flag.trust_root" => (
+            "Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)",
+            "Ficheiro JSON de trust root alvo (predefinição: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)",
+            "Target trust root JSON file (default: $ARKHE_HOME/trusted_root.json or ~/.arkhe/trusted_root.json)",
+        ),
+        "cli.trust_root.use.about" => (
+            "Ativa um perfil nomeado de $ARKHE_HOME/trust-roots/<PROFILE>.json como trust root ativo",
+            "Ativa um perfil nomeado de $ARKHE_HOME/trust-roots/<PROFILE>.json como trust root ativo",
+            "Activate a named profile from $ARKHE_HOME/trust-roots/<PROFILE>.json as the active trust root",
+        ),
+        "cli.trust_root.use.arg.profile" => (
+            "Nome do perfil em $ARKHE_HOME/trust-roots/ (sem extensão .json)",
+            "Nome do perfil em $ARKHE_HOME/trust-roots/ (sem extensão .json)",
+            "Profile name in $ARKHE_HOME/trust-roots/ (without .json extension)",
+        ),
         "cli.trust_root.err.home_unavailable" => (
             "não foi possível determinar o diretório local do Arkhe (defina ARKHE_HOME ou HOME)",
             "não foi possível determinar o diretório local do Arkhe (defina ARKHE_HOME ou HOME)",
@@ -132,6 +172,46 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "informe ao menos uma chave pública via --public-key <chave> ou argumento posicional",
             "indique pelo menos uma chave pública via --public-key <chave> ou argumento posicional",
             "provide at least one public key via --public-key <key> or positional argument",
+        ),
+        "cli.trust_root.err.no_remove_targets" => (
+            "informe ao menos uma chave pública (--public-key / posicional) ou impressão digital (--fingerprint)",
+            "indique pelo menos uma chave pública (--public-key / posicional) ou impressão digital (--fingerprint)",
+            "provide at least one public key (--public-key / positional) or short fingerprint (--fingerprint)",
+        ),
+        "cli.trust_root.err.invalid_fingerprint" => (
+            "impressão digital curta inválida `{fingerprint}` (formato esperado: `xxxx…yyyy` ou `xxxx...yyyy` em hex)",
+            "impressão digital curta inválida `{fingerprint}` (formato esperado: `xxxx…yyyy` ou `xxxx...yyyy` em hex)",
+            "invalid short fingerprint `{fingerprint}` (expected hex format `xxxx…yyyy` or `xxxx...yyyy`)",
+        ),
+        "cli.trust_root.err.key_not_found" => (
+            "chave pública não encontrada no trust root `{path}`",
+            "chave pública não encontrada no trust root `{path}`",
+            "public key not found in trust root `{path}`",
+        ),
+        "cli.trust_root.err.fingerprint_not_found" => (
+            "nenhuma chave com impressão digital `{fingerprint}` encontrada em `{path}`",
+            "nenhuma chave com impressão digital `{fingerprint}` encontrada em `{path}`",
+            "no key with short fingerprint `{fingerprint}` found in `{path}`",
+        ),
+        "cli.trust_root.err.ambiguous_fingerprint" => (
+            "impressão digital curta `{fingerprint}` corresponde a {count} chaves distintas em `{path}`; informe a chave completa em hex ou o caminho para um arquivo `.pub`",
+            "impressão digital curta `{fingerprint}` corresponde a {count} chaves distintas em `{path}`; indique a chave completa em hex ou o caminho para um ficheiro `.pub`",
+            "short fingerprint `{fingerprint}` matches {count} distinct keys in `{path}`; provide the full hex key or path to a `.pub` file",
+        ),
+        "cli.trust_root.err.cannot_empty" => (
+            "a remoção deixaria o trust root `{path}` vazio (0 chaves); passe `--allow-empty` para confirmar",
+            "a remoção deixaria o trust root `{path}` vazio (0 chaves); passe `--allow-empty` para confirmar",
+            "removing the matched key(s) would leave trust root `{path}` empty (0 keys); pass `--allow-empty` to confirm",
+        ),
+        "cli.trust_root.err.invalid_profile_name" => (
+            "nome de perfil inválido `{profile}` (não pode ser vazio nem conter separadores de caminho ou `..`)",
+            "nome de perfil inválido `{profile}` (não pode ser vazio nem conter separadores de caminho ou `..`)",
+            "invalid profile name `{profile}` (must not be empty or contain path separators or `..`)",
+        ),
+        "cli.trust_root.err.profile_not_found" => (
+            "perfil `{profile}` não encontrado em `{path}` (execute `arkhe trust-root list` para ver os perfis disponíveis)",
+            "perfil `{profile}` não encontrado em `{path}` (execute `arkhe trust-root list` para ver os perfis disponíveis)",
+            "profile `{profile}` not found at `{path}` (run `arkhe trust-root list` to see available profiles)",
         ),
         "cli.trust_root.out.inspect_path" => (
             "Trust root:         {path}",
@@ -197,6 +277,16 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Trust root em {path} já contém todas as chaves informadas ({total} no total)",
             "Trust root em {path} já contém todas as chaves indicadas ({total} no total)",
             "Trust root at {path} already contains all provided key(s) ({total} total)",
+        ),
+        "cli.trust_root.out.remove_success" => (
+            "Trust root atualizado em {path}: {removed} chave(s) removida(s) ({remaining} restante(s))",
+            "Trust root atualizado em {path}: {removed} chave(s) removida(s) ({remaining} restante(s))",
+            "Updated trust root at {path}: removed {removed} key(s) ({remaining} remaining)",
+        ),
+        "cli.trust_root.out.use_success" => (
+            "Perfil `{profile}` ativado em {path} ({count} chave(s))",
+            "Perfil `{profile}` ativado em {path} ({count} chave(s))",
+            "Activated profile `{profile}` at {path} ({count} key(s))",
         ),
         _ => return None,
     };

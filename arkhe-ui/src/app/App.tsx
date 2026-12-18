@@ -5,6 +5,10 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import type { GgufSessionModel } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import {
+  useOptionalVerificationSession,
+  VerificationSessionProvider,
+} from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
@@ -172,7 +176,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" mountOnFirstVisit>
+        <TabPanel value="ovb">
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -181,7 +185,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json" mountOnFirstVisit>
+        <TabPanel value="legacy-json">
           <Suspense fallback={tabLoadingFallback}>
             <LegacyAttestationPanel
               wasm={wasm}
@@ -204,7 +208,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="gguf" mountOnFirstVisit>
+        <TabPanel value="gguf">
           <Suspense fallback={tabLoadingFallback}>
             <GgufWorkbenchView
               models={ggufModels}
@@ -234,20 +238,25 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
 }
 
 export function App() {
-  const existingContext = useOptionalTrustRoots();
+  const existingTrustRoots = useOptionalTrustRoots();
+  const existingVerificationSession = useOptionalVerificationSession();
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
-  const shell = (
+
+  let content = (
     <AppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
   );
-  if (existingContext !== null) {
-    return shell;
+  if (existingVerificationSession === null) {
+    content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
   }
-  return (
-    <TrustRootProvider
-      verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-      wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
-    >
-      {shell}
-    </TrustRootProvider>
-  );
+  if (existingTrustRoots === null) {
+    content = (
+      <TrustRootProvider
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+      >
+        {content}
+      </TrustRootProvider>
+    );
+  }
+  return content;
 }

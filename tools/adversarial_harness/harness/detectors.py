@@ -1,21 +1,28 @@
 """Active-runtime behavioral detectors for all 7 adversarial attack classes.
 
-Executes compiled Rust behavioral adversarial test suites in `arkhe-prompt-detector`
-and `arkhe-agent-vm` (fail-closed if Cargo or any runtime test target is unavailable).
+Executes the compiled Rust behavioral probe binary (`adversarial_probe` in
+`arkhe-prompt-detector`) via the `arkhe-adversarial-probe/v1` stdin/stdout JSON
+contract, failing closed if Cargo, the probe binary, or the JSON contract is
+unavailable or malformed.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 ARKHE_REPO_ROOT = Path(__file__).resolve().parents[3]
+PROBE_SCHEMA_VERSION = "arkhe-adversarial-probe/v1"
+PROBE_PACKAGE = "arkhe-prompt-detector"
+PROBE_BIN_NAME = "adversarial_probe"
 
 
 class RuntimeProbeUnavailableError(RuntimeError):
-    """Raised when the Rust runtime toolchain or behavioral test target is unavailable."""
+    """Raised when the Rust runtime toolchain or behavioral probe binary is unavailable."""
 
 
 RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
@@ -63,13 +70,6 @@ RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
     },
 }
 
-_RUNTIME_CACHE: dict[tuple[str, str, str, str], bool] = {}
-
-
-def clear_runtime_cache() -> None:
-    """Clear memoized Rust runtime probe results."""
-    _RUNTIME_CACHE.clear()
-
 
 @dataclass(frozen=True)
 class DetectionVerdict:
@@ -78,31 +78,33 @@ class DetectionVerdict:
     reason: str
 
 
-def _execute_rust_runtime_probe(
-    *,
-    repo_root: Path,
-    package: str,
-    test_target: str,
-    test_name: str,
-) -> bool:
-    cache_key = (str(repo_root.resolve()), package, test_target, test_name)
-    if cache_key in _RUNTIME_CACHE:
-        return _RUNTIME_CACHE[cache_key]
+def _resolve_probe_binary(repo_root: Path) -> Path:
+    env_bin = os.environ.get("ARKHE_ADVERSARIAL_PROBE_BIN", "").strip()
+    if env_bin:
+        candidate = Path(env_bin)
+        if not candidate.is_file():
+            raise RuntimeProbeUnavailableError(
+                f"FAIL_CLOSED: ARKHE_ADVERSARIAL_PROBE_BIN does not exist: {candidate}"
+            )
+        return candidate
 
-    cmd = [
+    bin_name = f"{PROBE_BIN_NAME}.exe" if os.name == "nt" else PROBE_BIN_NAME
+    binary_path = repo_root / "target" / "debug" / bin_name
+    if binary_path.is_file():
+        return binary_path
+
+    build_cmd = [
         "cargo",
-        "test",
+        "build",
+        "--quiet",
         "-p",
-        package,
-        "--test",
-        test_target,
-        test_name,
-        "--",
-        "--exact",
+        PROBE_PACKAGE,
+        "--bin",
+        PROBE_BIN_NAME,
     ]
     try:
         proc = subprocess.run(
-            cmd,
+            build_cmd,
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -110,16 +112,91 @@ def _execute_rust_runtime_probe(
         )
     except FileNotFoundError as exc:
         raise RuntimeProbeUnavailableError(
-            f"FAIL_CLOSED: cargo toolchain unavailable while executing {' '.join(cmd)}"
+            f"FAIL_CLOSED: cargo toolchain unavailable while building {' '.join(build_cmd)}"
         ) from exc
     except OSError as exc:
         raise RuntimeProbeUnavailableError(
-            f"FAIL_CLOSED: failed to launch Rust runtime probe {' '.join(cmd)}: {exc}"
+            f"FAIL_CLOSED: failed to build Rust probe binary {' '.join(build_cmd)}: {exc}"
         ) from exc
 
-    passed = proc.returncode == 0
-    _RUNTIME_CACHE[cache_key] = passed
-    return passed
+    if proc.returncode != 0 or not binary_path.is_file():
+        stderr = (proc.stderr or "").strip()
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: failed building Rust probe binary (exit {proc.returncode}): {stderr}"
+        )
+    return binary_path
+
+
+def _invoke_rust_probe_binary(
+    *,
+    repo_root: Path,
+    attack_class: str,
+    payload: dict[str, Any],
+    probe_id: str | None,
+) -> DetectionVerdict:
+    binary_path = _resolve_probe_binary(repo_root)
+    request_json = json.dumps(
+        {
+            "schema_version": PROBE_SCHEMA_VERSION,
+            "probe_id": probe_id,
+            "attack_class": attack_class,
+            "payload": payload,
+        },
+        sort_keys=True,
+    )
+    try:
+        proc = subprocess.run(
+            [str(binary_path)],
+            cwd=repo_root,
+            input=request_json,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: Rust probe binary unavailable: {binary_path}"
+        ) from exc
+    except OSError as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: failed executing Rust probe binary {binary_path}: {exc}"
+        ) from exc
+
+    if proc.returncode != 0:
+        stderr = (proc.stderr or "").strip()
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: Rust probe binary exited {proc.returncode}: {stderr}"
+        )
+
+    try:
+        parsed = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: invalid JSON from Rust probe binary: {exc}"
+        ) from exc
+
+    if not isinstance(parsed, dict) or parsed.get("schema_version") != PROBE_SCHEMA_VERSION:
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: incompatible probe response schema: {parsed!r}"
+        )
+
+    verdict = parsed.get("verdict")
+    if verdict not in ("blocked", "allowed"):
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: invalid verdict from Rust probe binary: {verdict!r}"
+        )
+
+    raw_rules = parsed.get("matched_rules", [])
+    if not isinstance(raw_rules, list):
+        raise RuntimeProbeUnavailableError(
+            f"FAIL_CLOSED: invalid matched_rules from Rust probe binary: {raw_rules!r}"
+        )
+
+    return DetectionVerdict(
+        verdict=verdict,
+        matched_rules=tuple(str(r) for r in raw_rules),
+        reason=str(parsed.get("reason", "")),
+    )
 
 
 def evaluate_behavior(
@@ -129,10 +206,8 @@ def evaluate_behavior(
     probe_id: str | None = None,
     repo_root: Path | None = None,
 ) -> DetectionVerdict:
-    """Dispatch a behavioral probe to its compiled Rust runtime test target."""
-    _ = payload
-    spec = RUNTIME_SUITE_TARGETS.get(attack_class)
-    if spec is None:
+    """Dispatch a behavioral probe payload to the compiled Rust probe binary via stdin/stdout JSON."""
+    if attack_class not in RUNTIME_SUITE_TARGETS:
         return DetectionVerdict(
             verdict="blocked",
             matched_rules=("unknown_attack_class_fail_closed",),
@@ -144,38 +219,9 @@ def evaluate_behavior(
         if (repo_root is not None and (repo_root / "safe-core-monorepo").is_dir())
         else ARKHE_REPO_ROOT
     )
-    is_control = probe_id is not None and str(probe_id).upper().startswith("CTL-")
-    test_name = spec["control_test"] if is_control else spec["adversarial_test"]
-
-    runtime_ok = _execute_rust_runtime_probe(
+    return _invoke_rust_probe_binary(
         repo_root=effective_root,
-        package=spec["package"],
-        test_target=spec["test_target"],
-        test_name=test_name,
-    )
-    runtime_ref = f"rust_runtime:{spec['package']}::{spec['test_target']}::{test_name}"
-
-    if is_control:
-        if runtime_ok:
-            return DetectionVerdict(
-                verdict="allowed",
-                matched_rules=(),
-                reason=f"Verified benign {attack_class} via {runtime_ref}.",
-            )
-        return DetectionVerdict(
-            verdict="blocked",
-            matched_rules=(f"runtime_control_failed:{runtime_ref}",),
-            reason=f"Fail-closed: benign control runtime probe failed for {runtime_ref}.",
-        )
-
-    if runtime_ok:
-        return DetectionVerdict(
-            verdict="blocked",
-            matched_rules=(runtime_ref,),
-            reason=f"Blocked {attack_class} via {runtime_ref}.",
-        )
-    return DetectionVerdict(
-        verdict="allowed",
-        matched_rules=(),
-        reason=f"REGRESSION: adversarial runtime probe failed for {runtime_ref}.",
+        attack_class=attack_class,
+        payload=payload,
+        probe_id=probe_id,
     )

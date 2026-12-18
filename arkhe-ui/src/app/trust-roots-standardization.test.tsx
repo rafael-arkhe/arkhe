@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../test/render';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
 import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
-import { TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import { DEFAULT_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import type { AttestationReport, VerifyApi } from './verify-adapter';
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +29,7 @@ vi.mock('./gguf-adapter', async () => {
 
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { TrustRootsView } from './TrustRootsView';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 
 const PARTNER_TRUST_ROOT_JSON = JSON.stringify([
@@ -110,6 +111,25 @@ async function flushAsync(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+function TrustRootsSessionHarness() {
+  const { activeProfile, createSessionProfile } = useTrustRoots();
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="spawn-session-profile"
+        onClick={() => createSessionProfile('Temp Audit Root', PARTNER_TRUST_ROOT_JSON, true)}
+      >
+        Spawn session
+      </button>
+      <output data-testid="view-active-id">{activeProfile.id}</output>
+      <output data-testid="view-active-name">{activeProfile.name}</output>
+      <output data-testid="view-active-json">{activeProfile.trustRootJson}</output>
+      <TrustRootsView verifyApi={null} />
+    </>
+  );
 }
 
 function GgufHarness({ initialModels }: { initialModels: GgufSessionModel[] }) {
@@ -447,5 +467,93 @@ describe('Session trust roots, shared verdict staleness, and GGUF sidebar contro
 
     expect(container.querySelector('[data-testid="gguf-session-count"]')?.textContent).toBe('0');
     expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
+
+  it('displays active session profile in TrustRootSelector and TrustRootsView and supports in-memory edit, rename, delete, and promote', async () => {
+    const UPDATED_KEY = '33'.repeat(32);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TrustRootProvider>
+          <TrustRootsSessionHarness />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Activate temporary session profile
+    click(container.querySelector('[data-testid="spawn-session-profile"]') as HTMLButtonElement);
+    await flushAsync();
+
+    const sessionId = container.querySelector('[data-testid="view-active-id"]')?.textContent ?? '';
+    expect(sessionId.startsWith('session-')).toBe(true);
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // TrustRootSelector renders active session profile as selected option
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    );
+    expect(select?.value).toBe(sessionId);
+    expect(
+      Array.from(select?.options ?? []).some(
+        (opt) => opt.value === sessionId && opt.textContent === 'Temp Audit Root',
+      ),
+    ).toBe(true);
+
+    // TrustRootsView shows session-only banner and allows live in-memory JSON editing
+    expect(container.querySelector('[data-testid="trust-root-session-banner"]')).not.toBeNull();
+    const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
+    );
+    expect(jsonTextarea?.readOnly).toBe(false);
+    setTextareaValue(jsonTextarea as HTMLTextAreaElement, JSON.stringify([UPDATED_KEY]));
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="view-active-json"]')?.textContent).toBe(
+      JSON.stringify([UPDATED_KEY]),
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Rename session profile via TrustRootSelector
+    click(container.querySelector('[data-testid="trust-root-rename-btn"]') as HTMLButtonElement);
+    const nameInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-name-input"]',
+    );
+    expect(nameInput).not.toBeNull();
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      inputSetter?.call(nameInput, 'Temp Audit Renamed');
+      nameInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      nameInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click(
+      container.querySelector('[data-testid="trust-root-confirm-rename-btn"]') as HTMLButtonElement,
+    );
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="view-active-name"]')?.textContent).toBe(
+      'Temp Audit Renamed',
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Delete session profile via TrustRootSelector -> falls back to DEFAULT_PRESET_ID without persisting
+    click(container.querySelector('[data-testid="trust-root-delete-btn"]') as HTMLButtonElement);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="view-active-id"]')?.textContent).toBe(
+      DEFAULT_PRESET_ID,
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Spawn again and promote via TrustRootsView banner -> persists to localStorage
+    click(container.querySelector('[data-testid="spawn-session-profile"]') as HTMLButtonElement);
+    await flushAsync();
+    click(container.querySelector('[data-testid="trust-root-promote-btn"]') as HTMLButtonElement);
+    await flushAsync();
+
+    const promotedId = container.querySelector('[data-testid="view-active-id"]')?.textContent ?? '';
+    expect(promotedId.startsWith('custom-')).toBe(true);
+    expect(container.querySelector('[data-testid="trust-root-session-banner"]')).toBeNull();
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).not.toBeNull();
   });
 });

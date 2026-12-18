@@ -48,13 +48,20 @@ import {
 } from '../ovb-export';
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
+import {
+  DEMO_OVB_FILENAME,
+  type OvbSessionController,
+  type SessionBundleEntry,
+  type SessionBundleStatus,
+  useOptionalVerificationSession,
+  useOvbSessionController,
+} from '../VerificationSessionProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS, readOvbBundleBytes } from '../verify-protocol';
 import {
   type BatchItemOutcome,
   type BatchWorkItem,
   clampWorkerPoolConcurrency,
-  defaultWorkerPoolConcurrency,
   MAX_WORKER_POOL_SIZE,
   runBatchWithVerifier,
   VerifyWorkerPool,
@@ -75,38 +82,7 @@ const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 
-export type SessionBundleStatus =
-  | 'queued'
-  | 'verifying'
-  | 'verified'
-  | 'failed'
-  | 'error'
-  | 'cancelled'
-  | 'skipped';
-
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
-
-export interface SessionBundleEntry {
-  id: string;
-  name: string;
-  sizeBytes: number;
-  status: SessionBundleStatus;
-  report: OvbVerificationReport | null;
-  error: string | null;
-  originalBundle: Blob | null;
-  activeBundle: Blob | null;
-  tamperedReceiptIndex: number | null;
-  verifiedTrustRootJson: string | undefined;
-  stale: boolean;
-}
-
-interface RecoveryErrorState {
-  error: MappedError<OvbErrorCategory>;
-  entryId: string;
-  bundleName: string;
-  operation: 'verify' | 'tamper';
-  receiptIndex?: number;
-}
 
 function formatBundleSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -176,8 +152,6 @@ function enforceSessionMemoryBounds(
   return bounded;
 }
 
-const DEMO_OVB_FILENAME = 'demo.ovb';
-
 async function defaultLoadDemoOvbBytes(): Promise<Uint8Array> {
   const { getDemoOvbBytes } = await import('../ovb-demo-fixture');
   return getDemoOvbBytes();
@@ -208,10 +182,6 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 }
 
 type BatchRowCatalog = ReturnType<typeof useLocale>['catalog']['app']['ovb']['batch'];
-
-type ScheduledBatchFlush =
-  | { kind: 'raf'; id: number }
-  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
 
 function getRowVerdictDisplay(
   entry: SessionBundleEntry,
@@ -378,7 +348,21 @@ export interface OvbVerifierPanelProps {
   loadDemoOvbBytes?: () => Promise<Uint8Array>;
 }
 
-export function OvbVerifierPanel({
+export function OvbVerifierPanel(props: OvbVerifierPanelProps) {
+  const verificationSession = useOptionalVerificationSession();
+  if (verificationSession !== null) {
+    return <OvbVerifierPanelView {...props} session={verificationSession.ovb} />;
+  }
+  return <StandaloneOvbVerifierPanel {...props} />;
+}
+
+function StandaloneOvbVerifierPanel(props: OvbVerifierPanelProps) {
+  const session = useOvbSessionController();
+  return <OvbVerifierPanelView {...props} session={session} />;
+}
+
+function OvbVerifierPanelView({
+  session,
   wasm,
   trustRootJson,
   onOpenTrustRoots,
@@ -387,7 +371,55 @@ export function OvbVerifierPanel({
   verifyTimeoutMs,
   directorySelectionSupported,
   loadDemoOvbBytes,
-}: OvbVerifierPanelProps) {
+}: OvbVerifierPanelProps & { session: OvbSessionController }) {
+  const {
+    entries,
+    entriesRef,
+    updateEntries,
+    selectedId,
+    selectedIdRef,
+    setSelectedId,
+    nextEntryIdRef,
+    userAddedBundleRef,
+    demoLoadedRef,
+    ovbError,
+    setOvbError,
+    recoveryError,
+    setRecoveryError,
+    workerCount,
+    workerCountRef,
+    setWorkerCount,
+    failFast,
+    failFastRef,
+    setFailFast,
+    haltedByFailFast,
+    setHaltedByFailFast,
+    intakeNotice,
+    setIntakeNotice,
+    queueTick,
+    setQueueTick,
+    batchProgress,
+    setBatchProgress,
+    tamperRunning,
+    setTamperRunning,
+    mountedRef,
+    queueRunningRef,
+    cancelRequestedRef,
+    batchRunSeqRef,
+    tamperSeqRef,
+    activeAbortRef,
+    batchAbortRef,
+    workerPoolRef,
+    prevTrustRootRef,
+    pendingEntryPatchesRef,
+    pendingBatchProgressRef,
+    hasPendingBatchProgressRef,
+    cancelScheduledBatchFlush,
+    discardPendingBatchUpdates,
+    flushBatchUpdates,
+    queueEntryPatch,
+    queueBatchProgress,
+  } = session;
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const canSelectDirectory = useMemo(
     () => directorySelectionSupported ?? supportsDirectorySelection(),
@@ -412,168 +444,13 @@ export function OvbVerifierPanel({
   const workersSelectId = useId();
   const failFastSwitchId = useId();
 
-  const nextEntryIdRef = useRef(1);
-  const userAddedBundleRef = useRef(false);
   const loadDemoOvbBytesRef = useRef(loadDemoOvbBytes);
   loadDemoOvbBytesRef.current = loadDemoOvbBytes;
-  const [entries, setEntries] = useState<SessionBundleEntry[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
-  const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [workerCount, setWorkerCount] = useState<number>(() =>
-    typeof Worker !== 'undefined' ? defaultWorkerPoolConcurrency() : 1,
-  );
-  const [failFast, setFailFast] = useState(false);
-  const [haltedByFailFast, setHaltedByFailFast] = useState(false);
-  const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [queueTick, setQueueTick] = useState(0);
-  const [batchProgress, setBatchProgress] = useState<{
-    completed: number;
-    total: number;
-  } | null>(null);
-  const [tamperRunning, setTamperRunning] = useState(false);
   const [trustSignerModalOpen, setTrustSignerModalOpen] = useState(false);
 
-  const mountedRef = useRef(true);
-  const entriesRef = useRef(entries);
-  const pendingEntryPatchesRef = useRef<Map<string, Partial<SessionBundleEntry>>>(new Map());
-  const pendingBatchProgressRef = useRef<{ completed: number; total: number } | null>(null);
-  const hasPendingBatchProgressRef = useRef(false);
-  const flushFrameRef = useRef<ScheduledBatchFlush | null>(null);
-
-  const cancelScheduledBatchFlush = useCallback(() => {
-    const handle = flushFrameRef.current;
-    if (handle === null) return;
-    flushFrameRef.current = null;
-    if (handle.kind === 'raf' && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(handle.id);
-    } else if (handle.kind === 'timeout') {
-      globalThis.clearTimeout(handle.id);
-    }
-  }, []);
-
-  const discardPendingBatchUpdates = useCallback(() => {
-    cancelScheduledBatchFlush();
-    pendingEntryPatchesRef.current.clear();
-    pendingBatchProgressRef.current = null;
-    hasPendingBatchProgressRef.current = false;
-  }, [cancelScheduledBatchFlush]);
-
-  const applyPendingEntryPatches = useCallback(
-    (source: SessionBundleEntry[]): { next: SessionBundleEntry[]; changed: boolean } => {
-      const patches = pendingEntryPatchesRef.current;
-      if (patches.size === 0) {
-        return { next: source, changed: false };
-      }
-      let changed = false;
-      const next = source.map((item) => {
-        const patch = patches.get(item.id);
-        if (!patch) return item;
-        changed = true;
-        return { ...item, ...patch };
-      });
-      patches.clear();
-      return { next: changed ? next : source, changed };
-    },
-    [],
-  );
-
-  const flushBatchUpdates = useCallback(
-    (options?: { skipProgress?: boolean }) => {
-      cancelScheduledBatchFlush();
-      if (!mountedRef.current) {
-        pendingEntryPatchesRef.current.clear();
-        pendingBatchProgressRef.current = null;
-        hasPendingBatchProgressRef.current = false;
-        return;
-      }
-
-      const { next, changed } = applyPendingEntryPatches(entriesRef.current);
-      if (changed) {
-        entriesRef.current = next;
-        setEntries(next);
-      }
-
-      if (options?.skipProgress) {
-        pendingBatchProgressRef.current = null;
-        hasPendingBatchProgressRef.current = false;
-        return;
-      }
-
-      if (hasPendingBatchProgressRef.current) {
-        const progress = pendingBatchProgressRef.current;
-        pendingBatchProgressRef.current = null;
-        hasPendingBatchProgressRef.current = false;
-        setBatchProgress(progress);
-      }
-    },
-    [applyPendingEntryPatches, cancelScheduledBatchFlush],
-  );
-
-  const scheduleBatchFlush = useCallback(() => {
-    if (flushFrameRef.current !== null) return;
-    if (typeof requestAnimationFrame === 'function') {
-      const id = requestAnimationFrame(() => {
-        flushFrameRef.current = null;
-        flushBatchUpdates();
-      });
-      flushFrameRef.current = { kind: 'raf', id };
-    } else {
-      const id = globalThis.setTimeout(() => {
-        flushFrameRef.current = null;
-        flushBatchUpdates();
-      }, 16);
-      flushFrameRef.current = { kind: 'timeout', id };
-    }
-  }, [flushBatchUpdates]);
-
-  const queueEntryPatch = useCallback(
-    (entryId: string, patch: Partial<SessionBundleEntry>) => {
-      const existing = pendingEntryPatchesRef.current.get(entryId);
-      pendingEntryPatchesRef.current.set(entryId, existing ? { ...existing, ...patch } : patch);
-      scheduleBatchFlush();
-    },
-    [scheduleBatchFlush],
-  );
-
-  const queueBatchProgress = useCallback(
-    (progress: { completed: number; total: number }) => {
-      pendingBatchProgressRef.current = progress;
-      hasPendingBatchProgressRef.current = true;
-      scheduleBatchFlush();
-    },
-    [scheduleBatchFlush],
-  );
-
-  const updateEntries = useCallback(
-    (updater: (prev: SessionBundleEntry[]) => SessionBundleEntry[]) => {
-      const { next: base } = applyPendingEntryPatches(entriesRef.current);
-      if (!hasPendingBatchProgressRef.current) {
-        cancelScheduledBatchFlush();
-      }
-      const next = updater(base);
-      entriesRef.current = next;
-      setEntries(next);
-    },
-    [applyPendingEntryPatches, cancelScheduledBatchFlush],
-  );
-  const selectedIdRef = useRef(selectedId);
-  selectedIdRef.current = selectedId;
-  const queueRunningRef = useRef(false);
-  const cancelRequestedRef = useRef(false);
-  const batchRunSeqRef = useRef(0);
-  const tamperSeqRef = useRef(0);
-  const activeAbortRef = useRef<AbortController | null>(null);
-  const batchAbortRef = useRef<AbortController | null>(null);
-  const workerPoolRef = useRef<VerifyWorkerPool | null>(null);
-  const workerCountRef = useRef(workerCount);
-  workerCountRef.current = workerCount;
-  const failFastRef = useRef(failFast);
-  failFastRef.current = failFast;
-  const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
@@ -582,20 +459,9 @@ export function OvbVerifierPanel({
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      discardPendingBatchUpdates();
-      activeAbortRef.current?.abort();
-      activeAbortRef.current = null;
-      batchAbortRef.current?.abort();
-      batchAbortRef.current = null;
-      workerPoolRef.current?.dispose();
-      workerPoolRef.current = null;
-    };
-  }, [discardPendingBatchUpdates]);
-
-  useEffect(() => {
+    if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
+      return;
+    }
     let cancelled = false;
     const loader = loadDemoOvbBytesRef.current ?? defaultLoadDemoOvbBytes;
     void loader()
@@ -603,11 +469,13 @@ export function OvbVerifierPanel({
         if (
           cancelled ||
           !mountedRef.current ||
+          demoLoadedRef.current ||
           userAddedBundleRef.current ||
           entriesRef.current.length > 0
         ) {
           return;
         }
+        demoLoadedRef.current = true;
         const id = `ovb-${nextEntryIdRef.current++}`;
         const demoEntry = createDemoEntry(id, demoBytes);
         updateEntries((prev) => (prev.length > 0 ? prev : [demoEntry]));
@@ -620,7 +488,16 @@ export function OvbVerifierPanel({
     return () => {
       cancelled = true;
     };
-  }, [updateEntries]);
+  }, [
+    demoLoadedRef,
+    entriesRef,
+    mountedRef,
+    nextEntryIdRef,
+    setQueueTick,
+    setSelectedId,
+    updateEntries,
+    userAddedBundleRef,
+  ]);
 
   const announcePolite = useCallback(
     (message: string) => {
@@ -643,7 +520,7 @@ export function OvbVerifierPanel({
     if (prev?.isConnected) {
       prev.focus();
     }
-  }, []);
+  }, [setRecoveryError]);
 
   // Focus management and keyboard focus trap for the recovery modal.
   useEffect(() => {
@@ -696,8 +573,12 @@ export function OvbVerifierPanel({
   // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
   const hasInlineTrustRoot = trustRootContext !== null && trustRootJson === undefined;
   useEffect(() => {
-    if (prevTrustRootRef.current === effectiveTrustRootJson) return;
-    prevTrustRootRef.current = effectiveTrustRootJson;
+    if (!prevTrustRootRef.current.initialized) {
+      prevTrustRootRef.current = { initialized: true, value: effectiveTrustRootJson };
+      return;
+    }
+    if (prevTrustRootRef.current.value === effectiveTrustRootJson) return;
+    prevTrustRootRef.current = { initialized: true, value: effectiveTrustRootJson };
     flushBatchUpdates();
 
     const current = entriesRef.current;
@@ -735,7 +616,18 @@ export function OvbVerifierPanel({
           : entry,
       ),
     );
-  }, [effectiveTrustRootJson, flushBatchUpdates, hasInlineTrustRoot, updateEntries]);
+  }, [
+    effectiveTrustRootJson,
+    flushBatchUpdates,
+    hasInlineTrustRoot,
+    updateEntries,
+    cancelRequestedRef,
+    setRecoveryError,
+    prevTrustRootRef,
+    setQueueTick,
+    setOvbError,
+    entriesRef,
+  ]);
 
   // Queue runner: single bundles run directly via VerifyApi; multi-bundle batches run
   // through VerifyWorkerPool (when Web Workers are available) or runBatchWithVerifier.
@@ -1076,6 +968,23 @@ export function OvbVerifierPanel({
       queueBatchProgress,
       queueEntryPatch,
       updateEntries,
+      batchRunSeqRef,
+      workerPoolRef,
+      entriesRef,
+      setQueueTick,
+      failFastRef,
+      batchAbortRef,
+      queueRunningRef,
+      setHaltedByFailFast,
+      workerCountRef,
+      cancelRequestedRef,
+      activeAbortRef,
+      setRecoveryError,
+      setOvbError,
+      setSelectedId,
+      setBatchProgress,
+      mountedRef,
+      pendingEntryPatchesRef,
     ],
   );
 
@@ -1206,7 +1115,19 @@ export function OvbVerifierPanel({
       updateEntries((prev) => enforceSessionMemoryBounds([...prev, ...created], firstNewId));
       setQueueTick((t) => t + 1);
     },
-    [updateEntries],
+    [
+      updateEntries,
+      setQueueTick,
+      setOvbError,
+      selectedIdRef.current,
+      setSelectedId,
+      nextEntryIdRef,
+      setRecoveryError,
+      setHaltedByFailFast,
+      mountedRef.current,
+      cancelRequestedRef,
+      userAddedBundleRef,
+    ],
   );
 
   const onOvbInputChange = useCallback(
@@ -1217,7 +1138,7 @@ export function OvbVerifierPanel({
       setIntakeNotice(null);
       enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
     },
-    [enqueueDiscoveredFiles],
+    [enqueueDiscoveredFiles, setIntakeNotice],
   );
 
   const onOvbFolderInputChange = useCallback(
@@ -1235,7 +1156,7 @@ export function OvbVerifierPanel({
         enqueueDiscoveredFiles(result.files);
       }
     },
-    [buildIntakeNotice, enqueueDiscoveredFiles],
+    [buildIntakeNotice, enqueueDiscoveredFiles, setIntakeNotice],
   );
 
   const onOvbDrop = useCallback(
@@ -1252,7 +1173,7 @@ export function OvbVerifierPanel({
         enqueueDiscoveredFiles(result.files);
       }
     },
-    [buildIntakeNotice, enqueueDiscoveredFiles],
+    [buildIntakeNotice, enqueueDiscoveredFiles, mountedRef.current, setIntakeNotice],
   );
 
   const onReverifyEntry = useCallback(
@@ -1276,7 +1197,7 @@ export function OvbVerifierPanel({
       );
       setQueueTick((t) => t + 1);
     },
-    [updateEntries],
+    [updateEntries, setRecoveryError, setQueueTick, setOvbError, cancelRequestedRef],
   );
 
   const onReverifyAll = useCallback(() => {
@@ -1301,7 +1222,7 @@ export function OvbVerifierPanel({
     if (queuedCount > 0) {
       setQueueTick((t) => t + 1);
     }
-  }, [updateEntries]);
+  }, [updateEntries, setOvbError, cancelRequestedRef, setRecoveryError, setQueueTick]);
 
   const onCancelQueue = useCallback(() => {
     cancelRequestedRef.current = true;
@@ -1325,7 +1246,16 @@ export function OvbVerifierPanel({
     if (queuedCount > 0) {
       announcePolite(catalogRef.current.app.ovb.batch.announceQueueCancelled(queuedCount));
     }
-  }, [announcePolite, flushBatchUpdates, updateEntries]);
+  }, [
+    announcePolite,
+    flushBatchUpdates,
+    updateEntries,
+    entriesRef,
+    cancelRequestedRef,
+    batchAbortRef,
+    pendingEntryPatchesRef,
+    hasPendingBatchProgressRef,
+  ]);
 
   const onCancelVerification = useCallback(() => {
     cancelRequestedRef.current = true;
@@ -1350,7 +1280,21 @@ export function OvbVerifierPanel({
       ),
     );
     announcePolite(catalogRef.current.errors.ovb.cancelled.summary);
-  }, [announcePolite, cancelScheduledBatchFlush, updateEntries]);
+  }, [
+    announcePolite,
+    cancelScheduledBatchFlush,
+    updateEntries,
+    setBatchProgress,
+    setTamperRunning,
+    tamperSeqRef,
+    batchRunSeqRef,
+    activeAbortRef,
+    queueRunningRef,
+    cancelRequestedRef,
+    batchAbortRef,
+    pendingBatchProgressRef,
+    hasPendingBatchProgressRef,
+  ]);
 
   const onRemoveEntry = useCallback(
     (entryId: string) => {
@@ -1362,7 +1306,7 @@ export function OvbVerifierPanel({
         return next;
       });
     },
-    [updateEntries],
+    [updateEntries, setSelectedId, selectedIdRef.current],
   );
 
   const onClearHistory = useCallback(() => {
@@ -1384,7 +1328,22 @@ export function OvbVerifierPanel({
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
-  }, [announcePolite, discardPendingBatchUpdates, updateEntries]);
+  }, [
+    announcePolite,
+    discardPendingBatchUpdates,
+    updateEntries,
+    setIntakeNotice,
+    cancelRequestedRef,
+    setRecoveryError,
+    setSelectedId,
+    setOvbError,
+    setBatchProgress,
+    setHaltedByFailFast,
+    batchAbortRef,
+    queueRunningRef,
+    batchRunSeqRef,
+    activeAbortRef,
+  ]);
 
   const selectedEntry = useMemo(
     () => entries.find((item) => item.id === selectedId) ?? entries[0] ?? null,
@@ -1524,6 +1483,13 @@ export function OvbVerifierPanel({
       announcePolite,
       formatVerdictAnnouncement,
       updateEntries,
+      tamperSeqRef,
+      activeAbortRef.current,
+      mountedRef.current,
+      setOvbError,
+      setRecoveryError,
+      setTamperRunning,
+      activeAbortRef,
     ],
   );
 
@@ -1531,7 +1497,7 @@ export function OvbVerifierPanel({
     setRecoveryError(null);
     previousFocusRef.current = null;
     openFilePickerRef.current?.();
-  }, []);
+  }, [setRecoveryError]);
 
   const onRecoveryRetry = useCallback(() => {
     if (!recoveryError) return;
@@ -1543,7 +1509,7 @@ export function OvbVerifierPanel({
     } else {
       onReverifyEntry(entryId);
     }
-  }, [recoveryError, onSimulateTamper, onReverifyEntry]);
+  }, [recoveryError, onSimulateTamper, onReverifyEntry, setRecoveryError]);
 
   const onRestoreSelected = useCallback(() => {
     if (!selectedEntry) return;
@@ -1630,9 +1596,12 @@ export function OvbVerifierPanel({
     [],
   );
 
-  const onSelectEntry = useCallback((entryId: string) => {
-    setSelectedId(entryId);
-  }, []);
+  const onSelectEntry = useCallback(
+    (entryId: string) => {
+      setSelectedId(entryId);
+    },
+    [setSelectedId],
+  );
 
   const registerRowButtonRef = useCallback((entryId: string, node: HTMLButtonElement | null) => {
     if (node) {
