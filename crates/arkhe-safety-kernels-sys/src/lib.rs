@@ -309,19 +309,19 @@ impl ZenoKernel {
         unsafe { ffi::Zeno_IsInZenoRegime(self.state.as_ref(), coh) }
     }
 
-    /// Indica se o watchdog (Z5) foi disparado.
+    /// Indica se o watchdog (Z5) foi disparado (leitura atômica via kernel C).
     pub fn watchdog_tripped(&self) -> bool {
-        todo!("implementado no commit de FFI Rust")
+        unsafe { ffi::Zeno_IsWatchdogTripped(self.state.as_ref()) }
     }
 
-    /// Total de medições realizadas.
+    /// Total de medições realizadas (leitura atômica via kernel C).
     pub fn measurement_count(&self) -> u64 {
-        self.state.measurement_count
+        unsafe { ffi::Zeno_GetMeasurementCount(self.state.as_ref()) }
     }
 
-    /// Total de vetos acionados.
+    /// Total de vetos acionados (leitura atômica via kernel C).
     pub fn veto_count(&self) -> u64 {
-        self.state.veto_count
+        unsafe { ffi::Zeno_GetVetoCount(self.state.as_ref()) }
     }
 }
 
@@ -330,7 +330,6 @@ impl ZenoKernel {
 /// Armazena a estrutura opaca `SafetyKernelSession` em um buffer alinhado (`Box<[u64]>`)
 /// dimensionado por `SafetyKernelSession_Size()`.
 pub struct SafetyKernelSession {
-    #[allow(dead_code)]
     storage: Box<[u64]>,
 }
 
@@ -342,33 +341,59 @@ unsafe impl Sync for SafetyKernelSession {}
 
 impl SafetyKernelSession {
     /// Cria e inicializa uma sessão unificada com `target_ratio` e `tolerance` configurados.
-    pub fn new(_target_ratio: f64, _tolerance: f64) -> Self {
-        todo!("implementado no commit de FFI Rust")
+    pub fn new(target_ratio: f64, tolerance: f64) -> Self {
+        let byte_size = unsafe { ffi::SafetyKernelSession_Size() };
+        assert!(
+            byte_size > 0,
+            "SafetyKernelSession_Size() retornou tamanho inválido"
+        );
+        let word_count = byte_size.div_ceil(std::mem::size_of::<u64>());
+        let mut storage = vec![0u64; word_count].into_boxed_slice();
+        unsafe {
+            ffi::SafetyKernelSession_Init(
+                storage.as_mut_ptr().cast::<c_void>(),
+                target_ratio,
+                tolerance,
+                std::ptr::null_mut(),
+            );
+        }
+        Self { storage }
     }
 
     /// Executa um passo unificado fail-closed da sessão.
-    pub fn step(&mut self, _state: CoherenceState, _time_ms: f64, _dt_us: u32) -> SafetyStepResult {
-        todo!("implementado no commit de FFI Rust")
+    pub fn step(&mut self, state: CoherenceState, time_ms: f64, dt_us: u32) -> SafetyStepResult {
+        unsafe {
+            ffi::SafetyKernelSession_Step(
+                self.storage.as_mut_ptr().cast::<c_void>(),
+                state,
+                time_ms,
+                dt_us,
+            )
+        }
     }
 
     /// Indica se o watchdog persistente da sessão foi disparado.
     pub fn is_watchdog_tripped(&self) -> bool {
-        todo!("implementado no commit de FFI Rust")
+        unsafe {
+            ffi::SafetyKernelSession_IsWatchdogTripped(self.storage.as_ptr().cast::<c_void>())
+        }
     }
 
     /// Indica se o observador da sessão está desperto.
     pub fn is_awake(&self) -> bool {
-        todo!("implementado no commit de FFI Rust")
+        unsafe { ffi::SafetyKernelSession_IsAwake(self.storage.as_ptr().cast::<c_void>()) }
     }
 
     /// Retorna o total acumulado de vetos na sessão.
     pub fn veto_count(&self) -> u64 {
-        todo!("implementado no commit de FFI Rust")
+        unsafe { ffi::SafetyKernelSession_GetVetoCount(self.storage.as_ptr().cast::<c_void>()) }
     }
 
     /// Retorna o total acumulado de medições na sessão.
     pub fn measurement_count(&self) -> u64 {
-        todo!("implementado no commit de FFI Rust")
+        unsafe {
+            ffi::SafetyKernelSession_GetMeasurementCount(self.storage.as_ptr().cast::<c_void>())
+        }
     }
 }
 
