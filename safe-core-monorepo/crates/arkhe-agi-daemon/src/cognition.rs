@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
 use arkhe_agi::{AgiCoordinator, SentencePlanner, TaskPlanner};
@@ -33,7 +33,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio::task::JoinSet;
 
 use crate::attestation::{
     compute_canonical_payload_digest, AttestationSource, AttestationVerifier,
@@ -131,6 +132,110 @@ pub struct CognitiveProposal {
     pub rsi_record_hash_hex: Option<String>,
 }
 
+/// TTL padrão do cache de vereditos de segurança (60 segundos).
+pub const DEFAULT_SAFETY_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Capacidade máxima padrão do cache de vereditos de segurança (1024 entradas).
+pub const DEFAULT_SAFETY_CACHE_MAX_ENTRIES: usize = 1024;
+/// Concorrência máxima padrão para chamadas do classificador semântico em lote.
+pub const DEFAULT_SAFETY_BATCH_CONCURRENCY: usize = 8;
+
+#[derive(Debug, Clone)]
+struct CachedSafetyVerdict {
+    verdict: SafetyVerdict,
+    expires_at: Instant,
+}
+
+struct SafetyVerdictCache {
+    ttl: Duration,
+    max_entries: usize,
+    entries: StdMutex<HashMap<[u8; 32], CachedSafetyVerdict>>,
+}
+
+impl SafetyVerdictCache {
+    fn new(ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            ttl,
+            max_entries,
+            entries: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    fn is_enabled(&self) -> bool {
+        !self.ttl.is_zero() && self.max_entries > 0
+    }
+
+    fn get(&self, key: &[u8; 32], now: Instant) -> Option<SafetyVerdict> {
+        if !self.is_enabled() {
+            return None;
+        }
+        let mut map = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = map.get(key) {
+            if entry.expires_at > now {
+                return Some(entry.verdict.clone());
+            }
+            map.remove(key);
+        }
+        None
+    }
+
+    fn insert(&self, key: [u8; 32], verdict: SafetyVerdict, now: Instant) {
+        if !self.is_enabled() {
+            return;
+        }
+        let Some(expires_at) = now.checked_add(self.ttl) else {
+            return;
+        };
+        let mut map = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = map.get_mut(&key) {
+            existing.verdict = verdict;
+            existing.expires_at = expires_at;
+            return;
+        }
+        if map.len() >= self.max_entries {
+            map.retain(|_, entry| entry.expires_at > now);
+            if map.len() >= self.max_entries {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.expires_at)
+                    .map(|(k, _)| *k)
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+        }
+        map.insert(
+            key,
+            CachedSafetyVerdict {
+                verdict,
+                expires_at,
+            },
+        );
+    }
+}
+
+fn safety_cache_key(action: &str, context: &str) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&(action.len() as u64).to_le_bytes());
+    hasher.update(action.as_bytes());
+    hasher.update(&(context.len() as u64).to_le_bytes());
+    hasher.update(context.as_bytes());
+    *hasher.finalize().as_bytes()
+}
+
+fn combine_action_context(action: &str, context: &str) -> String {
+    if action.trim().is_empty() {
+        context.to_string()
+    } else {
+        format!("{action}\n{context}")
+    }
+}
+
 /// Verificador de segurança real da Camada 1 respaldado por [`PromptInjectionDetector`]
 /// e por um [`SemanticInjectionClassifier`] opcional com falha fechada.
 ///
@@ -141,15 +246,23 @@ pub struct PromptSafetyVerifier {
     detector: PromptInjectionDetector,
     semantic_classifier: Option<Arc<dyn SemanticInjectionClassifier>>,
     semantic_timeout: Duration,
+    max_concurrency: usize,
+    cache: SafetyVerdictCache,
 }
 
 impl PromptSafetyVerifier {
-    /// Cria um novo verificador com o conjunto padrão de regras de detecção de prompt injection.
+    /// Cria um novo verificador com o conjunto padrão de regras de detecção de prompt injection
+    /// e cache TTL curto (60 segundos, máximo de 1024 entradas).
     pub fn new() -> Self {
         Self {
             detector: PromptInjectionDetector::new(),
             semantic_classifier: None,
             semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
+            max_concurrency: DEFAULT_SAFETY_BATCH_CONCURRENCY,
+            cache: SafetyVerdictCache::new(
+                DEFAULT_SAFETY_CACHE_TTL,
+                DEFAULT_SAFETY_CACHE_MAX_ENTRIES,
+            ),
         }
     }
 
@@ -169,6 +282,26 @@ impl PromptSafetyVerifier {
         self
     }
 
+    /// Define o limite de concorrência para classificações semânticas executadas em lote.
+    pub fn with_max_concurrency(mut self, max_concurrency: usize) -> Self {
+        self.max_concurrency = max_concurrency.max(1);
+        self
+    }
+
+    /// Configura o TTL e a capacidade máxima do cache de vereditos por digest Blake3.
+    ///
+    /// Passar `Duration::ZERO` ou `max_entries == 0` desabilita o cache.
+    pub fn with_cache_config(mut self, ttl: Duration, max_entries: usize) -> Self {
+        self.cache = SafetyVerdictCache::new(ttl, max_entries);
+        self
+    }
+
+    /// Desabilita explicitamente o cache TTL de vereditos.
+    pub fn without_cache(mut self) -> Self {
+        self.cache = SafetyVerdictCache::new(Duration::ZERO, 0);
+        self
+    }
+
     /// Executa a detecção bruta de prompt injection e retorna o [`DetectionResult`] detalhado.
     pub fn inspect(&self, text: &str) -> DetectionResult {
         self.detector.detect(text)
@@ -184,11 +317,13 @@ impl Default for PromptSafetyVerifier {
 #[async_trait]
 impl SafetyVerifier for PromptSafetyVerifier {
     async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
-        let combined = if action.trim().is_empty() {
-            context.to_string()
-        } else {
-            format!("{action}\n{context}")
-        };
+        let key = safety_cache_key(action, context);
+        let now = Instant::now();
+        if let Some(cached) = self.cache.get(&key, now) {
+            return cached;
+        }
+
+        let combined = combine_action_context(action, context);
         let detection = self.detector.detect(&combined);
         match detection.verdict {
             DetectionVerdict::Clean => {
@@ -202,32 +337,174 @@ impl SafetyVerifier for PromptSafetyVerifier {
                     {
                         Ok(classification) => {
                             if classification.is_injection {
-                                return SafetyVerdict::Rejected(format!(
+                                let verdict = SafetyVerdict::Rejected(format!(
                                     "prompt injection semântica bloqueada (confidence={:.2}): {}",
                                     classification.confidence, classification.rationale
                                 ));
+                                self.cache.insert(key, verdict.clone(), Instant::now());
+                                return verdict;
                             }
                         }
                         Err(err) => {
+                            // Erros transitórios ou timeout do classificador nunca entram no cache.
                             return SafetyVerdict::Rejected(format!(
                                 "classificador semântico falhou fechado: {err}"
                             ));
                         }
                     }
                 }
+                self.cache
+                    .insert(key, SafetyVerdict::Allowed, Instant::now());
                 SafetyVerdict::Allowed
             }
-            DetectionVerdict::Flag => SafetyVerdict::Rejected(format!(
-                "padrão suspeito de prompt injection detectado (score={:.2}): {}",
-                detection.score,
-                detection.matches.join(", ")
-            )),
-            DetectionVerdict::Reject => SafetyVerdict::Rejected(format!(
-                "prompt injection bloqueado (score={:.2}): {}",
-                detection.score,
-                detection.matches.join(", ")
-            )),
+            DetectionVerdict::Flag => {
+                let verdict = SafetyVerdict::Rejected(format!(
+                    "padrão suspeito de prompt injection detectado (score={:.2}): {}",
+                    detection.score,
+                    detection.matches.join(", ")
+                ));
+                self.cache.insert(key, verdict.clone(), Instant::now());
+                verdict
+            }
+            DetectionVerdict::Reject => {
+                let verdict = SafetyVerdict::Rejected(format!(
+                    "prompt injection bloqueado (score={:.2}): {}",
+                    detection.score,
+                    detection.matches.join(", ")
+                ));
+                self.cache.insert(key, verdict.clone(), Instant::now());
+                verdict
+            }
         }
+    }
+
+    async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+
+        let now = Instant::now();
+        let mut verdicts: Vec<Option<SafetyVerdict>> = vec![None; items.len()];
+        let mut unique_indices: HashMap<[u8; 32], usize> = HashMap::new();
+        let mut unique_misses: Vec<([u8; 32], String, Vec<usize>)> = Vec::new();
+
+        for (idx, &(action, context)) in items.iter().enumerate() {
+            let key = safety_cache_key(action, context);
+            if let Some(cached) = self.cache.get(&key, now) {
+                verdicts[idx] = Some(cached);
+                continue;
+            }
+            if let Some(&slot) = unique_indices.get(&key) {
+                unique_misses[slot].2.push(idx);
+            } else {
+                let slot = unique_misses.len();
+                unique_indices.insert(key, slot);
+                unique_misses.push((key, combine_action_context(action, context), vec![idx]));
+            }
+        }
+
+        let mut semantic_pending: Vec<([u8; 32], String, Vec<usize>)> = Vec::new();
+        for (key, combined, indices) in unique_misses {
+            let detection = self.detector.detect(&combined);
+            match detection.verdict {
+                DetectionVerdict::Clean => {
+                    if self.semantic_classifier.is_some() {
+                        semantic_pending.push((key, combined, indices));
+                    } else {
+                        self.cache
+                            .insert(key, SafetyVerdict::Allowed, Instant::now());
+                        for idx in indices {
+                            verdicts[idx] = Some(SafetyVerdict::Allowed);
+                        }
+                    }
+                }
+                DetectionVerdict::Flag => {
+                    let verdict = SafetyVerdict::Rejected(format!(
+                        "padrão suspeito de prompt injection detectado (score={:.2}): {}",
+                        detection.score,
+                        detection.matches.join(", ")
+                    ));
+                    self.cache.insert(key, verdict.clone(), Instant::now());
+                    for idx in indices {
+                        verdicts[idx] = Some(verdict.clone());
+                    }
+                }
+                DetectionVerdict::Reject => {
+                    let verdict = SafetyVerdict::Rejected(format!(
+                        "prompt injection bloqueado (score={:.2}): {}",
+                        detection.score,
+                        detection.matches.join(", ")
+                    ));
+                    self.cache.insert(key, verdict.clone(), Instant::now());
+                    for idx in indices {
+                        verdicts[idx] = Some(verdict.clone());
+                    }
+                }
+            }
+        }
+
+        if let Some(classifier) = &self.semantic_classifier {
+            if !semantic_pending.is_empty() {
+                let semaphore = Arc::new(Semaphore::new(self.max_concurrency.max(1)));
+                let mut join_set = JoinSet::new();
+
+                for (key, combined, indices) in semantic_pending {
+                    let classifier = Arc::clone(classifier);
+                    let sem = Arc::clone(&semaphore);
+                    let timeout = self.semantic_timeout;
+                    join_set.spawn(async move {
+                        let _permit = sem.acquire_owned().await;
+                        let result =
+                            classify_with_timeout(classifier.as_ref(), &combined, timeout).await;
+                        (key, indices, result)
+                    });
+                }
+
+                while let Some(joined) = join_set.join_next().await {
+                    if let Ok((key, indices, result)) = joined {
+                        let (verdict, cacheable) = match result {
+                            Ok(classification) => {
+                                if classification.is_injection {
+                                    (
+                                        SafetyVerdict::Rejected(format!(
+                                            "prompt injection semântica bloqueada (confidence={:.2}): {}",
+                                            classification.confidence, classification.rationale
+                                        )),
+                                        true,
+                                    )
+                                } else {
+                                    (SafetyVerdict::Allowed, true)
+                                }
+                            }
+                            Err(err) => (
+                                SafetyVerdict::Rejected(format!(
+                                    "classificador semântico falhou fechado: {err}"
+                                )),
+                                false,
+                            ),
+                        };
+
+                        if cacheable {
+                            self.cache.insert(key, verdict.clone(), Instant::now());
+                        }
+                        for idx in indices {
+                            verdicts[idx] = Some(verdict.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        verdicts
+            .into_iter()
+            .map(|verdict| {
+                verdict.unwrap_or_else(|| {
+                    SafetyVerdict::Rejected(
+                        "verificação de segurança em lote falhou fechado".to_string(),
+                    )
+                })
+            })
+            .collect()
     }
 }
 
@@ -481,6 +758,59 @@ impl SafetyVerifier for AttestedDryRunVerifier {
             }
         }
         self.prompt_verifier.verify(action, context).await
+    }
+
+    async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let mut verdicts: Vec<Option<SafetyVerdict>> = vec![None; items.len()];
+        let mut delegated_indices: Vec<usize> = Vec::new();
+        let mut delegated_items: Vec<(&str, &str)> = Vec::new();
+
+        for (idx, &(action, context)) in items.iter().enumerate() {
+            let trimmed = action.trim();
+            if trimmed.is_empty() {
+                verdicts[idx] = Some(SafetyVerdict::Rejected(
+                    "ação cognitiva vazia não permitida".to_string(),
+                ));
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            let mut forbidden_match = None;
+            for forbidden in ["net.egress", "fs.write"] {
+                if lower.contains(forbidden) {
+                    forbidden_match = Some(forbidden);
+                    break;
+                }
+            }
+            if let Some(forbidden) = forbidden_match {
+                verdicts[idx] = Some(SafetyVerdict::Rejected(format!(
+                    "ação cognitiva contém capacidade proibida na fase de planejamento: {forbidden}"
+                )));
+                continue;
+            }
+            delegated_indices.push(idx);
+            delegated_items.push((action, context));
+        }
+
+        if !delegated_items.is_empty() {
+            let delegated_verdicts = self.prompt_verifier.verify_batch(&delegated_items).await;
+            for (idx, verdict) in delegated_indices.into_iter().zip(delegated_verdicts) {
+                verdicts[idx] = Some(verdict);
+            }
+        }
+
+        verdicts
+            .into_iter()
+            .map(|verdict| {
+                verdict.unwrap_or_else(|| {
+                    SafetyVerdict::Rejected(
+                        "verificação de segurança em lote falhou fechado".to_string(),
+                    )
+                })
+            })
+            .collect()
     }
 }
 
