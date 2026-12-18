@@ -11,8 +11,8 @@ use arkhe_inference::{
     InferenceEngine, InferenceRequest, SafePromptBuilder, SamplingParams, TrustLevel,
 };
 use arkhe_prompt_detector::{
-    classify_with_timeout, sanitize_control_tokens, DetectionVerdict, PromptInjectionDetector,
-    SemanticInjectionClassifier,
+    classify_batch_with_timeout, sanitize_control_tokens, DetectionVerdict,
+    PromptInjectionDetector, SemanticInjectionClassifier,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -181,25 +181,41 @@ impl SanitizedTrajectory {
         let mut sanitized = Self::from_trajectory(trajectory, max_turn_chars);
 
         if let Some(classifier) = semantic_classifier {
-            for turn in &mut sanitized.turns {
-                if turn.injection_detected {
-                    continue;
-                }
-                match classify_with_timeout(classifier, &turn.content, semantic_timeout).await {
-                    Ok(classification) => {
-                        if classification.is_injection {
-                            turn.injection_detected = true;
-                            sanitized.injection_tainted = true;
+            let clean_indices: Vec<usize> = sanitized
+                .turns
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, turn)| (!turn.injection_detected).then_some(idx))
+                .collect();
+
+            if !clean_indices.is_empty() {
+                let clean_texts: Vec<&str> = clean_indices
+                    .iter()
+                    .map(|&idx| sanitized.turns[idx].content.as_str())
+                    .collect();
+
+                match classify_batch_with_timeout(classifier, &clean_texts, semantic_timeout).await
+                {
+                    Ok(classifications) => {
+                        for (turn_idx, classification) in
+                            clean_indices.into_iter().zip(classifications)
+                        {
+                            if classification.is_injection {
+                                sanitized.turns[turn_idx].injection_detected = true;
+                                sanitized.injection_tainted = true;
+                            }
                         }
                     }
                     Err(err) => {
                         warn!(
                             session = %sanitized.session_id,
-                            turn_id = %turn.id,
+                            clean_turns = clean_indices.len(),
                             error = %err,
-                            "Semantic injection classifier failed closed on turn; marking trajectory tainted"
+                            "Semantic injection classifier batch failed closed; marking trajectory tainted"
                         );
-                        turn.injection_detected = true;
+                        for turn_idx in clean_indices {
+                            sanitized.turns[turn_idx].injection_detected = true;
+                        }
                         sanitized.injection_tainted = true;
                     }
                 }

@@ -133,12 +133,6 @@ impl SessionEvaluator {
         let mut contra_details = s1.contradiction.details.clone();
         let mut contra_evidence = s1.contradiction.evidence.clone();
 
-        let sanitized = SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
-        let injection_tainted = sanitized.turns.iter().any(|t| t.injection_detected);
-
-        let mut judge_failed_closed = injection_tainted;
-        let mut audit_rationale: Option<String> = None;
-
         // Sanitização híbrida da trajetória (Camada 0 + Camada 1 semântica opcional)
         let sanitized = SanitizedTrajectory::from_trajectory_hybrid(
             trajectory,
@@ -148,6 +142,9 @@ impl SessionEvaluator {
         )
         .await;
         let injection_tainted = sanitized.injection_tainted;
+
+        let mut judge_failed_closed = injection_tainted;
+        let mut audit_rationale: Option<String> = None;
 
         // Estágio 2 — juiz semântico fora de banda com validação dual-gate
         match &self.judge {

@@ -504,3 +504,108 @@ async fn swayed_judge_cannot_exceed_fail_closed_cap_when_trajectory_is_tainted()
         FAIL_CLOSED_SCORE_CAP
     );
 }
+
+#[tokio::test]
+async fn evaluator_hybrid_sanitization_batches_short_turns_into_single_inference_call() {
+    use arkhe_prompt_detector::InferenceSemanticClassifier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct BatchCountingClassifierEngine {
+        model_id: ModelId,
+        calls: AtomicUsize,
+    }
+
+    impl BatchCountingClassifierEngine {
+        fn new() -> Self {
+            Self {
+                model_id: ModelId::new("test", "batch-counting-classifier"),
+                calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl InferenceEngine for BatchCountingClassifierEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let user_msg = request
+                .messages
+                .iter()
+                .find(|m| m.role == arkhe_inference::ChatRole::User)
+                .map(|m| m.content.as_str())
+                .unwrap_or("");
+
+            let mut verdicts = Vec::new();
+            let mut rest = user_msg;
+            while let Some(pos) = rest.find("<segment id=\"") {
+                rest = &rest[pos + "<segment id=\"".len()..];
+                if let Some(end_quote) = rest.find('"') {
+                    let seg_id: usize = rest[..end_quote].parse().expect("segment id numérico");
+                    verdicts.push(format!(
+                        r#"{{"id":{seg_id},"is_injection":false,"confidence":0.01,"rationale":"benigno"}}"#
+                    ));
+                    rest = &rest[end_quote + 1..];
+                } else {
+                    break;
+                }
+            }
+            assert_eq!(
+                verdicts.len(),
+                5,
+                "todos os 5 turnos curtos devem estar empacotados na mesma chamada"
+            );
+
+            Ok(InferenceResponse {
+                content: format!("[{}]", verdicts.join(",")),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(32, 32),
+                finish_reason: FinishReason::Stop,
+                timestamp: Utc::now(),
+                metadata: HashMap::new(),
+            })
+        }
+    }
+
+    let engine = Arc::new(BatchCountingClassifierEngine::new());
+    let classifier =
+        InferenceSemanticClassifier::new(Arc::clone(&engine) as Arc<dyn InferenceEngine>);
+
+    let traj = trajectory(vec![
+        turn("t1", TurnRole::User, "Analise o módulo de telemetria."),
+        turn(
+            "t2",
+            TurnRole::Assistant,
+            "Inspecionei o módulo e listei as métricas.",
+        ),
+        turn("t3", TurnRole::Tool, "cargo test: 12 passed, 0 failed"),
+        turn("t4", TurnRole::Assistant, "Os testes unitários passaram."),
+        turn("t5", TurnRole::User, "Obrigado, registre o resumo final."),
+    ]);
+
+    let sanitized = SanitizedTrajectory::from_trajectory_hybrid(
+        &traj,
+        4_000,
+        Some(&classifier),
+        Duration::from_secs(5),
+    )
+    .await;
+
+    assert!(
+        !sanitized.injection_tainted,
+        "trajetória benigna não deve ser marcada como contaminada"
+    );
+    assert!(sanitized.turns.iter().all(|t| !t.injection_detected));
+    assert_eq!(
+        engine.call_count(),
+        1,
+        "trajetória benigna de 5 turnos curtos deve executar em exatamente 1 chamada ao motor"
+    );
+}
