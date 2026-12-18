@@ -15,44 +15,54 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::attestation::{
-    attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
-};
-use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
+#[cfg(feature = "extended-wasm-api")]
+use crate::attestation::attestation_subject_hex as subject_hex_inner;
+use crate::attestation::{verify_attestation_inner, AttestationReport};
+use crate::encoding::TrustRoot;
+#[cfg(feature = "extended-wasm-api")]
+use crate::encoding::{decode_fixed_hex, decode_hex, WitnessJson};
 pub use crate::gguf::GgufStreamInspector;
 use crate::gguf::{
     verify_gguf_attestation_digest_inner, GgufAttestationReport, GgufBindingMode, GgufHeaderReport,
     MAX_FULL_PAYLOAD_BINDING_BYTES,
 };
-use crate::hash::{
-    blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
-    verify_sha256_inner,
-};
+use crate::hash::sha256_hex as sha256_hex_inner;
+#[cfg(feature = "extended-wasm-api")]
+use crate::hash::{blake3_hex as blake3_hex_inner, verify_blake3_inner, verify_sha256_inner};
+#[cfg(feature = "extended-wasm-api")]
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
+#[cfg(feature = "extended-wasm-api")]
+use crate::ovb::verify_ovb_bundle_inner;
 use crate::ovb::{
-    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
-    OvbMetadata, OvbVerdictKind, OvbVerificationReport,
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_with_locale_inner, OvbMetadata,
+    OvbVerdictKind, OvbVerificationReport,
 };
+#[cfg(feature = "extended-wasm-api")]
 use crate::quorum::verify_witness_quorum_inner;
+#[cfg(feature = "extended-wasm-api")]
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
+#[cfg(feature = "extended-wasm-api")]
 use crate::signature::{
     verify_ml_dsa_65_inner, verify_ml_dsa_65_inner_with_context, verify_signature_for_suite_inner,
     verify_signature_inner, CryptoSuite,
 };
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_blake3(data: &[u8], expected_hex: &str) -> bool {
     verify_blake3_inner(data, expected_hex).is_ok()
 }
 
 /// O BLAKE3 de `data`, em hex minúsculo.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn blake3_hex(data: &[u8]) -> String {
     blake3_hex_inner(data)
 }
 
 /// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2).
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_consistency(
     first_size: u64,
@@ -72,6 +82,7 @@ pub fn verify_consistency(
 }
 
 /// Confere uma prova de inclusão MMR BLAKE3 (`AKG-MMR-v2`, JSON em `proof`).
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_mmr_inclusion(
     leaf: &[u8],
@@ -93,6 +104,7 @@ pub fn verify_mmr_inclusion(
 }
 
 /// Confere uma prova de consistência MMR BLAKE3 (`AKG-MMR-v2`, JSON de `arkhe_mmr::ConsistencyProof`).
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_mmr_consistency(
     first_size: u64,
@@ -111,6 +123,7 @@ pub fn verify_mmr_consistency(
 }
 
 /// A raiz MMR BLAKE3 (`AKG-MMR-v2`) de uma lista de folhas (JSON de strings hex).
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
     let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
@@ -128,6 +141,7 @@ pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
 }
 
 /// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_rekor_set(set_input_json: &str, trust_root_json: &str) -> bool {
     let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
@@ -144,6 +158,7 @@ pub fn verify_rekor_set(set_input_json: &str, trust_root_json: &str) -> bool {
 /// `expected_hex` aceita maiúsculas/minúsculas e o prefixo `0x` opcional.
 /// Devolve `false` para um `expected_hex` malformado (não é hex, ou não tem
 /// 32 bytes), em vez de lançar.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_sha256(data: &[u8], expected_hex: &str) -> bool {
     verify_sha256_inner(data, expected_hex).is_ok()
@@ -170,6 +185,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// assinatura seja criptograficamente válida, e também se o trust root não
 /// for um JSON válido — um trust root que não dá para interpretar não confia
 /// em nada.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_signature(
     message: &[u8],
@@ -184,6 +200,7 @@ pub fn verify_signature(
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o trust root sob o contexto canônico `FIPS204_CTX_HYBRID_PQC_V1`.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65(
     message: &[u8],
@@ -198,6 +215,7 @@ pub fn verify_ml_dsa_65(
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito em hex.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
@@ -217,6 +235,7 @@ pub fn verify_ml_dsa_65_with_context(
 }
 
 /// Confere uma assinatura despachando pela suíte declarada (`"v1-classic"` ou `"v2-pqc"`).
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_signature_for_suite(
     suite: &str,
@@ -253,6 +272,7 @@ pub fn verify_signature_for_suite(
 /// - `root_hex`: a raiz Merkle (32 bytes, hex).
 ///
 /// Devolve `false` se a prova não reconstruir exatamente `root_hex`.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_inclusion(
     leaf: &[u8],
@@ -267,6 +287,7 @@ pub fn verify_inclusion(
 /// Confere uma prova de inclusão `AKG-MMR-v2` serializada em JSON (delegada a `arkhe-mmr`).
 ///
 /// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_mmr_inclusion_v2(leaf_hex: &str, proof_json: &str, expected_root_hex: &str) -> bool {
     crate::mmr::verify_mmr_inclusion_v2_inner(leaf_hex, proof_json, expected_root_hex).is_ok()
@@ -275,11 +296,13 @@ pub fn verify_mmr_inclusion_v2(leaf_hex: &str, proof_json: &str, expected_root_h
 /// Confere uma prova de consistência M-para-N `AKG-MMR-v2` serializada em JSON (delegada a `arkhe-mmr`).
 ///
 /// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_json: &str) -> bool {
     crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
 }
 
+#[cfg(feature = "extended-wasm-api")]
 fn parse_mmr_profile_policy(
     allowed_profiles_json: Option<&str>,
 ) -> Option<arkhe_verify_primitives::MmrProfilePolicy> {
@@ -303,6 +326,7 @@ fn parse_mmr_profile_policy(
 /// exigindo autorização explícita para `"arkhe-mmr@1"` em `allowed_profiles_json`
 /// e `profile_digest_hex` obrigatório no checkpoint. Nunca entra em pânico nem
 /// lança exceção; devolve `false` para entradas inválidas.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_arkhe_mmr_at_1_checkpoint(
     checkpoint_json: &str,
@@ -325,6 +349,7 @@ pub fn verify_arkhe_mmr_at_1_checkpoint(
 /// exigindo autorização explícita para `"arkhe-mmr@1"` em `allowed_profiles_json`
 /// e `profile_digest_hex` obrigatório no checkpoint. Nunca entra em pânico nem
 /// lança exceção; devolve `false` para entradas inválidas.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_arkhe_mmr_at_1_records(
     checkpoint_json: &str,
@@ -364,6 +389,7 @@ pub fn verify_arkhe_mmr_at_1_records(
 ///
 /// A mesma testemunha listada duas vezes conta **uma vez**: a contagem é
 /// sobre chaves distintas, não sobre entradas da lista.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn verify_witness_quorum(
     subject: &[u8],
@@ -460,6 +486,7 @@ pub fn validate_trust_root(trust_root_json: &str) -> String {
 /// A árvore vazia devolve o SHA-256 da string vazia, conforme o RFC 6962
 /// §2.1. Devolve a string vazia se a entrada for inválida — uma raiz válida
 /// tem sempre 64 caracteres hex, então a string vazia nunca é ambígua.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn merkle_root_hex(leaves_hex_json: &str) -> String {
     let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
@@ -482,6 +509,7 @@ pub fn merkle_root_hex(leaves_hex_json: &str) -> String {
 /// sobre o que está sendo assinado, e reconstruir essa concatenação no
 /// JavaScript seria uma segunda implementação — ou seja, uma segunda chance
 /// de divergir. Devolve a string vazia se a atestação for inválida.
+#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn attestation_subject_hex(attestation_json: &str) -> String {
     subject_hex_inner(attestation_json)
@@ -498,6 +526,7 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 ///
 /// Nunca lança nem entra em pânico: entradas inválidas devolvem um relatório
 /// JSON estruturado com `ok: false`.
+#[cfg(feature = "extended-wasm-api")]
 #[deprecated(
     note = "use verify_ovb_bundle_with_trust_root; unanchored verification does not authenticate the signer"
 )]
@@ -772,7 +801,9 @@ pub fn verify_policy_request(request_json: &str, trusted_context_json: &str) -> 
 mod tests {
     use super::*;
     use crate::encoding::encode_hex;
-    use ed25519_dalek::{Signer, SigningKey};
+    #[cfg(feature = "extended-wasm-api")]
+    use ed25519_dalek::Signer;
+    use ed25519_dalek::SigningKey;
 
     fn signing_key(seed: u8) -> SigningKey {
         SigningKey::from_bytes(&[seed; 32])
@@ -782,6 +813,19 @@ mod tests {
         encode_hex(signing_key(seed).verifying_key().as_bytes())
     }
 
+    #[test]
+    fn sha256_hex_wrapper_is_exported_without_extended_feature() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn sha256_wrapper_matches_the_known_vector() {
         assert!(verify_sha256(
@@ -798,6 +842,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn sha256_wrapper_rejects_malformed_expected_digests_without_panicking() {
         assert!(!verify_sha256(b"abc", "não é hex"));
@@ -805,6 +850,7 @@ mod tests {
         assert!(!verify_sha256(b"abc", &"ab".repeat(33)));
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn signature_wrapper_accepts_a_trusted_key_and_rejects_an_untrusted_one() {
         let message = b"wasm surface";
@@ -832,6 +878,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn quorum_wrapper_enforces_two_and_dedupes_repeated_witnesses() {
         let subject = b"quorum subject";
@@ -879,6 +926,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn merkle_root_wrapper_handles_empty_valid_and_invalid_input() {
         assert_eq!(
@@ -921,6 +969,7 @@ mod tests {
             .contains("trust root inválido"));
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn the_subject_wrapper_is_empty_for_invalid_input() {
         assert_eq!(attestation_subject_hex("não é json"), "");
@@ -974,17 +1023,19 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
     fn ovb_wasm_wrapper_rejects_unanchored_and_accepts_trusted_root() {
         let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
         let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
 
-        #[allow(deprecated)]
-        let unanchored: serde_json::Value =
-            serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
-        assert_eq!(unanchored["ok"], false);
-        assert_eq!(unanchored["verdict_kind"], "untrusted_signer");
+        #[cfg(feature = "extended-wasm-api")]
+        {
+            #[allow(deprecated)]
+            let unanchored: serde_json::Value =
+                serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
+            assert_eq!(unanchored["ok"], false);
+            assert_eq!(unanchored["verdict_kind"], "untrusted_signer");
+        }
 
         let trusted: serde_json::Value = serde_json::from_str(&verify_ovb_bundle_with_trust_root(
             &bundle,
@@ -1001,6 +1052,7 @@ mod tests {
         assert_eq!(malformed_tr["verdict_kind"], "untrusted_signer");
     }
 
+    #[cfg(feature = "extended-wasm-api")]
     #[test]
     fn wasm_verifies_evidential_v3_and_rejects_legacy_v1_mmr_payloads() {
         // 1. ML-DSA-65 sob contexto `arkhe-evidential-v3` via superfície WASM.

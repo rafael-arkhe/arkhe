@@ -96,13 +96,17 @@ mod bare {
 
         let config = KernelConfig::default();
         let mut chain = TemporalHashChain::new(config.total_shards);
-        chain.import_genesis(boot_info.genesis_block_addr);
+        // SAFETY: `boot_info.genesis_block_addr` é fornecido pelo bootloader com um `TemporalBlock`
+        // inicializado em memória física; endereços nulos ou desalinhados falham fechado.
+        let _ = unsafe { chain.import_genesis(boot_info.genesis_block_addr) };
 
         watchdog::init(core::time::Duration::from_secs(30));
         KERNEL_RUNNING.store(true, Ordering::SeqCst);
 
         let mut model_loader = ModelLoader::new();
-        model_loader.load_checkpoint(boot_info.checkpoint_addr);
+        // SAFETY: `boot_info.checkpoint_addr` é fornecido pelo bootloader com um `ModelCheckpoint`
+        // inicializado em memória física; endereços nulos, desalinhados ou inválidos falham fechado.
+        let _ = unsafe { model_loader.load_checkpoint(boot_info.checkpoint_addr) };
 
         let mut qip = if config.qip_enabled {
             Some(qip_engine::QIPEngine::new())
