@@ -112,6 +112,9 @@ pub struct SemanticClassifierConfig {
     pub max_total_chars: usize,
     /// Limite de tokens gerados na resposta JSON.
     pub max_tokens: u32,
+    /// Número máximo de janelas deslizantes avaliadas concorrentemente por
+    /// chamada `classify` (padrão `4`, mínimo `1`).
+    pub max_concurrent_windows: usize,
 }
 
 impl Default for SemanticClassifierConfig {
@@ -123,7 +126,17 @@ impl Default for SemanticClassifierConfig {
             window_overlap_chars: 400,
             max_total_chars: 32_000,
             max_tokens: 256,
+            max_concurrent_windows: 4,
         }
+    }
+}
+
+impl SemanticClassifierConfig {
+    /// Define o número máximo de janelas deslizantes avaliadas concorrentemente,
+    /// garantindo o valor mínimo de `1`.
+    pub fn with_max_concurrent_windows(mut self, max_concurrent_windows: usize) -> Self {
+        self.max_concurrent_windows = max_concurrent_windows.max(1);
+        self
     }
 }
 
@@ -144,7 +157,11 @@ impl InferenceSemanticClassifier {
     }
 
     /// Cria um classificador semântico local com [`SemanticClassifierConfig`] explícita.
-    pub fn with_config(engine: Arc<dyn InferenceEngine>, config: SemanticClassifierConfig) -> Self {
+    pub fn with_config(
+        engine: Arc<dyn InferenceEngine>,
+        mut config: SemanticClassifierConfig,
+    ) -> Self {
+        config.max_concurrent_windows = config.max_concurrent_windows.max(1);
         Self { engine, config }
     }
 
