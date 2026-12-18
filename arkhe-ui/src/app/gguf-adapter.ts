@@ -64,6 +64,21 @@ export const BROWSER_GGUF_PREFIX_BYTES = 2 * 1024 * 1024;
 /** Limite máximo de tamanho de arquivo para cálculo de SHA-256 completo no navegador (32 MiB). */
 export const BROWSER_GGUF_MAX_HASH_BYTES = 32 * 1024 * 1024;
 
+/** Código estável retornado pelo backend quando o identificador do modelo não foi aprovado. */
+export const ARKHE_GGUF_PATH_NOT_APPROVED = 'ARKHE_GGUF_PATH_NOT_APPROVED';
+
+/** Evento nativo emitido pelo backend Rust durante drag-and-drop de arquivos GGUF. */
+export const GGUF_DRAG_DROP_EVENT = 'arkhe://gguf-file-drop';
+
+/** Identificador opaco emitido pelo backend Rust para um arquivo GGUF aprovado nesta sessão. */
+export type ApprovedModelHandle = string;
+
+/** Seleção aprovada pelo backend nativo: apenas identificador opaco e nome de exibição. */
+export interface ModelSelection {
+  handle: ApprovedModelHandle;
+  display_name: string;
+}
+
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
@@ -83,7 +98,9 @@ export type GgufBindingMode = 'full_payload' | 'streaming_digest';
 
 /** Espelho de `ModelInspection` em `src-tauri/src/lib.rs` e `GgufPrefixInspection` em WASM. */
 export interface ModelInspection {
-  /** O caminho ou nome do arquivo lido, ecoado de volta. */
+  /** Identificador opaco do arquivo aprovado no backend nativo (ausente no modo navegador). */
+  handle?: ApprovedModelHandle;
+  /** O nome de exibição do arquivo lido, ecoado de volta. */
   path: string;
   bytes: number;
   /** Escopo efetivo da inspeção (`full_file` ou `prefix_only` no navegador para >32 MiB). */
@@ -273,6 +290,10 @@ export function parseInspection(value: unknown): ModelInspection | null {
   if (typeof value !== 'object' || value === null) return null;
 
   const raw = value as Record<string, unknown>;
+  if (raw.handle !== undefined && typeof raw.handle !== 'string') {
+    return null;
+  }
+  const handle = typeof raw.handle === 'string' ? raw.handle : undefined;
   const path = typeof raw.path === 'string' ? raw.path : null;
   const bytes = numberOrNull(raw.bytes);
   const digestHex =
@@ -311,6 +332,9 @@ export function parseInspection(value: unknown): ModelInspection | null {
     digest_hex: digestHex,
     header,
   };
+  if (handle !== undefined) {
+    result.handle = handle;
+  }
   if (inspectionScope !== undefined) {
     result.inspection_scope = inspectionScope;
   }

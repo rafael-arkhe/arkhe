@@ -53,6 +53,39 @@ use arkhe_verify::gguf::{
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
 
+/// Código estável retornado quando um identificador de modelo não foi aprovado
+/// pelo backend nativo nesta sessão ou foi revogado.
+pub const ARKHE_GGUF_PATH_NOT_APPROVED: &str = "ARKHE_GGUF_PATH_NOT_APPROVED";
+
+/// Evento nativo emitido pelo backend Rust durante o arrasto de arquivos GGUF
+/// sobre a janela desktop, entregando apenas identificadores opacos aprovados.
+pub const GGUF_DRAG_DROP_EVENT: &str = "arkhe://gguf-file-drop";
+
+/// Identificador opaco emitido pelo backend Rust para um arquivo regular
+/// aprovado via diálogo nativo ou drag-and-drop nativo na sessão corrente.
+pub type ApprovedModelHandle = String;
+
+/// Seleção de modelo devolvida ao WebView após aprovação nativa pelo backend.
+///
+/// Expõe apenas o identificador opaco (`handle`) e o nome de exibição do arquivo
+/// (`display_name`), sem expor caminhos arbitrários do sistema de arquivos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelSelection {
+    pub handle: ApprovedModelHandle,
+    pub display_name: String,
+}
+
+/// Payload estruturado emitido no evento [`GGUF_DRAG_DROP_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum GgufDragDropPayload {
+    Enter,
+    Over,
+    Leave,
+    Drop { selection: ModelSelection },
+    Error { message: String },
+}
+
 /// O que a app recebe ao inspeccionar um modelo.
 ///
 /// O digest e o cabeçalho vêm em campos **separados** pelo mesmo motivo que
@@ -62,11 +95,9 @@ use serde::Serialize;
 /// um `false` só.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelInspection {
-    /// O caminho que foi lido, ecoado de volta.
-    ///
-    /// Ecoado de propósito: o frontend pode ter vários pedidos em voo, e a
-    /// resposta sem o caminho obrigaria a correlacioná-los por ordem de
-    /// chegada.
+    /// Identificador opaco do arquivo aprovado nesta sessão.
+    pub handle: ApprovedModelHandle,
+    /// Nome de exibição do arquivo lido, ecoado de volta.
     pub path: String,
     /// Quantos bytes foram lidos. É o mesmo número que
     /// [`GgufHeaderReport::available_bytes`] — repetido no topo porque a
@@ -131,6 +162,7 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
     })?;
 
     Ok(ModelInspection {
+        handle: path.clone(),
         path,
         bytes: report.bytes,
         digest_hex: report.digest_hex,
