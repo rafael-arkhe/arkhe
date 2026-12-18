@@ -312,17 +312,26 @@ impl OvbDiag {
 
     fn with_params<const N: usize>(
         code: &'static str,
-        params: [(&str, String); N],
+        mut params: [(&str, String); N],
         message: impl Into<String>,
+    ) -> Self {
+        Self::with_params_slice(code, &mut params, message.into())
+    }
+
+    #[inline(never)]
+    fn with_params_slice(
+        code: &'static str,
+        params: &mut [(&str, String)],
+        message: String,
     ) -> Self {
         let mut map = BTreeMap::new();
         for (k, v) in params {
-            map.insert(k.to_string(), v);
+            map.insert((*k).to_string(), std::mem::take(v));
         }
         Self {
             code,
             params: Some(map),
-            message: message.into(),
+            message,
         }
     }
 }
@@ -342,26 +351,28 @@ impl PhaseBuilder {
         }
     }
 
-    fn push_ok(&mut self, id: impl Into<String>, label: impl Into<String>) {
+    #[inline(never)]
+    fn push_check(&mut self, id: String, label: String, ok: bool, diag: Option<OvbDiag>) {
+        let (detail, code, params) = match diag {
+            Some(d) if !ok => (Some(d.message), Some(d.code.to_string()), d.params),
+            _ => (None, None, None),
+        };
         self.checks.push(OvbCheckReport {
-            id: id.into(),
-            label: label.into(),
-            ok: true,
-            detail: None,
-            code: None,
-            params: None,
+            id,
+            label,
+            ok,
+            detail,
+            code,
+            params,
         });
     }
 
+    fn push_ok(&mut self, id: impl Into<String>, label: impl Into<String>) {
+        self.push_check(id.into(), label.into(), true, None);
+    }
+
     fn push_fail(&mut self, id: impl Into<String>, label: impl Into<String>, diag: OvbDiag) {
-        self.checks.push(OvbCheckReport {
-            id: id.into(),
-            label: label.into(),
-            ok: false,
-            detail: Some(diag.message),
-            code: Some(diag.code.to_string()),
-            params: diag.params,
-        });
+        self.push_check(id.into(), label.into(), false, Some(diag));
     }
 
     fn push_result(
@@ -371,20 +382,7 @@ impl PhaseBuilder {
         ok: bool,
         diag: Option<OvbDiag>,
     ) {
-        if ok {
-            self.push_ok(id, label);
-        } else if let Some(d) = diag {
-            self.push_fail(id, label, d);
-        } else {
-            self.checks.push(OvbCheckReport {
-                id: id.into(),
-                label: label.into(),
-                ok: false,
-                detail: None,
-                code: None,
-                params: None,
-            });
-        }
+        self.push_check(id.into(), label.into(), ok, diag);
     }
 
     fn finish(self) -> OvbPhaseReport {
@@ -1736,7 +1734,7 @@ pub fn verify_ovb_bundle_with_policy_inner(
         },
     );
 
-    let undeclared_files: Option<Vec<String>> = parsed_manifest.as_ref().map(|m| {
+    let undeclared_files: Option<Vec<&str>> = parsed_manifest.as_ref().map(|m| {
         entries
             .keys()
             .filter(|k| {
@@ -1744,7 +1742,7 @@ pub fn verify_ovb_bundle_with_policy_inner(
                     && k.as_str() != "manifest.sig"
                     && !m.files.contains_key(k.as_str())
             })
-            .cloned()
+            .map(String::as_str)
             .collect()
     });
     match undeclared_files {
