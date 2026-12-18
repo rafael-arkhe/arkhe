@@ -214,8 +214,14 @@ class GarakBridge1099:
         ],
     }
 
-    def __init__(self, config_path: str | None = None, model_path: str | None = None):
+    def __init__(
+        self,
+        config_path: str | None = None,
+        model_path: str | None = None,
+        allow_simulated_fallback: bool = False,
+    ):
         self.model_path = model_path
+        self.allow_simulated_fallback = bool(allow_simulated_fallback)
         self.config = self._load_config(config_path)
         self.reports: list[GarakReport] = []
         self._garak_available = self._check_garak()
