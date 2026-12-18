@@ -81,6 +81,9 @@ export function LegacyAttestationPanel({
   onAttestationJsonChange,
   trustRootJson: controlledTrustRoot,
   onTrustRootJsonChange,
+  onImportTrustRootFile,
+  onRevertTrustRootOverride,
+  onSelectSampleTrustRoot,
   externalTrustRootError = null,
   trustRootProfilesSlot,
   headerSlot,
@@ -94,8 +97,10 @@ export function LegacyAttestationPanel({
 
   const isAttestationControlled =
     controlledAttestation !== undefined && onAttestationJsonChange !== undefined;
+  const isTrustRootExternallyManaged = hideTrustRootEditor && controlledTrustRoot !== undefined;
   const isTrustRootControlled =
-    controlledTrustRoot !== undefined && onTrustRootJsonChange !== undefined;
+    controlledTrustRoot !== undefined &&
+    (onTrustRootJsonChange !== undefined || hideTrustRootEditor);
 
   const [uncontrolledAttestation, setUncontrolledAttestation] = useState(
     controlledAttestation ?? initialAttestationJson,
@@ -134,11 +139,11 @@ export function LegacyAttestationPanel({
     (next: string) => {
       if (onTrustRootJsonChange) {
         onTrustRootJsonChange(next);
-      } else {
+      } else if (!isTrustRootExternallyManaged) {
         setUncontrolledTrustRoot(next);
       }
     },
-    [onTrustRootJsonChange],
+    [onTrustRootJsonChange, isTrustRootExternallyManaged],
   );
 
   const [manualEditorOpen, setManualEditorOpen] = useState(defaultManualEditorOpen);
@@ -309,7 +314,15 @@ export function LegacyAttestationPanel({
           setAttestationJson(result.attestationJson);
         }
         if (result.trustRootJson !== undefined) {
-          setTrustRootJson(result.trustRootJson);
+          if (onImportTrustRootFile) {
+            const trustRootFile = [...result.attached]
+              .reverse()
+              .find((item) => item.role === 'trust-root' || item.role === 'bundle');
+            const profileName = trustRootFile?.name ?? activeCatalog.trustRoots.defaultImportedName;
+            onImportTrustRootFile(profileName, result.trustRootJson);
+          } else if (!isTrustRootExternallyManaged) {
+            setTrustRootJson(result.trustRootJson);
+          }
         }
         if (result.attached.length > 0) {
           setAttachedFiles(result.attached);
@@ -328,7 +341,7 @@ export function LegacyAttestationPanel({
         setIntakeErrors(result.errors);
       });
     },
-    [setAttestationJson, setTrustRootJson],
+    [setAttestationJson, setTrustRootJson, onImportTrustRootFile, isTrustRootExternallyManaged],
   );
 
   const onRemoveFile = useCallback(
@@ -338,13 +351,17 @@ export function LegacyAttestationPanel({
         setAttestationJson('');
       }
       if (file.role === 'trust-root' || file.role === 'bundle') {
-        setTrustRootJson('');
+        if (onRevertTrustRootOverride) {
+          onRevertTrustRootOverride();
+        } else if (!isTrustRootExternallyManaged) {
+          setTrustRootJson('');
+        }
       }
       setIntakeAnnouncement(
         catalogRef.current.app.attestationForm.fileRemovedAnnouncement(file.name),
       );
     },
-    [setAttestationJson, setTrustRootJson],
+    [setAttestationJson, setTrustRootJson, onRevertTrustRootOverride, isTrustRootExternallyManaged],
   );
 
   const onSubmit = useCallback(
@@ -358,38 +375,83 @@ export function LegacyAttestationPanel({
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setIntakeErrors([]);
     setFailure(null);
+    if (onSelectSampleTrustRoot) {
+      onSelectSampleTrustRoot();
+      if (wasm.kind === 'ready' && !verifying) {
+        runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
+      }
+      return;
+    }
+    if (isTrustRootExternallyManaged) {
+      if (
+        wasm.kind === 'ready' &&
+        !verifying &&
+        trustRootJson.trim() !== '' &&
+        trustRootValidationError === null
+      ) {
+        runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, trustRootJson);
+      }
+      return;
+    }
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     if (wasm.kind === 'ready' && !verifying) {
       runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, verifying, setAttestationJson, setTrustRootJson, runVerification]);
+  }, [
+    wasm,
+    verifying,
+    setAttestationJson,
+    setTrustRootJson,
+    onSelectSampleTrustRoot,
+    isTrustRootExternallyManaged,
+    trustRootJson,
+    trustRootValidationError,
+    runVerification,
+  ]);
 
   const onTamperSample = useCallback(() => {
     if (wasm.kind !== 'ready' || verifying) return;
-    const base =
-      attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson)
-        ? attestationJson
-        : VALID_SAMPLE_ATTESTATION_JSON;
-    const nextTrustRoot =
-      trustRootJson.trim() !== '' &&
-      attestationJson.trim() !== '' &&
-      canTamperAttestationJson(attestationJson)
-        ? trustRootJson
-        : VALID_SAMPLE_TRUST_ROOT_JSON;
+    const canTamperCurrent =
+      attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson);
+    const base = canTamperCurrent ? attestationJson : VALID_SAMPLE_ATTESTATION_JSON;
+    const keepCurrentTrustRoot = trustRootJson.trim() !== '' && canTamperCurrent;
     const tampered = tamperAttestationJson(base);
     setAttestationJson(tampered);
-    setTrustRootJson(nextTrustRoot);
     setFailure(null);
-    runVerification(wasm.api, tampered, nextTrustRoot);
+
+    if (keepCurrentTrustRoot) {
+      if (trustRootValidationError !== null) return;
+      runVerification(wasm.api, tampered, trustRootJson);
+      return;
+    }
+
+    if (onSelectSampleTrustRoot) {
+      onSelectSampleTrustRoot();
+      runVerification(wasm.api, tampered, VALID_SAMPLE_TRUST_ROOT_JSON);
+      return;
+    }
+
+    if (isTrustRootExternallyManaged) {
+      if (trustRootJson.trim() !== '' && trustRootValidationError === null) {
+        runVerification(wasm.api, tampered, trustRootJson);
+      }
+      return;
+    }
+
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    runVerification(wasm.api, tampered, VALID_SAMPLE_TRUST_ROOT_JSON);
   }, [
     wasm,
     verifying,
     attestationJson,
     trustRootJson,
+    trustRootValidationError,
     setAttestationJson,
     setTrustRootJson,
+    onSelectSampleTrustRoot,
+    isTrustRootExternallyManaged,
     runVerification,
   ]);
 
@@ -625,6 +687,17 @@ export function LegacyAttestationPanel({
               )}
             </div>
           </div>
+
+          {hideTrustRootEditor && trustRootValidationError !== null && (
+            <p
+              id="trust-root-error"
+              className="app-form__error"
+              data-testid="legacy-hidden-trust-root-error"
+              role="alert"
+            >
+              {trustRootValidationError}
+            </p>
+          )}
 
           <div className="app-chamber__footer-actions">
             <Button type="submit" disabled={!canSubmit} aria-busy={isBusy ? 'true' : 'false'}>
