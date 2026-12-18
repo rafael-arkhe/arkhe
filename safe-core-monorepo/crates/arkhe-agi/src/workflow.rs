@@ -34,6 +34,9 @@ pub struct WorkflowConfig {
     pub max_nodes: usize,
     /// Maximum number of independent tool tasks executed concurrently.
     pub max_concurrency: usize,
+    /// Limite máximo de verificações assíncronas de segurança (`SafetyVerifier::verify`)
+    /// executadas concorrentemente em lotes de nós e recuperação de memória.
+    pub max_safety_concurrency: usize,
     /// Maximum iterative `ChatMessage::tool` rounds inside a single node.
     pub max_tool_rounds: usize,
     /// Maximum number of bounded replan iterations allowed per workflow run.
@@ -57,6 +60,7 @@ impl Default for WorkflowConfig {
         Self {
             max_nodes: DEFAULT_MAX_PLAN_NODES,
             max_concurrency: 4,
+            max_safety_concurrency: 4,
             max_tool_rounds: 4,
             max_replans: 2,
             memory_limit_per_layer: 4,
