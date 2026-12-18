@@ -1287,6 +1287,7 @@ name = "arkhe-rsi-core"
 version = "0.1.0"
 dependencies = [
  "arkhe-safe-core",
+ "hex",
  "serde",
  "thiserror 1.0.69",
 ]
