@@ -309,33 +309,106 @@ impl PortalGunHypergraph {
     }
 
     fn hash_edge(edge_type: &HyperedgeType, payload: &ScientificPayload) -> [u8; 32] {
-        let mut h = Sha3_256::new();
-        h.update(b"arkhe:hyperedge:");
-        h.update(edge_type.discriminant().as_bytes());
-        h.update(b":");
-        // Fold payload fields into the id (content addressed).
-        match payload {
-            ScientificPayload::Hypothesis { text, .. } => h.update(text.as_bytes()),
+        #[inline]
+        fn f64_to_micros(v: f64) -> i64 {
+            if !v.is_finite() {
+                return 0;
+            }
+            let scaled = (v * 1_000_000.0).round();
+            if scaled == 0.0 {
+                0
+            } else {
+                scaled as i64
+            }
+        }
+
+        #[derive(Serialize)]
+        #[serde(tag = "kind")]
+        enum CanonicalScientificPayload<'a> {
+            Hypothesis {
+                text: &'a str,
+            },
+            LeanProof {
+                theorem: &'a str,
+                proof_hash_hex: String,
+            },
+            SimulationResult {
+                fidelity_e6: i64,
+                data_hash_hex: String,
+            },
+            ExperimentalReadout {
+                timestamp: i64,
+            },
+            VetoRequest {
+                risk_score_e6: i64,
+            },
+            Certificate {
+                aotb_hash_hex: String,
+            },
+        }
+
+        #[derive(Serialize)]
+        struct CanonicalHyperedgeHashInput<'a> {
+            schema_version: u16,
+            edge_type: String,
+            payload: CanonicalScientificPayload<'a>,
+        }
+
+        fn hex_bytes(bytes: &[u8]) -> String {
+            let mut s = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                use std::fmt::Write as _;
+                let _ = write!(&mut s, "{b:02x}");
+            }
+            s
+        }
+
+        let canonical_payload = match payload {
+            ScientificPayload::Hypothesis { text, .. } => CanonicalScientificPayload::Hypothesis {
+                text: text.as_str(),
+            },
             ScientificPayload::LeanProof {
                 theorem,
                 proof_hash,
-            } => {
-                h.update(theorem.as_bytes());
-                h.update(proof_hash);
-            }
+            } => CanonicalScientificPayload::LeanProof {
+                theorem: theorem.as_str(),
+                proof_hash_hex: hex_bytes(proof_hash),
+            },
             ScientificPayload::SimulationResult {
                 fidelity,
                 data_hash,
-            } => {
-                h.update(fidelity.to_le_bytes());
-                h.update(data_hash);
-            }
+            } => CanonicalScientificPayload::SimulationResult {
+                fidelity_e6: f64_to_micros(*fidelity),
+                data_hash_hex: hex_bytes(data_hash),
+            },
             ScientificPayload::ExperimentalReadout { timestamp, .. } => {
-                h.update(timestamp.to_le_bytes());
+                CanonicalScientificPayload::ExperimentalReadout {
+                    timestamp: *timestamp,
+                }
             }
-            ScientificPayload::VetoRequest { risk_score, .. } => h.update(risk_score.to_le_bytes()),
-            ScientificPayload::Certificate { aotb_hash } => h.update(aotb_hash),
-        }
+            ScientificPayload::VetoRequest { risk_score, .. } => {
+                CanonicalScientificPayload::VetoRequest {
+                    risk_score_e6: f64_to_micros(*risk_score),
+                }
+            }
+            ScientificPayload::Certificate { aotb_hash } => {
+                CanonicalScientificPayload::Certificate {
+                    aotb_hash_hex: hex_bytes(aotb_hash),
+                }
+            }
+        };
+
+        let input = CanonicalHyperedgeHashInput {
+            schema_version: 2,
+            edge_type: edge_type.discriminant(),
+            payload: canonical_payload,
+        };
+        let jcs_bytes =
+            serde_jcs::to_vec(&input).expect("serialização JCS canônica de hyperedge é infalível");
+
+        let mut h = Sha3_256::new();
+        h.update(b"arkhe:hyperedge:v2\0");
+        h.update(&jcs_bytes);
         let d = h.finalize();
         let mut out = [0u8; 32];
         out.copy_from_slice(&d[..32]);

@@ -4,6 +4,7 @@
 //! Ed25519 do `WorkIntent`, executa planejamento determinístico via `arkhe_agi::planner`
 //! e emite uma `CognitiveProposal` assinada.
 
+use crate::runtime_adapter::ArkheRuntimeFederationAdapter;
 use arkhe_agi::planner::{SentencePlanner, TaskPlanner};
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_proposal, validate_request_peer_identity, verify_work_intent,
@@ -23,6 +24,7 @@ pub struct CognitionGrpcService {
     allowed_peers: Vec<String>,
     planner: Arc<dyn TaskPlanner>,
     model_id: String,
+    runtime_adapter: Option<ArkheRuntimeFederationAdapter>,
 }
 
 impl CognitionGrpcService {
@@ -39,7 +41,21 @@ impl CognitionGrpcService {
             allowed_peers,
             planner: Arc::new(SentencePlanner),
             model_id: "arkhe-agi/sentence-planner-v1".to_string(),
+            runtime_adapter: None,
         }
+    }
+
+    /// Conecta opcionalmente o adaptador canônico [`ArkheRuntimeFederationAdapter`] ao serviço.
+    #[must_use]
+    pub fn with_runtime_adapter(mut self, adapter: Option<ArkheRuntimeFederationAdapter>) -> Self {
+        self.runtime_adapter = adapter;
+        self
+    }
+
+    /// Retorna o adaptador canônico conectado ao `arkhe-runtime`, quando configurado.
+    #[must_use]
+    pub fn runtime_adapter(&self) -> Option<&ArkheRuntimeFederationAdapter> {
+        self.runtime_adapter.as_ref()
     }
 
     /// Retorna a chave pública Ed25519 deste serviço de cognição.

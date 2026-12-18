@@ -9,6 +9,7 @@ description = "FI-050 — core types for the RSI iteration loop: artifacts, eval
 
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
+hex = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

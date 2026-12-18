@@ -33,13 +33,64 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
-/// Hash a slice of `f64` by first canonicalising each to its 8-byte IEEE bits.
-pub fn hash_f64s(values: &[f64]) -> [u8; 32] {
-    let mut bs = Vec::with_capacity(values.len() * 8);
-    for v in values {
-        bs.extend_from_slice(&v.to_bits().to_le_bytes());
+/// Converte `f64` finito em inteiro de ponto fixo ×10⁶ (micros), canonicalizando `-0.0` em `0`.
+#[inline]
+fn f64_to_micros(v: f64) -> i64 {
+    if !v.is_finite() {
+        return 0;
     }
-    sha256_bytes(&bs)
+    let scaled = (v * 1_000_000.0).round();
+    if scaled == 0.0 {
+        0
+    } else {
+        scaled as i64
+    }
+}
+
+/// Hash canônico SHA-256 sobre uma fatia de `f64` quantizada em inteiros de ponto fixo (×10⁶)
+/// e serializada em JSON canônico RFC 8785 (`serde_jcs`).
+pub fn hash_f64s(values: &[f64]) -> [u8; 32] {
+    let micros: Vec<i64> = values.iter().copied().map(f64_to_micros).collect();
+    let jcs_bytes =
+        serde_jcs::to_vec(&micros).expect("serialização JCS canônica de slice i64 é infalível");
+    sha256_bytes(&jcs_bytes)
+}
+
+/// Cabeçalho canônico em ponto fixo (×10⁶) de [`TimeBlock`] para serialização RFC 8785 (`serde_jcs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CanonicalTimeBlockHeader {
+    schema_version: u16,
+    height: u64,
+    prev_hash_hex: String,
+    producer_id: u64,
+    h_before_e6: i64,
+    h_after_e6: i64,
+    phase_e6: i64,
+    attachment_e6: i64,
+}
+
+fn compute_canonical_block_hash(
+    height: u64,
+    prev_hash: BlockHash,
+    producer_id: u64,
+    h_before: f64,
+    h_after: f64,
+    phase: f64,
+    attachment: f64,
+) -> BlockHash {
+    let header = CanonicalTimeBlockHeader {
+        schema_version: 2,
+        height,
+        prev_hash_hex: hex::encode(&prev_hash.0),
+        producer_id,
+        h_before_e6: f64_to_micros(h_before),
+        h_after_e6: f64_to_micros(h_after),
+        phase_e6: f64_to_micros(phase),
+        attachment_e6: f64_to_micros(attachment),
+    };
+    let jcs_bytes = serde_jcs::to_vec(&header)
+        .expect("serialização JCS canônica de CanonicalTimeBlockHeader é infalível");
+    BlockHash(sha256_bytes(&jcs_bytes))
 }
 
 /// A ledger block carrying the topology transition around the observer.
@@ -80,15 +131,15 @@ impl TimeBlock {
         attachment: f64,
         shadow_spectrum: Vec<f64>,
     ) -> Self {
-        let mut bs = Vec::with_capacity(8 + 32 + 8 + 8 + 8 + 8 + 8);
-        bs.extend_from_slice(&height.to_le_bytes());
-        bs.extend_from_slice(&prev.0);
-        bs.extend_from_slice(&producer_id.to_le_bytes());
-        bs.extend_from_slice(&h_before.to_bits().to_le_bytes());
-        bs.extend_from_slice(&h_after.to_bits().to_le_bytes());
-        bs.extend_from_slice(&phase.to_bits().to_le_bytes());
-        bs.extend_from_slice(&attachment.to_bits().to_le_bytes());
-        let block_hash = BlockHash(sha256_bytes(&bs));
+        let block_hash = compute_canonical_block_hash(
+            height,
+            prev,
+            producer_id,
+            h_before,
+            h_after,
+            phase,
+            attachment,
+        );
         Self {
             height,
             prev_hash: prev,
@@ -105,15 +156,15 @@ impl TimeBlock {
 
     /// Recompute and compare the stored content hash — `Ghost-1` style sanity.
     pub fn recompute_hash(&self) -> BlockHash {
-        let mut bs = Vec::with_capacity(32);
-        bs.extend_from_slice(&self.height.to_le_bytes());
-        bs.extend_from_slice(&self.prev_hash.0);
-        bs.extend_from_slice(&self.producer_id.to_le_bytes());
-        bs.extend_from_slice(&self.h_before.to_le_bytes());
-        bs.extend_from_slice(&self.h_after.to_le_bytes());
-        bs.extend_from_slice(&self.phase.to_le_bytes());
-        bs.extend_from_slice(&self.attachment.to_le_bytes());
-        BlockHash(sha256_bytes(&bs))
+        compute_canonical_block_hash(
+            self.height,
+            self.prev_hash,
+            self.producer_id,
+            self.h_before,
+            self.h_after,
+            self.phase,
+            self.attachment,
+        )
     }
 
     /// Block integrity + observer ("handover") bounds.

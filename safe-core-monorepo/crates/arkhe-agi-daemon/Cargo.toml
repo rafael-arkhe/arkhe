@@ -26,6 +26,7 @@ arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client", default-features = false }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-kernel = { package = "arkhe-kernel-baremetal", path = "../../../kernel" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
 arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-rsi = { path = "../arkhe-rsi" }
 arkhe-rsi-core = { path = "../arkhe-rsi-core" }
@@ -36,7 +37,6 @@ async-trait = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["env"] }
-ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 prost = "0.13"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
@@ -53,10 +53,13 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 arkhe-agi-daemon = { path = ".", features = ["test-utils"] }
+arkhe-epistemic = { path = "../../../arkhe-monorepo/packages/arkhe-epistemic" }
+arkhe-orchestrator-gate = { path = "../../../arkhe-monorepo/packages/arkhe-orchestrator-gate" }
 # Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo
 # separado — nunca como dependência de biblioteca do daemon.
-arkhe-pqc-core = { path = "../arkhe-pqc-core" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "sign", "ml-dsa-65"] }
 arkhe-tee = { path = "../arkhe-tee" }
+ed25519-dalek = { workspace = true }
 hyper-util = { version = "0.1", features = ["tokio"] }
 rcgen = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

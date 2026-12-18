@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import { isSessionProfile } from './trust-root-store';
 import {
   getCachedTrustRootValidation,
   isAbortError,
@@ -28,7 +29,9 @@ export interface TrustRootsViewProps {
  */
 export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
   const { catalog } = useLocale();
-  const { activeProfile, createProfile, updateProfileJson } = useTrustRoots();
+  const { activeProfile, createProfile, promoteSessionProfile, updateProfileJson } =
+    useTrustRoots();
+  const activeIsSession = isSessionProfile(activeProfile);
   const [draftJson, setDraftJson] = useState(activeProfile.trustRootJson);
   const [validation, setValidation] = useState<TrustRootValidation | null>(null);
   const errorId = 'trust-root-manager-json-error';
@@ -103,7 +106,11 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
           <h2 className="ovb-card__title">{catalog.app.attestationForm.trustRootLabel}</h2>
           <span className="ovb-pill ovb-pill--brand">
             {activeProfile.readonly && <Lock size={12} strokeWidth={2} aria-hidden="true" />}
-            {activeProfile.readonly ? catalog.trustRoots.picker.builtInBadge : activeProfile.name}
+            {activeIsSession
+              ? catalog.trustRoots.summaryBar.sessionOnlyBadge
+              : activeProfile.readonly
+                ? catalog.trustRoots.picker.builtInBadge
+                : activeProfile.name}
           </span>
         </div>
 
@@ -116,8 +123,23 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
                 className="ovb-readonly-banner__icon"
                 aria-hidden="true"
               />
-              <p className="ovb-readonly-banner__text">{catalog.trustRoots.view.readOnlyNotice}</p>
+              <p className="ovb-readonly-banner__text">
+                {activeIsSession
+                  ? catalog.trustRoots.view.sessionReadOnlyNotice
+                  : catalog.trustRoots.view.readOnlyNotice}
+              </p>
             </div>
+            {activeIsSession && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="trust-root-promote-btn"
+                onClick={() => promoteSessionProfile(activeProfile.id)}
+              >
+                {catalog.trustRoots.summaryBar.savePermanentlyButton}
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"
