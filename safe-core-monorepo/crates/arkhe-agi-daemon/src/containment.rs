@@ -537,20 +537,30 @@ impl DeterministicContainment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arkhe_kernel::temporal_chain::TemporalBlock;
 
     #[test]
-    fn temporal_chain_safe_api_excludes_raw_pointer_genesis() {
-        // Garante o contrato `unsafe fn(&mut TemporalHashChain, u64) -> bool`:
-        // como `arkhe-agi-daemon` aplica `#![deny(unsafe_code)]`, chamadores seguros não podem
-        // invocar `import_genesis(0)` diretamente, e reverter a assinatura para `fn(...) -> ()`
-        // falha a compilação deste teste de consumidor.
-        let _raw_genesis_contract: unsafe fn(&mut TemporalHashChain, u64) -> bool =
+    fn containment_temporal_chain_rejects_malformed_genesis_bytes() {
+        let _safe_genesis_contract: fn(&mut TemporalHashChain, &[u8]) -> bool =
             TemporalHashChain::import_genesis;
 
         let mut chain = TemporalHashChain::new(1);
+        assert!(!chain.import_genesis(&[]));
+        assert!(!chain.import_genesis(&[0xFFu8; 16]));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 0);
+
+        let mut valid_genesis = vec![0u8; std::mem::size_of::<TemporalBlock>()];
+        let ts_off = std::mem::offset_of!(TemporalBlock, timestamp_ns);
+        valid_genesis[ts_off..ts_off + 8]
+            .copy_from_slice(&1_715_300_000_000_000_000u64.to_le_bytes());
+
+        assert!(chain.import_genesis(&valid_genesis));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert_ne!(chain.header.genesis_hash, [0u8; 32]);
+
         let hash = chain.add_block(b"arkhe-agi-daemon:safe-containment-event");
         assert_ne!(hash, [0u8; 32]);
-        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 2);
         assert!(chain.verify_integrity());
     }
 }

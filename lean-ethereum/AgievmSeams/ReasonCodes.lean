@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 64 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
-  incluindo OpenAC+ G0, AEGIS claims, Seam S7/G_FAIL e extensões Seam S6).
+  incluindo OpenAC+ G0, alegações AEGIS, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + Seam S6). -/
+/-- Os 64 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED

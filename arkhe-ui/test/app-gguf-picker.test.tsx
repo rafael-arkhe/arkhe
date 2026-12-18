@@ -216,6 +216,17 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
     expect(container.querySelector('[data-slot="gguf-dropzone"]')).toBeNull();
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
+
+    const updatesTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-updates"]');
+    if (updatesTab) {
+      click(updatesTab);
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('p.app__capability-note[role="note"]')) break;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+    }
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
     expect(container.textContent).not.toContain('npm run tauri:dev');
   });

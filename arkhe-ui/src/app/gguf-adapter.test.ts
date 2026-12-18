@@ -18,8 +18,6 @@
  * como no lado Rust, para que o teste não seja a implementação a concordar
  * consigo mesma.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // `vi.hoisted` e não `const` no escopo do ficheiro: as fábricas do `vi.mock` são
@@ -42,33 +40,22 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import { EN } from '../i18n/en';
+import { PT_PT } from '../i18n/pt-PT';
 import {
   ARKHE_GGUF_PATH_NOT_APPROVED,
-  BROWSER_GGUF_PREFIX_BYTES,
   GGUF_DRAG_DROP_EVENT,
-  inspectGgufBrowserFile,
+  inspectGgufFile,
   inspectGgufModel,
   nativeInspectionAvailable,
   parseInspection,
   parseModelAttestationReport,
   pickGgufModelFile,
   subscribeGgufFileDrop,
-  verifyBrowserModelAttestation,
   verifyModelAttestation,
 } from './gguf-adapter';
-import {
-  createSampleGgufFile,
-  getSampleGgufBytes,
-  SAMPLE_GGUF_ATTESTATION_JSON,
-  SAMPLE_GGUF_FILENAME,
-  SAMPLE_GGUF_TRUST_ROOT_JSON,
-} from './gguf-demo-fixture';
-import {
-  buildGgufExportFilename,
-  serializeGgufInspectionToCsv,
-  serializeGgufInspectionToJson,
-} from './gguf-export';
-import { initVerifyFromBytes, type VerifyApi } from './verify-adapter';
+import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
+import { createVerifyWorkerHandler, type GgufStreamInspectorLike } from './verify-worker';
+import { createWorkerVerifyApi, type WorkerLike } from './verify-worker-supervisor';
 
 const HANDLE = 'gguf-0000000000000001-deadbeefcafebabe';
 const DISPLAY_NAME = 'arkhe.gguf';
@@ -375,17 +362,22 @@ describe('pickGgufModelFile', () => {
     });
   });
 
-  it('usa o rótulo localizado do catálogo EN no filtro do diálogo nativo', async () => {
+  it('usa o rótulo de filtro localizado do catálogo activo (EN e pt-PT)', async () => {
     mocks.isTauri.mockReturnValue(true);
     mocks.invoke.mockResolvedValue({ handle: HANDLE, display_name: 'llama.gguf' });
 
     const resultado = await pickGgufModelFile({ catalog: EN });
-    expect(mocks.invoke).toHaveBeenCalledWith('pick_gguf_model', {
+    expect(mocks.invoke).toHaveBeenLastCalledWith('pick_gguf_model', {
       filterName: 'GGUF model',
     });
     expect(resultado).toEqual({
       kind: 'selected',
       selection: { handle: HANDLE, display_name: 'llama.gguf' },
+    });
+
+    await pickGgufModelFile({ catalog: PT_PT });
+    expect(mocks.invoke).toHaveBeenLastCalledWith('pick_gguf_model', {
+      filterName: 'Modelo GGUF',
     });
   });
 
@@ -600,135 +592,258 @@ describe('parseInspection metadata fields', () => {
   });
 });
 
-describe('inspectGgufBrowserFile, sample fixture e exportação JSON/CSV', () => {
-  it('lê no máximo 2 MiB via File.slice() para modelos >32 MiB e devolve digest_hex: null (prefix_only)', async () => {
-    const sliceSpy = vi.fn((start?: number, end?: number) => {
-      const length = Math.max(0, (end ?? 0) - (start ?? 0));
-      return new Blob([new Uint8Array(Math.min(length, 32))]);
-    });
-    const fakeLargeFile = {
-      name: 'llama-70b-q4.gguf',
-      size: 4 * 1024 * 1024 * 1024,
-      slice: sliceSpy,
-    };
-
-    const inspectGgufPrefix = vi.fn().mockResolvedValue({
-      bytes: fakeLargeFile.size,
-      inspection_scope: 'prefix_only',
-      digest_hex: null,
-      header: {
-        ok: true,
-        magic_ok: true,
-        available_bytes: BROWSER_GGUF_PREFIX_BYTES,
-        version: 3,
-        tensor_count: 724,
-        metadata_kv_count: 28,
-        error: null,
-      },
-      metadata_entries: [
-        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
-      ],
-      metadata_truncated: false,
-      metadata_error: null,
-    });
-
-    const fakeApi: VerifyApi = {
-      verifyAttestation: vi.fn(),
-      verifyOvbBundle: vi.fn(),
-      tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: vi.fn(),
-      inspectGgufPrefix,
-      dispose: vi.fn(),
-    };
-
-    const result = await inspectGgufBrowserFile(fakeLargeFile, fakeApi);
-    expect(sliceSpy).toHaveBeenCalledTimes(1);
-    expect(sliceSpy).toHaveBeenCalledWith(0, BROWSER_GGUF_PREFIX_BYTES);
-    expect(inspectGgufPrefix).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
-      fakeLargeFile.size,
-      undefined,
-      expect.objectContaining({ transfer: true }),
-    );
-    expect(result.kind).toBe('inspected');
-    if (result.kind === 'inspected') {
-      expect(result.inspection.inspection_scope).toBe('prefix_only');
-      expect(result.inspection.digest_hex).toBeNull();
-      expect(result.inspection.header.version).toBe(3);
-      expect(result.inspection.metadata_entries).toHaveLength(1);
-    }
+/**
+ * Cria um par `WorkerLike` em memória ligado a `createVerifyWorkerHandler` para
+ * testar o protocolo de streaming GGUF (backpressure, progresso, cancelamento e
+ * libertação do handle WASM) sem precisar de Worker real do browser.
+ */
+function createInMemoryGgufWorker(options: {
+  inspectorFactory: () => GgufStreamInspectorLike;
+  verifyGgufAttestationDigest?: (
+    headerJson: string,
+    modelDigestHex: string,
+    modelBytes: number,
+    attestationJson: string,
+    trustRootJson: string,
+  ) => string;
+  onRequest?: (request: VerifyWorkerRequest, transfer?: Transferable[]) => void;
+}) {
+  const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
+  const handler = createVerifyWorkerHandler({
+    initWasm: async () => {},
+    verifyAttestation: () => '{}',
+    createGgufStreamInspector: options.inspectorFactory,
+    verifyGgufAttestationDigest: options.verifyGgufAttestationDigest,
+    postMessage: (message) => {
+      queueMicrotask(() => {
+        const event = { data: message } as MessageEvent<VerifyWorkerResponse>;
+        for (const listener of messageListeners) {
+          listener(event);
+        }
+      });
+    },
   });
 
-  it('inspeciona e verifica criptograficamente o modelo GGUF v3 de exemplo no WASM real e exporta JSON/CSV', async () => {
-    const wasmBytes = readFileSync(
-      resolve(__dirname, '../../packages/verify-wasm/dist/arkhe_verify_wasm_bg.wasm'),
+  const worker: WorkerLike = {
+    postMessage(message, transfer) {
+      options.onRequest?.(message, transfer);
+      void handler(message);
+    },
+    terminate() {
+      messageListeners.clear();
+    },
+    addEventListener(type, listener) {
+      if (type === 'message') {
+        messageListeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      }
+    },
+    removeEventListener(type, listener) {
+      if (type === 'message') {
+        messageListeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      }
+    },
+  };
+
+  return worker;
+}
+
+describe('inspectGgufFile (browser streaming via Web Worker)', () => {
+  beforeEach(() => {
+    mocks.invoke.mockReset();
+    mocks.isTauri.mockReset();
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('transmite blocos sequencialmente com backpressure (<= 1 bloco em voo), emite progresso e chama free()', async () => {
+    let processed = 0;
+    const freeSpy = vi.fn();
+    let inFlightChunks = 0;
+    let maxInFlightChunks = 0;
+    const requests: VerifyWorkerRequest['type'][] = [];
+    const transferredCounts: number[] = [];
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk(chunk: Uint8Array) {
+            processed += chunk.byteLength;
+            inFlightChunks = Math.max(0, inFlightChunks - 1);
+            return processed;
+          },
+          bytes_processed() {
+            return processed;
+          },
+          finalize_json() {
+            return JSON.stringify({
+              bytes: processed,
+              digest_hex: SHA256_VAZIO,
+              header: RESPOSTA_VALIDA.header,
+              metadata_entries: [
+                {
+                  key: 'general.architecture',
+                  value_type: 'string',
+                  value: 'llama',
+                  truncated: false,
+                },
+              ],
+              metadata_truncated: false,
+              metadata_error: null,
+            });
+          },
+          free: freeSpy,
+        }),
+        onRequest(req, transfer) {
+          requests.push(req.type);
+          if (req.type === 'gguf-stream-chunk') {
+            inFlightChunks += 1;
+            maxInFlightChunks = Math.max(maxInFlightChunks, inFlightChunks);
+            transferredCounts.push(transfer?.length ?? 0);
+          }
+        },
+      }),
     );
-    const syncWasm = initVerifyFromBytes(wasmBytes);
 
-    const api: VerifyApi = {
-      verifyAttestation: async (att, root) => syncWasm.verifyAttestation(att, root),
-      verifyOvbBundle: async (bytes, root, opts) =>
-        syncWasm.verifyOvbBundle(
-          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
-          root,
-          typeof opts === 'string' ? opts : opts?.locale,
-        ),
-      tamperOvbReceiptByte: async (bytes, idx) =>
-        syncWasm.tamperOvbReceiptByte(
-          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
-          idx,
-        ),
-      validateTrustRoot: async (root) => syncWasm.validateTrustRoot(root),
-      inspectGgufPrefix: async (prefixBytes, totalBytes) =>
-        syncWasm.inspectGgufPrefix(prefixBytes, totalBytes),
-      dispose: () => undefined,
-    };
+    const payload = new Uint8Array(200);
+    payload.fill(0x41);
+    const file = new File([payload], 'demo.gguf', { type: 'application/octet-stream' });
+    const progressEvents: Array<{ bytesProcessed: number; totalBytes: number }> = [];
 
-    const sampleFile = createSampleGgufFile();
-    expect(sampleFile.name).toBe(SAMPLE_GGUF_FILENAME);
+    const result = await inspectGgufFile(file, {
+      verifyApi: api,
+      chunkSizeBytes: 64,
+      onProgress: (p) => progressEvents.push(p),
+    });
 
-    const inspected = await inspectGgufBrowserFile(sampleFile, api);
-    expect(inspected.kind).toBe('inspected');
-    if (inspected.kind !== 'inspected') return;
+    api.dispose();
 
-    expect(inspected.inspection.inspection_scope).toBe('full_file');
-    expect(inspected.inspection.digest_hex).toMatch(/^[0-9a-f]{64}$/);
-    expect(inspected.inspection.header.ok).toBe(true);
-    expect(inspected.inspection.header.version).toBe(3);
-    expect(inspected.inspection.metadata_entries?.length).toBe(4);
+    expect(result.kind).toBe('inspected');
+    if (result.kind === 'inspected') {
+      expect(result.inspection.path).toBe('demo.gguf');
+      expect(result.inspection.bytes).toBe(200);
+      expect(result.inspection.digest_hex).toBe(SHA256_VAZIO);
+      expect(result.inspection.metadata_entries).toHaveLength(1);
+    }
+    expect(maxInFlightChunks).toBe(1);
+    expect(transferredCounts).toEqual([1, 1, 1, 1]);
+    expect(progressEvents.map((p) => p.bytesProcessed)).toEqual([0, 64, 128, 192, 200]);
+    expect(requests.filter((r) => r === 'gguf-stream-chunk')).toHaveLength(4);
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
 
-    const verified = await verifyBrowserModelAttestation(
-      inspected.inspection,
-      getSampleGgufBytes(),
-      SAMPLE_GGUF_ATTESTATION_JSON,
-      SAMPLE_GGUF_TRUST_ROOT_JSON,
-      api,
+  it('cancela a meio do streaming via AbortSignal, envia gguf-stream-cancel e chama free()', async () => {
+    let processed = 0;
+    const freeSpy = vi.fn();
+    const requestTypes: VerifyWorkerRequest['type'][] = [];
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk(chunk: Uint8Array) {
+            processed += chunk.byteLength;
+            return processed;
+          },
+          bytes_processed() {
+            return processed;
+          },
+          finalize_json() {
+            return JSON.stringify({
+              bytes: processed,
+              digest_hex: SHA256_VAZIO,
+              header: RESPOSTA_VALIDA.header,
+              metadata_entries: [],
+              metadata_truncated: false,
+              metadata_error: null,
+            });
+          },
+          free: freeSpy,
+        }),
+        onRequest(req) {
+          requestTypes.push(req.type);
+        },
+      }),
     );
-    expect(verified.kind).toBe('verified');
-    if (verified.kind !== 'verified') return;
 
-    expect(verified.report.ok).toBe(true);
-    expect(verified.report.link?.ok).toBe(true);
-    expect(verified.report.payload_is_model).toBe(true);
-    expect(verified.report.attestation.ok).toBe(true);
+    const payload = new Uint8Array(256);
+    const file = new File([payload], 'cancel.gguf');
+    const controller = new AbortController();
 
-    const jsonText = serializeGgufInspectionToJson(inspected.inspection, verified.report);
-    const parsedJson = JSON.parse(jsonText) as Record<string, unknown>;
-    expect(parsedJson.path).toBe(SAMPLE_GGUF_FILENAME);
-    expect(parsedJson.inspection_scope).toBe('full_file');
-    expect(parsedJson.digest_hex).toBe(inspected.inspection.digest_hex);
-    expect(parsedJson.header).toBeDefined();
-    expect(Array.isArray(parsedJson.metadata_entries)).toBe(true);
-    expect((parsedJson.attestation_report as { ok?: boolean } | null)?.ok).toBe(true);
+    const result = await inspectGgufFile(file, {
+      verifyApi: api,
+      chunkSizeBytes: 64,
+      signal: controller.signal,
+      onProgress: (p) => {
+        if (p.bytesProcessed >= 64) {
+          controller.abort();
+        }
+      },
+    });
 
-    const csvText = serializeGgufInspectionToCsv(inspected.inspection, verified.report);
-    expect(csvText).toContain('section,key,value_type,value,truncated');
-    expect(csvText).toContain('metadata,general.architecture,string,llama,false');
-    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'json')).toBe(
-      'arkhe-gguf-arkhe-sample-tiny-v3.json',
+    // Aguarda um microtick para o handler processar `gguf-stream-cancel`.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    api.dispose();
+
+    expect(result).toEqual({ kind: 'cancelled' });
+    expect(requestTypes).toContain('gguf-stream-cancel');
+    expect(requestTypes).not.toContain('gguf-stream-finalize');
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('verifyModelAttestation (browser WASM fallback)', () => {
+  beforeEach(() => {
+    mocks.invoke.mockReset();
+    mocks.isTauri.mockReset();
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('verifica atestação GGUF via Web Worker WASM fora do Tauri quando há contexto', async () => {
+    const verifyDigestSpy = vi.fn(() =>
+      JSON.stringify({
+        ...RELATORIO_LIGADO_VALIDO,
+        binding_mode: 'full_payload',
+      }),
     );
-    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'csv')).toBe(
-      'arkhe-gguf-arkhe-sample-tiny-v3.csv',
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk: () => 0,
+          bytes_processed: () => 0,
+          finalize_json: () => '{}',
+          free: () => {},
+        }),
+        verifyGgufAttestationDigest: verifyDigestSpy,
+      }),
     );
+
+    const resultado = await verifyModelAttestation(
+      'demo.gguf',
+      '{"attestation":true}',
+      '{"keys":[]}',
+      undefined,
+      {
+        header: RESPOSTA_VALIDA.header,
+        digestHex: SHA256_VAZIO,
+        bytes: 374,
+        verifyApi: api,
+      },
+    );
+
+    api.dispose();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(verifyDigestSpy).toHaveBeenCalledWith(
+      JSON.stringify(RESPOSTA_VALIDA.header),
+      SHA256_VAZIO,
+      374,
+      '{"attestation":true}',
+      '{"keys":[]}',
+    );
+    expect(resultado.kind).toBe('verified');
+    if (resultado.kind === 'verified') {
+      expect(resultado.report.ok).toBe(true);
+      expect(resultado.report.binding_mode).toBe('full_payload');
+    }
   });
 });
