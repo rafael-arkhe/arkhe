@@ -41,27 +41,36 @@ import {
 } from './shared-ui';
 import { useVerdictStaleness } from './useVerdictStaleness';
 
+export interface LegacyAttachedFile extends AttachedFileMeta {
+  /** Session profile ID created in `TrustRootProvider` when this file supplied a trust root. */
+  sessionProfileId?: string;
+}
+
 export interface LegacyAttestationPanelProps {
   wasm: WasmState;
   /** Initial value for attestation JSON when uncontrolled (defaults to empty string). */
   initialAttestationJson?: string;
-  /** Initial value for trust root JSON when uncontrolled (defaults to empty string). */
+  /** Initial value for trust root JSON when uncontrolled and outside `TrustRootProvider` (defaults to empty string). */
   initialTrustRootJson?: string;
-  /** Optional controlled attestation JSON (used by DesktopApp to preserve state across tabs). */
+  /** Optional controlled attestation JSON (used by shells to preserve state across tabs). */
   attestationJson?: string;
   onAttestationJsonChange?: (value: string) => void;
-  /** Optional controlled trust root JSON (used by DesktopApp with TrustRootStore). */
+  /**
+   * Optional controlled trust root JSON (paired with `onTrustRootJsonChange`).
+   * When omitted inside `TrustRootProvider`, the active profile from `TrustRootProvider`
+   * is used directly as the single source of truth.
+   */
   trustRootJson?: string;
   onTrustRootJsonChange?: (value: string) => void;
-  /** External trust root validation error (e.g., from WASM validateTrustRoot in DesktopApp). */
+  /** External trust root validation error (e.g., from WASM validateTrustRoot). */
   externalTrustRootError?: string | null;
-  /** Optional slot rendered above the manual editor (e.g., DesktopApp Trust Root profile bar). */
+  /** Optional slot rendered above the manual editor (e.g., `ActiveTrustRootStrip`). */
   trustRootProfilesSlot?: ReactNode;
-  /** Optional slot rendered at the top of the card (e.g., DesktopApp verification mode tabs). */
+  /** Optional slot rendered at the top of the card (e.g., verification mode tabs). */
   headerSlot?: ReactNode;
   /** Whether the manual JSON editor starts expanded (default: false). */
   defaultManualEditorOpen?: boolean;
-  /** Hide the raw trust root textarea when managed via the Trust Roots tab. */
+  /** Hide the raw trust root textarea when managed via `TrustRootProvider`. */
   hideTrustRootEditor?: boolean;
   /** Callback to announce verification results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
