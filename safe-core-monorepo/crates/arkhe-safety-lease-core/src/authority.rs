@@ -321,6 +321,19 @@ impl AuthorityToken {
             }
         }
 
+        if revocation_table.epoch_id != self.epoch_id {
+            return Err(AuthorityError::EpochMismatch {
+                token_epoch: self.epoch_id,
+                expected_epoch: revocation_table.epoch_id,
+            });
+        }
+        revocation_table.verify(
+            trusted_keys,
+            Some(self.epoch_id),
+            now_unix_secs,
+            max_clock_skew_secs,
+            None,
+        )?;
         if revocation_table.is_revoked(&self.token_id) {
             return Err(AuthorityError::TokenRevoked {
                 token_id: self.token_id.clone(),
@@ -373,12 +386,14 @@ impl LiveRevocationTable {
         sorted.sort_unstable();
         let total_ids_bytes: usize = sorted.iter().map(|s| 4 + s.len()).sum();
         let mut buf = Vec::with_capacity(
-            LIVE_REVOCATION_TABLE_DOMAIN.len() + 4 + 8 + 8 + 4 + total_ids_bytes,
+            LIVE_REVOCATION_TABLE_DOMAIN.len() + 4 + 8 + 8 + 8 + 8 + 4 + total_ids_bytes,
         );
         buf.extend_from_slice(LIVE_REVOCATION_TABLE_DOMAIN);
         buf.extend_from_slice(&self.version.to_le_bytes());
         buf.extend_from_slice(&self.epoch_id.to_le_bytes());
+        buf.extend_from_slice(&self.sequence.to_le_bytes());
         buf.extend_from_slice(&self.updated_at_unix_secs.to_le_bytes());
+        buf.extend_from_slice(&self.max_age_secs.to_le_bytes());
         buf.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
         for token_id in sorted {
             write_len_prefixed_str(&mut buf, token_id);
@@ -398,13 +413,18 @@ impl LiveRevocationTable {
         &self,
         trusted_keys: &HashMap<String, VerifyingKey>,
         expected_epoch_id: Option<u64>,
-        _now_unix_secs: u64,
-        _max_clock_skew_secs: u64,
-        _last_seen_sequence: Option<u64>,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
+        last_seen_sequence: Option<u64>,
     ) -> Result<(), AuthorityError> {
         if self.version != LIVE_REVOCATION_TABLE_VERSION {
             return Err(AuthorityError::UnsupportedRevocationTableVersion(
                 self.version,
+            ));
+        }
+        if self.max_age_secs == 0 {
+            return Err(AuthorityError::InvalidField(
+                "max_age_secs must be greater than zero".into(),
             ));
         }
         verify_single_ed25519(
@@ -419,6 +439,25 @@ impl LiveRevocationTable {
                 return Err(AuthorityError::EpochMismatch {
                     token_epoch: self.epoch_id,
                     expected_epoch,
+                });
+            }
+        }
+        if now_unix_secs.saturating_add(max_clock_skew_secs) < self.updated_at_unix_secs {
+            return Err(AuthorityError::RevocationTableFutureUpdated);
+        }
+        let max_valid_unix = self
+            .updated_at_unix_secs
+            .saturating_add(self.max_age_secs)
+            .saturating_add(max_clock_skew_secs);
+        if now_unix_secs > max_valid_unix {
+            return Err(AuthorityError::RevocationTableExpired);
+        }
+        if let Some(last_seen) = last_seen_sequence {
+            if self.sequence < last_seen {
+                return Err(AuthorityError::RevocationTableSequenceRollback {
+                    epoch_id: self.epoch_id,
+                    provided: self.sequence,
+                    last_seen,
                 });
             }
         }
@@ -485,14 +524,20 @@ impl SharedMemoryRevocationBus {
         max_clock_skew_secs: u64,
     ) -> Result<LiveRevocationTable, AuthorityError> {
         let table = self.read_table()?;
-        let _ = &self.last_seen_sequence_by_epoch;
+        let mut guard = self.last_seen_sequence_by_epoch.lock().map_err(|_| {
+            AuthorityError::RevocationTableCorrupted(
+                "revocation table sequence lock poisoned (fail-closed)".into(),
+            )
+        })?;
+        let last_seen = guard.get(&table.epoch_id).copied();
         table.verify(
             trusted_keys,
             expected_epoch_id,
             now_unix_secs,
             max_clock_skew_secs,
-            None,
+            last_seen,
         )?;
+        guard.insert(table.epoch_id, table.sequence);
         Ok(table)
     }
 }
@@ -566,9 +611,16 @@ impl ProvisionalPermissionToken {
 
     pub fn verify_actuation_permitted(
         &self,
-        _trusted_keys: &HashMap<String, VerifyingKey>,
+        trusted_keys: &HashMap<String, VerifyingKey>,
         now_unix_secs: u64,
     ) -> Result<(), AuthorityError> {
+        self.verify_signature(trusted_keys)?;
+        if self.stage == GraduatedStage::Halt {
+            return Err(AuthorityError::HaltStageBlocked);
+        }
+        if now_unix_secs < self.issued_at_unix_secs {
+            return Err(AuthorityError::ProvisionalTokenFutureIssued);
+        }
         if self.is_expired(now_unix_secs) {
             return Err(AuthorityError::ProvisionalTokenExpired);
         }
