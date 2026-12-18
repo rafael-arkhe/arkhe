@@ -93,6 +93,15 @@ export const PT_BR: MessageCatalog = {
       REFUTED: 'Refutado',
       PENDING: 'Pendente',
     },
+    acalTau: {
+      CONFIRMADO: 'CONFIRMADO',
+      REPORTADO: 'REPORTADO',
+      DERIVADO: 'DERIVADO',
+      HIPOTESE: 'HIPÓTESE',
+      NAO_ENCONTRADO: 'NÃO ENCONTRADO',
+    },
+    observationalOnlyNotice:
+      'Monitoramento ACAL estritamente observacional (indicadores funcionais; não comprova consciência fenomenal nem senciência).',
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',
