@@ -923,6 +923,7 @@ mod tests {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            logical_clock: None,
         };
         let intent_digest = sign_work_intent(&mut intent, &intent_key);
 
