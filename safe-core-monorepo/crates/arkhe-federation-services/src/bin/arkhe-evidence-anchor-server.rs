@@ -3,9 +3,12 @@
 #![deny(unsafe_code)]
 
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
-use arkhe_federation_proto::EvidenceAnchorServiceServer;
+use arkhe_federation_proto::{EvidenceAnchorServiceServer, FederationQuarantineServiceServer};
 use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
-use arkhe_federation_services::{ArkheRuntimeFederationAdapter, EvidenceAnchorGrpcService};
+use arkhe_federation_services::{
+    ArkheRuntimeFederationAdapter, EvidenceAnchorGrpcService, FederationQuarantineGrpcService,
+    L10QuarantineState,
+};
 use ed25519_dalek::VerifyingKey;
 use std::sync::Arc;
 use tonic::transport::Server;
@@ -72,6 +75,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(url) if !url.trim().is_empty() => Some(ArkheRuntimeFederationAdapter::from_env()?),
         _ => None,
     };
+    let quarantine_state =
+        L10QuarantineState::from_env("arkhe-evidence-anchor", cfg.signing_key.clone())?;
+    let quarantine_svc = quarantine_state.clone().map(|state| {
+        FederationQuarantineServiceServer::new(FederationQuarantineGrpcService::new(
+            state,
+            cfg.allowed_peers.clone(),
+        ))
+    });
 
     let svc = EvidenceAnchorGrpcService::try_new(
         cfg.signing_key,
@@ -80,20 +91,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.allowed_peers,
         client,
     )?
-    .with_runtime_adapter(runtime_adapter);
+    .with_runtime_adapter(runtime_adapter)
+    .with_quarantine_state(quarantine_state);
 
     println!(
-        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{},\"runtime_adapter_enabled\":{}}}",
+        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{},\"runtime_adapter_enabled\":{},\"l10_quarantine_enabled\":{}}}",
         cfg.listen_addr,
         hex::encode(svc.verifying_key().to_bytes()),
         svc.min_quorum(),
-        svc.runtime_adapter().is_some()
+        svc.runtime_adapter().is_some(),
+        quarantine_svc.is_some()
     );
 
     Server::builder()
         .tls_config(cfg.mtls.server_tls_config())?
         .timeout(cfg.rpc_timeout)
         .add_service(EvidenceAnchorServiceServer::new(svc))
+        .add_optional_service(quarantine_svc)
         .serve(cfg.listen_addr)
         .await?;
     Ok(())

@@ -576,6 +576,7 @@ pub struct FormalVerificationGrpcService {
     local_clock: Mutex<LogicalClock>,
     prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
 }
 
 impl FormalVerificationGrpcService {
@@ -605,7 +606,24 @@ impl FormalVerificationGrpcService {
             }),
             prepared_rounds: Mutex::new(HashMap::new()),
             runtime_adapter: None,
+            quarantine_state: None,
         }
+    }
+
+    /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
+    #[must_use]
+    pub fn with_quarantine_state(
+        mut self,
+        state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    ) -> Self {
+        self.quarantine_state = state;
+        self
+    }
+
+    /// Retorna o estado de quarentena L10 conectado, quando configurado.
+    #[must_use]
+    pub fn quarantine_state(&self) -> Option<&Arc<crate::quarantine::L10QuarantineState>> {
+        self.quarantine_state.as_ref()
     }
 
     /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
@@ -660,6 +678,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
     ) -> Result<Response<VerifyProposalResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -714,6 +735,16 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "verifier",
+                "verdict_emitted",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("verdict_id={} approved={}", verdict.verdict_id, approved),
+            )?;
+        }
+
         tracing::info!(
             event = "verifier.verdict_emitted",
             peer = %peer_id,
@@ -737,6 +768,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
     ) -> Result<Response<ProposeVerdictResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
         let req = request.into_inner();
 
         ensure_protocol_version(&req.protocol_version)
@@ -836,6 +870,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
     ) -> Result<Response<CommitVerdictResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
         let req = request.into_inner();
 
         ensure_protocol_version(&req.protocol_version)
@@ -950,6 +987,16 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             attestations: Vec::new(),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "verifier",
+                "verdict_committed",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("verdict_id={} round={}", verdict.verdict_id, cert.round),
+            )?;
+        }
 
         tracing::info!(
             event = "verifier.verdict_committed",
