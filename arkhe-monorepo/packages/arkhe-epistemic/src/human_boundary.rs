@@ -17,8 +17,11 @@ pub struct OperatorId(String);
 impl OperatorId {
     /// Constrói um [`OperatorId`] rejeitando strings vazias ou só com espaços.
     pub fn new(id: impl Into<String>) -> Result<Self, EpistemicError> {
-        let _ = id;
-        todo!("implementar no commit de implementação")
+        let id = id.into();
+        if id.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("operator_id"));
+        }
+        Ok(Self(id))
     }
 
     /// Retorna o identificador textual do operador.
@@ -45,8 +48,23 @@ impl ImputationPoint {
         domain: impl Into<String>,
         rationale: impl Into<String>,
     ) -> Result<Self, EpistemicError> {
-        let _ = (point_id, domain, rationale);
-        todo!("implementar no commit de implementação")
+        let point_id = point_id.into();
+        let domain = domain.into();
+        let rationale = rationale.into();
+        if point_id.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("point_id"));
+        }
+        if domain.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("domain"));
+        }
+        if rationale.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("rationale"));
+        }
+        Ok(Self {
+            point_id,
+            domain,
+            rationale,
+        })
     }
 }
 
@@ -84,14 +102,25 @@ impl ConsentScope {
         expires_at: u64,
         max_impact: ImpactLevel,
     ) -> Result<Self, EpistemicError> {
-        let _ = (action, resource, expires_at, max_impact);
-        todo!("implementar no commit de implementação")
+        let action = action.into();
+        let resource = resource.into();
+        if action.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("action"));
+        }
+        if resource.trim().is_empty() {
+            return Err(EpistemicError::EmptyBoundaryField("resource"));
+        }
+        Ok(Self {
+            action,
+            resource,
+            expires_at,
+            max_impact,
+        })
     }
 
     /// Retorna `true` se o escopo ainda estiver vigente no instante determinístico `now`.
     pub const fn is_active_at(&self, now: u64) -> bool {
-        let _ = now;
-        panic!("implementar no commit de implementação")
+        now <= self.expires_at
     }
 }
 
@@ -193,8 +222,38 @@ impl HumanBoundary for StrictConsentBoundary {
         scope: &ConsentScope,
         now: u64,
     ) -> Result<BoundaryDecision, Self::Error> {
-        let _ = (operator, claim, point, scope, now);
-        todo!("implementar no commit de implementação")
+        if !self.authorized_operators.iter().any(|op| op == operator) {
+            return Ok(BoundaryDecision::Denied {
+                operator: Some(operator.clone()),
+                reason: String::from("operador não autorizado na fronteira humana"),
+                decided_at: now,
+            });
+        }
+
+        if !scope.is_active_at(now) {
+            return Ok(BoundaryDecision::Denied {
+                operator: Some(operator.clone()),
+                reason: String::from("escopo de consentimento expirado"),
+                decided_at: now,
+            });
+        }
+
+        if scope.max_impact >= ImpactLevel::High && !claim.tau().is_confirmed() {
+            return Ok(BoundaryDecision::Escalated {
+                imputation: point.clone(),
+                reason: String::from(
+                    "impacto alto/crítico exige Tau::Confirmado para aprovação direta",
+                ),
+                decided_at: now,
+            });
+        }
+
+        self.impute(operator, point, now)?;
+        Ok(BoundaryDecision::Approved {
+            operator: operator.clone(),
+            imputation: point.clone(),
+            decided_at: now,
+        })
     }
 
     fn impute(
@@ -203,7 +262,95 @@ impl HumanBoundary for StrictConsentBoundary {
         point: &ImputationPoint,
         now: u64,
     ) -> Result<(), Self::Error> {
-        let _ = (operator, point, now);
-        todo!("implementar no commit de implementação")
+        self.imputations.push(ImputationRecord {
+            operator: operator.clone(),
+            point: point.clone(),
+            recorded_at: now,
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::{EvidenceKind, EvidenceRef, RawClaim};
+    use alloc::vec;
+
+    const VALID_SHA: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+
+    #[test]
+    fn rejeita_campos_vazios_em_tipos_da_fronteira() {
+        assert_eq!(
+            OperatorId::new("  ").unwrap_err(),
+            EpistemicError::EmptyBoundaryField("operator_id")
+        );
+        assert_eq!(
+            ImputationPoint::new("", "gov", "motivo").unwrap_err(),
+            EpistemicError::EmptyBoundaryField("point_id")
+        );
+        assert_eq!(
+            ConsentScope::new("", "res", 100, ImpactLevel::Low).unwrap_err(),
+            EpistemicError::EmptyBoundaryField("action")
+        );
+    }
+
+    #[test]
+    fn strict_boundary_nega_operador_nao_autorizado_e_escopo_expirado() {
+        let op_ok = OperatorId::new("op:rafael").unwrap();
+        let op_bad = OperatorId::new("op:desconhecido").unwrap();
+        let point = ImputationPoint::new("pt-1", "epistemic", "ratificacao").unwrap();
+        let scope = ConsentScope::new("ratificar", "I645", 500, ImpactLevel::High).unwrap();
+        let ev = EvidenceRef::new("artifact://log", VALID_SHA, 100, EvidenceKind::TestLog).unwrap();
+        let claim = RawClaim::new("invariante testado")
+            .unwrap()
+            .confirm(vec![ev])
+            .unwrap();
+
+        let mut boundary = StrictConsentBoundary::new(vec![op_ok.clone()]);
+
+        let denied_op = boundary
+            .request_consent(&op_bad, &claim, &point, &scope, 200)
+            .unwrap();
+        assert!(!denied_op.is_approved());
+        assert!(matches!(denied_op, BoundaryDecision::Denied { .. }));
+
+        let denied_expired = boundary
+            .request_consent(&op_ok, &claim, &point, &scope, 501)
+            .unwrap();
+        assert!(!denied_expired.is_approved());
+        assert!(matches!(denied_expired, BoundaryDecision::Denied { .. }));
+        assert!(boundary.imputations().is_empty());
+    }
+
+    #[test]
+    fn strict_boundary_escalona_hipotese_em_alto_impacto_e_aprova_confirmado() {
+        let op = OperatorId::new("op:rafael").unwrap();
+        let point = ImputationPoint::new("pt-2", "epistemic", "promocao").unwrap();
+        let scope = ConsentScope::new("promover", "I645", 500, ImpactLevel::Critical).unwrap();
+        let mut boundary = StrictConsentBoundary::new(vec![op.clone()]);
+
+        let hyp = RawClaim::new("hipotese sem prova").unwrap().hypothesize();
+        let escalated = boundary
+            .request_consent(&op, &hyp, &point, &scope, 300)
+            .unwrap();
+        assert!(!escalated.is_approved());
+        assert!(matches!(escalated, BoundaryDecision::Escalated { .. }));
+        assert!(boundary.imputations().is_empty());
+
+        let ev = EvidenceRef::new(
+            "artifact://proof",
+            VALID_SHA,
+            290,
+            EvidenceKind::FormalProof,
+        )
+        .unwrap();
+        let confirmed = hyp.promote_to_confirmed(vec![ev]).unwrap();
+        let approved = boundary
+            .request_consent(&op, &confirmed, &point, &scope, 300)
+            .unwrap();
+        assert!(approved.is_approved());
+        assert_eq!(boundary.imputations().len(), 1);
+        assert_eq!(boundary.imputations()[0].recorded_at, 300);
     }
 }

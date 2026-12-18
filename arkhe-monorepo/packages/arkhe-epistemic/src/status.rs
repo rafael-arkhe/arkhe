@@ -30,17 +30,23 @@ pub enum Tau {
 impl Tau {
     /// Retorna a representação textual canônica do rótulo `τ`.
     pub const fn as_str(&self) -> &'static str {
-        panic!("implementar no commit de implementação")
+        match self {
+            Self::Confirmado => "CONFIRMADO",
+            Self::Reportado => "REPORTADO",
+            Self::Derivado => "DERIVADO",
+            Self::Hipotese => "HIPOTESE",
+            Self::NaoEncontrado => "NAO_ENCONTRADO",
+        }
     }
 
     /// Indica se este rótulo exige pelo menos uma [`EvidenceRef`] válida.
     pub const fn requires_evidence(&self) -> bool {
-        panic!("implementar no commit de implementação")
+        matches!(self, Self::Confirmado | Self::Reportado)
     }
 
     /// Retorna `true` apenas para [`Tau::Confirmado`].
     pub const fn is_confirmed(&self) -> bool {
-        panic!("implementar no commit de implementação")
+        matches!(self, Self::Confirmado)
     }
 }
 
@@ -86,13 +92,27 @@ impl EvidenceRef {
         retrieved_at: u64,
         kind: EvidenceKind,
     ) -> Result<Self, EpistemicError> {
-        let _ = (uri, sha256, retrieved_at, kind);
-        todo!("implementar no commit de implementação")
+        let ev = Self {
+            uri: uri.into(),
+            sha256: sha256.into(),
+            retrieved_at,
+            kind,
+        };
+        ev.validate()?;
+        Ok(ev)
     }
 
     /// Valida integridade estrutural de `uri` e `sha256`.
     pub fn validate(&self) -> Result<(), EpistemicError> {
-        todo!("implementar no commit de implementação")
+        if self.uri.trim().is_empty() {
+            return Err(EpistemicError::EmptyEvidenceUri);
+        }
+        let valid_sha =
+            self.sha256.len() == 64 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid_sha {
+            return Err(EpistemicError::InvalidSha256(self.sha256.clone()));
+        }
+        Ok(())
     }
 }
 
@@ -117,8 +137,24 @@ pub enum EpistemicError {
 
 impl fmt::Display for EpistemicError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        todo!("implementar no commit de implementação")
+        match self {
+            Self::EmptyProposition => f.write_str("proposição epistêmica vazia"),
+            Self::EmptyEvidenceUri => f.write_str("URI de evidência vazia"),
+            Self::InvalidSha256(s) => {
+                write!(f, "digest SHA-256 inválido (esperados 64 hex): '{s}'")
+            }
+            Self::MissingEvidenceForTau(tau) => {
+                write!(f, "rótulo τ={tau} exige ao menos uma EvidenceRef válida")
+            }
+            Self::AlreadyConfirmed => f.write_str("alegação já está em Tau::Confirmado"),
+            Self::NonMonotonicClock { previous, observed } => write!(
+                f,
+                "relógio não-monotônico no AuditLog: anterior={previous}, observado={observed}"
+            ),
+            Self::EmptyBoundaryField(field) => {
+                write!(f, "campo obrigatório vazio na fronteira humana: {field}")
+            }
+        }
     }
 }
 
@@ -136,8 +172,11 @@ pub struct RawClaim {
 impl RawClaim {
     /// Cria uma alegação bruta rejeitando proposições vazias.
     pub fn new(proposition: impl Into<String>) -> Result<Self, EpistemicError> {
-        let _ = proposition;
-        todo!("implementar no commit de implementação")
+        let proposition = proposition.into();
+        if proposition.trim().is_empty() {
+            return Err(EpistemicError::EmptyProposition);
+        }
+        Ok(Self { proposition })
     }
 
     /// Retorna o texto da proposição bruta.
@@ -151,8 +190,17 @@ impl RawClaim {
         tau: Tau,
         evidence: Vec<EvidenceRef>,
     ) -> Result<LabeledClaim, EpistemicError> {
-        let _ = (self, tau, evidence);
-        todo!("implementar no commit de implementação")
+        if tau.requires_evidence() && evidence.is_empty() {
+            return Err(EpistemicError::MissingEvidenceForTau(tau));
+        }
+        for ev in &evidence {
+            ev.validate()?;
+        }
+        Ok(LabeledClaim {
+            proposition: self.proposition,
+            tau,
+            evidence,
+        })
     }
 
     /// Atalho de transição para [`Tau::Confirmado`].
@@ -172,14 +220,20 @@ impl RawClaim {
 
     /// Atalho de transição para [`Tau::Hipotese`].
     pub fn hypothesize(self) -> LabeledClaim {
-        let _ = self;
-        todo!("implementar no commit de implementação")
+        LabeledClaim {
+            proposition: self.proposition,
+            tau: Tau::Hipotese,
+            evidence: Vec::new(),
+        }
     }
 
     /// Atalho de transição para [`Tau::NaoEncontrado`].
     pub fn mark_not_found(self) -> LabeledClaim {
-        let _ = self;
-        todo!("implementar no commit de implementação")
+        LabeledClaim {
+            proposition: self.proposition,
+            tau: Tau::NaoEncontrado,
+            evidence: Vec::new(),
+        }
     }
 }
 
@@ -231,8 +285,10 @@ impl LabeledClaim {
         self,
         evidence: Vec<EvidenceRef>,
     ) -> Result<LabeledClaim, EpistemicError> {
-        let _ = (self, evidence);
-        todo!("implementar no commit de implementação")
+        if self.tau.is_confirmed() {
+            return Err(EpistemicError::AlreadyConfirmed);
+        }
+        RawClaim::new(self.proposition)?.confirm(evidence)
     }
 }
 
@@ -258,14 +314,12 @@ impl FixedClock {
 
     /// Avança o relógio por `delta` unidades (saturação em overflow).
     pub fn advance(&mut self, delta: u64) {
-        let _ = delta;
-        todo!("implementar no commit de implementação")
+        self.current = self.current.saturating_add(delta);
     }
 
     /// Define explicitamente um novo instante (útil para testar detecção de regressão).
     pub fn set(&mut self, timestamp: u64) {
-        let _ = timestamp;
-        todo!("implementar no commit de implementação")
+        self.current = timestamp;
     }
 }
 
@@ -322,8 +376,7 @@ impl<C: Clock> AuditLog<C> {
 
     /// Anexa uma [`LabeledClaim`] ao log usando o timestamp do [`Clock`] injetado.
     pub fn append(&mut self, claim: LabeledClaim) -> Result<&AuditEntry, EpistemicError> {
-        let _ = claim;
-        todo!("implementar no commit de implementação")
+        self.append_internal(claim, None, None)
     }
 
     /// Anexa uma [`LabeledClaim`] vinculada a um [`OperatorId`] e [`ImputationPoint`].
@@ -333,8 +386,37 @@ impl<C: Clock> AuditLog<C> {
         operator: OperatorId,
         imputation: ImputationPoint,
     ) -> Result<&AuditEntry, EpistemicError> {
-        let _ = (claim, operator, imputation);
-        todo!("implementar no commit de implementação")
+        self.append_internal(claim, Some(operator), Some(imputation))
+    }
+
+    fn append_internal(
+        &mut self,
+        claim: LabeledClaim,
+        operator: Option<OperatorId>,
+        imputation: Option<ImputationPoint>,
+    ) -> Result<&AuditEntry, EpistemicError> {
+        let now = self.clock.now();
+        if let Some(prev) = self.last_recorded_at {
+            if now < prev {
+                return Err(EpistemicError::NonMonotonicClock {
+                    previous: prev,
+                    observed: now,
+                });
+            }
+        }
+        let seq = self.entries.len() as u64;
+        self.entries.push(AuditEntry {
+            seq,
+            recorded_at: now,
+            claim,
+            operator,
+            imputation,
+        });
+        self.last_recorded_at = Some(now);
+        Ok(self
+            .entries
+            .last()
+            .expect("AuditLog acabou de inserir uma entrada"))
     }
 
     /// Visualização imutável de todas as entradas registradas.
@@ -344,8 +426,9 @@ impl<C: Clock> AuditLog<C> {
 
     /// Busca entrada pelo número sequencial `seq`.
     pub fn get(&self, seq: u64) -> Option<&AuditEntry> {
-        let _ = seq;
-        todo!("implementar no commit de implementação")
+        usize::try_from(seq)
+            .ok()
+            .and_then(|idx| self.entries.get(idx))
     }
 
     /// Quantidade de entradas no log.
@@ -356,5 +439,131 @@ impl<C: Clock> AuditLog<C> {
     /// Indica se o log está vazio.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+    use alloc::vec;
+
+    const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn sample_evidence() -> EvidenceRef {
+        EvidenceRef::new(
+            "artifact://arkhe/test.log",
+            VALID_SHA,
+            1_700_000_000,
+            EvidenceKind::TestLog,
+        )
+        .expect("evidência de exemplo deve ser válida")
+    }
+
+    #[test]
+    fn cinco_rotulos_tau_distintos_e_exibiveis() {
+        let all = [
+            Tau::Confirmado,
+            Tau::Reportado,
+            Tau::Derivado,
+            Tau::Hipotese,
+            Tau::NaoEncontrado,
+        ];
+        assert_eq!(all.len(), 5);
+        assert_eq!(Tau::Confirmado.to_string(), "CONFIRMADO");
+        assert_eq!(Tau::Reportado.to_string(), "REPORTADO");
+        assert_eq!(Tau::Derivado.to_string(), "DERIVADO");
+        assert_eq!(Tau::Hipotese.to_string(), "HIPOTESE");
+        assert_eq!(Tau::NaoEncontrado.to_string(), "NAO_ENCONTRADO");
+        assert!(Tau::Confirmado.requires_evidence());
+        assert!(Tau::Reportado.requires_evidence());
+        assert!(!Tau::Derivado.requires_evidence());
+        assert!(!Tau::Hipotese.requires_evidence());
+        assert!(!Tau::NaoEncontrado.requires_evidence());
+    }
+
+    #[test]
+    fn typestate_rejeita_proposicao_vazia_e_confirmado_sem_evidencia() {
+        assert_eq!(
+            RawClaim::new("   ").unwrap_err(),
+            EpistemicError::EmptyProposition
+        );
+        let raw = RawClaim::new("a(p) ≠ p³ − p²").unwrap();
+        assert_eq!(
+            raw.confirm(vec![]).unwrap_err(),
+            EpistemicError::MissingEvidenceForTau(Tau::Confirmado)
+        );
+    }
+
+    #[test]
+    fn evidence_ref_rejeita_uri_vazia_e_sha256_invalido() {
+        assert_eq!(
+            EvidenceRef::new("", VALID_SHA, 10, EvidenceKind::Document).unwrap_err(),
+            EpistemicError::EmptyEvidenceUri
+        );
+        assert!(matches!(
+            EvidenceRef::new("file://a", "curto", 10, EvidenceKind::Document).unwrap_err(),
+            EpistemicError::InvalidSha256(_)
+        ));
+    }
+
+    #[test]
+    fn promote_to_confirmed_impede_dupla_promocao() {
+        let hyp = RawClaim::new("limiar inicial").unwrap().hypothesize();
+        assert_eq!(hyp.tau(), Tau::Hipotese);
+        let confirmed = hyp.promote_to_confirmed(vec![sample_evidence()]).unwrap();
+        assert_eq!(confirmed.tau(), Tau::Confirmado);
+        assert_eq!(
+            confirmed
+                .promote_to_confirmed(vec![sample_evidence()])
+                .unwrap_err(),
+            EpistemicError::AlreadyConfirmed
+        );
+    }
+
+    #[test]
+    fn audit_log_deterministico_e_monotonico() {
+        let mut log = AuditLog::new(FixedClock::new(100));
+        let c1 = RawClaim::new("p1").unwrap().hypothesize();
+        let e1 = log.append(c1).unwrap();
+        assert_eq!(e1.seq, 0);
+        assert_eq!(e1.recorded_at, 100);
+
+        log.clock_mut().advance(25);
+        let c2 = RawClaim::new("p2")
+            .unwrap()
+            .confirm(vec![sample_evidence()])
+            .unwrap();
+        let e2 = log.append(c2).unwrap();
+        assert_eq!(e2.seq, 1);
+        assert_eq!(e2.recorded_at, 125);
+
+        // Retrocesso de relógio falha fechado sem mutar o log.
+        log.clock_mut().set(120);
+        let c3 = RawClaim::new("p3").unwrap().mark_not_found();
+        assert_eq!(
+            log.append(c3).unwrap_err(),
+            EpistemicError::NonMonotonicClock {
+                previous: 125,
+                observed: 120
+            }
+        );
+        assert_eq!(log.len(), 2);
+        assert_eq!(log.get(1).unwrap().recorded_at, 125);
+    }
+
+    #[test]
+    fn serializacao_roundtrip_e_desserializacao_fail_closed() {
+        let claim = RawClaim::new("teste")
+            .unwrap()
+            .confirm(vec![sample_evidence()])
+            .unwrap();
+        let json = serde_json::to_string(&claim).unwrap();
+        let back: LabeledClaim = serde_json::from_str(&json).unwrap();
+        assert_eq!(claim, back);
+
+        // JSON forjado com Tau::Confirmado sem evidência deve ser rejeitado.
+        let forged = r#"{"proposition":"forjado","tau":"Confirmado","evidence":[]}"#;
+        assert!(serde_json::from_str::<LabeledClaim>(forged).is_err());
     }
 }
