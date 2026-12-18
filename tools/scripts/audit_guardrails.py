@@ -29,6 +29,9 @@ import json
 import os
 import re
 import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -49,6 +52,10 @@ JOB_REF_RE = re.compile(
 )
 BACKTICK_TOKEN_RE = re.compile(r"`([A-Za-z0-9][A-Za-z0-9._-]*)`")
 YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(.*)$")
+YAML_MAPPING_KEY_RE = re.compile(r"""^([A-Za-z0-9_.-]+|"[^"]+"|'[^']+')\s*:(?:\s+(.*)|\s*)$""")
+YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d*(?:\s+#.*)?$")
+HUB_REPO_SLUG = "rafael-arkhe/arkhe"
+_HUB_SHA_CACHE: dict[tuple[str, str, str], bool | None] = {}
 TOML_ERR_LINE_RE = re.compile(r"\(at line (\d+)")
 CI_PYTHON_GUARDRAIL_RE = re.compile(
     r"\bpython3?\s+((?:tools/scripts|scripts(?:/ci)?)/(?:check_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_guard\.py))\b([^\n]*)"
@@ -369,6 +376,44 @@ def validate_precommit_config(
     return findings
 
 
+def _resolve_local_hub_repo(explicit_root: Path | None) -> Path | None:
+    if explicit_root is not None:
+        return explicit_root if (explicit_root / ".git").exists() else None
+    script_repo = Path(__file__).resolve().parents[2]
+    if (script_repo / ".git").exists() and (
+        script_repo / "tools" / "scripts" / "audit_guardrails.py"
+    ).is_file():
+        return script_repo
+    return None
+
+
+def _is_non_shallow_git_repo(repo_dir: Path) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0 and proc.stdout.strip() == "false"
+
+
+def _resolve_git_target_ref(repo_dir: Path, hub_ref: str) -> str | None:
+    candidates: list[str] = []
+    for ref in (hub_ref, f"origin/{hub_ref}", "HEAD"):
+        if ref and ref not in candidates:
+            candidates.append(ref)
+    for ref in candidates:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return ref
+    return None
+
+
 def verify_hub_sha_reachable(
     sha: str,
     hub_repo_root: Path | None = None,
@@ -382,7 +427,60 @@ def verify_hub_sha_reachable(
         or invalid, or None if reachability cannot be determined (e.g., offline without
         full local git history).
     """
-    raise NotImplementedError("verify_hub_sha_reachable not yet implemented")
+    if not SHA40_RE.match(sha):
+        return False
+
+    local_hub = _resolve_local_hub_repo(hub_repo_root)
+    cache_key = (str(local_hub) if local_hub is not None else "", hub_ref, sha)
+    if cache_key in _HUB_SHA_CACHE:
+        return _HUB_SHA_CACHE[cache_key]
+
+    if local_hub is not None and _is_non_shallow_git_repo(local_hub):
+        target_ref = _resolve_git_target_ref(local_hub, hub_ref)
+        if target_ref is not None:
+            proc = subprocess.run(
+                ["git", "-C", str(local_hub), "merge-base", "--is-ancestor", sha, target_ref],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            result = proc.returncode == 0
+            _HUB_SHA_CACHE[cache_key] = result
+            return result
+
+    if hub_repo_root is not None:
+        return None
+
+    quoted_ref = urllib.parse.quote(hub_ref, safe="")
+    url = f"https://api.github.com/repos/{HUB_REPO_SLUG}/compare/{quoted_ref}...{sha}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "arkhe-guardrail-audit",
+    }
+    auth_token = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        status = payload.get("status")
+        ahead_by = payload.get("ahead_by", 0)
+        result = status in {"identical", "behind"} and ahead_by == 0
+        _HUB_SHA_CACHE[cache_key] = result
+        return result
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            _HUB_SHA_CACHE[cache_key] = False
+            return False
+        return None
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def _is_yaml_block_scalar(value: str) -> bool:
+    return bool(YAML_BLOCK_SCALAR_RE.match(value.strip()))
 
 
 def validate_workflow_duplicate_keys(
@@ -390,7 +488,81 @@ def validate_workflow_duplicate_keys(
     workflows_rel: str,
 ) -> list[Finding]:
     """Detect duplicate YAML mapping keys in `.github/workflows/*.y*ml` files."""
-    raise NotImplementedError("validate_workflow_duplicate_keys not yet implemented")
+    findings: list[Finding] = []
+    workflows_dir = repo_root / workflows_rel
+    if not workflows_dir.is_dir():
+        return findings
+
+    for wf_path in sorted(workflows_dir.glob("*.y*ml")):
+        if wf_path.suffix not in {".yml", ".yaml"}:
+            continue
+        rel = wf_path.relative_to(repo_root).as_posix()
+        scope_stack: list[tuple[int, dict[str, int]]] = []
+        block_scalar_indent: int | None = None
+
+        for idx, raw_line in enumerate(wf_path.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+
+            indent = len(raw_line) - len(raw_line.lstrip(" "))
+            if block_scalar_indent is not None:
+                if indent > block_scalar_indent:
+                    continue
+                block_scalar_indent = None
+
+            if stripped in {"---", "..."}:
+                scope_stack.clear()
+                continue
+
+            if stripped == "-" or stripped.startswith("- "):
+                while scope_stack and scope_stack[-1][0] >= indent:
+                    scope_stack.pop()
+                if stripped.startswith("- "):
+                    after_dash = stripped[1:].lstrip(" ")
+                    dash_offset = len(stripped) - len(after_dash)
+                    key_match = YAML_MAPPING_KEY_RE.match(after_dash)
+                    if key_match:
+                        key = _strip_yaml_scalar(key_match.group(1))
+                        val = (key_match.group(2) or "").strip()
+                        scope_stack.append((indent + dash_offset, {key: idx}))
+                        if _is_yaml_block_scalar(val):
+                            block_scalar_indent = indent
+                continue
+
+            key_match = YAML_MAPPING_KEY_RE.match(stripped)
+            if not key_match:
+                continue
+
+            while scope_stack and scope_stack[-1][0] > indent:
+                scope_stack.pop()
+
+            key = _strip_yaml_scalar(key_match.group(1))
+            val = (key_match.group(2) or "").strip()
+
+            if scope_stack and scope_stack[-1][0] == indent:
+                existing_line = scope_stack[-1][1].get(key)
+                if existing_line is not None:
+                    findings.append(
+                        Finding(
+                            category="yaml-duplicate-key",
+                            file=rel,
+                            line=idx,
+                            message=(
+                                f"Chave YAML duplicada '{key}' "
+                                f"(já declarada na linha {existing_line})."
+                            ),
+                        )
+                    )
+                else:
+                    scope_stack[-1][1][key] = idx
+            else:
+                scope_stack.append((indent, {key: idx}))
+
+            if _is_yaml_block_scalar(val):
+                block_scalar_indent = indent
+
+    return findings
 
 
 def validate_cross_repo_workflow_pins(
@@ -406,6 +578,21 @@ def validate_cross_repo_workflow_pins(
     workflows_dir = repo_root / workflows_rel
     if not workflows_dir.is_dir():
         return findings
+
+    verifier: Callable[[str], bool | None] | None = None
+    if verify_ancestry:
+        if hub_sha_verifier is not None:
+            verifier = hub_sha_verifier
+        else:
+
+            def _default_verifier(sha: str) -> bool | None:
+                return verify_hub_sha_reachable(
+                    sha,
+                    hub_repo_root=hub_repo_root,
+                    hub_ref=hub_ref,
+                )
+
+            verifier = _default_verifier
 
     for wf_path in sorted(workflows_dir.glob("*.y*ml")):
         if wf_path.suffix not in {".yml", ".yaml"}:
@@ -425,6 +612,19 @@ def validate_cross_repo_workflow_pins(
                         message=(
                             f"Referência reutilizável '{target_wf}@{ref}' deve usar um commit SHA "
                             "de 40 caracteres hexadecimais de rafael-arkhe/arkhe."
+                        ),
+                    )
+                )
+                continue
+            if verifier is not None and verifier(ref) is False:
+                findings.append(
+                    Finding(
+                        category="sha-pin",
+                        file=rel,
+                        line=idx,
+                        message=(
+                            f"Referência reutilizável '{target_wf}@{ref}' aponta para commit SHA "
+                            f"órfão ou fora do histórico de {HUB_REPO_SLUG}@{hub_ref}."
                         ),
                     )
                 )
@@ -1494,11 +1694,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-conflict-markers", default="true")
     parser.add_argument("--validate-ci-parity", default="true")
     parser.add_argument("--validate-lint-coverage", default="true")
+    parser.add_argument("--validate-workflow-yaml", default="true")
+    parser.add_argument("--hub-repo-root", default="")
+    parser.add_argument("--hub-ref", default="main")
     parser.add_argument("--report-out", default="")
     parser.add_argument("--repository-name", default="")
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
+    hub_repo_root = Path(args.hub_repo_root).resolve() if args.hub_repo_root else None
     do_precommit = _parse_bool(args.validate_precommit)
     do_sha_pins = _parse_bool(args.enforce_sha_pins)
     do_agents_jobs = _parse_bool(args.validate_agents_jobs)
@@ -1506,6 +1710,7 @@ def main(argv: list[str] | None = None) -> int:
     do_conflict_markers = _parse_bool(args.validate_conflict_markers)
     do_ci_parity = _parse_bool(args.validate_ci_parity)
     do_lint_coverage = _parse_bool(args.validate_lint_coverage)
+    do_workflow_yaml = _parse_bool(args.validate_workflow_yaml)
 
     findings: list[Finding] = []
     if do_toml:
@@ -1516,7 +1721,16 @@ def main(argv: list[str] | None = None) -> int:
     if do_precommit:
         findings.extend(validate_precommit_config(repo_root, args.precommit_config, do_sha_pins))
     if do_sha_pins:
-        findings.extend(validate_cross_repo_workflow_pins(repo_root, args.workflows_dir))
+        findings.extend(
+            validate_cross_repo_workflow_pins(
+                repo_root,
+                args.workflows_dir,
+                hub_repo_root=hub_repo_root,
+                hub_ref=args.hub_ref,
+            )
+        )
+    if do_workflow_yaml:
+        findings.extend(validate_workflow_duplicate_keys(repo_root, args.workflows_dir))
     if do_agents_jobs:
         findings.extend(
             validate_agents_job_references(repo_root, args.agents_path, args.workflows_dir)
@@ -1539,6 +1753,7 @@ def main(argv: list[str] | None = None) -> int:
             "validate_conflict_markers": do_conflict_markers,
             "validate_precommit": do_precommit,
             "enforce_sha_pins": do_sha_pins,
+            "validate_workflow_yaml": do_workflow_yaml,
             "validate_agents_jobs": do_agents_jobs,
             "validate_ci_parity": do_ci_parity,
             "validate_lint_coverage": do_lint_coverage,
