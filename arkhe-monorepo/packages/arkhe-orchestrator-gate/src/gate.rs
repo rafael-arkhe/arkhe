@@ -17,6 +17,11 @@ use arkhe_field_stability::coherence::phi_default;
 use arkhe_field_stability::decay::decay_scaled;
 use arkhe_field_stability::ledger::{CoherenceEntry, CoherenceLedger};
 use arkhe_field_stability::phi::gap1_satisfied;
+use arkhe_pqc_core::MlDsa65PrivateKey;
+use arkhe_safe_core::canonical_receipt::{
+    BasisPoints, CanonicalReceiptError, CanonicalReceiptPayload, SignedCanonicalReceipt,
+};
+use serde::{Deserialize, Serialize};
 
 /// Escala fixa ×10⁴ da quantização inteira (1.0) — idem núcleo do gate I534.
 pub const SCALE_X1E4: u64 = 10_000;
@@ -28,7 +33,7 @@ pub const FLOOR_GAP1_X1E4: u64 = 5_774;
 pub const CEILING_GAP1_X1E4: u64 = 9_999;
 
 /// Veredito do kernel Lean (espelho de `KernelVerdict::is_sound()` da ponte).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateVerdict {
     /// Kernel digeriu a fonte íntegra com exit 0 e todas as `#check` elaboradas.
     Verified,
@@ -49,7 +54,7 @@ impl GateVerdict {
 }
 
 /// Causa de recusa tipada do gate (espelho de I534-A/B/C).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RejectReason {
     /// Sem veredito `verified` — recompensa/avanço nunca (I534-A).
     NoVerifiedProof,
@@ -60,7 +65,7 @@ pub enum RejectReason {
 }
 
 /// Decisão do gate para um par (veredito, Φ×10⁴).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateDecision {
     /// Passo autorizado: `verified` e Φ dentro de `(FLOOR, CEILING]`.
     Allow,
@@ -258,6 +263,63 @@ impl GateAudit {
             }
         }
     }
+}
+
+/// Contexto FIPS 204 canônico para recibos de decisão do `arkhe-orchestrator-gate`.
+pub const GATE_RECEIPT_FIPS204_CONTEXT: &[u8] = b"arkhe-orchestrator-gate-v1";
+
+/// Payload canônico em ponto fixo (*basis points* ×10⁴) de uma decisão do gate de orquestração,
+/// serializado em RFC 8785 (`serde_jcs`) e assinado com `ML-DSA-65` (`fips204`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateDecisionReceiptPayload {
+    /// Versão explícita do esquema do recibo do gate.
+    pub schema_version: u16,
+    /// Identificador da janela avaliada.
+    pub window_id: u64,
+    /// Carimbo temporal monotônico da avaliação.
+    pub ts: u64,
+    /// Veredito do kernel Lean 4.
+    pub verdict: GateVerdict,
+    /// Coerência Φ quantizada em *basis points* (`0..=10_000`).
+    pub phi_bps: BasisPoints,
+    /// Decisão resultante do gate I534.
+    pub decision: GateDecision,
+}
+
+impl CanonicalReceiptPayload for GateDecisionReceiptPayload {
+    const SCHEMA_VERSION: u16 = 1;
+    const DOMAIN_CONTEXT: &'static [u8] = GATE_RECEIPT_FIPS204_CONTEXT;
+}
+
+/// Emite um recibo canônico `ML-DSA-65` (`fips204`) para a decisão do gate sobre `(verdict, phi_x1e4)`.
+pub fn sign_decision_receipt(
+    window_id: u64,
+    ts: u64,
+    verdict: GateVerdict,
+    phi_x1e4: u64,
+    signing_key: &MlDsa65PrivateKey,
+) -> Result<SignedCanonicalReceipt<GateDecisionReceiptPayload>, CanonicalReceiptError> {
+    let raw_bps = u32::try_from(phi_x1e4)
+        .map_err(|_| CanonicalReceiptError::OutOfRange { field: "phi_bps" })?;
+    let phi_bps = BasisPoints::from_bps_checked("phi_bps", raw_bps)?;
+    let decision = evaluate(verdict, phi_x1e4);
+    let payload = GateDecisionReceiptPayload {
+        schema_version: GateDecisionReceiptPayload::SCHEMA_VERSION,
+        window_id,
+        ts,
+        verdict,
+        phi_bps,
+        decision,
+    };
+    SignedCanonicalReceipt::sign_deterministic(payload, signing_key)
+}
+
+/// Verifica *fail-closed* um recibo canônico de decisão do gate contra a chave pública `ML-DSA-65`.
+pub fn verify_decision_receipt(
+    receipt: &SignedCanonicalReceipt<GateDecisionReceiptPayload>,
+    pk_bytes: &[u8],
+) -> Result<[u8; 32], CanonicalReceiptError> {
+    receipt.verify(pk_bytes)
 }
 
 /// Mensagem honesta de recusa do gate (para logs/reports por humano).
@@ -576,5 +638,50 @@ mod tests {
             );
         }
         assert_eq!(audit.ledger().entries().len(), 0);
+    }
+
+    #[test]
+    fn canonical_gate_receipt_jcs_determinism_and_mldsa65_tamper_rejection() {
+        use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, PqcError};
+
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x55u8; 32]);
+        let receipt_a = sign_decision_receipt(42, 1_700_000_000, GateVerdict::Verified, 9_646, &sk)
+            .expect("recibo canônico válido");
+        let receipt_b = sign_decision_receipt(42, 1_700_000_000, GateVerdict::Verified, 9_646, &sk)
+            .expect("recibo canônico determinístico");
+
+        assert_eq!(receipt_a, receipt_b);
+        let jcs = String::from_utf8(receipt_a.payload.canonical_jcs_bytes().unwrap()).unwrap();
+        assert_eq!(
+            jcs,
+            r#"{"decision":"Allow","phi_bps":9646,"schema_version":1,"ts":1700000000,"verdict":"Verified","window_id":42}"#
+        );
+
+        let digest = verify_decision_receipt(&receipt_a, &pk.to_bytes()).unwrap();
+        assert_eq!(hex::encode(digest), receipt_a.payload_digest_hex);
+
+        // Controle negativo 1: adulterar phi_bps no payload falha no digest canônico.
+        let mut tampered_payload = receipt_a.clone();
+        tampered_payload.payload.phi_bps = BasisPoints::from_bps_checked("phi_bps", 9_647).unwrap();
+        assert_eq!(
+            verify_decision_receipt(&tampered_payload, &pk.to_bytes()),
+            Err(CanonicalReceiptError::DigestMismatch)
+        );
+
+        // Controle negativo 2: adulterar assinatura ML-DSA-65 (fips204) falha fechado.
+        let mut tampered_sig = receipt_a.clone();
+        let mut raw_sig = hex::decode(&tampered_sig.signature_hex).unwrap();
+        raw_sig[0] ^= 0x80;
+        tampered_sig.signature_hex = hex::encode(raw_sig);
+        assert!(matches!(
+            verify_decision_receipt(&tampered_sig, &pk.to_bytes()),
+            Err(CanonicalReceiptError::Pqc(PqcError::InvalidSignature))
+        ));
+
+        // Controle negativo 3: phi_x1e4 fora da escala [0, 10_000] falha fechado.
+        assert_eq!(
+            sign_decision_receipt(42, 1_700_000_000, GateVerdict::Verified, 10_001, &sk),
+            Err(CanonicalReceiptError::OutOfRange { field: "phi_bps" })
+        );
     }
 }

@@ -11,6 +11,7 @@ arkhe-shadow = { path = "../arkhe-shadow" }
 arkhe-pqc = { path = "../arkhe-pqc" }
 nalgebra = "0.32"
 serde = { version = "1", features = ["derive"] }
+serde_jcs = { workspace = true }
 bincode = "1"
 sha2 = "0.10"
 rand = "0.8"
