@@ -1076,30 +1076,18 @@ export function GgufWorkbenchView({
 
             {/* Detail Tabs */}
             <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="gguf">
-              <TabList className="gguf-tabs" aria-label={wb.tabsAriaLabel}>
-                <Tab
-                  value="overview"
-                  data-testid="gguf-tab-overview"
-                  className={`gguf-tabs__btn${activeTab === 'overview' ? ' gguf-tabs__btn--active' : ''}`}
-                >
+              <TabList className="flex-wrap ovb-no-print" aria-label={wb.tabsAriaLabel}>
+                <Tab value="overview" data-testid="gguf-tab-overview" className="gap-2">
                   <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.tabOverview}</span>
                 </Tab>
-                <Tab
-                  value="metadata"
-                  data-testid="gguf-tab-metadata"
-                  className={`gguf-tabs__btn${activeTab === 'metadata' ? ' gguf-tabs__btn--active' : ''}`}
-                >
+                <Tab value="metadata" data-testid="gguf-tab-metadata" className="gap-2">
                   <HardDrive size={15} strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     {wb.tabMetadataKv} ({metadataEntries.length})
                   </span>
                 </Tab>
-                <Tab
-                  value="attestation"
-                  data-testid="gguf-tab-attestation"
-                  className={`gguf-tabs__btn${activeTab === 'attestation' ? ' gguf-tabs__btn--active' : ''}`}
-                >
+                <Tab value="attestation" data-testid="gguf-tab-attestation" className="gap-2">
                   <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
                   <span>{wb.tabAttestation}</span>
                 </Tab>
@@ -1191,7 +1179,13 @@ export function GgufWorkbenchView({
                         onChange={(e) => setMetadataQuery(e.target.value)}
                       />
                     </div>
-                    <span className="ovb-mono-muted" data-testid="gguf-kv-count-summary">
+                    <span
+                      className="ovb-mono-muted"
+                      role="status"
+                      aria-live="polite"
+                      aria-atomic="true"
+                      data-testid="gguf-kv-count-summary"
+                    >
                       {wb.metadataCountSummary(filteredMetadata.length, metadataEntries.length)}
                     </span>
                   </div>
@@ -1229,11 +1223,25 @@ export function GgufWorkbenchView({
                     </div>
                   )}
 
-                  {metadataEntries.length === 0 ? (
-                    <p className="gguf-metadata__empty">{wb.metadataEmpty}</p>
-                  ) : filteredMetadata.length === 0 ? (
-                    <p className="gguf-metadata__empty">{wb.metadataNoMatch}</p>
-                  ) : (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                    data-testid="gguf-kv-empty-status"
+                    className={
+                      metadataEntries.length === 0 || filteredMetadata.length === 0
+                        ? undefined
+                        : 'sr-only'
+                    }
+                  >
+                    {metadataEntries.length === 0 ? (
+                      <p className="gguf-metadata__empty">{wb.metadataEmpty}</p>
+                    ) : filteredMetadata.length === 0 ? (
+                      <p className="gguf-metadata__empty">{wb.metadataNoMatch}</p>
+                    ) : null}
+                  </div>
+
+                  {metadataEntries.length > 0 && filteredMetadata.length > 0 && (
                     <ScrollableRegion
                       as="div"
                       className="gguf-table-wrap"

@@ -629,6 +629,8 @@ export const PT_BR: MessageCatalog = {
         targetSectionLabel: 'Perfil de destino da raiz de confiança',
         targetAppendOption: (profileName: string) =>
           `Adicionar chave ao perfil personalizado ativo (${profileName})`,
+        targetAppendSessionOption: (profileName: string) =>
+          `Adicionar chave ao perfil temporário da sessão (${profileName})`,
         targetCreateOption: 'Clonar em um novo perfil personalizado',
         targetReadonlyHint: (presetName: string) =>
           `O perfil predefinido "${presetName}" é somente leitura. Ao confirmar, suas chaves serão clonadas em um novo perfil personalizado que será ativado.`,
@@ -643,6 +645,8 @@ export const PT_BR: MessageCatalog = {
           'Verifiquei esta impressão digital BLAKE3 por um canal independente e desejo confiar nesta chave ML-DSA-65.',
         sessionOnlyNotice:
           'O armazenamento local do navegador está indisponível. Este perfil personalizado permanecerá ativo apenas nesta sessão.',
+        activeSessionNotice:
+          'Esta alteração atualiza o perfil temporário da sessão apenas em memória e não será salva no armazenamento local do navegador.',
         validationFailedFallback:
           'A raiz de confiança atualizada falhou na validação e não foi salva.',
         cancelButton: 'Cancelar',
@@ -652,6 +656,8 @@ export const PT_BR: MessageCatalog = {
           `Perfil personalizado "${profileName}" criado; nova verificação iniciada.`,
         announceProfileUpdated: (profileName: string) =>
           `Perfil personalizado "${profileName}" atualizado; nova verificação iniciada.`,
+        announceSessionProfileUpdated: (profileName: string) =>
+          `Perfil temporário da sessão "${profileName}" atualizado em memória; nova verificação iniciada.`,
       },
       configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
@@ -1221,6 +1227,9 @@ export const PT_BR: MessageCatalog = {
       importInputAriaLabel: 'Importar arquivo JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
       builtInSectionTitle: 'Predefinições integradas',
+      sessionSectionTitle: 'Perfis da sessão',
+      sessionCount: (count: number) => (count === 1 ? '1 temporário' : `${count} temporários`),
+      savePermanentlyButton: 'Salvar permanentemente',
       readOnlyBadge: 'Somente leitura',
       inspectJsonButton: 'Inspecionar JSON',
       hideJsonButton: 'Ocultar JSON',
@@ -1275,6 +1284,7 @@ export const PT_BR: MessageCatalog = {
       profileLabel: 'Perfil de raiz de confiança',
       builtInBadge: 'Padrão · Somente leitura',
       customBadge: 'Personalizado',
+      sessionBadge: 'Apenas nesta sessão',
       importButton: 'Importar .json',
       exportButton: 'Exportar .json',
       renameButton: 'Renomear',
@@ -1306,6 +1316,9 @@ export const PT_BR: MessageCatalog = {
         'Esta predefinição integrada é somente leitura. Duplique-a para fazer alterações.',
       duplicateButton: 'Duplicar como perfil personalizado',
       duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
+      sessionNotice:
+        'Este perfil temporário fica ativo apenas nesta sessão e suas edições permanecem em memória. Salve-o permanentemente para reutilizá-lo entre sessões.',
+      savePermanentlyButton: 'Salvar permanentemente',
     },
   },
   errors: {

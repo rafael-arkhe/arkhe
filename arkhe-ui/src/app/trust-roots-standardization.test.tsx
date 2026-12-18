@@ -10,6 +10,7 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import type { GgufAttestationReport } from './gguf-adapter';
 import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { TrustRootsView } from './TrustRootsView';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import type { AttestationReport, VerifyApi } from './verify-adapter';
@@ -32,6 +33,10 @@ vi.mock('./gguf-adapter', async (importOriginal) => {
 
 const SAMPLE_DIGEST = 'a'.repeat(64);
 const OVERRIDE_TRUST_ROOT_JSON = JSON.stringify(['01'.repeat(32), '02'.repeat(32)]);
+const PARTNER_TRUST_ROOT_JSON = JSON.stringify([
+  '1111111111111111111111111111111111111111111111111111111111111111',
+  '2222222222222222222222222222222222222222222222222222222222222222',
+]);
 const ATTESTATION_JSON_V1 = JSON.stringify({
   payload_sha256_hex: SAMPLE_DIGEST,
   merkle_root_hex: 'c'.repeat(64),
@@ -172,6 +177,25 @@ function createMockVerifyApi(): VerifyApi {
     }),
     dispose: vi.fn(),
   };
+}
+
+function TrustRootsSessionHarness() {
+  const { activeProfile, createSessionProfile } = useTrustRoots();
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="spawn-session-profile"
+        onClick={() => createSessionProfile('Temp Audit Root', PARTNER_TRUST_ROOT_JSON, true)}
+      >
+        Spawn session
+      </button>
+      <output data-testid="view-active-id">{activeProfile.id}</output>
+      <output data-testid="view-active-name">{activeProfile.name}</output>
+      <output data-testid="view-active-json">{activeProfile.trustRootJson}</output>
+      <TrustRootsView verifyApi={null} />
+    </>
+  );
 }
 
 interface HarnessProps {
@@ -671,5 +695,93 @@ describe('GGUF Workbench trust root overrides, staleness detection, and session 
     expect(stored.customProfiles).toHaveLength(1);
     expect(stored.customProfiles[0]?.name).toBe('partner-roots.json');
     expect(container.querySelector('[data-testid="session-strip-session-badge"]')).toBeNull();
+  });
+
+  it('displays active session profile in TrustRootSelector and TrustRootsView and supports in-memory edit, rename, delete, and promote', async () => {
+    const UPDATED_KEY = '33'.repeat(32);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TrustRootProvider>
+          <TrustRootsSessionHarness />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // Activate temporary session profile
+    click(container.querySelector('[data-testid="spawn-session-profile"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const sessionId = container.querySelector('[data-testid="view-active-id"]')?.textContent ?? '';
+    expect(sessionId.startsWith('session-')).toBe(true);
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // TrustRootSelector renders active session profile as selected option
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    );
+    expect(select?.value).toBe(sessionId);
+    expect(
+      Array.from(select?.options ?? []).some(
+        (opt) => opt.value === sessionId && opt.textContent === 'Temp Audit Root',
+      ),
+    ).toBe(true);
+
+    // TrustRootsView shows session-only banner and allows live in-memory JSON editing
+    expect(container.querySelector('[data-testid="trust-root-session-banner"]')).not.toBeNull();
+    const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
+    );
+    expect(jsonTextarea?.readOnly).toBe(false);
+    setTextareaValue(jsonTextarea as HTMLTextAreaElement, JSON.stringify([UPDATED_KEY]));
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="view-active-json"]')?.textContent).toBe(
+      JSON.stringify([UPDATED_KEY]),
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Rename session profile via TrustRootSelector
+    click(container.querySelector('[data-testid="trust-root-rename-btn"]') as HTMLButtonElement);
+    const nameInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-name-input"]',
+    );
+    expect(nameInput).not.toBeNull();
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      inputSetter?.call(nameInput, 'Temp Audit Renamed');
+      nameInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      nameInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click(
+      container.querySelector('[data-testid="trust-root-confirm-rename-btn"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="view-active-name"]')?.textContent).toBe(
+      'Temp Audit Renamed',
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Delete session profile via TrustRootSelector -> falls back to DEFAULT_PRESET_ID without persisting
+    click(container.querySelector('[data-testid="trust-root-delete-btn"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="view-active-id"]')?.textContent).toBe(
+      DEFAULT_PRESET_ID,
+    );
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    // Spawn again and promote via TrustRootsView banner -> persists to localStorage
+    click(container.querySelector('[data-testid="spawn-session-profile"]') as HTMLButtonElement);
+    await flushMicrotasks();
+    click(container.querySelector('[data-testid="trust-root-promote-btn"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const promotedId = container.querySelector('[data-testid="view-active-id"]')?.textContent ?? '';
+    expect(promotedId.startsWith('custom-')).toBe(true);
+    expect(container.querySelector('[data-testid="trust-root-session-banner"]')).toBeNull();
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).not.toBeNull();
   });
 });

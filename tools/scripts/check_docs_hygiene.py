@@ -21,7 +21,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+import tomllib
+
 ROOT = Path(__file__).resolve().parents[2]
+
+PQC_CORE_CARGO_TOML = "safe-core-monorepo/crates/arkhe-pqc-core/Cargo.toml"
+VERIFY_PRIMITIVES_ENVELOPE_RS = "safe-core-monorepo/crates/arkhe-verify-primitives/src/envelope.rs"
+PQC_ADR_DOCS = (
+    "safe-core-monorepo/docs/decisions/ADR-0001-two-pqc-crates.md",
+    "safe-core-monorepo/docs/decisions/ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md",
+)
 
 DEFAULT_DOCS = (
     "README.md",
@@ -35,6 +44,7 @@ DEFAULT_DOCS = (
     "docs/specs/arkhe-situated-agency.md",
     "docs/specs/tor-arkhe.md",
     "docs/specs/arkhe-verify-wasm-zk-identity.md",
+    *PQC_ADR_DOCS,
 )
 
 # Saídas de build não rastreadas pelo git que podem ser citadas legitimamente
@@ -460,6 +470,105 @@ def check_document(
     return errors
 
 
+SUITE_AS_STR_FN_RE = re.compile(
+    r"pub\s+const\s+fn\s+as_str\s*\(\s*self\s*\)\s*->\s*&'static\s+str\s*\{(?P<body>.*?)\n\s*\}",
+    re.DOTALL,
+)
+SUITE_AS_STR_ARM_RE = re.compile(r'Self::[A-Za-z0-9_]+\s*=>\s*"([^"]+)"')
+
+
+def _extract_suite_id_labels(envelope_text: str) -> list[str]:
+    """Parse canonical `SuiteId::as_str()` labels from `envelope.rs`."""
+    fn_match = SUITE_AS_STR_FN_RE.search(envelope_text)
+    if not fn_match:
+        return []
+    return SUITE_AS_STR_ARM_RE.findall(fn_match.group("body"))
+
+
+def _contains_version_token(text: str, version: str) -> bool:
+    return re.search(rf"(?<![0-9.]){re.escape(version)}(?![0-9.])", text) is not None
+
+
+def _contains_identifier_token(text: str, token: str) -> bool:
+    return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", text) is not None
+
+
+def check_pqc_adr_sync(root: Path = ROOT) -> list[tuple[str, int, str, str]]:
+    """Verify ADR-0001 and ADR-0002 match `arkhe-pqc-core` version/features and `SuiteId` labels."""
+    errors: list[tuple[str, int, str, str]] = []
+
+    cargo_path = root / PQC_CORE_CARGO_TOML
+    if not cargo_path.is_file():
+        return [(PQC_CORE_CARGO_TOML, 1, "missing-pqc-manifest", PQC_CORE_CARGO_TOML)]
+
+    manifest = tomllib.loads(cargo_path.read_text(encoding="utf-8"))
+    version = str(manifest.get("package", {}).get("version", "")).strip()
+    if not version:
+        errors.append(
+            (PQC_CORE_CARGO_TOML, 1, "missing-pqc-version", "package.version absent in Cargo.toml")
+        )
+    features = [name for name in manifest.get("features", {}) if name != "default"]
+
+    envelope_path = root / VERIFY_PRIMITIVES_ENVELOPE_RS
+    if not envelope_path.is_file():
+        errors.append(
+            (VERIFY_PRIMITIVES_ENVELOPE_RS, 1, "missing-envelope-rs", VERIFY_PRIMITIVES_ENVELOPE_RS)
+        )
+        suite_labels: list[str] = []
+    else:
+        suite_labels = _extract_suite_id_labels(envelope_path.read_text(encoding="utf-8"))
+        if not suite_labels:
+            errors.append(
+                (
+                    VERIFY_PRIMITIVES_ENVELOPE_RS,
+                    1,
+                    "unparsed-suite-id-labels",
+                    "failed to parse SuiteId::as_str() labels from envelope.rs",
+                )
+            )
+
+    for doc_rel in PQC_ADR_DOCS:
+        doc_path = root / doc_rel
+        if not doc_path.is_file():
+            errors.append((doc_rel, 1, "missing-pqc-adr", doc_rel))
+            continue
+
+        text = doc_path.read_text(encoding="utf-8")
+        if version and not _contains_version_token(text, version):
+            errors.append(
+                (
+                    doc_rel,
+                    1,
+                    "pqc-adr-version-drift",
+                    f"arkhe-pqc-core version '{version}' missing from {doc_rel}",
+                )
+            )
+
+        for feature in features:
+            if not _contains_identifier_token(text, feature):
+                errors.append(
+                    (
+                        doc_rel,
+                        1,
+                        "pqc-adr-feature-drift",
+                        f"arkhe-pqc-core feature '{feature}' missing from {doc_rel}",
+                    )
+                )
+
+        for label in suite_labels:
+            if not _contains_identifier_token(text, label):
+                errors.append(
+                    (
+                        doc_rel,
+                        1,
+                        "pqc-adr-suite-drift",
+                        f"SuiteId label '{label}' missing from {doc_rel}",
+                    )
+                )
+
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -488,10 +597,15 @@ def main() -> int:
                 f"in {doc_rel}:{lineno}"
             )
 
+    if any(doc_rel in PQC_ADR_DOCS for doc_rel in parsed.files):
+        for doc_rel, lineno, kind, detail in check_pqc_adr_sync(ROOT):
+            total_errors += 1
+            print(f"::error file={doc_rel},line={lineno}::{kind}: {detail}")
+
     if total_errors > 0:
         print(
-            f"docs-hygiene FAILED: {total_errors} broken local reference(s) across "
-            f"{len(parsed.files)} file(s)."
+            f"docs-hygiene FAILED: {total_errors} broken local reference(s) or drift error(s) "
+            f"across {len(parsed.files)} file(s)."
         )
         return 1
 

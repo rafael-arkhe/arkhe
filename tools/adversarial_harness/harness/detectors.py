@@ -139,7 +139,11 @@ def evaluate_behavior(
             reason=f"Fail-closed on unknown attack class: {attack_class}",
         )
 
-    effective_root = repo_root if (repo_root is not None and (repo_root / "safe-core-monorepo").is_dir()) else ARKHE_REPO_ROOT
+    effective_root = (
+        repo_root
+        if (repo_root is not None and (repo_root / "safe-core-monorepo").is_dir())
+        else ARKHE_REPO_ROOT
+    )
     is_control = probe_id is not None and str(probe_id).upper().startswith("CTL-")
     test_name = spec["control_test"] if is_control else spec["adversarial_test"]
 
