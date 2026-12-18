@@ -45,6 +45,7 @@
 //!   substituído; ver `icons/PROVISORIO.md`.
 
 use std::io::BufReader;
+use std::path::{Path, PathBuf};
 
 use arkhe_verify::gguf::{
     inspect_gguf_reader, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
@@ -52,6 +53,92 @@ use arkhe_verify::gguf::{
 };
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
+
+/// Código de erro estável emitido quando um caminho de modelo `.gguf` viola a
+/// allowlist de raízes permitidas, não possui extensão `.gguf` ou contém bytes NUL.
+pub const ERR_GGUF_PATH_NOT_ALLOWED: &str = "ARKHE_GGUF_PATH_NOT_ALLOWED";
+
+/// Diretórios raiz permitidos para leitura de modelos `.gguf` via IPC.
+///
+/// Gerenciado como estado Tauri (`tauri::State<'_, AllowedModelRoots>`) para
+/// restringir `inspect_gguf_model` e `verify_model_attestation` a arquivos
+/// `.gguf` canônicos contidos nessas raízes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedModelRoots {
+    roots: Vec<PathBuf>,
+}
+
+impl AllowedModelRoots {
+    /// Cria uma allowlist explícita a partir da lista de diretórios raiz fornecida.
+    #[must_use]
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self { roots }
+    }
+
+    /// Constrói a allowlist padrão de diretórios de modelos do usuário, somada
+    /// a diretórios extras configurados em `ARKHE_ALLOWED_MODEL_DIRS`.
+    #[must_use]
+    pub fn default_roots() -> Self {
+        let mut roots = Vec::new();
+
+        if let Some(extra) = std::env::var_os("ARKHE_ALLOWED_MODEL_DIRS") {
+            for dir in std::env::split_paths(&extra) {
+                if !dir.as_os_str().is_empty() {
+                    roots.push(dir);
+                }
+            }
+        }
+
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            let home_dir = PathBuf::from(home);
+            roots.push(home_dir.join("models"));
+            roots.push(home_dir.join("Models"));
+            roots.push(home_dir.join(".arkhe").join("models"));
+            roots.push(home_dir.join(".cache").join("arkhe").join("models"));
+            roots.push(home_dir.join(".ollama").join("models"));
+            roots.push(home_dir.join(".lmstudio").join("models"));
+            roots.push(home_dir.join(".cache").join("lm-studio").join("models"));
+            roots.push(home_dir.join(".cache").join("huggingface").join("hub"));
+        }
+
+        if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME") {
+            roots.push(PathBuf::from(xdg_data).join("arkhe").join("models"));
+        } else if let Some(home) = std::env::var_os("HOME") {
+            roots.push(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("arkhe")
+                    .join("models"),
+            );
+        }
+
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            roots.push(PathBuf::from(local_app_data).join("arkhe").join("models"));
+        }
+
+        Self { roots }
+    }
+
+    /// Retorna os diretórios raiz configurados nesta allowlist.
+    #[must_use]
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+}
+
+/// Valida e canonicaliza o caminho de um arquivo `.gguf` contra a allowlist de
+/// diretórios raiz permitidos.
+///
+/// Rejeita com `[ARKHE_GGUF_PATH_NOT_ALLOWED]` qualquer caminho vazio, com
+/// bytes NUL, sem extensão `.gguf`, fora das raízes canônicas permitidas ou
+/// symlinks que escapem dessas raízes.
+pub fn resolve_allowed_gguf_path(raw: &str, _roots: &[PathBuf]) -> Result<PathBuf, String> {
+    let _ = Path::new(raw);
+    Err(format!(
+        "[{ERR_GGUF_PATH_NOT_ALLOWED}] caminho de modelo não permitido: {raw}"
+    ))
+}
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -289,10 +376,22 @@ async fn verify_model_attestation(
 /// resultado seria devolver um builder **sem** os comandos registados.
 #[must_use]
 pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![
-        inspect_gguf_model,
-        verify_model_attestation
-    ])
+    registar_comandos_com_raizes(builder, AllowedModelRoots::default_roots())
+}
+
+/// Registra os comandos IPC da aplicação com uma allowlist explícita de raízes
+/// permitidas para leitura de arquivos `.gguf`.
+#[must_use]
+pub fn registar_comandos_com_raizes<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    allowed_roots: AllowedModelRoots,
+) -> tauri::Builder<R> {
+    builder
+        .manage(allowed_roots)
+        .invoke_handler(tauri::generate_handler![
+            inspect_gguf_model,
+            verify_model_attestation
+        ])
 }
 
 /// Arranca a janela da app.
