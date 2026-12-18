@@ -412,6 +412,11 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
         .join('\n');
       fail(`WASM integrity check failed (tampering detected):\n${details}`);
     }
+    if (artifact.maxWasmBytes !== undefined) {
+      const maxWasmBytes = resolveMaxWasmBytes(manifest);
+      const wasmBytes = statSync(path.join(WORKSPACE_DIST_DIR, WASM_BINARY_NAME)).size;
+      assertWasmSizeWithinBudget(wasmBytes, maxWasmBytes, WASM_BINARY_NAME);
+    }
     console.log(`[build:wasm] ${WORKSPACE_PACKAGE_NAME} passed SHA-256 integrity verification.`);
     return;
   }
@@ -514,6 +519,12 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
         .map((m) => `  - ${m.fileName}: expected ${m.expected}, got ${m.actual}`)
         .join('\n');
       fail(`Extracted WASM file(s) failed SHA-256 verification:\n${details}`);
+    }
+
+    if (artifact.maxWasmBytes !== undefined) {
+      const maxWasmBytes = resolveMaxWasmBytes(manifest);
+      const wasmBytes = statSync(path.join(stagingDir, WASM_BINARY_NAME)).size;
+      assertWasmSizeWithinBudget(wasmBytes, maxWasmBytes, WASM_BINARY_NAME);
     }
 
     mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
@@ -671,7 +682,7 @@ function checkWasmOpt(manifest) {
         'Or omit --local to use the verified prebuilt WASM artifact without Rust or Binaryen.',
     );
   }
-  return wasmOptBin;
+  return { bin: wasmOptBin, version: (res.stdout || res.stderr || '').trim() };
 }
 
 export function verifySha256(buffer, expectedHex, label = 'prebuilt WASM tarball') {
@@ -907,7 +918,7 @@ function buildLocalWasm(manifest, { force }) {
   checkWasmTarget();
   const expectedVersion = resolveExpectedWasmBindgenVersion(manifest);
   checkWasmBindgen(expectedVersion);
-  const wasmOptBin = checkWasmOpt(manifest);
+  const wasmOpt = checkWasmOpt(manifest);
   const maxWasmBytes = resolveMaxWasmBytes(manifest);
 
   console.log(
@@ -916,10 +927,17 @@ function buildLocalWasm(manifest, { force }) {
 
   runInherited(
     'cargo',
-    ['build', '--profile', WASM_RELEASE_PROFILE, '--target', TARGET_TRIPLE, '-p', CRATE_NAME],
-    {
-      cwd: REPO_ROOT,
-    },
+    [
+      'build',
+      '--profile',
+      WASM_RELEASE_PROFILE,
+      '--no-default-features',
+      '--target',
+      TARGET_TRIPLE,
+      '-p',
+      CRATE_NAME,
+    ],
+    { cwd: REPO_ROOT },
   );
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
@@ -942,8 +960,11 @@ function buildLocalWasm(manifest, { force }) {
   }
   const preOptBytes = statSync(wasmPath).size;
   const optTmpPath = `${wasmPath}.opt.tmp`;
+  console.log(
+    `[build:wasm] Optimizing ${WASM_BINARY_NAME} with ${wasmOpt.version || wasmOpt.bin} (pre-opt: ${preOptBytes} bytes)...`,
+  );
   try {
-    runInherited(wasmOptBin, [...WASM_OPT_FLAGS, wasmPath, '-o', optTmpPath], {
+    runInherited(wasmOpt.bin, [...WASM_OPT_FLAGS, wasmPath, '-o', optTmpPath], {
       cwd: REPO_ROOT,
     });
     renameSync(optTmpPath, wasmPath);
@@ -970,6 +991,9 @@ function buildLocalWasm(manifest, { force }) {
       crate: CRATE_NAME,
       profile: WASM_RELEASE_PROFILE,
       wasmBindgenVersion: expectedVersion,
+      wasmOptVersion: wasmOpt.version,
+      preWasmOptBytes: preOptBytes,
+      postWasmOptBytes: postOptBytes,
       wasmBytes: postOptBytes,
       maxWasmBytes,
       files: hashes,

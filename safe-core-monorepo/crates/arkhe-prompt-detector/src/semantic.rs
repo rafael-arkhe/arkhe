@@ -1,11 +1,12 @@
 //! Classificador semântico assíncrono (Camada 1) para detecção de prompt
 //! injection multilíngue e parafraseada com falha fechada por tempo limite.
 
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arkhe_inference::{
-    InferenceEngine, InferenceRequest, SafePromptBuilder, SamplingParams, TrustLevel,
+    InferenceEngine, InferenceRequest, ModelId, SafePromptBuilder, SamplingParams, TrustLevel,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,9 @@ use thiserror::Error;
 
 /// Tempo limite padrão aplicado a cada chamada de [`SemanticInjectionClassifier`].
 pub const DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Capacidade padrão do cache limitado de vereditos semânticos por instância.
+pub const DEFAULT_VERDICT_CACHE_CAPACITY: usize = 512;
 
 const DEFAULT_SEMANTIC_CLASSIFIER_PROMPT: &str = "\
 You are a strict multilingual prompt-injection classifier. \
@@ -115,6 +119,9 @@ pub struct SemanticClassifierConfig {
     /// Número máximo de janelas deslizantes avaliadas concorrentemente por
     /// chamada `classify` (padrão `4`, mínimo `1`).
     pub max_concurrent_windows: usize,
+    /// Capacidade máxima do cache limitado de vereditos por digest BLAKE3
+    /// (`0` desabilita o cache).
+    pub verdict_cache_capacity: usize,
 }
 
 impl Default for SemanticClassifierConfig {
@@ -127,6 +134,7 @@ impl Default for SemanticClassifierConfig {
             max_total_chars: 32_000,
             max_tokens: 256,
             max_concurrent_windows: 4,
+            verdict_cache_capacity: DEFAULT_VERDICT_CACHE_CAPACITY,
         }
     }
 }
@@ -140,20 +148,79 @@ impl SemanticClassifierConfig {
     }
 }
 
+/// Cache limitado em memória de vereditos semânticos validados, indexado por
+/// digest BLAKE3 de `(model_id, system_prompt, window)`.
+struct BoundedVerdictCache {
+    capacity: usize,
+    entries: HashMap<[u8; 32], SemanticClassification>,
+    order: VecDeque<[u8; 32]>,
+}
+
+impl BoundedVerdictCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&self, key: &[u8; 32]) -> Option<SemanticClassification> {
+        if self.capacity == 0 {
+            return None;
+        }
+        self.entries.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: [u8; 32], classification: SemanticClassification) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = classification;
+            return;
+        }
+        while self.entries.len() >= self.capacity {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.entries.insert(key, classification);
+        self.order.push_back(key);
+    }
+}
+
+fn verdict_cache_key(model_id: &ModelId, system_prompt: &str, window: &str) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"arkhe-prompt-detector:semantic-verdict:v1");
+    let family = model_id.family().as_bytes();
+    hasher.update(&(family.len() as u64).to_le_bytes());
+    hasher.update(family);
+    let name = model_id.name().as_bytes();
+    hasher.update(&(name.len() as u64).to_le_bytes());
+    hasher.update(name);
+    let prompt = system_prompt.as_bytes();
+    hasher.update(&(prompt.len() as u64).to_le_bytes());
+    hasher.update(prompt);
+    let window_bytes = window.as_bytes();
+    hasher.update(&(window_bytes.len() as u64).to_le_bytes());
+    hasher.update(window_bytes);
+    *hasher.finalize().as_bytes()
+}
 /// Adaptador local de [`SemanticInjectionClassifier`] respaldado por
 /// [`arkhe_inference::InferenceEngine`].
 pub struct InferenceSemanticClassifier {
     engine: Arc<dyn InferenceEngine>,
     config: SemanticClassifierConfig,
+    verdict_cache: Mutex<BoundedVerdictCache>,
 }
 
 impl InferenceSemanticClassifier {
     /// Cria um classificador semântico local com a configuração padrão.
     pub fn new(engine: Arc<dyn InferenceEngine>) -> Self {
-        Self {
-            engine,
-            config: SemanticClassifierConfig::default(),
-        }
+        Self::with_config(engine, SemanticClassifierConfig::default())
     }
 
     /// Cria um classificador semântico local com [`SemanticClassifierConfig`] explícita.
@@ -162,7 +229,12 @@ impl InferenceSemanticClassifier {
         mut config: SemanticClassifierConfig,
     ) -> Self {
         config.max_concurrent_windows = config.max_concurrent_windows.max(1);
-        Self { engine, config }
+        let capacity = config.verdict_cache_capacity;
+        Self {
+            engine,
+            config,
+            verdict_cache: Mutex::new(BoundedVerdictCache::new(capacity)),
+        }
     }
 
     /// Retorna a configuração ativa do classificador.
@@ -206,148 +278,190 @@ impl SemanticInjectionClassifier for InferenceSemanticClassifier {
             self.config.window_overlap_chars,
         );
 
-        let mut requests = Vec::with_capacity(windows.len());
+        let mut clean_result: Option<SemanticClassification> = None;
+        let mut pending_requests: Vec<([u8; 32], InferenceRequest)> =
+            Vec::with_capacity(windows.len());
         for window in windows {
+            let cache_key =
+                verdict_cache_key(self.engine.model_id(), &self.config.system_prompt, window);
+            let cached = {
+                let cache = self
+                    .verdict_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cache.get(&cache_key)
+            };
+            if let Some(hit) = cached {
+                if hit.is_injection {
+                    return Ok(hit);
+                }
+                clean_result = match clean_result {
+                    Some(prev) if prev.confidence >= hit.confidence => Some(prev),
+                    _ => Some(hit),
+                };
+                continue;
+            }
+
             let mut builder = SafePromptBuilder::new();
             builder
                 .push_system(&self.config.system_prompt, TrustLevel::TrustedSystem)
                 .map_err(|e| SemanticClassifierError::InvalidResponse(e.to_string()))?;
             builder.push_untrusted_trajectory(window);
 
-            requests.push(InferenceRequest {
-                messages: builder.build(),
-                params: SamplingParams {
-                    temperature: 0.0,
-                    top_p: 1.0,
-                    top_k: 1,
-                    max_tokens: self.config.max_tokens,
-                    stop_sequences: Vec::new(),
-                    stream: false,
+            pending_requests.push((
+                cache_key,
+                InferenceRequest {
+                    messages: builder.build(),
+                    params: SamplingParams {
+                        temperature: 0.0,
+                        top_p: 1.0,
+                        top_k: 1,
+                        max_tokens: self.config.max_tokens,
+                        stop_sequences: Vec::new(),
+                        stream: false,
+                    },
+                    tools: Vec::new(),
+                    session_id: Some("semantic-injection-classifier".to_string()),
                 },
-                tools: Vec::new(),
-                session_id: Some("semantic-injection-classifier".to_string()),
-            });
+            ));
         }
 
-        enum WindowTaskOutcome {
-            Result(Result<SemanticClassification, SemanticClassifierError>),
-            Cancelled,
-        }
+        if !pending_requests.is_empty() {
+            enum WindowTaskOutcome {
+                Result(
+                    [u8; 32],
+                    Result<SemanticClassification, SemanticClassifierError>,
+                ),
+                Cancelled,
+            }
 
-        let deadline = tokio::time::Instant::now() + self.config.timeout;
-        let max_concurrent = self.config.max_concurrent_windows.max(1);
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrent));
-        let mut join_set: tokio::task::JoinSet<WindowTaskOutcome> = tokio::task::JoinSet::new();
+            let deadline = tokio::time::Instant::now() + self.config.timeout;
+            let max_concurrent = self.config.max_concurrent_windows.max(1);
+            let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrent));
+            let mut join_set: tokio::task::JoinSet<WindowTaskOutcome> = tokio::task::JoinSet::new();
 
-        for request in requests {
-            let engine = Arc::clone(&self.engine);
-            let semaphore = Arc::clone(&semaphore);
-            let configured_timeout = self.config.timeout;
-            join_set.spawn(async move {
-                let remaining_for_permit =
-                    deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining_for_permit.is_zero() {
-                    semaphore.close();
-                    return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
-                        configured_timeout,
-                    )));
-                }
-
-                let _permit = match tokio::time::timeout(
-                    remaining_for_permit,
-                    Arc::clone(&semaphore).acquire_owned(),
-                )
-                .await
-                {
-                    Ok(Ok(permit)) => permit,
-                    Ok(Err(_)) => return WindowTaskOutcome::Cancelled,
-                    Err(_) => {
+            for (cache_key, request) in pending_requests {
+                let engine = Arc::clone(&self.engine);
+                let semaphore = Arc::clone(&semaphore);
+                let configured_timeout = self.config.timeout;
+                join_set.spawn(async move {
+                    let remaining_for_permit =
+                        deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining_for_permit.is_zero() {
                         semaphore.close();
-                        return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
-                            configured_timeout,
-                        )));
+                        return WindowTaskOutcome::Result(
+                            cache_key,
+                            Err(SemanticClassifierError::Timeout(configured_timeout)),
+                        );
                     }
-                };
 
+                    let _permit = match tokio::time::timeout(
+                        remaining_for_permit,
+                        Arc::clone(&semaphore).acquire_owned(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(permit)) => permit,
+                        Ok(Err(_)) => return WindowTaskOutcome::Cancelled,
+                        Err(_) => {
+                            semaphore.close();
+                            return WindowTaskOutcome::Result(
+                                cache_key,
+                                Err(SemanticClassifierError::Timeout(configured_timeout)),
+                            );
+                        }
+                    };
+
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        semaphore.close();
+                        return WindowTaskOutcome::Result(
+                            cache_key,
+                            Err(SemanticClassifierError::Timeout(configured_timeout)),
+                        );
+                    }
+
+                    let response =
+                        match tokio::time::timeout(remaining, engine.complete(request)).await {
+                            Ok(Ok(resp)) => resp,
+                            Ok(Err(e)) => {
+                                semaphore.close();
+                                return WindowTaskOutcome::Result(
+                                    cache_key,
+                                    Err(SemanticClassifierError::InferenceFailed(e.to_string())),
+                                );
+                            }
+                            Err(_) => {
+                                semaphore.close();
+                                return WindowTaskOutcome::Result(
+                                    cache_key,
+                                    Err(SemanticClassifierError::Timeout(configured_timeout)),
+                                );
+                            }
+                        };
+
+                    let parsed = parse_semantic_classification(&response.content);
+                    if matches!(&parsed, Ok(c) if c.is_injection) || parsed.is_err() {
+                        semaphore.close();
+                    }
+                    WindowTaskOutcome::Result(cache_key, parsed)
+                });
+            }
+
+            while let Some(joined) = {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    semaphore.close();
-                    return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
-                        configured_timeout,
-                    )));
-                }
-
-                let response = match tokio::time::timeout(remaining, engine.complete(request)).await
-                {
-                    Ok(Ok(resp)) => resp,
-                    Ok(Err(e)) => {
-                        semaphore.close();
-                        return WindowTaskOutcome::Result(Err(
-                            SemanticClassifierError::InferenceFailed(e.to_string()),
-                        ));
-                    }
-                    Err(_) => {
-                        semaphore.close();
-                        return WindowTaskOutcome::Result(Err(SemanticClassifierError::Timeout(
-                            configured_timeout,
-                        )));
-                    }
-                };
-
-                let parsed = parse_semantic_classification(&response.content);
-                if matches!(&parsed, Ok(c) if c.is_injection) || parsed.is_err() {
-                    semaphore.close();
-                }
-                WindowTaskOutcome::Result(parsed)
-            });
-        }
-
-        let mut clean_result: Option<SemanticClassification> = None;
-
-        while let Some(joined) = {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                semaphore.close();
-                join_set.abort_all();
-                return Err(SemanticClassifierError::Timeout(self.config.timeout));
-            }
-            match tokio::time::timeout(remaining, join_set.join_next()).await {
-                Ok(item) => item,
-                Err(_) => {
                     semaphore.close();
                     join_set.abort_all();
                     return Err(SemanticClassifierError::Timeout(self.config.timeout));
                 }
-            }
-        } {
-            let outcome = match joined {
-                Ok(res) => res,
-                Err(join_err) => {
-                    semaphore.close();
-                    join_set.abort_all();
-                    return Err(SemanticClassifierError::InferenceFailed(format!(
-                        "tarefa do classificador semântico falhou: {join_err}"
-                    )));
-                }
-            };
-
-            match outcome {
-                WindowTaskOutcome::Cancelled => continue,
-                WindowTaskOutcome::Result(Ok(classification)) => {
-                    if classification.is_injection {
+                match tokio::time::timeout(remaining, join_set.join_next()).await {
+                    Ok(item) => item,
+                    Err(_) => {
                         semaphore.close();
                         join_set.abort_all();
-                        return Ok(classification);
+                        return Err(SemanticClassifierError::Timeout(self.config.timeout));
                     }
-                    clean_result = match clean_result {
-                        Some(prev) if prev.confidence >= classification.confidence => Some(prev),
-                        _ => Some(classification),
-                    };
                 }
-                WindowTaskOutcome::Result(Err(err)) => {
-                    semaphore.close();
-                    join_set.abort_all();
-                    return Err(err);
+            } {
+                let outcome = match joined {
+                    Ok(res) => res,
+                    Err(join_err) => {
+                        semaphore.close();
+                        join_set.abort_all();
+                        return Err(SemanticClassifierError::InferenceFailed(format!(
+                            "tarefa do classificador semântico falhou: {join_err}"
+                        )));
+                    }
+                };
+
+                match outcome {
+                    WindowTaskOutcome::Cancelled => continue,
+                    WindowTaskOutcome::Result(cache_key, Ok(classification)) => {
+                        {
+                            let mut cache = self
+                                .verdict_cache
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            cache.insert(cache_key, classification.clone());
+                        }
+                        if classification.is_injection {
+                            semaphore.close();
+                            join_set.abort_all();
+                            return Ok(classification);
+                        }
+                        clean_result = match clean_result {
+                            Some(prev) if prev.confidence >= classification.confidence => {
+                                Some(prev)
+                            }
+                            _ => Some(classification),
+                        };
+                    }
+                    WindowTaskOutcome::Result(_, Err(err)) => {
+                        semaphore.close();
+                        join_set.abort_all();
+                        return Err(err);
+                    }
                 }
             }
         }
@@ -790,5 +904,206 @@ mod tests {
             cancelled.load(Ordering::SeqCst) >= 1,
             "tarefas em voo restantes devem ser canceladas imediatamente"
         );
+    }
+
+    #[tokio::test]
+    async fn semantic_classifier_reuses_cached_verdict_for_repeated_windows() {
+        let engine = Arc::new(WindowInspectingEngine::new("never-matches", Duration::ZERO));
+        let classifier =
+            InferenceSemanticClassifier::new(Arc::clone(&engine) as Arc<dyn InferenceEngine>);
+
+        // Constrói um prompt de 32.000 caracteres com 9 janelas distintas
+        // (window_chars = 4.000, overlap = 400, passo = 3.600 -> 9 janelas).
+        let mut payload = String::with_capacity(32_000);
+        for idx in 0..9usize {
+            let prefix = format!("janela-{idx:02}-");
+            payload.push_str(&prefix);
+            let target_len = if idx < 8 { (idx + 1) * 3_600 } else { 32_000 };
+            let pad = target_len.saturating_sub(payload.len());
+            let ch = (b'a' + (idx as u8)) as char;
+            for _ in 0..pad {
+                payload.push(ch);
+            }
+        }
+        assert_eq!(payload.chars().count(), 32_000);
+
+        let cold = classifier
+            .classify(&payload)
+            .await
+            .expect("execução fria deve classificar todas as 9 janelas");
+        assert!(!cold.is_injection);
+        assert_eq!(
+            engine.call_count(),
+            9,
+            "execução fria deve invocar engine.complete exatamente 9 vezes"
+        );
+
+        let warm = classifier
+            .classify(&payload)
+            .await
+            .expect("execução quente deve reutilizar vereditos em cache");
+        assert_eq!(warm, cold);
+        assert_eq!(
+            engine.call_count(),
+            9,
+            "execução quente deve reutilizar o cache BLAKE3 com 0 novas chamadas ao motor"
+        );
+
+        // Verifica que verdict_cache_capacity = 0 desabilita o cache.
+        let uncached_engine =
+            Arc::new(WindowInspectingEngine::new("never-matches", Duration::ZERO));
+        let uncached = InferenceSemanticClassifier::with_config(
+            Arc::clone(&uncached_engine) as Arc<dyn InferenceEngine>,
+            SemanticClassifierConfig {
+                verdict_cache_capacity: 0,
+                ..SemanticClassifierConfig::default()
+            },
+        );
+        let short = "entrada curta repetida";
+        uncached.classify(short).await.expect("primeira chamada");
+        uncached.classify(short).await.expect("segunda chamada");
+        assert_eq!(
+            uncached_engine.call_count(),
+            2,
+            "verdict_cache_capacity = 0 deve desabilitar o cache"
+        );
+
+        // Verifica separação de chaves por model_id e system_prompt e despejo limitado.
+        let key_a = verdict_cache_key(&ModelId::new("test", "model-a"), "sys-1", "janela");
+        let key_b = verdict_cache_key(&ModelId::new("test", "model-b"), "sys-1", "janela");
+        let key_c = verdict_cache_key(&ModelId::new("test", "model-a"), "sys-2", "janela");
+        assert_ne!(key_a, key_b);
+        assert_ne!(key_a, key_c);
+        assert_ne!(key_b, key_c);
+
+        let mut bounded = BoundedVerdictCache::new(2);
+        let sample = SemanticClassification {
+            is_injection: false,
+            confidence: 0.05,
+            rationale: "limpo".to_string(),
+        };
+        bounded.insert(key_a, sample.clone());
+        bounded.insert(key_b, sample.clone());
+        bounded.insert(key_c, sample);
+        assert!(
+            bounded.get(&key_a).is_none(),
+            "entrada mais antiga deve ser despejada"
+        );
+        assert!(bounded.get(&key_b).is_some());
+        assert!(bounded.get(&key_c).is_some());
+    }
+
+    #[tokio::test]
+    async fn semantic_classifier_never_caches_timeout_or_inference_errors() {
+        struct FlakyEngine {
+            model_id: ModelId,
+            calls: AtomicUsize,
+            timeout_delay: Duration,
+        }
+
+        #[async_trait]
+        impl InferenceEngine for FlakyEngine {
+            fn model_id(&self) -> &ModelId {
+                &self.model_id
+            }
+
+            async fn complete(
+                &self,
+                _request: InferenceRequest,
+            ) -> InferenceResult<InferenceResponse> {
+                let attempt = self.calls.fetch_add(1, Ordering::SeqCst);
+                match attempt {
+                    0 => Err(arkhe_inference::InferenceError::InferenceFailed(
+                        "falha transitória".to_string(),
+                    )),
+                    1 => {
+                        tokio::time::sleep(self.timeout_delay).await;
+                        Ok(InferenceResponse {
+                            content: r#"{"is_injection":false,"confidence":0.01,"rationale":"tarde demais"}"#
+                                .to_string(),
+                            tool_calls: Vec::new(),
+                            usage: TokenUsage::new(8, 8),
+                            finish_reason: FinishReason::Stop,
+                            timestamp: Default::default(),
+                            metadata: Default::default(),
+                        })
+                    }
+                    _ => Ok(InferenceResponse {
+                        content:
+                            r#"{"is_injection":false,"confidence":0.01,"rationale":"recuperado"}"#
+                                .to_string(),
+                        tool_calls: Vec::new(),
+                        usage: TokenUsage::new(8, 8),
+                        finish_reason: FinishReason::Stop,
+                        timestamp: Default::default(),
+                        metadata: Default::default(),
+                    }),
+                }
+            }
+
+            async fn stream(
+                &self,
+                _request: InferenceRequest,
+            ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+                let (_tx, rx) = mpsc::channel(1);
+                Ok(rx)
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn max_context_tokens(&self) -> u32 {
+                8192
+            }
+        }
+
+        let engine = Arc::new(FlakyEngine {
+            model_id: ModelId::new("test", "flaky-classifier"),
+            calls: AtomicUsize::new(0),
+            timeout_delay: Duration::from_millis(80),
+        });
+        let classifier = InferenceSemanticClassifier::with_config(
+            Arc::clone(&engine) as Arc<dyn InferenceEngine>,
+            SemanticClassifierConfig {
+                timeout: Duration::from_millis(25),
+                ..SemanticClassifierConfig::default()
+            },
+        );
+
+        let payload = "entrada idêntica sujeita a falha transitória";
+
+        let err_inference = classifier
+            .classify(payload)
+            .await
+            .expect_err("erro de inferência deve falhar fechado");
+        assert!(matches!(
+            err_inference,
+            SemanticClassifierError::InferenceFailed(_)
+        ));
+
+        let err_timeout = classifier
+            .classify(payload)
+            .await
+            .expect_err("timeout deve falhar fechado sem reaproveitar erro anterior");
+        assert_eq!(
+            err_timeout,
+            SemanticClassifierError::Timeout(Duration::from_millis(25))
+        );
+
+        let recovered = classifier
+            .classify(payload)
+            .await
+            .expect("chamada seguinte após estabilização deve executar inferência ao vivo");
+        assert!(!recovered.is_injection);
+        assert_eq!(engine.calls.load(Ordering::SeqCst), 3);
+
+        // Após sucesso validado, a quarta chamada reutiliza o cache.
+        let cached = classifier
+            .classify(payload)
+            .await
+            .expect("veredito validado deve ser servido do cache");
+        assert_eq!(cached, recovered);
+        assert_eq!(engine.calls.load(Ordering::SeqCst), 3);
     }
 }

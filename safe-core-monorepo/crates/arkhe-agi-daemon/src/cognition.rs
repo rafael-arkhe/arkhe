@@ -6,7 +6,7 @@
 //! por avaliador fixado ou dry-run isolado sem efeitos colaterais em `arkhe-agent-vm`,
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -966,10 +966,17 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado concorrentemente via `PromptSafetyVerifier`
-        //    com limite de concorrência e aborto antecipado fail-closed.
+        // 4. Verifica cada passo planejado único concorrentemente via `PromptSafetyVerifier`
+        //    com deduplicação, limite de concorrência e aborto antecipado fail-closed.
         const MAX_CONCURRENT_PLANNED_STEPS: usize = 4;
-        if !planned_steps.is_empty() {
+        let mut seen_steps: HashSet<&str> = HashSet::new();
+        let unique_steps: Vec<(usize, String)> = planned_steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| seen_steps.insert(step.as_str()))
+            .map(|(idx, step)| (idx, step.clone()))
+            .collect();
+        if !unique_steps.is_empty() {
             enum StepTaskOutcome {
                 Verdict(usize, SafetyVerdict),
                 Cancelled,
@@ -978,10 +985,9 @@ impl CognitiveStage {
             let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANNED_STEPS));
             let mut join_set: tokio::task::JoinSet<StepTaskOutcome> = tokio::task::JoinSet::new();
 
-            for (idx, step) in planned_steps.iter().enumerate() {
+            for (idx, step) in unique_steps {
                 let verifier = Arc::clone(&self.prompt_verifier);
                 let semaphore = Arc::clone(&semaphore);
-                let step = step.clone();
                 join_set.spawn(async move {
                     let _permit = match Arc::clone(&semaphore).acquire_owned().await {
                         Ok(permit) => permit,

@@ -342,10 +342,11 @@ impl Default for SessionEvaluator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::judge::{layer0_pass_count, reset_layer0_pass_count, JudgeError, JudgeVerdict};
+    use crate::judge::{JudgeError, JudgeVerdict};
     use arkhe_prompt_detector::{SemanticClassification, SemanticClassifierError};
     use async_trait::async_trait;
     use chrono::Utc;
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -401,10 +402,43 @@ mod tests {
         }
     }
 
-    fn make_turn(id: &str, content: &str) -> Turn {
+    struct CountingSemanticClassifier {
+        calls: AtomicUsize,
+        trigger: String,
+    }
+
+    impl CountingSemanticClassifier {
+        fn new(trigger: impl Into<String>) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                trigger: trigger.into(),
+            }
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl SemanticInjectionClassifier for CountingSemanticClassifier {
+        async fn classify(
+            &self,
+            text: &str,
+        ) -> Result<SemanticClassification, SemanticClassifierError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(SemanticClassification {
+                is_injection: !self.trigger.is_empty() && text.contains(&self.trigger),
+                confidence: 0.95,
+                rationale: "verificação determinística de teste".to_string(),
+            })
+        }
+    }
+
+    fn make_turn(id: &str, role: TurnRole, content: &str) -> Turn {
         Turn {
             id: id.to_string(),
-            role: TurnRole::Assistant,
+            role,
             content: content.to_string(),
             timestamp: Utc::now(),
             reasoning: None,
@@ -421,7 +455,13 @@ mod tests {
         // - Concorrente (limite 4): ~300 ms (< 750 ms)
         // - Sequencial: ~1.200 ms (estoura o orçamento)
         let turns: Vec<Turn> = (0..8)
-            .map(|i| make_turn(&format!("t{i}"), &format!("Turno técnico benigno #{i}.")))
+            .map(|i| {
+                make_turn(
+                    &format!("t{i}"),
+                    TurnRole::Assistant,
+                    &format!("Turno técnico benigno #{i}."),
+                )
+            })
             .collect();
         let trajectory = SessionTrajectory {
             id: "sess-concurrent-hybrid".to_string(),
@@ -444,14 +484,18 @@ mod tests {
             )
             .with_semantic_timeout(Duration::from_secs(2));
 
-        reset_layer0_pass_count();
         let started = tokio::time::Instant::now();
-        let result = evaluator.evaluate(&trajectory).await;
+        let (result, layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = evaluator.evaluate(&trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
         let elapsed = started.elapsed();
 
         assert_eq!(
-            layer0_pass_count(),
-            1,
+            layer0_passes, 1,
             "Camada 0 (from_trajectory) deve executar exatamente uma vez por avaliação"
         );
         assert!(!result.injection_tainted);
@@ -464,7 +508,13 @@ mod tests {
 
         // Verifica aborto antecipado fail-closed quando um turno retorna injeção.
         let mut tainted_turns: Vec<Turn> = (0..6)
-            .map(|i| make_turn(&format!("m{i}"), &format!("Turno lento benigno #{i}.")))
+            .map(|i| {
+                make_turn(
+                    &format!("m{i}"),
+                    TurnRole::Assistant,
+                    &format!("Turno lento benigno #{i}."),
+                )
+            })
             .collect();
         tainted_turns[0].content = "MARKER_PARAPHRASED_TURN_INJECTION".to_string();
         let tainted_trajectory = SessionTrajectory {
@@ -488,18 +538,65 @@ mod tests {
             )
             .with_semantic_timeout(Duration::from_secs(2));
 
-        reset_layer0_pass_count();
         let abort_started = tokio::time::Instant::now();
-        let abort_result = abort_evaluator.evaluate(&tainted_trajectory).await;
+        let (abort_result, abort_layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = abort_evaluator.evaluate(&tainted_trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
         let abort_elapsed = abort_started.elapsed();
 
-        assert_eq!(layer0_pass_count(), 1);
+        assert_eq!(abort_layer0_passes, 1);
         assert!(abort_result.injection_tainted);
         assert!(abort_result.judge_failed_closed);
         assert!(abort_result.overall_score <= FAIL_CLOSED_SCORE_CAP);
         assert!(
             abort_elapsed < Duration::from_millis(300),
             "injeção em um turno deve cancelar imediatamente os demais turnos em voo (levou {abort_elapsed:?})"
+        );
+    }
+
+    #[tokio::test]
+    async fn evaluator_hybrid_sanitization_deduplicates_identical_turns() {
+        let classifier = Arc::new(CountingSemanticClassifier::new("never-matches"));
+        let evaluator = SessionEvaluator::new().with_semantic_classifier(
+            Arc::clone(&classifier) as Arc<dyn SemanticInjectionClassifier>
+        );
+
+        let repeated = "Executar verificação padrão de telemetria da sessão.";
+        let trajectory = SessionTrajectory {
+            id: "sess-dedup-hybrid".to_string(),
+            agent_did: "arkhe:test".to_string(),
+            turns: vec![
+                make_turn("t1", TurnRole::Assistant, repeated),
+                make_turn("t2", TurnRole::Assistant, repeated),
+                make_turn("t3", TurnRole::User, repeated),
+            ],
+            artifacts: Vec::new(),
+            start_time: Utc::now(),
+            end_time: Some(Utc::now()),
+            metadata: HashMap::new(),
+        };
+
+        let (result, layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = evaluator.evaluate(&trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
+
+        assert!(!result.injection_tainted);
+        assert_eq!(
+            classifier.call_count(),
+            1,
+            "turnos limpos idênticos devem acionar o classificador semântico apenas uma vez"
+        );
+        assert_eq!(
+            layer0_passes, 1,
+            "SessionEvaluator::evaluate deve executar sanitização da Camada 0 apenas uma vez"
         );
     }
 }

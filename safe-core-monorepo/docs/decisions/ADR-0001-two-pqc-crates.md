@@ -3,21 +3,24 @@
 **Status:** Substituída — antiga versão em `pqcrypto-*` aposentada em 2026-12-10; `arkhe-pqc-core` recriado em Rust puro como núcleo PQC compartilhado do workspace (ver [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md)).
 **Data:** 2026-07-11
 **Data da aposentadoria da versão `pqcrypto-*`:** 2026-12-10
-**Última atualização de estado:** 2026-12-15
+**Última atualização de estado:** 2026-12-17
+**Relacionada:** [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md), [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml)
 
-> **Estado atual verificado (2026-12-15):** A decisão original de manter dois backends PQC independentes (Rust puro vs. bindings C `pqcrypto-*`) permanece encerrada: a antiga implementação de `arkhe-pqc-core` baseada em `pqcrypto-*` foi removida em 2026-12-10 por falta de `ZeroizeOnDrop` e dependência de toolchain C. Posteriormente, `arkhe-pqc-core` (`safe-core-monorepo/crates/arkhe-pqc-core`) foi **recriado em Rust puro** (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"` e `fips203 = "0.4"`, herdando `ZeroizeOnDrop` diretamente dos tipos de chave secreta de `fips204`/`fips203`. Hoje `arkhe-pqc-core` é o núcleo PQC compartilhado consumido por **12 crates do workspace**:
-> `arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`.
+> **Estado atual verificado (2026-12-17):** A decisão original de manter dois backends PQC independentes (Rust puro vs. bindings C `pqcrypto-*`) permanece encerrada: a antiga implementação de `arkhe-pqc-core` baseada em `pqcrypto-*` foi removida em 2026-12-10 por falta de `ZeroizeOnDrop` e dependência de toolchain C. Posteriormente, `arkhe-pqc-core` (`safe-core-monorepo/crates/arkhe-pqc-core`, atualmente na versão **`0.2.0`**) foi **recriado em Rust puro** (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"`, `fips203 = "0.4"` (opcional) e `fips205 = "0.4"` (opcional, via feature `slh-dsa`), herdando `ZeroizeOnDrop` diretamente dos tipos de chave secreta. Hoje `arkhe-pqc-core` `0.2.0` é o núcleo PQC compartilhado consumido por **12 crates internos do workspace** (`arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`) e por **3 repositórios satélites externos** (`rafael-arkhe/arkhe-chain` e `rafael-arkhe/arkhe-solana` como consumidores diretos externos de `slh-dsa`, além de `rafael-arkhe/quadratic-agi`, que após `#411` e a remoção de `arkhe-agi-p2p` em `#422` consome `arkhe-verify-primitives` com `[patch]` transitório para `arkhe-pqc-core`), com empacotamento e publicação automatizados em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml).
 
-## Estado vigente (recriação de `arkhe-pqc-core` em Rust puro)
+## Estado vigente (`arkhe-pqc-core` `0.2.0` em Rust puro)
 
-| Propriedade | `arkhe-pqc-core` (atual) | `arkhe-crypto-pqc` (atual) |
+| Propriedade | `arkhe-pqc-core` `0.2.0` (atual) | `arkhe-crypto-pqc` (atual) |
 |---|---|---|
-| Papel no workspace | Núcleo compartilhado de primitivas FIPS 204 (`ML-DSA-65`/`44`) e FIPS 203 (`ML-KEM-768`/`1024`) | Camada de assinatura híbrida (`Ed25519 + ML-DSA-65`) e KEM (`ML-KEM-1024`) sobre `arkhe-pqc-core` |
-| Backend | `fips204 = "=0.4.6"` e `fips203 = "0.4"` (Rust puro) | Delega operações PQC para `arkhe-pqc-core` (`features = ["sign", "kem", "ml-dsa-65"]`) |
+| Papel no workspace | Núcleo compartilhado de primitivas FIPS 204 (`ML-DSA-65`/`44`), FIPS 203 (`ML-KEM-768`/`1024`) e FIPS 205 (`SLH-DSA-SHA2-128s`, opt-in) | Camada de assinatura híbrida (`Ed25519 + ML-DSA-65`) e KEM (`ML-KEM-1024`) sobre `arkhe-pqc-core` |
+| Backend | `fips204 = "=0.4.6"`, `fips203 = "0.4"` (opcional) e `fips205 = "0.4"` (opcional, Rust puro) | Delega operações PQC para `arkhe-pqc-core` (`features = ["sign", "kem", "ml-dsa-65"]`) |
+| Features Cargo | `std`, `verify-only`, `sign`, `kem`, `ml-dsa-44`, `ml-dsa-65`, `slh-dsa`, `legacy-fips204-context-audit` | Consome `sign`, `kem` e `ml-dsa-65` de `arkhe-pqc-core` |
+| Suítes canônicas (`SuiteId`) | Suporta os rótulos de `ReceiptEnvelope`: `ml-dsa-65`, `ml-dsa-44`, `ed25519` (via `arkhe-verify-primitives`) e `slh-dsa-sha2-128s` (`SuiteId::SlhDsaSha2_128s = 4`) | Emissão híbrida com `ml-dsa-65` + `ed25519` |
 | Segurança de memória e alvo | `#![deny(unsafe_code)]`, `no_std`-ready, `verify-only` compatível com `wasm32-unknown-unknown` | `std`, integração com `ed25519-dalek`, `zeroize` e `arkhe-verify-primitives` |
-| Zeroização de chave secreta | Herdada (`ZeroizeOnDrop` via `fips204::ml_dsa_65::PrivateKey` e tipos `fips203`) | Herdada de `arkhe-pqc-core` + `ZeroizeOnDrop` nos tipos híbridos |
-| Contexto FIPS 204 | Contexto não vazio obrigatório (`1..=255 B`) em modo fail-closed | Contextos registrados de `arkhe-verify-primitives::Fips204Context` |
-| Consumidores diretos | 12 crates do workspace (incluindo `arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity` e `arkhe-verify-primitives`) | `arkhe-web3-security`, `arkhe-agent-vm` (AAVM) e consumidores de assinatura híbrida |
+| Zeroização de chave secreta | Herdada (`ZeroizeOnDrop` via `fips204::ml_dsa_65::PrivateKey` e tipos `fips203`/`fips205`) | Herdada de `arkhe-pqc-core` + `ZeroizeOnDrop` nos tipos híbridos |
+| Contexto FIPS 204 | Contexto não vazio obrigatório (`1..=255 B`) em modo fail-closed ([`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md)); auditoria legada opt-in via `legacy-fips204-context-audit` | Contextos registrados de `arkhe-verify-primitives::Fips204Context` |
+| Consumidores diretos | 12 crates internos do workspace + 3 consumidores satélites externos (`arkhe-chain`, `arkhe-solana`, `quadratic-agi`) | `arkhe-web3-security`, `arkhe-agent-vm` (AAVM) e consumidores de assinatura híbrida |
+| CI e release | Matriz de features, verificação `wasm32` e `cargo package --locked` em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml) | Coberto pelo CI de `safe-core-monorepo` |
 
 Para a decisão vigente de agilidade criptográfica (SLH-DSA / FIPS 205 e FN-DSA / rascunho FIPS 206), consulte [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md).
 
