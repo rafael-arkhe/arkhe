@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
 import { appendSignerKeyToTrustRootJson, shortSignerFingerprint } from '../trust-root-merge';
-import type { TrustRootProfile } from '../trust-root-store';
+import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
 
 const FOCUSABLE_SELECTOR = [
@@ -55,6 +55,7 @@ export function TrustSignerDialog({
 }: TrustSignerDialogProps) {
   const m = catalog.app.ovb.trustSignerModal;
   const isReadonlyPreset = activeProfile.readonly;
+  const isSession = isSessionProfile(activeProfile);
   const shortFp = shortSignerFingerprint(signerKeyFingerprint);
 
   const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyPreset ? 'create' : 'append');
@@ -182,7 +183,11 @@ export function TrustSignerDialog({
         onAuthorized?.(m.announceProfileCreated(created.name));
       } else {
         onUpdateProfileJson(activeProfile.id, merged.trustRootJson);
-        onAuthorized?.(m.announceProfileUpdated(activeProfile.name));
+        onAuthorized?.(
+          isSession
+            ? m.announceSessionProfileUpdated(activeProfile.name)
+            : m.announceProfileUpdated(activeProfile.name),
+        );
       }
 
       setSubmitting(false);
@@ -310,7 +315,11 @@ export function TrustSignerDialog({
                       setErrorMessage(null);
                     }}
                   />
-                  <span>{m.targetAppendOption(activeProfile.name)}</span>
+                  <span>
+                    {isSession
+                      ? m.targetAppendSessionOption(activeProfile.name)
+                      : m.targetAppendOption(activeProfile.name)}
+                  </span>
                 </label>
 
                 <label className="ovb-trust-signer-modal__radio">
@@ -355,14 +364,18 @@ export function TrustSignerDialog({
             )}
           </fieldset>
 
-          {!storageAvailable && (
+          {(!storageAvailable || (isSession && effectiveMode === 'append')) && (
             <div
               className="ovb-trust-signer-modal__notice"
               role="status"
               data-testid="trust-signer-session-only-notice"
             >
               <Info size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span>{m.sessionOnlyNotice}</span>
+              <span>
+                {isSession && effectiveMode === 'append'
+                  ? m.activeSessionNotice
+                  : m.sessionOnlyNotice}
+              </span>
             </div>
           )}
 
