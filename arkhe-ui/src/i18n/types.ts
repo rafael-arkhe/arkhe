@@ -588,9 +588,9 @@ export interface MessageCatalog {
         readonly publicKeyLabel: string;
         readonly targetSectionLabel: string;
         readonly targetAppendOption: (profileName: string) => string;
+        readonly targetAppendSessionOption: (profileName: string) => string;
         readonly targetCreateOption: string;
         readonly targetReadonlyHint: (presetName: string) => string;
-        readonly targetSessionReadonlyHint: (profileName: string) => string;
         readonly profileNameLabel: string;
         readonly profileNamePlaceholder: string;
         readonly profileNameRequiredError: string;
@@ -598,12 +598,14 @@ export interface MessageCatalog {
         readonly clonedProfileDescription: (baseName: string, shortFingerprint: string) => string;
         readonly outOfBandCheckboxLabel: string;
         readonly sessionOnlyNotice: string;
+        readonly activeSessionNotice: string;
         readonly validationFailedFallback: string;
         readonly cancelButton: string;
         readonly confirmButton: string;
         readonly confirmingButton: string;
         readonly announceProfileCreated: (profileName: string) => string;
         readonly announceProfileUpdated: (profileName: string) => string;
+        readonly announceSessionProfileUpdated: (profileName: string) => string;
       };
       readonly configureTrustRootButton: string;
       readonly phases: {
@@ -811,6 +813,10 @@ export interface MessageCatalog {
     readonly ggufWorkbench: {
       readonly sidebarTitle: string;
       readonly sidebarEmpty: string;
+      readonly clearModelsButton: string;
+      readonly clearModelsAriaLabel: string;
+      readonly removeModelAriaLabel: (name: string) => string;
+      readonly dialogFilterName: string;
       readonly inspectFileButton: string;
       readonly inspectingButton: string;
       readonly dropzoneHint: string;
@@ -825,10 +831,6 @@ export interface MessageCatalog {
       readonly statusHeaderValid: string;
       readonly statusAttention: string;
       readonly statusFailed: string;
-      readonly dialogFilterName: string;
-      readonly clearModelsButton: string;
-      readonly clearModelsAriaLabel: string;
-      readonly removeModelAriaLabel: (modelName: string) => string;
       readonly staleBannerText: string;
       readonly reverifyNowButton: string;
       readonly copyDigestButton: string;
@@ -882,21 +884,29 @@ export interface MessageCatalog {
       readonly attestationPayloadModeLabel: string;
       readonly attestationPayloadFullValue: string;
       readonly attestationPayloadStreamingValue: string;
+      readonly overrideLabel: (source: string) => string;
+      readonly overrideFallbackSource: string;
+      readonly overrideRevertButton: string;
+      readonly overrideSaveButton: string;
+      readonly overrideGlobalMutedLabel: string;
+      readonly attestationStaleNotice: string;
+      readonly attestationReverifyButton: string;
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
-      readonly footerBrowserPrefixInfo: string;
-      readonly loadSampleButton: string;
-      readonly browserEmptyDescription: string;
-      readonly browserPrefixOnlyBadge: string;
-      readonly browserPrefixOnlyNotice: string;
-      readonly browserAttestationUnavailableNote: string;
+      readonly footerWebChunkInfo: string;
+      readonly streamingProgressLabel: (
+        processed: string,
+        total: string,
+        percent: number,
+      ) => string;
+      readonly cancelStreamingButton: string;
+      readonly loadSampleModelButton: string;
+      readonly exportToolbarAriaLabel: string;
       readonly exportJsonButton: string;
       readonly exportCsvButton: string;
-      readonly printSummaryButton: string;
-      readonly exportJsonAnnouncement: (filename: string) => string;
-      readonly exportCsvAnnouncement: (filename: string) => string;
-      readonly sampleLoadedAnnouncement: (filename: string) => string;
+      readonly exportSarifButton: string;
+      readonly exportPrintButton: string;
     };
   };
   readonly intake: {
@@ -959,10 +969,10 @@ export interface MessageCatalog {
       readonly importButton: string;
       readonly importInputAriaLabel: string;
       readonly newProfileButton: string;
-      readonly sessionSectionTitle: string;
-      readonly sessionReadOnlyNotice: string;
-      readonly dismissButton: string;
       readonly builtInSectionTitle: string;
+      readonly sessionSectionTitle: string;
+      readonly sessionCount: (count: number) => string;
+      readonly savePermanentlyButton: string;
       readonly readOnlyBadge: string;
       readonly inspectJsonButton: string;
       readonly hideJsonButton: string;
@@ -1013,6 +1023,7 @@ export interface MessageCatalog {
       readonly profileLabel: string;
       readonly builtInBadge: string;
       readonly customBadge: string;
+      readonly sessionBadge: string;
       readonly importButton: string;
       readonly exportButton: string;
       readonly renameButton: string;
@@ -1037,9 +1048,10 @@ export interface MessageCatalog {
     };
     readonly view: {
       readonly readOnlyNotice: string;
-      readonly sessionReadOnlyNotice: string;
       readonly duplicateButton: string;
       readonly duplicateProfileName: (profileName: string) => string;
+      readonly sessionNotice: string;
+      readonly savePermanentlyButton: string;
     };
   };
   readonly errors: {

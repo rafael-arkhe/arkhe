@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+import importlib.util
+import pathlib
+import sys
 import unittest
 
-from arkhe_validators import (
-    cluster_client,
-    governance_validators,
-    likelihood_analysis,
-    toon_ledger,
-)
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
+
+if importlib.util.find_spec("arkhe_validators") is not None:
+    from arkhe_validators import (
+        cluster_client,
+        governance_validators,
+        likelihood_analysis,
+        toon_ledger,
+    )
+else:
+    if GOVERNANCE_PY_DIR.is_dir() and str(GOVERNANCE_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
+
+    import cluster_client  # noqa: E402
+    import governance_validators  # noqa: E402
+    import likelihood_analysis  # noqa: E402
+    import toon_ledger  # noqa: E402
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):

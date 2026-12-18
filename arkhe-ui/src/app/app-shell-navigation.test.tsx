@@ -8,6 +8,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
+import { DEMO_GGUF_DIGEST_HEX, DEMO_GGUF_FILENAME } from './gguf-demo-fixture';
 import { TrustRootProvider } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import type {
@@ -17,7 +18,14 @@ import type {
   UpdateInstallResult,
   UpdateRelaunchResult,
 } from './updater-adapter';
-import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from './verify-adapter';
+import type {
+  GgufAttestationReport,
+  GgufStreamInspection,
+  OvbVerificationReport,
+  TrustRootValidation,
+  VerifyApi,
+  VerifyRequestOptions,
+} from './verify-adapter';
 
 function makeOvbReport(authorized: boolean): OvbVerificationReport {
   return {
@@ -58,16 +66,41 @@ function makeOvbReport(authorized: boolean): OvbVerificationReport {
 const {
   mockVerifyOvbBundle,
   mockValidateTrustRoot,
-  mockInspectGgufPrefix,
+  mockInspectGgufStream,
+  mockVerifyGgufAttestationDigest,
+  mockVerifyAttestation,
   mockUpdaterRuntimeAvailable,
   mockCheckForUpdate,
   mockInstallUpdate,
   mockRelaunchApp,
+  mockNativeInspectionAvailable,
+  mockSubscribeGgufFileDrop,
 } = vi.hoisted(() => ({
   mockVerifyOvbBundle:
-    vi.fn<(bytes: Uint8Array, trustRootJson?: string) => Promise<OvbVerificationReport>>(),
+    vi.fn<
+      (
+        bytes: Uint8Array,
+        trustRootJson?: string,
+        options?: VerifyRequestOptions,
+      ) => Promise<OvbVerificationReport>
+    >(),
   mockValidateTrustRoot: vi.fn<(json: string) => Promise<TrustRootValidation>>(),
-  mockInspectGgufPrefix: vi.fn(),
+  mockInspectGgufStream: vi.fn<(file: Blob) => Promise<GgufStreamInspection>>(),
+  mockVerifyGgufAttestationDigest: vi.fn<() => Promise<GgufAttestationReport>>(),
+  mockVerifyAttestation:
+    vi.fn<
+      (
+        attestationJson: string,
+        trustRootJson: string,
+      ) => Promise<{
+        ok: boolean;
+        sha256: boolean;
+        signature: boolean;
+        inclusion: boolean;
+        quorum: boolean;
+        error: string | null;
+      }>
+    >(),
   mockUpdaterRuntimeAvailable: vi.fn<() => boolean>(() => false),
   mockCheckForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
   mockInstallUpdate:
@@ -78,24 +111,24 @@ const {
       ) => Promise<UpdateInstallResult>
     >(),
   mockRelaunchApp: vi.fn<() => Promise<UpdateRelaunchResult>>(),
+  mockNativeInspectionAvailable: vi.fn<() => boolean>(() => true),
+  mockSubscribeGgufFileDrop: vi.fn<() => () => void>(() => () => undefined),
 }));
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
     async (): Promise<VerifyApi> => ({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
-      }),
+      verifyAttestation: (attestationJson: string, trustRootJson: string) =>
+        mockVerifyAttestation(attestationJson, trustRootJson),
       validateTrustRoot: (json: string) => mockValidateTrustRoot(json),
-      verifyOvbBundle: (bytes: Uint8Array, trustRootJson?: string) =>
-        mockVerifyOvbBundle(bytes, trustRootJson),
+      verifyOvbBundle: (
+        bytes: Uint8Array,
+        trustRootJson?: string,
+        options?: VerifyRequestOptions,
+      ) => mockVerifyOvbBundle(bytes, trustRootJson, options),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
-      inspectGgufPrefix: (...args: unknown[]) => mockInspectGgufPrefix(...args),
+      inspectGgufStream: (file: Blob) => mockInspectGgufStream(file),
+      verifyGgufAttestationDigest: () => mockVerifyGgufAttestationDigest(),
       dispose: () => undefined,
     }),
   ),
@@ -108,6 +141,15 @@ vi.mock('./updater-adapter', () => ({
     mockInstallUpdate(update, onProgress),
   relaunchApp: () => mockRelaunchApp(),
 }));
+
+vi.mock('./gguf-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./gguf-adapter')>();
+  return {
+    ...actual,
+    nativeInspectionAvailable: () => mockNativeInspectionAvailable(),
+    subscribeGgufFileDrop: () => mockSubscribeGgufFileDrop(),
+  };
+});
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
@@ -137,30 +179,62 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     mockVerifyOvbBundle.mockImplementation(async (_bytes, trustRootJson) =>
       makeOvbReport(trustRootJson !== OFFICIAL_RELEASE_TRUST_ROOT_JSON),
     );
-    mockInspectGgufPrefix.mockResolvedValue({
-      bytes: 190,
-      inspection_scope: 'full_file',
-      digest_hex: 'ad8b14728a8432b46013525ef47e1a0bae27859eff1ae46208f9ebe61b518327',
+    mockVerifyAttestation.mockResolvedValue({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
+    mockInspectGgufStream.mockResolvedValue({
+      bytes: 374,
+      digest_hex: DEMO_GGUF_DIGEST_HEX,
       header: {
         ok: true,
         magic_ok: true,
-        available_bytes: 190,
+        available_bytes: 374,
         version: 3,
-        tensor_count: 0,
-        metadata_kv_count: 4,
+        tensor_count: 4,
+        metadata_kv_count: 6,
         error: null,
       },
       metadata_entries: [
         { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
-        {
-          key: 'general.name',
-          value_type: 'string',
-          value: 'arkhe-sample-tiny-v3',
-          truncated: false,
-        },
       ],
       metadata_truncated: false,
       metadata_error: null,
+    });
+    mockVerifyGgufAttestationDigest.mockResolvedValue({
+      ok: true,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 374,
+        version: 3,
+        tensor_count: 4,
+        metadata_kv_count: 6,
+        error: null,
+      },
+      model_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      declared_payload_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      link: {
+        ok: true,
+        expected_hex: DEMO_GGUF_DIGEST_HEX,
+        computed_hex: DEMO_GGUF_DIGEST_HEX,
+        error: null,
+      },
+      payload_is_model: true,
+      binding_mode: 'full_payload',
+      attestation: {
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      },
+      error: null,
     });
   });
 
@@ -204,6 +278,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
 
     click(legacyTab as HTMLElement);
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
 
     // Clicking Legacy JSON again while already active keeps legacy-json selected
@@ -236,6 +311,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(mockVerifyOvbBundle).toHaveBeenCalledWith(
       expect.any(Blob),
       OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     // Click inline "Manage profiles" CTA inside untrusted-signer warning
@@ -246,6 +322,9 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     click(configureBtn as HTMLElement);
 
     // TrustRootDrawer opens in-place without leaving the verification view
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
     // Activate Dev Local preset -> OvbVerifierPanel automatically re-verifies and clears warning
@@ -260,7 +339,116 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     );
   });
 
-  it('renders nav-tab-gguf in the web shell, opens GgufWorkbenchView without browser fallback, and loads the sample fixture with export controls', async () => {
+  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+  });
+
+  it('exposes the GGUF tab in web mode without browser fallback gate and streams the bundled sample model', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => container.querySelector('[data-testid="nav-tab-gguf"]') !== null);
+
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    expect(ggufTab).not.toBeNull();
+    click(ggufTab as HTMLElement);
+
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
+    );
+    expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
+    expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
+
+    const loadSampleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-load-sample-gguf"]',
+    );
+    expect(loadSampleBtn).not.toBeNull();
+    click(loadSampleBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-active-model-name"]') !== null,
+    );
+
+    expect(mockInspectGgufStream).toHaveBeenCalledTimes(1);
+    expect(mockVerifyGgufAttestationDigest).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      DEMO_GGUF_FILENAME,
+    );
+    expect(container.querySelector('[data-testid="btn-export-gguf-sarif"]')).not.toBeNull();
+  });
+
+  it('unmounts ovb DOM on tab switch while keeping in-flight OVB verification alive and restoring verdict on return', async () => {
+    let resolveVerify!: (report: OvbVerificationReport) => void;
+    let capturedSignal: AbortSignal | undefined;
+    mockVerifyOvbBundle.mockImplementation(
+      (_bytes, _trustRootJson, options) =>
+        new Promise<OvbVerificationReport>((resolve) => {
+          capturedSignal = options?.signal;
+          resolveVerify = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => mockVerifyOvbBundle.mock.calls.length === 1);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
+
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    expect(legacyTab).not.toBeNull();
+    expect(ovbTab).not.toBeNull();
+
+    // Switch away while OVB verification is still in flight
+    click(legacyTab as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBeNull();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Complete verification while OvbVerifierPanel is unmounted
+    await act(async () => {
+      resolveVerify(makeOvbReport(true));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Return to OVB tab: completed verdict is rendered immediately without re-running verification
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
+    expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(1);
+  });
+
+  it('unmounts legacy-json DOM on tab switch and restores attestationJson, attachedFiles, and report on return', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -277,42 +465,62 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
     );
 
-    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
-    expect(ggufTab).not.toBeNull();
-
-    click(ggufTab as HTMLElement);
-    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
-    expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
-
-    const sampleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-load-sample-gguf"]',
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
     );
-    expect(sampleBtn).not.toBeNull();
-    click(sampleBtn as HTMLElement);
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    click(legacyTab as HTMLElement);
+
+    // Attach an attestation JSON file via FileDropzone
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const customAttestation = JSON.stringify({
+      payload_sha256_hex: 'aa'.repeat(32),
+      signature_hex: 'bb'.repeat(64),
+      signer_public_key_hex: 'cc'.repeat(32),
+    });
+    const attestationFile = new File([customAttestation], 'session-audit.json', {
+      type: 'application/json',
+    });
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true,
+      value: [attestationFile],
+    });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await waitForCondition(() =>
+      (container.querySelector('.app-intake__files')?.textContent ?? '').includes(
+        'session-audit.json',
+      ),
+    );
+
+    // Submit verification
+    const submitBtn = container.querySelector<HTMLButtonElement>(
+      'form.app-chamber__form button[type="submit"]',
+    );
+    expect(submitBtn).not.toBeNull();
+    click(submitBtn as HTMLElement);
 
     await waitForCondition(
-      () => container.querySelector('[data-testid="gguf-model-header"]') !== null,
+      () => container.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
-    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
-      'arkhe-sample-tiny-v3.gguf',
-    );
-    expect(container.querySelector('[data-testid="btn-gguf-export-csv"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-print"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-export-json"]')).not.toBeNull();
-  });
 
-  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    // Switch to OVB tab -> legacy DOM unmounts
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('form.app-chamber__form')).toBeNull();
+    expect(container.querySelector('[data-testid="legacy-attestation-report"]')).toBeNull();
+
+    // Switch back to legacy-json -> attachedFiles, attestationJson, and report rehydrate immediately
+    click(legacyTab as HTMLElement);
+    expect(container.querySelector('.app-intake__files')?.textContent).toContain(
+      'session-audit.json',
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>('#attestation');
+    expect(textarea?.value).toBe(customAttestation);
+    expect(container.querySelector('[data-testid="legacy-attestation-report"]')).not.toBeNull();
   });
 });
 
@@ -363,6 +571,14 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       error: null,
     });
     mockVerifyOvbBundle.mockResolvedValue(makeOvbReport(true));
+    mockVerifyAttestation.mockResolvedValue({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
     mockCheckForUpdate.mockResolvedValue({ kind: 'available', update: SAMPLE_UPDATE });
     mockInstallUpdate.mockResolvedValue({ kind: 'installed', update: SAMPLE_UPDATE });
     mockRelaunchApp.mockResolvedValue({ kind: 'relaunching' });
@@ -373,7 +589,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     window.localStorage.clear();
   });
 
-  it('keeps OVB and Legacy JSON TabPanels mounted in App, preserving DOM instance, edits, attached files, and report with hidden inactive panels', async () => {
+  it('unmounts inactive TabPanels in App while preserving OVB session, Legacy JSON edits, attached files, and report across tab switches', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -390,16 +606,11 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
     );
 
-    const ovbPanel = container.querySelector<HTMLElement>('#web-shell-panel-ovb');
-    const legacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
-    expect(ovbPanel).not.toBeNull();
-    expect(legacyPanel).not.toBeNull();
-    expect(ovbPanel?.hidden).toBe(false);
-    expect(legacyPanel?.hidden).toBe(true);
+    expect(container.querySelector('#web-shell-panel-ovb')).not.toBeNull();
+    expect(container.querySelector('#web-shell-panel-legacy-json')).toBeNull();
     expect(collectDuplicateIds(container)).toEqual([]);
 
-    const ovbDropzoneBefore = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
-    expect(ovbDropzoneBefore).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
     const initialVerifyCalls = mockVerifyOvbBundle.mock.calls.length;
 
     const legacyTab = container.querySelector<HTMLButtonElement>(
@@ -409,11 +620,11 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(legacyTab).not.toBeNull();
     expect(ovbTab).not.toBeNull();
 
-    // Switch to Legacy JSON -> OVB panel stays mounted and hidden
+    // Switch to Legacy JSON -> OVB panel unmounts cleanly
     click(legacyTab as HTMLElement);
-    expect(ovbPanel?.hidden).toBe(true);
-    expect(legacyPanel?.hidden).toBe(false);
-    expect(ovbDropzoneBefore?.isConnected).toBe(true);
+    expect(container.querySelector('#web-shell-panel-ovb')).toBeNull();
+    const legacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
+    expect(legacyPanel).not.toBeNull();
 
     // Attach a JSON attestation file, edit attestation JSON, and produce a verification report
     const fileInput = legacyPanel?.querySelector<HTMLInputElement>('input[type="file"]');
@@ -455,28 +666,35 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch back to OVB -> exact OVB DOM instance preserved, no re-verification
+    // Switch back to OVB -> legacy panel unmounts, OVB verdict rehydrates with no re-verification
     click(ovbTab as HTMLElement);
-    expect(ovbPanel?.hidden).toBe(false);
-    expect(legacyPanel?.hidden).toBe(true);
-    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBe(ovbDropzoneBefore);
+    expect(container.querySelector('#web-shell-panel-ovb')).not.toBeNull();
+    expect(container.querySelector('#web-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
     expect(mockVerifyOvbBundle.mock.calls.length).toBe(initialVerifyCalls);
 
     // Switch back to Legacy JSON -> edited JSON, attached file, and report remain intact
     click(legacyTab as HTMLElement);
-    expect(legacyPanel?.hidden).toBe(false);
-    expect(legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation')?.value).toBe(editedJson);
-    expect(legacyPanel?.querySelector('.app-intake__file-name')?.textContent).toBe(
+    const remountedLegacyPanel = container.querySelector<HTMLElement>(
+      '#web-shell-panel-legacy-json',
+    );
+    expect(remountedLegacyPanel).not.toBeNull();
+    expect(remountedLegacyPanel?.querySelector<HTMLTextAreaElement>('#attestation')?.value).toBe(
+      editedJson,
+    );
+    expect(remountedLegacyPanel?.querySelector('.app-intake__file-name')?.textContent).toBe(
       'custom-attestation.json',
     );
-    expect(legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]')).not.toBeNull();
+    expect(
+      remountedLegacyPanel?.querySelector('[data-testid="legacy-attestation-report"]'),
+    ).not.toBeNull();
     expect(collectDuplicateIds(container)).toEqual([]);
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
   });
 
-  it('keeps all workflow TabPanels mounted in DesktopApp without auto-checking updates, preserving OVB, Legacy JSON, and in-flight update state', async () => {
+  it('unmounts inactive workflow TabPanels in DesktopApp without auto-checking updates, preserving OVB, Legacy JSON, and in-flight update state', async () => {
     let resolveCheck!: (value: UpdateCheck) => void;
     mockCheckForUpdate.mockImplementation(
       () =>
@@ -511,25 +729,16 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
     );
 
-    // Offline-first guarantee: mounting UpdatesView in a hidden TabPanel triggers zero update checks
+    // Offline-first guarantee: mounting UpdatesSessionProvider triggers zero update checks
     expect(mockCheckForUpdate).not.toHaveBeenCalled();
 
-    const ovbPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-ovb');
-    const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
-    const ggufPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-gguf');
-    const updatesPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
-    expect(ovbPanel).not.toBeNull();
-    expect(legacyPanel).not.toBeNull();
-    expect(ggufPanel).not.toBeNull();
-    expect(updatesPanel).not.toBeNull();
-    expect(ovbPanel?.hidden).toBe(false);
-    expect(legacyPanel?.hidden).toBe(true);
-    expect(ggufPanel?.hidden).toBe(true);
-    expect(updatesPanel?.hidden).toBe(true);
+    expect(container.querySelector('#desktop-shell-panel-ovb')).not.toBeNull();
+    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector('#desktop-shell-panel-gguf')).toBeNull();
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
     expect(collectDuplicateIds(container)).toEqual([]);
 
-    const ovbDropzoneBefore = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
-    expect(ovbDropzoneBefore).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
     const initialVerifyCalls = mockVerifyOvbBundle.mock.calls.length;
 
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
@@ -543,9 +752,11 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Switch OVB -> Legacy JSON, edit JSON and submit report
     click(legacyTab as HTMLElement);
-    expect(ovbPanel?.hidden).toBe(true);
-    expect(legacyPanel?.hidden).toBe(false);
+    expect(container.querySelector('#desktop-shell-panel-ovb')).toBeNull();
+    const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
+    expect(legacyPanel).not.toBeNull();
 
+    await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
     const attestationTextarea = legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation');
     expect(attestationTextarea).not.toBeNull();
     const desktopEditedJson = JSON.stringify({ desktopEdited: true });
@@ -557,25 +768,34 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch Legacy JSON -> GGUF -> Legacy JSON -> state preserved
+    // Switch Legacy JSON -> GGUF -> Legacy JSON -> state preserved across unmount/remount
     click(ggufTab as HTMLElement);
-    expect(ggufPanel?.hidden).toBe(false);
-    expect(legacyPanel?.hidden).toBe(true);
+    expect(container.querySelector('#desktop-shell-panel-gguf')).not.toBeNull();
+    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
 
     click(legacyTab as HTMLElement);
-    expect(legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation')?.value).toBe(
+    const remountedLegacyPanel = container.querySelector<HTMLElement>(
+      '#desktop-shell-panel-legacy-json',
+    );
+    expect(remountedLegacyPanel?.querySelector<HTMLTextAreaElement>('#attestation')?.value).toBe(
       desktopEditedJson,
     );
-    expect(legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]')).not.toBeNull();
+    expect(
+      remountedLegacyPanel?.querySelector('[data-testid="legacy-attestation-report"]'),
+    ).not.toBeNull();
 
-    // Switch back to OVB -> exact DOM instance preserved, no re-verification
+    // Switch back to OVB -> verdict preserved without re-verification
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBe(ovbDropzoneBefore);
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
     expect(mockVerifyOvbBundle.mock.calls.length).toBe(initialVerifyCalls);
 
     // Switch to Updates, start checkForUpdate, switch away to OVB while in flight
     click(updatesTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(false);
+    const updatesPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
+    expect(updatesPanel).not.toBeNull();
+    await waitForCondition(
+      () => updatesPanel?.querySelector('[data-testid="btn-check-updates"]') !== null,
+    );
     const checkBtn = updatesPanel?.querySelector<HTMLButtonElement>(
       '[data-testid="btn-check-updates"]',
     );
@@ -584,9 +804,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
 
     click(ovbTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(true);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
 
-    // Resolve checkForUpdate while Updates tab is hidden
+    // Resolve checkForUpdate while Updates tab is unmounted
     await act(async () => {
       resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
       await Promise.resolve();
@@ -595,14 +815,15 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Return to Updates -> checkResult is preserved and install button is ready
     click(updatesTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(false);
-    const startInstallBtn = updatesPanel?.querySelector<HTMLButtonElement>(
+    const updatesAfterCheck = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
+    expect(updatesAfterCheck).not.toBeNull();
+    const startInstallBtn = updatesAfterCheck?.querySelector<HTMLButtonElement>(
       '[data-testid="btn-start-install"]',
     );
     expect(startInstallBtn).not.toBeNull();
     click(startInstallBtn as HTMLElement);
 
-    const confirmInstallBtn = updatesPanel?.querySelector<HTMLButtonElement>(
+    const confirmInstallBtn = updatesAfterCheck?.querySelector<HTMLButtonElement>(
       '[data-testid="btn-confirm-install"]',
     );
     expect(confirmInstallBtn).not.toBeNull();
@@ -611,9 +832,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Switch away to OVB during download & install
     click(ovbTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(true);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
 
-    // Emit download progress while Updates tab is hidden
+    // Emit download progress while Updates tab is unmounted
     await act(async () => {
       emitProgress?.({
         phase: 'downloading',
@@ -625,15 +846,18 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Return to Updates mid-download -> progress state is preserved
     click(updatesTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(false);
-    expect(updatesPanel?.querySelector('[data-testid="update-install-progress"]')).not.toBeNull();
-    const progressEl = updatesPanel?.querySelector<HTMLProgressElement>('progress');
+    const updatesMidDownload = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
+    expect(updatesMidDownload).not.toBeNull();
+    expect(
+      updatesMidDownload?.querySelector('[data-testid="update-install-progress"]'),
+    ).not.toBeNull();
+    const progressEl = updatesMidDownload?.querySelector<HTMLProgressElement>('progress');
     expect(progressEl?.value).toBe(512);
     expect(progressEl?.max).toBe(1024);
 
-    // Switch back to OVB and finish install while Updates tab is hidden
+    // Switch back to OVB and finish install while Updates tab is unmounted
     click(ovbTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(true);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
 
     await act(async () => {
       resolveInstall({ kind: 'installed', update: SAMPLE_UPDATE });
@@ -643,12 +867,118 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Return to Updates -> installed notice and Restart now action are ready
     click(updatesTab as HTMLElement);
-    expect(updatesPanel?.hidden).toBe(false);
-    expect(updatesPanel?.querySelector('[data-testid="update-installed-notice"]')).not.toBeNull();
-    expect(updatesPanel?.querySelector('[data-testid="btn-restart-now"]')).not.toBeNull();
+    const updatesInstalled = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
+    expect(updatesInstalled).not.toBeNull();
+    expect(
+      updatesInstalled?.querySelector('[data-testid="update-installed-notice"]'),
+    ).not.toBeNull();
+    expect(updatesInstalled?.querySelector('[data-testid="btn-restart-now"]')).not.toBeNull();
     expect(collectDuplicateIds(container)).toEqual([]);
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
+  });
+
+  it('defers hidden tab mount effects until first visit and preserves state afterward', async () => {
+    mockNativeInspectionAvailable.mockReturnValue(true);
+    mockUpdaterRuntimeAvailable.mockReturnValue(true);
+    let resolveCheck!: (result: UpdateCheck) => void;
+    mockCheckForUpdate.mockImplementation(
+      () =>
+        new Promise<UpdateCheck>((resolve) => {
+          resolveCheck = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    // Hidden GGUF tab must not register native file drop listeners on startup.
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(0);
+
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    const updatesTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-updates"]',
+    );
+    // Visiting GGUF for the first time mounts GgufWorkbenchView and subscribes once.
+    click(ggufTab as HTMLElement);
+    await waitForCondition(() => mockSubscribeGgufFileDrop.mock.calls.length === 1);
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#desktop-shell-panel-gguf')).not.toBeNull();
+
+    // Visiting Legacy JSON mounts it and preserves edits across tab switches via VerificationSessionProvider.
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '#desktop-shell-panel-legacy-json #attestation',
+    );
+    expect(textarea).not.toBeNull();
+    const editedValue = JSON.stringify({ lazyPreserved: true });
+    setTextareaValue(textarea as HTMLTextAreaElement, editedValue);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    expect(
+      container.querySelector<HTMLTextAreaElement>('#desktop-shell-panel-legacy-json #attestation')
+        ?.value,
+    ).toBe(editedValue);
+
+    // Visiting Updates mounts it and preserves in-flight checkForUpdate across tab switches via UpdatesSessionProvider.
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+        ) !== null,
+    );
+    click(
+      container.querySelector(
+        '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+      ) as HTMLElement,
+    );
+    expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+
+    await act(async () => {
+      resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-start-install"]',
+        ) !== null,
+    );
+    expect(
+      container.querySelector('#desktop-shell-panel-updates [data-testid="btn-start-install"]'),
+    ).not.toBeNull();
   });
 });
