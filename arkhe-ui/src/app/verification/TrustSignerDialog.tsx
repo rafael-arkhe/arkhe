@@ -1,4 +1,4 @@
-import { Button, DigestField } from '@arkhe/ui';
+import { Button, DigestField, Input } from '@arkhe/ui';
 import { AlertCircle, Info, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
@@ -344,10 +344,9 @@ export function TrustSignerDialog({
                 <label htmlFor={profileNameId} className="ovb-trust-signer-modal__label">
                   {m.profileNameLabel}
                 </label>
-                <input
+                <Input
                   id={profileNameId}
                   type="text"
-                  className="ovb-trust-signer-modal__input"
                   data-testid="trust-signer-profile-name-input"
                   value={profileName}
                   placeholder={m.profileNamePlaceholder}
