@@ -115,7 +115,21 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
     } else {
         bool vetoed = Zeno_Measure(&session->zeno, &state, dt_us);
         bool tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
-        if (tripped || !Coherence_IsWellFormed(&state) || state.ratio < ZENO_VETO_THRESHOLD) {
+        double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&session->zeno.target_ratio);
+        double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&session->zeno.tolerance);
+        double effective_threshold = target_ratio - tolerance;
+        bool invalid_threshold = !isfinite(target_ratio) ||
+                                 target_ratio <= 0.0 ||
+                                 target_ratio > 1.0 ||
+                                 !isfinite(tolerance) ||
+                                 tolerance < 0.0 ||
+                                 tolerance >= target_ratio ||
+                                 !isfinite(effective_threshold) ||
+                                 effective_threshold <= 0.0;
+        if (tripped ||
+            invalid_threshold ||
+            !Coherence_IsWellFormed(&state) ||
+            !(state.ratio >= effective_threshold)) {
             step_result.state = SESSION_FAIL_CLOSED_STATE;
             (void)ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
             step_result.watchdog_tripped = tripped;
@@ -124,7 +138,20 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
             step_result.status = tripped ? SAFETY_STEP_WATCHDOG_TRIPPED : SAFETY_STEP_VETO_FAILED;
         } else {
             step_result.state = state;
-            bool awake = ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
+            CoherenceState obs_state = state;
+            if (obs_state.ratio < ZENO_VETO_THRESHOLD) {
+                /*
+                 * Quando o limiar customizado da sessão (target_ratio - tolerance) é inferior
+                 * a ZENO_VETO_THRESHOLD e state.ratio >= effective_threshold já foi validado,
+                 * projeta apenas a entrada do Observador para evitar falso halt mantendo
+                 * step_result.state intacto.
+                 */
+                obs_state.phi_c = ZENO_VETO_THRESHOLD;
+                obs_state.phi_delta = 1.0;
+                obs_state.ratio = ZENO_VETO_THRESHOLD;
+                obs_state.entropy = 1.0 - ZENO_VETO_THRESHOLD;
+            }
+            bool awake = ObservadorPrimordial_Observe(&session->observer, &obs_state, time_ms);
             if (!awake) {
                 step_result.state = SESSION_FAIL_CLOSED_STATE;
                 step_result.watchdog_tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);

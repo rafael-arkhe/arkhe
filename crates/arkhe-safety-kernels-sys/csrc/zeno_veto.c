@@ -195,6 +195,12 @@ static void Coherence_Evolve(CoherenceState *coh, uint32_t dt_us) {
 
 static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
     if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        *coh = ZENO_FAIL_CLOSED_STATE;
+        SAFETY_SEQ_WRITE_BEGIN(&zeno->seq);
+        SAFETY_ATOMIC_STORE_DOUBLE(&zeno->phi_c, coh->phi_c);
+        SAFETY_ATOMIC_STORE_DOUBLE(&zeno->phi_delta, coh->phi_delta);
+        SAFETY_ATOMIC_STORE_DOUBLE(&zeno->ratio, coh->ratio);
+        SAFETY_SEQ_WRITE_END(&zeno->seq);
         return true;
     }
 
@@ -428,16 +434,48 @@ bool Zeno_RunCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles,
     if (zeno == NULL || coh == NULL) {
         return false;
     }
-    Zeno_Init(zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, coh);
+    if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        *coh = ZENO_FAIL_CLOSED_STATE;
+        return false;
+    }
+    double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->target_ratio);
+    double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->tolerance);
+    if (!isfinite(target_ratio) || target_ratio <= 0.0 || target_ratio > 1.0 ||
+        !isfinite(tolerance) || tolerance < 0.0 || tolerance >= target_ratio) {
+        *coh = ZENO_FAIL_CLOSED_STATE;
+        return false;
+    }
 
     for (uint32_t i = 0; i < total_cycles; i++) {
         (void)Zeno_Measure(zeno, coh, dt_us);
         if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+            *coh = ZENO_FAIL_CLOSED_STATE;
             return false;
         }
     }
 
     return true;
+}
+
+bool Zeno_IsWatchdogTripped(const ZenoState *zeno) {
+    if (zeno == NULL) {
+        return true;
+    }
+    return SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped);
+}
+
+uint64_t Zeno_GetMeasurementCount(const ZenoState *zeno) {
+    if (zeno == NULL) {
+        return 0ULL;
+    }
+    return SAFETY_ATOMIC_LOAD_U64(&zeno->measurement_count);
+}
+
+uint64_t Zeno_GetVetoCount(const ZenoState *zeno) {
+    if (zeno == NULL) {
+        return 0ULL;
+    }
+    return SAFETY_ATOMIC_LOAD_U64(&zeno->veto_count);
 }
 
 /* ==========================================================================
@@ -751,11 +789,13 @@ void test_watchdog_fault_reporting(void) {
     CoherenceState coh;
 
     /* Intervalo curto (dt_us=1): ciclos concluem sem disparo do watchdog */
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
     bool ok = Zeno_RunCycles(&zeno, &coh, 2000, 1);
     assert(ok == true);
     assert(zeno.watchdog_tripped == false);
 
     /* Intervalo longo (dt_us=100): vetos contínuos exaurem watchdog e retornam false */
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
     bool failed = Zeno_RunCycles(&zeno, &coh, 20000, 100);
     assert(failed == false);
     assert(zeno.watchdog_tripped == true);
@@ -938,6 +978,7 @@ void test_short_watchdog_trip(void) {
     CoherenceState coh;
 
     /* Vetos consecutivos sustentados devem disparar o watchdog em poucos ciclos */
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
     bool ok = Zeno_RunCycles(&zeno, &coh, 64, 100);
     assert(ok == false);
     assert(zeno.watchdog_tripped == true);
@@ -1141,7 +1182,7 @@ void test_zeno_measure_watchdog_and_input_guards(void) {
     CoherenceState coh;
     Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
 
-    /* Watchdog disparado em Zeno_Measure deve retornar true imediatamente sem evoluir nem reconstruir */
+    /* Watchdog disparado em Zeno_Measure deve falhar fechado zerando *coh e sincronizando zeno */
     coh.phi_c = 0.40;
     coh.phi_delta = 1.00;
     coh.ratio = 0.40;
@@ -1154,7 +1195,10 @@ void test_zeno_measure_watchdog_and_input_guards(void) {
     assert(zeno.measurement_count == prev_meas);
     assert(zeno.veto_count == prev_veto);
     assert(zeno.history_ptr == prev_ptr);
-    assert(coh.phi_c == 0.40 && coh.ratio == 0.40 && coh.entropy == 0.60);
+    assert(coh.phi_c == 0.0 && coh.phi_delta == 1.0 && coh.ratio == 0.0 && coh.entropy == 1.0);
+    assert(SAFETY_ATOMIC_LOAD_DOUBLE(&zeno.phi_c) == 0.0 &&
+           SAFETY_ATOMIC_LOAD_DOUBLE(&zeno.phi_delta) == 1.0 &&
+           SAFETY_ATOMIC_LOAD_DOUBLE(&zeno.ratio) == 0.0);
     zeno.watchdog_tripped = false;
 
     /* ratio ou entropy fora de [0.0, 1.0] ou não-finitos devem ativar veto mesmo com phi_c/phi_delta válidos */
