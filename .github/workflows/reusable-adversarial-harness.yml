@@ -82,8 +82,6 @@ jobs:
           repository: rafael-arkhe/arkhe
           ref: ${{ steps.harness.outputs.ref }}
           path: .adversarial-harness-tools
-          sparse-checkout: |
-            tools/adversarial_harness
           persist-credentials: false
 
       - name: Run deterministic offline adversarial harness
