@@ -84,6 +84,32 @@ pub enum SafetyVetoStatus {
     Failed = 2,
 }
 
+/// Status de retorno de um passo da sessão unificada (`SafetyStepStatus` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafetyStepStatus {
+    Ok = 0,
+    VetoRecovered = 1,
+    VetoFailed = 2,
+    InvalidInput = 3,
+    WatchdogTripped = 4,
+    Contended = 5,
+    Uninitialized = 6,
+}
+
+/// Resultado de um passo da sessão unificada (`SafetyStepResult` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SafetyStepResult {
+    pub state: CoherenceState,
+    pub status: SafetyStepStatus,
+    pub watchdog_tripped: bool,
+    pub is_awake: bool,
+    pub halted: bool,
+    pub veto_count: u64,
+    pub measurement_count: u64,
+}
+
 /// Callback C de veto compartilhado (`SafetyVetoCallback` em `safety_kernel_contract.h`).
 pub type SafetyVetoCallback =
     unsafe extern "C" fn(ctx: *mut c_void, state: *mut CoherenceState) -> SafetyVetoStatus;
@@ -155,6 +181,28 @@ pub mod ffi {
             size: u32,
         ) -> u32;
         pub fn Zeno_IsInZenoRegime(zeno: *const ZenoState, coh: *const CoherenceState) -> bool;
+        pub fn Zeno_IsWatchdogTripped(zeno: *const ZenoState) -> bool;
+        pub fn Zeno_GetMeasurementCount(zeno: *const ZenoState) -> u64;
+        pub fn Zeno_GetVetoCount(zeno: *const ZenoState) -> u64;
+
+        // safety_kernel_session.c
+        pub fn SafetyKernelSession_Size() -> usize;
+        pub fn SafetyKernelSession_Init(
+            session: *mut c_void,
+            target_ratio: f64,
+            tolerance: f64,
+            init_coh: *mut CoherenceState,
+        );
+        pub fn SafetyKernelSession_Step(
+            session: *mut c_void,
+            state: CoherenceState,
+            time_ms: f64,
+            dt_us: u32,
+        ) -> SafetyStepResult;
+        pub fn SafetyKernelSession_IsWatchdogTripped(session: *const c_void) -> bool;
+        pub fn SafetyKernelSession_IsAwake(session: *const c_void) -> bool;
+        pub fn SafetyKernelSession_GetVetoCount(session: *const c_void) -> u64;
+        pub fn SafetyKernelSession_GetMeasurementCount(session: *const c_void) -> u64;
 
         // observador_primordial.c
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
@@ -261,6 +309,11 @@ impl ZenoKernel {
         unsafe { ffi::Zeno_IsInZenoRegime(self.state.as_ref(), coh) }
     }
 
+    /// Indica se o watchdog (Z5) foi disparado.
+    pub fn watchdog_tripped(&self) -> bool {
+        todo!("implementado no commit de FFI Rust")
+    }
+
     /// Total de medições realizadas.
     pub fn measurement_count(&self) -> u64 {
         self.state.measurement_count
@@ -269,6 +322,53 @@ impl ZenoKernel {
     /// Total de vetos acionados.
     pub fn veto_count(&self) -> u64 {
         self.state.veto_count
+    }
+}
+
+/// Sessão unificada fail-closed dos kernels de segurança (`safety_kernel_session.c`).
+///
+/// Armazena a estrutura opaca `SafetyKernelSession` em um buffer alinhado (`Box<[u64]>`)
+/// dimensionado por `SafetyKernelSession_Size()`.
+pub struct SafetyKernelSession {
+    #[allow(dead_code)]
+    storage: Box<[u64]>,
+}
+
+// SAFETY: O buffer opaco pertence exclusivamente a esta instância (sem aliasing) e o
+// kernel C sincroniza acesso concorrente via trava atômica de sessão (`is_processing`)
+// e acessores atômicos (`SAFETY_ATOMIC_LOAD_*`).
+unsafe impl Send for SafetyKernelSession {}
+unsafe impl Sync for SafetyKernelSession {}
+
+impl SafetyKernelSession {
+    /// Cria e inicializa uma sessão unificada com `target_ratio` e `tolerance` configurados.
+    pub fn new(_target_ratio: f64, _tolerance: f64) -> Self {
+        todo!("implementado no commit de FFI Rust")
+    }
+
+    /// Executa um passo unificado fail-closed da sessão.
+    pub fn step(&mut self, _state: CoherenceState, _time_ms: f64, _dt_us: u32) -> SafetyStepResult {
+        todo!("implementado no commit de FFI Rust")
+    }
+
+    /// Indica se o watchdog persistente da sessão foi disparado.
+    pub fn is_watchdog_tripped(&self) -> bool {
+        todo!("implementado no commit de FFI Rust")
+    }
+
+    /// Indica se o observador da sessão está desperto.
+    pub fn is_awake(&self) -> bool {
+        todo!("implementado no commit de FFI Rust")
+    }
+
+    /// Retorna o total acumulado de vetos na sessão.
+    pub fn veto_count(&self) -> u64 {
+        todo!("implementado no commit de FFI Rust")
+    }
+
+    /// Retorna o total acumulado de medições na sessão.
+    pub fn measurement_count(&self) -> u64 {
+        todo!("implementado no commit de FFI Rust")
     }
 }
 
