@@ -68,6 +68,18 @@ structure SeamS6State where
   quorumDigestPresent : Bool := true
   deriving Repr, DecidableEq, BEq
 
+/-- Estado do portão de identidade OpenAC+ G0 (`ActionGate._verifyIdentityG0` e
+    `ActionGate._consumeIdentityG0`). -/
+structure OpenACIdentityState where
+  openACRequired : Bool := false
+  hasIdentity : Bool := false
+  verifierConfigured : Bool := true
+  verifyValid : Bool := true
+  verifyFailureReason : ReasonCode := .REJECTED_INVALID_IDENTITY_PROOF
+  consumeValid : Bool := true
+  consumeFailureReason : ReasonCode := .REJECTED_IDENTITY_NULLIFIER_REPLAY
+  deriving Repr, DecidableEq, BEq
+
 /-- Requisição de preflight e execução submetida ao `ActionGate`. -/
 structure ActionRequest where
   nowTs : Nat
@@ -75,6 +87,7 @@ structure ActionRequest where
   modelId : ModelId
   prompt : Prompt
   nonce : Nat
+  openAC : OpenACIdentityState := {}
   seamS6 : SeamS6State := {}
   signature : SignatureCheck
   trust : TrustCheck
@@ -93,6 +106,32 @@ structure GateReceipt where
   windowActionCount : Nat
   answer : Option Answer
   deriving Repr, DecidableEq, BEq
+
+/-- Etapa 0 (OpenAC+ G0): verifica prova de identidade em modo fail-closed estritamente
+    ANTES da Etapa 1 (`SafetyPlane.evaluateAction`), conforme `ActionGate._verifyIdentityG0`. -/
+def verifyIdentityG0 (g0 : OpenACIdentityState) : Bool × ReasonCode :=
+  if !(g0.openACRequired || g0.hasIdentity) then
+    (true, .APPROVED)
+  else if !g0.hasIdentity then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.verifierConfigured then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.verifyValid then
+    (false, if g0.verifyFailureReason == .APPROVED then .REJECTED_INVALID_IDENTITY_PROOF else g0.verifyFailureReason)
+  else
+    (true, .APPROVED)
+
+/-- Etapa 7 (OpenAC+ G0): consome atomicamente o nullifier de identidade estritamente
+    ANTES de `IChatModel.chat`, conforme `ActionGate._consumeIdentityG0`. -/
+def consumeIdentityG0 (g0 : OpenACIdentityState) : Bool × ReasonCode :=
+  if !(g0.openACRequired || g0.hasIdentity) then
+    (true, .APPROVED)
+  else if !g0.verifierConfigured then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.consumeValid then
+    (false, if g0.consumeFailureReason == .APPROVED then .REJECTED_INVALID_IDENTITY_PROOF else g0.consumeFailureReason)
+  else
+    (true, .APPROVED)
 
 /-- Etapa 0.5 (Seam S6): avalia enforcement constitucional L7 e âncora axiomática em modo fail-closed. -/
 def evaluateSeamS6 (s6 : SeamS6State) : Bool × ReasonCode :=
@@ -186,69 +225,81 @@ def mkRejectedReceipt
     windowActionCount := windowActionCount
     answer := none }
 
-/-- Pipeline completo de 7 etapas (`ActionGate._preflightAndExecute`, `ActionGate.sol:L495-L649`):
-    1. `safetyPlane.evaluateAction` (`ActionGate.sol:L500`, propagando `sp'`)
-    2. Assinatura e low-s (`checkSignature`, `ActionGate.sol:L788`)
-    3. Decaimento de confiança (`checkTrust`, `ActionGate.sol:L724-L749`)
+/-- Pipeline completo fail-closed (`ActionGate._preflightAndExecute`):
+    0. OpenAC+ G0 (`verifyIdentityG0`, estritamente antes da Etapa 1)
+    0.5. Seam S6 (`evaluateSeamS6`)
+    1. `safetyPlane.evaluateAction` (propagando `sp'`, incluindo `require_registered_claim`)
+    2. Assinatura e low-s (`checkSignature`)
+    3. Decaimento de confiança (`checkTrust`)
     4. Nonce estritamente monotônico (`req.nonce > prevNonce`)
-    5. Capacidades e pinagem de skill Aegis (`checkSkillPin`, `ActionGate.sol:L767-L786`)
-    6. Resolução no `ModelRegistry` (`registry.resolve req.modelId`)
-    7. Ciclo de vida do esquema de prova e duplo fator ZK + TEE (`checkModelProofScheme`, `ActionGate.sol:L957-L974`)
-    Somente com aprovação em todas as 7 etapas atualiza `lastNonce` e chama `IChatModel.chat`. -/
+    5. Capacidades e pinagem de skill Aegis (`checkSkillPin`)
+    6. Resolução no `ModelRegistry` (`registry.resolve req.modelId`) e esquema de prova (`checkModelProofScheme`)
+    7. Consumo atômico de nullifier G0 (`consumeIdentityG0`) antes de `IChatModel.chat`.
+    Somente com aprovação em todas as etapas atualiza `lastNonce` e chama `IChatModel.chat`. -/
 def executeAction
     (registry : ModelRegistry)
     (safetyPlane : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest) : GateReceipt :=
-  -- 0.5. Seam S6 (enforcement constitucional L7 fail-closed, precedência antes de M1)
-  let (s6Ok, s6Reason) := evaluateSeamS6 req.seamS6
-  if !s6Ok then
-    mkRejectedReceipt s6Reason prevNonce safetyPlane.window_action_count
+  -- 0. OpenAC+ G0 (estritamente antes de Seam S6 e SafetyPlane.evaluateAction)
+  let (g0Ok, g0Reason) := verifyIdentityG0 req.openAC
+  if !g0Ok then
+    mkRejectedReceipt g0Reason prevNonce safetyPlane.window_action_count
   else
-    -- 1. SafetyPlane (com efeito colateral de janela propagado em `sp'`)
-    let (safetyOk, safetyReason, sp') :=
-      safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId
-    if !safetyOk then
-      mkRejectedReceipt safetyReason prevNonce sp'.window_action_count
+    -- 0.5. Seam S6 (enforcement constitucional L7 fail-closed, precedência antes de M1)
+    let (s6Ok, s6Reason) := evaluateSeamS6 req.seamS6
+    if !s6Ok then
+      mkRejectedReceipt s6Reason prevNonce safetyPlane.window_action_count
     else
-      -- 2. Signature & low-s
-      let (sigOk, sigReason) := checkSignature req.signature
-      if !sigOk then
-        mkRejectedReceipt sigReason prevNonce sp'.window_action_count
+      -- 1. SafetyPlane (com efeito colateral de janela propagado em `sp'`)
+      let (safetyOk, safetyReason, sp') :=
+        safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId
+      if !safetyOk then
+        mkRejectedReceipt safetyReason prevNonce sp'.window_action_count
       else
-        -- 3. Trust decay
-        let (trustOk, trustReason) := checkTrust req.trust req.nowTs
-        if !trustOk then
-          mkRejectedReceipt trustReason prevNonce sp'.window_action_count
+        -- 2. Signature & low-s
+        let (sigOk, sigReason) := checkSignature req.signature
+        if !sigOk then
+          mkRejectedReceipt sigReason prevNonce sp'.window_action_count
         else
-          -- 4. Monotonic nonce
-          if req.nonce <= prevNonce then
-            mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count
+          -- 3. Trust decay
+          let (trustOk, trustReason) := checkTrust req.trust req.nowTs
+          if !trustOk then
+            mkRejectedReceipt trustReason prevNonce sp'.window_action_count
           else
-            -- 5. Capabilities & Aegis skill pin
-            let (skillOk, skillReason) :=
-              checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin
-            if !skillOk then
-              mkRejectedReceipt skillReason prevNonce sp'.window_action_count
+            -- 4. Monotonic nonce
+            if req.nonce <= prevNonce then
+              mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count
             else
-              -- 6. ModelRegistry.resolve
-              match registry.resolve req.modelId with
-              | none =>
-                mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce sp'.window_action_count
-              | some entry =>
-                -- 7. Proof scheme & dual-factor TEE/ZK
-                let (schemeOk, schemeReason) :=
-                  checkModelProofScheme registry entry req.nowTs req.dualFactor
-                if !schemeOk then
-                  mkRejectedReceipt schemeReason prevNonce sp'.window_action_count
-                else
-                  let ans := entry.model.chat req.prompt
-                  { approved := true
-                    reasonCode := .APPROVED
-                    chat_calls := 1
-                    lastNonce := req.nonce
-                    windowActionCount := sp'.window_action_count
-                    answer := some ans }
+              -- 5. Capabilities & Aegis skill pin
+              let (skillOk, skillReason) :=
+                checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin
+              if !skillOk then
+                mkRejectedReceipt skillReason prevNonce sp'.window_action_count
+              else
+                -- 6. ModelRegistry.resolve
+                match registry.resolve req.modelId with
+                | none =>
+                  mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce sp'.window_action_count
+                | some entry =>
+                  -- 6b. Proof scheme & dual-factor TEE/ZK
+                  let (schemeOk, schemeReason) :=
+                    checkModelProofScheme registry entry req.nowTs req.dualFactor
+                  if !schemeOk then
+                    mkRejectedReceipt schemeReason prevNonce sp'.window_action_count
+                  else
+                    -- 7. Consumo atômico do nullifier OpenAC+ G0 antes de IChatModel.chat
+                    let (g0Consumed, g0ConsumeReason) := consumeIdentityG0 req.openAC
+                    if !g0Consumed then
+                      mkRejectedReceipt g0ConsumeReason prevNonce sp'.window_action_count
+                    else
+                      let ans := entry.model.chat req.prompt
+                      { approved := true
+                        reasonCode := .APPROVED
+                        chat_calls := 1
+                        lastNonce := req.nonce
+                        windowActionCount := sp'.window_action_count
+                        answer := some ans }
 
 /-- Alias canônico alinhado a `ActionGate._preflightAndExecute`. -/
 abbrev preflightAndExecute := executeAction
@@ -352,15 +403,19 @@ theorem non_approved_blocks_chat_and_preserves_nonce
           · simp [mkRejectedReceipt]
           · split
             · simp [mkRejectedReceipt]
-            · cases h_res : registry.resolve req.modelId with
-              | none =>
-                simp [mkRejectedReceipt]
-              | some entry =>
-                simp only [h_res] at h_not_approved ⊢
-                split
-                · simp [mkRejectedReceipt]
-                · rename_i h0 h1 h2 h3 h4 h5 h6
-                  simp [h0, h1, h2, h3, h4, h5, h6] at h_not_approved
+            · split
+              · simp [mkRejectedReceipt]
+              · cases h_res : registry.resolve req.modelId with
+                | none =>
+                  simp [mkRejectedReceipt]
+                | some entry =>
+                  simp only [h_res] at h_not_approved ⊢
+                  split
+                  · simp [mkRejectedReceipt]
+                  · split
+                    · simp [mkRejectedReceipt]
+                    · rename_i h0 h05 h1 h2 h3 h4 h5 h6 h7
+                      simp [h0, h05, h1, h2, h3, h4, h5, h6, h7] at h_not_approved
 
 /-- Invariante dual: o recebimento de `approved = true` equivale a `chat_calls = 1` e `reasonCode = APPROVED`. -/
 theorem executeAction_approved_implies_single_chat_call
@@ -385,15 +440,61 @@ theorem executeAction_approved_implies_single_chat_call
           · simp [mkRejectedReceipt] at h_ok
           · split at h_ok
             · simp [mkRejectedReceipt] at h_ok
-            · cases h_res : registry.resolve req.modelId with
-              | none =>
-                simp [h_res, mkRejectedReceipt] at h_ok
-              | some entry =>
-                simp only [h_res] at h_ok ⊢
-                split at h_ok
-                · simp [mkRejectedReceipt] at h_ok
-                · rename_i h0 h1 h2 h3 h4 h5 h6
-                  simp [h0, h1, h2, h3, h4, h5, h6]
+            · split at h_ok
+              · simp [mkRejectedReceipt] at h_ok
+              · cases h_res : registry.resolve req.modelId with
+                | none =>
+                  simp [h_res, mkRejectedReceipt] at h_ok
+                | some entry =>
+                  simp only [h_res] at h_ok ⊢
+                  split at h_ok
+                  · simp [mkRejectedReceipt] at h_ok
+                  · split at h_ok
+                    · simp [mkRejectedReceipt] at h_ok
+                    · rename_i h0 h05 h1 h2 h3 h4 h5 h6 h7
+                      simp [h0, h05, h1, h2, h3, h4, h5, h6, h7]
+
+/-- Etapa 0 (OpenAC+ G0): qualquer rejeição em `verifyIdentityG0` bloqueia estritamente
+    ANTES de Seam S6 e `SafetyPlane.evaluateAction` (precedência sobre `SAFETY_VETO`),
+    garantindo `chat_calls = 0`, `approved = false` e `answer = none`. -/
+theorem g0_rejection_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (reason : ReasonCode)
+    (h_g0_rej : verifyIdentityG0 req.openAC = (false, reason)) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = reason ∧ r.chat_calls = 0 ∧
+      r.answer = none ∧ r.lastNonce = prevNonce := by
+  unfold executeAction
+  simp [h_g0_rej, mkRejectedReceipt]
+
+/-- Etapa 7 (OpenAC+ G0): falha ao consumir o nullifier em `consumeIdentityG0`
+    bloqueia estritamente antes de `IChatModel.chat`, garantindo `chat_calls = 0`,
+    `approved = false` e `answer = none`. -/
+theorem g0_consume_rejection_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (entry : ModelEntry)
+    (reason : ReasonCode)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : ¬ req.nonce ≤ prevNonce)
+    (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_res : registry.resolve req.modelId = some entry)
+    (h_scheme : checkModelProofScheme registry entry req.nowTs req.dualFactor = (true, .APPROVED))
+    (h_consume_rej : consumeIdentityG0 req.openAC = (false, reason)) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = reason ∧ r.chat_calls = 0 ∧
+      r.answer = none ∧ r.lastNonce = prevNonce := by
+  unfold executeAction
+  simp [h_g0, h_s6, h_sp, h_sig, h_trust, h_nonce, h_skill, h_res, h_scheme, h_consume_rej, mkRejectedReceipt]
 
 /-- Seam S6: veredito `HOLD` garante `WARDEN_HOLD`, `chat_calls = 0` e `lastNonce` preservado antes de M1. -/
 theorem s6_hold_zero_chat_calls
@@ -401,6 +502,7 @@ theorem s6_hold_zero_chat_calls
     (safetyPlane : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
     (h_req : req.seamS6.required = true)
     (h_avail : req.seamS6.available = true)
     (h_root_nz : req.seamS6.constitutionalRoot ≠ 0)
@@ -412,7 +514,7 @@ theorem s6_hold_zero_chat_calls
     rw [← h_root_eq]
     exact h_root_nz
   unfold executeAction evaluateSeamS6
-  simp [h_req, h_avail, h_root_eq, h_exp_nz, h_hold, mkRejectedReceipt]
+  simp [h_g0, h_req, h_avail, h_root_eq, h_exp_nz, h_hold, mkRejectedReceipt]
 
 /-- Seam S6: violação axiomática (divergência de raiz constitucional) bloqueia execução com `chat_calls = 0`. -/
 theorem s6_axiomatic_violation_blocks_execution
@@ -420,20 +522,23 @@ theorem s6_axiomatic_violation_blocks_execution
     (safetyPlane : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
     (h_req : req.seamS6.required = true)
     (h_avail : req.seamS6.available = true)
     (h_mismatch : req.seamS6.constitutionalRoot ≠ req.seamS6.expectedConstitutionalRoot) :
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_AXIOMATIC_INVARIANT ∧ r.chat_calls = 0 ∧ r.lastNonce = prevNonce := by
   unfold executeAction evaluateSeamS6
-  simp [h_req, h_avail, h_mismatch, mkRejectedReceipt]
+  simp [h_g0, h_req, h_avail, h_mismatch, mkRejectedReceipt]
 
-/-- M1: `SAFETY_VETO` bloqueia imediatamente na Etapa 1 com `chat_calls = 0` e `lastNonce` intacto. -/
+/-- M1: após aprovação de OpenAC+ G0 (Etapa 0) e Seam S6 (Etapa 0.5), `SAFETY_VETO` bloqueia
+    imediatamente na Etapa 1 com `chat_calls = 0` e `lastNonce` intacto. -/
 theorem safety_veto_blocks_execution
     (registry : ModelRegistry)
     (safetyPlane : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_perm : safetyPlane.permanentSafetyVeto req.proposalHash = true) :
     executeAction registry safetyPlane prevNonce req =
@@ -444,7 +549,66 @@ theorem safety_veto_blocks_execution
     SafetyPlane.evaluateAction_rejected_preserves_state
       safetyPlane req.nowTs req.proposalHash req.modelId .SAFETY_VETO h_allow
   unfold executeAction
-  simp [h_s6, h_sp]
+  simp [h_g0, h_s6, h_sp]
+
+/-- M1 (com precedência G0): `SAFETY_VETO` bloqueia `ActionGate` com `chat_calls = 0`,
+    `approved = false` e `answer = none` quando G0 e Seam S6 aprovam. -/
+theorem m1_safety_veto_blocks_action_gate
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_perm : safetyPlane.permanentSafetyVeto req.proposalHash = true) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .SAFETY_VETO ∧ r.chat_calls = 0 ∧
+      r.answer = none ∧ r.lastNonce = prevNonce := by
+  have h_eq := safety_veto_blocks_execution registry safetyPlane prevNonce req h_g0 h_s6 h_perm
+  simp [h_eq, mkRejectedReceipt]
+
+/-- M1 (precedência de pipeline): aprovado G0 (Etapa 0) e Seam S6 (Etapa 0.5),
+    `SAFETY_VETO` precede todas as etapas 2..7 do `ActionGate` (assinatura, confiança, nonce, modelo, G0 consume). -/
+theorem m1_safety_veto_precedes_gate
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_perm : safetyPlane.permanentSafetyVeto req.proposalHash = true) :
+    (executeAction registry safetyPlane prevNonce req).reasonCode = .SAFETY_VETO := by
+  have h_eq := safety_veto_blocks_execution registry safetyPlane prevNonce req h_g0 h_s6 h_perm
+  simp [h_eq, mkRejectedReceipt]
+
+/-- Etapa 1 (`SafetyPlane.require_registered_claim`): proposta sem alegação registrada bloqueia
+    execução com `REJECTED_UNREGISTERED_CLAIM`, `chat_calls = 0`, `approved = false` e `answer = none`. -/
+theorem unregistered_claim_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_no_perm : safetyPlane.permanentSafetyVeto req.proposalHash = false)
+    (h_no_cb : safetyPlane.circuitBreakerTripped = false)
+    (h_fresh : safetyPlane.isHeartbeatFresh req.nowTs = true)
+    (h_no_vp : (safetyPlane.vetoedProposal req.proposalHash || safetyPlane.pausedModel req.modelId) = false)
+    (h_pol : safetyPlane.policyStatus = .active none)
+    (h_req_claim : safetyPlane.require_registered_claim = true)
+    (h_unreg : safetyPlane.claimRegistered req.proposalHash = false) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_UNREGISTERED_CLAIM ∧ r.chat_calls = 0 ∧
+      r.answer = none ∧ r.lastNonce = prevNonce := by
+  have h_allow :=
+    SafetyPlane.unregistered_claim_returns_rejected_unregistered_claim
+      safetyPlane req.nowTs req.proposalHash req.modelId
+      h_no_perm h_no_cb h_fresh h_no_vp h_pol h_req_claim h_unreg
+  have h_sp :=
+    SafetyPlane.evaluateAction_rejected_preserves_state
+      safetyPlane req.nowTs req.proposalHash req.modelId .REJECTED_UNREGISTERED_CLAIM h_allow
+  unfold executeAction
+  simp [h_g0, h_s6, h_sp, mkRejectedReceipt]
 
 /-- Etapa 2: assinatura high-s (`lowS = false`) bloqueia execução com `REJECTED_INVALID_SIGNATURE`
     (alinhado a `ECDSAVerifier.sol:L43-L46` e `P256Verifier.sol:L50-L53`). -/
@@ -453,6 +617,7 @@ theorem high_s_signature_blocks_execution
     (safetyPlane sp' : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
     (h_sup : req.signature.schemeSupported = true)
@@ -460,7 +625,7 @@ theorem high_s_signature_blocks_execution
     executeAction registry safetyPlane prevNonce req =
     mkRejectedReceipt .REJECTED_INVALID_SIGNATURE prevNonce sp'.window_action_count := by
   unfold executeAction
-  simp [h_s6, h_sp, checkSignature, h_sup, h_high_s]
+  simp [h_g0, h_s6, h_sp, checkSignature, h_sup, h_high_s]
 
 /-- Etapa 4: nonce não monotônico (`req.nonce <= prevNonce`) bloqueia com `REJECTED_REPLAY_NONCE`. -/
 theorem stale_nonce_blocks_execution
@@ -468,6 +633,7 @@ theorem stale_nonce_blocks_execution
     (safetyPlane sp' : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
+    (h_g0 : verifyIdentityG0 req.openAC = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
@@ -476,7 +642,7 @@ theorem stale_nonce_blocks_execution
     executeAction registry safetyPlane prevNonce req =
     mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count := by
   unfold executeAction
-  simp [h_s6, h_sp, h_sig, h_trust, h_nonce]
+  simp [h_g0, h_s6, h_sp, h_sig, h_trust, h_nonce]
 
 private def gateSampleModel : ChatModel :=
   { modelCard := "gate-model-v1"
@@ -630,6 +796,34 @@ example :
     (executeAction gateSampleRegistry gateSamplePlane 4
       { gateValidRequest with dualFactor := { gateValidRequest.dualFactor with zkProofValid := false } }) =
     mkRejectedReceipt .REJECTED_INVALID_ZK_PROOF 4 := by
+  decide
+
+-- Etapa 0 (OpenAC+ G0): ausência de prova e precedência sobre SAFETY_VETO
+example :
+    (executeAction gateSampleRegistry (gateSamplePlane.recordSignedSafetyVeto "prop-ok") 4
+      { gateValidRequest with openAC := { openACRequired := true, hasIdentity := false } }) =
+    mkRejectedReceipt .REJECTED_MISSING_IDENTITY_PROOF 4 := by
+  decide
+
+-- Etapa 1 (`require_registered_claim`): proposta sem alegação registrada
+example :
+    (executeAction gateSampleRegistry
+      { gateSamplePlane with require_registered_claim := true, claimRegistered := fun _ => false }
+      4 gateValidRequest) =
+    mkRejectedReceipt .REJECTED_UNREGISTERED_CLAIM 4 := by
+  decide
+
+-- Etapa 7 (OpenAC+ G0): falha no consumo de nullifier antes de IChatModel.chat
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with
+        openAC :=
+          { openACRequired := true
+            hasIdentity := true
+            verifyValid := true
+            consumeValid := false
+            consumeFailureReason := .REJECTED_IDENTITY_NULLIFIER_REPLAY } }) =
+    mkRejectedReceipt .REJECTED_IDENTITY_NULLIFIER_REPLAY 4 := by
   decide
 
 -- ============================================================================
