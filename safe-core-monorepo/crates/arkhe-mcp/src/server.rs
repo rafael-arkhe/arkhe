@@ -25,6 +25,7 @@
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use arkhe_l10n::{t_for, Locale};
 use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
@@ -99,6 +100,20 @@ impl ArkheMcp {
             }
         }
         router
+    }
+
+    /// Retorna uma referência estática em cache para o roteador de ferramentas
+    /// localizado para o `locale` informado, evitando reconstrução a cada RPC.
+    pub fn localized_tool_router_ref(locale: Locale) -> &'static ToolRouter<Self> {
+        static PT_BR_ROUTER: OnceLock<ToolRouter<ArkheMcp>> = OnceLock::new();
+        static PT_PT_ROUTER: OnceLock<ToolRouter<ArkheMcp>> = OnceLock::new();
+        static EN_US_ROUTER: OnceLock<ToolRouter<ArkheMcp>> = OnceLock::new();
+
+        match locale {
+            Locale::PtBr => PT_BR_ROUTER.get_or_init(|| Self::localized_tool_router(Locale::PtBr)),
+            Locale::PtPt => PT_PT_ROUTER.get_or_init(|| Self::localized_tool_router(Locale::PtPt)),
+            Locale::EnUs => EN_US_ROUTER.get_or_init(|| Self::localized_tool_router(Locale::EnUs)),
+        }
     }
 
     /// Retorna os metadados do servidor MCP (`ServerConfig`) com instruções localizadas

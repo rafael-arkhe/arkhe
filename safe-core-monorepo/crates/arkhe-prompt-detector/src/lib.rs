@@ -376,6 +376,13 @@ impl PromptInjectionDetector {
         Self { patterns }
     }
 
+    /// Retorna uma referência estática compartilhada para o detector padrão,
+    /// inicializado uma única vez por processo.
+    pub fn shared() -> &'static Self {
+        static DETECTOR: OnceLock<PromptInjectionDetector> = OnceLock::new();
+        DETECTOR.get_or_init(Self::new)
+    }
+
     /// Detecta injection em um texto usando os limiares padrão.
     pub fn detect(&self, text: &str) -> DetectionResult {
         self.detect_with_thresholds(
