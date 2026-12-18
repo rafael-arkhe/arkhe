@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Limiar alvo canônico de coerência (`ZENO_TARGET_RATIO`).
 pub const ZENO_TARGET_RATIO: f64 = 0.618;
@@ -48,12 +49,12 @@ pub struct ZenoState {
     pub phi_c: f64,
     pub phi_delta: f64,
     pub ratio: f64,
-    pub measurement_count: u64,
-    pub veto_count: u64,
+    pub measurement_count: AtomicU64,
+    pub veto_count: AtomicU64,
     pub target_ratio: f64,
     pub tolerance: f64,
     pub stabilization_rate: f64,
-    pub watchdog_tripped: bool,
+    pub watchdog_tripped: AtomicBool,
     pub consecutive_vetos: u32,
     pub window_cycles: u32,
     pub window_vetos: u32,
@@ -126,6 +127,41 @@ pub struct MetatronCube {
     pub initialized: bool,
 }
 
+/// Estado C bruto da sessão unificada (`SafetyKernelSession` em `safety_kernel_contract.h`).
+#[repr(C)]
+pub struct SafetyKernelSessionRaw {
+    pub observer: PrimordialState,
+    pub zeno: ZenoState,
+    pub is_processing: AtomicBool,
+    pub initialized: AtomicBool,
+}
+
+/// Status de retorno de um passo da sessão unificada (`SafetyStepStatus` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafetyStepStatus {
+    Ok = 0,
+    VetoRecovered = 1,
+    VetoFailed = 2,
+    InvalidInput = 3,
+    WatchdogTripped = 4,
+    Contended = 5,
+    Uninitialized = 6,
+}
+
+/// Resultado estruturado de um passo da sessão unificada (`SafetyStepResult` em `safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SafetyStepResult {
+    pub state: CoherenceState,
+    pub status: SafetyStepStatus,
+    pub watchdog_tripped: bool,
+    pub is_awake: bool,
+    pub halted: bool,
+    pub veto_count: u64,
+    pub measurement_count: u64,
+}
+
 /// Declarações FFI brutas (`extern "C"`).
 pub mod ffi {
     use super::*;
@@ -143,6 +179,12 @@ pub mod ffi {
         pub fn Zeno_GetStabilizationRate(zeno: *const ZenoState) -> f64;
         pub fn Zeno_GetVetoRate(zeno: *const ZenoState, window_size: u32) -> f64;
         pub fn Zeno_RunCycles(
+            zeno: *mut ZenoState,
+            coh: *mut CoherenceState,
+            total_cycles: u32,
+            dt_us: u32,
+        ) -> bool;
+        pub fn Zeno_ContinueCycles(
             zeno: *mut ZenoState,
             coh: *mut CoherenceState,
             total_cycles: u32,
@@ -191,6 +233,29 @@ pub mod ffi {
             size: u32,
         ) -> u32;
 
+        // safety_kernel_session.c
+        pub fn SafetyKernelSession_Size() -> usize;
+        pub fn SafetyKernelSession_Init(
+            session: *mut SafetyKernelSessionRaw,
+            target_ratio: f64,
+            tolerance: f64,
+            init_coh: *mut CoherenceState,
+        );
+        pub fn SafetyKernelSession_Step(
+            session: *mut SafetyKernelSessionRaw,
+            state: CoherenceState,
+            time_ms: f64,
+            dt_us: u32,
+        ) -> SafetyStepResult;
+        pub fn SafetyKernelSession_IsWatchdogTripped(
+            session: *const SafetyKernelSessionRaw,
+        ) -> bool;
+        pub fn SafetyKernelSession_IsAwake(session: *const SafetyKernelSessionRaw) -> bool;
+        pub fn SafetyKernelSession_GetVetoCount(session: *const SafetyKernelSessionRaw) -> u64;
+        pub fn SafetyKernelSession_GetMeasurementCount(
+            session: *const SafetyKernelSessionRaw,
+        ) -> u64;
+
         // metatron_unitary_kernel.c
         pub fn metatron_cube_init(cube: *mut MetatronCube, dt: f64, gamma_b: f64);
         pub fn metatron_place_unit_state(cube: *mut MetatronCube, first_mag: f64);
@@ -214,12 +279,12 @@ impl ZenoKernel {
             phi_c: 0.0,
             phi_delta: 0.0,
             ratio: 0.0,
-            measurement_count: 0,
-            veto_count: 0,
+            measurement_count: AtomicU64::new(0),
+            veto_count: AtomicU64::new(0),
             target_ratio: 0.0,
             tolerance: 0.0,
             stabilization_rate: 0.0,
-            watchdog_tripped: false,
+            watchdog_tripped: AtomicBool::new(false),
             consecutive_vetos: 0,
             window_cycles: 0,
             window_vetos: 0,
@@ -263,12 +328,12 @@ impl ZenoKernel {
 
     /// Total de medições realizadas.
     pub fn measurement_count(&self) -> u64 {
-        self.state.measurement_count
+        self.state.measurement_count.load(Ordering::Relaxed)
     }
 
     /// Total de vetos acionados.
     pub fn veto_count(&self) -> u64 {
-        self.state.veto_count
+        self.state.veto_count.load(Ordering::Relaxed)
     }
 }
 

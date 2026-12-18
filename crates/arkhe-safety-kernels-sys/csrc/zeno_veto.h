@@ -92,10 +92,16 @@ double Zeno_GetStabilizationRate(const ZenoState *zeno);
 double Zeno_GetVetoRate(const ZenoState *zeno, uint32_t window_size);
 
 /**
- * @brief Loop de medição Zeno com Watchdog (Z5).
+ * @brief Loop de medição Zeno com Watchdog (Z5), inicializando com parâmetros padrão.
  * @return true se concluiu todos os ciclos sem exaustão do watchdog; false em falha.
  */
 bool Zeno_RunCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us);
+
+/**
+ * @brief Continua o loop de medição Zeno sobre uma instância já inicializada, preservando limiares e watchdog (Z5).
+ * @return true se concluiu todos os ciclos sem exaustão do watchdog; false em falha (escreve estado fail-closed em coh).
+ */
+bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us);
 
 /**
  * @brief Converte o estado Zeno para o formato JSON do Protocolo V3.0 (fail-closed em não-finito).
