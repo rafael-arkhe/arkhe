@@ -16,14 +16,23 @@ use crate::human_boundary::{ImputationPoint, OperatorId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tau {
     /// Verificado empiricamente ou formalmente com evidência reproduzível.
+    #[serde(rename = "CONFIRMADO", alias = "Confirmado")]
     Confirmado,
     /// Relatado por fonte externa ou registro auditável, ainda sem confirmação direta.
+    #[serde(rename = "REPORTADO", alias = "Reportado")]
     Reportado,
     /// Inferido deterministicamente a partir de premissas ou transições conhecidas.
+    #[serde(rename = "DERIVADO", alias = "Derivado")]
     Derivado,
     /// Conjectura ou limiar ainda não falsificado nem confirmado.
+    #[serde(rename = "HIPÓTESE", alias = "HIPOTESE", alias = "Hipotese")]
     Hipotese,
     /// Busca realizada sem substrato ou evidência localizada no escopo consultado.
+    #[serde(
+        rename = "NÃO ENCONTRADO",
+        alias = "NAO_ENCONTRADO",
+        alias = "NaoEncontrado"
+    )]
     NaoEncontrado,
 }
 
@@ -34,8 +43,8 @@ impl Tau {
             Self::Confirmado => "CONFIRMADO",
             Self::Reportado => "REPORTADO",
             Self::Derivado => "DERIVADO",
-            Self::Hipotese => "HIPOTESE",
-            Self::NaoEncontrado => "NAO_ENCONTRADO",
+            Self::Hipotese => "HIPÓTESE",
+            Self::NaoEncontrado => "NÃO ENCONTRADO",
         }
     }
 
