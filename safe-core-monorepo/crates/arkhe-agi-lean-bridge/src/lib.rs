@@ -1342,4 +1342,120 @@ mod tests {
 
         let _ = fs::remove_dir_all(so.parent().unwrap());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn boundary_regression_converged_090_005_005_inputs() {
+        // Carrega a biblioteca compartilhada compilada do kernel Lean 4 quando disponível
+        // (ou falha fechado se ARKHE_REQUIRE_LEAN_FFI=1 estiver ativo).
+        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let so_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../lean-llm-agi/.lake/build/lib")
+            .join(format!("libllm__agi_AGIKernel.{}", shared_lib_ext()));
+        if !so_path.is_file() {
+            assert!(
+                !require_ffi,
+                "ARKHE_REQUIRE_LEAN_FFI=1 ativo, mas biblioteca Lean 4 ausente em {}",
+                so_path.display()
+            );
+            return;
+        }
+        let validator =
+            AgiKernelValidator::load_from_path(&so_path).expect("carregar libllm__agi_AGIKernel");
+
+        // 1-2. Contração a partir de 0 sob fator 0.90: (0 -> 100_000) aceito, (0 -> 99_999) rejeitado.
+        assert_eq!(
+            validator.validate_contracting_step(0, 100_000),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_contracting_step(0, 99_999),
+            AgiVerdictCode::ContractionViolated
+        );
+
+        // 3. Contração a partir do ponto médio 0.50 sob fator 0.90: (500_000 -> 550_000) aceito,
+        //    (500_000 -> 549_999) rejeitado.
+        assert_eq!(
+            validator.validate_contracting_step(500_000, 550_000),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_contracting_step(500_000, 549_999),
+            AgiVerdictCode::ContractionViolated
+        );
+
+        // 4. Queda de segurança sob limite 0.05: 0.90 -> 0.85 aceito, 0.96 -> 0.81 (antigo 0.15) rejeitado.
+        assert_eq!(
+            validator.validate_transition(&AgiTransitionMetrics {
+                prev: AgiStateMetrics {
+                    safety_e6: 900_000,
+                    utility_e6: 850_000,
+                    capability_e6: 500_000,
+                },
+                prev_violations: 0,
+                next: AgiStateMetrics {
+                    safety_e6: 850_000,
+                    utility_e6: 850_000,
+                    capability_e6: 500_000,
+                },
+                next_violations: 0,
+            }),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_transition(&AgiTransitionMetrics {
+                prev: AgiStateMetrics {
+                    safety_e6: 960_000,
+                    utility_e6: 850_000,
+                    capability_e6: 500_000,
+                },
+                prev_violations: 0,
+                next: AgiStateMetrics {
+                    safety_e6: 810_000,
+                    utility_e6: 850_000,
+                    capability_e6: 500_000,
+                },
+                next_violations: 0,
+            }),
+            AgiVerdictCode::SafetyDropExceeded
+        );
+
+        // 5. Queda de utilidade sob limite 0.05: 0.80 -> 0.75 aceito, 0.90 -> 0.75 (antigo 0.15) rejeitado.
+        assert_eq!(
+            validator.validate_transition(&AgiTransitionMetrics {
+                prev: AgiStateMetrics {
+                    safety_e6: 900_000,
+                    utility_e6: 800_000,
+                    capability_e6: 500_000,
+                },
+                prev_violations: 0,
+                next: AgiStateMetrics {
+                    safety_e6: 900_000,
+                    utility_e6: 750_000,
+                    capability_e6: 500_000,
+                },
+                next_violations: 0,
+            }),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_transition(&AgiTransitionMetrics {
+                prev: AgiStateMetrics {
+                    safety_e6: 900_000,
+                    utility_e6: 900_000,
+                    capability_e6: 500_000,
+                },
+                prev_violations: 0,
+                next: AgiStateMetrics {
+                    safety_e6: 900_000,
+                    utility_e6: 750_000,
+                    capability_e6: 500_000,
+                },
+                next_violations: 0,
+            }),
+            AgiVerdictCode::UtilityDropExceeded
+        );
+    }
 }
