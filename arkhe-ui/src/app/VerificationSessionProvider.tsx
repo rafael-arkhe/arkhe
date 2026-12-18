@@ -13,7 +13,6 @@ import {
 } from 'react';
 
 import type { MappedError, OvbErrorCategory } from './error-mapper';
-import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import type { LegacyAttachedFile } from './verification/LegacyAttestationPanel';
 import type { VerdictInputSnapshot } from './verification/useVerdictStaleness';
@@ -68,6 +67,8 @@ export interface OvbSessionController {
   selectedIdRef: MutableRefObject<string | null>;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   nextEntryIdRef: MutableRefObject<number>;
+  userAddedBundleRef: MutableRefObject<boolean>;
+  demoLoadedRef: MutableRefObject<boolean>;
   ovbError: MappedError<OvbErrorCategory> | null;
   setOvbError: Dispatch<SetStateAction<MappedError<OvbErrorCategory> | null>>;
   recoveryError: OvbRecoveryErrorState | null;
@@ -133,33 +134,7 @@ export interface VerificationSessionContextValue {
   legacy: LegacyAttestationSessionController;
 }
 
-function bytesToBlob(bytes: Uint8Array): Blob {
-  if (
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === bytes.buffer.byteLength
-  ) {
-    return new Blob([bytes.buffer]);
-  }
-  return new Blob([bytes.slice()]);
-}
-
-function createInitialDemoEntry(id: string): SessionBundleEntry {
-  const bundle = bytesToBlob(getDemoOvbBytes());
-  return {
-    id,
-    name: DEMO_OVB_FILENAME,
-    sizeBytes: bundle.size,
-    status: 'queued',
-    report: null,
-    error: null,
-    originalBundle: bundle,
-    activeBundle: bundle,
-    tamperedReceiptIndex: null,
-    verifiedTrustRootJson: undefined,
-    stale: false,
-  };
-}
+export const DEMO_OVB_FILENAME = 'demo.ovb';
 
 /**
  * Controlador de sessão OVB compartilhado entre `VerificationSessionProvider`
@@ -169,11 +144,11 @@ function createInitialDemoEntry(id: string): SessionBundleEntry {
  * deste controlador (o provedor na raiz do shell ou o painel isolado) é desmontado.
  */
 export function useOvbSessionController(): OvbSessionController {
-  const nextEntryIdRef = useRef(2);
-  const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
-    createInitialDemoEntry('ovb-1'),
-  ]);
-  const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
+  const nextEntryIdRef = useRef(1);
+  const userAddedBundleRef = useRef(false);
+  const demoLoadedRef = useRef(false);
+  const [entries, setEntries] = useState<SessionBundleEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<OvbRecoveryErrorState | null>(null);
   const [workerCount, setWorkerCount] = useState<number>(() =>
@@ -350,6 +325,8 @@ export function useOvbSessionController(): OvbSessionController {
       selectedIdRef,
       setSelectedId,
       nextEntryIdRef,
+      userAddedBundleRef,
+      demoLoadedRef,
       ovbError,
       setOvbError,
       recoveryError,

@@ -1,33 +1,56 @@
-import type {
-  GgufAttestationReport,
-  GgufHeaderReport,
-  GgufInspectionScope,
-  GgufMetadataEntry,
-  ModelInspection,
-} from './gguf-adapter';
+import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
+import { downloadTextFile, type SarifReportingDescriptor } from './ovb-export';
 
-/**
- * Formato snake_case canônico de inspeção GGUF exportado em JSON,
- * alinhado ao contrato de `arkhe-cli` / `arkhe-verify-wasm`.
- */
-export interface CliGgufInspectionReport {
-  path: string;
-  bytes: number;
-  inspection_scope: GgufInspectionScope;
-  digest_hex: string | null;
-  header: GgufHeaderReport;
-  metadata_entries: GgufMetadataEntry[];
-  metadata_truncated: boolean;
-  metadata_error: string | null;
-  attestation_report: GgufAttestationReport | null;
+/** Ocorrência SARIF v2.1.0 para uma verificação GGUF com falha. */
+export interface GgufSarifResult {
+  ruleId: string;
+  level: 'error' | 'warning' | 'note';
+  message: {
+    text: string;
+  };
+  locations: Array<{
+    physicalLocation: {
+      artifactLocation: {
+        uri: string;
+      };
+    };
+  }>;
+  properties: {
+    stage: string;
+    modelDigestHex: string;
+    bindingMode?: string;
+  };
 }
 
-function fileStemFromPath(modelPath: string): string {
-  const normalized = modelPath.replace(/\\/g, '/');
-  const idx = normalized.lastIndexOf('/');
-  const base = idx >= 0 ? normalized.slice(idx + 1) : normalized;
-  const stem = base.replace(/\.gguf$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '-');
-  return stem.length > 0 ? stem : 'gguf-model';
+/** Documento SARIF v2.1.0 gerado para inspeção e atestação de modelos GGUF. */
+export interface GgufSarifLog {
+  $schema: 'https://json.schemastore.org/sarif-2.1.0.json';
+  version: '2.1.0';
+  runs: Array<{
+    tool: {
+      driver: {
+        name: string;
+        informationUri: string;
+        rules: SarifReportingDescriptor[];
+      };
+    };
+    results: GgufSarifResult[];
+    invocations: Array<{
+      executionSuccessful: boolean;
+      properties: {
+        ok: boolean;
+        path: string;
+        bytes: number;
+        digest_hex: string;
+        header_ok: boolean;
+        version: number | null;
+        tensor_count: number | null;
+        metadata_kv_count: number | null;
+        binding_mode: string | null;
+        attestation_verified: boolean | null;
+      };
+    }>;
+  }>;
 }
 
 function escapeCsvCell(value: string): string {
@@ -37,134 +60,294 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 0);
+function fileNameFromPath(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
 
-/**
- * Converte a inspeção GGUF (e eventual veredito de atestação) para o contrato snake_case.
- */
-export function toCliGgufInspectionReport(
-  inspection: ModelInspection,
-  attestationReport: GgufAttestationReport | null = null,
-): CliGgufInspectionReport {
-  return {
-    path: inspection.path,
-    bytes: inspection.bytes,
-    inspection_scope:
-      inspection.inspection_scope ?? (inspection.digest_hex === null ? 'prefix_only' : 'full_file'),
-    digest_hex: inspection.digest_hex,
-    header: inspection.header,
-    metadata_entries: inspection.metadata_entries ?? [],
-    metadata_truncated: inspection.metadata_truncated === true,
-    metadata_error: inspection.metadata_error ?? null,
-    attestation_report: attestationReport,
-  };
+/** Deriva um nome de arquivo limpo para exportação local a partir do nome do modelo GGUF. */
+export function buildGgufExportFilename(modelPath: string, suffix: string, ext: string): string {
+  const stem = fileNameFromPath(modelPath)
+    .replace(/\.gguf$/i, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${stem || 'arkhe-gguf'}-${suffix}.${ext}`;
 }
 
-/**
- * Serializa o relatório GGUF em JSON indentado (2 espaços).
- */
-export function serializeGgufInspectionToJson(
+/** Serializa o relatório completo de inspeção e atestação GGUF em JSON indentado. */
+export function formatGgufJson(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
 ): string {
-  return JSON.stringify(toCliGgufInspectionReport(inspection, attestationReport), null, 2);
+  return JSON.stringify(
+    {
+      schema: 'arkhe.gguf.verification.v1',
+      ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+      inspection,
+      attestation_report: attestationReport,
+    },
+    null,
+    2,
+  );
 }
 
 /**
- * Serializa o resumo do modelo GGUF e seus pares KV em CSV compatível com RFC 4180.
+ * Gera uma tabela CSV (RFC 4180) contendo o resumo do modelo GGUF e todas as
+ * entradas de metadados KV extraídas.
  */
-export function serializeGgufInspectionToCsv(
+export function formatGgufCsv(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
 ): string {
-  const report = toCliGgufInspectionReport(inspection, attestationReport);
+  const header = 'section,key,value_type,value,truncated';
   const rows: string[][] = [
-    ['section', 'key', 'value_type', 'value', 'truncated'],
-    ['summary', 'path', 'string', report.path, 'false'],
-    ['summary', 'bytes', 'uint64', String(report.bytes), 'false'],
-    ['summary', 'inspection_scope', 'string', report.inspection_scope, 'false'],
-    ['summary', 'digest_hex', 'string', report.digest_hex ?? '', 'false'],
-    ['summary', 'header.ok', 'bool', String(report.header.ok), 'false'],
+    ['summary', 'path', 'string', inspection.path, 'false'],
+    ['summary', 'bytes', 'uint64', String(inspection.bytes), 'false'],
+    ['summary', 'digest_hex', 'sha256', inspection.digest_hex, 'false'],
+    ['summary', 'header.ok', 'bool', String(inspection.header.ok), 'false'],
     [
       'summary',
       'header.version',
       'uint32',
-      report.header.version !== null ? String(report.header.version) : '',
+      inspection.header.version !== null ? String(inspection.header.version) : '',
       'false',
     ],
     [
       'summary',
       'header.tensor_count',
-      'uint64',
-      report.header.tensor_count !== null ? String(report.header.tensor_count) : '',
+      'int64',
+      inspection.header.tensor_count !== null ? String(inspection.header.tensor_count) : '',
       'false',
     ],
     [
       'summary',
       'header.metadata_kv_count',
-      'uint64',
-      report.header.metadata_kv_count !== null ? String(report.header.metadata_kv_count) : '',
-      'false',
-    ],
-    ['summary', 'metadata_truncated', 'bool', String(report.metadata_truncated), 'false'],
-    [
-      'summary',
-      'attestation.ok',
-      'bool',
-      report.attestation_report !== null ? String(report.attestation_report.ok) : '',
+      'int64',
+      inspection.header.metadata_kv_count !== null
+        ? String(inspection.header.metadata_kv_count)
+        : '',
       'false',
     ],
   ];
 
-  for (const entry of report.metadata_entries) {
+  if (attestationReport) {
+    rows.push(
+      ['attestation', 'ok', 'bool', String(attestationReport.ok), 'false'],
+      ['attestation', 'binding_mode', 'string', attestationReport.binding_mode ?? '', 'false'],
+      ['attestation', 'link.ok', 'bool', String(attestationReport.link?.ok ?? false), 'false'],
+      ['attestation', 'sha256', 'bool', String(attestationReport.attestation.sha256), 'false'],
+      [
+        'attestation',
+        'signature',
+        'bool',
+        String(attestationReport.attestation.signature),
+        'false',
+      ],
+      [
+        'attestation',
+        'inclusion',
+        'bool',
+        String(attestationReport.attestation.inclusion),
+        'false',
+      ],
+      ['attestation', 'quorum', 'bool', String(attestationReport.attestation.quorum), 'false'],
+    );
+  }
+
+  for (const entry of inspection.metadata_entries ?? []) {
     rows.push(['metadata', entry.key, entry.value_type, entry.value, String(entry.truncated)]);
   }
 
-  return `${rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')}\r\n`;
+  return [header, ...rows.map((cols) => cols.map(escapeCsvCell).join(','))].join('\r\n');
 }
 
 /**
- * Constrói um nome determinístico para os arquivos exportados do GGUF Workbench.
+ * Converte a inspeção e atestação GGUF em um documento SARIF v2.1.0 compatível
+ * com pipelines de auditoria e CI, sem chamadas de rede.
  */
-export function buildGgufExportFilename(modelPath: string, ext: 'json' | 'csv'): string {
-  return `arkhe-gguf-${fileStemFromPath(modelPath)}.${ext}`;
-}
-
-/**
- * Baixa localmente o relatório de inspeção GGUF em JSON (zero chamadas de rede).
- */
-export function downloadGgufInspectionJson(
+export function toGgufSarifLog(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
-): { filename: string; json: string } {
-  const json = serializeGgufInspectionToJson(inspection, attestationReport);
-  const filename = buildGgufExportFilename(inspection.path, 'json');
-  downloadTextFile(filename, json, 'application/json;charset=utf-8');
-  return { filename, json };
+): GgufSarifLog {
+  const rulesById = new Map<string, SarifReportingDescriptor>();
+  const results: GgufSarifResult[] = [];
+  const artifactUri = fileNameFromPath(inspection.path) || 'model.gguf';
+
+  const addFinding = (
+    ruleId: string,
+    name: string,
+    shortDescription: string,
+    level: 'error' | 'warning',
+    messageText: string,
+    stage: string,
+  ) => {
+    if (!rulesById.has(ruleId)) {
+      rulesById.set(ruleId, {
+        id: ruleId,
+        name,
+        shortDescription: { text: shortDescription },
+        defaultConfiguration: { level },
+      });
+    }
+    results.push({
+      ruleId,
+      level,
+      message: { text: messageText },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: artifactUri },
+          },
+        },
+      ],
+      properties: {
+        stage,
+        modelDigestHex: inspection.digest_hex,
+        ...(attestationReport?.binding_mode ? { bindingMode: attestationReport.binding_mode } : {}),
+      },
+    });
+  };
+
+  if (!inspection.header.ok) {
+    addFinding(
+      'gguf.header.invalid',
+      'gguf_header_invalid',
+      'Invalid GGUF v2/v3 header',
+      'error',
+      inspection.header.error ?? 'Invalid GGUF header.',
+      'header',
+    );
+  }
+
+  if (inspection.metadata_error) {
+    addFinding(
+      'gguf.metadata.error',
+      'gguf_metadata_error',
+      'GGUF metadata parsing error',
+      'warning',
+      inspection.metadata_error,
+      'metadata',
+    );
+  }
+
+  if (attestationReport && !attestationReport.ok) {
+    if (attestationReport.link && !attestationReport.link.ok) {
+      addFinding(
+        'gguf.attestation.digest_mismatch',
+        'gguf_digest_mismatch',
+        'Model SHA-256 digest does not match attestation',
+        'error',
+        attestationReport.link.error ??
+          `Expected ${attestationReport.link.expected_hex}, computed ${attestationReport.link.computed_hex}`,
+        'link',
+      );
+    }
+
+    const stages: Array<{ key: 'sha256' | 'signature' | 'inclusion' | 'quorum'; desc: string }> = [
+      { key: 'sha256', desc: 'Attestation SHA-256 digest verification failed' },
+      { key: 'signature', desc: 'Attestation cryptographic signature verification failed' },
+      { key: 'inclusion', desc: 'Attestation Merkle inclusion proof verification failed' },
+      { key: 'quorum', desc: 'Attestation witness quorum verification failed' },
+    ];
+
+    for (const stage of stages) {
+      if (!attestationReport.attestation[stage.key]) {
+        addFinding(
+          `gguf.attestation.${stage.key}`,
+          `gguf_attestation_${stage.key}`,
+          stage.desc,
+          'error',
+          attestationReport.attestation.error ?? attestationReport.error ?? stage.desc,
+          stage.key,
+        );
+      }
+    }
+
+    if (results.length === 0) {
+      addFinding(
+        'gguf.attestation.failed',
+        'gguf_attestation_failed',
+        'GGUF attestation verification failed',
+        'error',
+        attestationReport.error ?? 'GGUF attestation rejected.',
+        'attestation',
+      );
+    }
+  }
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'arkhe-gguf-verifier',
+            informationUri: 'https://github.com/rafael-arkhe/arkhe',
+            rules: Array.from(rulesById.values()),
+          },
+        },
+        results,
+        invocations: [
+          {
+            executionSuccessful: true,
+            properties: {
+              ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+              path: inspection.path,
+              bytes: inspection.bytes,
+              digest_hex: inspection.digest_hex,
+              header_ok: inspection.header.ok,
+              version: inspection.header.version,
+              tensor_count: inspection.header.tensor_count,
+              metadata_kv_count: inspection.header.metadata_kv_count,
+              binding_mode: attestationReport?.binding_mode ?? null,
+              attestation_verified: attestationReport ? attestationReport.ok : null,
+            },
+          },
+        ],
+      },
+    ],
+  };
 }
 
-/**
- * Baixa localmente o resumo + metadados KV do modelo GGUF em CSV (zero chamadas de rede).
- */
-export function downloadGgufInspectionCsv(
+/** Formata o documento SARIF v2.1.0 do modelo GGUF em JSON indentado. */
+export function formatGgufSarif(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
-): { filename: string; csv: string } {
-  const csv = serializeGgufInspectionToCsv(inspection, attestationReport);
-  const filename = buildGgufExportFilename(inspection.path, 'csv');
-  downloadTextFile(filename, csv, 'text/csv;charset=utf-8');
-  return { filename, csv };
+): string {
+  return JSON.stringify(toGgufSarifLog(inspection, attestationReport), null, 2);
+}
+
+/** Baixa localmente o relatório GGUF em formato JSON sem chamadas de rede. */
+export function downloadGgufJson(
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null = null,
+): { filename: string; content: string } {
+  const content = formatGgufJson(inspection, attestationReport);
+  const filename = buildGgufExportFilename(inspection.path, 'report', 'json');
+  downloadTextFile(filename, content, 'application/json;charset=utf-8');
+  return { filename, content };
+}
+
+/** Baixa localmente os metadados e resumo GGUF em formato CSV sem chamadas de rede. */
+export function downloadGgufCsv(
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null = null,
+): { filename: string; content: string } {
+  const content = formatGgufCsv(inspection, attestationReport);
+  const filename = buildGgufExportFilename(inspection.path, 'metadata', 'csv');
+  downloadTextFile(filename, content, 'text/csv;charset=utf-8');
+  return { filename, content };
+}
+
+/** Baixa localmente o relatório SARIF v2.1.0 do modelo GGUF sem chamadas de rede. */
+export function downloadGgufSarif(
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null = null,
+): { filename: string; content: string } {
+  const content = formatGgufSarif(inspection, attestationReport);
+  const filename = buildGgufExportFilename(inspection.path, 'audit', 'sarif');
+  downloadTextFile(filename, content, 'application/sarif+json;charset=utf-8');
+  return { filename, content };
 }

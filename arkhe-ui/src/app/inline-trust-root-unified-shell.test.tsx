@@ -102,6 +102,17 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
 function SessionProfileHarness({ api }: { api: VerifyApi }) {
   const { createSessionProfile } = useTrustRoots();
   return (
@@ -214,6 +225,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="trust-root-selector"]')).toBeNull();
 
     // Initial verification used the default active profile from TrustRootProvider
+    await waitForCondition(() => mockVerifyOvbBundle.mock.calls.length > 0);
     expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(1);
     expect(mockVerifyOvbBundle.mock.calls[0]?.[1]).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
 
@@ -449,12 +461,18 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(legacyTab?.getAttribute('aria-selected')).toBe('false');
 
     // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer over the current screen
+    await waitForCondition(
+      () =>
+        container.querySelector('[data-testid="ovb-untrusted-manage-trust-roots-btn"]') !== null,
+    );
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
     expect(untrustedManageBtn).not.toBeNull();
     click(untrustedManageBtn as HTMLButtonElement);
-    await flushMicrotasks();
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
 
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
@@ -489,7 +507,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
         new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
       );
     });
-    await flushMicrotasks();
+    await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
 
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
@@ -534,7 +552,9 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     // Clicking topbar pill on DesktopApp opens TrustRootDrawer
     expect(desktopTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
     click(desktopTrigger as HTMLElement);
-    await flushMicrotasks();
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
@@ -593,7 +613,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
-    await flushMicrotasks();
+    await waitForCondition(() => container.querySelector('[data-testid="updates-view"]') !== null);
     expect(container.querySelector('[data-testid="updates-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
@@ -942,6 +962,9 @@ describe('Legacy trust root draft state & report exports', () => {
     );
     const ovbTabLoading = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     click(legacyTabLoading as HTMLButtonElement);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="legacy-active-trust-root-status"]') !== null,
+    );
     const legacyStatusLoading = container.querySelector<HTMLElement>(
       '[data-testid="legacy-active-trust-root-status"]',
     );
@@ -999,6 +1022,10 @@ describe('Legacy trust root draft state & report exports', () => {
       '[data-testid="nav-tab-legacy-json"]',
     );
     click(failedLegacyTab as HTMLButtonElement);
+    await waitForCondition(
+      () =>
+        failedContainer.querySelector('[data-testid="legacy-active-trust-root-status"]') !== null,
+    );
     const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
       '[data-testid="legacy-active-trust-root-status"]',
     );

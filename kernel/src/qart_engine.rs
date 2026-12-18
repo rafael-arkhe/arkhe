@@ -38,6 +38,28 @@ pub struct ArtBlockHeader {
 }
 
 impl ArtBlockHeader {
+    pub fn try_from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < core::mem::size_of::<Self>() {
+            return None;
+        }
+        let magic: [u8; 4] = data[0..4].try_into().ok()?;
+        let version = u16::from_le_bytes(data[4..6].try_into().ok()?);
+        let block_type = ArtBlockType::try_from(data[6]).ok()?;
+        let timestamp_ns = u64::from_le_bytes(data[7..15].try_into().ok()?);
+        let data_length = u32::from_le_bytes(data[15..19].try_into().ok()?);
+        let style_embedding_offset = u32::from_le_bytes(data[19..23].try_into().ok()?);
+        let perceptual_hash_offset = u32::from_le_bytes(data[23..27].try_into().ok()?);
+        Some(Self {
+            magic,
+            version,
+            block_type,
+            timestamp_ns,
+            data_length,
+            style_embedding_offset,
+            perceptual_hash_offset,
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.magic == [b'A', b'R', b'T', 0]
     }
@@ -57,27 +79,7 @@ impl QArtEngine {
     }
 
     pub fn process_art_block(&mut self, data: &[u8], _block_number: u64) -> Option<ArtBlockHeader> {
-        if data.len() < core::mem::size_of::<ArtBlockHeader>() {
-            return None;
-        }
-
-        let magic: [u8; 4] = data[0..4].try_into().ok()?;
-        let version = u16::from_le_bytes(data[4..6].try_into().ok()?);
-        let block_type = ArtBlockType::try_from(data[6]).ok()?;
-        let timestamp_ns = u64::from_le_bytes(data[7..15].try_into().ok()?);
-        let data_length = u32::from_le_bytes(data[15..19].try_into().ok()?);
-        let style_embedding_offset = u32::from_le_bytes(data[19..23].try_into().ok()?);
-        let perceptual_hash_offset = u32::from_le_bytes(data[23..27].try_into().ok()?);
-
-        let header = ArtBlockHeader {
-            magic,
-            version,
-            block_type,
-            timestamp_ns,
-            data_length,
-            style_embedding_offset,
-            perceptual_hash_offset,
-        };
+        let header = ArtBlockHeader::try_from_bytes(data)?;
         if !header.is_valid() {
             return None;
         }
@@ -135,34 +137,58 @@ mod tests {
     #[test]
     fn rejects_invalid_art_block_type_discriminant() {
         let mut e = QArtEngine::new();
-        assert!(e.process_art_block(&art_bytes(0xFF), 1).is_none());
-        assert!(e.process_art_block(&art_bytes(4), 2).is_none());
+        let mut payload = [0u8; 32];
+        payload[0..4].copy_from_slice(&[b'A', b'R', b'T', 0]);
+        payload[4..6].copy_from_slice(&1u16.to_le_bytes());
+        payload[6] = 0xFF;
+        assert!(e.process_art_block(&payload, 1).is_none());
+
+        for invalid_discriminant in 4u8..=u8::MAX {
+            assert!(
+                e.process_art_block(&art_bytes(invalid_discriminant), 1)
+                    .is_none(),
+                "discriminante inválido {invalid_discriminant} deve ser rejeitado"
+            );
+        }
         assert_eq!(e.registered_artworks, 0);
         assert_eq!(e.total_royalties, 0);
+    }
 
-        let mut payload = art_bytes(3); // Generative => 120
-        payload[4..6].copy_from_slice(&2u16.to_le_bytes());
-        payload[7..15].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
-        payload[15..19].copy_from_slice(&4096u32.to_le_bytes());
-        payload[19..23].copy_from_slice(&64u32.to_le_bytes());
-        payload[23..27].copy_from_slice(&128u32.to_le_bytes());
-
-        let header = e
-            .process_art_block(&payload, 3)
-            .expect("discriminante válido deve ser aceito");
-        let version = header.version;
-        let block_type = header.block_type;
-        let timestamp_ns = header.timestamp_ns;
-        let data_length = header.data_length;
-        let style_offset = header.style_embedding_offset;
-        let perceptual_offset = header.perceptual_hash_offset;
-        assert_eq!(version, 2);
-        assert_eq!(block_type, ArtBlockType::Generative);
-        assert_eq!(timestamp_ns, 0x0102_0304_0506_0708);
-        assert_eq!(data_length, 4096);
-        assert_eq!(style_offset, 64);
-        assert_eq!(perceptual_offset, 128);
-        assert_eq!(e.registered_artworks, 1);
-        assert_eq!(e.total_royalties, 120);
+    #[test]
+    fn decodes_all_valid_art_block_types_little_endian() {
+        let mut e = QArtEngine::new();
+        let expected_royalties = [
+            (0u8, ArtBlockType::Visual, 100u64),
+            (1, ArtBlockType::Musical, 150),
+            (2, ArtBlockType::Literary, 80),
+            (3, ArtBlockType::Generative, 120),
+        ];
+        let mut running_total = 0u64;
+        for (idx, (disc, expected_type, royalty)) in expected_royalties.into_iter().enumerate() {
+            let mut payload = art_bytes(disc);
+            payload[4..6].copy_from_slice(&2u16.to_le_bytes());
+            payload[7..15].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+            payload[15..19].copy_from_slice(&4096u32.to_le_bytes());
+            payload[19..23].copy_from_slice(&64u32.to_le_bytes());
+            payload[23..27].copy_from_slice(&128u32.to_le_bytes());
+            let header = e
+                .process_art_block(&payload, idx as u64)
+                .expect("header válido deve ser decodificado");
+            let version = header.version;
+            let block_type = header.block_type;
+            let timestamp_ns = header.timestamp_ns;
+            let data_length = header.data_length;
+            let style_offset = header.style_embedding_offset;
+            let perceptual_offset = header.perceptual_hash_offset;
+            assert_eq!(version, 2);
+            assert_eq!(block_type, expected_type);
+            assert_eq!(timestamp_ns, 0x0102_0304_0506_0708);
+            assert_eq!(data_length, 4096);
+            assert_eq!(style_offset, 64);
+            assert_eq!(perceptual_offset, 128);
+            running_total += royalty;
+        }
+        assert_eq!(e.registered_artworks, 4);
+        assert_eq!(e.total_royalties, running_total);
     }
 }

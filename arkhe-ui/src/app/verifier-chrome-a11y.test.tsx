@@ -600,7 +600,7 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         description: 'Built-in preset',
         trustRootJson: '[]',
         readonly: true,
-        source: 'preset',
+        scope: 'preset',
       };
       const validateTrustRoot = vi.fn().mockResolvedValue({
         ok: true,
