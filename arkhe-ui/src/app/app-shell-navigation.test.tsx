@@ -73,6 +73,8 @@ const {
   mockCheckForUpdate,
   mockInstallUpdate,
   mockRelaunchApp,
+  mockNativeInspectionAvailable,
+  mockSubscribeGgufFileDrop,
 } = vi.hoisted(() => ({
   mockVerifyOvbBundle:
     vi.fn<
@@ -109,6 +111,8 @@ const {
       ) => Promise<UpdateInstallResult>
     >(),
   mockRelaunchApp: vi.fn<() => Promise<UpdateRelaunchResult>>(),
+  mockNativeInspectionAvailable: vi.fn<() => boolean>(() => true),
+  mockSubscribeGgufFileDrop: vi.fn<() => () => void>(() => () => undefined),
 }));
 
 vi.mock('./verify-adapter', () => ({
@@ -137,6 +141,15 @@ vi.mock('./updater-adapter', () => ({
     mockInstallUpdate(update, onProgress),
   relaunchApp: () => mockRelaunchApp(),
 }));
+
+vi.mock('./gguf-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./gguf-adapter')>();
+  return {
+    ...actual,
+    nativeInspectionAvailable: () => mockNativeInspectionAvailable(),
+    subscribeGgufFileDrop: () => mockSubscribeGgufFileDrop(),
+  };
+});
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
@@ -265,6 +278,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
 
     click(legacyTab as HTMLElement);
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
 
     // Clicking Legacy JSON again while already active keeps legacy-json selected
@@ -308,6 +322,9 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     click(configureBtn as HTMLElement);
 
     // TrustRootDrawer opens in-place without leaving the verification view
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
     // Activate Dev Local preset -> OvbVerifierPanel automatically re-verifies and clears warning
@@ -354,6 +371,9 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     click(ggufTab as HTMLElement);
 
     expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
+    );
     expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
     expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
@@ -736,6 +756,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
 
+    await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
     const attestationTextarea = legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation');
     expect(attestationTextarea).not.toBeNull();
     const desktopEditedJson = JSON.stringify({ desktopEdited: true });
@@ -772,6 +793,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     click(updatesTab as HTMLElement);
     const updatesPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
     expect(updatesPanel).not.toBeNull();
+    await waitForCondition(
+      () => updatesPanel?.querySelector('[data-testid="btn-check-updates"]') !== null,
+    );
     const checkBtn = updatesPanel?.querySelector<HTMLButtonElement>(
       '[data-testid="btn-check-updates"]',
     );
@@ -853,5 +877,108 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
+  });
+
+  it('defers hidden tab mount effects until first visit and preserves state afterward', async () => {
+    mockNativeInspectionAvailable.mockReturnValue(true);
+    mockUpdaterRuntimeAvailable.mockReturnValue(true);
+    let resolveCheck!: (result: UpdateCheck) => void;
+    mockCheckForUpdate.mockImplementation(
+      () =>
+        new Promise<UpdateCheck>((resolve) => {
+          resolveCheck = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    // Hidden GGUF tab must not register native file drop listeners on startup.
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(0);
+
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    const updatesTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-updates"]',
+    );
+    // Visiting GGUF for the first time mounts GgufWorkbenchView and subscribes once.
+    click(ggufTab as HTMLElement);
+    await waitForCondition(() => mockSubscribeGgufFileDrop.mock.calls.length === 1);
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#desktop-shell-panel-gguf')).not.toBeNull();
+
+    // Visiting Legacy JSON mounts it and preserves edits across tab switches via VerificationSessionProvider.
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '#desktop-shell-panel-legacy-json #attestation',
+    );
+    expect(textarea).not.toBeNull();
+    const editedValue = JSON.stringify({ lazyPreserved: true });
+    setTextareaValue(textarea as HTMLTextAreaElement, editedValue);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    expect(
+      container.querySelector<HTMLTextAreaElement>('#desktop-shell-panel-legacy-json #attestation')
+        ?.value,
+    ).toBe(editedValue);
+
+    // Visiting Updates mounts it and preserves in-flight checkForUpdate across tab switches via UpdatesSessionProvider.
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+        ) !== null,
+    );
+    click(
+      container.querySelector(
+        '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+      ) as HTMLElement,
+    );
+    expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+
+    await act(async () => {
+      resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-start-install"]',
+        ) !== null,
+    );
+    expect(
+      container.querySelector('#desktop-shell-panel-updates [data-testid="btn-start-install"]'),
+    ).not.toBeNull();
   });
 });

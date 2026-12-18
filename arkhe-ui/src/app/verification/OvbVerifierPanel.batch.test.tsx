@@ -150,6 +150,16 @@ async function flushAsync(ms = 25): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+  }
+}
+
 function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
   Object.defineProperty(input, 'files', {
     configurable: true,
@@ -232,7 +242,12 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
 
     verifyOvbBundle.mockClear();
     if (folderInput) selectFilesOnInput(folderInput, folderFiles);
-    await flushAsync(120);
+    await waitForCondition(
+      () =>
+        container.querySelectorAll('[data-status="skipped"]').length >= 2 &&
+        container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') !== null &&
+        (container.textContent?.includes('Halted on failure') ?? false),
+    );
 
     // Split batch workspace is visible
     expect(container.querySelector('[data-testid="batch-queue-panel"]')).not.toBeNull();
@@ -702,7 +717,11 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
 
       largeArrayMapCalls = 0;
       if (ffFolderInput) selectFilesOnInput(ffFolderInput, files200);
-      await flushAsync(80);
+      await waitForCondition(
+        () =>
+          ffContainer.querySelectorAll('[data-status="skipped"]').length >= 190 &&
+          ffContainer.querySelector('[data-testid="ovb-untrusted-signer-warning"]') !== null,
+      );
 
       const skippedRows = ffContainer.querySelectorAll('[data-status="skipped"]');
       expect(skippedRows.length).toBeGreaterThanOrEqual(190);

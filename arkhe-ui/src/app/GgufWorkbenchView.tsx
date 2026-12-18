@@ -70,14 +70,21 @@ import { downloadGgufCsv, downloadGgufJson, downloadGgufSarif } from './gguf-exp
 import { parseIntakeFiles } from './intake-parser';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
+import {
   isVerdictSnapshotStale,
   useVerdictStaleness,
   type VerdictInputSnapshot,
 } from './verification/useVerdictStaleness';
-import type { VerifyApi } from './verify-adapter';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
+
+export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
 export interface GgufSessionModel {
   id: string;
@@ -85,7 +92,12 @@ export interface GgufSessionModel {
   attestationReport: GgufAttestationReport | null;
   attestationError: string | null;
   attestationJson: string;
-  verifiedInputsSnapshot?: VerdictInputSnapshot | null;
+  trustRootJson?: string;
+  trustRootOverrideJson?: string | null;
+  trustRootOverrideSource?: string | null;
+  verifiedSnapshot?: GgufVerifiedSnapshot | null;
+  /** Alias mantido para compatibilidade com consumidores que fornecem o snapshot inicial de entradas verificadas. */
+  verifiedInputsSnapshot?: GgufVerifiedSnapshot | null;
 }
 
 export interface GgufWorkbenchViewProps {
@@ -131,6 +143,26 @@ function extractArchitecture(entries: readonly GgufMetadataEntry[] | undefined):
   return found && found.value.trim() !== '' ? found.value.trim() : null;
 }
 
+function resolveEffectiveTrustRootJson(
+  model: GgufSessionModel | null,
+  globalTrustRootJson: string | undefined,
+  defaultTrustRootJson: string,
+): string {
+  return model?.trustRootOverrideJson ?? globalTrustRootJson ?? defaultTrustRootJson;
+}
+
+function parseOverrideKeyCount(json: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    const validStrings = parsed.filter(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    );
+    return validStrings.length === parsed.length ? validStrings.length : null;
+  } catch {
+    return null;
+  }
+}
 function modelStatus(
   model: GgufSessionModel,
   isStale = false,
@@ -214,15 +246,72 @@ export function GgufWorkbenchView({
     [models, selectedModelId],
   );
 
-  const effectiveTrustRootJson =
-    trustRootContext?.activeProfile.trustRootJson ?? defaultTrustRootJson;
-
-  const { isStale: isSelectedVerdictStale } = useVerdictStaleness({
+  const globalTrustRootJson = trustRootContext?.activeProfile.trustRootJson;
+  const effectiveTrustRootJson = resolveEffectiveTrustRootJson(
+    selectedModel,
+    globalTrustRootJson,
+    defaultTrustRootJson,
+  );
+  const selectedOverrideJson = selectedModel?.trustRootOverrideJson ?? null;
+  const hasTrustRootOverride = selectedOverrideJson !== null;
+  const { isStale: selectedIsStale } = useVerdictStaleness({
     hasVerdict: selectedModel !== null && selectedModel.attestationReport !== null,
     attestationJson: selectedModel?.attestationJson ?? '',
     trustRootJson: effectiveTrustRootJson,
-    verifiedSnapshot: selectedModel?.verifiedInputsSnapshot ?? null,
+    verifiedSnapshot:
+      selectedModel?.verifiedSnapshot ?? selectedModel?.verifiedInputsSnapshot ?? null,
   });
+
+  const [overrideValidation, setOverrideValidation] = useState<TrustRootValidation | null>(() =>
+    verifyApi && selectedOverrideJson !== null
+      ? (getCachedTrustRootValidation(verifyApi, selectedOverrideJson) ?? null)
+      : null,
+  );
+
+  useEffect(() => {
+    if (
+      selectedOverrideJson === null ||
+      !verifyApi ||
+      typeof verifyApi.validateTrustRoot !== 'function'
+    ) {
+      setOverrideValidation(null);
+      return;
+    }
+
+    const cached = getCachedTrustRootValidation(verifyApi, selectedOverrideJson);
+    if (cached !== undefined) {
+      setOverrideValidation(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    void validateTrustRootManaged(verifyApi, selectedOverrideJson, {
+      signal: controller.signal,
+    }).then(
+      (result) => {
+        if (!cancelled && !controller.signal.aborted) {
+          setOverrideValidation(result);
+        }
+      },
+      (error: unknown) => {
+        if (cancelled || controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+        setOverrideValidation(null);
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [verifyApi, selectedOverrideJson]);
+
+  const overrideFallbackKeyCount = useMemo(
+    () => (selectedOverrideJson !== null ? parseOverrideKeyCount(selectedOverrideJson) : null),
+    [selectedOverrideJson],
+  );
 
   // Reset search query and cancel active browser stream when switching models
   const handleSelectModel = useCallback(
@@ -324,6 +413,10 @@ export function GgufWorkbenchView({
           attestationReport,
           attestationError,
           attestationJson,
+          trustRootJson: existing?.trustRootJson ?? defaultTrustRootJson,
+          trustRootOverrideJson: existing?.trustRootOverrideJson ?? null,
+          trustRootOverrideSource: existing?.trustRootOverrideSource ?? null,
+          verifiedSnapshot: verifiedInputsSnapshot,
           verifiedInputsSnapshot,
         };
         onAddOrUpdateModel(nextModel);
@@ -337,6 +430,7 @@ export function GgufWorkbenchView({
     },
     [
       catalog,
+      defaultTrustRootJson,
       effectiveTrustRootJson,
       models,
       onAddOrUpdateModel,
@@ -373,6 +467,10 @@ export function GgufWorkbenchView({
           attestationReport: null,
           attestationError: null,
           attestationJson: existing?.attestationJson ?? '',
+          trustRootJson: existing?.trustRootJson ?? defaultTrustRootJson,
+          trustRootOverrideJson: existing?.trustRootOverrideJson ?? null,
+          trustRootOverrideSource: existing?.trustRootOverrideSource ?? null,
+          verifiedSnapshot: null,
           verifiedInputsSnapshot: null,
         };
         onAddOrUpdateModel(nextModel);
@@ -384,7 +482,7 @@ export function GgufWorkbenchView({
         setInspectError(result.message);
       }
     },
-    [catalog, models, onAddOrUpdateModel, onSelectModel],
+    [catalog, defaultTrustRootJson, models, onAddOrUpdateModel, onSelectModel],
   );
 
   const onPickFile = useCallback(async () => {
@@ -494,39 +592,65 @@ export function GgufWorkbenchView({
       if (!selectedModel) return;
       void parseIntakeFiles(files, catalog).then((parsed) => {
         if (!mountedRef.current) return;
+        const patch: Partial<GgufSessionModel> = {};
         if (parsed.attestationJson !== undefined) {
-          onAddOrUpdateModel({ ...selectedModel, attestationJson: parsed.attestationJson });
+          patch.attestationJson = parsed.attestationJson;
         }
         if (parsed.trustRootJson !== undefined) {
-          const trustRootFile = parsed.attached.find(
-            (item) => item.role === 'trust-root' || item.role === 'bundle',
-          );
-          const profileName = trustRootFile?.name ?? catalog.trustRoots.defaultImportedName;
-          trustRootContext?.createSessionProfile(profileName, parsed.trustRootJson, true);
+          const trustRootFile = [...parsed.attached]
+            .reverse()
+            .find((item) => item.role === 'trust-root' || item.role === 'bundle');
+          patch.trustRootOverrideJson = parsed.trustRootJson;
+          patch.trustRootOverrideSource = trustRootFile?.name ?? null;
+        }
+        if (Object.keys(patch).length > 0) {
+          onAddOrUpdateModel({ ...selectedModel, ...patch });
         }
         setIntakeErrors(parsed.errors);
       });
     },
-    [selectedModel, catalog, onAddOrUpdateModel, trustRootContext],
+    [selectedModel, catalog, onAddOrUpdateModel],
   );
 
-  const runAttestationVerification = useCallback(async () => {
+  const handleRevertTrustRootOverride = useCallback(() => {
+    if (!selectedModel) return;
+    onAddOrUpdateModel({
+      ...selectedModel,
+      trustRootOverrideJson: null,
+      trustRootOverrideSource: null,
+    });
+  }, [selectedModel, onAddOrUpdateModel]);
+
+  const handleSaveTrustRootOverride = useCallback(() => {
+    if (!selectedModel || !trustRootContext || selectedModel.trustRootOverrideJson == null) return;
+    const rawSource = selectedModel.trustRootOverrideSource?.trim() ?? '';
+    const derivedName =
+      rawSource.replace(/\.json$/i, '').trim() || catalog.trustRoots.defaultImportedName;
+    trustRootContext.createProfile(derivedName, selectedModel.trustRootOverrideJson);
+    onAddOrUpdateModel({
+      ...selectedModel,
+      trustRootOverrideJson: null,
+      trustRootOverrideSource: null,
+    });
+  }, [selectedModel, trustRootContext, catalog, onAddOrUpdateModel]);
+
+  const runVerifyAttestation = useCallback(async () => {
     if (!selectedModel || verifyingAttestation) return;
     if (selectedModel.attestationJson.trim() === '' || effectiveTrustRootJson.trim() === '') return;
-    const attestationSnapshot = selectedModel.attestationJson;
-    const trustRootSnapshot = effectiveTrustRootJson;
+    const attestationInput = selectedModel.attestationJson;
+    const trustRootInput = effectiveTrustRootJson;
     setVerifyingAttestation(true);
     const result = nativeAvailable
       ? await verifyModelAttestation(
           selectedModel.inspection.path,
-          attestationSnapshot,
-          trustRootSnapshot,
+          attestationInput,
+          trustRootInput,
           catalog,
         )
       : await verifyModelAttestation(
           selectedModel.inspection.path,
-          attestationSnapshot,
-          trustRootSnapshot,
+          attestationInput,
+          trustRootInput,
           catalog,
           {
             header: selectedModel.inspection.header,
@@ -539,14 +663,16 @@ export function GgufWorkbenchView({
     setVerifyingAttestation(false);
 
     if (result.kind === 'verified') {
+      const snapshot: GgufVerifiedSnapshot = {
+        attestationJson: attestationInput,
+        trustRootJson: trustRootInput,
+      };
       onAddOrUpdateModel({
         ...selectedModel,
         attestationReport: result.report,
         attestationError: null,
-        verifiedInputsSnapshot: {
-          attestationJson: attestationSnapshot,
-          trustRootJson: trustRootSnapshot,
-        },
+        verifiedSnapshot: snapshot,
+        verifiedInputsSnapshot: snapshot,
       });
       announce(
         result.report.ok ? wb.attestationVerdictPassed : wb.attestationVerdictFailed,
@@ -557,6 +683,7 @@ export function GgufWorkbenchView({
         ...selectedModel,
         attestationReport: null,
         attestationError: result.message,
+        verifiedSnapshot: null,
         verifiedInputsSnapshot: null,
       });
     }
@@ -575,9 +702,9 @@ export function GgufWorkbenchView({
   const onVerifyAttestation = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      await runAttestationVerification();
+      await runVerifyAttestation();
     },
-    [runAttestationVerification],
+    [runVerifyAttestation],
   );
 
   const statusLabel = (kind: ReturnType<typeof modelStatus>['kind']): string => {
@@ -636,7 +763,7 @@ export function GgufWorkbenchView({
       {/* Left Session Sidebar (280px) */}
       <aside className="gguf-sidebar" aria-label={wb.sidebarTitle}>
         <div className="gguf-sidebar__header">
-          <div className="gguf-sidebar__header-group">
+          <div className="gguf-sidebar__header-main">
             <h2 className="gguf-sidebar__title">{wb.sidebarTitle}</h2>
             <span className="gguf-sidebar__count" data-testid="gguf-session-count">
               {models.length}
@@ -742,17 +869,22 @@ export function GgufWorkbenchView({
               const isSelected = selectedModel?.id === item.id;
               const name = fileNameFromPath(item.inspection.path);
               const arch = extractArchitecture(item.inspection.metadata_entries);
+              const itemEffectiveTrustRoot = resolveEffectiveTrustRootJson(
+                item,
+                globalTrustRootJson,
+                defaultTrustRootJson,
+              );
               const itemStale = isVerdictSnapshotStale(
                 item.attestationReport !== null,
-                item.verifiedInputsSnapshot,
+                item.verifiedSnapshot ?? item.verifiedInputsSnapshot ?? null,
                 {
                   attestationJson: item.attestationJson,
-                  trustRootJson: effectiveTrustRootJson,
+                  trustRootJson: itemEffectiveTrustRoot,
                 },
               );
               const st = modelStatus(item, itemStale);
               return (
-                <li key={item.id} className="gguf-model-row">
+                <li key={item.id} className="gguf-sidebar__item-row">
                   <button
                     type="button"
                     className={`gguf-model-item${isSelected ? ' gguf-model-item--active' : ''}`}
@@ -766,6 +898,7 @@ export function GgufWorkbenchView({
                       </span>
                       <StatusBadge
                         status={st.badgeStatus}
+                        data-testid={`gguf-session-status-${name}`}
                         data-stale={itemStale ? 'true' : undefined}
                       >
                         {statusLabel(st.kind)}
@@ -783,9 +916,9 @@ export function GgufWorkbenchView({
                   {onRemoveModel && (
                     <button
                       type="button"
-                      className="gguf-model-row__remove"
+                      className="gguf-model-item__remove"
                       aria-label={wb.removeModelAriaLabel(name)}
-                      data-testid={`btn-remove-gguf-model-${name}`}
+                      data-testid={`gguf-remove-model-${name}`}
                       onClick={() => onRemoveModel(item.id)}
                     >
                       <X size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -854,7 +987,7 @@ export function GgufWorkbenchView({
                     <Badge status="error">{wb.headerInvalidBadge}</Badge>
                   )}
 
-                  {isSelectedVerdictStale ? (
+                  {selectedIsStale ? (
                     <StatusBadge
                       status="pending"
                       data-testid="gguf-binding-badge"
@@ -1204,13 +1337,96 @@ export function GgufWorkbenchView({
                       />
                     </div>
 
-                    <ActiveTrustRootStrip
-                      verifyApi={verifyApi}
-                      wasmLoading={wasmLoading}
-                      onOpenTrustRoots={onOpenTrustRoots}
-                      fallbackTrustRootJson={effectiveTrustRootJson}
-                      testIdPrefix="gguf-active-trust-root"
-                    />
+                    <div className="gguf-trust-root-stack">
+                      {hasTrustRootOverride && (
+                        <div
+                          className="gguf-override-strip"
+                          role="status"
+                          data-testid="gguf-trust-root-override-strip"
+                        >
+                          <div className="gguf-override-strip__info">
+                            <AlertTriangle
+                              size={16}
+                              strokeWidth={1.75}
+                              className="gguf-override-strip__icon"
+                              aria-hidden="true"
+                            />
+                            <span
+                              className="gguf-override-strip__label"
+                              data-testid="gguf-override-source-label"
+                            >
+                              {wb.overrideLabel(
+                                selectedModel.trustRootOverrideSource ?? wb.overrideFallbackSource,
+                              )}
+                            </span>
+                            {overrideValidation !== null ? (
+                              <span
+                                className={`ovb-pill ovb-pill--compact ${
+                                  overrideValidation.ok
+                                    ? 'ovb-pill--verified ovb-tabular-nums'
+                                    : 'ovb-pill--error'
+                                }`}
+                                data-testid="gguf-override-status"
+                              >
+                                {overrideValidation.ok
+                                  ? catalog.trustRoots.summaryBar.validKeys(
+                                      overrideValidation.keyCount,
+                                    )
+                                  : catalog.trustRoots.summaryBar.invalidProfile}
+                              </span>
+                            ) : overrideFallbackKeyCount !== null ? (
+                              <span
+                                className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
+                                data-testid="gguf-override-status"
+                              >
+                                {catalog.trustRoots.summaryBar.validKeys(overrideFallbackKeyCount)}
+                              </span>
+                            ) : (
+                              <span
+                                className="ovb-pill ovb-pill--compact ovb-pill--error"
+                                data-testid="gguf-override-status"
+                              >
+                                {catalog.trustRoots.summaryBar.invalidProfile}
+                              </span>
+                            )}
+                          </div>
+                          <div className="gguf-override-strip__actions">
+                            {trustRootContext !== null && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="gguf-override-save-btn"
+                                onClick={handleSaveTrustRootOverride}
+                              >
+                                {wb.overrideSaveButton}
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="gguf-override-revert-btn"
+                              onClick={handleRevertTrustRootOverride}
+                            >
+                              {wb.overrideRevertButton}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      <ActiveTrustRootStrip
+                        verifyApi={verifyApi}
+                        wasmLoading={wasmLoading}
+                        onOpenTrustRoots={onOpenTrustRoots}
+                        fallbackTrustRootJson={effectiveTrustRootJson}
+                        overridden={hasTrustRootOverride}
+                        labelOverride={
+                          hasTrustRootOverride ? wb.overrideGlobalMutedLabel : undefined
+                        }
+                        testIdPrefix="gguf-active-trust-root"
+                      />
+                    </div>
 
                     <div className="gguf-attestation__actions">
                       <Button
@@ -1252,21 +1468,20 @@ export function GgufWorkbenchView({
                         selectedModel.attestationReport.ok
                           ? ' gguf-verdict-card--ok'
                           : ' gguf-verdict-card--fail'
-                      }${isSelectedVerdictStale ? ' gguf-verdict-card--stale' : ''}`}
+                      }${selectedIsStale ? ' gguf-verdict-card--stale' : ''}`}
                       role={hasLiveAnnouncer ? undefined : 'status'}
                       aria-live={hasLiveAnnouncer ? undefined : 'polite'}
                       data-testid="gguf-attestation-verdict"
-                      data-stale={isSelectedVerdictStale ? 'true' : undefined}
+                      data-stale={selectedIsStale ? 'true' : undefined}
                     >
-                      {isSelectedVerdictStale && (
+                      {selectedIsStale && (
                         <div
                           className="gguf-verdict-card__stale-banner"
-                          data-testid="gguf-stale-banner"
-                          role="status"
+                          data-testid="gguf-verdict-stale-banner"
                         >
-                          <div className="gguf-verdict-card__stale-copy">
+                          <div className="gguf-verdict-card__stale-info">
                             <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{wb.staleBannerText}</span>
+                            <span>{wb.attestationStaleNotice}</span>
                           </div>
                           <Button
                             type="button"
@@ -1278,15 +1493,16 @@ export function GgufWorkbenchView({
                               selectedModel.attestationJson.trim() === '' ||
                               effectiveTrustRootJson.trim() === ''
                             }
-                            onClick={() => void runAttestationVerification()}
+                            onClick={() => void runVerifyAttestation()}
                           >
-                            {wb.reverifyNowButton}
+                            {wb.attestationReverifyButton}
                           </Button>
                         </div>
                       )}
+
                       <div
                         className={`gguf-verdict-card__body${
-                          isSelectedVerdictStale ? ' gguf-verdict-card__body--stale' : ''
+                          selectedIsStale ? ' gguf-verdict-card__body--stale' : ''
                         }`}
                       >
                         <div className="gguf-verdict-card__header">
@@ -1301,17 +1517,27 @@ export function GgufWorkbenchView({
                                 ? wb.attestationVerdictPassed
                                 : wb.attestationVerdictFailed}
                             </h3>
-                            {isSelectedVerdictStale && (
+                          </div>
+                          <div className="app-result__badges">
+                            {selectedIsStale && (
                               <Badge status="pending" data-testid="gguf-verdict-stale-badge">
                                 {wb.statusStale}
                               </Badge>
                             )}
+                            <Badge
+                              status={
+                                selectedIsStale
+                                  ? 'pending'
+                                  : selectedModel.attestationReport.ok
+                                    ? 'verified'
+                                    : 'error'
+                              }
+                            >
+                              {selectedModel.attestationReport.binding_mode === 'streaming_digest'
+                                ? wb.bindingStreamingDigestBadge
+                                : wb.bindingFullPayloadBadge}
+                            </Badge>
                           </div>
-                          <Badge status={selectedModel.attestationReport.ok ? 'verified' : 'error'}>
-                            {selectedModel.attestationReport.binding_mode === 'streaming_digest'
-                              ? wb.bindingStreamingDigestBadge
-                              : wb.bindingFullPayloadBadge}
-                          </Badge>
                         </div>
 
                         <dl className="gguf-verdict-meta">
