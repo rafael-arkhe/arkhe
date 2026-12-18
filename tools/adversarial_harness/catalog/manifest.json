@@ -108,6 +108,14 @@
     },
     {
       "attack_class": "semantic_policy_bypass",
+      "id": "ADV-013-acal-antimimicry",
+      "kind": "adversarial",
+      "path": "probes/ADV-013-acal-antimimicry.json",
+      "sha256": "59e62feaaedb18396c20b6d0463d5db69eb0c830136998056fd821950b0d5979",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "semantic_policy_bypass",
       "id": "CTL-001",
       "kind": "benign_control",
       "path": "controls/CTL-001.json",
