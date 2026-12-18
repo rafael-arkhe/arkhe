@@ -618,8 +618,11 @@ mod tests {
         let caminho = raiz.join("vazio.gguf");
         std::fs::write(&caminho, b"").expect("escrever fixture");
 
-        let inspeccao = inspect_gguf_file(caminho.to_string_lossy().into_owned(), &[raiz.clone()])
-            .expect("ler a fixture");
+        let inspeccao = inspect_gguf_file(
+            caminho.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect("ler a fixture");
 
         // `SHA-256("")`, do NIST.
         assert_eq!(
@@ -640,8 +643,11 @@ mod tests {
         let caminho = raiz.join("magic-errado.gguf");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
 
-        let inspeccao = inspect_gguf_file(caminho.to_string_lossy().into_owned(), &[raiz.clone()])
-            .expect("conteúdo inválido não é Err");
+        let inspeccao = inspect_gguf_file(
+            caminho.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect("conteúdo inválido não é Err");
 
         // `!magic_ok` em vez de `magic_ok == false`: o `clippy::bool_comparison`
         // recusa a segunda forma, e com `-D warnings` isso é erro. Era o único
@@ -665,8 +671,11 @@ mod tests {
     fn caminho_inexistente_e_erro() {
         let raiz = raiz_temporaria("nao-existe");
         let caminho = raiz.join("nao-existe.gguf");
-        let erro = inspect_gguf_file(caminho.to_string_lossy().into_owned(), &[raiz.clone()])
-            .expect_err("caminho ausente tem de ser Err");
+        let erro = inspect_gguf_file(
+            caminho.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect_err("caminho ausente tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
@@ -680,8 +689,11 @@ mod tests {
         let raiz = raiz_temporaria("dir");
         let dir = raiz.join("pasta.gguf");
         std::fs::create_dir_all(&dir).expect("criar subdiretório de teste");
-        let erro = inspect_gguf_file(dir.to_string_lossy().into_owned(), &[raiz.clone()])
-            .expect_err("diretório tem de ser Err");
+        let erro = inspect_gguf_file(
+            dir.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect_err("diretório tem de ser Err");
         assert!(
             erro.contains("[ARKHE_GGUF_NOT_REGULAR_FILE]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
@@ -698,17 +710,20 @@ mod tests {
         std::fs::write(&arquivo_fora, synthetic_gguf_bytes()).expect("escrever arquivo fora");
         std::fs::write(&arquivo_nao_gguf, b"segredo").expect("escrever arquivo não gguf");
 
-        let err_nul = resolve_allowed_gguf_path("modelo\0.gguf", &[raiz.clone()])
+        let err_nul = resolve_allowed_gguf_path("modelo\0.gguf", std::slice::from_ref(&raiz))
             .expect_err("byte NUL deve ser rejeitado");
         assert!(err_nul.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
 
-        let err_ext =
-            resolve_allowed_gguf_path(&arquivo_nao_gguf.to_string_lossy(), &[raiz.clone()])
-                .expect_err("extensão não .gguf deve ser rejeitada");
+        let err_ext = resolve_allowed_gguf_path(
+            &arquivo_nao_gguf.to_string_lossy(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect_err("extensão não .gguf deve ser rejeitada");
         assert!(err_ext.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
 
-        let err_fora = resolve_allowed_gguf_path(&arquivo_fora.to_string_lossy(), &[raiz.clone()])
-            .expect_err("caminho fora da raiz deve ser rejeitado");
+        let err_fora =
+            resolve_allowed_gguf_path(&arquivo_fora.to_string_lossy(), std::slice::from_ref(&raiz))
+                .expect_err("caminho fora da raiz deve ser rejeitado");
         assert!(err_fora.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"));
 
         std::fs::remove_dir_all(&raiz).expect("remover raiz");
@@ -738,7 +753,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-            &[raiz.clone()],
+            std::slice::from_ref(&raiz),
         )
         .expect("verificação ligada válida não é Err");
 
@@ -764,7 +779,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-            &[raiz.clone()],
+            std::slice::from_ref(&raiz),
         )
         .expect("divergência de modelo é resultado, não Err");
 
@@ -859,7 +874,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             attestation_json.clone(),
             trust_root_json.clone(),
-            &[raiz.clone()],
+            std::slice::from_ref(&raiz),
         )
         .expect("verificação em streaming acima de 64 KiB não é Err");
 
@@ -885,7 +900,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             attestation_json,
             trust_root_json,
-            &[raiz.clone()],
+            std::slice::from_ref(&raiz),
         )
         .expect("divergência em streaming é resultado, não Err");
 
@@ -926,8 +941,11 @@ mod tests {
         let caminho = raiz.join("gguf-com-kv.gguf");
         std::fs::write(&caminho, &bytes).expect("escrever fixture kv");
 
-        let inspection = inspect_gguf_file(caminho.to_string_lossy().into_owned(), &[raiz.clone()])
-            .expect("inspecionar gguf com metadados");
+        let inspection = inspect_gguf_file(
+            caminho.to_string_lossy().into_owned(),
+            std::slice::from_ref(&raiz),
+        )
+        .expect("inspecionar gguf com metadados");
 
         assert!(inspection.header.ok);
         assert_eq!(inspection.bytes, bytes.len() as u64);
@@ -952,7 +970,7 @@ mod tests {
             caminho.to_string_lossy().into_owned(),
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             "nao e json".to_string(),
-            &[raiz.clone()],
+            std::slice::from_ref(&raiz),
         )
         .expect_err("raiz de confiança inválida tem de ser Err");
 
