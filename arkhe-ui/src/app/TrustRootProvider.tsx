@@ -18,8 +18,10 @@ import {
   findProfileById,
   getBuiltInTrustRootPresets,
   getDefaultPreset,
+  isSessionProfileId,
   loadTrustRootStore,
   renameCustomProfile,
+  SESSION_PROFILE_ID_PREFIX,
   saveTrustRootStore,
   type TrustRootProfile,
   updateCustomProfileJson,
@@ -97,9 +99,9 @@ function resolveNoticeKey(
 
 function generateSessionProfileId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `session-${crypto.randomUUID()}`;
+    return `${SESSION_PROFILE_ID_PREFIX}${crypto.randomUUID()}`;
   }
-  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${SESSION_PROFILE_ID_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export interface TrustRootContextValue {
@@ -368,6 +370,7 @@ export function TrustRootProvider({
         description: currentCatalog.trustRoots.defaultSessionDescription,
         trustRootJson,
         readonly: false,
+        scope: 'session',
         createdAt: new Date().toISOString(),
       };
       const {
@@ -443,7 +446,18 @@ export function TrustRootProvider({
 
   const renameProfile = useCallback(
     (id: string, nextName: string) => {
-      const nextProfiles = renameCustomProfile(stateRef.current.customProfiles, id, nextName);
+      const { customProfiles: currentProfiles, sessionProfiles: currentSessions } =
+        stateRef.current;
+      if (isSessionProfileId(id) || currentSessions.some((profile) => profile.id === id)) {
+        const nextSessions = renameCustomProfile(currentSessions, id, nextName);
+        stateRef.current = {
+          ...stateRef.current,
+          sessionProfiles: nextSessions,
+        };
+        setSessionProfiles(nextSessions);
+        return;
+      }
+      const nextProfiles = renameCustomProfile(currentProfiles, id, nextName);
       stateRef.current = {
         ...stateRef.current,
         customProfiles: nextProfiles,
@@ -456,11 +470,18 @@ export function TrustRootProvider({
 
   const updateProfileJson = useCallback(
     (id: string, trustRootJson: string) => {
-      const nextProfiles = updateCustomProfileJson(
-        stateRef.current.customProfiles,
-        id,
-        trustRootJson,
-      );
+      const { customProfiles: currentProfiles, sessionProfiles: currentSessions } =
+        stateRef.current;
+      if (isSessionProfileId(id) || currentSessions.some((profile) => profile.id === id)) {
+        const nextSessions = updateCustomProfileJson(currentSessions, id, trustRootJson);
+        stateRef.current = {
+          ...stateRef.current,
+          sessionProfiles: nextSessions,
+        };
+        setSessionProfiles(nextSessions);
+        return;
+      }
+      const nextProfiles = updateCustomProfileJson(currentProfiles, id, trustRootJson);
       stateRef.current = {
         ...stateRef.current,
         customProfiles: nextProfiles,
@@ -473,15 +494,40 @@ export function TrustRootProvider({
 
   const deleteProfile = useCallback(
     (id: string) => {
-      const nextProfiles = deleteCustomProfile(stateRef.current.customProfiles, id);
-      const nextActiveId =
-        stateRef.current.activeProfileId === id
-          ? DEFAULT_PRESET_ID
-          : stateRef.current.activeProfileId;
-      const nextPreviousId =
-        stateRef.current.previousProfileId === id
-          ? DEFAULT_PRESET_ID
-          : stateRef.current.previousProfileId;
+      const {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: currentActiveId,
+        previousProfileId: currentPreviousId,
+      } = stateRef.current;
+      if (isSessionProfileId(id) || currentSessions.some((profile) => profile.id === id)) {
+        const nextSessions = deleteCustomProfile(currentSessions, id);
+        const wasActive = currentActiveId === id;
+        let nextActiveId = currentActiveId;
+        let nextPreviousId = currentPreviousId === id ? null : currentPreviousId;
+        if (wasActive) {
+          const fallbackExists =
+            currentPreviousId !== null &&
+            (findProfileById(currentProfiles, currentPreviousId, catalogRef.current) !==
+              undefined ||
+              nextSessions.some((profile) => profile.id === currentPreviousId));
+          nextActiveId = fallbackExists ? currentPreviousId : DEFAULT_PRESET_ID;
+          nextPreviousId = null;
+        }
+        stateRef.current = {
+          ...stateRef.current,
+          sessionProfiles: nextSessions,
+          activeProfileId: nextActiveId,
+          previousProfileId: nextPreviousId,
+        };
+        setSessionProfiles(nextSessions);
+        setActiveProfileId(nextActiveId);
+        setPreviousProfileId(nextPreviousId);
+        return;
+      }
+      const nextProfiles = deleteCustomProfile(currentProfiles, id);
+      const nextActiveId = currentActiveId === id ? DEFAULT_PRESET_ID : currentActiveId;
+      const nextPreviousId = currentPreviousId === id ? DEFAULT_PRESET_ID : currentPreviousId;
       stateRef.current = {
         ...stateRef.current,
         customProfiles: nextProfiles,

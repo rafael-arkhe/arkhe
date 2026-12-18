@@ -933,14 +933,21 @@ describe('Legacy trust root draft state & report exports', () => {
     const ovbStatusLoading = container.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
-    const legacyStatusLoading = container.querySelector<HTMLElement>(
-      '[data-testid="legacy-active-trust-root-status"]',
-    );
     expect(ovbStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
     expect(ovbStatusLoading?.className).toContain('ovb-pill--pending');
     expect(ovbStatusLoading?.className).not.toContain('ovb-pill--verified');
+
+    const legacyTabLoading = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTabLoading = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    click(legacyTabLoading as HTMLButtonElement);
+    const legacyStatusLoading = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
     expect(legacyStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
     expect(legacyStatusLoading?.className).not.toContain('ovb-pill--verified');
+    click(ovbTabLoading as HTMLButtonElement);
 
     // Allow dynamic import('../verify-adapter') in useWasmVerifier to invoke mockLoadVerify
     await flushMicrotasks();
@@ -958,11 +965,12 @@ describe('Legacy trust root draft state & report exports', () => {
     const ovbStatusValid = container.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
+    expect(ovbStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
+    expect(ovbStatusValid?.className).toContain('ovb-pill--verified');
+    click(legacyTabLoading as HTMLButtonElement);
     const legacyStatusValid = container.querySelector<HTMLElement>(
       '[data-testid="legacy-active-trust-root-status"]',
     );
-    expect(ovbStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
-    expect(ovbStatusValid?.className).toContain('ovb-pill--verified');
     expect(legacyStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
     expect(legacyStatusValid?.className).toContain('ovb-pill--verified');
     expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
@@ -984,12 +992,16 @@ describe('Legacy trust root draft state & report exports', () => {
     const failedOvbStatus = failedContainer.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
-    const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
-      '[data-testid="legacy-active-trust-root-status"]',
-    );
     expect(failedOvbStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     expect(failedOvbStatus?.className).toContain('ovb-pill--warning');
     expect(failedOvbStatus?.className).not.toContain('ovb-pill--verified');
+    const failedLegacyTab = failedContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    click(failedLegacyTab as HTMLButtonElement);
+    const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
     expect(failedLegacyStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     expect(failedLegacyStatus?.className).not.toContain('ovb-pill--verified');
     cleanupAll();

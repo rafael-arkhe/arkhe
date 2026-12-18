@@ -7,7 +7,12 @@ import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
+import { UpdatesSessionProvider, useOptionalUpdatesSession } from './UpdatesSessionProvider';
 import { UpdatesView } from './UpdatesView';
+import {
+  useOptionalVerificationSession,
+  VerificationSessionProvider,
+} from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
@@ -184,7 +189,7 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
         trustRootTriggerRef={topbarTriggerRef}
         dataTestId="desktop-app"
       >
-        <TabPanel value="ovb" keepMounted>
+        <TabPanel value="ovb">
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -193,7 +198,7 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json" keepMounted>
+        <TabPanel value="legacy-json">
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
@@ -219,7 +224,7 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
           />
         </TabPanel>
 
-        <TabPanel value="gguf" keepMounted>
+        <TabPanel value="gguf">
           <GgufWorkbenchView
             models={ggufModels}
             selectedModelId={selectedGgufModelId}
@@ -234,7 +239,7 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
           />
         </TabPanel>
 
-        <TabPanel value="updates" keepMounted>
+        <TabPanel value="updates">
           <UpdatesView />
         </TabPanel>
       </VerifierShell>
@@ -250,20 +255,29 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
 }
 
 export function DesktopApp() {
-  const existingContext = useOptionalTrustRoots();
+  const existingTrustRoots = useOptionalTrustRoots();
+  const existingVerificationSession = useOptionalVerificationSession();
+  const existingUpdatesSession = useOptionalUpdatesSession();
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
-  const shell = (
+
+  let content = (
     <DesktopAppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
   );
-  if (existingContext !== null) {
-    return shell;
+  if (existingUpdatesSession === null) {
+    content = <UpdatesSessionProvider>{content}</UpdatesSessionProvider>;
   }
-  return (
-    <TrustRootProvider
-      verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-      wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
-    >
-      {shell}
-    </TrustRootProvider>
-  );
+  if (existingVerificationSession === null) {
+    content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
+  }
+  if (existingTrustRoots === null) {
+    content = (
+      <TrustRootProvider
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+      >
+        {content}
+      </TrustRootProvider>
+    );
+  }
+  return content;
 }

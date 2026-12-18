@@ -567,12 +567,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       return ruleBlock?.body ?? '';
     };
 
-    const verifierRestSelectors = [
-      '.ovb-btn--secondary',
-      '.ovb-trust-signer-modal__input',
-      '.gguf-model-item',
-      '.gguf-tabs__btn--active',
-    ];
+    const verifierRestSelectors = ['.ovb-btn--secondary', '.gguf-model-item'];
     for (const selector of verifierRestSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
@@ -596,6 +591,15 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
         decorativeTokenRe,
       );
     }
+
+    expect(
+      verifierCss,
+      'verifier.css não deve mais declarar .ovb-trust-signer-modal__input (adotar @arkhe/ui Input)',
+    ).not.toMatch(/\.ovb-trust-signer-modal__input\b/);
+    expect(
+      verifierCss,
+      'verifier.css não deve mais declarar .gguf-tabs__btn--active (adotar @arkhe/ui Tabs)',
+    ).not.toMatch(/\.gguf-tabs__btn--active\b/);
 
     // Regras migradas para CSS Modules (TrustRootSelector)
     const trustRootCss = readRel('../src/app/TrustRootSelector.module.css');

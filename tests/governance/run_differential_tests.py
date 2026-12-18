@@ -24,9 +24,11 @@ HARNESS_C = pathlib.Path(__file__).resolve().parent / "c_differential_harness.c"
 
 sys.path.insert(0, str(ROOT))
 
-import likelihood_analysis  # noqa: E402
-import thermodynamics_simulator  # noqa: E402
-import toon_ledger  # noqa: E402
+from arkhe_validators import (  # noqa: E402
+    likelihood_analysis,
+    thermodynamics_simulator,
+    toon_ledger,
+)
 
 
 def run_cmd(cmd: list[str], cwd: pathlib.Path | None = None, stdin_text: str | None = None) -> str:
@@ -84,7 +86,11 @@ def run_c_unit_tests(tmpdir: pathlib.Path) -> None:
 
 def run_python_selftests() -> None:
     print("==> Executando autotestes Python...")
-    for module in ("toon_ledger", "likelihood_analysis", "thermodynamics_simulator"):
+    for module in (
+        "arkhe_validators.toon_ledger",
+        "arkhe_validators.likelihood_analysis",
+        "arkhe_validators.thermodynamics_simulator",
+    ):
         run_cmd([sys.executable, "-m", module], cwd=ROOT)
     print("OK: Todos os autotestes Python passaram.")
 

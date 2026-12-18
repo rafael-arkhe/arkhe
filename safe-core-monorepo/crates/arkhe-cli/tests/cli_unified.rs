@@ -947,3 +947,337 @@ fn trust_root_inspect_list_and_add_manage_local_keys_and_profiles() {
     assert_eq!(profiles[1]["name"], "staging");
     assert_eq!(profiles[1]["key_count"], 1);
 }
+
+#[test]
+fn trust_root_remove_and_use_rotate_keys_and_switch_profiles() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let arkhe_home = dir.path().join("arkhe-home");
+    let active_file = arkhe_home.join("trusted_root.json");
+    let profiles_dir = arkhe_home.join("trust-roots");
+    fs::create_dir_all(&profiles_dir).expect("create trust-roots dir");
+
+    let mldsa_pk_hex = LocalMlDsa65Signer::from_demo_seed(2027).public_key_hex();
+    let mldsa_fp_unicode = format!(
+        "{}…{}",
+        &mldsa_pk_hex[..4],
+        &mldsa_pk_hex[mldsa_pk_hex.len() - 4..]
+    );
+    let mldsa_fp_ascii = format!(
+        "{}...{}",
+        &mldsa_pk_hex[..4],
+        &mldsa_pk_hex[mldsa_pk_hex.len() - 4..]
+    );
+
+    let ed25519_a_hex = encode_hex(&[0xaa_u8; 32]);
+    let ed25519_a_fp = format!(
+        "{}…{}",
+        &ed25519_a_hex[..4],
+        &ed25519_a_hex[ed25519_a_hex.len() - 4..]
+    );
+
+    // Two distinct 32-byte Ed25519 keys that share the same short fingerprint (1122…eeff)
+    let mut ambig_a = [0x01_u8; 32];
+    ambig_a[0] = 0x11;
+    ambig_a[1] = 0x22;
+    ambig_a[30] = 0xee;
+    ambig_a[31] = 0xff;
+    let ambig_a_hex = encode_hex(&ambig_a);
+
+    let mut ambig_b = [0x02_u8; 32];
+    ambig_b[0] = 0x11;
+    ambig_b[1] = 0x22;
+    ambig_b[30] = 0xee;
+    ambig_b[31] = 0xff;
+    let ambig_b_hex = encode_hex(&ambig_b);
+
+    let slh_dsa_hex = encode_hex(&[0x55_u8; 32]);
+    let slh_dsa_fp = format!(
+        "{}…{}",
+        &slh_dsa_hex[..4],
+        &slh_dsa_hex[slh_dsa_hex.len() - 4..]
+    );
+
+    // Seed active trust root with plain hex entries + a typed SLH-DSA-SHA2-128s entry
+    let initial_trust_root = serde_json::json!([
+        mldsa_pk_hex,
+        ed25519_a_hex,
+        ambig_a_hex,
+        ambig_b_hex,
+        {
+            "suite": "slh-dsa-sha2-128s",
+            "public_key_hex": slh_dsa_hex,
+        }
+    ]);
+    fs::write(
+        &active_file,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&initial_trust_root).expect("serialize initial root")
+        ),
+    )
+    .expect("write active trusted_root.json");
+
+    // 1. Ambiguous short fingerprint is rejected without modifying trusted_root.json
+    let before_ambig = fs::read(&active_file).expect("read before ambiguous remove");
+    let ambig_err = Command::new(arkhe_bin())
+        .args(["trust-root", "remove", "--fingerprint", "1122...eeff"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run remove ambiguous fingerprint");
+    assert_eq!(ambig_err.status.code(), Some(2));
+    let ambig_stderr = String::from_utf8_lossy(&ambig_err.stderr);
+    assert!(
+        ambig_stderr.contains("matches 2 distinct keys"),
+        "expected ambiguous fingerprint error, got: {ambig_stderr}"
+    );
+    assert_eq!(
+        before_ambig,
+        fs::read(&active_file).expect("read after ambiguous remove"),
+        "ambiguous remove must preserve trusted_root.json byte-for-byte"
+    );
+
+    // 2. Missing key is rejected without modifying trusted_root.json
+    let missing_key_hex = encode_hex(&[0x99_u8; 32]);
+    let missing_err = Command::new(arkhe_bin())
+        .args(["trust-root", "remove", "--public-key", &missing_key_hex])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "pt-BR")
+        .output()
+        .expect("run remove missing key");
+    assert_eq!(missing_err.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&missing_err.stderr).contains("não encontrada"),
+        "expected pt-BR key not found error"
+    );
+    assert_eq!(
+        before_ambig,
+        fs::read(&active_file).expect("read after missing key remove"),
+        "missing key remove must preserve trusted_root.json byte-for-byte"
+    );
+
+    // 3. Remove one ambiguous key by full hex (via `rm` alias and 0x uppercase prefix)
+    let rm_ambig_a = Command::new(arkhe_bin())
+        .args([
+            "trust-root",
+            "rm",
+            "--public-key",
+            &format!("0x{}", ambig_a_hex.to_uppercase()),
+        ])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root rm by hex");
+    assert!(
+        rm_ambig_a.status.success(),
+        "trust-root rm failed: {}",
+        String::from_utf8_lossy(&rm_ambig_a.stderr)
+    );
+    assert!(String::from_utf8_lossy(&rm_ambig_a.stdout).contains("removed 1 key(s) (4 remaining)"));
+
+    // 4. Now 1122…eeff is unambiguous; remove the second key by Unicode fingerprint
+    let rm_ambig_b = Command::new(arkhe_bin())
+        .args(["trust-root", "remove", "--fingerprint", "1122…eeff"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root remove by unicode fingerprint");
+    assert!(
+        rm_ambig_b.status.success(),
+        "trust-root remove by fingerprint failed: {}",
+        String::from_utf8_lossy(&rm_ambig_b.stderr)
+    );
+    assert!(String::from_utf8_lossy(&rm_ambig_b.stdout).contains("removed 1 key(s) (3 remaining)"));
+
+    // 5. Remove ML-DSA-65 key by ASCII fingerprint (`...`) and confirm typed SLH-DSA entry is preserved
+    let rm_mldsa = Command::new(arkhe_bin())
+        .args(["trust-root", "remove", "--fingerprint", &mldsa_fp_ascii])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root remove by ascii fingerprint");
+    assert!(
+        rm_mldsa.status.success(),
+        "trust-root remove mldsa failed: {}",
+        String::from_utf8_lossy(&rm_mldsa.stderr)
+    );
+    assert!(String::from_utf8_lossy(&rm_mldsa.stdout).contains("removed 1 key(s) (2 remaining)"));
+
+    let raw_after_mldsa = fs::read_to_string(&active_file).expect("read active file");
+    assert!(
+        raw_after_mldsa.contains("slh-dsa-sha2-128s"),
+        "typed suite entry must be preserved after removal: {raw_after_mldsa}"
+    );
+
+    // 6. Inspect --json reflects remaining Ed25519 + SLH-DSA keys
+    let inspect_after_rm = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root inspect --json after remove");
+    assert!(inspect_after_rm.status.success());
+    let inspect_val: serde_json::Value =
+        serde_json::from_slice(&inspect_after_rm.stdout).expect("parse inspect json");
+    assert_eq!(inspect_val["ok"], true);
+    assert_eq!(inspect_val["key_count"], 2);
+    assert_eq!(
+        inspect_val["fingerprints"],
+        serde_json::json!([ed25519_a_fp, slh_dsa_fp])
+    );
+
+    // 7. Removing the last remaining keys without --allow-empty fails closed without modifying disk
+    let before_empty_fail = fs::read(&active_file).expect("read before empty fail");
+    let rm_all_no_flag = Command::new(arkhe_bin())
+        .args(["trust-root", "remove", &ed25519_a_hex, &slh_dsa_hex])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run remove all without --allow-empty");
+    assert_eq!(rm_all_no_flag.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rm_all_no_flag.stderr).contains("--allow-empty"));
+    assert_eq!(
+        before_empty_fail,
+        fs::read(&active_file).expect("read after empty fail"),
+        "refused empty remove must preserve trusted_root.json byte-for-byte"
+    );
+
+    // 8. Removing all remaining keys WITH --allow-empty succeeds and writes []
+    let rm_all_allowed = Command::new(arkhe_bin())
+        .args([
+            "trust-root",
+            "remove",
+            &ed25519_a_hex,
+            &slh_dsa_hex,
+            "--allow-empty",
+        ])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run remove all with --allow-empty");
+    assert!(
+        rm_all_allowed.status.success(),
+        "remove --allow-empty failed: {}",
+        String::from_utf8_lossy(&rm_all_allowed.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&rm_all_allowed.stdout).contains("removed 2 key(s) (0 remaining)")
+    );
+
+    // 9. Create named profiles (prod, staging, broken) and switch between them with `use` / `switch`
+    fs::write(
+        profiles_dir.join("prod.json"),
+        format!("[\"{mldsa_pk_hex}\"]\n"),
+    )
+    .expect("write prod profile");
+    fs::write(
+        profiles_dir.join("staging.json"),
+        format!("[\"{ed25519_a_hex}\"]\n"),
+    )
+    .expect("write staging profile");
+    fs::write(profiles_dir.join("broken.json"), "not valid json\n").expect("write broken profile");
+
+    let use_prod = Command::new(arkhe_bin())
+        .args(["trust-root", "use", "prod"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root use prod");
+    assert!(
+        use_prod.status.success(),
+        "trust-root use prod failed: {}",
+        String::from_utf8_lossy(&use_prod.stderr)
+    );
+    assert!(String::from_utf8_lossy(&use_prod.stdout).contains("Activated profile `prod`"));
+
+    let inspect_prod = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("inspect after use prod");
+    assert!(inspect_prod.status.success());
+    let prod_val: serde_json::Value =
+        serde_json::from_slice(&inspect_prod.stdout).expect("parse prod inspect json");
+    assert_eq!(prod_val["key_count"], 1);
+    assert_eq!(
+        prod_val["fingerprints"],
+        serde_json::json!([mldsa_fp_unicode])
+    );
+
+    // 10. Switch to staging via `switch` alias (pt-BR)
+    let switch_staging = Command::new(arkhe_bin())
+        .args(["trust-root", "switch", "staging"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "pt-BR")
+        .output()
+        .expect("run trust-root switch staging");
+    assert!(
+        switch_staging.status.success(),
+        "trust-root switch staging failed: {}",
+        String::from_utf8_lossy(&switch_staging.stderr)
+    );
+    assert!(String::from_utf8_lossy(&switch_staging.stdout).contains("Perfil `staging` ativado"));
+
+    let inspect_staging = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("inspect after switch staging");
+    assert!(inspect_staging.status.success());
+    let staging_val: serde_json::Value =
+        serde_json::from_slice(&inspect_staging.stdout).expect("parse staging inspect json");
+    assert_eq!(staging_val["key_count"], 1);
+    assert_eq!(
+        staging_val["fingerprints"],
+        serde_json::json!([ed25519_a_fp])
+    );
+
+    // 11. Fail closed on missing profile, invalid JSON profile, and path traversal without touching disk
+    let active_before_use_errors = fs::read(&active_file).expect("read active before use errors");
+
+    let use_missing = Command::new(arkhe_bin())
+        .args(["trust-root", "use", "nonexistent"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root use missing");
+    assert_eq!(use_missing.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&use_missing.stderr).contains("profile `nonexistent` not found")
+    );
+
+    let use_broken = Command::new(arkhe_bin())
+        .args(["trust-root", "use", "broken"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root use broken");
+    assert_eq!(use_broken.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&use_broken.stderr).contains("invalid trust root"));
+
+    for bad_name in ["", "../evil", "nested/prod", r"nested\prod", ".."] {
+        let use_bad = Command::new(arkhe_bin())
+            .args(["trust-root", "use", bad_name])
+            .env("ARKHE_HOME", &arkhe_home)
+            .env("ARKHE_LANG", "en-US")
+            .output()
+            .expect("run trust-root use bad profile name");
+        assert_eq!(
+            use_bad.status.code(),
+            Some(2),
+            "bad profile name `{bad_name}` must fail closed"
+        );
+        assert!(
+            String::from_utf8_lossy(&use_bad.stderr).contains("invalid profile name"),
+            "expected invalid profile name error for `{bad_name}`"
+        );
+    }
+
+    assert_eq!(
+        active_before_use_errors,
+        fs::read(&active_file).expect("read active after use errors"),
+        "failed trust-root use calls must preserve trusted_root.json byte-for-byte"
+    );
+}
