@@ -1,42 +1,16 @@
 import { Badge, Button, TechnicalDetails, useLocale } from '@arkhe/ui';
 import { AlertCircle, CheckCircle2, Download, RefreshCw, RotateCcw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { mapUpdateError } from './error-mapper';
 import { formatByteCount, formatPublishedAt } from './formatters';
 import {
-  checkForUpdate,
-  installUpdate,
-  relaunchApp,
-  type UpdateCheck,
-  type UpdateDownloadProgress,
-  type UpdateInfo,
-  updaterRuntimeAvailable,
-} from './updater-adapter';
-import { useGuardedAsync } from './useGuardedAsync';
+  type UpdatesSessionContextValue,
+  useOptionalUpdatesSession,
+  useUpdatesSessionController,
+} from './UpdatesSessionProvider';
+import type { UpdateCheck, UpdateDownloadProgress, UpdateInfo } from './updater-adapter';
 import { TroubleshootingLink } from './verification/shared-ui';
-
-export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
-
-type InstallState =
-  | { kind: 'idle' }
-  | { kind: 'confirming' }
-  | { kind: 'installing'; progress: UpdateDownloadProgress | null }
-  | {
-      kind: 'installed';
-      version: string;
-      relaunchStatus: 'idle' | 'relaunching' | 'failed';
-      relaunchError?: string;
-    }
-  | { kind: 'unavailable' }
-  | { kind: 'failed'; message: string };
-
-function formatTimeoutDuration(timeoutMs: number): string {
-  if (timeoutMs >= 1000 && timeoutMs % 1000 === 0) {
-    return `${timeoutMs / 1000}s`;
-  }
-  return `${timeoutMs}ms`;
-}
 
 interface ReleaseFactsProps {
   update: UpdateInfo;
@@ -98,128 +72,71 @@ function ReleaseFacts({ update, highlightPublishedVersion = false }: ReleaseFact
   );
 }
 
+export interface UpdatesPanelProps {
+  /** Sessão opcional injetada pelo shell; usa `useOptionalUpdatesSession()` por padrão. */
+  session?: UpdatesSessionContextValue;
+}
+
 /**
  * Painel dedicado de atualizações do aplicativo desktop.
  *
  * Mantém a postura offline-first do Arkhe: nenhuma consulta de rede é
- * disparada ao montar o componente. Todas as consultas passam por
- * `useGuardedAsync`, separando os cinco estados do adaptador (`available`,
- * `current`, `no-release`, `unavailable` e `failed`) e exigindo confirmação
- * em duas etapas antes de baixar e instalar uma atualização.
+ * disparada ao montar o componente. Quando montado dentro de
+ * `UpdatesSessionProvider`, o ciclo de vida assíncrono sobrevive às trocas
+ * de aba; fora do provedor, usa um controlador local isolado.
  */
-export function UpdatesPanel() {
+export function UpdatesPanel({ session: explicitSession }: UpdatesPanelProps = {}) {
+  const contextSession = useOptionalUpdatesSession();
+  const resolvedSession = explicitSession ?? contextSession;
+  if (resolvedSession !== null) {
+    return <UpdatesPanelView session={resolvedSession} />;
+  }
+  return <StandaloneUpdatesPanel />;
+}
+
+function StandaloneUpdatesPanel() {
+  const session = useUpdatesSessionController();
+  return <UpdatesPanelView session={session} />;
+}
+
+function UpdatesPanelView({ session }: { session: UpdatesSessionContextValue }) {
   const { locale, catalog } = useLocale();
-  const catalogRef = useRef(catalog);
-  catalogRef.current = catalog;
+  const {
+    runtimeAvailable,
+    isChecking,
+    checkResult,
+    installState,
+    relaunchState,
+    checkForUpdates,
+    beginInstallConfirmation,
+    cancelInstallConfirmation,
+    runInstall,
+    relaunch,
+  } = session;
 
-  const runtimeAvailable = updaterRuntimeAvailable();
-  const { isRunning: isChecking, run: runCheck } =
-    useGuardedAsync<UpdateCheck>(UPDATE_CHECK_TIMEOUT_MS);
-
-  const [checkResult, setCheckResult] = useState<UpdateCheck | null>(null);
-  const [installState, setInstallState] = useState<InstallState>({ kind: 'idle' });
-  const [relaunchState, setRelaunchState] = useState<'idle' | 'restarting' | 'failed'>('idle');
   const [checkDetailsOpen, setCheckDetailsOpen] = useState(false);
   const [installDetailsOpen, setInstallDetailsOpen] = useState(false);
-
-  const mountedRef = useRef(true);
-  const installSeqRef = useRef(0);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const isInstalling = installState.kind === 'installing';
 
   const handleCheckForUpdates = useCallback(async () => {
     if (isInstalling) return;
-
     setCheckDetailsOpen(false);
     setInstallDetailsOpen(false);
-    setInstallState({ kind: 'idle' });
-    setRelaunchState('idle');
-    installSeqRef.current += 1;
+    await checkForUpdates();
+  }, [isInstalling, checkForUpdates]);
 
-    if (!updaterRuntimeAvailable()) {
-      setCheckResult({ kind: 'unavailable' });
-      return;
-    }
-
-    const outcome = await runCheck(({ signal, timeoutMs }) =>
-      checkForUpdate({
-        signal,
-        timeoutMs,
-        catalog: catalogRef.current,
-      }),
-    );
-
-    if (outcome.status === 'unmounted' || outcome.status === 'cancelled') {
-      return;
-    }
-
-    if (outcome.status === 'timed-out') {
-      setCheckResult({
-        kind: 'failed',
-        message: catalogRef.current.errors.adapter.updaterTimeout(
-          formatTimeoutDuration(outcome.timeoutMs),
-        ),
-      });
-      return;
-    }
-
-    if (outcome.value.kind === 'cancelled') {
-      return;
-    }
-
-    setCheckResult(outcome.value);
-  }, [isInstalling, runCheck]);
-
-  const handleRunInstall = useCallback(async (update: UpdateInfo) => {
-    const seq = ++installSeqRef.current;
-    setInstallDetailsOpen(false);
-    setRelaunchState('idle');
-    setInstallState({ kind: 'installing', progress: null });
-
-    const result = await installUpdate(
-      update,
-      (progress) => {
-        if (!mountedRef.current || installSeqRef.current !== seq) return;
-        setInstallState({ kind: 'installing', progress });
-      },
-      catalogRef.current,
-    );
-
-    if (!mountedRef.current || installSeqRef.current !== seq) return;
-
-    if (result.kind === 'installed') {
-      setInstallState({
-        kind: 'installed',
-        version: result.update.version,
-        relaunchStatus: 'idle',
-      });
-      return;
-    }
-
-    if (result.kind === 'unavailable') {
-      setInstallState({ kind: 'unavailable' });
-      return;
-    }
-
-    setInstallState({ kind: 'failed', message: result.message });
-  }, []);
+  const handleRunInstall = useCallback(
+    async (update: UpdateInfo) => {
+      setInstallDetailsOpen(false);
+      await runInstall(update);
+    },
+    [runInstall],
+  );
 
   const handleRelaunch = useCallback(async () => {
-    if (relaunchState === 'restarting') return;
-    setRelaunchState('restarting');
-    const result = await relaunchApp();
-    if (!mountedRef.current) return;
-    if (result.kind !== 'relaunching') {
-      setRelaunchState('failed');
-    }
-  }, [relaunchState]);
+    await relaunch();
+  }, [relaunch]);
 
   const { updatesCard, updateResultCard, technicalDetails } = catalog.app;
 
@@ -265,7 +182,7 @@ export function UpdatesPanel() {
               variant="primary"
               data-testid="btn-start-install"
               disabled={isChecking}
-              onClick={() => setInstallState({ kind: 'confirming' })}
+              onClick={beginInstallConfirmation}
             >
               <Download size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{updateResultCard.installButton}</span>
@@ -298,7 +215,7 @@ export function UpdatesPanel() {
               type="button"
               variant="secondary"
               data-testid="btn-cancel-install"
-              onClick={() => setInstallState({ kind: 'idle' })}
+              onClick={cancelInstallConfirmation}
             >
               {updateResultCard.cancelInstallButton}
             </Button>

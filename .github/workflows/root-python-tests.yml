@@ -16,6 +16,8 @@ jobs:
     name: Verify versioned arkhe-ecosystem consumer manifest
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      ARKHE_CHAIN_PINNED_REV: "9bec1318f54ec7c3583da385bb09c257c3e6e184"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,9 +27,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.10"
+
       - name: Verify no loose root Python scripts and valid consumer manifest
         run: |
           python3 - <<'PY'
+          import os
           import tomllib
           from pathlib import Path
           root_py = sorted(p.name for p in Path(".").glob("*.py"))
@@ -35,5 +42,16 @@ jobs:
           data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
           assert data["project"]["requires-python"] == ">=3.11,<3.14"
           assert any(d.startswith("arkhe-ecosystem") for d in data["project"]["dependencies"])
-          print("ok: arkhe consumes versioned arkhe-ecosystem from arkhe-chain.")
+          source = data["tool"]["uv"]["sources"]["arkhe-ecosystem"]
+          expected_rev = os.environ["ARKHE_CHAIN_PINNED_REV"]
+          assert source.get("rev") == expected_rev, (
+              f"Pin divergente de arkhe-ecosystem: esperado rev={expected_rev}, obtido {source!r}"
+          )
+          assert "tag" not in source and "branch" not in source, (
+              f"arkhe-ecosystem deve fixar apenas 'rev' imutável: {source!r}"
+          )
+          print(f"ok: arkhe consome arkhe-ecosystem fixado em {expected_rev}.")
           PY
+
+      - name: Verify deterministic uv.lock
+        run: uv lock --check

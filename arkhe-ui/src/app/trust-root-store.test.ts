@@ -8,12 +8,16 @@ import {
   DEV_LOCAL_PRESET_ID,
   deleteCustomProfile,
   formatTrustRootForExport,
+  isSessionProfile,
+  isSessionProfileId,
   loadTrustRootStore,
   readTrustRootImportFile,
   renameCustomProfile,
+  SESSION_PROFILE_ID_PREFIX,
   saveTrustRootStore,
   suggestProfileNameFromFilename,
   TRUST_ROOT_STORAGE_KEY,
+  type TrustRootProfile,
   updateCustomProfileJson,
 } from './trust-root-store';
 
@@ -168,5 +172,54 @@ describe('trust-root-store', () => {
       text: '["aaaa"]',
       suggestedName: 'equipa-externa',
     });
+  });
+
+  it('distingue escopos preset, custom e session e impede persistência de perfis de sessão', () => {
+    for (const preset of BUILT_IN_TRUST_ROOT_PRESETS) {
+      expect(preset.scope).toBe('preset');
+      expect(isSessionProfile(preset)).toBe(false);
+      expect(isSessionProfileId(preset.id)).toBe(false);
+    }
+
+    const custom = createCustomProfile('Equipe Local', '["aa"]');
+    expect(custom.scope).toBe('custom');
+    expect(isSessionProfile(custom)).toBe(false);
+    expect(isSessionProfileId(custom.id)).toBe(false);
+
+    const session: TrustRootProfile = {
+      id: `${SESSION_PROFILE_ID_PREFIX}temp-1`,
+      name: 'Sessão Temporária',
+      description: 'Perfil temporário ativo apenas nesta sessão.',
+      trustRootJson: '["bb"]',
+      readonly: false,
+      scope: 'session',
+    };
+    expect(isSessionProfileId(session.id)).toBe(true);
+    expect(isSessionProfile(session)).toBe(true);
+    expect(isSessionProfile({ id: 'legacy-no-prefix', scope: 'session' })).toBe(true);
+
+    // Helpers puros operam em listas de perfis de sessão
+    const renamed = renameCustomProfile([session], session.id, 'Sessão Renomeada');
+    expect(renamed[0]?.name).toBe('Sessão Renomeada');
+
+    const updated = updateCustomProfileJson(renamed, session.id, '["cc"]');
+    expect(updated[0]?.trustRootJson).toBe('["cc"]');
+
+    expect(deleteCustomProfile(updated, session.id)).toEqual([]);
+
+    // saveTrustRootStore nunca serializa perfis de sessão nem activeProfileId de sessão
+    const storage = createMemoryStorage();
+    const saveResult = saveTrustRootStore(
+      { customProfiles: [custom, session], activeProfileId: session.id },
+      storage,
+    );
+    expect(saveResult).toEqual({ ok: true, notice: null });
+
+    const persisted = JSON.parse(storage.getItem(TRUST_ROOT_STORAGE_KEY) ?? '{}') as {
+      activeProfileId: string;
+      customProfiles: Array<{ id: string }>;
+    };
+    expect(persisted.activeProfileId).toBe(DEFAULT_PRESET_ID);
+    expect(persisted.customProfiles.map((p) => p.id)).toEqual([custom.id]);
   });
 });
