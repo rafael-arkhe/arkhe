@@ -47,7 +47,7 @@ pub struct ModelCheckpoint {
 }
 
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum QuantizationType {
     FP32 = 0,
     FP16 = 1,
@@ -57,6 +57,23 @@ pub enum QuantizationType {
     FP8_E4M3 = 4,
     FP4 = 5,
     NF4 = 6,
+}
+
+impl TryFrom<u8> for QuantizationType {
+    type Error = u8;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::FP32),
+            1 => Ok(Self::FP16),
+            2 => Ok(Self::BF16),
+            3 => Ok(Self::INT8),
+            4 => Ok(Self::FP8_E4M3),
+            5 => Ok(Self::FP4),
+            6 => Ok(Self::NF4),
+            other => Err(other),
+        }
+    }
 }
 
 #[repr(C)]
@@ -112,7 +129,23 @@ impl ModelLoader {
         }
     }
 
-    pub fn load_checkpoint(&mut self, checkpoint_addr: u64) -> bool {
+    /// Carrega um [`ModelCheckpoint`] a partir de um endereço físico bruto fornecido pelo bootloader.
+    ///
+    /// Retorna `false` (fail-closed) se `checkpoint_addr` for nulo, desalinhado ou contiver um
+    /// discriminante inválido para [`QuantizationType`].
+    ///
+    /// # Safety
+    ///
+    /// Quando `checkpoint_addr` for diferente de zero e alinhado a `align_of::<ModelCheckpoint>()`,
+    /// o chamador deve garantir que ele aponta para uma região de memória válida, legível e
+    /// inicializada de pelo menos `size_of::<ModelCheckpoint>()` bytes durante toda a chamada.
+    ///
+    /// ```compile_fail
+    /// use arkhe_kernel_baremetal::model_loader::ModelLoader;
+    /// let mut loader = ModelLoader::new();
+    /// let _ = loader.load_checkpoint(0u64);
+    /// ```
+    pub unsafe fn load_checkpoint(&mut self, checkpoint_addr: u64) -> bool {
         self.state.phase = AtomicU8::new(LoadPhase::Distributing as u8);
         unsafe {
             let checkpoint: &ModelCheckpoint = &*(checkpoint_addr as *const ModelCheckpoint);

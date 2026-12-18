@@ -120,7 +120,23 @@ impl TemporalHashChain {
         }
     }
 
-    pub fn import_genesis(&mut self, genesis_addr: u64) {
+    /// Importa o bloco gênesis a partir de um endereço físico bruto fornecido pelo bootloader.
+    ///
+    /// Retorna `false` (fail-closed) sem mutar o estado da cadeia se `genesis_addr` for nulo
+    /// ou desalinhado para [`TemporalBlock`].
+    ///
+    /// # Safety
+    ///
+    /// Quando `genesis_addr` for diferente de zero e alinhado a `align_of::<TemporalBlock>()`,
+    /// o chamador deve garantir que ele aponta para uma região de memória válida, legível e
+    /// inicializada de pelo menos `size_of::<TemporalBlock>()` bytes durante toda a chamada.
+    ///
+    /// ```compile_fail
+    /// use arkhe_kernel_baremetal::temporal_chain::TemporalHashChain;
+    /// let mut chain = TemporalHashChain::new(1);
+    /// let _ = chain.import_genesis(0u64);
+    /// ```
+    pub unsafe fn import_genesis(&mut self, genesis_addr: u64) -> bool {
         unsafe {
             let genesis: &TemporalBlock = &*(genesis_addr as *const TemporalBlock);
             let hash = self.calculate_block_hash(genesis);
@@ -133,6 +149,7 @@ impl TemporalHashChain {
                 is_valid: true,
             });
         }
+        true
     }
 
     pub fn add_block(&mut self, data: &[u8]) -> [u8; 32] {

@@ -3,12 +3,26 @@
 // ============================================================================
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtBlockType {
     Visual = 0,
     Musical = 1,
     Literary = 2,
     Generative = 3,
+}
+
+impl TryFrom<u8> for ArtBlockType {
+    type Error = u8;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Visual),
+            1 => Ok(Self::Musical),
+            2 => Ok(Self::Literary),
+            3 => Ok(Self::Generative),
+            other => Err(other),
+        }
+    }
 }
 
 #[repr(C, packed)]
