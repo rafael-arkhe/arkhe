@@ -33,7 +33,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio::task::JoinSet;
 
 use crate::attestation::{
     compute_canonical_payload_digest, AttestationSource, AttestationVerifier,
@@ -966,14 +967,44 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier`.
+        // 4. Verifica cada passo planejado concorrentemente via `PromptSafetyVerifier` (fail-closed).
+        let semaphore = Arc::new(Semaphore::new(
+            self.coordinator.config().max_safety_concurrency.max(1),
+        ));
+        let mut join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
         for (idx, step) in planned_steps.iter().enumerate() {
-            if let SafetyVerdict::Rejected(reason) =
-                self.prompt_verifier.verify("planned_step", step).await
-            {
-                return Err(DaemonError::SafetyRejected(format!(
-                    "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
-                )));
+            let verifier = Arc::clone(&self.prompt_verifier);
+            let sem = Arc::clone(&semaphore);
+            let step_text = step.clone();
+            join_set.spawn(async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return (
+                        idx,
+                        SafetyVerdict::Rejected(
+                            "semáforo de concorrência de segurança encerrado".to_string(),
+                        ),
+                    );
+                };
+                let verdict = verifier.verify("planned_step", &step_text).await;
+                (idx, verdict)
+            });
+        }
+
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok((idx, SafetyVerdict::Rejected(reason))) => {
+                    join_set.abort_all();
+                    return Err(DaemonError::SafetyRejected(format!(
+                        "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
+                    )));
+                }
+                Ok((_, SafetyVerdict::Allowed)) => {}
+                Err(join_err) => {
+                    join_set.abort_all();
+                    return Err(DaemonError::SafetyRejected(format!(
+                        "falha na tarefa de verificação de segurança de passo planejado: {join_err}"
+                    )));
+                }
             }
         }
 

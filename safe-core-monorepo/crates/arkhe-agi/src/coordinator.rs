@@ -35,6 +35,8 @@ use arkhe_session_evaluator::{
 };
 use std::collections::HashSet;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
@@ -110,7 +112,7 @@ where
 
 impl<V, M, I> AgiCoordinator<V, M, I>
 where
-    V: SafetyVerifier,
+    V: SafetyVerifier + 'static,
     M: AgentMemory,
     I: InferenceEngine,
 {
@@ -372,6 +374,7 @@ where
         let mut added_any = false;
         let mut seen = HashSet::new();
 
+        let mut candidates: Vec<(MemoryEntry, String)> = Vec::with_capacity(entries.len());
         for entry in entries {
             if is_evaluation_memory_entry(&entry) {
                 continue;
@@ -383,9 +386,49 @@ where
             {
                 continue;
             }
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("memory_recall", value).await
-            {
+            let trimmed_value = value.to_string();
+            candidates.push((entry, trimmed_value));
+        }
+
+        let semaphore = Arc::new(Semaphore::new(self.config.max_safety_concurrency.max(1)));
+        let mut join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
+        for (idx, (_, value)) in candidates.iter().enumerate() {
+            let safety = Arc::clone(&self.safety);
+            let sem = Arc::clone(&semaphore);
+            let value = value.clone();
+            join_set.spawn(async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return (
+                        idx,
+                        SafetyVerdict::Rejected("safety concurrency semaphore closed".to_string()),
+                    );
+                };
+                let verdict = safety.verify("memory_recall", &value).await;
+                (idx, verdict)
+            });
+        }
+
+        let mut verdicts: Vec<Option<SafetyVerdict>> =
+            (0..candidates.len()).map(|_| None).collect();
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok((idx, verdict)) => {
+                    verdicts[idx] = Some(verdict);
+                }
+                Err(join_err) => {
+                    warn!(
+                        error = %join_err,
+                        "Tarefa de verificação de segurança de memória recuperada falhou (fail-closed)"
+                    );
+                }
+            }
+        }
+
+        for ((entry, value), verdict) in candidates.into_iter().zip(verdicts) {
+            let verdict = verdict.unwrap_or_else(|| {
+                SafetyVerdict::Rejected("safety verification task failed".to_string())
+            });
+            if let SafetyVerdict::Rejected(reason) = verdict {
                 warn!(
                     key = %entry.key,
                     reason = %reason,
@@ -394,7 +437,7 @@ where
                 continue;
             }
 
-            let sanitized = match self.prompt_guard.screen(value) {
+            let sanitized = match self.prompt_guard.screen(&value) {
                 ScreenOutcome::Allowed { sanitized, .. } => sanitized,
                 ScreenOutcome::Rejected { result } => {
                     warn!(
@@ -522,9 +565,49 @@ where
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
 
-            for call in &response.tool_calls {
+            // Pre-verify all tool payloads for this round concurrently, then
+            // execute approved tools sequentially in exact model emission order.
+            let semaphore = Arc::new(Semaphore::new(self.config.max_safety_concurrency.max(1)));
+            let mut safety_join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
+            for (idx, call) in response.tool_calls.iter().enumerate() {
+                let safety = Arc::clone(&self.safety);
+                let sem = Arc::clone(&semaphore);
                 let tool_payload = format!("{}:{}", call.name, call.arguments);
-                let tool_verdict = self.safety.verify("tool_execution", &tool_payload).await;
+                safety_join_set.spawn(async move {
+                    let Ok(_permit) = sem.acquire_owned().await else {
+                        return (
+                            idx,
+                            SafetyVerdict::Rejected(
+                                "safety concurrency semaphore closed".to_string(),
+                            ),
+                        );
+                    };
+                    let verdict = safety.verify("tool_execution", &tool_payload).await;
+                    (idx, verdict)
+                });
+            }
+
+            let mut tool_verdicts: Vec<Option<SafetyVerdict>> =
+                (0..response.tool_calls.len()).map(|_| None).collect();
+            while let Some(joined) = safety_join_set.join_next().await {
+                match joined {
+                    Ok((idx, verdict)) => {
+                        tool_verdicts[idx] = Some(verdict);
+                    }
+                    Err(join_err) => {
+                        warn!(
+                            session = %session_id,
+                            error = %join_err,
+                            "Tool safety verification task failed (fail-closed)"
+                        );
+                    }
+                }
+            }
+
+            for (call, verdict) in response.tool_calls.iter().zip(tool_verdicts) {
+                let tool_verdict = verdict.unwrap_or_else(|| {
+                    SafetyVerdict::Rejected("safety verification task failed".to_string())
+                });
                 let (tool_result_text, formatted_note, succeeded) = match tool_verdict {
                     SafetyVerdict::Rejected(reason) => {
                         warn!(

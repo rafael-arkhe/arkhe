@@ -145,7 +145,7 @@ where
 
 impl<V, M, I> WorkflowRuntime<V, M, I>
 where
-    V: SafetyVerifier,
+    V: SafetyVerifier + 'static,
     M: AgentMemory,
     I: InferenceEngine,
 {
@@ -567,31 +567,73 @@ where
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
-        // Verify safety for every node in the batch before spawning any tool I/O.
+        // Verify safety for every node in the batch concurrently before spawning any tool I/O.
+        let safety_semaphore = Arc::new(Semaphore::new(cfg.max_safety_concurrency.max(1)));
+        let mut safety_join_set: JoinSet<(String, Option<String>, SafetyVerdict)> = JoinSet::new();
         for node in nodes {
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("llm_inference", &node.prompt).await
-            {
-                warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
-                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
-            }
-            let tool_name = node.tool_name.as_deref().unwrap_or_default();
+            let safety = Arc::clone(&self.safety);
+            let sem = Arc::clone(&safety_semaphore);
+            let node_id = node.id.clone();
+            let prompt = node.prompt.clone();
+            safety_join_set.spawn(async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return (
+                        node_id,
+                        None,
+                        SafetyVerdict::Rejected("safety concurrency semaphore closed".to_string()),
+                    );
+                };
+                let verdict = safety.verify("llm_inference", &prompt).await;
+                (node_id, None, verdict)
+            });
+
+            let safety = Arc::clone(&self.safety);
+            let sem = Arc::clone(&safety_semaphore);
+            let node_id = node.id.clone();
+            let tool_name = node.tool_name.clone().unwrap_or_default();
             let args = node
                 .tool_arguments
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({}));
             let tool_payload = format!("{tool_name}:{args}");
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("tool_execution", &tool_payload).await
-            {
-                warn!(
-                    session = %session_id,
-                    node = %node.id,
-                    tool = %tool_name,
-                    reason = %reason,
-                    "Tool call rejected by safety verifier"
-                );
-                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+            safety_join_set.spawn(async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return (
+                        node_id,
+                        Some(tool_name),
+                        SafetyVerdict::Rejected("safety concurrency semaphore closed".to_string()),
+                    );
+                };
+                let verdict = safety.verify("tool_execution", &tool_payload).await;
+                (node_id, Some(tool_name), verdict)
+            });
+        }
+
+        while let Some(joined) = safety_join_set.join_next().await {
+            match joined {
+                Ok((node_id, None, SafetyVerdict::Rejected(reason))) => {
+                    safety_join_set.abort_all();
+                    warn!(session = %session_id, node = %node_id, reason = %reason, "Safety rejected tool node");
+                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+                }
+                Ok((node_id, Some(tool_name), SafetyVerdict::Rejected(reason))) => {
+                    safety_join_set.abort_all();
+                    warn!(
+                        session = %session_id,
+                        node = %node_id,
+                        tool = %tool_name,
+                        reason = %reason,
+                        "Tool call rejected by safety verifier"
+                    );
+                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+                }
+                Ok((_, _, SafetyVerdict::Allowed)) => {}
+                Err(join_err) => {
+                    safety_join_set.abort_all();
+                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(format!(
+                        "safety verification task failed: {join_err}"
+                    ))));
+                }
             }
         }
         let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
@@ -781,10 +823,49 @@ where
                 cfg.memory_limit_per_layer,
             )
             .await;
+        let safety_semaphore = Arc::new(Semaphore::new(cfg.max_safety_concurrency.max(1)));
+        let mut safety_join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
+        for (idx, entry) in raw_retrieved.iter().enumerate() {
+            let safety = Arc::clone(&self.safety);
+            let sem = Arc::clone(&safety_semaphore);
+            let value = entry.value.clone();
+            safety_join_set.spawn(async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return (
+                        idx,
+                        SafetyVerdict::Rejected("safety concurrency semaphore closed".to_string()),
+                    );
+                };
+                let verdict = safety.verify("memory_recall", &value).await;
+                (idx, verdict)
+            });
+        }
+
+        let mut verdicts: Vec<Option<SafetyVerdict>> =
+            (0..raw_retrieved.len()).map(|_| None).collect();
+        while let Some(joined) = safety_join_set.join_next().await {
+            match joined {
+                Ok((idx, verdict)) => {
+                    verdicts[idx] = Some(verdict);
+                }
+                Err(join_err) => {
+                    warn!(
+                        session = %session_id,
+                        node = %node.id,
+                        error = %join_err,
+                        "Tarefa de verificação de segurança de memória falhou em WorkflowRuntime (fail-closed)"
+                    );
+                }
+            }
+        }
+
         let mut retrieved_entries = Vec::with_capacity(raw_retrieved.len());
         let mut node_tainted = false;
-        for entry in raw_retrieved {
-            match self.safety.verify("memory_recall", &entry.value).await {
+        for (entry, verdict) in raw_retrieved.into_iter().zip(verdicts) {
+            let verdict = verdict.unwrap_or_else(|| {
+                SafetyVerdict::Rejected("safety verification task failed".to_string())
+            });
+            match verdict {
                 SafetyVerdict::Allowed => {
                     if entry.tainted {
                         node_tainted = true;
