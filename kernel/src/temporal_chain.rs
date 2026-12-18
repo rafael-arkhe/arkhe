@@ -21,8 +21,51 @@ pub struct TemporalBlock {
 }
 
 impl TemporalBlock {
-    pub fn try_from_bytes(_data: &[u8]) -> Option<Self> {
-        None
+    pub fn try_from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < core::mem::size_of::<Self>() {
+            return None;
+        }
+        let block_number_off = core::mem::offset_of!(Self, block_number);
+        let previous_hash_off = core::mem::offset_of!(Self, previous_hash);
+        let merkle_root_off = core::mem::offset_of!(Self, merkle_root);
+        let timestamp_ns_off = core::mem::offset_of!(Self, timestamp_ns);
+        let active_shards_off = core::mem::offset_of!(Self, active_shards);
+        let block_hash_off = core::mem::offset_of!(Self, block_hash);
+        let signature_off = core::mem::offset_of!(Self, signature);
+
+        let block_number = u64::from_le_bytes(
+            data[block_number_off..block_number_off + 8]
+                .try_into()
+                .ok()?,
+        );
+        let previous_hash: [u8; 32] = data[previous_hash_off..previous_hash_off + 32]
+            .try_into()
+            .ok()?;
+        let merkle_root: [u8; 32] = data[merkle_root_off..merkle_root_off + 32]
+            .try_into()
+            .ok()?;
+        let timestamp_ns = u64::from_le_bytes(
+            data[timestamp_ns_off..timestamp_ns_off + 8]
+                .try_into()
+                .ok()?,
+        );
+        let active_shards = u32::from_le_bytes(
+            data[active_shards_off..active_shards_off + 4]
+                .try_into()
+                .ok()?,
+        );
+        let block_hash: [u8; 32] = data[block_hash_off..block_hash_off + 32].try_into().ok()?;
+        let signature: [u8; 64] = data[signature_off..signature_off + 64].try_into().ok()?;
+
+        Some(Self {
+            block_number,
+            previous_hash,
+            merkle_root,
+            timestamp_ns,
+            active_shards,
+            block_hash,
+            signature,
+        })
     }
 }
 
@@ -127,21 +170,18 @@ impl TemporalHashChain {
     }
 
     pub fn import_genesis(&mut self, genesis_bytes: &[u8]) -> bool {
-        if genesis_bytes.len() < core::mem::size_of::<TemporalBlock>() {
+        let Some(genesis) = TemporalBlock::try_from_bytes(genesis_bytes) else {
             return false;
-        }
-        unsafe {
-            let genesis: &TemporalBlock = &*(genesis_bytes.as_ptr() as *const TemporalBlock);
-            let hash = self.calculate_block_hash(genesis);
-            self.header.genesis_hash = hash;
-            self.header.head_hash = hash;
-            self.header.block_count.store(1, Ordering::SeqCst);
-            self.verify_cache.insert(VerifyEntry {
-                block_number: 0,
-                block_hash: hash,
-                is_valid: true,
-            });
-        }
+        };
+        let hash = self.calculate_block_hash(&genesis);
+        self.header.genesis_hash = hash;
+        self.header.head_hash = hash;
+        self.header.block_count.store(1, Ordering::SeqCst);
+        self.verify_cache.insert(VerifyEntry {
+            block_number: 0,
+            block_hash: hash,
+            is_valid: true,
+        });
         true
     }
 
@@ -414,6 +454,25 @@ mod tests {
 
         assert!(!chain.verify_integrity());
         assert!(!chain.integrity_ok);
+    }
+
+    #[test]
+    fn import_genesis_rejects_short_slice_and_accepts_valid_bytes() {
+        let mut chain = TemporalHashChain::new(1);
+        assert!(!chain.import_genesis(&[]));
+        assert!(!chain.import_genesis(&[0xFFu8; 32]));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 0);
+
+        let mut buf = [0u8; core::mem::size_of::<TemporalBlock>()];
+        let ts_off = core::mem::offset_of!(TemporalBlock, timestamp_ns);
+        let shards_off = core::mem::offset_of!(TemporalBlock, active_shards);
+        buf[ts_off..ts_off + 8].copy_from_slice(&1_715_300_000_000_000_000u64.to_le_bytes());
+        buf[shards_off..shards_off + 4].copy_from_slice(&819_200u32.to_le_bytes());
+
+        assert!(chain.import_genesis(&buf));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert_ne!(chain.header.genesis_hash, [0u8; 32]);
+        assert_eq!(chain.header.genesis_hash, chain.header.head_hash);
     }
 
     #[test]

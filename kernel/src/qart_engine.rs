@@ -38,8 +38,26 @@ pub struct ArtBlockHeader {
 }
 
 impl ArtBlockHeader {
-    pub fn try_from_bytes(_data: &[u8]) -> Option<Self> {
-        None
+    pub fn try_from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < core::mem::size_of::<Self>() {
+            return None;
+        }
+        let magic: [u8; 4] = data[0..4].try_into().ok()?;
+        let version = u16::from_le_bytes(data[4..6].try_into().ok()?);
+        let block_type = ArtBlockType::try_from(data[6]).ok()?;
+        let timestamp_ns = u64::from_le_bytes(data[7..15].try_into().ok()?);
+        let data_length = u32::from_le_bytes(data[15..19].try_into().ok()?);
+        let style_embedding_offset = u32::from_le_bytes(data[19..23].try_into().ok()?);
+        let perceptual_hash_offset = u32::from_le_bytes(data[23..27].try_into().ok()?);
+        Some(Self {
+            magic,
+            version,
+            block_type,
+            timestamp_ns,
+            data_length,
+            style_embedding_offset,
+            perceptual_hash_offset,
+        })
     }
 
     pub fn is_valid(&self) -> bool {
@@ -61,11 +79,7 @@ impl QArtEngine {
     }
 
     pub fn process_art_block(&mut self, data: &[u8], _block_number: u64) -> Option<ArtBlockHeader> {
-        if data.len() < core::mem::size_of::<ArtBlockHeader>() {
-            return None;
-        }
-
-        let header: &ArtBlockHeader = unsafe { &*(data.as_ptr() as *const ArtBlockHeader) };
+        let header = ArtBlockHeader::try_from_bytes(data)?;
         if !header.is_valid() {
             return None;
         }
@@ -80,7 +94,7 @@ impl QArtEngine {
         };
 
         self.total_royalties += royalty as u64;
-        Some(*header)
+        Some(header)
     }
 }
 
@@ -118,5 +132,50 @@ mod tests {
         assert!(out.is_some());
         assert_eq!(e.registered_artworks, 1);
         assert_eq!(e.total_royalties, 100);
+    }
+
+    #[test]
+    fn rejects_invalid_art_block_type_discriminant() {
+        let mut e = QArtEngine::new();
+        let mut payload = [0u8; 32];
+        payload[0..4].copy_from_slice(&[b'A', b'R', b'T', 0]);
+        payload[4..6].copy_from_slice(&1u16.to_le_bytes());
+        payload[6] = 0xFF;
+        assert!(e.process_art_block(&payload, 1).is_none());
+
+        for invalid_discriminant in 4u8..=u8::MAX {
+            assert!(
+                e.process_art_block(&art_bytes(invalid_discriminant), 1)
+                    .is_none(),
+                "discriminante inválido {invalid_discriminant} deve ser rejeitado"
+            );
+        }
+        assert_eq!(e.registered_artworks, 0);
+        assert_eq!(e.total_royalties, 0);
+    }
+
+    #[test]
+    fn decodes_all_valid_art_block_types_little_endian() {
+        let mut e = QArtEngine::new();
+        let expected_royalties = [(0u8, 100u64), (1, 150), (2, 80), (3, 120)];
+        let mut running_total = 0u64;
+        for (idx, (disc, royalty)) in expected_royalties.into_iter().enumerate() {
+            let mut payload = art_bytes(disc);
+            payload[4..6].copy_from_slice(&2u16.to_le_bytes());
+            payload[7..15].copy_from_slice(&999_999u64.to_le_bytes());
+            payload[15..19].copy_from_slice(&4096u32.to_le_bytes());
+            let header = e
+                .process_art_block(&payload, idx as u64)
+                .expect("header válido deve ser decodificado");
+            let version = header.version;
+            let timestamp_ns = header.timestamp_ns;
+            let data_length = header.data_length;
+            assert_eq!(version, 2);
+            assert_eq!(timestamp_ns, 999_999);
+            assert_eq!(data_length, 4096);
+            running_total += royalty;
+        }
+        assert_eq!(e.registered_artworks, 4);
+        assert_eq!(e.total_royalties, running_total);
     }
 }

@@ -47,8 +47,39 @@ pub struct ModelCheckpoint {
 }
 
 impl ModelCheckpoint {
-    pub fn try_from_bytes(_data: &[u8]) -> Option<Self> {
-        None
+    pub fn try_from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < core::mem::size_of::<Self>() {
+            return None;
+        }
+        let version_off = core::mem::offset_of!(Self, version);
+        let step_off = core::mem::offset_of!(Self, step);
+        let model_hash_off = core::mem::offset_of!(Self, model_hash);
+        let optimizer_hash_off = core::mem::offset_of!(Self, optimizer_state_hash);
+        let param_count_off = core::mem::offset_of!(Self, parameter_count);
+        let quant_off = core::mem::offset_of!(Self, quantization);
+        let created_at_off = core::mem::offset_of!(Self, created_at_ns);
+
+        let version = u64::from_le_bytes(data[version_off..version_off + 8].try_into().ok()?);
+        let step = u64::from_le_bytes(data[step_off..step_off + 8].try_into().ok()?);
+        let model_hash: [u8; 32] = data[model_hash_off..model_hash_off + 32].try_into().ok()?;
+        let optimizer_state_hash: [u8; 32] = data[optimizer_hash_off..optimizer_hash_off + 32]
+            .try_into()
+            .ok()?;
+        let parameter_count =
+            u64::from_le_bytes(data[param_count_off..param_count_off + 8].try_into().ok()?);
+        let quantization = QuantizationType::try_from(data[quant_off]).ok()?;
+        let created_at_ns =
+            u64::from_le_bytes(data[created_at_off..created_at_off + 8].try_into().ok()?);
+
+        Some(Self {
+            version,
+            step,
+            model_hash,
+            optimizer_state_hash,
+            parameter_count,
+            quantization,
+            created_at_ns,
+        })
     }
 }
 
@@ -136,17 +167,13 @@ impl ModelLoader {
     }
 
     pub fn load_checkpoint(&mut self, checkpoint_bytes: &[u8]) -> bool {
-        if checkpoint_bytes.len() < core::mem::size_of::<ModelCheckpoint>() {
+        let Some(checkpoint) = ModelCheckpoint::try_from_bytes(checkpoint_bytes) else {
             return false;
-        }
+        };
         self.state.phase = AtomicU8::new(LoadPhase::Distributing as u8);
-        unsafe {
-            let checkpoint: &ModelCheckpoint =
-                &*(checkpoint_bytes.as_ptr() as *const ModelCheckpoint);
-            self.checkpoint = Some(*checkpoint);
-            self.state.total_parameters = checkpoint.parameter_count;
-            self.state.total_layers = self.calculate_layers(checkpoint.parameter_count);
-        }
+        self.checkpoint = Some(checkpoint);
+        self.state.total_parameters = checkpoint.parameter_count;
+        self.state.total_layers = self.calculate_layers(checkpoint.parameter_count);
         self.distribute_load()
     }
 
@@ -254,5 +281,64 @@ mod tests {
         let big = l.calculate_layers(250 * 1024 * 1024 * 100);
         assert_eq!(small, 1);
         assert_eq!(big, 100);
+    }
+
+    fn checkpoint_bytes(
+        quant_byte: u8,
+        param_count: u64,
+    ) -> [u8; core::mem::size_of::<ModelCheckpoint>()] {
+        let mut buf = [0u8; core::mem::size_of::<ModelCheckpoint>()];
+        let version_off = core::mem::offset_of!(ModelCheckpoint, version);
+        let step_off = core::mem::offset_of!(ModelCheckpoint, step);
+        let param_off = core::mem::offset_of!(ModelCheckpoint, parameter_count);
+        let quant_off = core::mem::offset_of!(ModelCheckpoint, quantization);
+        let created_off = core::mem::offset_of!(ModelCheckpoint, created_at_ns);
+        buf[version_off..version_off + 8].copy_from_slice(&1u64.to_le_bytes());
+        buf[step_off..step_off + 8].copy_from_slice(&42u64.to_le_bytes());
+        buf[param_off..param_off + 8].copy_from_slice(&param_count.to_le_bytes());
+        buf[quant_off] = quant_byte;
+        buf[created_off..created_off + 8].copy_from_slice(&123_456u64.to_le_bytes());
+        buf
+    }
+
+    #[test]
+    fn rejects_invalid_quantization_discriminant_in_checkpoint() {
+        let mut loader = ModelLoader::new();
+        assert!(!loader.load_checkpoint(&[]));
+        assert!(!loader.load_checkpoint(&[0u8; 16]));
+
+        for invalid_quant in 7u8..=u8::MAX {
+            let bytes = checkpoint_bytes(invalid_quant, 250 * 1024 * 1024 * 8);
+            assert!(
+                !loader.load_checkpoint(&bytes),
+                "quantização inválida {invalid_quant} deve ser rejeitada"
+            );
+            assert!(loader.checkpoint.is_none());
+            assert_eq!(
+                loader.state.phase.load(Ordering::SeqCst),
+                LoadPhase::Idle as u8
+            );
+        }
+    }
+
+    #[test]
+    fn loads_valid_checkpoint_bytes_for_all_quantizations() {
+        for valid_quant in 0u8..=6u8 {
+            let mut loader = ModelLoader::new();
+            let params = 250 * 1024 * 1024 * 16;
+            let bytes = checkpoint_bytes(valid_quant, params);
+            assert!(loader.load_checkpoint(&bytes));
+            let cp = loader.checkpoint.expect("checkpoint decodificado");
+            assert_eq!(cp.version, 1);
+            assert_eq!(cp.step, 42);
+            assert_eq!(cp.parameter_count, params);
+            assert_eq!(
+                cp.quantization,
+                QuantizationType::try_from(valid_quant).unwrap()
+            );
+            assert_eq!(cp.created_at_ns, 123_456);
+            assert_eq!(loader.state.total_parameters, params);
+            assert_eq!(loader.state.total_layers, 16);
+        }
     }
 }

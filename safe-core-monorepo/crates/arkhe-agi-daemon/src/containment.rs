@@ -533,3 +533,26 @@ impl DeterministicContainment {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_kernel::temporal_chain::TemporalBlock;
+
+    #[test]
+    fn containment_temporal_chain_rejects_malformed_genesis_bytes() {
+        let mut chain = TemporalHashChain::new(1);
+        assert!(!chain.import_genesis(&[]));
+        assert!(!chain.import_genesis(&[0xFFu8; 16]));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 0);
+
+        let mut valid_genesis = vec![0u8; std::mem::size_of::<TemporalBlock>()];
+        let ts_off = std::mem::offset_of!(TemporalBlock, timestamp_ns);
+        valid_genesis[ts_off..ts_off + 8]
+            .copy_from_slice(&1_715_300_000_000_000_000u64.to_le_bytes());
+
+        assert!(chain.import_genesis(&valid_genesis));
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert_ne!(chain.header.genesis_hash, [0u8; 32]);
+    }
+}
