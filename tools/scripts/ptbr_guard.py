@@ -1280,6 +1280,13 @@ def check_docs_language(
     return findings, metrics
 
 
+def _is_locale_format_test_path(rel: str, name: str) -> bool:
+    if _is_test_file(name):
+        return True
+    parts = rel.lower().split("/")[:-1]
+    return any(part in LOCALE_FORMAT_TEST_DIRS for part in parts)
+
+
 def check_locale_format(
     files: list[Path],
     repo_root: Path,
@@ -1295,12 +1302,60 @@ def check_locale_format(
       - fingerprint: "locale-format:<file>:<method>:<reason>"
         onde <reason> é "en-US" ou "missing-locale"
     """
-    _ = (files, repo_root, config)
+    _ = config
     findings: list[Finding] = []
+    scanned = 0
+    files_with_violations: set[str] = set()
+
+    for fpath in files:
+        if fpath.suffix.lower() not in LOCALE_FORMAT_EXTENSIONS:
+            continue
+        if fpath.name.lower().endswith(MINIFIED_JS_SUFFIXES):
+            continue
+        rel = _rel_posix(fpath, repo_root)
+        if any(part in DEFAULT_IGNORED_DIRS for part in rel.split("/")[:-1]):
+            continue
+        if _is_locale_format_test_path(rel, fpath.name):
+            continue
+
+        raw = _read_text_safe(fpath)
+        if raw is None:
+            continue
+
+        scanned += 1
+        for line_no, line in enumerate(raw.splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            for match in LOCALE_FORMAT_CALL_RE.finditer(line):
+                method = match.group(1)
+                has_en_us = match.group(2) is not None
+                reason = "en-US" if has_en_us else "missing-locale"
+                if has_en_us:
+                    message = (
+                        f"Chamada \"{method}('en-US')\" detectada; "
+                        "substitua por 'pt-BR' ou por um formatador sensível ao locale."
+                    )
+                else:
+                    message = (
+                        f'Chamada "{method}()" sem locale explícito detectada; '
+                        "passe 'pt-BR' ou use um formatador sensível ao locale."
+                    )
+                files_with_violations.add(rel)
+                findings.append(
+                    Finding(
+                        rule="locale-format",
+                        file=rel,
+                        line=line_no,
+                        message=message,
+                        fingerprint=f"locale-format:{rel}:{method}:{reason}",
+                    )
+                )
+
     metrics: dict[str, Any] = {
-        "scannedFiles": 0,
-        "filesWithViolations": 0,
-        "totalViolations": 0,
+        "scannedFiles": scanned,
+        "filesWithViolations": len(files_with_violations),
+        "totalViolations": len(findings),
     }
     return findings, metrics
 

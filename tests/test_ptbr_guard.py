@@ -1222,6 +1222,138 @@ class TestPtBrGuard(unittest.TestCase):
                 out,
             )
 
+    def test_locale_format_detects_missing_locale_and_en_us_while_allowing_pt_br(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            src = repo / "src"
+            src.mkdir(parents=True)
+
+            # Production files with violations
+            (src / "view.tsx").write_text(
+                "export const a = (n: number) => n.toLocaleString();\n"
+                "export const b = (n: number) => n.toLocaleString('en-US');\n"
+                'export const c = (d: Date) => d.toLocaleDateString("en-US", { year: "numeric" });\n'
+                "export const ok = (n: number) => n.toLocaleString('pt-BR');\n",
+                encoding="utf-8",
+            )
+            (src / "dashboard.html").write_text(
+                '<!doctype html>\n<html lang="pt-BR">\n<body><script>\n'
+                "const t = new Date().toLocaleTimeString();\n"
+                'const ok = new Date().toLocaleTimeString("pt-BR");\n'
+                "</script></body>\n</html>\n",
+                encoding="utf-8",
+            )
+
+            # Ignored files: test files, tests/ directory, minified JS, and DEFAULT_IGNORED_DIRS
+            (src / "view.test.tsx").write_text(
+                "export const x = (1000).toLocaleString();\n",
+                encoding="utf-8",
+            )
+            (src / "view.spec.ts").write_text(
+                "export const x = (1000).toLocaleString('en-US');\n",
+                encoding="utf-8",
+            )
+            tests_dir = repo / "tests"
+            tests_dir.mkdir(parents=True)
+            (tests_dir / "helper.mjs").write_text(
+                "export const x = new Date().toLocaleTimeString();\n",
+                encoding="utf-8",
+            )
+            (src / "bundle.min.js").write_text(
+                "var x=(1000).toLocaleString();\n",
+                encoding="utf-8",
+            )
+            dist_dir = repo / "dist"
+            dist_dir.mkdir(parents=True)
+            (dist_dir / "app.js").write_text(
+                "var x=(1000).toLocaleString('en-US');\n",
+                encoding="utf-8",
+            )
+
+            report_path = repo / "report.json"
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error file=src/view.tsx,line=1::[locale-format]", out)
+            self.assertIn("::error file=src/view.tsx,line=2::[locale-format]", out)
+            self.assertIn("::error file=src/view.tsx,line=3::[locale-format]", out)
+            self.assertIn("::error file=src/dashboard.html,line=4::[locale-format]", out)
+            self.assertNotIn("line=4::[locale-format] Chamada \"toLocaleString('pt-BR')\"", out)
+            self.assertNotIn("view.test.tsx", out)
+            self.assertNotIn("view.spec.ts", out)
+            self.assertNotIn("tests/helper.mjs", out)
+            self.assertNotIn("bundle.min.js", out)
+            self.assertNotIn("dist/app.js", out)
+
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["metrics"]["localeFormat"]["scannedFiles"], 2)
+            self.assertEqual(report["metrics"]["localeFormat"]["filesWithViolations"], 2)
+            self.assertEqual(report["metrics"]["localeFormat"]["totalViolations"], 4)
+
+            # Disabling --check-locale-format skips the rule
+            rc_disabled, out_disabled = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--check-locale-format",
+                    "false",
+                ]
+            )
+            self.assertEqual(rc_disabled, 0, msg=out_disabled)
+
+            # Baseline integration suppresses existing locale-format findings and blocks new ones
+            baseline = repo / ".github" / "ptbr-baseline.json"
+            rc_upd, _ = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--baseline",
+                    str(baseline),
+                    "--update-baseline",
+                ]
+            )
+            self.assertEqual(rc_upd, 0)
+            rc_base, out_base = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc_base, 0, msg=out_base)
+
+            (src / "new_file.mjs").write_text(
+                "export const ts = new Date().toLocaleTimeString('en-US');\n",
+                encoding="utf-8",
+            )
+            rc_new, out_new = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc_new, 1)
+            self.assertIn("::error file=src/new_file.mjs,line=1::[locale-format]", out_new)
+
 
 if __name__ == "__main__":
     unittest.main()
