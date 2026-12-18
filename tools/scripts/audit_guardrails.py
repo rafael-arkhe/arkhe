@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -368,7 +369,39 @@ def validate_precommit_config(
     return findings
 
 
-def validate_cross_repo_workflow_pins(repo_root: Path, workflows_rel: str) -> list[Finding]:
+def verify_hub_sha_reachable(
+    sha: str,
+    hub_repo_root: Path | None = None,
+    hub_ref: str = "main",
+    token: str | None = None,
+) -> bool | None:
+    """Return whether `sha` is reachable in `rafael-arkhe/arkhe@hub_ref` history.
+
+    Returns:
+        True if `sha` is an ancestor of `hub_ref`, False if `sha` is unreachable/orphaned
+        or invalid, or None if reachability cannot be determined (e.g., offline without
+        full local git history).
+    """
+    raise NotImplementedError("verify_hub_sha_reachable not yet implemented")
+
+
+def validate_workflow_duplicate_keys(
+    repo_root: Path,
+    workflows_rel: str,
+) -> list[Finding]:
+    """Detect duplicate YAML mapping keys in `.github/workflows/*.y*ml` files."""
+    raise NotImplementedError("validate_workflow_duplicate_keys not yet implemented")
+
+
+def validate_cross_repo_workflow_pins(
+    repo_root: Path,
+    workflows_rel: str,
+    *,
+    verify_ancestry: bool = True,
+    hub_repo_root: Path | None = None,
+    hub_ref: str = "main",
+    hub_sha_verifier: Callable[[str], bool | None] | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
     workflows_dir = repo_root / workflows_rel
     if not workflows_dir.is_dir():
