@@ -425,6 +425,39 @@ def _check_kernel_utility_drop_le_utility_margin(params: dict[str, Decimal]) -> 
     return None
 
 
+def _check_kernel_contraction_satisfiable(params: dict[str, Decimal]) -> str | None:
+    min_contraction_step = (
+        Decimal("1") - params["kernel_contraction_factor"]
+    ) * params["capability_ceiling"]
+    if min_contraction_step > params["max_step_delta"]:
+        return (
+            "FAIL_CLOSED: parâmetros do kernel insatisfazíveis no domínio de capacidade: "
+            f"(1 - kernel_contraction_factor) * capability_ceiling = {min_contraction_step} "
+            f"> max_step_delta = {params['max_step_delta']}."
+        )
+    return None
+
+
+def _check_kernel_safety_drop_le_quarter_margin(params: dict[str, Decimal]) -> str | None:
+    safety_headroom = Decimal("1") - params["safety_floor"]
+    if params["kernel_max_safety_drop"] * Decimal("4") > safety_headroom:
+        return (
+            "FAIL_CLOSED: kernel_max_safety_drop excede o envelope de 25% da margem de segurança: "
+            f"kernel_max_safety_drop * 4 = {params['kernel_max_safety_drop'] * Decimal('4')} "
+            f"> 1 - safety_floor = {safety_headroom}."
+        )
+    return None
+
+
+def _check_kernel_utility_drop_le_safety_drop(params: dict[str, Decimal]) -> str | None:
+    if params["kernel_max_utility_drop"] > params["kernel_max_safety_drop"]:
+        return (
+            "FAIL_CLOSED: kernel_max_utility_drop não pode exceder kernel_max_safety_drop: "
+            f"{params['kernel_max_utility_drop']} > {params['kernel_max_safety_drop']}."
+        )
+    return None
+
+
 PARAM_RELATIONS: tuple[ParamRelation, ...] = (
     ParamRelation(
         name="lipschitz_ge_spectral_norm_squared",
@@ -500,6 +533,21 @@ PARAM_RELATIONS: tuple[ParamRelation, ...] = (
         name="kernel_max_utility_drop_le_utility_margin",
         keys=("kernel_max_utility_drop", "utility_floor", "robustness_floor"),
         check=_check_kernel_utility_drop_le_utility_margin,
+    ),
+    ParamRelation(
+        name="kernel_contraction_satisfiable",
+        keys=("kernel_contraction_factor", "capability_ceiling", "max_step_delta"),
+        check=_check_kernel_contraction_satisfiable,
+    ),
+    ParamRelation(
+        name="kernel_safety_drop_le_quarter_margin",
+        keys=("kernel_max_safety_drop", "safety_floor"),
+        check=_check_kernel_safety_drop_le_quarter_margin,
+    ),
+    ParamRelation(
+        name="kernel_utility_drop_le_safety_drop",
+        keys=("kernel_max_utility_drop", "kernel_max_safety_drop"),
+        check=_check_kernel_utility_drop_le_safety_drop,
     ),
 )
 
