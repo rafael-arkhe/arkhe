@@ -32,6 +32,10 @@ HUB_REF_RE = re.compile(r"^\s*hub_ref\s*:\s*([^#\n]+)")
 VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
 
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "guardrail-hub-manifest.json"
+DEFAULT_HUB_PATHS: tuple[str, ...] = (
+    ".github/workflows/reusable-guardrail-audit.yml",
+    "tools/scripts/audit_guardrails.py",
+)
 
 
 @dataclass(frozen=True)
@@ -64,8 +68,38 @@ def _resolve_hub_sha(repo_root: Path, hub_ref: str) -> str:
     return sha
 
 
-def _commit_lag(repo_root: Path, pinned_sha: str, hub_sha: str) -> int | None:
-    """Return number of commits `pinned_sha` is behind `hub_sha`, or None if unrelated/missing."""
+def _resolve_required_hub_sha(
+    repo_root: Path, hub_sha: str, hub_paths: list[str]
+) -> tuple[str, bool]:
+    """Resolve the latest commit touching `hub_paths` at or before `hub_sha`.
+
+    Returns `(required_sha, path_filter_active)`. Falls back to `(hub_sha, False)`
+    when `hub_paths` is empty or no commits in history touch those paths.
+    """
+    if not hub_paths:
+        return hub_sha, False
+    proc = subprocess.run(
+        ["git", "log", "-n", "1", "--format=%H", hub_sha, "--", *hub_paths],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return hub_sha, False
+    sha = proc.stdout.strip()
+    if SHA40_RE.match(sha):
+        return sha, True
+    return hub_sha, False
+
+
+def _commit_lag(
+    repo_root: Path,
+    pinned_sha: str,
+    hub_sha: str,
+    hub_paths: list[str] | None = None,
+) -> int | None:
+    """Return number of commits (or hub-path commits) `pinned_sha` is behind `hub_sha`, or None."""
     if pinned_sha == hub_sha:
         return 0
     is_anc = subprocess.run(
@@ -77,8 +111,11 @@ def _commit_lag(repo_root: Path, pinned_sha: str, hub_sha: str) -> int | None:
     )
     if is_anc.returncode != 0:
         return None
+    rev_list_cmd = ["git", "rev-list", "--count", f"{pinned_sha}..{hub_sha}"]
+    if hub_paths:
+        rev_list_cmd.extend(["--", *hub_paths])
     count = subprocess.run(
-        ["git", "rev-list", "--count", f"{pinned_sha}..{hub_sha}"],
+        rev_list_cmd,
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -140,6 +177,15 @@ def _load_workflow_text(
 
     try:
         return _fetch_workflow_github(repo_full, workflow_path, branch, token), None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return (
+                None,
+                f"Failed to fetch '{workflow_path}' from {repo_full}@{branch}: HTTP 404 Not Found "
+                "(verify the workflow path/branch exists and that GITHUB_TOKEN / "
+                "GUARDRAIL_HUB_READ_TOKEN has read-only contents access to private repositories).",
+            )
+        return None, f"Failed to fetch '{workflow_path}' from {repo_full}@{branch}: {exc}"
     except (urllib.error.URLError, RuntimeError, OSError) as exc:
         return None, f"Failed to fetch '{workflow_path}' from {repo_full}@{branch}: {exc}"
 
@@ -152,8 +198,10 @@ def inspect_workflow_text(
     hub_sha: str,
     max_lag_commits: int,
     hub_repo_root: Path | None = None,
+    required_hub_sha: str | None = None,
+    hub_paths: list[str] | None = None,
 ) -> list[DriftFinding]:
-    """Validate a single repository's `guardrail-audit.yml` against hub HEAD and parity policy."""
+    """Validate a single repository's `guardrail-audit.yml` against hub target SHA and parity."""
     findings: list[DriftFinding] = []
     uses_sha: str | None = None
     uses_line = 1
@@ -207,13 +255,19 @@ def inspect_workflow_text(
             )
         )
     elif uses_sha != hub_sha:
-        lag = _commit_lag(hub_repo_root, uses_sha, hub_sha) if hub_repo_root is not None else None
+        target_sha = required_hub_sha or hub_sha
+        active_hub_paths = hub_paths or None
+        if hub_repo_root is not None:
+            lag = _commit_lag(hub_repo_root, uses_sha, hub_sha, active_hub_paths)
+        else:
+            lag = 0 if uses_sha == target_sha else None
         if lag is None or lag > max_lag_commits:
-            lag_desc = (
-                f"{lag} commit(s) behind hub HEAD"
-                if lag is not None
-                else "not an ancestor of hub HEAD (or unavailable in local git history)"
-            )
+            if lag is None:
+                lag_desc = "not an ancestor of hub HEAD (or unavailable in local git history)"
+            elif active_hub_paths:
+                lag_desc = f"{lag} hub-path commit(s) behind {target_sha[:12]}"
+            else:
+                lag_desc = f"{lag} commit(s) behind hub HEAD"
             findings.append(
                 DriftFinding(
                     repo=repo,
@@ -222,7 +276,7 @@ def inspect_workflow_text(
                     line=uses_line,
                     message=(
                         f"Repository '{repo}' pins '{uses_sha}' ({lag_desc}; "
-                        f"expected '{hub_sha}', max lag {max_lag_commits})."
+                        f"expected '{target_sha}', max lag {max_lag_commits})."
                     ),
                 )
             )
@@ -307,6 +361,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Explicit 40-char hub SHA override (skips git rev-parse).",
     )
     parser.add_argument(
+        "--hub-paths",
+        nargs="+",
+        default=None,
+        help=(
+            "Repo-relative hub paths that govern guardrail drift "
+            "(default: manifest hub_paths or reusable-guardrail-audit.yml + audit_guardrails.py)."
+        ),
+    )
+    parser.add_argument(
         "--max-lag-commits",
         type=int,
         default=None,
@@ -334,6 +397,12 @@ def main(argv: list[str] | None = None) -> int:
         "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
     )
     workflow_path = manifest.get("workflow_path", ".github/workflows/guardrail-audit.yml")
+    raw_hub_paths = (
+        args.hub_paths
+        if args.hub_paths is not None
+        else manifest.get("hub_paths", list(DEFAULT_HUB_PATHS))
+    )
+    hub_paths = [str(p).strip() for p in raw_hub_paths if str(p).strip()]
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
@@ -347,6 +416,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     else:
         hub_sha = _resolve_hub_sha(repo_root, args.hub_ref)
+
+    hub_repo_root = repo_root if (repo_root / ".git").exists() else None
+    if hub_repo_root is not None:
+        required_hub_sha, path_filter_active = _resolve_required_hub_sha(
+            hub_repo_root, hub_sha, hub_paths
+        )
+    else:
+        required_hub_sha, path_filter_active = hub_sha, False
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     findings: list[DriftFinding] = []
@@ -383,12 +460,16 @@ def main(argv: list[str] | None = None) -> int:
                 reusable_workflow=reusable_workflow,
                 hub_sha=hub_sha,
                 max_lag_commits=max_lag,
-                hub_repo_root=repo_root if (repo_root / ".git").exists() else None,
+                hub_repo_root=hub_repo_root,
+                required_hub_sha=required_hub_sha,
+                hub_paths=hub_paths if path_filter_active else None,
             )
         )
 
     report = {
         "hub_sha": hub_sha,
+        "required_hub_sha": required_hub_sha,
+        "hub_paths": hub_paths,
         "max_lag_commits": max_lag,
         "checked_repositories": checked_repos,
         "violation_count": len(findings),
@@ -402,9 +483,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if not findings:
+        target_label = (
+            f"{required_hub_sha[:12]} (hub HEAD {hub_sha[:12]})"
+            if required_hub_sha != hub_sha
+            else hub_sha[:12]
+        )
         print(
             f"ok: guardrail hub drift check passed "
-            f"({len(checked_repos)} repositories aligned with {hub_sha[:12]})."
+            f"({len(checked_repos)} repositories aligned with {target_label})."
         )
         return 0
 

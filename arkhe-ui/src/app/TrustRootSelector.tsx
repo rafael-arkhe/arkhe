@@ -35,6 +35,7 @@ import {
   formatTrustRootForExport,
   getBuiltInTrustRootPresets,
   getDefaultPreset,
+  isSessionProfile,
   readTrustRootImportFile,
   type TrustRootProfile,
 } from './trust-root-store';
@@ -59,6 +60,7 @@ export interface PendingDropzoneTrustRoot {
 export interface TrustRootSelectorProps {
   builtInPresets?: readonly TrustRootProfile[];
   customProfiles?: readonly TrustRootProfile[];
+  sessionProfiles?: readonly TrustRootProfile[];
   activeProfile?: TrustRootProfile;
   trustRootJson?: string;
   trustRootInputId?: string;
@@ -109,6 +111,7 @@ function parseFallbackKeyFingerprints(json: string): string[] {
 export function TrustRootSelector({
   builtInPresets: propBuiltInPresets,
   customProfiles: propCustomProfiles,
+  sessionProfiles: propSessionProfiles,
   activeProfile: propActiveProfile,
   trustRootJson: propTrustRootJson,
   trustRootInputId: propTrustRootInputId,
@@ -144,6 +147,7 @@ export function TrustRootSelector({
 
   const builtInPresets = propBuiltInPresets ?? ctx?.presets ?? getBuiltInTrustRootPresets(catalog);
   const customProfiles = propCustomProfiles ?? ctx?.customProfiles ?? [];
+  const sessionProfiles = propSessionProfiles ?? ctx?.sessionProfiles ?? [];
   const activeProfile = propActiveProfile ?? ctx?.activeProfile ?? getDefaultPreset(catalog);
   const storageNotice = propStorageNotice !== undefined ? propStorageNotice : (ctx?.notice ?? null);
 
@@ -510,6 +514,11 @@ export function TrustRootSelector({
                 {preset.name}
               </option>
             ))}
+            {sessionProfiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+              </option>
+            ))}
             {customProfiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
                 {profile.name}
@@ -646,7 +655,11 @@ export function TrustRootSelector({
                 {activeProfile.description}
               </span>
               <Badge status="pending" data-testid="trust-root-kind-badge">
-                {activeProfile.readonly ? picker.builtInBadge : picker.customBadge}
+                {isSessionProfile(activeProfile)
+                  ? picker.sessionBadge
+                  : activeProfile.readonly
+                    ? picker.builtInBadge
+                    : picker.customBadge}
               </Badge>
             </div>
             <p className={styles.scopeNote}>{picker.scopeNote}</p>

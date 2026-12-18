@@ -11,7 +11,7 @@ import {
   ThemeProvider,
 } from '@arkhe/ui';
 import axe from 'axe-core';
-import { useEffect } from 'react';
+import { act, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./verify-adapter', () => ({
@@ -28,7 +28,9 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import type { TrustRootProfile } from './trust-root-store';
 import { VerifierShell } from './VerifierShell';
+import { TrustSignerDialog } from './verification/TrustSignerDialog';
 import type { OvbVerificationReport } from './verify-protocol';
 
 type ThemeMode = 'dark' | 'light';
@@ -150,6 +152,14 @@ function applyTheme(theme: ThemeMode): void {
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    nativeSetter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 
 function SessionTrustRootStripHarness() {
@@ -581,7 +591,90 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(results.violations).toEqual([]);
     });
 
-    it('renders GgufWorkbenchView metadata search with @arkhe/ui Input (border-border-control + focus-ring) and zero axe violations', async () => {
+    it('renders TrustSignerDialog with @arkhe/ui Input, required/invalid ARIA error linkage, and zero axe violations', async () => {
+      applyTheme(theme);
+
+      const activeProfile: TrustRootProfile = {
+        id: 'official-release',
+        name: 'Official Arkhe Release',
+        description: 'Built-in preset',
+        trustRootJson: '[]',
+        readonly: true,
+        source: 'preset',
+      };
+      const validateTrustRoot = vi.fn().mockResolvedValue({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['cd'.repeat(32)],
+        error: null,
+      });
+      const onCreateProfile = vi.fn();
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <TrustSignerDialog
+              open
+              signerPublicKey={'ab'.repeat(32)}
+              signerKeyFingerprint={'cd'.repeat(32)}
+              activeProfile={activeProfile}
+              storageAvailable
+              catalog={EN}
+              validateTrustRoot={validateTrustRoot}
+              onCreateProfile={onCreateProfile}
+              onUpdateProfileJson={vi.fn()}
+              onClose={vi.fn()}
+            />
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const nameInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-signer-profile-name-input"]',
+      );
+      expect(nameInput).not.toBeNull();
+      expect(nameInput?.getAttribute('data-slot')).toBe('input');
+      expect(nameInput?.className).toContain('border-border-control');
+      expect(nameInput?.className).toContain('focus-ring');
+      expect(nameInput?.className).not.toContain('ovb-trust-signer-modal__input');
+      expect(nameInput?.required).toBe(true);
+      expect(nameInput?.getAttribute('aria-required')).toBe('true');
+      expect(nameInput?.getAttribute('aria-invalid')).toBeNull();
+      expect(nameInput?.getAttribute('aria-describedby')).toBeNull();
+
+      // Clear profile name, confirm out-of-band verification, and submit to trigger validation error.
+      if (nameInput) setInputValue(nameInput, '   ');
+
+      const oobCheckbox = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-signer-oob-checkbox"]',
+      );
+      expect(oobCheckbox).not.toBeNull();
+      if (oobCheckbox) click(oobCheckbox);
+
+      const confirmBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-trust-signer-confirm"]',
+      );
+      expect(confirmBtn).not.toBeNull();
+      expect(confirmBtn?.disabled).toBe(false);
+      if (confirmBtn) click(confirmBtn);
+
+      const errorBanner = container.querySelector<HTMLDivElement>(
+        '[data-testid="trust-signer-error"]',
+      );
+      expect(errorBanner).not.toBeNull();
+      expect(errorBanner?.getAttribute('role')).toBe('alert');
+      const errorId = errorBanner?.getAttribute('id');
+      expect(errorId).toBeTruthy();
+      expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
+      expect(nameInput?.getAttribute('aria-describedby')).toBe(errorId);
+      expect(validateTrustRoot).not.toHaveBeenCalled();
+      expect(onCreateProfile).not.toHaveBeenCalled();
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    });
+
+    it('renders GgufWorkbenchView metadata search with @arkhe/ui Input, Tabs, polite live regions, and zero axe violations', async () => {
       applyTheme(theme);
       const sampleModel: GgufSessionModel = {
         id: '/models/llama.gguf',
@@ -637,6 +730,13 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(metadataTab).not.toBeNull();
       if (metadataTab) click(metadataTab);
 
+      expect(metadataTab?.getAttribute('data-slot')).toBe('tab');
+      expect(metadataTab?.getAttribute('aria-selected')).toBe('true');
+      expect(metadataTab?.className).toContain('aria-selected:border-border-control');
+      expect(metadataTab?.className).toContain('focus-ring');
+      expect(metadataTab?.className).not.toContain('gguf-tabs__btn');
+      expect(metadataTab?.className).not.toContain('gguf-tabs__btn--active');
+
       const searchInput = container.querySelector<HTMLInputElement>(
         '[data-testid="gguf-kv-search"]',
       );
@@ -644,6 +744,26 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(searchInput?.getAttribute('data-slot')).toBe('input');
       expect(searchInput?.className).toContain('border-border-control');
       expect(searchInput?.className).toContain('focus-ring');
+
+      const countSummary = container.querySelector<HTMLSpanElement>(
+        '[data-testid="gguf-kv-count-summary"]',
+      );
+      expect(countSummary).not.toBeNull();
+      expect(countSummary?.getAttribute('role')).toBe('status');
+      expect(countSummary?.getAttribute('aria-live')).toBe('polite');
+      expect(countSummary?.getAttribute('aria-atomic')).toBe('true');
+
+      // Type a non-matching query and verify empty-match feedback is rendered inside a role="status" live region.
+      if (searchInput) setInputValue(searchInput, 'no-such-metadata-key');
+
+      const emptyStatus = container.querySelector<HTMLDivElement>(
+        '[data-testid="gguf-kv-empty-status"]',
+      );
+      expect(emptyStatus).not.toBeNull();
+      expect(emptyStatus?.getAttribute('role')).toBe('status');
+      expect(emptyStatus?.getAttribute('aria-live')).toBe('polite');
+      expect(emptyStatus?.textContent).toContain(EN.app.ggufWorkbench.metadataNoMatch);
+      expect(countSummary?.textContent).toBe(EN.app.ggufWorkbench.metadataCountSummary(0, 1));
 
       const results = await axe.run(container);
       expect(results.violations).toEqual([]);

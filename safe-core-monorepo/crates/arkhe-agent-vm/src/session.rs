@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use arkhe_core::{SafetyVerdict, SafetyVerifier};
-use arkhe_prompt_detector::{PromptGuardPolicy, PromptGuardVerifier};
+use arkhe_prompt_detector::{PromptGuardPolicy, PromptGuardVerifier, SemanticInjectionClassifier};
 use arkhe_web3_security::agents::{AuditEvidence, EvidenceBus};
 use arkhe_web3_security::InvariantVerdict;
 use async_trait::async_trait;
@@ -73,6 +73,15 @@ impl PolicyVerifier {
     /// [`PromptGuardPolicy`] explícita e preservando a auditoria `FI-A04`.
     pub fn into_guarded_with_policy(self, policy: PromptGuardPolicy) -> GuardedPolicyVerifier {
         PromptGuardVerifier::with_policy(self, policy)
+    }
+
+    /// Envolve este [`PolicyVerifier`] com [`PromptGuardVerifier`] conectado a um
+    /// [`SemanticInjectionClassifier`] (Camada 1), preservando a auditoria fail-closed `FI-A04`.
+    pub fn into_guarded_with_classifier(
+        self,
+        classifier: Arc<dyn SemanticInjectionClassifier>,
+    ) -> GuardedPolicyVerifier {
+        PromptGuardVerifier::new(self).with_semantic_classifier(classifier)
     }
 
     async fn record(&self, verdict: InvariantVerdict) -> SafetyVerdict {

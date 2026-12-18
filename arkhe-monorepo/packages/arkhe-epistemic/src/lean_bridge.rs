@@ -70,6 +70,12 @@ mod tests {
         };
         let r = v.verify("dummy_theorem");
         assert!(!r.success);
-        assert!(r.stderr.contains("NotFoundException") || r.stderr.contains("not found"));
+        assert!(
+            r.stderr.contains("NotFoundException")
+                || r.stderr.contains("not found")
+                || r.stderr.contains("No such file or directory"),
+            "stderr inesperado: {}",
+            r.stderr
+        );
     }
 }

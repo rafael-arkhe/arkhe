@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import { isSessionProfile } from './trust-root-store';
 import {
   getCachedTrustRootValidation,
   isAbortError,
@@ -28,7 +29,9 @@ export interface TrustRootsViewProps {
  */
 export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
   const { catalog } = useLocale();
-  const { activeProfile, createProfile, updateProfileJson } = useTrustRoots();
+  const { activeProfile, createProfile, promoteSessionProfile, updateProfileJson } =
+    useTrustRoots();
+  const isSession = isSessionProfile(activeProfile);
   const [draftJson, setDraftJson] = useState(activeProfile.trustRootJson);
   const [validation, setValidation] = useState<TrustRootValidation | null>(null);
   const errorId = 'trust-root-manager-json-error';
@@ -126,6 +129,29 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               onClick={handleDuplicateAsCustom}
             >
               {catalog.trustRoots.view.duplicateButton}
+            </Button>
+          </div>
+        )}
+
+        {isSession && (
+          <div className="ovb-readonly-banner" data-testid="trust-root-session-banner">
+            <div className="ovb-readonly-banner__info">
+              <Info
+                size={16}
+                strokeWidth={1.75}
+                className="ovb-readonly-banner__icon"
+                aria-hidden="true"
+              />
+              <p className="ovb-readonly-banner__text">{catalog.trustRoots.view.sessionNotice}</p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="trust-root-promote-btn"
+              onClick={() => promoteSessionProfile(activeProfile.id)}
+            >
+              {catalog.trustRoots.view.savePermanentlyButton}
             </Button>
           </div>
         )}

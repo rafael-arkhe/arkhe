@@ -3,46 +3,112 @@
 
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_federation_proto::{
-    ensure_protocol_version, sign_anchor_response, validate_request_peer_identity, verify_evidence,
-    verify_receipt, AnchorReceiptRequest, AnchorReceiptResponse, EvidenceAnchorService,
-    PROTOCOL_VERSION,
+    ensure_protocol_version, sign_anchor_response, validate_request_peer_identity,
+    verify_attestation, verify_evidence, verify_receipt, AnchorReceiptRequest,
+    AnchorReceiptResponse, EvidenceAnchorService, PROTOCOL_VERSION,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 
 /// Serviço gRPC que ancora `EvidenceEnvelope` e `ExecutionReceipt` no `arkhe-evidence-service`
-/// usando exclusivamente a trait [`EvidentialClient`].
+/// usando exclusivamente a trait [`EvidentialClient`] com verificação de quórum multi-hub (`k-of-n`).
 pub struct EvidenceAnchorGrpcService {
     signing_key: SigningKey,
-    trusted_runtime_signer: VerifyingKey,
+    trusted_hub_signers: Vec<VerifyingKey>,
+    min_quorum: usize,
     allowed_peers: Vec<String>,
     client: Arc<dyn EvidentialClient>,
+    runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
 }
 
 impl EvidenceAnchorGrpcService {
-    /// Constrói o serviço de ancoragem evidencial com chave confiável fixada e cliente append-only remoto.
-    #[must_use]
-    pub fn new(
+    /// Constrói o serviço de ancoragem evidencial com conjunto de chaves confiáveis de hubs
+    /// e quórum mínimo (`1 <= min_quorum <= trusted_hub_signers.len()`), falhando fechado
+    /// caso haja chaves duplicadas ou quórum inválido.
+    pub fn try_new(
         signing_key: SigningKey,
-        trusted_runtime_signer: VerifyingKey,
+        trusted_hub_signers: Vec<VerifyingKey>,
+        min_quorum: usize,
         allowed_peers: Vec<String>,
         client: Arc<dyn EvidentialClient>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, String> {
+        if trusted_hub_signers.is_empty() {
+            return Err(
+                "FAIL_CLOSED: trusted_hub_signers must contain at least one verifying key".into(),
+            );
+        }
+        if min_quorum == 0 || min_quorum > trusted_hub_signers.len() {
+            return Err(format!(
+                "FAIL_CLOSED: invalid min_quorum={min_quorum} for {} trusted hub signers (require 1 <= k <= n)",
+                trusted_hub_signers.len()
+            ));
+        }
+        let mut seen = HashSet::with_capacity(trusted_hub_signers.len());
+        for vk in &trusted_hub_signers {
+            if !seen.insert(vk.to_bytes()) {
+                return Err("FAIL_CLOSED: duplicate verifying key in trusted_hub_signers".into());
+            }
+        }
+        Ok(Self {
             signing_key,
-            trusted_runtime_signer,
+            trusted_hub_signers,
+            min_quorum,
             allowed_peers,
             client,
-        }
+            runtime_adapter: None,
+            quarantine_state: None,
+        })
+    }
+
+    /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
+    #[must_use]
+    pub fn with_quarantine_state(
+        mut self,
+        state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    ) -> Self {
+        self.quarantine_state = state;
+        self
+    }
+
+    /// Retorna o estado de quarentena L10 conectado, quando configurado.
+    #[must_use]
+    pub fn quarantine_state(&self) -> Option<&Arc<crate::quarantine::L10QuarantineState>> {
+        self.quarantine_state.as_ref()
+    }
+
+    /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
+    #[must_use]
+    pub fn with_runtime_adapter(
+        mut self,
+        adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    ) -> Self {
+        self.runtime_adapter = adapter;
+        self
+    }
+
+    /// Retorna o adaptador canônico conectado ao `arkhe-runtime`, quando configurado.
+    #[must_use]
+    pub fn runtime_adapter(
+        &self,
+    ) -> Option<&crate::runtime_adapter::ArkheRuntimeFederationAdapter> {
+        self.runtime_adapter.as_ref()
     }
 
     /// Retorna a chave pública Ed25519 deste serviço de ancoragem.
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
+    }
+
+    /// Retorna o quórum mínimo configurado (`k`).
+    #[must_use]
+    pub fn min_quorum(&self) -> usize {
+        self.min_quorum
     }
 }
 
@@ -54,6 +120,9 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
     ) -> Result<Response<AnchorReceiptResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("evidence_anchor")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -67,10 +136,47 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
             .receipt
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing ExecutionReceipt"))?;
 
-        let env_digest = verify_evidence(&envelope, &self.trusted_runtime_signer)
-            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-        let rcpt_digest = verify_receipt(&receipt, &self.trusted_runtime_signer)
-            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+        let (env_digest, matched_signer) = self
+            .trusted_hub_signers
+            .iter()
+            .find_map(|vk| verify_evidence(&envelope, vk).ok().map(|d| (d, *vk)))
+            .ok_or_else(|| {
+                Status::permission_denied(
+                    "FAIL_CLOSED: untrusted signer or invalid EvidenceEnvelope signature",
+                )
+            })?;
+        let rcpt_digest = verify_receipt(&receipt, &matched_signer).map_err(|err| {
+            Status::permission_denied(format!(
+                "FAIL_CLOSED: untrusted signer or invalid receipt: {err}"
+            ))
+        })?;
+
+        let mut verified_attestation_signers: HashSet<[u8; 32]> = HashSet::new();
+        for att in &req.attestations {
+            if !att.approved {
+                continue;
+            }
+            let subject_matches = att.subject_digest == receipt.proposal_digest
+                || att.subject_digest == receipt.verdict_digest
+                || att.subject_digest == receipt.intent_digest;
+            if !subject_matches {
+                continue;
+            }
+            for vk in &self.trusted_hub_signers {
+                if verify_attestation(att, vk).is_ok() {
+                    verified_attestation_signers.insert(vk.to_bytes());
+                    break;
+                }
+            }
+        }
+
+        if self.min_quorum > 1 && verified_attestation_signers.len() < self.min_quorum {
+            return Err(Status::failed_precondition(format!(
+                "FAIL_CLOSED: QUORUM_NOT_MET: required {} distinct trusted hub attestations, got {}",
+                self.min_quorum,
+                verified_attestation_signers.len()
+            )));
+        }
 
         let payload = serde_json::to_vec(&json!({
             "protocol_version": PROTOCOL_VERSION,
@@ -79,6 +185,8 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
             "receipt_id": receipt.receipt_id,
             "tenant_id": envelope.tenant_id,
             "status": receipt.status,
+            "quorum_attestations": verified_attestation_signers.len(),
+            "min_quorum": self.min_quorum,
         }))
         .map_err(|e| Status::internal(format!("failed to serialize anchor payload: {e}")))?;
 
@@ -100,10 +208,21 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
         };
         sign_anchor_response(&mut response, &self.signing_key);
 
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "evidence_anchor",
+                "receipt_anchored",
+                &receipt.receipt_id,
+                rcpt_digest.to_vec(),
+                &format!("sequence_index={}", anchored.record.index),
+            )?;
+        }
+
         tracing::info!(
             event = "evidence_anchor.anchored",
             peer = %peer_id,
             sequence_index = anchored.record.index,
+            quorum_attestations = verified_attestation_signers.len(),
             latency_ms = started.elapsed().as_millis() as u64,
         );
 

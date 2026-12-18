@@ -6,6 +6,10 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import {
+  useOptionalVerificationSession,
+  VerificationSessionProvider,
+} from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
@@ -148,7 +152,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" keepMounted>
+        <TabPanel value="ovb">
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -157,11 +161,10 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json" keepMounted>
+        <TabPanel value="legacy-json">
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
             hideTrustRootEditor={true}
             trustRootProfilesSlot={
               <ActiveTrustRootStrip
@@ -203,20 +206,25 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
 }
 
 export function App() {
-  const existingContext = useOptionalTrustRoots();
+  const existingTrustRoots = useOptionalTrustRoots();
+  const existingVerificationSession = useOptionalVerificationSession();
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
-  const shell = (
+
+  let content = (
     <AppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
   );
-  if (existingContext !== null) {
-    return shell;
+  if (existingVerificationSession === null) {
+    content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
   }
-  return (
-    <TrustRootProvider
-      verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-      wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
-    >
-      {shell}
-    </TrustRootProvider>
-  );
+  if (existingTrustRoots === null) {
+    content = (
+      <TrustRootProvider
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+      >
+        {content}
+      </TrustRootProvider>
+    );
+  }
+  return content;
 }

@@ -614,3 +614,30 @@ def test_safety_kernel_gate_python_lock_contention_fails_closed():
     assert contended["ratio"] == 0.0
     assert contended["entropy"] == 1.0
     assert gate.measurement_count == before_measurements
+
+
+def test_orchestrator_c_gate_custom_threshold_consistency():
+    """SafetyKernelGate respeita target_ratio - tolerance customizado abaixo de ZENO_VETO_THRESHOLD."""
+    gate = SafetyKernelGate(target_ratio=0.65, tolerance=0.06)
+    assert gate.watchdog_tripped is False
+
+    # Limiar efetivo = 0.65 - 0.06 = 0.59; ratio=0.60 deve passar sem falso halt
+    ok = gate.step(0.60, 1.0, 0.60, 0.40, time_ms=1.0, dt_us=0)
+    assert ok["status"] == "OK"
+    assert ok["halted"] is False
+    assert ok["is_awake"] is True
+    assert ok["watchdog_tripped"] is False
+    assert ok["veto_count"] == 0
+    assert ok["measurement_count"] == 1
+    assert ok["ratio"] == pytest.approx(0.60)
+    assert gate.is_awake is True
+
+    # ratio=0.58 < 0.59 deve acionar veto e recuperar acima de 0.65
+    recovered = gate.step(0.58, 1.0, 0.58, 0.42, time_ms=2.0, dt_us=0)
+    assert recovered["status"] == "VETO_RECOVERED"
+    assert recovered["halted"] is False
+    assert recovered["is_awake"] is True
+    assert recovered["veto_count"] == 1
+    assert recovered["measurement_count"] == 2
+    assert recovered["ratio"] > 0.65
+
