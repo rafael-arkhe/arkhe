@@ -49,12 +49,14 @@ import {
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { formatLocaleCount } from './formatters';
 import {
+  type ApprovedModelHandle,
   type GgufAttestationReport,
   type GgufMetadataEntry,
   type GgufStreamProgress,
   inspectGgufFile,
   inspectGgufModel,
   type ModelInspection,
+  type ModelSelection,
   nativeInspectionAvailable,
   pickGgufModelFile,
   subscribeGgufFileDrop,
@@ -88,6 +90,7 @@ export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
 export interface GgufSessionModel {
   id: string;
+  handle?: ApprovedModelHandle;
   inspection: ModelInspection;
   attestationReport: GgufAttestationReport | null;
   attestationError: string | null;
@@ -451,18 +454,22 @@ export function GgufWorkbenchView({
     });
   }, [inspecting, handleInspectFile]);
 
-  const handleInspectPath = useCallback(
-    async (filePath: string) => {
+  const handleInspectSelection = useCallback(
+    async (selection: ModelSelection) => {
       setInspecting(true);
       setInspectError(null);
-      const result = await inspectGgufModel(filePath, { catalog });
+      const result = await inspectGgufModel(selection.handle, { catalog });
       if (!mountedRef.current) return;
       setInspecting(false);
 
       if (result.kind === 'inspected') {
-        const existing = models.find((m) => m.inspection.path === result.inspection.path);
+        const resolvedHandle = result.inspection.handle ?? selection.handle;
+        const existing = models.find(
+          (m) => m.handle === resolvedHandle || m.inspection.path === result.inspection.path,
+        );
         const nextModel: GgufSessionModel = {
-          id: existing?.id ?? result.inspection.path,
+          id: existing?.id ?? resolvedHandle,
+          handle: resolvedHandle,
           inspection: result.inspection,
           attestationReport: null,
           attestationError: null,
@@ -495,11 +502,11 @@ export function GgufWorkbenchView({
     const picked = await pickGgufModelFile({ catalog });
     if (!mountedRef.current) return;
     if (picked.kind === 'selected') {
-      await handleInspectPath(picked.path);
+      await handleInspectSelection(picked.selection);
     } else if (picked.kind === 'failed') {
       setInspectError(picked.message);
     }
-  }, [nativeAvailable, inspecting, catalog, handleInspectPath]);
+  }, [nativeAvailable, inspecting, catalog, handleInspectSelection]);
 
   const onBrowserFileChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -551,16 +558,16 @@ export function GgufWorkbenchView({
     return subscribeGgufFileDrop({
       onEnter: () => setDragActive(true),
       onLeave: () => setDragActive(false),
-      onDrop: (path) => {
+      onDrop: (selection) => {
         setDragActive(false);
-        void handleInspectPath(path);
+        void handleInspectSelection(selection);
       },
       onError: (msg) => {
         setDragActive(false);
         setInspectError(msg);
       },
     });
-  }, [nativeAvailable, handleInspectPath]);
+  }, [nativeAvailable, handleInspectSelection]);
 
   const [metadataErrorPrefix, metadataErrorSuffix] = useMemo(
     () => wb.metadataErrorNotice(DIAG_SLOT_MARKER).split(DIAG_SLOT_MARKER),
@@ -642,7 +649,7 @@ export function GgufWorkbenchView({
     setVerifyingAttestation(true);
     const result = nativeAvailable
       ? await verifyModelAttestation(
-          selectedModel.inspection.path,
+          selectedModel.handle ?? selectedModel.inspection.handle ?? '',
           attestationInput,
           trustRootInput,
           catalog,

@@ -898,7 +898,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     );
     pickGgufModelFileMock.mockResolvedValueOnce({
       kind: 'selected',
-      path: '/modelos/arkhe-v3.gguf',
+      selection: {
+        handle: 'gguf-handle-v3',
+        display_name: 'arkhe-v3.gguf',
+      },
     });
     const digest = 'f'.repeat(64);
     inspectGgufModelMock.mockResolvedValueOnce({
