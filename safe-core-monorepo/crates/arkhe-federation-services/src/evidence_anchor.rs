@@ -23,6 +23,7 @@ pub struct EvidenceAnchorGrpcService {
     allowed_peers: Vec<String>,
     client: Arc<dyn EvidentialClient>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
 }
 
 impl EvidenceAnchorGrpcService {
@@ -62,7 +63,24 @@ impl EvidenceAnchorGrpcService {
             allowed_peers,
             client,
             runtime_adapter: None,
+            quarantine_state: None,
         })
+    }
+
+    /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
+    #[must_use]
+    pub fn with_quarantine_state(
+        mut self,
+        state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    ) -> Self {
+        self.quarantine_state = state;
+        self
+    }
+
+    /// Retorna o estado de quarentena L10 conectado, quando configurado.
+    #[must_use]
+    pub fn quarantine_state(&self) -> Option<&Arc<crate::quarantine::L10QuarantineState>> {
+        self.quarantine_state.as_ref()
     }
 
     /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].

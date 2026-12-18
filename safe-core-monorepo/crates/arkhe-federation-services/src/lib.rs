@@ -9,11 +9,15 @@
 pub mod cognition;
 pub mod config;
 pub mod evidence_anchor;
+pub mod quarantine;
 pub mod runtime_adapter;
 pub mod verifier;
 
 pub use cognition::CognitionGrpcService;
 pub use config::ServiceRuntimeConfig;
 pub use evidence_anchor::EvidenceAnchorGrpcService;
+pub use quarantine::{
+    FederationQuarantineGrpcService, L10QuarantineState, NdjsonCorrelatedAuditWriter,
+};
 pub use runtime_adapter::ArkheRuntimeFederationAdapter;
 pub use verifier::{FormalVerificationGrpcService, LeanVerifierBackend};
