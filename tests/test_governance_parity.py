@@ -77,6 +77,9 @@ int main(void) {
 """
 
 COMMON_AND_FFI_HARNESS_C = r"""
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
