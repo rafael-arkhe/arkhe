@@ -37,12 +37,13 @@ Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e
 
 O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`.
 
-Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
+Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`), `.github/workflows/reusable-workflow-guard.yml`, `.github/workflows/workflow-hygiene.yml` (chamador dedicado de higiene) e `.github/workflows/reusable-workflow-hygiene.yml` (reutilizável centralizado).
 
-Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+Execute localmente na raiz do repositório após alterar `.github/workflows/**`, `tools/scripts/check_workflow_hygiene.py` ou `**/Cargo.toml`:
 
 ```bash
 python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json --fail-on-stale-baseline true
+python3 tools/scripts/check_workflow_hygiene.py --workflows-dir .github/workflows
 ```
 
 Ao corrigir um aviso listado em `.github/workflow-lint-baseline.json`, remova a entrada obsoleta manualmente ou execute o validador com `--update-baseline` para podar o baseline antes de abrir o pull request. Entradas estruturadas (`schema_version: 2`, com `fingerprint`, `owner`, `reason` e `expires_at` em formato ISO 8601) falham automaticamente após a data de expiração e devem ser remediadas ou renovadas com justificativa explícita; regras críticas (`yaml-syntax` e `empty-workflow`) não podem ser suprimidas no baseline.
@@ -631,3 +632,12 @@ python3 -m unittest discover -s tests -p test_governance_validators.py -v
 python3 -m unittest discover -s tests -p test_governance_parity.py -v
 ```
 
+<!-- BEGIN: guardrail-ci-parity -->
+## Guardrails Python de CI (Paridade Local)
+
+Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter paridade local com `.github/workflows/*.yml`:
+
+```bash
+python3 tools/scripts/check_agievm_seams_parity.py
+```
+<!-- END: guardrail-ci-parity -->

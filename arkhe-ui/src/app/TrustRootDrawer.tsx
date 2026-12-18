@@ -7,6 +7,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Save,
   Trash2,
   Upload,
   X,
@@ -92,11 +93,13 @@ export function TrustRootDrawer({
   const {
     presets,
     customProfiles,
+    sessionProfiles,
     activeProfile,
     activeValidation,
     notice,
     selectProfile,
     createProfile,
+    promoteSessionProfile,
     renameProfile,
     updateProfileJson,
     deleteProfile,
@@ -699,6 +702,175 @@ export function TrustRootDrawer({
                 >
                   {drawerCopy.editor.cancelButton}
                 </button>
+              </div>
+            </section>
+          )}
+
+          {/* Session Profiles */}
+          {sessionProfiles.length > 0 && (
+            <section
+              className="ovb-drawer__section"
+              aria-label={drawerCopy.sessionSectionTitle}
+              data-testid="trust-root-session-section"
+            >
+              <h3 className="ovb-drawer__section-title">{drawerCopy.sessionSectionTitle}</h3>
+              <div className="ovb-drawer__list">
+                {sessionProfiles.map((session) => {
+                  const isActive = session.id === activeProfile.id;
+                  const isInspected = inspectedPresetId === session.id;
+                  const fps = parseFallbackKeyFingerprints(session.trustRootJson);
+                  return (
+                    <article
+                      key={session.id}
+                      className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
+                      data-testid={`trust-root-card-${session.id}`}
+                    >
+                      <div className="ovb-drawer-card__top">
+                        <div className="ovb-drawer-card__info">
+                          <div className="ovb-drawer-card__name">{session.name}</div>
+                          {!isActive && (
+                            <div className="ovb-drawer-card__meta">
+                              {fps.length > 0 ? `${fps[0]} · ` : ''}
+                              {drawerCopy.keyCount(fps.length)}
+                            </div>
+                          )}
+                        </div>
+                        {isActive ? (
+                          <span className="ovb-drawer-card__badge">
+                            {catalog.trustRoots.summaryBar.sessionOnlyBadge}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                            data-testid={`trust-root-use-${session.id}`}
+                            onClick={() => selectProfile(session.id)}
+                          >
+                            {drawerCopy.useProfileButton}
+                          </button>
+                        )}
+                      </div>
+
+                      {isActive && (
+                        <>
+                          <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
+                          {activeValidation.status === 'invalid' && (
+                            <div
+                              className="ovb-drawer-diagnostic-callout"
+                              role="alert"
+                              data-testid={`trust-root-active-error-${session.id}`}
+                            >
+                              <AlertCircle
+                                size={16}
+                                strokeWidth={1.75}
+                                className="ovb-drawer-diagnostic-callout__icon"
+                                aria-hidden="true"
+                              />
+                              <span className="ovb-drawer-diagnostic-callout__text">
+                                {renderValidationDiagnostic(activeValidation.error)}
+                              </span>
+                            </div>
+                          )}
+                          {activeFingerprints.length > 0 ? (
+                            <ul
+                              className="ovb-drawer-card__fps"
+                              aria-label={drawerCopy.fingerprintsLabel}
+                            >
+                              {activeFingerprints.map((fp) => (
+                                <li key={fp}>
+                                  <code className="ovb-drawer-fp">{fp}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="ovb-text-muted">{drawerCopy.noFingerprints}</span>
+                          )}
+                        </>
+                      )}
+
+                      {isInspected && (
+                        <div
+                          className="ovb-drawer-readonly"
+                          data-testid={`trust-root-readonly-viewer-${session.id}`}
+                        >
+                          <Textarea
+                            readOnly
+                            aria-readonly="true"
+                            aria-label={drawerCopy.readOnlyJsonLabel(session.name)}
+                            rows={5}
+                            value={formatTrustRootForExport(session.trustRootJson)}
+                            className="ovb-drawer-readonly__textarea"
+                            data-testid={`trust-root-readonly-json-${session.id}`}
+                          />
+                          <div className="ovb-drawer-readonly__notice">
+                            <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{drawerCopy.sessionReadOnlyNotice}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ovb-btn ovb-btn--secondary ovb-drawer-readonly__duplicate-btn"
+                            data-testid={`trust-root-duplicate-${session.id}`}
+                            onClick={() => handleDuplicatePreset(session)}
+                          >
+                            <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{drawerCopy.duplicateAsCustomButton}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="ovb-drawer-card__footer">
+                        <div className="ovb-drawer-card__footer-left">
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-inspect-${session.id}`}
+                            aria-expanded={isInspected}
+                            onClick={() =>
+                              setInspectedPresetId((prev) =>
+                                prev === session.id ? null : session.id,
+                              )
+                            }
+                          >
+                            <Code2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                            <span>
+                              {isInspected
+                                ? drawerCopy.hideJsonButton
+                                : drawerCopy.inspectJsonButton}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-export-${session.id}`}
+                            onClick={() => handleExportProfile(session)}
+                          >
+                            <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{drawerCopy.exportButton}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-promote-${session.id}`}
+                            onClick={() => promoteSessionProfile(session.id)}
+                          >
+                            <Save size={12} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{catalog.trustRoots.summaryBar.savePermanentlyButton}</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
+                          data-testid={`trust-root-dismiss-${session.id}`}
+                          onClick={() => deleteProfile(session.id)}
+                        >
+                          <X size={12} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{drawerCopy.dismissButton}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </section>
           )}

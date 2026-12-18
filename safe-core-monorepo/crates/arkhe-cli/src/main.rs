@@ -13,7 +13,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -537,6 +537,43 @@ enum TrustRootCommands {
         #[arg(long = "trust-root")]
         trust_root: Option<PathBuf>,
     },
+    /// Remove uma ou mais chaves públicas (hex, arquivo `.pub` ou impressão digital curta) do trust root local
+    #[command(alias = "rm")]
+    Remove {
+        /// Chave pública em hex ou caminho para arquivo `.pub` (pode ser repetido)
+        #[arg(
+            long = "public-key",
+            value_name = "KEY",
+            required_unless_present_any = ["keys", "fingerprints"]
+        )]
+        public_keys: Vec<String>,
+        /// Chaves públicas posicionais em hex ou caminhos para arquivos `.pub`
+        #[arg(
+            value_name = "KEY",
+            required_unless_present_any = ["public_keys", "fingerprints"]
+        )]
+        keys: Vec<String>,
+        /// Impressão digital curta (`xxxx…yyyy` ou `xxxx...yyyy`) da chave a remover (pode ser repetido)
+        #[arg(
+            long = "fingerprint",
+            value_name = "FP",
+            required_unless_present_any = ["public_keys", "keys"]
+        )]
+        fingerprints: Vec<String>,
+        /// Permite remover a última chave restante, deixando o trust root vazio (`[]`)
+        #[arg(long = "allow-empty")]
+        allow_empty: bool,
+        /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+    },
+    /// Ativa um perfil nomeado de $ARKHE_HOME/trust-roots/<PROFILE>.json como trust root ativo
+    #[command(alias = "switch")]
+    Use {
+        /// Nome do perfil em $ARKHE_HOME/trust-roots/ (sem extensão `.json`)
+        #[arg(value_name = "PROFILE")]
+        profile: String,
+    },
 }
 
 fn build_localized_command(locale: Locale) -> ClapCommand {
@@ -704,6 +741,30 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
                     })
                     .mut_arg("trust_root", |a| {
                         a.help(t_for(locale, "cli.trust_root.add.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("remove", |c| {
+                c.about(t_for(locale, "cli.trust_root.remove.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.keys"))
+                    })
+                    .mut_arg("fingerprints", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.fingerprint"))
+                    })
+                    .mut_arg("allow_empty", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.allow_empty"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("use", |c| {
+                c.about(t_for(locale, "cli.trust_root.use.about"))
+                    .mut_arg("profile", |a| {
+                        a.help(t_for(locale, "cli.trust_root.use.arg.profile"))
                     })
             })
     });
@@ -1986,6 +2047,25 @@ fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode
             combined.extend(keys);
             run_trust_root_add(&combined, trust_root.as_deref(), locale)
         }
+        TrustRootCommands::Remove {
+            public_keys,
+            keys,
+            fingerprints,
+            allow_empty,
+            trust_root,
+        } => {
+            let mut combined = Vec::with_capacity(public_keys.len() + keys.len());
+            combined.extend(public_keys);
+            combined.extend(keys);
+            run_trust_root_remove(
+                &combined,
+                &fingerprints,
+                allow_empty,
+                trust_root.as_deref(),
+                locale,
+            )
+        }
+        TrustRootCommands::Use { profile } => run_trust_root_use(&profile, locale),
     }
 }
 
@@ -2373,6 +2453,351 @@ fn run_trust_root_add(
             )
         );
     }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum TrustRootEntryJson {
+    Hex(String),
+    Typed(TypedTrustRootEntryJson),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypedTrustRootEntryJson {
+    suite: String,
+    public_key_hex: String,
+}
+
+impl TrustRootEntryJson {
+    fn normalized_hex(&self) -> String {
+        let raw = match self {
+            Self::Hex(s) => s.as_str(),
+            Self::Typed(typed) => typed.public_key_hex.as_str(),
+        };
+        let trimmed = raw.trim();
+        let stripped = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+            .unwrap_or(trimmed);
+        stripped.to_ascii_lowercase()
+    }
+
+    fn effective_suite(&self, normalized_hex: &str) -> &str {
+        match self {
+            Self::Typed(typed) => typed.suite.as_str(),
+            Self::Hex(_) => {
+                if normalized_hex.len() == 64 {
+                    "ed25519"
+                } else {
+                    "ml-dsa-65"
+                }
+            }
+        }
+    }
+
+    fn short_fingerprint(&self) -> String {
+        let hex = self.normalized_hex();
+        format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
+    }
+}
+
+fn normalize_short_fingerprint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (prefix, suffix) = trimmed
+        .split_once('…')
+        .or_else(|| trimmed.split_once("..."))?;
+    if prefix.len() != 4
+        || suffix.len() != 4
+        || !prefix.bytes().all(|b| b.is_ascii_hexdigit())
+        || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(format!(
+        "{}…{}",
+        prefix.to_ascii_lowercase(),
+        suffix.to_ascii_lowercase()
+    ))
+}
+
+fn validate_profile_name(profile: &str, locale: Locale) -> Result<&str> {
+    let name = profile.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.contains('\0')
+    {
+        bail!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.err.invalid_profile_name",
+                &[("profile", profile)],
+            )
+        );
+    }
+    Ok(name)
+}
+
+static ATOMIC_TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn write_file_atomic(dest: &Path, bytes: &[u8], locale: Locale) -> Result<()> {
+    let dest_disp = dest.display().to_string();
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            fs::create_dir_all(p).with_context(|| {
+                t_fmt_for(
+                    locale,
+                    "cli.err.write_file",
+                    &[("path", &p.display().to_string())],
+                )
+            })?;
+            p
+        }
+        _ => Path::new("."),
+    };
+    let file_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("trusted_root.json");
+    let pid = std::process::id();
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{pid}.{seq}"));
+
+    let write_result = (|| -> io::Result<()> {
+        let mut tmp_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        tmp_file.write_all(bytes)?;
+        tmp_file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| t_fmt_for(locale, "cli.err.write_file", &[("path", &dest_disp)]));
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| t_fmt_for(locale, "cli.err.write_file", &[("path", &dest_disp)]));
+    }
+    Ok(())
+}
+
+fn run_trust_root_remove(
+    raw_keys: &[String],
+    raw_fingerprints: &[String],
+    allow_empty: bool,
+    explicit_path: Option<&Path>,
+    locale: Locale,
+) -> Result<ExitCode> {
+    if raw_keys.is_empty() && raw_fingerprints.is_empty() {
+        bail!("{}", t_for(locale, "cli.trust_root.err.no_remove_targets"));
+    }
+
+    let dest = match explicit_path {
+        Some(p) => p.to_path_buf(),
+        None => default_trust_root_path().ok_or_else(|| {
+            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        })?,
+    };
+    let dest_disp = dest.display().to_string();
+    if !dest.exists() {
+        bail!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.err.not_found",
+                &[("path", &dest_disp)],
+            )
+        );
+    }
+
+    // Carrega e valida o trust root existente antes de qualquer alteração.
+    let existing_str = fs::read_to_string(&dest)
+        .with_context(|| t_fmt_for(locale, "cli.err.read_file", &[("path", &dest_disp)]))?;
+    let before_parsed = TrustRoot::parse(&existing_str).map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(
+            "{}",
+            t_fmt_for(locale, "cli.err.invalid_trust_root", &[("detail", &err)])
+        )
+    })?;
+    let entries: Vec<TrustRootEntryJson> = serde_json::from_str(&existing_str)
+        .with_context(|| t_fmt_for(locale, "cli.err.invalid_json", &[("path", &dest_disp)]))?;
+
+    let mut remove_indices: BTreeSet<usize> = BTreeSet::new();
+
+    for raw in raw_keys {
+        let target_hex = normalize_public_key_input(raw, locale)?;
+        let mut matched = false;
+        for (idx, entry) in entries.iter().enumerate() {
+            if entry.normalized_hex() == target_hex {
+                remove_indices.insert(idx);
+                matched = true;
+            }
+        }
+        if !matched {
+            bail!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.err.key_not_found",
+                    &[("path", &dest_disp)],
+                )
+            );
+        }
+    }
+
+    for raw_fp in raw_fingerprints {
+        let normalized_fp = normalize_short_fingerprint(raw_fp).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.err.invalid_fingerprint",
+                    &[("fingerprint", raw_fp)],
+                )
+            )
+        })?;
+
+        let mut matched_indices: Vec<usize> = Vec::new();
+        let mut distinct_keys: BTreeSet<(String, String)> = BTreeSet::new();
+        for (idx, entry) in entries.iter().enumerate() {
+            if entry.short_fingerprint() == normalized_fp {
+                let hex = entry.normalized_hex();
+                let suite = entry.effective_suite(&hex).to_string();
+                distinct_keys.insert((suite, hex));
+                matched_indices.push(idx);
+            }
+        }
+
+        if distinct_keys.is_empty() {
+            bail!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.err.fingerprint_not_found",
+                    &[("fingerprint", &normalized_fp), ("path", &dest_disp)],
+                )
+            );
+        }
+        if distinct_keys.len() > 1 {
+            let count_str = distinct_keys.len().to_string();
+            bail!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.err.ambiguous_fingerprint",
+                    &[
+                        ("fingerprint", &normalized_fp),
+                        ("count", &count_str),
+                        ("path", &dest_disp),
+                    ],
+                )
+            );
+        }
+        remove_indices.extend(matched_indices);
+    }
+
+    let remaining: Vec<TrustRootEntryJson> = entries
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, _)| !remove_indices.contains(idx))
+        .map(|(_, entry)| entry)
+        .collect();
+
+    if remaining.is_empty() && !allow_empty {
+        bail!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.err.cannot_empty",
+                &[("path", &dest_disp)],
+            )
+        );
+    }
+
+    let serialized = format!("{}\n", serde_json::to_string_pretty(&remaining)?);
+    let parsed = TrustRoot::parse(&serialized).map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(
+            "{}",
+            t_fmt_for(locale, "cli.err.invalid_trust_root", &[("detail", &err)])
+        )
+    })?;
+
+    write_file_atomic(&dest, serialized.as_bytes(), locale)?;
+
+    let removed_str = before_parsed.len().saturating_sub(parsed.len()).to_string();
+    let remaining_str = parsed.len().to_string();
+    println!(
+        "{}",
+        t_fmt_for(
+            locale,
+            "cli.trust_root.out.remove_success",
+            &[
+                ("path", &dest_disp),
+                ("removed", &removed_str),
+                ("remaining", &remaining_str),
+            ],
+        )
+    );
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn run_trust_root_use(profile: &str, locale: Locale) -> Result<ExitCode> {
+    let name = validate_profile_name(profile, locale)?;
+    let profiles_dir = default_trust_roots_dir().ok_or_else(|| {
+        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+    })?;
+    let active_path = default_trust_root_path().ok_or_else(|| {
+        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+    })?;
+
+    let profile_path = profiles_dir.join(format!("{name}.json"));
+    let profile_disp = profile_path.display().to_string();
+    if !profile_path.exists() {
+        bail!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.err.profile_not_found",
+                &[("profile", name), ("path", &profile_disp)],
+            )
+        );
+    }
+
+    // Valida o perfil com `load_trust_root_file` antes de substituir o trust root ativo.
+    let parsed = load_trust_root_file(&profile_path, locale)?;
+    let profile_bytes = fs::read(&profile_path)
+        .with_context(|| t_fmt_for(locale, "cli.err.read_file", &[("path", &profile_disp)]))?;
+
+    write_file_atomic(&active_path, &profile_bytes, locale)?;
+
+    let active_disp = active_path.display().to_string();
+    let count_str = parsed.len().to_string();
+    println!(
+        "{}",
+        t_fmt_for(
+            locale,
+            "cli.trust_root.out.use_success",
+            &[
+                ("profile", name),
+                ("path", &active_disp),
+                ("count", &count_str),
+            ],
+        )
+    );
     Ok(ExitCode::from(EXIT_OK))
 }
 

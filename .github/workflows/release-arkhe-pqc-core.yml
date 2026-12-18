@@ -92,10 +92,26 @@ jobs:
           cargo check --locked -p arkhe-pqc-core --target wasm32-unknown-unknown --no-default-features --features verify-only,ml-dsa-65
           cargo check --locked -p arkhe-verify-primitives --target wasm32-unknown-unknown --no-default-features --features ml-dsa-65
 
-      - name: Verificar empacotamento cargo package --locked
+      - name: Verificar empacotamento cargo package --locked e preparar arquivos .crate
+        shell: bash
+        env:
+          CRATE_VERSION: ${{ steps.version.outputs.crate_version }}
         run: |
           set -euo pipefail
           cargo package --locked -p arkhe-pqc-core -p arkhe-verify-primitives
+          rm -rf dist/pqc-crates
+          mkdir -p dist/pqc-crates
+          cp "target/package/arkhe-pqc-core-${CRATE_VERSION}.crate" dist/pqc-crates/
+          cp "target/package/arkhe-verify-primitives-${CRATE_VERSION}.crate" dist/pqc-crates/
+          ls -la dist/pqc-crates
+
+      - name: Enviar artefatos .crate empacotados
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-pqc-core-crates
+          path: dist/pqc-crates/
+          if-no-files-found: error
+          retention-days: 30
 
   publish-crates:
     name: Publicar arkhe-pqc-core e arkhe-verify-primitives no registro Cargo
@@ -115,6 +131,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: .
+
       - name: Publicar arkhe-pqc-core e arkhe-verify-primitives no registro Cargo
         shell: bash
         env:
@@ -131,3 +152,17 @@ jobs:
             PUBLISH_ARGS+=(--registry "${ARKHE_CARGO_REGISTRY}")
           fi
           cargo "${PUBLISH_ARGS[@]}"
+
+  publish-github-release:
+    name: Publicar GitHub Release com arquivos .crate e proveniência SLSA
+    needs: [test-and-package, publish-crates]
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/arkhe-pqc-core-v')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-pqc-core-crates
+      release_tag: ${{ github.ref_name }}
+      release_name: "arkhe-pqc-core v${{ needs.test-and-package.outputs.crate_version }}"
