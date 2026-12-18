@@ -716,3 +716,58 @@ describe('superfície Enterprise (WCAG 1.4.3 e 1.4.11)', () => {
     expect(contrastRatio(borderRgb, lowSurface)).toBeGreaterThanOrEqual(UI_MIN);
   });
 });
+
+describe('AppLauncher (WCAG 1.4.3 e 1.4.11)', () => {
+  const baseCss = readFileSync(
+    fileURLToPath(new URL('../src/styles/surfaces/base.css', import.meta.url)),
+    'utf8',
+  );
+  const baseBlocks = parseBlocks(baseCss);
+  const extractBaseRule = (selector: string) => {
+    const ruleBlock = baseBlocks.find((block) =>
+      block.selector
+        .split(',')
+        .map((part) => part.trim())
+        .includes(selector),
+    );
+    return ruleBlock?.body ?? '';
+  };
+
+  it('vincula .arkhe-launcher-item.active a tokens semânticos sem hex literais', () => {
+    const itemRule = extractBaseRule('.arkhe-launcher-item');
+    expect(itemRule).toContain('border: 1px solid transparent');
+
+    const activeRule = extractBaseRule('.arkhe-launcher-item.active');
+    expect(activeRule).toContain('background: var(--arkhe-secondary-container)');
+    expect(activeRule).toContain('border: 1px solid var(--arkhe-primary)');
+    expect(activeRule).not.toMatch(/#/);
+
+    const strongRule = extractBaseRule('.arkhe-launcher-copy strong');
+    expect(strongRule).toContain('color: var(--arkhe-on-surface)');
+
+    const smallRule = extractBaseRule('.arkhe-launcher-copy small');
+    expect(smallRule).toContain('color: var(--arkhe-on-surface-variant)');
+  });
+
+  it('atinge >= 4.5:1 para título e descrição e >= 3:1 para borda ativa nos temas escuro e claro', () => {
+    for (const theme of THEMES) {
+      const activeBg = rgbFor(theme, '--arkhe-secondary-container');
+      const titleFg = rgbFor(theme, '--arkhe-on-surface');
+      const descriptionFg = rgbFor(theme, '--arkhe-on-surface-variant');
+      const borderFg = rgbFor(theme, '--arkhe-primary');
+
+      expect(
+        contrastRatio(titleFg, activeBg),
+        `[${theme.name}] .arkhe-launcher-copy strong sobre --arkhe-secondary-container`,
+      ).toBeGreaterThanOrEqual(TEXT_MIN);
+      expect(
+        contrastRatio(descriptionFg, activeBg),
+        `[${theme.name}] .arkhe-launcher-copy small sobre --arkhe-secondary-container`,
+      ).toBeGreaterThanOrEqual(TEXT_MIN);
+      expect(
+        contrastRatio(borderFg, activeBg),
+        `[${theme.name}] borda --arkhe-primary sobre --arkhe-secondary-container`,
+      ).toBeGreaterThanOrEqual(UI_MIN);
+    }
+  });
+});
