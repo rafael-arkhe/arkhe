@@ -624,17 +624,18 @@ mod tests {
     // `tauri::test` precisa no Windows. O `build.rs` e o topo daquele ficheiro
     // explicam a cadeia toda.
 
-    /// Um caminho único no directorio temporário, sem trazer uma dependência
-    /// (`tempfile`) só para isto.
-    fn caminho_temporario(nome: &str) -> std::path::PathBuf {
+    /// Cria um diretório raiz temporário único para isolar a allowlist de cada teste.
+    fn raiz_temporaria(nome: &str) -> std::path::PathBuf {
         let unico = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("relógio antes da epoch")
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "arkhe-ui-app-{}-{unico}-{nome}",
+        let dir = std::env::temp_dir().join(format!(
+            "arkhe-ui-app-root-{}-{unico}-{nome}",
             std::process::id()
-        ))
+        ));
+        std::fs::create_dir_all(&dir).expect("criar diretório raiz de teste");
+        dir
     }
 
     fn inspect_with_registry(
@@ -663,7 +664,8 @@ mod tests {
     #[test]
     fn inspeciona_bytes_reais_do_disco() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("vazio.bin");
+        let raiz = raiz_temporaria("vazio");
+        let caminho = raiz.join("vazio.gguf");
         std::fs::write(&caminho, b"").expect("escrever fixture");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
@@ -679,13 +681,14 @@ mod tests {
         assert_eq!(inspeccao.bytes, 0);
         assert!(!inspeccao.header.ok, "zero bytes não é um cabeçalho GGUF");
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn conteudo_invalido_nao_e_erro_de_leitura() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("magic-errado.bin");
+        let raiz = raiz_temporaria("magic-errado");
+        let caminho = raiz.join("magic-errado.gguf");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
@@ -700,13 +703,14 @@ mod tests {
         );
         assert_eq!(inspeccao.digest_hex.len(), 64);
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn caminho_inexistente_e_erro() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("nao-existe.bin");
+        let raiz = raiz_temporaria("nao-existe");
+        let caminho = raiz.join("nao-existe.gguf");
         let erro = registry
             .approve_path(&caminho)
             .expect_err("caminho ausente tem de ser Err");
@@ -714,12 +718,15 @@ mod tests {
             erro.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn directoria_e_erro() {
         let registry = ApprovedModelRegistry::default();
-        let dir = std::env::temp_dir();
+        let raiz = raiz_temporaria("dir");
+        let dir = raiz.join("pasta.gguf");
+        std::fs::create_dir_all(&dir).expect("criar subdiretório de teste");
         let erro = registry
             .approve_path(&dir)
             .expect_err("diretório tem de ser Err");
@@ -727,12 +734,14 @@ mod tests {
             erro.contains("[ARKHE_GGUF_NOT_REGULAR_FILE]") && erro.contains("não foi possível ler"),
             "erro inesperado: {erro}"
         );
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn rejeita_handle_desconhecido_revogado_ou_caminho_bruto() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("rejeitado.bin");
+        let raiz = raiz_temporaria("rejeitado");
+        let caminho = raiz.join("rejeitado.gguf");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
 
         let erro_caminho = inspect_with_registry(&registry, &caminho.to_string_lossy())
@@ -751,7 +760,7 @@ mod tests {
             "erro inesperado: {erro_revogado}"
         );
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     const TEST_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -770,7 +779,8 @@ mod tests {
     #[test]
     fn verifica_atestacao_ligada_de_modelo_valido() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("gguf-valido.bin");
+        let raiz = raiz_temporaria("gguf-valido");
+        let caminho = raiz.join("gguf-valido.gguf");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
@@ -789,13 +799,14 @@ mod tests {
         assert!(report.attestation.ok);
         assert!(report.error.is_none());
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn verifica_atestacao_rejeita_modelo_divergente() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("gguf-divergente.bin");
+        let raiz = raiz_temporaria("gguf-divergente");
+        let caminho = raiz.join("gguf-divergente.gguf");
         let mut alterado = synthetic_gguf_bytes();
         *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
         std::fs::write(&caminho, alterado).expect("escrever fixture");
@@ -815,7 +826,7 @@ mod tests {
         assert!(!report.payload_is_model);
         assert!(report.error.is_some());
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     fn encode_hex_lower(bytes: &[u8]) -> String {
@@ -893,7 +904,8 @@ mod tests {
         let (attestation_json, trust_root_json) = build_signed_attestation(&model);
 
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("gguf-streaming-multi-bloco.bin");
+        let raiz = raiz_temporaria("gguf-streaming");
+        let caminho = raiz.join("gguf-streaming-multi-bloco.gguf");
         std::fs::write(&caminho, &model).expect("escrever fixture multi-bloco");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
@@ -938,7 +950,7 @@ mod tests {
         assert!(!report_divergente.payload_is_model);
         assert!(report_divergente.error.is_some());
 
-        std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
@@ -965,7 +977,8 @@ mod tests {
         bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
 
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("gguf-com-kv.gguf");
+        let raiz = raiz_temporaria("gguf-kv");
+        let caminho = raiz.join("gguf-com-kv.gguf");
         std::fs::write(&caminho, &bytes).expect("escrever fixture kv");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture kv");
 
@@ -982,13 +995,14 @@ mod tests {
         assert_eq!(inspection.metadata_entries[1].key, "llama.context_length");
         assert_eq!(inspection.metadata_entries[1].value, "8192");
 
-        std::fs::remove_file(&caminho).expect("remover fixture kv");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 
     #[test]
     fn verifica_atestacao_recusa_trust_root_invalido() {
         let registry = ApprovedModelRegistry::default();
-        let caminho = caminho_temporario("gguf-tr-invalido.bin");
+        let raiz = raiz_temporaria("gguf-tr-invalido");
+        let caminho = raiz.join("gguf-tr-invalido.gguf");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
         let selection = registry.approve_path(&caminho).expect("aprovar fixture");
 
@@ -1006,6 +1020,6 @@ mod tests {
             "erro inesperado: {erro}"
         );
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 }

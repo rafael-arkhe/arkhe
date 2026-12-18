@@ -55,23 +55,18 @@ use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::Manager;
 
-/// Um caminho único no directorio temporário, sem trazer uma dependência
-/// (`tempfile`) só para isto.
-///
-/// Duplicado do `mod tests` do `lib.rs` de propósito: um alvo de integração não
-/// vê os `fn` privados do crate — só a API pública —, e exportar este helper
-/// para poupar oito linhas seria alargar a superfície pública por causa de um
-/// teste. A alternativa, escrever num caminho fixo, faria dois testes a
-/// disputar o mesmo ficheiro quando correm em paralelo.
-fn caminho_temporario(nome: &str) -> std::path::PathBuf {
+/// Cria um diretório raiz temporário único para isolar a allowlist de cada teste.
+fn raiz_temporaria(nome: &str) -> std::path::PathBuf {
     let unico = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("relógio antes da epoch")
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "arkhe-ui-app-ipc-{}-{unico}-{nome}",
+    let dir = std::env::temp_dir().join(format!(
+        "arkhe-ui-app-ipc-root-{}-{unico}-{nome}",
         std::process::id()
-    ))
+    ));
+    std::fs::create_dir_all(&dir).expect("criar diretório raiz de teste");
+    dir
 }
 
 /// `SHA-256` dos bytes de [`bytes_gguf_valido`] (28 bytes), calculado **fora**
@@ -239,10 +234,11 @@ fn invocar(
 /// ao teste seria mudar o tipo por causa do teste.
 #[test]
 fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
+    let raiz = raiz_temporaria("caminho-feliz");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-sintetico.bin");
+    let caminho = raiz.join("gguf-sintetico.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -274,11 +270,12 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
         cabecalho["error"]
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
+    let raiz = raiz_temporaria("truncado");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
@@ -286,7 +283,7 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
     truncado.truncate(16);
     assert_eq!(truncado.len(), 16);
 
-    let caminho = caminho_temporario("gguf-truncado.bin");
+    let caminho = raiz.join("gguf-truncado.gguf");
     std::fs::write(&caminho, &truncado).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -323,15 +320,16 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
         "causa inesperada: {causa}"
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
+    let raiz = raiz_temporaria("inexistente");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("removido-apos-aprovacao.bin");
+    let caminho = raiz.join("removido-apos-aprovacao.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
     std::fs::remove_file(&caminho).expect("remover fixture antes da leitura");
@@ -350,14 +348,17 @@ fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
         texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_rejeita_caminho_nao_aprovado() {
+    let raiz = raiz_temporaria("nao-aprovado");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("nao-aprovado.bin");
+    let caminho = raiz.join("nao-aprovado.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let caminho_str = caminho.to_string_lossy().into_owned();
     let codigo_esperado = format!("[{ARKHE_GGUF_PATH_NOT_APPROVED}]");
@@ -441,7 +442,7 @@ fn despacho_rejeita_caminho_nao_aprovado() {
         "erro inesperado: {erro_verify_revogado}"
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 4. Um comando que não existe é rejeitado pelo **despachante**.
@@ -505,10 +506,11 @@ fn despacho_rejeita_comando_desconhecido() {
 /// seria testar um comando que não existe. Fica **por cobrir**, e está dito.
 #[test]
 fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
+    let raiz = raiz_temporaria("chave");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-chave.bin");
+    let caminho = raiz.join("gguf-chave.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -541,13 +543,14 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
         "a causa tem de nomear o argumento e o comando"
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     const TOTAL_BYTES: usize = 1024 * 1024;
 
+    let raiz = raiz_temporaria("multi-bloco");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
@@ -562,7 +565,7 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
 
     let expected_digest = arkhe_verify::gguf::model_digest(&bytes);
 
-    let caminho = caminho_temporario("gguf-1mib.bin");
+    let caminho = raiz.join("gguf-1mib.gguf");
     std::fs::write(&caminho, &bytes).expect("escrever fixture multi-bloco");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -596,7 +599,7 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     assert_eq!(cabecalho["metadata_kv_count"].as_u64(), Some(8));
     assert!(cabecalho["error"].is_null());
 
-    std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 const IPC_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -604,10 +607,11 @@ const IPC_GGUF_TRUST_ROOT_JSON: &str = r#"["d54207da194977dcf46adbfec2bc2e75b52d
 
 #[test]
 fn despacho_verify_model_attestation_caminho_feliz() {
+    let raiz = raiz_temporaria("verify-feliz");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-atestado.bin");
+    let caminho = raiz.join("gguf-atestado.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -637,18 +641,19 @@ fn despacho_verify_model_attestation_caminho_feliz() {
     assert_eq!(resposta["attestation"]["quorum"].as_bool(), Some(true));
     assert!(resposta["error"].is_null());
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_verify_model_attestation_modelo_divergente() {
+    let raiz = raiz_temporaria("verify-divergente");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
     let mut alterado = bytes_gguf_valido();
     *alterado.last_mut().expect("bytes não vazios") ^= 0x01;
 
-    let caminho = caminho_temporario("gguf-divergente-ipc.bin");
+    let caminho = raiz.join("gguf-divergente-ipc.gguf");
     std::fs::write(&caminho, &alterado).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
 
@@ -669,15 +674,16 @@ fn despacho_verify_model_attestation_modelo_divergente() {
     assert_eq!(resposta["payload_is_model"].as_bool(), Some(false));
     assert!(resposta["error"].as_str().is_some());
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 #[test]
 fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
+    let raiz = raiz_temporaria("verify-inexistente");
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("removido-verify.bin");
+    let caminho = raiz.join("removido-verify.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let selection = aprovar_fixture(&app, &caminho);
     std::fs::remove_file(&caminho).expect("remover fixture antes da verificação");
@@ -698,4 +704,6 @@ fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
         texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }

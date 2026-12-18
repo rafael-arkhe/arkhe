@@ -181,22 +181,14 @@ fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
 }
 
 #[test]
-fn tauri_conf_define_csp_estrita_e_desktop_html_sem_script_inline() {
+fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
     let doc = read_json("tauri.conf.json");
     let csp = doc["app"]["security"]["csp"]
         .as_str()
-        .expect("app.security.csp deve ser uma string não nula");
-    assert!(
-        !csp.trim().is_empty(),
-        "app.security.csp não pode estar vazio"
-    );
-    assert!(
-        !csp.contains("'unsafe-inline'"),
-        "app.security.csp não pode permitir 'unsafe-inline': {csp}"
-    );
-    assert!(
-        csp.contains("script-src 'self' 'wasm-unsafe-eval'"),
-        "app.security.csp deve restringir script-src para 'self' 'wasm-unsafe-eval': {csp}"
+        .expect("app.security.csp deve ser uma string CSP não nula");
+    assert_eq!(
+        csp,
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'"
     );
 
     let desktop_html_path = manifest_dir().join("../desktop.html");
@@ -204,6 +196,10 @@ fn tauri_conf_define_csp_estrita_e_desktop_html_sem_script_inline() {
         .unwrap_or_else(|err| panic!("falha ao ler {}: {err}", desktop_html_path.display()));
     assert!(
         !desktop_html.contains("<script>"),
-        "desktop.html não pode conter tags <script> inline"
+        "desktop.html não deve conter bloco <script> inline sob CSP estrito"
+    );
+    assert!(
+        desktop_html.contains("/src/app/desktop-bootstrap.ts"),
+        "desktop.html deve carregar o módulo estático desktop-bootstrap.ts"
     );
 }

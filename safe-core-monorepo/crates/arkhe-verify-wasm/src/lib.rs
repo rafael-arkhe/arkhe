@@ -56,6 +56,7 @@ pub mod cbor;
 pub mod encoding;
 pub mod error;
 pub mod hash;
+mod l10n;
 pub mod merkle;
 pub mod mmr;
 pub mod ovb;

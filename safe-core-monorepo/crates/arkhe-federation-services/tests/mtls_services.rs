@@ -153,6 +153,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -254,6 +255,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     sign_receipt(&mut rcpt, &rt_key);
 
@@ -365,6 +367,7 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     let trusted_intent_digest = sign_work_intent(&mut trusted_intent, &gateway_key);
 
@@ -492,6 +495,7 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     sign_receipt(&mut trusted_rcpt, &rt_key);
 
@@ -628,6 +632,7 @@ async fn mtls_evidence_anchor_enforces_multi_hub_quorum() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     sign_receipt(&mut rcpt, &hub1_key);
 
@@ -796,4 +801,380 @@ fn binaries_fail_closed_when_trusted_key_env_missing_or_blank() {
     }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn federation_services_reject_work_under_l10_quarantine() {
+    use arkhe_federation_proto::{
+        sign_quarantine_order, verify_correlated_audit_record, verify_quarantine_ack,
+        FederationQuarantineServiceClient, FederationQuarantineServiceServer,
+        NetworkQuarantineOrder,
+    };
+    use arkhe_federation_services::quarantine::read_correlated_audit_log;
+    use arkhe_federation_services::{FederationQuarantineGrpcService, L10QuarantineState};
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("arkhe-l10-fed-services-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let cog_audit = tmp_dir.join("cognition_audit.ndjson");
+    let ver_audit = tmp_dir.join("verifier_audit.ndjson");
+    let anc_audit = tmp_dir.join("anchor_audit.ndjson");
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[40u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[41u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[42u8; 32]);
+    let anc_key = SigningKey::from_bytes(&[43u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[44u8; 32]);
+    let rogue_key = SigningKey::from_bytes(&[45u8; 32]);
+
+    let cog_q = Arc::new(
+        L10QuarantineState::new(
+            "cognition-node-1".into(),
+            "us-east-1".into(),
+            cog_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path(cog_audit.clone())
+        .unwrap(),
+    );
+    let ver_q = Arc::new(
+        L10QuarantineState::new(
+            "verifier-node-1".into(),
+            "us-east-1".into(),
+            ver_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path(ver_audit.clone())
+        .unwrap(),
+    );
+    let anc_q = Arc::new(
+        L10QuarantineState::new(
+            "anchor-node-1".into(),
+            "us-east-1".into(),
+            anc_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path(anc_audit.clone())
+        .unwrap(),
+    );
+
+    // Spawn Cognition + L10 Quarantine mTLS server
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&cog_q)));
+    let cog_q_svc = FederationQuarantineGrpcService::new(
+        Arc::clone(&cog_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .add_service(FederationQuarantineServiceServer::new(cog_q_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    // Spawn Verifier + L10 Quarantine mTLS server
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_quarantine_state(Some(Arc::clone(&ver_q)));
+    let ver_q_svc = FederationQuarantineGrpcService::new(
+        Arc::clone(&ver_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .add_service(FederationQuarantineServiceServer::new(ver_q_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    // Spawn EvidenceAnchor + L10 Quarantine mTLS server
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![hub_key.verifying_key()],
+        1,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap()
+    .with_quarantine_state(Some(Arc::clone(&anc_q)));
+    let anc_q_svc = FederationQuarantineGrpcService::new(
+        Arc::clone(&anc_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .add_service(FederationQuarantineServiceServer::new(anc_q_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    // 1. Pre-quarantine: all three services accept work normally.
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "op-l10".into(),
+        intent_type: "plan".into(),
+        prompt: "safe l10 test intent".into(),
+        ..Default::default()
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let mut cog_client = CognitionServiceClient::new(cog_ch.clone());
+    let proposal = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("pre-quarantine cognition must succeed")
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch.clone());
+    let verdict = ver_client
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .expect("pre-quarantine verifier must succeed")
+        .into_inner()
+        .verdict
+        .unwrap();
+    let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+
+    let mut envelope = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: intent_digest.to_vec(),
+        payload_digest: proposal_digest.to_vec(),
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![verdict_digest.to_vec()],
+        tenant_id: "tenant-l10".into(),
+        ..Default::default()
+    };
+    sign_evidence(&mut envelope, &hub_key);
+
+    let mut receipt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-l10-pre".into(),
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        verdict_digest: verdict_digest.to_vec(),
+        status: "EXECUTED".into(),
+        ..Default::default()
+    };
+    sign_receipt(&mut receipt, &hub_key);
+
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch.clone());
+    let anchor_resp = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(envelope.clone()),
+            receipt: Some(receipt.clone()),
+            attestations: Vec::new(),
+        })
+        .await
+        .expect("pre-quarantine evidence anchor must succeed")
+        .into_inner();
+    verify_anchor_response(&anchor_resp, &anc_key.verifying_key()).unwrap();
+
+    // 2. Rogue-signed NetworkQuarantineOrder is rejected fail-closed.
+    let mut rogue_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-rogue-1".into(),
+        issuer_hub_id: "rogue-hub".into(),
+        region_id: "us-east-1".into(),
+        reason: "spoofed".into(),
+        coherence_score_e6: 999_000,
+        threshold_e6: 850_000,
+        issued_at_unix: 1_700_000_000,
+        expires_at_unix: 1_700_003_600,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut rogue_order, &rogue_key);
+    let rogue_err = FederationQuarantineServiceClient::new(cog_ch.clone())
+        .propagate_quarantine(rogue_order)
+        .await
+        .unwrap_err();
+    assert_eq!(rogue_err.code(), tonic::Code::PermissionDenied);
+    assert!(!cog_q.is_quarantined());
+
+    // 3. Trusted-hub-signed NetworkQuarantineOrder quarantines all 3 services and returns signed acks.
+    let mut order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-fleet-l10-001".into(),
+        issuer_hub_id: "hub-coord-a".into(),
+        region_id: "us-east-1".into(),
+        reason: "emergent_coherence_breach".into(),
+        coherence_score_e6: 950_000,
+        threshold_e6: 850_000,
+        issued_at_unix: 1_700_000_100,
+        expires_at_unix: 1_700_003_700,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut order, &hub_key);
+
+    for (ch, expected_vk) in [
+        (cog_ch.clone(), cog_key.verifying_key()),
+        (ver_ch.clone(), ver_key.verifying_key()),
+        (anc_ch.clone(), anc_key.verifying_key()),
+    ] {
+        let ack = FederationQuarantineServiceClient::new(ch)
+            .propagate_quarantine(order.clone())
+            .await
+            .expect("trusted quarantine order must be accepted")
+            .into_inner();
+        assert!(ack.quarantine_active);
+        assert_eq!(ack.order_id, "q-fleet-l10-001");
+        verify_quarantine_ack(&ack, &expected_vk).unwrap();
+    }
+
+    // 4. Under quarantine, all 3 services reject work fail-closed with NETWORK_QUARANTINED.
+    let cog_err = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(cog_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        cog_err
+            .message()
+            .contains("FAIL_CLOSED: NETWORK_QUARANTINED"),
+        "unexpected cognition error: {}",
+        cog_err.message()
+    );
+
+    let ver_err = ver_client
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(ver_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        ver_err
+            .message()
+            .contains("FAIL_CLOSED: NETWORK_QUARANTINED"),
+        "unexpected verifier error: {}",
+        ver_err.message()
+    );
+
+    let anc_err = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(envelope),
+            receipt: Some(receipt),
+            attestations: Vec::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(anc_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        anc_err
+            .message()
+            .contains("FAIL_CLOSED: NETWORK_QUARANTINED"),
+        "unexpected anchor error: {}",
+        anc_err.message()
+    );
+
+    // 5. Verify durable NDJSON CorrelatedAuditRecord chains on disk for all 3 services.
+    for (path, vk, pre_stage) in [
+        (&cog_audit, cog_key.verifying_key(), "proposal_emitted"),
+        (&ver_audit, ver_key.verifying_key(), "verdict_emitted"),
+        (&anc_audit, anc_key.verifying_key(), "receipt_anchored"),
+    ] {
+        let records = read_correlated_audit_log(path).unwrap();
+        assert_eq!(
+            records.len(),
+            3,
+            "expected pre-quarantine + quarantine_applied + rejected_quarantined records in {}",
+            path.display()
+        );
+        assert_eq!(records[0].stage, pre_stage);
+        assert_eq!(records[1].stage, "quarantine_applied");
+        assert_eq!(records[2].stage, "rejected_quarantined");
+
+        let mut expected_prev = vec![0u8; 32];
+        let mut prev_clock = 0u64;
+        for rec in &records {
+            assert_eq!(rec.prev_hash, expected_prev);
+            assert!(rec.logical_clock > prev_clock);
+            let digest = verify_correlated_audit_record(rec, &vk).unwrap();
+            expected_prev = digest.to_vec();
+            prev_clock = rec.logical_clock;
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
