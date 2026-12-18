@@ -48,6 +48,7 @@ import {
 } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import { formatLocaleCount } from './formatters';
 import {
   BROWSER_GGUF_MAX_HASH_BYTES,
   type GgufAttestationReport,
@@ -178,7 +179,7 @@ export function GgufWorkbenchView({
   onOpenTrustRoots,
   isNativeAvailable,
 }: GgufWorkbenchViewProps) {
-  const { catalog } = useLocale();
+  const { catalog, locale } = useLocale();
   const { announce } = useLiveAnnouncer();
   const trustRootContext = useOptionalTrustRoots();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
@@ -999,17 +1000,21 @@ export function GgufWorkbenchView({
                     <div className="gguf-stat-card">
                       <dt className="gguf-stat-card__label">{wb.overviewTensors}</dt>
                       <dd className="gguf-stat-card__value">
-                        {selectedModel.inspection.header.tensor_count !== null
-                          ? selectedModel.inspection.header.tensor_count.toLocaleString()
-                          : '—'}
+                        {formatLocaleCount(
+                          selectedModel.inspection.header.tensor_count,
+                          '—',
+                          locale,
+                        )}
                       </dd>
                     </div>
                     <div className="gguf-stat-card">
                       <dt className="gguf-stat-card__label">{wb.overviewKvCount}</dt>
                       <dd className="gguf-stat-card__value">
-                        {selectedModel.inspection.header.metadata_kv_count !== null
-                          ? selectedModel.inspection.header.metadata_kv_count.toLocaleString()
-                          : '—'}
+                        {formatLocaleCount(
+                          selectedModel.inspection.header.metadata_kv_count,
+                          '—',
+                          locale,
+                        )}
                       </dd>
                     </div>
                     <div className="gguf-stat-card">
