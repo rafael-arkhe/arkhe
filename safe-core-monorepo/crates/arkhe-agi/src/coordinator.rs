@@ -47,6 +47,8 @@ pub struct AgiConfig {
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
+    /// Maximum number of concurrent [`SafetyVerifier::verify`] calls permitted.
+    pub max_safety_concurrency: usize,
     /// Legado: mantido desabilitado por padrão (`false`). Justificativas de
     /// avaliação e sugestões do juiz são registradas apenas no log evidencial
     /// fora de banda (`EvidentialClient`) e nunca na memória do agente.
@@ -61,6 +63,7 @@ impl Default for AgiConfig {
             memory_recall_limit: 5,
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
+            max_safety_concurrency: 4,
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
         }
