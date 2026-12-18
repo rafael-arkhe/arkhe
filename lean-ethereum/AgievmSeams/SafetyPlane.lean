@@ -34,6 +34,8 @@ structure SafetyPlane where
   vetoedProposal : ProposalHash → Bool
   pausedModel : ModelId → Bool
   policyStatus : PolicyStatus
+  require_registered_claim : Bool := false
+  claimRegistered : ProposalHash → Bool := fun _ => true
   allowedModels : ModelId → Bool
   rateLimitExceeded : ModelId → Bool
   window_action_count : Nat := 0

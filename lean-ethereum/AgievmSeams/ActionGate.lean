@@ -68,6 +68,18 @@ structure SeamS6State where
   quorumDigestPresent : Bool := true
   deriving Repr, DecidableEq, BEq
 
+/-- Estado do portão de identidade OpenAC+ G0 (`ActionGate._verifyIdentityG0` e
+    `ActionGate._consumeIdentityG0`). -/
+structure OpenACIdentityState where
+  openACRequired : Bool := false
+  hasIdentity : Bool := false
+  verifierConfigured : Bool := true
+  verifyValid : Bool := true
+  verifyFailureReason : ReasonCode := .REJECTED_INVALID_IDENTITY_PROOF
+  consumeValid : Bool := true
+  consumeFailureReason : ReasonCode := .REJECTED_IDENTITY_NULLIFIER_REPLAY
+  deriving Repr, DecidableEq, BEq
+
 /-- Requisição de preflight e execução submetida ao `ActionGate`. -/
 structure ActionRequest where
   nowTs : Nat
@@ -75,6 +87,7 @@ structure ActionRequest where
   modelId : ModelId
   prompt : Prompt
   nonce : Nat
+  openAC : OpenACIdentityState := {}
   seamS6 : SeamS6State := {}
   signature : SignatureCheck
   trust : TrustCheck
