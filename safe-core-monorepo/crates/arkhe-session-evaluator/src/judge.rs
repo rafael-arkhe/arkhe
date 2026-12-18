@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 use thiserror::Error;
@@ -287,13 +287,8 @@ impl SanitizedTrajectory {
     }
 }
 
-fn prompt_detector() -> &'static PromptInjectionDetector {
-    static DETECTOR: OnceLock<PromptInjectionDetector> = OnceLock::new();
-    DETECTOR.get_or_init(PromptInjectionDetector::new)
-}
-
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
-    let detection = prompt_detector().detect(&turn.content);
+    let detection = PromptInjectionDetector::shared().detect(&turn.content);
     let injection_detected = detection.verdict != DetectionVerdict::Clean;
     let injection_matches = detection.matches;
 
