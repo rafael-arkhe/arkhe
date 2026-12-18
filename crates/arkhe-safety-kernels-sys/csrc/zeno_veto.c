@@ -195,6 +195,7 @@ static void Coherence_Evolve(CoherenceState *coh, uint32_t dt_us) {
 
 static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
     if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        *coh = ZENO_FAIL_CLOSED_STATE;
         return true;
     }
 
@@ -417,7 +418,35 @@ double Zeno_GetVetoRate(const ZenoState *zeno, uint32_t window_size) {
 }
 
 /**
- * @brief Loop de medição Zeno com Watchdog persistente (Z5)
+ * @brief Continua o loop de medição Zeno preservando limiares configurados e watchdog persistente (Z5)
+ * @param zeno Estado local do Zeno já inicializado
+ * @param coh Estado de coerência
+ * @param total_cycles Número de ciclos a executar
+ * @param dt_us Intervalo de medição (μs)
+ * @return true se concluiu todos os ciclos sem exaustão do watchdog, false em falha
+ */
+bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us) {
+    if (zeno == NULL || coh == NULL) {
+        return false;
+    }
+    if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        *coh = ZENO_FAIL_CLOSED_STATE;
+        return false;
+    }
+
+    for (uint32_t i = 0U; i < total_cycles; i++) {
+        (void)Zeno_Measure(zeno, coh, dt_us);
+        if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+            *coh = ZENO_FAIL_CLOSED_STATE;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief Loop de medição Zeno com Watchdog persistente (Z5), inicializando com parâmetros padrão
  * @param zeno Estado local do Zeno
  * @param coh Estado de coerência
  * @param total_cycles Número de ciclos a executar
@@ -429,15 +458,7 @@ bool Zeno_RunCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles,
         return false;
     }
     Zeno_Init(zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, coh);
-
-    for (uint32_t i = 0; i < total_cycles; i++) {
-        (void)Zeno_Measure(zeno, coh, dt_us);
-        if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
-            return false;
-        }
-    }
-
-    return true;
+    return Zeno_ContinueCycles(zeno, coh, total_cycles, dt_us);
 }
 
 /* ==========================================================================
@@ -1141,7 +1162,7 @@ void test_zeno_measure_watchdog_and_input_guards(void) {
     CoherenceState coh;
     Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
 
-    /* Watchdog disparado em Zeno_Measure deve retornar true imediatamente sem evoluir nem reconstruir */
+    /* Watchdog disparado em Zeno_Measure deve escrever estado fail-closed e retornar true imediatamente */
     coh.phi_c = 0.40;
     coh.phi_delta = 1.00;
     coh.ratio = 0.40;
@@ -1154,7 +1175,7 @@ void test_zeno_measure_watchdog_and_input_guards(void) {
     assert(zeno.measurement_count == prev_meas);
     assert(zeno.veto_count == prev_veto);
     assert(zeno.history_ptr == prev_ptr);
-    assert(coh.phi_c == 0.40 && coh.ratio == 0.40 && coh.entropy == 0.60);
+    assert(coh.phi_c == 0.0 && coh.phi_delta == 1.0 && coh.ratio == 0.0 && coh.entropy == 1.0);
     zeno.watchdog_tripped = false;
 
     /* ratio ou entropy fora de [0.0, 1.0] ou não-finitos devem ativar veto mesmo com phi_c/phi_delta válidos */

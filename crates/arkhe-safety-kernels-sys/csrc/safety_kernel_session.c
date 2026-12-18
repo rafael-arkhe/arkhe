@@ -4,6 +4,7 @@
  * Plataforma: AURIX TC4x (bare-metal, zero dependências de SO) / host FFI
  */
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -115,7 +116,11 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
     } else {
         bool vetoed = Zeno_Measure(&session->zeno, &state, dt_us);
         bool tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
-        if (tripped || !Coherence_IsWellFormed(&state) || state.ratio < ZENO_VETO_THRESHOLD) {
+        double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&session->zeno.target_ratio);
+        double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&session->zeno.tolerance);
+        double threshold = target_ratio - tolerance;
+        bool invalid_threshold = !isfinite(threshold) || threshold <= 0.0;
+        if (tripped || !Coherence_IsWellFormed(&state) || invalid_threshold || state.ratio < threshold) {
             step_result.state = SESSION_FAIL_CLOSED_STATE;
             (void)ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
             step_result.watchdog_tripped = tripped;
@@ -125,7 +130,7 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
         } else {
             step_result.state = state;
             bool awake = ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
-            if (!awake) {
+            if (!awake && state.ratio >= ZENO_VETO_THRESHOLD) {
                 step_result.state = SESSION_FAIL_CLOSED_STATE;
                 step_result.watchdog_tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
                 step_result.is_awake = false;
@@ -135,7 +140,7 @@ SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
                     : SAFETY_STEP_VETO_FAILED;
             } else {
                 step_result.watchdog_tripped = false;
-                step_result.is_awake = true;
+                step_result.is_awake = awake;
                 step_result.halted = false;
                 step_result.status = vetoed ? SAFETY_STEP_VETO_RECOVERED : SAFETY_STEP_OK;
             }
