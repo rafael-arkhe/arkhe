@@ -1,11 +1,13 @@
 //! Bindings FFI seguros em Rust para os kernels de segurança em C do Arkhe:
 //! - `zeno_veto.c` (Efeito Zeno como mecanismo de veto de coerência)
 //! - `observador_primordial.c` (Observador Primordial reentrante)
+//! - `safety_kernel_session.c` (Sessão unificada fail-closed Observador + Zeno)
 //! - `metatron_unitary_kernel.c` (Evolução unitária 13-dimensional do Cubo de Metatron)
 
 #![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Limiar alvo canônico de coerência (`ZENO_TARGET_RATIO`).
 pub const ZENO_TARGET_RATIO: f64 = 0.618;
@@ -48,12 +50,12 @@ pub struct ZenoState {
     pub phi_c: f64,
     pub phi_delta: f64,
     pub ratio: f64,
-    pub measurement_count: u64,
-    pub veto_count: u64,
+    pub measurement_count: AtomicU64,
+    pub veto_count: AtomicU64,
     pub target_ratio: f64,
     pub tolerance: f64,
     pub stabilization_rate: f64,
-    pub watchdog_tripped: bool,
+    pub watchdog_tripped: AtomicBool,
     pub consecutive_vetos: u32,
     pub window_cycles: u32,
     pub window_vetos: u32,
@@ -152,6 +154,15 @@ pub struct MetatronCube {
     pub initialized: bool,
 }
 
+/// Estado C bruto da sessão unificada (`SafetyKernelSession` em `safety_kernel_contract.h`).
+#[repr(C)]
+pub struct SafetyKernelSessionRaw {
+    pub observer: PrimordialState,
+    pub zeno: ZenoState,
+    pub is_processing: AtomicBool,
+    pub initialized: AtomicBool,
+}
+
 /// Declarações FFI brutas (`extern "C"`).
 pub mod ffi {
     use super::*;
@@ -174,6 +185,12 @@ pub mod ffi {
             total_cycles: u32,
             dt_us: u32,
         ) -> bool;
+        pub fn Zeno_ContinueCycles(
+            zeno: *mut ZenoState,
+            coh: *mut CoherenceState,
+            total_cycles: u32,
+            dt_us: u32,
+        ) -> bool;
         pub fn Zeno_ExportToProtocol(
             zeno: *const ZenoState,
             coh: *const CoherenceState,
@@ -184,25 +201,6 @@ pub mod ffi {
         pub fn Zeno_IsWatchdogTripped(zeno: *const ZenoState) -> bool;
         pub fn Zeno_GetMeasurementCount(zeno: *const ZenoState) -> u64;
         pub fn Zeno_GetVetoCount(zeno: *const ZenoState) -> u64;
-
-        // safety_kernel_session.c
-        pub fn SafetyKernelSession_Size() -> usize;
-        pub fn SafetyKernelSession_Init(
-            session: *mut c_void,
-            target_ratio: f64,
-            tolerance: f64,
-            init_coh: *mut CoherenceState,
-        );
-        pub fn SafetyKernelSession_Step(
-            session: *mut c_void,
-            state: CoherenceState,
-            time_ms: f64,
-            dt_us: u32,
-        ) -> SafetyStepResult;
-        pub fn SafetyKernelSession_IsWatchdogTripped(session: *const c_void) -> bool;
-        pub fn SafetyKernelSession_IsAwake(session: *const c_void) -> bool;
-        pub fn SafetyKernelSession_GetVetoCount(session: *const c_void) -> u64;
-        pub fn SafetyKernelSession_GetMeasurementCount(session: *const c_void) -> u64;
 
         // observador_primordial.c
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
@@ -239,6 +237,29 @@ pub mod ffi {
             size: u32,
         ) -> u32;
 
+        // safety_kernel_session.c
+        pub fn SafetyKernelSession_Size() -> usize;
+        pub fn SafetyKernelSession_Init(
+            session: *mut SafetyKernelSessionRaw,
+            target_ratio: f64,
+            tolerance: f64,
+            init_coh: *mut CoherenceState,
+        );
+        pub fn SafetyKernelSession_Step(
+            session: *mut SafetyKernelSessionRaw,
+            state: CoherenceState,
+            time_ms: f64,
+            dt_us: u32,
+        ) -> SafetyStepResult;
+        pub fn SafetyKernelSession_IsWatchdogTripped(
+            session: *const SafetyKernelSessionRaw,
+        ) -> bool;
+        pub fn SafetyKernelSession_IsAwake(session: *const SafetyKernelSessionRaw) -> bool;
+        pub fn SafetyKernelSession_GetVetoCount(session: *const SafetyKernelSessionRaw) -> u64;
+        pub fn SafetyKernelSession_GetMeasurementCount(
+            session: *const SafetyKernelSessionRaw,
+        ) -> u64;
+
         // metatron_unitary_kernel.c
         pub fn metatron_cube_init(cube: *mut MetatronCube, dt: f64, gamma_b: f64);
         pub fn metatron_place_unit_state(cube: *mut MetatronCube, first_mag: f64);
@@ -262,12 +283,12 @@ impl ZenoKernel {
             phi_c: 0.0,
             phi_delta: 0.0,
             ratio: 0.0,
-            measurement_count: 0,
-            veto_count: 0,
+            measurement_count: AtomicU64::new(0),
+            veto_count: AtomicU64::new(0),
             target_ratio: 0.0,
             tolerance: 0.0,
             stabilization_rate: 0.0,
-            watchdog_tripped: false,
+            watchdog_tripped: AtomicBool::new(false),
             consecutive_vetos: 0,
             window_cycles: 0,
             window_vetos: 0,
@@ -289,9 +310,10 @@ impl ZenoKernel {
         unsafe { ffi::Zeno_Measure(self.state.as_mut(), coh, dt_us) }
     }
 
-    /// Executa `total_cycles` ciclos consecutivos. Retorna `true` se o watchdog não disparou.
+    /// Executa `total_cycles` ciclos consecutivos preservando limiares configurados e estado do watchdog.
+    /// Retorna `true` se o watchdog não disparou.
     pub fn run_cycles(&mut self, coh: &mut CoherenceState, total_cycles: u32, dt_us: u32) -> bool {
-        unsafe { ffi::Zeno_RunCycles(self.state.as_mut(), coh, total_cycles, dt_us) }
+        unsafe { ffi::Zeno_ContinueCycles(self.state.as_mut(), coh, total_cycles, dt_us) }
     }
 
     /// Retorna a taxa de estabilização atual.
@@ -309,91 +331,113 @@ impl ZenoKernel {
         unsafe { ffi::Zeno_IsInZenoRegime(self.state.as_ref(), coh) }
     }
 
-    /// Indica se o watchdog (Z5) foi disparado (leitura atômica via kernel C).
-    pub fn watchdog_tripped(&self) -> bool {
-        unsafe { ffi::Zeno_IsWatchdogTripped(self.state.as_ref()) }
-    }
-
-    /// Total de medições realizadas (leitura atômica via kernel C).
+    /// Total de medições realizadas.
     pub fn measurement_count(&self) -> u64 {
-        unsafe { ffi::Zeno_GetMeasurementCount(self.state.as_ref()) }
+        self.state.measurement_count.load(Ordering::Relaxed)
     }
 
-    /// Total de vetos acionados (leitura atômica via kernel C).
+    /// Total de vetos acionados.
     pub fn veto_count(&self) -> u64 {
-        unsafe { ffi::Zeno_GetVetoCount(self.state.as_ref()) }
+        self.state.veto_count.load(Ordering::Relaxed)
+    }
+
+    /// Indica se o watchdog persistente (Z5) foi disparado.
+    pub fn watchdog_tripped(&self) -> bool {
+        self.state.watchdog_tripped.load(Ordering::Relaxed)
     }
 }
 
-/// Sessão unificada fail-closed dos kernels de segurança (`safety_kernel_session.c`).
-///
-/// Armazena a estrutura opaca `SafetyKernelSession` em um buffer alinhado (`Box<[u64]>`)
-/// dimensionado por `SafetyKernelSession_Size()`.
+/// Wrapper Rust seguro para a sessão unificada fail-closed (`safety_kernel_session.c`).
 pub struct SafetyKernelSession {
-    storage: Box<[u64]>,
+    raw: Box<SafetyKernelSessionRaw>,
 }
-
-// SAFETY: O buffer opaco pertence exclusivamente a esta instância (sem aliasing) e o
-// kernel C sincroniza acesso concorrente via trava atômica de sessão (`is_processing`)
-// e acessores atômicos (`SAFETY_ATOMIC_LOAD_*`).
-unsafe impl Send for SafetyKernelSession {}
-unsafe impl Sync for SafetyKernelSession {}
 
 impl SafetyKernelSession {
-    /// Cria e inicializa uma sessão unificada com `target_ratio` e `tolerance` configurados.
+    /// Inicializa uma sessão unificada fail-closed (Observador + Zeno) com limiares configurados.
     pub fn new(target_ratio: f64, tolerance: f64) -> Self {
-        let byte_size = unsafe { ffi::SafetyKernelSession_Size() };
-        assert!(
-            byte_size > 0,
-            "SafetyKernelSession_Size() retornou tamanho inválido"
+        let c_size = unsafe { ffi::SafetyKernelSession_Size() };
+        assert_eq!(
+            std::mem::size_of::<SafetyKernelSessionRaw>(),
+            c_size,
+            "divergência de ABI entre SafetyKernelSessionRaw e SafetyKernelSession C"
         );
-        let word_count = byte_size.div_ceil(std::mem::size_of::<u64>());
-        let mut storage = vec![0u64; word_count].into_boxed_slice();
+        let mut raw = Box::new(SafetyKernelSessionRaw {
+            observer: PrimordialState {
+                observation_count: 0,
+                awake_count: 0,
+                asleep_count: 0,
+                total_awake_time: 0.0,
+                last_coherence: 0.0,
+                last_awake_start: f64::NAN,
+                is_awake: false,
+                was_awake: false,
+                is_processing: 0,
+                seq: 0,
+                history: [ObservadorHistoryEntry {
+                    time: 0.0,
+                    phi_c: 0.0,
+                    phi_delta: 0.0,
+                    ratio: 0.0,
+                    is_awake: false,
+                }; OBSERVADOR_MAX_HISTORY],
+                history_ptr: 0,
+            },
+            zeno: ZenoState {
+                phi_c: 0.0,
+                phi_delta: 0.0,
+                ratio: 0.0,
+                measurement_count: AtomicU64::new(0),
+                veto_count: AtomicU64::new(0),
+                target_ratio: 0.0,
+                tolerance: 0.0,
+                stabilization_rate: 0.0,
+                watchdog_tripped: AtomicBool::new(false),
+                consecutive_vetos: 0,
+                window_cycles: 0,
+                window_vetos: 0,
+                watchdog_strikes: 0,
+                is_processing: 0,
+                seq: 0,
+                ratio_history: [0.0; ZENO_MAX_VETO_HISTORY],
+                history_ptr: 0,
+            },
+            is_processing: AtomicBool::new(false),
+            initialized: AtomicBool::new(false),
+        });
         unsafe {
             ffi::SafetyKernelSession_Init(
-                storage.as_mut_ptr().cast::<c_void>(),
+                raw.as_mut(),
                 target_ratio,
                 tolerance,
                 std::ptr::null_mut(),
             );
         }
-        Self { storage }
+        Self { raw }
     }
 
-    /// Executa um passo unificado fail-closed da sessão.
+    /// Executa um passo unificado da sessão protegido por trava única e watchdog persistente.
     pub fn step(&mut self, state: CoherenceState, time_ms: f64, dt_us: u32) -> SafetyStepResult {
-        unsafe {
-            ffi::SafetyKernelSession_Step(
-                self.storage.as_mut_ptr().cast::<c_void>(),
-                state,
-                time_ms,
-                dt_us,
-            )
-        }
+        unsafe { ffi::SafetyKernelSession_Step(self.raw.as_mut(), state, time_ms, dt_us) }
     }
 
     /// Indica se o watchdog persistente da sessão foi disparado.
     pub fn is_watchdog_tripped(&self) -> bool {
-        unsafe {
-            ffi::SafetyKernelSession_IsWatchdogTripped(self.storage.as_ptr().cast::<c_void>())
-        }
+        unsafe { ffi::SafetyKernelSession_IsWatchdogTripped(self.raw.as_ref()) }
     }
 
     /// Indica se o observador da sessão está desperto.
     pub fn is_awake(&self) -> bool {
-        unsafe { ffi::SafetyKernelSession_IsAwake(self.storage.as_ptr().cast::<c_void>()) }
+        unsafe { ffi::SafetyKernelSession_IsAwake(self.raw.as_ref()) }
     }
 
-    /// Retorna o total acumulado de vetos na sessão.
+    /// Retorna o total de vetos registrados na sessão.
     pub fn veto_count(&self) -> u64 {
-        unsafe { ffi::SafetyKernelSession_GetVetoCount(self.storage.as_ptr().cast::<c_void>()) }
+        unsafe { ffi::SafetyKernelSession_GetVetoCount(self.raw.as_ref()) }
     }
 
-    /// Retorna o total acumulado de medições na sessão.
+    /// Retorna o total de medições registradas na sessão.
     pub fn measurement_count(&self) -> u64 {
-        unsafe {
-            ffi::SafetyKernelSession_GetMeasurementCount(self.storage.as_ptr().cast::<c_void>())
-        }
+        unsafe { ffi::SafetyKernelSession_GetMeasurementCount(self.raw.as_ref()) }
     }
 }
 
@@ -586,6 +630,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
         assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
+        assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
+            ffi::SafetyKernelSession_Size()
+        });
     }
 
     #[test]
