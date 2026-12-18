@@ -847,6 +847,207 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::EnUs)
 }
 
+const OVB_DIAG_STATIC_KEYS: &[(&str, &str)] = &[
+    ("OVB_ZIP_UNAVAILABLE", "ovb.check.1_2.zip_not_opened"),
+    (
+        "OVB_MISSING_REQUIRED_ENTRIES",
+        "ovb.check.1_3.missing_required",
+    ),
+    ("OVB_MANIFEST_SIZE_INVALID", "ovb.check.2_1.invalid_size"),
+    ("OVB_MANIFEST_MISSING", "ovb.check.2_2.missing_manifest"),
+    ("OVB_MANIFEST_UNDECODED", "ovb.check.2_3.manifest_undecoded"),
+    (
+        "OVB_MANIFEST_FILES_KEY_INVALID",
+        "ovb.manifest.non_text_file_key",
+    ),
+    (
+        "OVB_MANIFEST_UNAVAILABLE",
+        "ovb.check.2_4.manifest_unavailable",
+    ),
+    ("OVB_ALGORITHM_NOT_MLDSA65", "ovb.check.3_1.wrong_algorithm"),
+    (
+        "OVB_MANIFEST_SIGNING_PAYLOAD_UNAVAILABLE",
+        "ovb.check.3_4.manifest_unavailable",
+    ),
+    (
+        "OVB_MANIFEST_SIGNATURE_INVALID",
+        "ovb.check.3_5.sig_mismatch",
+    ),
+    ("OVB_UNTRUSTED_SIGNER", "ovb.check.3_6.untrusted_key"),
+    ("OVB_NO_TRUST_ROOT", "ovb.check.3_6.no_trust_root"),
+    (
+        "OVB_BUNDLE_ID_UNAVAILABLE",
+        "ovb.check.4_1.manifest_unavailable",
+    ),
+    ("OVB_BUNDLE_ID_MISMATCH", "ovb.check.4_2.mismatch"),
+    ("OVB_NO_VALID_RECEIPTS", "ovb.check.5_3.no_valid_receipts"),
+    ("OVB_NO_RECEIPTS_TO_VALIDATE", "ovb.check.5_4.no_receipts"),
+    (
+        "OVB_FILE_INTEGRITY_FAILED",
+        "ovb.check.5_6.tampering_detected",
+    ),
+    ("OVB_WASM_HEADER_INVALID", "ovb.check.6_1.invalid_header"),
+    ("OVB_WASM_DIGEST_MISMATCH", "ovb.check.6_2.digest_mismatch"),
+    ("OVB_POLICY_MISSING", "ovb.check.7_1.missing_policy"),
+    ("OVB_POLICY_RULES_MISSING", "ovb.check.7_2.missing_rules"),
+    (
+        "OVB_POLICY_DIGEST_MISMATCH",
+        "ovb.check.7_3.digest_mismatch",
+    ),
+    ("OVB_POLICY_VIOLATION", "ovb.check.7_4.unsatisfied"),
+    ("OVB_NO_AFIR_RECEIPTS", "ovb.check.8_1.no_receipts"),
+    (
+        "OVB_RECEIPT_PUBKEY_UNAVAILABLE",
+        "ovb.receipt.pk_unavailable",
+    ),
+    (
+        "OVB_MMR_LEAF_COUNT_MISMATCH",
+        "ovb.check.9_1.count_mismatch",
+    ),
+    ("OVB_MMR_NO_LEAVES", "ovb.check.9_2.no_leaves"),
+    ("OVB_MMR_PEAKS_MISMATCH", "ovb.check.9_3.peaks_mismatch"),
+    ("OVB_PRIOR_PHASES_FAILED", "ovb.check.10_1.earlier_failed"),
+    ("OVB_BUNDLE_REJECTED", "ovb.check.10_2.rejected"),
+];
+
+type OvbDiagFmtSpec = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const OVB_DIAG_FMT_SPECS: &[OvbDiagFmtSpec] = &[
+    (
+        "OVB_INVALID_ZIP",
+        "ovb.check.1_1.invalid_zip",
+        &[("detail", "reason")],
+    ),
+    (
+        "OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS",
+        "ovb.check.1_1.size_out_of_bounds",
+        &[("actual", "bytes"), ("max", "max_bytes")],
+    ),
+    (
+        "OVB_ENTRY_COUNT_OUT_OF_BOUNDS",
+        "ovb.check.1_2.entry_count_out_of_bounds",
+        &[("count", "count"), ("max", "max_entries")],
+    ),
+    (
+        "OVB_ZIP_ENTRY_READ_FAILED",
+        "ovb.check.1_2.read_entry_error",
+        &[("index", "index"), ("detail", "reason")],
+    ),
+    (
+        "OVB_UNSAFE_ARCHIVE_PATH",
+        "ovb.check.1_2.unsafe_path",
+        &[("name", "path")],
+    ),
+    (
+        "OVB_DUPLICATE_ARCHIVE_ENTRY",
+        "ovb.check.1_2.duplicate_entry",
+        &[("name", "path")],
+    ),
+    (
+        "OVB_ENTRY_DECOMPRESS_FAILED",
+        "ovb.check.1_2.decompress_error",
+        &[("name", "path"), ("detail", "reason")],
+    ),
+    (
+        "OVB_ENTRY_TOO_LARGE",
+        "ovb.check.1_2.entry_too_large",
+        &[("name", "path"), ("max", "max_bytes")],
+    ),
+    (
+        "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE",
+        "ovb.check.1_2.total_uncompressed_too_large",
+        &[("max", "max_bytes")],
+    ),
+    (
+        "OVB_MANIFEST_CBOR_INVALID",
+        "verify_error.invalid_cbor",
+        &[("detail", "reason")],
+    ),
+    (
+        "OVB_POLICY_CBOR_INVALID",
+        "verify_error.invalid_cbor",
+        &[("detail", "reason")],
+    ),
+    (
+        "OVB_UNSUPPORTED_MANIFEST_VERSION",
+        "ovb.manifest.unsupported_version",
+        &[("version", "version"), ("expected", "expected")],
+    ),
+    (
+        "OVB_MANIFEST_FIELD_INVALID",
+        "ovb.manifest.invalid_field",
+        &[("field", "field"), ("detail", "reason")],
+    ),
+    (
+        "OVB_MANIFEST_FILES_MISSING_IN_ZIP",
+        "ovb.check.2_4.missing_in_zip",
+        &[("files", "paths")],
+    ),
+    (
+        "OVB_INVALID_PUBLIC_KEY",
+        "ovb.check.3_2.invalid_pk",
+        &[("expected", "expected_bytes")],
+    ),
+    (
+        "OVB_INVALID_SIGNATURE_LENGTH",
+        "ovb.check.3_3.invalid_sig_len",
+        &[("expected", "expected_bytes")],
+    ),
+    (
+        "OVB_FILE_UNDECLARED_IN_MANIFEST",
+        "ovb.check.5_file.undeclared",
+        &[("path", "path")],
+    ),
+    (
+        "OVB_FILE_MISSING_IN_ZIP",
+        "ovb.check.5_file.missing_in_zip",
+        &[("path", "path")],
+    ),
+    (
+        "OVB_DIGEST_MISMATCH",
+        "ovb.check.5_file.digest_mismatch",
+        &[
+            ("path", "path"),
+            ("expected", "expected"),
+            ("actual", "actual"),
+        ],
+    ),
+    (
+        "OVB_UNDECLARED_FILES",
+        "ovb.check.5_5.undeclared_files",
+        &[("files", "paths")],
+    ),
+    (
+        "OVB_RECEIPT_FIELD_MISSING",
+        "ovb.receipt.missing_field",
+        &[("field", "field")],
+    ),
+    (
+        "OVB_RECEIPT_TAMPERED",
+        "ovb.receipt.invalid_signature",
+        &[("id", "receipt_id"), ("path", "path")],
+    ),
+    (
+        "OVB_RECEIPT_DIGEST_MISMATCH",
+        "ovb.receipt.digest_mismatch",
+        &[("id", "receipt_id")],
+    ),
+    (
+        "OVB_RECEIPT_CBOR_INVALID",
+        "ovb.receipt.invalid_cbor",
+        &[("path", "path"), ("detail", "reason")],
+    ),
+    (
+        "OVB_MMR_ROOT_MISMATCH",
+        "ovb.check.9_4.root_mismatch",
+        &[("expected", "expected"), ("actual", "actual")],
+    ),
+];
+
 fn localize_ovb_diag(
     code: &str,
     params: Option<&BTreeMap<String, String>>,
@@ -860,63 +1061,6 @@ fn localize_ovb_diag(
     };
 
     let rendered = match code {
-        "OVB_INVALID_ZIP" => t_fmt_for(
-            locale,
-            "ovb.check.1_1.invalid_zip",
-            &[("detail", param("reason"))],
-        ),
-        "OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS" => t_fmt_for(
-            locale,
-            "ovb.check.1_1.size_out_of_bounds",
-            &[("actual", param("bytes")), ("max", param("max_bytes"))],
-        ),
-        "OVB_ENTRY_COUNT_OUT_OF_BOUNDS" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.entry_count_out_of_bounds",
-            &[("count", param("count")), ("max", param("max_entries"))],
-        ),
-        "OVB_ZIP_ENTRY_READ_FAILED" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.read_entry_error",
-            &[("index", param("index")), ("detail", param("reason"))],
-        ),
-        "OVB_UNSAFE_ARCHIVE_PATH" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.unsafe_path",
-            &[("name", param("path"))],
-        ),
-        "OVB_DUPLICATE_ARCHIVE_ENTRY" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.duplicate_entry",
-            &[("name", param("path"))],
-        ),
-        "OVB_ENTRY_DECOMPRESS_FAILED" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.decompress_error",
-            &[("name", param("path")), ("detail", param("reason"))],
-        ),
-        "OVB_ENTRY_TOO_LARGE" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.entry_too_large",
-            &[("name", param("path")), ("max", param("max_bytes"))],
-        ),
-        "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE" => t_fmt_for(
-            locale,
-            "ovb.check.1_2.total_uncompressed_too_large",
-            &[("max", param("max_bytes"))],
-        ),
-        "OVB_ZIP_UNAVAILABLE" => t_for(locale, "ovb.check.1_2.zip_not_opened").to_string(),
-        "OVB_MISSING_REQUIRED_ENTRIES" => {
-            t_for(locale, "ovb.check.1_3.missing_required").to_string()
-        }
-        "OVB_MANIFEST_SIZE_INVALID" => t_for(locale, "ovb.check.2_1.invalid_size").to_string(),
-        "OVB_MANIFEST_CBOR_INVALID" | "OVB_POLICY_CBOR_INVALID" => t_fmt_for(
-            locale,
-            "verify_error.invalid_cbor",
-            &[("detail", param("reason"))],
-        ),
-        "OVB_MANIFEST_MISSING" => t_for(locale, "ovb.check.2_2.missing_manifest").to_string(),
-        "OVB_MANIFEST_UNDECODED" => t_for(locale, "ovb.check.2_3.manifest_undecoded").to_string(),
         "OVB_MANIFEST_FIELD_MISSING" => {
             let field = param("field");
             if field == "version" {
@@ -924,22 +1068,6 @@ fn localize_ovb_diag(
             } else {
                 t_fmt_for(locale, "ovb.manifest.missing_field", &[("field", field)])
             }
-        }
-        "OVB_UNSUPPORTED_MANIFEST_VERSION" => t_fmt_for(
-            locale,
-            "ovb.manifest.unsupported_version",
-            &[
-                ("version", param("version")),
-                ("expected", param("expected")),
-            ],
-        ),
-        "OVB_MANIFEST_FIELD_INVALID" => t_fmt_for(
-            locale,
-            "ovb.manifest.invalid_field",
-            &[("field", param("field")), ("detail", param("reason"))],
-        ),
-        "OVB_MANIFEST_FILES_KEY_INVALID" => {
-            t_for(locale, "ovb.manifest.non_text_file_key").to_string()
         }
         "OVB_MANIFEST_FILE_DIGEST_INVALID" => {
             let reason = param("reason");
@@ -973,103 +1101,22 @@ fn localize_ovb_diag(
                 )
             }
         }
-        "OVB_MANIFEST_FILES_MISSING_IN_ZIP" => t_fmt_for(
-            locale,
-            "ovb.check.2_4.missing_in_zip",
-            &[("files", param("paths"))],
-        ),
-        "OVB_MANIFEST_UNAVAILABLE" => {
-            t_for(locale, "ovb.check.2_4.manifest_unavailable").to_string()
+        _ => {
+            if let Some(&(_, key)) = OVB_DIAG_STATIC_KEYS.iter().find(|&&(c, _)| c == code) {
+                t_for(locale, key).to_string()
+            } else if let Some(&(_, key, mappings)) =
+                OVB_DIAG_FMT_SPECS.iter().find(|&&(c, _, _)| c == code)
+            {
+                let mut pairs = [("", ""); 3];
+                let count = mappings.len().min(pairs.len());
+                for (i, &(placeholder, param_key)) in mappings.iter().take(count).enumerate() {
+                    pairs[i] = (placeholder, param(param_key));
+                }
+                t_fmt_for(locale, key, &pairs[..count])
+            } else {
+                return None;
+            }
         }
-        "OVB_ALGORITHM_NOT_MLDSA65" => t_for(locale, "ovb.check.3_1.wrong_algorithm").to_string(),
-        "OVB_INVALID_PUBLIC_KEY" => t_fmt_for(
-            locale,
-            "ovb.check.3_2.invalid_pk",
-            &[("expected", param("expected_bytes"))],
-        ),
-        "OVB_INVALID_SIGNATURE_LENGTH" => t_fmt_for(
-            locale,
-            "ovb.check.3_3.invalid_sig_len",
-            &[("expected", param("expected_bytes"))],
-        ),
-        "OVB_MANIFEST_SIGNING_PAYLOAD_UNAVAILABLE" => {
-            t_for(locale, "ovb.check.3_4.manifest_unavailable").to_string()
-        }
-        "OVB_MANIFEST_SIGNATURE_INVALID" => t_for(locale, "ovb.check.3_5.sig_mismatch").to_string(),
-        "OVB_UNTRUSTED_SIGNER" => t_for(locale, "ovb.check.3_6.untrusted_key").to_string(),
-        "OVB_NO_TRUST_ROOT" => t_for(locale, "ovb.check.3_6.no_trust_root").to_string(),
-        "OVB_BUNDLE_ID_UNAVAILABLE" => {
-            t_for(locale, "ovb.check.4_1.manifest_unavailable").to_string()
-        }
-        "OVB_BUNDLE_ID_MISMATCH" => t_for(locale, "ovb.check.4_2.mismatch").to_string(),
-        "OVB_FILE_UNDECLARED_IN_MANIFEST" => t_fmt_for(
-            locale,
-            "ovb.check.5_file.undeclared",
-            &[("path", param("path"))],
-        ),
-        "OVB_FILE_MISSING_IN_ZIP" => t_fmt_for(
-            locale,
-            "ovb.check.5_file.missing_in_zip",
-            &[("path", param("path"))],
-        ),
-        "OVB_DIGEST_MISMATCH" => t_fmt_for(
-            locale,
-            "ovb.check.5_file.digest_mismatch",
-            &[
-                ("path", param("path")),
-                ("expected", param("expected")),
-                ("actual", param("actual")),
-            ],
-        ),
-        "OVB_NO_VALID_RECEIPTS" => t_for(locale, "ovb.check.5_3.no_valid_receipts").to_string(),
-        "OVB_NO_RECEIPTS_TO_VALIDATE" => t_for(locale, "ovb.check.5_4.no_receipts").to_string(),
-        "OVB_UNDECLARED_FILES" => t_fmt_for(
-            locale,
-            "ovb.check.5_5.undeclared_files",
-            &[("files", param("paths"))],
-        ),
-        "OVB_FILE_INTEGRITY_FAILED" => {
-            t_for(locale, "ovb.check.5_6.tampering_detected").to_string()
-        }
-        "OVB_WASM_HEADER_INVALID" => t_for(locale, "ovb.check.6_1.invalid_header").to_string(),
-        "OVB_WASM_DIGEST_MISMATCH" => t_for(locale, "ovb.check.6_2.digest_mismatch").to_string(),
-        "OVB_POLICY_MISSING" => t_for(locale, "ovb.check.7_1.missing_policy").to_string(),
-        "OVB_POLICY_RULES_MISSING" => t_for(locale, "ovb.check.7_2.missing_rules").to_string(),
-        "OVB_POLICY_DIGEST_MISMATCH" => t_for(locale, "ovb.check.7_3.digest_mismatch").to_string(),
-        "OVB_POLICY_VIOLATION" => t_for(locale, "ovb.check.7_4.unsatisfied").to_string(),
-        "OVB_NO_AFIR_RECEIPTS" => t_for(locale, "ovb.check.8_1.no_receipts").to_string(),
-        "OVB_RECEIPT_FIELD_MISSING" => t_fmt_for(
-            locale,
-            "ovb.receipt.missing_field",
-            &[("field", param("field"))],
-        ),
-        "OVB_RECEIPT_PUBKEY_UNAVAILABLE" => t_for(locale, "ovb.receipt.pk_unavailable").to_string(),
-        "OVB_RECEIPT_TAMPERED" => t_fmt_for(
-            locale,
-            "ovb.receipt.invalid_signature",
-            &[("id", param("receipt_id")), ("path", param("path"))],
-        ),
-        "OVB_RECEIPT_DIGEST_MISMATCH" => t_fmt_for(
-            locale,
-            "ovb.receipt.digest_mismatch",
-            &[("id", param("receipt_id"))],
-        ),
-        "OVB_RECEIPT_CBOR_INVALID" => t_fmt_for(
-            locale,
-            "ovb.receipt.invalid_cbor",
-            &[("path", param("path")), ("detail", param("reason"))],
-        ),
-        "OVB_MMR_LEAF_COUNT_MISMATCH" => t_for(locale, "ovb.check.9_1.count_mismatch").to_string(),
-        "OVB_MMR_NO_LEAVES" => t_for(locale, "ovb.check.9_2.no_leaves").to_string(),
-        "OVB_MMR_PEAKS_MISMATCH" => t_for(locale, "ovb.check.9_3.peaks_mismatch").to_string(),
-        "OVB_MMR_ROOT_MISMATCH" => t_fmt_for(
-            locale,
-            "ovb.check.9_4.root_mismatch",
-            &[("expected", param("expected")), ("actual", param("actual"))],
-        ),
-        "OVB_PRIOR_PHASES_FAILED" => t_for(locale, "ovb.check.10_1.earlier_failed").to_string(),
-        "OVB_BUNDLE_REJECTED" => t_for(locale, "ovb.check.10_2.rejected").to_string(),
-        _ => return None,
     };
 
     if rendered.is_empty() {
@@ -1079,43 +1126,47 @@ fn localize_ovb_diag(
     }
 }
 
+const STATIC_CHECK_L10N_KEYS: &[(&str, &str)] = &[
+    ("1.1", "ovb.check.1_1.label"),
+    ("1.2", "ovb.check.1_2.label"),
+    ("1.3", "ovb.check.1_3.label"),
+    ("2.1", "ovb.check.2_1.label"),
+    ("2.2", "ovb.check.2_2.label"),
+    ("2.3", "ovb.check.2_3.label"),
+    ("2.4", "ovb.check.2_4.label"),
+    ("3.1", "ovb.check.3_1.label"),
+    ("3.2", "ovb.check.3_2.label"),
+    ("3.3", "ovb.check.3_3.label"),
+    ("3.4", "ovb.check.3_4.label"),
+    ("3.5", "ovb.check.3_5.label"),
+    ("3.6", "ovb.check.3_6.label"),
+    ("4.1", "ovb.check.4_1.label"),
+    ("4.2", "ovb.check.4_2.label"),
+    ("5.1", "ovb.check.5_1.label"),
+    ("5.2", "ovb.check.5_2.label"),
+    ("5.3", "ovb.check.5_3.label"),
+    ("5.4", "ovb.check.5_4.label"),
+    ("5.5", "ovb.check.5_5.label"),
+    ("5.6", "ovb.check.5_6.label"),
+    ("6.1", "ovb.check.6_1.label"),
+    ("6.2", "ovb.check.6_2.label"),
+    ("7.1", "ovb.check.7_1.label"),
+    ("7.2", "ovb.check.7_2.label"),
+    ("7.3", "ovb.check.7_3.label"),
+    ("7.4", "ovb.check.7_4.label"),
+    ("9.1", "ovb.check.9_1.label"),
+    ("9.2", "ovb.check.9_2.label"),
+    ("9.3", "ovb.check.9_3.label"),
+    ("9.4", "ovb.check.9_4.label"),
+    ("10.1", "ovb.check.10_1.label"),
+    ("10.2", "ovb.check.10_2.label"),
+];
+
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
-    match check_id {
-        "1.1" => Some("ovb.check.1_1.label"),
-        "1.2" => Some("ovb.check.1_2.label"),
-        "1.3" => Some("ovb.check.1_3.label"),
-        "2.1" => Some("ovb.check.2_1.label"),
-        "2.2" => Some("ovb.check.2_2.label"),
-        "2.3" => Some("ovb.check.2_3.label"),
-        "2.4" => Some("ovb.check.2_4.label"),
-        "3.1" => Some("ovb.check.3_1.label"),
-        "3.2" => Some("ovb.check.3_2.label"),
-        "3.3" => Some("ovb.check.3_3.label"),
-        "3.4" => Some("ovb.check.3_4.label"),
-        "3.5" => Some("ovb.check.3_5.label"),
-        "3.6" => Some("ovb.check.3_6.label"),
-        "4.1" => Some("ovb.check.4_1.label"),
-        "4.2" => Some("ovb.check.4_2.label"),
-        "5.1" => Some("ovb.check.5_1.label"),
-        "5.2" => Some("ovb.check.5_2.label"),
-        "5.3" => Some("ovb.check.5_3.label"),
-        "5.4" => Some("ovb.check.5_4.label"),
-        "5.5" => Some("ovb.check.5_5.label"),
-        "5.6" => Some("ovb.check.5_6.label"),
-        "6.1" => Some("ovb.check.6_1.label"),
-        "6.2" => Some("ovb.check.6_2.label"),
-        "7.1" => Some("ovb.check.7_1.label"),
-        "7.2" => Some("ovb.check.7_2.label"),
-        "7.3" => Some("ovb.check.7_3.label"),
-        "7.4" => Some("ovb.check.7_4.label"),
-        "9.1" => Some("ovb.check.9_1.label"),
-        "9.2" => Some("ovb.check.9_2.label"),
-        "9.3" => Some("ovb.check.9_3.label"),
-        "9.4" => Some("ovb.check.9_4.label"),
-        "10.1" => Some("ovb.check.10_1.label"),
-        "10.2" => Some("ovb.check.10_2.label"),
-        _ => None,
-    }
+    STATIC_CHECK_L10N_KEYS
+        .iter()
+        .find(|&&(id, _)| id == check_id)
+        .map(|&(_, key)| key)
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
