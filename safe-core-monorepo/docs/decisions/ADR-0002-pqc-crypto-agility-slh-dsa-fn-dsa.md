@@ -30,14 +30,15 @@ Adota-se uma arquitetura de agilidade criptográfica em três frentes explícita
 - **Encapsulamento de chaves (KEM):** `ML-KEM-768` e `ML-KEM-1024` (NIST FIPS 203) via `arkhe-pqc-core` (`feature = "kem"`).
 - **Contexto FIPS 204 obrigatório (fail-closed):** toda assinatura e verificação ativa exige contexto não vazio (`1..=255 B`) registrado em `Fips204Context::ALL` (`docs/FIPS-204-CONTEXTOS.md`). Contexto vazio (`&[]`) ou divergente é rejeitado em modo fail-closed.
 
-### 2. Trilha A — Fallback Conservador via `SLH-DSA` (NIST FIPS 205)
+### 2. Trilha A — Fallback Conservador via `SLH-DSA` (NIST FIPS 205) — Fase 1 integrada
 
 - **Algoritmo selecionado:** `SLH-DSA-SHA2-128s` (baseado exclusivamente em funções hash, independente de hipóteses sobre lattices; `PK = 32 B`, `SIG = 7.856 B`).
+- **Status de entrega (Fase 1 integrada em 2026-12-17):** implementado por feature opt-in `slh-dsa` (`fips205 = "0.4"`) em `arkhe-pqc-core` `0.2.0` e discriminante explícito `SuiteId::SlhDsaSha2_128s = 4` (`slh-dsa-sha2-128s`) em `arkhe-verify-primitives` (`rafael-arkhe/arkhe#569`), com consumidores da Fase 1 integrados em `rafael-arkhe/arkhe-chain#788`, `rafael-arkhe/arkhe-solana#179` e `rafael-arkhe/quadratic-agi#411` (posteriormente `rafael-arkhe/quadratic-agi#422` removeu o crate duplicado `arkhe-agi-p2p`, mantendo `arkhe-chain` e `arkhe-solana` como consumidores externos diretos de `slh-dsa`).
 - **Escopo opt-in:** habilitado sob demanda como suíte de contingência e alta durabilidade para:
   - chaves de raiz (*trust roots*) e chaves de recuperação;
   - governança L4;
   - assinatura de releases e firmware;
-  - contingência em `ReceiptEnvelope` (`SuiteId` dedicado) contra eventual quebra criptanalítica de lattices.
+  - contingência em `ReceiptEnvelope` (`SuiteId::SlhDsaSha2_128s = 4`, `slh-dsa-sha2-128s`) contra eventual quebra criptanalítica de lattices.
 - **Superfície de verificação:** verificação mantida **off-chain**, em **zkVM** ou via **STARK** (`PqStarkVerifierAdapter.sol` / `proof-scheme-router`). **Não** há verificação direta de SLH-DSA em EVM ou Solana.
 
 ### 3. Trilha B — Compactação via `FN-DSA` (Falcon / rascunho NIST FIPS 206)
@@ -55,7 +56,7 @@ Adota-se uma arquitetura de agilidade criptográfica em três frentes explícita
 |---|---|---|---:|---:|---|---|
 | `ML-DSA-65` | NIST FIPS 204 | Lattice (Module-LWE/SIS) | `1.952 B` | `3.309 B` | **Primário** (todas as emissões ativas; contexto não vazio fail-closed) | Rust (`no_std`/WASM), off-chain, zkVM/STARK, oráculo (`PQCVerifier.sol`) |
 | `ML-KEM-768/1024` | NIST FIPS 203 | Lattice (Module-LWE) | `1.184 / 1.568 B` | `1.088 / 1.568 B` (CT) | **Primário** (estabelecimento de chaves) | Rust (`arkhe-pqc-core`, `arkhe-crypto-pqc`, `arkhe-pqc`) |
-| `SLH-DSA-SHA2-128s` | NIST FIPS 205 | Baseada em hash (stateless) | `32 B` | `7.856 B` | **Trilha A (opt-in)** — raiz, recuperação, governança L4, releases/firmware, contingência `ReceiptEnvelope` | Off-chain / zkVM / STARK (nunca direta em EVM/Solana) |
+| `SLH-DSA-SHA2-128s` | NIST FIPS 205 | Baseada em hash (stateless) | `32 B` | `7.856 B` | **Trilha A (Fase 1 integrada, opt-in)** — `SuiteId::SlhDsaSha2_128s = 4`, raiz, recuperação, governança L4, releases/firmware, contingência `ReceiptEnvelope` | Off-chain / zkVM / STARK (nunca direta em EVM/Solana) |
 | `FN-DSA-512` (Falcon) | Rascunho FIPS 206 | Lattice (NTRU) | `897 B` | `666 B` | **Trilha B (adiada)** — bloqueada até FIPS 206 final + crate Rust puro `no_std` auditado | N/A (não adotada; `897 + 666 = 1.563 B > 1.232 B/tx` Solana) |
 
 ## Evidências de Testes Verificados (2026-12-17)
@@ -64,11 +65,11 @@ Estado verificado localmente nos crates PQC do repositório `rafael-arkhe/arkhe`
 
 | Crate | Comando | Resultado verificado |
 |---|---|---|
-| `arkhe-pqc-core` | `cargo test -p arkhe-pqc-core --all-features` | 8/8 testes aprovados (vetores determinísticos ML-DSA-44/65, SLH-DSA-SHA2-128s via `fips205`, rejeição fail-closed de contexto vazio e `> 255 B`, auditoria legada opt-in `legacy-fips204-context-audit`, ML-KEM-768/1024) |
+| `arkhe-pqc-core` | `cargo test --locked -p arkhe-pqc-core --all-features` | 8/8 testes aprovados (vetores determinísticos ML-DSA-44/65, SLH-DSA-SHA2-128s via `fips205`, rejeição fail-closed de contexto vazio e `> 255 B`, auditoria legada opt-in `legacy-fips204-context-audit`, ML-KEM-768/1024) |
 | `arkhe-crypto-pqc` | `cargo test -p arkhe-crypto-pqc` | 18/18 testes aprovados (assinatura híbrida Ed25519 + ML-DSA-65, contexto obrigatório sem fallback vazio, ML-KEM-1024) |
 | `arkhe-pqc` | `cargo test -p arkhe-pqc` | 12/12 testes aprovados (rejeição estrita de contexto legado, ML-DSA-65, ML-KEM-768, rotação/revogação) |
 | `arkhe-pqc-identity` | `cargo test -p arkhe-pqc-identity` | 16/16 testes aprovados (1 unitário + 10 KAT + 5 testes de zeroização `miri_zeroize`) |
-| `arkhe-verify-primitives` | `cargo test -p arkhe-verify-primitives --all-features` | 37/37 testes aprovados (30 unitários + 2 `fips204_docs_conformance` + 4 `multi_suite_golden` + 1 `unified_golden_vectors`, cobrindo `SuiteId::SlhDsaSha2_128s = 4`) |
+| `arkhe-verify-primitives` | `cargo test --locked -p arkhe-verify-primitives --all-features` | 38/38 testes aprovados (30 unitários + 3 `fips204_docs_conformance` + 4 `multi_suite_golden` + 1 `unified_golden_vectors`, cobrindo `SuiteId::SlhDsaSha2_128s = 4` e conformidade de ADRs) |
 
 ## Estado das Ações de Convergência e Entregas (2026-12-17)
 

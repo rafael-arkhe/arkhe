@@ -763,12 +763,11 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=9bec1318f54ec7c3583da385bb09c257c3e6e184#9bec1318f54ec7c3583da385bb09c257c3e6e184"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=ac3b2182ba3613bba5c52fe0fca338b3b6ec38bf#ac3b2182ba3613bba5c52fe0fca338b3b6ec38bf"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost 0.13.5",
- "protoc-bin-vendored",
  "rustls 0.23.49",
  "thiserror 2.0.21",
  "tonic 0.12.3",

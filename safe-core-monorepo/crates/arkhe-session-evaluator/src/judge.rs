@@ -11,12 +11,12 @@ use arkhe_inference::{
     InferenceEngine, InferenceRequest, SafePromptBuilder, SamplingParams, TrustLevel,
 };
 use arkhe_prompt_detector::{
-    classify_with_timeout, sanitize_control_tokens, DetectionVerdict, PromptInjectionDetector,
-    SemanticInjectionClassifier,
+    classify_batch_with_timeout, sanitize_control_tokens, DetectionVerdict,
+    PromptInjectionDetector, SemanticInjectionClassifier,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -190,34 +190,57 @@ impl SanitizedTrajectory {
         let mut sanitized = Self::from_trajectory(trajectory, max_turn_chars);
 
         if let Some(classifier) = semantic_classifier {
-            let mut seen_verdicts: HashMap<String, bool> = HashMap::new();
-            for turn in &mut sanitized.turns {
+            let mut clean_indices_by_content: HashMap<&str, Vec<usize>> = HashMap::new();
+            let mut unique_clean_texts: Vec<&str> = Vec::new();
+            for (idx, turn) in sanitized.turns.iter().enumerate() {
                 if turn.injection_detected {
                     continue;
                 }
-                if let Some(&is_injection) = seen_verdicts.get(&turn.content) {
-                    if is_injection {
-                        turn.injection_detected = true;
-                        sanitized.injection_tainted = true;
-                    }
-                    continue;
-                }
-                match classify_with_timeout(classifier, &turn.content, semantic_timeout).await {
-                    Ok(classification) => {
-                        seen_verdicts.insert(turn.content.clone(), classification.is_injection);
-                        if classification.is_injection {
-                            turn.injection_detected = true;
+                clean_indices_by_content
+                    .entry(turn.content.as_str())
+                    .or_insert_with(|| {
+                        unique_clean_texts.push(turn.content.as_str());
+                        Vec::new()
+                    })
+                    .push(idx);
+            }
+
+            if !unique_clean_texts.is_empty() {
+                match classify_batch_with_timeout(classifier, &unique_clean_texts, semantic_timeout)
+                    .await
+                {
+                    Ok(classifications) => {
+                        let tainted_indices: Vec<usize> = unique_clean_texts
+                            .into_iter()
+                            .zip(classifications)
+                            .filter_map(|(text, classification)| {
+                                classification
+                                    .is_injection
+                                    .then(|| clean_indices_by_content.remove(text))
+                                    .flatten()
+                            })
+                            .flatten()
+                            .collect();
+                        drop(clean_indices_by_content);
+                        for turn_idx in tainted_indices {
+                            sanitized.turns[turn_idx].injection_detected = true;
                             sanitized.injection_tainted = true;
                         }
                     }
                     Err(err) => {
+                        let clean_turns: usize =
+                            clean_indices_by_content.values().map(Vec::len).sum();
                         warn!(
                             session = %sanitized.session_id,
-                            turn_id = %turn.id,
+                            clean_turns,
                             error = %err,
-                            "Semantic injection classifier failed closed on turn; marking trajectory tainted"
+                            "Semantic injection classifier batch failed closed; marking trajectory tainted"
                         );
-                        turn.injection_detected = true;
+                        let all_clean_indices: Vec<usize> =
+                            clean_indices_by_content.into_values().flatten().collect();
+                        for turn_idx in all_clean_indices {
+                            sanitized.turns[turn_idx].injection_detected = true;
+                        }
                         sanitized.injection_tainted = true;
                     }
                 }
@@ -299,6 +322,45 @@ impl JudgeVerdict {
         self.causal_coherence_score = self.causal_coherence_score.clamp(0.0, 1.0);
         self.contradiction_free_score = self.contradiction_free_score.clamp(0.0, 1.0);
         Ok(self)
+    }
+
+    /// Valida que `evidence_turn_ids` cita turnos existentes em `trajectory.turns`.
+    ///
+    /// Contrato:
+    /// - Quando `!trajectory.turns.is_empty()`, exige `!self.evidence_turn_ids.is_empty()`.
+    /// - Todos os identificadores em `self.evidence_turn_ids` devem existir em `trajectory.turns`.
+    /// - Quando `trajectory.turns` estiver vazio, aceita `evidence_turn_ids` vazio,
+    ///   mas continua rejeitando qualquer identificador fabricado.
+    pub fn validate_against_trajectory(
+        &self,
+        trajectory: &SanitizedTrajectory,
+    ) -> Result<(), JudgeError> {
+        if !trajectory.turns.is_empty() && self.evidence_turn_ids.is_empty() {
+            return Err(JudgeError::InvalidResponse(
+                "evidence_turn_ids não pode ser vazio para trajetória não vazia".to_string(),
+            ));
+        }
+
+        let valid_turn_ids: HashSet<&str> = trajectory
+            .turns
+            .iter()
+            .map(|turn| turn.id.as_str())
+            .collect();
+
+        for id in &self.evidence_turn_ids {
+            if id.trim().is_empty() {
+                return Err(JudgeError::InvalidResponse(
+                    "evidence_turn_ids contém identificador de turno vazio".to_string(),
+                ));
+            }
+            if !valid_turn_ids.contains(id.as_str()) {
+                return Err(JudgeError::InvalidResponse(format!(
+                    "evidence_turn_ids contém identificador de turno inexistente na trajetória: `{id}`"
+                )));
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -391,7 +453,9 @@ impl SessionJudge for InferenceSessionJudge {
                 JudgeError::Unavailable(e.to_string())
             })?;
 
-        parse_judge_verdict(&response.content)
+        let verdict = parse_judge_verdict(&response.content)?;
+        verdict.validate_against_trajectory(trajectory)?;
+        Ok(verdict)
     }
 }
 

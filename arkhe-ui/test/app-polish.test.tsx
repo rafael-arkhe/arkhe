@@ -93,6 +93,17 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<DesktopApp />);
 
+    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    if (legacyTab) {
+      click(legacyTab);
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('button[type="submit"]')) break;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+    }
+
     const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.getAttribute('aria-busy')).toBe('true');
     expect(submitButton.querySelector('.app-spinner')).not.toBeNull();

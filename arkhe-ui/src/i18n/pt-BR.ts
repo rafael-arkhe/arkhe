@@ -1041,6 +1041,10 @@ export const PT_BR: MessageCatalog = {
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',
       sidebarEmpty: 'Nenhum modelo inspecionado nesta sessão.',
+      clearModelsButton: 'Limpar',
+      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
+      removeModelAriaLabel: (name: string) => `Remover ${name} da sessão`,
+      dialogFilterName: 'Modelo GGUF',
       inspectFileButton: 'Inspecionar arquivo .gguf',
       inspectingButton: 'Inspecionando…',
       dropzoneHint: 'Ou arraste um arquivo .gguf para esta janela',
@@ -1057,10 +1061,6 @@ export const PT_BR: MessageCatalog = {
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
-      dialogFilterName: 'Modelo GGUF',
-      clearModelsButton: 'Limpar',
-      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
-      removeModelAriaLabel: (modelName: string) => `Remover ${modelName}`,
       staleBannerText:
         'A raiz de confiança ativa ou o JSON de atestação foi alterado. Verifique novamente para atualizar o veredito.',
       reverifyNowButton: 'Verificar novamente',
@@ -1122,25 +1122,27 @@ export const PT_BR: MessageCatalog = {
       attestationPayloadModeLabel: 'Modo de vinculação',
       attestationPayloadFullValue: 'Carga completa (byte a byte)',
       attestationPayloadStreamingValue: 'Resumo em streaming (acima de 256 MiB)',
+      overrideLabel: (source: string) => `Sobrescrita da raiz de confiança deste modelo: ${source}`,
+      overrideFallbackSource: 'arquivo carregado',
+      overrideRevertButton: 'Reverter para o perfil ativo',
+      overrideSaveButton: 'Salvar em Raízes de Confiança',
+      overrideGlobalMutedLabel: 'Perfil global (sobrescrito):',
+      attestationStaleNotice:
+        'Os dados de entrada ou a raiz de confiança mudaram desde a última verificação.',
+      attestationReverifyButton: 'Reverificar agora',
       footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
       footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
       footerChunkInfo: 'Leitura em streaming de 64 KiB',
-      footerBrowserPrefixInfo: 'Prefixo até 2 MiB · SHA-256 completo até 32 MiB',
-      loadSampleButton: 'Carregar modelo GGUF de exemplo',
-      browserEmptyDescription:
-        'Selecione ou arraste um arquivo .gguf para ler o cabeçalho e extrair metadados KV localmente via WASM (até 2 MiB de prefixo). Modelos até 32 MiB também calculam o SHA-256 completo e permitem verificar atestações no navegador.',
-      browserPrefixOnlyBadge: 'Somente prefixo (>32 MiB)',
-      browserPrefixOnlyNotice:
-        'Inspeção por prefixo no navegador (até 2 MiB): este arquivo excede 32 MiB, portanto o resumo SHA-256 completo e a verificação de atestação não foram executados aqui. Use o aplicativo desktop Arkhe ou o arkhe-cli para hash completo em streaming.',
-      browserAttestationUnavailableNote:
-        'A verificação de atestação no navegador está disponível para modelos até 32 MiB. Para arquivos maiores, use o aplicativo desktop Arkhe ou o arkhe-cli.',
+      footerWebChunkInfo: 'Leitura em streaming WASM de 4 MiB',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `Calculando SHA-256 em streaming… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancelar',
+      loadSampleModelButton: 'Carregar modelo de exemplo',
+      exportToolbarAriaLabel: 'Exportar relatório GGUF',
       exportJsonButton: 'Exportar JSON',
       exportCsvButton: 'Exportar CSV',
-      printSummaryButton: 'Imprimir resumo',
-      exportJsonAnnouncement: (filename: string) => `Relatório JSON exportado: ${filename}.`,
-      exportCsvAnnouncement: (filename: string) => `Resumo CSV exportado: ${filename}.`,
-      sampleLoadedAnnouncement: (filename: string) =>
-        `Modelo GGUF de exemplo carregado e inspecionado: ${filename}.`,
+      exportSarifButton: 'Exportar SARIF',
+      exportPrintButton: 'Imprimir',
     },
   },
   intake: {

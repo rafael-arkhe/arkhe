@@ -78,6 +78,11 @@ WILDCARD_CHARS = set("*?[")
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
 PT_PT_FILENAME_RE = re.compile(r"(?:^|[/_.-])pt[-_]pt(?:[/_.-]|$)", re.IGNORECASE)
 MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
+LOCALE_FORMAT_EXTENSIONS = {".ts", ".tsx", ".js", ".mjs", ".html"}
+LOCALE_FORMAT_TEST_DIRS = {"tests", "__tests__", "test", "e2e"}
+LOCALE_FORMAT_CALL_RE = re.compile(
+    r"\.(toLocale(?:Date|Time)?String)\s*\(\s*(?:(['\"])en-US\2\s*(?:,|\))|\))"
+)
 EN_CATALOG_NAMES = {"en.json", "en-us.json", "en_us.json"}
 PT_BR_CATALOG_NAMES = {"pt-br.json", "pt_br.json"}
 
@@ -215,6 +220,7 @@ class GuardConfig:
     docs_language_ignore_globs: tuple[str, ...] = ()
     governed_doc_globs: tuple[str, ...] = ()
     sealed_manifest_paths: tuple[str, ...] = ()
+    parallel_pt_pt_catalogs: tuple[str, ...] = ()
     lexicon_source_extensions: tuple[str, ...] = ()
     lexicon_ignore_globs: tuple[str, ...] = ()
     include_tests_in_lexicon: bool = False
@@ -287,6 +293,7 @@ def validate_guard_config(
         "docsLanguageIgnoreGlobs",
         "governedDocGlobs",
         "sealedManifestPaths",
+        "parallelPtPtCatalogs",
         "lexiconSourceExtensions",
         "lexiconIgnoreGlobs",
         "includeTestsInLexicon",
@@ -332,7 +339,7 @@ def validate_guard_config(
             items.append(item)
         return items
 
-    for path_field in ("glossaryFiles", "sealedManifestPaths"):
+    for path_field in ("glossaryFiles", "sealedManifestPaths", "parallelPtPtCatalogs"):
         rel_paths = _validate_string_list(path_field)
         if rel_paths is None:
             continue
@@ -429,6 +436,9 @@ def load_guard_config(
             ),
             sealed_manifest_paths=tuple(
                 _normalize_rel_pattern(p) for p in raw.get("sealedManifestPaths", [])
+            ),
+            parallel_pt_pt_catalogs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("parallelPtPtCatalogs", [])
             ),
             lexicon_source_extensions=tuple(
                 p.strip().lower() for p in raw.get("lexiconSourceExtensions", [])
@@ -586,6 +596,50 @@ def _is_i18n_file(rel: str) -> bool:
     return any(p in {"i18n", "locales", "locale"} for p in parts[:-1])
 
 
+def _has_valid_pt_br_sibling(fpath: Path, repo_root: Path) -> bool:
+    suffix = fpath.suffix.lower()
+    if not suffix:
+        return False
+    sibling_re = re.compile(rf"^pt[-_]br{re.escape(suffix)}$", re.IGNORECASE)
+    resolved_root = repo_root.resolve()
+    try:
+        candidates = sorted(fpath.parent.iterdir())
+    except OSError:
+        return False
+    for candidate in candidates:
+        if not candidate.is_file() or not sibling_re.match(candidate.name):
+            continue
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(resolved_root):
+            continue
+        raw = _read_text_safe(resolved)
+        if raw is None or not raw.strip():
+            continue
+        if suffix == ".json":
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict) and bool(data):
+                return True
+        else:
+            return True
+    return False
+
+
+def _is_valid_parallel_pt_pt_catalog(
+    fpath: Path,
+    rel: str,
+    repo_root: Path,
+    parallel_catalogs: set[str],
+) -> bool:
+    if rel not in parallel_catalogs:
+        return False
+    if not PT_PT_LOCALE_FILE_RE.match(fpath.name):
+        return False
+    return _has_valid_pt_br_sibling(fpath, repo_root)
+
+
 def _is_test_file(name: str) -> bool:
     lower = name.lower()
     return ".test." in lower or ".spec." in lower or lower.startswith("test_")
@@ -733,6 +787,10 @@ def check_pt_pt_lexicon(
     )
     lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
     include_tests = config.include_tests_in_lexicon if config is not None else False
+    parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
+    auto_sealed_files = _discover_sealed_files(files, repo_root)
+    sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
+    sealed_hashes, manifest_findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
 
     compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
         (
@@ -743,7 +801,7 @@ def check_pt_pt_lexicon(
         for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
     ]
 
-    findings: list[Finding] = []
+    findings: list[Finding] = list(manifest_findings)
     scanned = 0
     files_with_violations: set[str] = set()
 
@@ -754,6 +812,8 @@ def check_pt_pt_lexicon(
         if _matches_any_glob(rel, lexicon_ignore_globs):
             continue
         if _is_test_file(fpath.name) and not include_tests:
+            continue
+        if _is_valid_parallel_pt_pt_catalog(fpath, rel, repo_root, parallel_pt_pt_catalogs):
             continue
 
         if PT_PT_FILENAME_RE.search(rel):
@@ -785,6 +845,29 @@ def check_pt_pt_lexicon(
         )
 
         if not (in_html or in_docs or in_i18n or in_source):
+            continue
+
+        if rel in sealed_hashes:
+            expected_sha256, manifest_rel = sealed_hashes[rel]
+            actual_sha256 = _sha256_file(fpath)
+            if actual_sha256 == expected_sha256:
+                continue
+            files_with_violations.add(rel)
+            findings.append(
+                Finding(
+                    rule="sealed-manifest",
+                    file=rel,
+                    line=1,
+                    message=(
+                        f'Selo SHA-256 inválido para "{rel}" (manifesto "{manifest_rel}"); '
+                        f"esperado {expected_sha256}, encontrado {actual_sha256}."
+                    ),
+                    fingerprint=f"sealed-manifest:{rel}",
+                )
+            )
+            continue
+
+        if rel in auto_sealed_files:
             continue
 
         raw = _read_text_safe(fpath)
@@ -864,6 +947,7 @@ def check_i18n_catalogs(
         if config is not None
         else GLOSSARY_SELF_FILES
     )
+    parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
 
     for fpath in files:
         rel = _rel_posix(fpath, repo_root)
@@ -872,7 +956,9 @@ def check_i18n_catalogs(
         if rel in glossary_files:
             continue
 
-        if PT_PT_LOCALE_FILE_RE.match(fpath.name):
+        if PT_PT_LOCALE_FILE_RE.match(fpath.name) and not _is_valid_parallel_pt_pt_catalog(
+            fpath, rel, repo_root, parallel_pt_pt_catalogs
+        ):
             non_ptbr_locale_files += 1
             findings.append(
                 Finding(
@@ -1275,6 +1361,86 @@ def check_docs_language(
     return findings, metrics
 
 
+def _is_locale_format_test_path(rel: str, name: str) -> bool:
+    if _is_test_file(name):
+        return True
+    parts = rel.lower().split("/")[:-1]
+    return any(part in LOCALE_FORMAT_TEST_DIRS for part in parts)
+
+
+def check_locale_format(
+    files: list[Path],
+    repo_root: Path,
+    config: GuardConfig | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
+    """Audita chamadas toLocale*String() sem locale explícito ou com 'en-US' fixo.
+
+    Contrato de Finding emitido:
+      - rule: "locale-format"
+      - file: caminho relativo POSIX a partir de repo_root
+      - line: número da linha (1-indexed) da chamada detectada
+      - message: mensagem explicativa em pt-BR com o método e a correção sugerida
+      - fingerprint: "locale-format:<file>:<method>:<reason>"
+        onde <reason> é "en-US" ou "missing-locale"
+    """
+    _ = config
+    findings: list[Finding] = []
+    scanned = 0
+    files_with_violations: set[str] = set()
+
+    for fpath in files:
+        if fpath.suffix.lower() not in LOCALE_FORMAT_EXTENSIONS:
+            continue
+        if fpath.name.lower().endswith(MINIFIED_JS_SUFFIXES):
+            continue
+        rel = _rel_posix(fpath, repo_root)
+        if any(part in DEFAULT_IGNORED_DIRS for part in rel.split("/")[:-1]):
+            continue
+        if _is_locale_format_test_path(rel, fpath.name):
+            continue
+
+        raw = _read_text_safe(fpath)
+        if raw is None:
+            continue
+
+        scanned += 1
+        for line_no, line in enumerate(raw.splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            for match in LOCALE_FORMAT_CALL_RE.finditer(line):
+                method = match.group(1)
+                has_en_us = match.group(2) is not None
+                reason = "en-US" if has_en_us else "missing-locale"
+                if has_en_us:
+                    message = (
+                        f"Chamada \"{method}('en-US')\" detectada; "
+                        "substitua por 'pt-BR' ou por um formatador sensível ao locale."
+                    )
+                else:
+                    message = (
+                        f'Chamada "{method}()" sem locale explícito detectada; '
+                        "passe 'pt-BR' ou use um formatador sensível ao locale."
+                    )
+                files_with_violations.add(rel)
+                findings.append(
+                    Finding(
+                        rule="locale-format",
+                        file=rel,
+                        line=line_no,
+                        message=message,
+                        fingerprint=f"locale-format:{rel}:{method}:{reason}",
+                    )
+                )
+
+    metrics: dict[str, Any] = {
+        "scannedFiles": scanned,
+        "filesWithViolations": len(files_with_violations),
+        "totalViolations": len(findings),
+    }
+    return findings, metrics
+
+
 def load_baseline(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
@@ -1314,6 +1480,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-pt-pt-lexicon", type=_parse_bool, default=True)
     parser.add_argument("--check-i18n-catalogs", type=_parse_bool, default=True)
     parser.add_argument("--check-docs-language", type=_parse_bool, default=True)
+    parser.add_argument("--check-locale-format", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-regression", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-stale-baseline", type=_parse_bool, default=False)
     parser.add_argument("--exclude-paths", type=str, default="")
@@ -1383,8 +1550,21 @@ def main(argv: list[str] | None = None) -> int:
         all_findings.extend(f_docs)
         metrics["docs"] = m_docs
 
+    if args.check_locale_format:
+        f_locale, m_locale = check_locale_format(files, repo_root, guard_config)
+        all_findings.extend(f_locale)
+        metrics["localeFormat"] = m_locale
+
     all_findings.sort(key=lambda f: (f.file, f.line, f.rule, f.fingerprint))
-    current_fingerprints = {f.fingerprint for f in all_findings}
+    deduped_findings: list[Finding] = []
+    seen_fingerprints: set[str] = set()
+    for finding in all_findings:
+        if finding.fingerprint in seen_fingerprints:
+            continue
+        seen_fingerprints.add(finding.fingerprint)
+        deduped_findings.append(finding)
+    all_findings = deduped_findings
+    current_fingerprints = seen_fingerprints
 
     if args.update_baseline:
         if args.baseline is None:
@@ -1455,6 +1635,11 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  i18n coverage: {metrics['i18n']['translatedKeys']}/{metrics['i18n']['sourceKeys']} "
             f"({metrics['i18n']['coveragePct']}%), non-pt-BR locale files={metrics['i18n']['nonPtBrLocaleFiles']}"
+        )
+    if "localeFormat" in metrics:
+        print(
+            f"  Locale format pt-BR: scanned={metrics['localeFormat']['scannedFiles']} "
+            f"violations={metrics['localeFormat']['totalViolations']}"
         )
 
     if (len(regressions) > 0 and args.fail_on_regression) or stale_failed:

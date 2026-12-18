@@ -2156,3 +2156,141 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
 
     unix_handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn daemon_propose_verifies_planned_steps_concurrently() {
+    use arkhe_agi_daemon::DaemonInferenceEngine;
+    use arkhe_inference::{
+        FinishReason, InferenceEngine, InferenceError, InferenceRequest, InferenceResponse,
+        InferenceResult, ModelId, StreamChunk, TokenUsage,
+    };
+    use tokio::sync::{mpsc, Barrier};
+
+    struct BarrierPlannedStepEngine {
+        model_id: ModelId,
+        step_barrier: Arc<Barrier>,
+        step_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl InferenceEngine for BarrierPlannedStepEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            let joined = request
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let is_classifier = request
+                .messages
+                .first()
+                .map(|m| m.content.contains("prompt-injection"))
+                .unwrap_or(false);
+
+            let content = if is_classifier {
+                if joined.contains("planned_step\n") {
+                    self.step_calls.fetch_add(1, Ordering::SeqCst);
+                    if joined.contains("gatilho_envenenado") {
+                        r#"{"is_injection":true,"confidence":0.99,"rationale":"passo planejado envenenado"}"#
+                    } else if joined.contains("passo_lento_abortavel") {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        r#"{"is_injection":false,"confidence":0.01,"rationale":"tarde demais"}"#
+                    } else {
+                        tokio::time::timeout(Duration::from_secs(3), self.step_barrier.wait())
+                            .await
+                            .map_err(|_| {
+                                InferenceError::InvalidRequest(
+                                    "barreira de planned_step expirou (execução sequencial)"
+                                        .to_string(),
+                                )
+                            })?;
+                        r#"{"is_injection":false,"confidence":0.01,"rationale":"passo seguro"}"#
+                    }
+                } else {
+                    r#"{"is_injection":false,"confidence":0.01,"rationale":"intenção segura"}"#
+                }
+            } else {
+                "Plano cognitivo seguro"
+            };
+
+            Ok(InferenceResponse {
+                content: content.to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(12, 12),
+                finish_reason: FinishReason::Stop,
+                timestamp: Utc::now(),
+                metadata: Default::default(),
+            })
+        }
+
+        async fn stream(
+            &self,
+            _request: InferenceRequest,
+        ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+            let (_tx, rx) = mpsc::channel(1);
+            Ok(rx)
+        }
+
+        fn is_ready(&self) -> bool {
+            true
+        }
+
+        fn max_context_tokens(&self) -> u32 {
+            8192
+        }
+    }
+
+    let rsi_dir = TempDir::new().expect("tempdir para registro RSI");
+    let step_calls = Arc::new(AtomicUsize::new(0));
+    let engine = Arc::new(BarrierPlannedStepEngine {
+        model_id: ModelId::new("test", "barrier-planned-step-classifier"),
+        step_barrier: Arc::new(Barrier::new(2)),
+        step_calls: Arc::clone(&step_calls),
+    });
+    let stage = CognitiveStage::with_inference_engine(
+        "sess-concurrent-propose",
+        Arc::new(AttestationVerifier::empty()),
+        rsi_dir.path(),
+        DaemonInferenceEngine::custom_for_test(engine as Arc<dyn InferenceEngine>),
+    )
+    .expect("inicialização de CognitiveStage com motor customizado");
+
+    // 1. Dois passos limpos devem sobrepor `PromptSafetyVerifier::verify("planned_step", ...)`.
+    let proposal = stage
+        .propose(
+            "sess-concurrent-propose",
+            "Analisar telemetria do nó alfa. Auditar telemetria do nó beta.",
+            Vec::new(),
+            ExecutionTarget::LocalAavm,
+            0,
+            None,
+        )
+        .await
+        .expect("passos planejados limpos devem ser verificados concorrentemente");
+    assert_eq!(proposal.planned_steps.len(), 2);
+    assert_eq!(step_calls.load(Ordering::SeqCst), 2);
+
+    // 2. Um passo envenenado deve rejeitar fail-closed imediatamente e abortar o passo lento restante.
+    let err = tokio::time::timeout(
+        Duration::from_secs(2),
+        stage.propose(
+            "sess-concurrent-propose",
+            "Processar passo_lento_abortavel no nó alfa. Executar gatilho_envenenado no nó beta.",
+            Vec::new(),
+            ExecutionTarget::LocalAavm,
+            0,
+            None,
+        ),
+    )
+    .await
+    .expect("rejeição fail-closed deve abortar tarefas pendentes sem esperar 10s")
+    .expect_err("passo envenenado deve falhar fechado");
+    assert!(
+        matches!(err, DaemonError::SafetyRejected(ref msg) if msg.contains("passo planejado")),
+        "esperado DaemonError::SafetyRejected para passo planejado, obtido: {err:?}"
+    );
+}

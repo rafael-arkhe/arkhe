@@ -18,8 +18,6 @@
  * como no lado Rust, para que o teste não seja a implementação a concordar
  * consigo mesma.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // `vi.hoisted` e não `const` no escopo do ficheiro: as fábricas do `vi.mock` são
@@ -29,7 +27,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   isTauri: vi.fn(),
-  open: vi.fn(),
+  listen: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -37,44 +35,38 @@ vi.mock('@tauri-apps/api/core', () => ({
   isTauri: mocks.isTauri,
 }));
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({
-  open: mocks.open,
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: mocks.listen,
 }));
 
 import { EN } from '../i18n/en';
+import { PT_PT } from '../i18n/pt-PT';
 import {
-  BROWSER_GGUF_PREFIX_BYTES,
-  inspectGgufBrowserFile,
+  ARKHE_GGUF_PATH_NOT_APPROVED,
+  GGUF_DRAG_DROP_EVENT,
+  inspectGgufFile,
   inspectGgufModel,
   nativeInspectionAvailable,
   parseInspection,
   parseModelAttestationReport,
   pickGgufModelFile,
-  verifyBrowserModelAttestation,
+  subscribeGgufFileDrop,
   verifyModelAttestation,
 } from './gguf-adapter';
-import {
-  createSampleGgufFile,
-  getSampleGgufBytes,
-  SAMPLE_GGUF_ATTESTATION_JSON,
-  SAMPLE_GGUF_FILENAME,
-  SAMPLE_GGUF_TRUST_ROOT_JSON,
-} from './gguf-demo-fixture';
-import {
-  buildGgufExportFilename,
-  serializeGgufInspectionToCsv,
-  serializeGgufInspectionToJson,
-} from './gguf-export';
-import { initVerifyFromBytes, type VerifyApi } from './verify-adapter';
+import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
+import { createVerifyWorkerHandler, type GgufStreamInspectorLike } from './verify-worker';
+import { createWorkerVerifyApi, type WorkerLike } from './verify-worker-supervisor';
 
-const CAMINHO = 'C:/modelos/arkhe.gguf';
+const HANDLE = 'gguf-0000000000000001-deadbeefcafebabe';
+const DISPLAY_NAME = 'arkhe.gguf';
 
 /** `SHA-256("")`, do NIST — a mesma constante que o teste de `src-tauri`. */
 const SHA256_VAZIO = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 /** Uma resposta com a forma que `ModelInspection` (Rust) serializa. */
 const RESPOSTA_VALIDA = {
-  path: CAMINHO,
+  handle: HANDLE,
+  path: DISPLAY_NAME,
   bytes: 217204,
   digest_hex: SHA256_VAZIO,
   header: {
@@ -91,7 +83,7 @@ const RESPOSTA_VALIDA = {
 beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
-  mocks.open.mockReset();
+  mocks.listen.mockReset();
 });
 
 describe('inspectGgufModel — dentro do Tauri', () => {
@@ -99,21 +91,19 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     mocks.isTauri.mockReturnValue(true);
   });
 
-  it('chama `inspect_gguf_model` com o caminho e devolve a inspecção', async () => {
+  it('chama `inspect_gguf_model` com o handle opaco e devolve a inspeção', async () => {
     mocks.invoke.mockResolvedValue(RESPOSTA_VALIDA);
 
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
 
-    // O nome do comando e a chave do argumento têm de ser exactamente os que o
-    // `#[tauri::command] fn inspect_gguf_model(path: String)` espera: um `path`
-    // mal escrito não é um erro de tipo, é uma rejeição em tempo de execução.
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(mocks.invoke).toHaveBeenCalledWith('inspect_gguf_model', { path: CAMINHO });
+    expect(mocks.invoke).toHaveBeenCalledWith('inspect_gguf_model', { handle: HANDLE });
 
     expect(resultado).toEqual({
       kind: 'inspected',
       inspection: {
-        path: CAMINHO,
+        handle: HANDLE,
+        path: DISPLAY_NAME,
         bytes: 217204,
         digest_hex: SHA256_VAZIO,
         header: {
@@ -129,19 +119,31 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     });
   });
 
-  it('o eco do `path` é o que foi pedido — a correlação de respostas é possível', async () => {
-    mocks.invoke.mockResolvedValue({ ...RESPOSTA_VALIDA, path: CAMINHO });
+  it('propaga `[ARKHE_GGUF_PATH_NOT_APPROVED]` quando o handle não é aprovado pelo backend', async () => {
+    mocks.invoke.mockRejectedValue(
+      `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
+    );
 
-    const resultado = await inspectGgufModel(CAMINHO);
-    expect(resultado.kind === 'inspected' && resultado.inspection.path).toBe(CAMINHO);
+    const resultado = await inspectGgufModel('/etc/passwd');
+
+    expect(mocks.invoke).toHaveBeenCalledWith('inspect_gguf_model', { handle: '/etc/passwd' });
+    expect(resultado.kind).toBe('failed');
+    if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(resultado.message).toContain(`[${ARKHE_GGUF_PATH_NOT_APPROVED}]`);
+  });
+
+  it('o eco do `handle` e do `path` permite correlacionar respostas', async () => {
+    mocks.invoke.mockResolvedValue({ ...RESPOSTA_VALIDA, handle: HANDLE, path: DISPLAY_NAME });
+
+    const resultado = await inspectGgufModel(HANDLE);
+    expect(resultado.kind === 'inspected' && resultado.inspection.handle).toBe(HANDLE);
+    expect(resultado.kind === 'inspected' && resultado.inspection.path).toBe(DISPLAY_NAME);
   });
 
   it('conteúdo inválido é um RESULTADO, não uma falha — digest e cabeçalho separados', async () => {
-    // O caso do ficheiro truncado: digest calculável, cabeçalho recusado. O
-    // comando só devolve `Err` quando a leitura falha; isso tem de sobreviver à
-    // fronteira do IPC em vez de colapsar num erro genérico.
     mocks.invoke.mockResolvedValue({
-      path: CAMINHO,
+      handle: HANDLE,
+      path: DISPLAY_NAME,
       bytes: 16,
       digest_hex: SHA256_VAZIO,
       header: {
@@ -155,28 +157,24 @@ describe('inspectGgufModel — dentro do Tauri', () => {
       },
     });
 
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
 
     expect(resultado.kind).toBe('inspected');
     if (resultado.kind !== 'inspected') throw new Error('esperava `inspected`');
 
     expect(resultado.inspection.header.ok).toBe(false);
-    // O digest existe e é mostrado apesar de o cabeçalho ter falhado.
     expect(resultado.inspection.digest_hex).toBe(SHA256_VAZIO);
     expect(resultado.inspection.header.error).toContain('magic');
-    // `null` é "ausente", não zero.
     expect(resultado.inspection.header.version).toBeNull();
     expect(resultado.inspection.header.tensor_count).toBeNull();
   });
 
-  it('o `Err` do comando chega como STRING e vira `failed`, não uma excepção', async () => {
-    // É o que o Rust produz numa falha de leitura:
-    // `Err(format!("não foi possível ler {path}: {err}"))`.
+  it('o `Err` do comando chega como STRING e vira `failed`, não uma exceção', async () => {
     mocks.invoke.mockRejectedValue(
-      `não foi possível ler ${CAMINHO}: o sistema não consegue encontrar o ficheiro`,
+      `não foi possível ler ${DISPLAY_NAME}: o sistema não consegue encontrar o arquivo`,
     );
 
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
 
     expect(resultado.kind).toBe('failed');
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
@@ -184,12 +182,11 @@ describe('inspectGgufModel — dentro do Tauri', () => {
   });
 
   it('uma resposta com forma inesperada é `failed` — nada é adivinhado', async () => {
-    mocks.invoke.mockResolvedValue({ path: CAMINHO, header: {} });
+    mocks.invoke.mockResolvedValue({ handle: HANDLE, path: DISPLAY_NAME, header: {} });
 
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
 
     expect(resultado.kind).toBe('failed');
-    // O ponto: não devolve `bytes: 0` nem um digest vazio como se fossem medidos.
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
     expect(resultado.message).toContain('forma declarada');
     expect(resultado.message).not.toContain('`');
@@ -200,7 +197,7 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     const controller = new AbortController();
     controller.abort();
 
-    const resultado = await inspectGgufModel(CAMINHO, { signal: controller.signal });
+    const resultado = await inspectGgufModel(HANDLE, { signal: controller.signal });
 
     expect(resultado).toEqual({ kind: 'cancelled' });
     expect(mocks.invoke).not.toHaveBeenCalled();
@@ -215,13 +212,12 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     );
 
     const controller = new AbortController();
-    const pending = inspectGgufModel(CAMINHO, { signal: controller.signal, timeoutMs: 30_000 });
+    const pending = inspectGgufModel(HANDLE, { signal: controller.signal, timeoutMs: 30_000 });
     controller.abort();
 
     const resultado = await pending;
     expect(resultado).toEqual({ kind: 'cancelled' });
 
-    // Resolver tarde não altera o resultado nem lança erro.
     resolveInvoke(RESPOSTA_VALIDA);
     await Promise.resolve();
   });
@@ -236,7 +232,7 @@ describe('inspectGgufModel — dentro do Tauri', () => {
         }),
       );
 
-      const pending = inspectGgufModel(CAMINHO, { timeoutMs: 5000 });
+      const pending = inspectGgufModel(HANDLE, { timeoutMs: 5000 });
       await vi.advanceTimersByTimeAsync(5000);
 
       const resultado = await pending;
@@ -260,30 +256,25 @@ describe('inspectGgufModel — fora do Tauri', () => {
   });
 
   it('devolve `unavailable` e NÃO chama o `invoke`', async () => {
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
 
     expect(resultado).toEqual({ kind: 'unavailable' });
-    // A asserção que importa: o `invoke` desreferencia
-    // `window.__TAURI_INTERNALS__` e lançaria no navegador. A guarda é o que
-    // impede que a app quebre fora do Tauri — e é isso que aqui se mede.
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
-  it('não lança: o caminho de degradação é um valor, não uma excepção', async () => {
-    await expect(inspectGgufModel(CAMINHO)).resolves.toEqual({ kind: 'unavailable' });
+  it('não lança: o caminho de degradação é um valor, não uma exceção', async () => {
+    await expect(inspectGgufModel(HANDLE)).resolves.toEqual({ kind: 'unavailable' });
   });
 
   it('`unavailable` não é `failed` — não há erro nenhum a reportar', async () => {
-    const resultado = await inspectGgufModel(CAMINHO);
+    const resultado = await inspectGgufModel(HANDLE);
     expect(resultado.kind).not.toBe('failed');
   });
 
-  it('`nativeInspectionAvailable()` reflecte o runtime, sem cache', () => {
+  it('`nativeInspectionAvailable()` reflete o runtime, sem cache', () => {
     expect(nativeInspectionAvailable()).toBe(false);
 
     mocks.isTauri.mockReturnValue(true);
-    // Lido em tempo de chamada: se fosse capturado numa constante de módulo,
-    // isto continuaria `false`.
     expect(nativeInspectionAvailable()).toBe(true);
   });
 });
@@ -351,47 +342,54 @@ const RELATORIO_LIGADO_VALIDO = {
 };
 
 describe('pickGgufModelFile', () => {
-  it('devolve `unavailable` fora do Tauri sem chamar o plugin de diálogo', async () => {
+  it('devolve `unavailable` fora do Tauri sem chamar o IPC', async () => {
     mocks.isTauri.mockReturnValue(false);
     await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'unavailable' });
-    expect(mocks.open).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
-  it('abre diálogo filtrado para .gguf e devolve o caminho seleccionado', async () => {
+  it('invoca `pick_gguf_model` no backend e devolve `ModelSelection` com handle opaco', async () => {
     mocks.isTauri.mockReturnValue(true);
-    mocks.open.mockResolvedValue('/modelos/arkhe.gguf');
+    mocks.invoke.mockResolvedValue({ handle: HANDLE, display_name: DISPLAY_NAME });
 
     const resultado = await pickGgufModelFile();
-    expect(mocks.open).toHaveBeenCalledWith({
-      multiple: false,
-      directory: false,
-      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+    expect(mocks.invoke).toHaveBeenCalledWith('pick_gguf_model', {
+      filterName: 'Modelo GGUF',
     });
-    expect(resultado).toEqual({ kind: 'selected', path: '/modelos/arkhe.gguf' });
+    expect(resultado).toEqual({
+      kind: 'selected',
+      selection: { handle: HANDLE, display_name: DISPLAY_NAME },
+    });
   });
 
-  it('usa o rótulo localizado do catálogo EN no filtro do diálogo nativo', async () => {
+  it('usa o rótulo de filtro localizado do catálogo activo (EN e pt-PT)', async () => {
     mocks.isTauri.mockReturnValue(true);
-    mocks.open.mockResolvedValue('/models/llama.gguf');
+    mocks.invoke.mockResolvedValue({ handle: HANDLE, display_name: 'llama.gguf' });
 
     const resultado = await pickGgufModelFile({ catalog: EN });
-    expect(mocks.open).toHaveBeenCalledWith({
-      multiple: false,
-      directory: false,
-      filters: [{ name: 'GGUF model', extensions: ['gguf'] }],
+    expect(mocks.invoke).toHaveBeenLastCalledWith('pick_gguf_model', {
+      filterName: 'GGUF model',
     });
-    expect(resultado).toEqual({ kind: 'selected', path: '/models/llama.gguf' });
+    expect(resultado).toEqual({
+      kind: 'selected',
+      selection: { handle: HANDLE, display_name: 'llama.gguf' },
+    });
+
+    await pickGgufModelFile({ catalog: PT_PT });
+    expect(mocks.invoke).toHaveBeenLastCalledWith('pick_gguf_model', {
+      filterName: 'Modelo GGUF',
+    });
   });
 
   it('devolve `cancelled` quando o diálogo é cancelado', async () => {
     mocks.isTauri.mockReturnValue(true);
-    mocks.open.mockResolvedValue(null);
+    mocks.invoke.mockResolvedValue(null);
     await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'cancelled' });
   });
 
-  it('devolve `failed` quando o plugin rejeita', async () => {
+  it('devolve `failed` quando o backend rejeita', async () => {
     mocks.isTauri.mockReturnValue(true);
-    mocks.open.mockRejectedValue(new Error('dialog blocked'));
+    mocks.invoke.mockRejectedValue(new Error('dialog blocked'));
     await expect(pickGgufModelFile()).resolves.toEqual({
       kind: 'failed',
       message: 'dialog blocked',
@@ -399,38 +397,97 @@ describe('pickGgufModelFile', () => {
   });
 });
 
+describe('subscribeGgufFileDrop', () => {
+  it('escuta o evento nativo `arkhe://gguf-file-drop` e entrega `ModelSelection` ao onDrop', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    const unlistenSpy = vi.fn();
+    let capturedHandler: ((event: { payload: unknown }) => void) | null = null;
+    mocks.listen.mockImplementation(async (_eventName, cb) => {
+      capturedHandler = cb as (event: { payload: unknown }) => void;
+      return unlistenSpy;
+    });
+
+    const onEnter = vi.fn();
+    const onLeave = vi.fn();
+    const onDrop = vi.fn();
+    const onError = vi.fn();
+
+    const unsubscribe = subscribeGgufFileDrop({ onEnter, onLeave, onDrop, onError });
+    await Promise.resolve();
+
+    expect(mocks.listen).toHaveBeenCalledWith(GGUF_DRAG_DROP_EVENT, expect.any(Function));
+    expect(capturedHandler).not.toBeNull();
+
+    const emit = capturedHandler as unknown as (event: { payload: unknown }) => void;
+    emit({ payload: { type: 'enter' } });
+    expect(onEnter).toHaveBeenCalledTimes(1);
+
+    emit({
+      payload: {
+        type: 'drop',
+        selection: { handle: HANDLE, display_name: DISPLAY_NAME },
+      },
+    });
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onDrop).toHaveBeenCalledWith({ handle: HANDLE, display_name: DISPLAY_NAME });
+
+    emit({
+      payload: {
+        type: 'error',
+        message: '[ARKHE_GGUF_NOT_REGULAR_FILE] não é arquivo regular',
+      },
+    });
+    expect(onError).toHaveBeenCalledWith('[ARKHE_GGUF_NOT_REGULAR_FILE] não é arquivo regular');
+
+    unsubscribe();
+    expect(unlistenSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('verifyModelAttestation', () => {
   it('devolve `unavailable` fora do Tauri sem chamar `invoke`', async () => {
     mocks.isTauri.mockReturnValue(false);
-    await expect(verifyModelAttestation(CAMINHO, '{}', '[]')).resolves.toEqual({
+    await expect(verifyModelAttestation(HANDLE, '{}', '[]')).resolves.toEqual({
       kind: 'unavailable',
     });
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
-  it('invoca `verify_model_attestation` com argumentos camelCase e devolve `verified`', async () => {
+  it('invoca `verify_model_attestation` com handle opaco e argumentos camelCase e devolve `verified`', async () => {
     mocks.isTauri.mockReturnValue(true);
     mocks.invoke.mockResolvedValue(RELATORIO_LIGADO_VALIDO);
 
-    const resultado = await verifyModelAttestation(CAMINHO, '{"a":1}', '["ff"]');
+    const resultado = await verifyModelAttestation(HANDLE, '{"a":1}', '["ff"]');
     expect(mocks.invoke).toHaveBeenCalledWith('verify_model_attestation', {
-      path: CAMINHO,
+      handle: HANDLE,
       attestationJson: '{"a":1}',
       trustRootJson: '["ff"]',
     });
     expect(resultado).toEqual({ kind: 'verified', report: RELATORIO_LIGADO_VALIDO });
   });
 
+  it('propaga `[ARKHE_GGUF_PATH_NOT_APPROVED]` quando o handle não é aprovado pelo backend', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockRejectedValueOnce(
+      `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
+    );
+
+    const resultado = await verifyModelAttestation('/etc/shadow', '{}', '[]');
+    expect(resultado.kind).toBe('failed');
+    if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(resultado.message).toContain(`[${ARKHE_GGUF_PATH_NOT_APPROVED}]`);
+  });
+
   it('devolve `failed` quando o comando rejeita ou a forma diverge', async () => {
     mocks.isTauri.mockReturnValue(true);
-    mocks.invoke.mockRejectedValueOnce('ficheiro excede o limite');
-    await expect(verifyModelAttestation(CAMINHO, '{}', '[]')).resolves.toEqual({
+    mocks.invoke.mockRejectedValueOnce('arquivo excede o limite');
+    await expect(verifyModelAttestation(HANDLE, '{}', '[]')).resolves.toEqual({
       kind: 'failed',
-      message: 'ficheiro excede o limite',
+      message: 'arquivo excede o limite',
     });
 
     mocks.invoke.mockResolvedValueOnce({ ok: true });
-    const malformado = await verifyModelAttestation(CAMINHO, '{}', '[]');
+    const malformado = await verifyModelAttestation(HANDLE, '{}', '[]');
     expect(malformado.kind).toBe('failed');
     if (malformado.kind === 'failed') {
       expect(malformado.message).toContain('forma declarada');
@@ -486,7 +543,8 @@ describe('parseModelAttestationReport', () => {
 describe('parseInspection metadata fields', () => {
   it('aceita metadata_entries, metadata_truncated e metadata_error válidos', () => {
     const parsed = parseInspection({
-      path: CAMINHO,
+      handle: HANDLE,
+      path: DISPLAY_NAME,
       bytes: 4096,
       digest_hex: 'aa'.repeat(32),
       header: {
@@ -513,7 +571,8 @@ describe('parseInspection metadata fields', () => {
 
   it('recusa metadata_entries ou metadata_truncated malformados', () => {
     const base = {
-      path: CAMINHO,
+      handle: HANDLE,
+      path: DISPLAY_NAME,
       bytes: 28,
       digest_hex: 'aa'.repeat(32),
       header: {
@@ -533,135 +592,258 @@ describe('parseInspection metadata fields', () => {
   });
 });
 
-describe('inspectGgufBrowserFile, sample fixture e exportação JSON/CSV', () => {
-  it('lê no máximo 2 MiB via File.slice() para modelos >32 MiB e devolve digest_hex: null (prefix_only)', async () => {
-    const sliceSpy = vi.fn((start?: number, end?: number) => {
-      const length = Math.max(0, (end ?? 0) - (start ?? 0));
-      return new Blob([new Uint8Array(Math.min(length, 32))]);
-    });
-    const fakeLargeFile = {
-      name: 'llama-70b-q4.gguf',
-      size: 4 * 1024 * 1024 * 1024,
-      slice: sliceSpy,
-    };
-
-    const inspectGgufPrefix = vi.fn().mockResolvedValue({
-      bytes: fakeLargeFile.size,
-      inspection_scope: 'prefix_only',
-      digest_hex: null,
-      header: {
-        ok: true,
-        magic_ok: true,
-        available_bytes: BROWSER_GGUF_PREFIX_BYTES,
-        version: 3,
-        tensor_count: 724,
-        metadata_kv_count: 28,
-        error: null,
-      },
-      metadata_entries: [
-        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
-      ],
-      metadata_truncated: false,
-      metadata_error: null,
-    });
-
-    const fakeApi: VerifyApi = {
-      verifyAttestation: vi.fn(),
-      verifyOvbBundle: vi.fn(),
-      tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: vi.fn(),
-      inspectGgufPrefix,
-      dispose: vi.fn(),
-    };
-
-    const result = await inspectGgufBrowserFile(fakeLargeFile, fakeApi);
-    expect(sliceSpy).toHaveBeenCalledTimes(1);
-    expect(sliceSpy).toHaveBeenCalledWith(0, BROWSER_GGUF_PREFIX_BYTES);
-    expect(inspectGgufPrefix).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
-      fakeLargeFile.size,
-      undefined,
-      expect.objectContaining({ transfer: true }),
-    );
-    expect(result.kind).toBe('inspected');
-    if (result.kind === 'inspected') {
-      expect(result.inspection.inspection_scope).toBe('prefix_only');
-      expect(result.inspection.digest_hex).toBeNull();
-      expect(result.inspection.header.version).toBe(3);
-      expect(result.inspection.metadata_entries).toHaveLength(1);
-    }
+/**
+ * Cria um par `WorkerLike` em memória ligado a `createVerifyWorkerHandler` para
+ * testar o protocolo de streaming GGUF (backpressure, progresso, cancelamento e
+ * libertação do handle WASM) sem precisar de Worker real do browser.
+ */
+function createInMemoryGgufWorker(options: {
+  inspectorFactory: () => GgufStreamInspectorLike;
+  verifyGgufAttestationDigest?: (
+    headerJson: string,
+    modelDigestHex: string,
+    modelBytes: number,
+    attestationJson: string,
+    trustRootJson: string,
+  ) => string;
+  onRequest?: (request: VerifyWorkerRequest, transfer?: Transferable[]) => void;
+}) {
+  const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
+  const handler = createVerifyWorkerHandler({
+    initWasm: async () => {},
+    verifyAttestation: () => '{}',
+    createGgufStreamInspector: options.inspectorFactory,
+    verifyGgufAttestationDigest: options.verifyGgufAttestationDigest,
+    postMessage: (message) => {
+      queueMicrotask(() => {
+        const event = { data: message } as MessageEvent<VerifyWorkerResponse>;
+        for (const listener of messageListeners) {
+          listener(event);
+        }
+      });
+    },
   });
 
-  it('inspeciona e verifica criptograficamente o modelo GGUF v3 de exemplo no WASM real e exporta JSON/CSV', async () => {
-    const wasmBytes = readFileSync(
-      resolve(__dirname, '../../packages/verify-wasm/dist/arkhe_verify_wasm_bg.wasm'),
+  const worker: WorkerLike = {
+    postMessage(message, transfer) {
+      options.onRequest?.(message, transfer);
+      void handler(message);
+    },
+    terminate() {
+      messageListeners.clear();
+    },
+    addEventListener(type, listener) {
+      if (type === 'message') {
+        messageListeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      }
+    },
+    removeEventListener(type, listener) {
+      if (type === 'message') {
+        messageListeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      }
+    },
+  };
+
+  return worker;
+}
+
+describe('inspectGgufFile (browser streaming via Web Worker)', () => {
+  beforeEach(() => {
+    mocks.invoke.mockReset();
+    mocks.isTauri.mockReset();
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('transmite blocos sequencialmente com backpressure (<= 1 bloco em voo), emite progresso e chama free()', async () => {
+    let processed = 0;
+    const freeSpy = vi.fn();
+    let inFlightChunks = 0;
+    let maxInFlightChunks = 0;
+    const requests: VerifyWorkerRequest['type'][] = [];
+    const transferredCounts: number[] = [];
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk(chunk: Uint8Array) {
+            processed += chunk.byteLength;
+            inFlightChunks = Math.max(0, inFlightChunks - 1);
+            return processed;
+          },
+          bytes_processed() {
+            return processed;
+          },
+          finalize_json() {
+            return JSON.stringify({
+              bytes: processed,
+              digest_hex: SHA256_VAZIO,
+              header: RESPOSTA_VALIDA.header,
+              metadata_entries: [
+                {
+                  key: 'general.architecture',
+                  value_type: 'string',
+                  value: 'llama',
+                  truncated: false,
+                },
+              ],
+              metadata_truncated: false,
+              metadata_error: null,
+            });
+          },
+          free: freeSpy,
+        }),
+        onRequest(req, transfer) {
+          requests.push(req.type);
+          if (req.type === 'gguf-stream-chunk') {
+            inFlightChunks += 1;
+            maxInFlightChunks = Math.max(maxInFlightChunks, inFlightChunks);
+            transferredCounts.push(transfer?.length ?? 0);
+          }
+        },
+      }),
     );
-    const syncWasm = initVerifyFromBytes(wasmBytes);
 
-    const api: VerifyApi = {
-      verifyAttestation: async (att, root) => syncWasm.verifyAttestation(att, root),
-      verifyOvbBundle: async (bytes, root, opts) =>
-        syncWasm.verifyOvbBundle(
-          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
-          root,
-          typeof opts === 'string' ? opts : opts?.locale,
-        ),
-      tamperOvbReceiptByte: async (bytes, idx) =>
-        syncWasm.tamperOvbReceiptByte(
-          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
-          idx,
-        ),
-      validateTrustRoot: async (root) => syncWasm.validateTrustRoot(root),
-      inspectGgufPrefix: async (prefixBytes, totalBytes) =>
-        syncWasm.inspectGgufPrefix(prefixBytes, totalBytes),
-      dispose: () => undefined,
-    };
+    const payload = new Uint8Array(200);
+    payload.fill(0x41);
+    const file = new File([payload], 'demo.gguf', { type: 'application/octet-stream' });
+    const progressEvents: Array<{ bytesProcessed: number; totalBytes: number }> = [];
 
-    const sampleFile = createSampleGgufFile();
-    expect(sampleFile.name).toBe(SAMPLE_GGUF_FILENAME);
+    const result = await inspectGgufFile(file, {
+      verifyApi: api,
+      chunkSizeBytes: 64,
+      onProgress: (p) => progressEvents.push(p),
+    });
 
-    const inspected = await inspectGgufBrowserFile(sampleFile, api);
-    expect(inspected.kind).toBe('inspected');
-    if (inspected.kind !== 'inspected') return;
+    api.dispose();
 
-    expect(inspected.inspection.inspection_scope).toBe('full_file');
-    expect(inspected.inspection.digest_hex).toMatch(/^[0-9a-f]{64}$/);
-    expect(inspected.inspection.header.ok).toBe(true);
-    expect(inspected.inspection.header.version).toBe(3);
-    expect(inspected.inspection.metadata_entries?.length).toBe(4);
+    expect(result.kind).toBe('inspected');
+    if (result.kind === 'inspected') {
+      expect(result.inspection.path).toBe('demo.gguf');
+      expect(result.inspection.bytes).toBe(200);
+      expect(result.inspection.digest_hex).toBe(SHA256_VAZIO);
+      expect(result.inspection.metadata_entries).toHaveLength(1);
+    }
+    expect(maxInFlightChunks).toBe(1);
+    expect(transferredCounts).toEqual([1, 1, 1, 1]);
+    expect(progressEvents.map((p) => p.bytesProcessed)).toEqual([0, 64, 128, 192, 200]);
+    expect(requests.filter((r) => r === 'gguf-stream-chunk')).toHaveLength(4);
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
 
-    const verified = await verifyBrowserModelAttestation(
-      inspected.inspection,
-      getSampleGgufBytes(),
-      SAMPLE_GGUF_ATTESTATION_JSON,
-      SAMPLE_GGUF_TRUST_ROOT_JSON,
-      api,
+  it('cancela a meio do streaming via AbortSignal, envia gguf-stream-cancel e chama free()', async () => {
+    let processed = 0;
+    const freeSpy = vi.fn();
+    const requestTypes: VerifyWorkerRequest['type'][] = [];
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk(chunk: Uint8Array) {
+            processed += chunk.byteLength;
+            return processed;
+          },
+          bytes_processed() {
+            return processed;
+          },
+          finalize_json() {
+            return JSON.stringify({
+              bytes: processed,
+              digest_hex: SHA256_VAZIO,
+              header: RESPOSTA_VALIDA.header,
+              metadata_entries: [],
+              metadata_truncated: false,
+              metadata_error: null,
+            });
+          },
+          free: freeSpy,
+        }),
+        onRequest(req) {
+          requestTypes.push(req.type);
+        },
+      }),
     );
-    expect(verified.kind).toBe('verified');
-    if (verified.kind !== 'verified') return;
 
-    expect(verified.report.ok).toBe(true);
-    expect(verified.report.link?.ok).toBe(true);
-    expect(verified.report.payload_is_model).toBe(true);
-    expect(verified.report.attestation.ok).toBe(true);
+    const payload = new Uint8Array(256);
+    const file = new File([payload], 'cancel.gguf');
+    const controller = new AbortController();
 
-    const jsonText = serializeGgufInspectionToJson(inspected.inspection, verified.report);
-    const parsedJson = JSON.parse(jsonText) as Record<string, unknown>;
-    expect(parsedJson.path).toBe(SAMPLE_GGUF_FILENAME);
-    expect(parsedJson.inspection_scope).toBe('full_file');
-    expect(parsedJson.digest_hex).toBe(inspected.inspection.digest_hex);
-    expect(parsedJson.header).toBeDefined();
-    expect(Array.isArray(parsedJson.metadata_entries)).toBe(true);
-    expect((parsedJson.attestation_report as { ok?: boolean } | null)?.ok).toBe(true);
+    const result = await inspectGgufFile(file, {
+      verifyApi: api,
+      chunkSizeBytes: 64,
+      signal: controller.signal,
+      onProgress: (p) => {
+        if (p.bytesProcessed >= 64) {
+          controller.abort();
+        }
+      },
+    });
 
-    const csvText = serializeGgufInspectionToCsv(inspected.inspection, verified.report);
-    expect(csvText).toContain('section,key,value_type,value,truncated');
-    expect(csvText).toContain('metadata,general.architecture,string,llama,false');
-    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'json')).toBe(
-      'arkhe-gguf-arkhe-sample-tiny-v3.json',
+    // Aguarda um microtick para o handler processar `gguf-stream-cancel`.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    api.dispose();
+
+    expect(result).toEqual({ kind: 'cancelled' });
+    expect(requestTypes).toContain('gguf-stream-cancel');
+    expect(requestTypes).not.toContain('gguf-stream-finalize');
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('verifyModelAttestation (browser WASM fallback)', () => {
+  beforeEach(() => {
+    mocks.invoke.mockReset();
+    mocks.isTauri.mockReset();
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('verifica atestação GGUF via Web Worker WASM fora do Tauri quando há contexto', async () => {
+    const verifyDigestSpy = vi.fn(() =>
+      JSON.stringify({
+        ...RELATORIO_LIGADO_VALIDO,
+        binding_mode: 'full_payload',
+      }),
     );
-    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'csv')).toBe(
-      'arkhe-gguf-arkhe-sample-tiny-v3.csv',
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk: () => 0,
+          bytes_processed: () => 0,
+          finalize_json: () => '{}',
+          free: () => {},
+        }),
+        verifyGgufAttestationDigest: verifyDigestSpy,
+      }),
     );
+
+    const resultado = await verifyModelAttestation(
+      'demo.gguf',
+      '{"attestation":true}',
+      '{"keys":[]}',
+      undefined,
+      {
+        header: RESPOSTA_VALIDA.header,
+        digestHex: SHA256_VAZIO,
+        bytes: 374,
+        verifyApi: api,
+      },
+    );
+
+    api.dispose();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(verifyDigestSpy).toHaveBeenCalledWith(
+      JSON.stringify(RESPOSTA_VALIDA.header),
+      SHA256_VAZIO,
+      374,
+      '{"attestation":true}',
+      '{"keys":[]}',
+    );
+    expect(resultado.kind).toBe('verified');
+    if (resultado.kind === 'verified') {
+      expect(resultado.report.ok).toBe(true);
+      expect(resultado.report.binding_mode).toBe('full_payload');
+    }
   });
 });

@@ -99,8 +99,14 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
   });
 
   it('clicar em "Escolher ficheiro…" preenche o caminho, mostra o strip e inicia inspecção automaticamente', async () => {
-    const pickedPath = 'C:\\modelos\\Llama-3.1-8B-Instruct-Q4_K_M.gguf';
-    ggufMocks.pickGgufModelFile.mockResolvedValueOnce({ kind: 'selected', path: pickedPath });
+    const pickedSelection = {
+      handle: 'gguf-handle-llama',
+      display_name: 'Llama-3.1-8B-Instruct-Q4_K_M.gguf',
+    };
+    ggufMocks.pickGgufModelFile.mockResolvedValueOnce({
+      kind: 'selected',
+      selection: pickedSelection,
+    });
     ggufMocks.inspectGgufModel.mockResolvedValueOnce(VALID_INSPECTION);
 
     const { container } = render(<DesktopApp />);
@@ -118,9 +124,9 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     await flushAsync();
 
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(pickedPath);
+    expect(modelInput.value).toBe(pickedSelection.display_name);
     expect(ggufMocks.inspectGgufModel).toHaveBeenCalledTimes(1);
-    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(pickedPath);
+    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(pickedSelection.handle);
 
     const selectedStrip = container.querySelector('[data-slot="gguf-selected-file"]');
     expect(selectedStrip).not.toBeNull();
@@ -129,9 +135,12 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
   });
 
   it('cancelar o diálogo preserva o caminho existente e o relatório anterior sem mostrar erro', async () => {
-    const pickedPath = 'C:\\modelos\\Llama-3.1-8B-Instruct-Q4_K_M.gguf';
+    const pickedSelection = {
+      handle: 'gguf-handle-llama',
+      display_name: 'Llama-3.1-8B-Instruct-Q4_K_M.gguf',
+    };
     ggufMocks.pickGgufModelFile
-      .mockResolvedValueOnce({ kind: 'selected', path: pickedPath })
+      .mockResolvedValueOnce({ kind: 'selected', selection: pickedSelection })
       .mockResolvedValueOnce({ kind: 'cancelled' });
     ggufMocks.inspectGgufModel.mockResolvedValueOnce(VALID_INSPECTION);
 
@@ -151,19 +160,23 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     await flushAsync();
 
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(pickedPath);
+    expect(modelInput.value).toBe(pickedSelection.display_name);
     expect(ggufMocks.inspectGgufModel).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('cabeçalho GGUF válido');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('arrastar sobre a janela activa destaque visual e largar preenche o caminho e inspecciona', async () => {
-    const droppedPath = '/modelos/qwen-2.5.gguf';
+    const droppedSelection = {
+      handle: 'gguf-handle-qwen',
+      display_name: 'qwen-2.5.gguf',
+    };
     ggufMocks.inspectGgufModel.mockResolvedValueOnce({
       kind: 'inspected',
       inspection: {
         ...VALID_INSPECTION.inspection,
-        path: droppedPath,
+        handle: droppedSelection.handle,
+        path: droppedSelection.display_name,
       },
     });
 
@@ -184,14 +197,14 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
 
     act(() => {
       ggufMocks.lastDropHandlers?.onLeave?.();
-      ggufMocks.lastDropHandlers?.onDrop(droppedPath);
+      ggufMocks.lastDropHandlers?.onDrop(droppedSelection);
     });
     await flushAsync();
 
     expect(dropzone.getAttribute('data-dragging')).toBe('false');
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(droppedPath);
-    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(droppedPath);
+    expect(modelInput.value).toBe(droppedSelection.display_name);
+    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(droppedSelection.handle);
   });
 
   it('fora do Tauri oculta o fluxo GGUF sem subscrever eventos nativos e mostra nota concisa', async () => {
@@ -202,6 +215,19 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
 
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
     expect(container.querySelector('[data-slot="gguf-dropzone"]')).toBeNull();
+    expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
+
+    const updatesTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-updates"]');
+    if (updatesTab) {
+      click(updatesTab);
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('p.app__capability-note[role="note"]')) break;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+    }
+
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
     expect(container.textContent).not.toContain('npm run tauri:dev');

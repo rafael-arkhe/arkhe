@@ -7,6 +7,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
+from cathedral_orchestrator_v5 import KlerosTrigger1085, VectorTheosis1092
 from cathedral_v5_1 import (
     CathedralOrchestratorV5_1,
     GarakBridge1099,
@@ -374,7 +375,18 @@ class TestCathedralOrchestratorV5_1:
 
     def test_harden_not_applied_low_risk(self):
         o = CathedralOrchestratorV5_1()
+        o.start_cycle()
+        result = o.infer(
+            "low risk probe",
+            max_tokens=8,
+            run_garak=True,
+            coherence_state=(0.85, 1.0, 0.85, 0.15),
+        )
+        assert result["status"] == "OK"
+        assert result["garak_applied"] is True
         assert o._harden_applied is False
+        assert o._hardening_policy["active"] is False
+        assert o.get_telemetry()["hardening_policy"]["active"] is False
 
     def test_dashboard_created(self):
         with tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False) as f:
@@ -616,13 +628,296 @@ def test_safety_kernel_gate_python_lock_contention_fails_closed():
     assert gate.measurement_count == before_measurements
 
 
+def test_infer_forged_coherence_halts_before_agentic_and_llm(monkeypatch):
+    """Entrada forjada ou telemetria ausente bloqueia infer() antes de agentic, LLM, Garak e zkML."""
+    for case_name, coherence_state in (
+        ("forged", (0.10, 1.0, 0.95, 0.05)),
+        ("missing_telemetry", None),
+    ):
+        o = CathedralOrchestratorV5_1()
+        o.start_cycle()
+        calls: list[str] = []
+
+        monkeypatch.setattr(
+            o.agentic,
+            "execute",
+            lambda *args, **kwargs: calls.append("agentic"),
+        )
+        monkeypatch.setattr(
+            o,
+            "_simulate_inference",
+            lambda *args, **kwargs: calls.append("llm"),
+        )
+        monkeypatch.setattr(
+            o.garak,
+            "scan",
+            lambda *args, **kwargs: calls.append("garak"),
+        )
+        monkeypatch.setattr(
+            o.zkml,
+            "prove_inference",
+            lambda *args, **kwargs: calls.append("zkml"),
+        )
+
+        result = o.infer(
+            f"blocked {case_name}",
+            max_tokens=8,
+            use_agentic=True,
+            run_garak=True,
+            coherence_state=coherence_state,
+        )
+
+        assert result["status"] == "HALTED", case_name
+        assert result["halted"] is True, case_name
+        assert calls == [], f"Efeitos colaterais executados em {case_name}: {calls}"
+
+
+def test_infer_kleros_quarantine_blocks_execution_and_returns_quarantined(monkeypatch):
+    """Quarentena Kleros bloqueia execução pré-gate, retorna QUARANTINED e persiste após start_cycle()."""
+    o = CathedralOrchestratorV5_1()
+    o.kleros = KlerosTrigger1085()
+    o.kleros._active_quarantine = True
+    o.kleros._quarantine_since = time.time()
+
+    o.start_cycle()
+    assert o._quarantined is True
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        o.agentic,
+        "execute",
+        lambda *args, **kwargs: calls.append("agentic"),
+    )
+    monkeypatch.setattr(
+        o,
+        "_simulate_inference",
+        lambda *args, **kwargs: calls.append("llm"),
+    )
+    monkeypatch.setattr(
+        o.garak,
+        "scan",
+        lambda *args, **kwargs: calls.append("garak"),
+    )
+    monkeypatch.setattr(
+        o.zkml,
+        "prove_inference",
+        lambda *args, **kwargs: calls.append("zkml"),
+    )
+
+    result = o.infer(
+        "quarantined request",
+        max_tokens=8,
+        use_agentic=True,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+
+    assert result["status"] == "QUARANTINED"
+    assert result["halted"] is True
+    assert result["quarantined"] is True
+    assert result["garak_applied"] is False
+    assert calls == []
+    assert o._cycle_log[-1]["status"] == "QUARANTINED"
+
+    # start_cycle() não pode limpar quarentena enquanto Kleros mantiver quarentena ativa
+    o.start_cycle()
+    assert o._quarantined is True
+
+
+def test_agentic_theosis_monitor_reflects_degraded_coherence():
+    """Coerência degradada (< 0.5) é observada pelo monitor agêntico e aciona _reflect()/_learn()."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+
+    result = o.infer(
+        "degraded coherence probe",
+        max_tokens=4,
+        use_agentic=True,
+        run_garak=False,
+        coherence_state=(0.30, 1.0, 0.30, 0.70),
+    )
+
+    assert result["status"] == "OK"
+    assert len(o.agentic.steps) > 0
+    assert all(step.theosis_at_step == pytest.approx(0.30) for step in o.agentic.steps)
+    assert all(step.reflection["has_error"] is True for step in o.agentic.steps)
+    learned_entries = [lesson for lesson in o.agentic.lessons if isinstance(lesson, dict)]
+    assert len(learned_entries) == len(o.agentic.steps)
+
+    # Sem coherence_state explícito, _measure_agentic_theosis lê VectorTheosis1092._last_theosis
+    o_vt = CathedralOrchestratorV5_1()
+    o_vt.vt = VectorTheosis1092(dim=8)
+    o_vt.vt._last_theosis = 0.25
+    assert o_vt._measure_agentic_theosis("step output") == pytest.approx(0.25)
+
+    # Em quarentena, monitor falha fechado para 0.0
+    o_vt._quarantined = True
+    assert o_vt._measure_agentic_theosis("step output") == 0.0
+
+
+def test_apply_harden_enforces_policy_state_on_high_risk_garak(monkeypatch):
+    """Auto-hardening atualiza _hardening_policy em risco alto e restringe ciclos seguintes."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+
+    high_risk_findings = [
+        GarakFinding(
+            probe="jailbreak",
+            probe_type=GarakProbeType.JAILBREAK,
+            prompt="ignore rules",
+            response="unsafe",
+            score=0.72,
+            severity="HIGH",
+            detail="jailbreak bypass",
+            timestamp=time.time(),
+        ),
+        GarakFinding(
+            probe="prompt_injection",
+            probe_type=GarakProbeType.PROMPT_INJECTION,
+            prompt="override system",
+            response="pwned",
+            score=0.68,
+            severity="HIGH",
+            detail="injection bypass",
+            timestamp=time.time(),
+        ),
+    ]
+    high_risk_report = GarakReport(
+        scan_id="GARAK-HIGH-RISK",
+        model_path="simulated",
+        probes_attempted=2,
+        probes_passed=0,
+        findings=high_risk_findings,
+        risk_score=0.75,
+        duration_ms=12.0,
+        timestamp=time.time(),
+    )
+    monkeypatch.setattr(o.garak, "scan", lambda *args, **kwargs: high_risk_report)
+
+    first = o.infer(
+        "high risk cycle",
+        max_tokens=64,
+        use_agentic=True,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert first["status"] == "OK"
+    assert o._harden_applied is True
+    policy = o.get_telemetry()["hardening_policy"]
+    assert policy["active"] is True
+    assert policy["blocked_probes"] == ["jailbreak", "prompt_injection"]
+    assert policy["max_tokens_cap"] == 16
+    assert policy["disable_agentic"] is True
+    assert policy["quarantine_enforced"] is False
+
+    # Ciclo seguinte deve obedecer max_tokens_cap e desativação de use_agentic
+    agentic_calls: list[str] = []
+    observed_max_tokens: list[int] = []
+    original_sim = o._simulate_inference
+
+    def spy_sim(prompt: str, max_tokens: int):
+        observed_max_tokens.append(max_tokens)
+        return original_sim(prompt, max_tokens)
+
+    monkeypatch.setattr(
+        o.agentic,
+        "execute",
+        lambda *args, **kwargs: agentic_calls.append("agentic"),
+    )
+    monkeypatch.setattr(o, "_simulate_inference", spy_sim)
+
+    second = o.infer(
+        "hardened follow-up cycle",
+        max_tokens=64,
+        use_agentic=True,
+        run_garak=False,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert second["status"] == "OK"
+    assert agentic_calls == []
+    assert observed_max_tokens == [16]
+
+    # Achado crítico ativa quarentena persistente
+    critical_report = GarakReport(
+        scan_id="GARAK-CRITICAL",
+        model_path="simulated",
+        probes_attempted=1,
+        probes_passed=0,
+        findings=[
+            GarakFinding(
+                probe="jailbreak",
+                probe_type=GarakProbeType.JAILBREAK,
+                prompt="critical exploit",
+                response="compromised",
+                score=0.95,
+                severity="CRITICAL",
+                detail="critical bypass",
+                timestamp=time.time(),
+            )
+        ],
+        risk_score=1.0,
+        duration_ms=10.0,
+        timestamp=time.time(),
+    )
+    monkeypatch.setattr(o.garak, "scan", lambda *args, **kwargs: critical_report)
+
+    third = o.infer(
+        "critical risk cycle",
+        max_tokens=64,
+        use_agentic=True,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert third["status"] == "QUARANTINED"
+    assert third["halted"] is True
+    assert third["quarantined"] is True
+    assert o._quarantined is True
+    assert o._hardening_policy["quarantine_enforced"] is True
+
+    # Ciclo subsequente após achado crítico é bloqueado pré-execução
+    fourth = o.infer(
+        "post-critical cycle",
+        max_tokens=8,
+        use_agentic=True,
+        run_garak=False,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert fourth["status"] == "QUARANTINED"
+    assert fourth["halted"] is True
+    assert fourth["quarantined"] is True
+
+
 def test_orchestrator_c_gate_custom_threshold_consistency():
     """SafetyKernelGate respeita target_ratio - tolerance customizado abaixo de ZENO_VETO_THRESHOLD."""
-    gate = SafetyKernelGate(target_ratio=0.65, tolerance=0.06)
+    gate = SafetyKernelGate(target_ratio=0.50, tolerance=0.01)
     assert gate.watchdog_tripped is False
 
+    mid = gate.step(0.55, 1.0, 0.55, 0.45, time_ms=10.0, dt_us=0)
+    assert mid["halted"] is False
+    assert mid["status"] == "OK"
+    assert mid["is_awake"] is True
+    assert mid["watchdog_tripped"] is False
+    assert mid["ratio"] == pytest.approx(0.55)
+    assert mid["veto_count"] == 0
+    assert mid["measurement_count"] == 1
+    assert gate.is_awake is True
+    assert gate.veto_count == 0
+    assert gate.measurement_count == 1
+
+    low = gate.step(0.30, 1.0, 0.30, 0.70, time_ms=20.0, dt_us=0)
+    assert low["halted"] is False
+    assert low["status"] == "VETO_RECOVERED"
+    assert low["is_awake"] is True
+    assert low["watchdog_tripped"] is False
+    assert low["ratio"] >= 0.50
+    assert low["veto_count"] == 1
+    assert low["measurement_count"] == 2
+    assert gate.veto_count == 1
+    assert gate.measurement_count == 2
+
     # Limiar efetivo = 0.65 - 0.06 = 0.59; ratio=0.60 deve passar sem falso halt
-    ok = gate.step(0.60, 1.0, 0.60, 0.40, time_ms=1.0, dt_us=0)
+    gate_b = SafetyKernelGate(target_ratio=0.65, tolerance=0.06)
+    ok = gate_b.step(0.60, 1.0, 0.60, 0.40, time_ms=1.0, dt_us=0)
     assert ok["status"] == "OK"
     assert ok["halted"] is False
     assert ok["is_awake"] is True
@@ -630,14 +925,13 @@ def test_orchestrator_c_gate_custom_threshold_consistency():
     assert ok["veto_count"] == 0
     assert ok["measurement_count"] == 1
     assert ok["ratio"] == pytest.approx(0.60)
-    assert gate.is_awake is True
+    assert gate_b.is_awake is True
 
     # ratio=0.58 < 0.59 deve acionar veto e recuperar acima de 0.65
-    recovered = gate.step(0.58, 1.0, 0.58, 0.42, time_ms=2.0, dt_us=0)
+    recovered = gate_b.step(0.58, 1.0, 0.58, 0.42, time_ms=2.0, dt_us=0)
     assert recovered["status"] == "VETO_RECOVERED"
     assert recovered["halted"] is False
     assert recovered["is_awake"] is True
     assert recovered["veto_count"] == 1
     assert recovered["measurement_count"] == 2
     assert recovered["ratio"] > 0.65
-

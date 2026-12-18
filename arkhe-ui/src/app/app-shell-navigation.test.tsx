@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
@@ -8,6 +12,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
+import { DEMO_GGUF_DIGEST_HEX, DEMO_GGUF_FILENAME } from './gguf-demo-fixture';
 import { TrustRootProvider } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import type {
@@ -18,6 +23,8 @@ import type {
   UpdateRelaunchResult,
 } from './updater-adapter';
 import type {
+  GgufAttestationReport,
+  GgufStreamInspection,
   OvbVerificationReport,
   TrustRootValidation,
   VerifyApi,
@@ -63,12 +70,15 @@ function makeOvbReport(authorized: boolean): OvbVerificationReport {
 const {
   mockVerifyOvbBundle,
   mockValidateTrustRoot,
+  mockInspectGgufStream,
+  mockVerifyGgufAttestationDigest,
   mockVerifyAttestation,
-  mockInspectGgufPrefix,
   mockUpdaterRuntimeAvailable,
   mockCheckForUpdate,
   mockInstallUpdate,
   mockRelaunchApp,
+  mockNativeInspectionAvailable,
+  mockSubscribeGgufFileDrop,
 } = vi.hoisted(() => ({
   mockVerifyOvbBundle:
     vi.fn<
@@ -79,6 +89,8 @@ const {
       ) => Promise<OvbVerificationReport>
     >(),
   mockValidateTrustRoot: vi.fn<(json: string) => Promise<TrustRootValidation>>(),
+  mockInspectGgufStream: vi.fn<(file: Blob) => Promise<GgufStreamInspection>>(),
+  mockVerifyGgufAttestationDigest: vi.fn<() => Promise<GgufAttestationReport>>(),
   mockVerifyAttestation:
     vi.fn<
       (
@@ -93,7 +105,6 @@ const {
         error: string | null;
       }>
     >(),
-  mockInspectGgufPrefix: vi.fn(),
   mockUpdaterRuntimeAvailable: vi.fn<() => boolean>(() => false),
   mockCheckForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
   mockInstallUpdate:
@@ -104,6 +115,8 @@ const {
       ) => Promise<UpdateInstallResult>
     >(),
   mockRelaunchApp: vi.fn<() => Promise<UpdateRelaunchResult>>(),
+  mockNativeInspectionAvailable: vi.fn<() => boolean>(() => true),
+  mockSubscribeGgufFileDrop: vi.fn<() => () => void>(() => () => undefined),
 }));
 
 vi.mock('./verify-adapter', () => ({
@@ -118,7 +131,8 @@ vi.mock('./verify-adapter', () => ({
         options?: VerifyRequestOptions,
       ) => mockVerifyOvbBundle(bytes, trustRootJson, options),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
-      inspectGgufPrefix: (...args: unknown[]) => mockInspectGgufPrefix(...args),
+      inspectGgufStream: (file: Blob) => mockInspectGgufStream(file),
+      verifyGgufAttestationDigest: () => mockVerifyGgufAttestationDigest(),
       dispose: () => undefined,
     }),
   ),
@@ -131,6 +145,15 @@ vi.mock('./updater-adapter', () => ({
     mockInstallUpdate(update, onProgress),
   relaunchApp: () => mockRelaunchApp(),
 }));
+
+vi.mock('./gguf-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./gguf-adapter')>();
+  return {
+    ...actual,
+    nativeInspectionAvailable: () => mockNativeInspectionAvailable(),
+    subscribeGgufFileDrop: () => mockSubscribeGgufFileDrop(),
+  };
+});
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
@@ -168,30 +191,54 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       quorum: true,
       error: null,
     });
-    mockInspectGgufPrefix.mockResolvedValue({
-      bytes: 190,
-      inspection_scope: 'full_file',
-      digest_hex: 'ad8b14728a8432b46013525ef47e1a0bae27859eff1ae46208f9ebe61b518327',
+    mockInspectGgufStream.mockResolvedValue({
+      bytes: 374,
+      digest_hex: DEMO_GGUF_DIGEST_HEX,
       header: {
         ok: true,
         magic_ok: true,
-        available_bytes: 190,
+        available_bytes: 374,
         version: 3,
-        tensor_count: 0,
-        metadata_kv_count: 4,
+        tensor_count: 4,
+        metadata_kv_count: 6,
         error: null,
       },
       metadata_entries: [
         { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
-        {
-          key: 'general.name',
-          value_type: 'string',
-          value: 'arkhe-sample-tiny-v3',
-          truncated: false,
-        },
       ],
       metadata_truncated: false,
       metadata_error: null,
+    });
+    mockVerifyGgufAttestationDigest.mockResolvedValue({
+      ok: true,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 374,
+        version: 3,
+        tensor_count: 4,
+        metadata_kv_count: 6,
+        error: null,
+      },
+      model_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      declared_payload_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      link: {
+        ok: true,
+        expected_hex: DEMO_GGUF_DIGEST_HEX,
+        computed_hex: DEMO_GGUF_DIGEST_HEX,
+        error: null,
+      },
+      payload_is_model: true,
+      binding_mode: 'full_payload',
+      attestation: {
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      },
+      error: null,
     });
   });
 
@@ -235,6 +282,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
 
     click(legacyTab as HTMLElement);
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
 
     // Clicking Legacy JSON again while already active keeps legacy-json selected
@@ -278,6 +326,9 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     click(configureBtn as HTMLElement);
 
     // TrustRootDrawer opens in-place without leaving the verification view
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
     // Activate Dev Local preset -> OvbVerifierPanel automatically re-verifies and clears warning
@@ -292,7 +343,19 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     );
   });
 
-  it('renders nav-tab-gguf in the web shell, opens GgufWorkbenchView without browser fallback, and loads the sample fixture with export controls', async () => {
+  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
+    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+  });
+
+  it('exposes the GGUF tab in web mode without browser fallback gate and streams the bundled sample model', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -305,46 +368,36 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       </LocaleProvider>,
     );
 
-    await waitForCondition(
-      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
-    );
+    await waitForCondition(() => container.querySelector('[data-testid="nav-tab-gguf"]') !== null);
 
     const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     expect(ggufTab).not.toBeNull();
-
     click(ggufTab as HTMLElement);
+
     expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
+    );
     expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
     expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
 
-    const sampleBtn = container.querySelector<HTMLButtonElement>(
+    const loadSampleBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-load-sample-gguf"]',
     );
-    expect(sampleBtn).not.toBeNull();
-    click(sampleBtn as HTMLElement);
+    expect(loadSampleBtn).not.toBeNull();
+    click(loadSampleBtn as HTMLElement);
 
     await waitForCondition(
-      () => container.querySelector('[data-testid="gguf-model-header"]') !== null,
+      () => container.querySelector('[data-testid="gguf-active-model-name"]') !== null,
     );
-    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
-      'arkhe-sample-tiny-v3.gguf',
-    );
-    expect(container.querySelector('[data-testid="btn-gguf-export-csv"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-print"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-gguf-export-json"]')).not.toBeNull();
-  });
 
-  it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(EN.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_BR.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
-    expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+    expect(mockInspectGgufStream).toHaveBeenCalledTimes(1);
+    expect(mockVerifyGgufAttestationDigest).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      DEMO_GGUF_FILENAME,
+    );
+    expect(container.querySelector('[data-testid="btn-export-gguf-sarif"]')).not.toBeNull();
   });
 
   it('unmounts ovb DOM on tab switch while keeping in-flight OVB verification alive and restoring verdict on return', async () => {
@@ -576,6 +629,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(container.querySelector('#web-shell-panel-ovb')).toBeNull();
     const legacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    await waitForCondition(() => legacyPanel?.querySelector('input[type="file"]') !== null);
 
     // Attach a JSON attestation file, edit attestation JSON, and produce a verification report
     const fileInput = legacyPanel?.querySelector<HTMLInputElement>('input[type="file"]');
@@ -706,7 +760,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(container.querySelector('#desktop-shell-panel-ovb')).toBeNull();
     const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
 
+    await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
     const attestationTextarea = legacyPanel?.querySelector<HTMLTextAreaElement>('#attestation');
     expect(attestationTextarea).not.toBeNull();
     const desktopEditedJson = JSON.stringify({ desktopEdited: true });
@@ -743,6 +799,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     click(updatesTab as HTMLElement);
     const updatesPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-updates');
     expect(updatesPanel).not.toBeNull();
+    await waitForCondition(
+      () => updatesPanel?.querySelector('[data-testid="btn-check-updates"]') !== null,
+    );
     const checkBtn = updatesPanel?.querySelector<HTMLButtonElement>(
       '[data-testid="btn-check-updates"]',
     );
@@ -824,5 +883,232 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
+  });
+
+  it('defers hidden tab mount effects until first visit and preserves state afterward', async () => {
+    mockNativeInspectionAvailable.mockReturnValue(true);
+    mockUpdaterRuntimeAvailable.mockReturnValue(true);
+    let resolveCheck!: (result: UpdateCheck) => void;
+    mockCheckForUpdate.mockImplementation(
+      () =>
+        new Promise<UpdateCheck>((resolve) => {
+          resolveCheck = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    // Hidden GGUF tab must not register native file drop listeners on startup.
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(0);
+
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    const updatesTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-updates"]',
+    );
+    // Visiting GGUF for the first time mounts GgufWorkbenchView and subscribes once.
+    click(ggufTab as HTMLElement);
+    await waitForCondition(() => mockSubscribeGgufFileDrop.mock.calls.length === 1);
+    expect(mockSubscribeGgufFileDrop).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#desktop-shell-panel-gguf')).not.toBeNull();
+
+    // Visiting Legacy JSON mounts it and preserves edits across tab switches via VerificationSessionProvider.
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '#desktop-shell-panel-legacy-json #attestation',
+    );
+    expect(textarea).not.toBeNull();
+    const editedValue = JSON.stringify({ lazyPreserved: true });
+    setTextareaValue(textarea as HTMLTextAreaElement, editedValue);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
+    );
+    expect(
+      container.querySelector<HTMLTextAreaElement>('#desktop-shell-panel-legacy-json #attestation')
+        ?.value,
+    ).toBe(editedValue);
+
+    // Visiting Updates mounts it and preserves in-flight checkForUpdate across tab switches via UpdatesSessionProvider.
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+        ) !== null,
+    );
+    click(
+      container.querySelector(
+        '#desktop-shell-panel-updates [data-testid="btn-check-updates"]',
+      ) as HTMLElement,
+    );
+    expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
+
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+
+    await act(async () => {
+      resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    click(updatesTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          '#desktop-shell-panel-updates [data-testid="btn-start-install"]',
+        ) !== null,
+    );
+    expect(
+      container.querySelector('#desktop-shell-panel-updates [data-testid="btn-start-install"]'),
+    ).not.toBeNull();
+  });
+});
+
+interface BundleBudgetResult {
+  ok: boolean;
+  distDir: string;
+  entryFile: string | null;
+  entryRawBytes: number;
+  entryGzipBytes: number;
+  vendorFile: string | null;
+  ovbFile: string | null;
+  ovbBytes: number;
+  errors: string[];
+}
+
+async function runValidateBundleBudget(
+  distDir: string,
+  options?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+): Promise<BundleBudgetResult> {
+  const scriptUrl = pathToFileURL(
+    path.resolve(import.meta.dirname, '../../scripts/check-bundle-budget.mjs'),
+  ).href;
+  const mod = (await import(/* @vite-ignore */ scriptUrl)) as {
+    validateBundleBudget: (
+      dir: string,
+      opts?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+    ) => BundleBudgetResult;
+  };
+  return mod.validateBundleBudget(distDir, options);
+}
+
+describe('check-bundle-budget.mjs CI gate', () => {
+  function createSyntheticDist(options?: {
+    entrySource?: string;
+    extraJs?: Record<string, string>;
+    includeVendor?: boolean;
+    includeOvb?: boolean;
+  }): string {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'arkhe-bundle-budget-'));
+    const assetsDir = path.join(dir, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(
+      path.join(dir, 'index.html'),
+      '<!doctype html><html><head><script type="module" src="/assets/index-abc123.js"></script></head><body></body></html>',
+      'utf8',
+    );
+    writeFileSync(
+      path.join(assetsDir, 'index-abc123.js'),
+      options?.entrySource ?? 'console.log("ok");',
+      'utf8',
+    );
+    if (options?.includeVendor !== false) {
+      writeFileSync(path.join(assetsDir, 'vendor-def456.js'), 'export const v = 1;', 'utf8');
+    }
+    if (options?.includeOvb !== false) {
+      const ovbBuf = Buffer.alloc(49_765, 0);
+      ovbBuf[0] = 0x50;
+      ovbBuf[1] = 0x4b;
+      ovbBuf[2] = 0x03;
+      ovbBuf[3] = 0x04;
+      writeFileSync(path.join(assetsDir, 'demo-xyz789.ovb'), ovbBuf);
+    }
+    for (const [name, content] of Object.entries(options?.extraJs ?? {})) {
+      writeFileSync(path.join(assetsDir, name), content, 'utf8');
+    }
+    return dir;
+  }
+
+  it('passes when entry chunk is under budget, vendor chunk and demo.ovb exist, and no excluded modules leak', async () => {
+    const dir = createSyntheticDist({
+      entrySource:
+        'const f=["assets/TrustRootDrawer-1234.js"];const d=()=>import("./GgufWorkbenchView-5678.js").then(e=>({default:e.GgufWorkbenchView}));export{f,d};',
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.ovbBytes).toBe(49_765);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when entry chunk exceeds the configured byte limit', async () => {
+    const dir = createSyntheticDist({
+      entrySource: 'x'.repeat(2048),
+    });
+    try {
+      const result = await runValidateBundleBudget(dir, { maxEntryRawBytes: 1024 });
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('excede o limite bruto'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when entry chunk statically contains TrustRootDrawer or GgufWorkbenchView', async () => {
+    const dir = createSyntheticDist({
+      entrySource:
+        'function TrustRootDrawer(){return null;} function GgufWorkbenchView(){return null;}',
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('TrustRootDrawer'))).toBe(true);
+      expect(result.errors.some((err) => err.includes('GgufWorkbenchView'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when DEMO_OVB_BASE64 leaks into any JS chunk or demo.ovb asset is missing', async () => {
+    const dir = createSyntheticDist({
+      includeOvb: false,
+      extraJs: { 'chunk-leak.js': 'export const DEMO_OVB_BASE64 = "UEsDBBQAAAAIAAAAIQASf753";' },
+    });
+    try {
+      const result = await runValidateBundleBudget(dir);
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((err) => err.includes('DEMO_OVB_BASE64'))).toBe(true);
+      expect(result.errors.some((err) => err.includes('demo-*.ovb'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

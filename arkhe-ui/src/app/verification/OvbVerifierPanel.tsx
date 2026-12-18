@@ -40,7 +40,6 @@ import {
 import { ActiveTrustRootStrip } from '../ActiveTrustRootStrip';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
-import { DEMO_OVB_FILENAME } from '../ovb-demo-fixture';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
@@ -50,6 +49,7 @@ import {
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import {
+  DEMO_OVB_FILENAME,
   type OvbSessionController,
   type SessionBundleEntry,
   type SessionBundleStatus,
@@ -150,6 +150,28 @@ function enforceSessionMemoryBounds(
     item.activeBundle = null;
   }
   return bounded;
+}
+
+async function defaultLoadDemoOvbBytes(): Promise<Uint8Array> {
+  const { loadDemoOvbBytes } = await import('../ovb-demo-fixture');
+  return loadDemoOvbBytes();
+}
+
+function createDemoEntry(id: string, demoBytes: Uint8Array): SessionBundleEntry {
+  const bundle = bytesToBlob(demoBytes);
+  return {
+    id,
+    name: DEMO_OVB_FILENAME,
+    sizeBytes: bundle.size,
+    status: 'queued',
+    report: null,
+    error: null,
+    originalBundle: bundle,
+    activeBundle: bundle,
+    tamperedReceiptIndex: null,
+    verifiedTrustRootJson: undefined,
+    stale: false,
+  };
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -322,6 +344,8 @@ export interface OvbVerifierPanelProps {
   verifyTimeoutMs?: number;
   /** Optional override for directory selection support detection (primarily for tests). */
   directorySelectionSupported?: boolean;
+  /** Optional async loader for the embedded demo.ovb fixture (defaults to dynamic import). */
+  loadDemoOvbBytes?: () => Promise<Uint8Array>;
 }
 
 export function OvbVerifierPanel(props: OvbVerifierPanelProps) {
@@ -346,6 +370,7 @@ function OvbVerifierPanelView({
   timeoutMs,
   verifyTimeoutMs,
   directorySelectionSupported,
+  loadDemoOvbBytes,
 }: OvbVerifierPanelProps & { session: OvbSessionController }) {
   const {
     entries,
@@ -355,6 +380,8 @@ function OvbVerifierPanelView({
     selectedIdRef,
     setSelectedId,
     nextEntryIdRef,
+    userAddedBundleRef,
+    demoLoadedRef,
     ovbError,
     setOvbError,
     recoveryError,
@@ -393,7 +420,6 @@ function OvbVerifierPanelView({
     queueEntryPatch,
     queueBatchProgress,
   } = session;
-
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const canSelectDirectory = useMemo(
     () => directorySelectionSupported ?? supportsDirectorySelection(),
@@ -418,17 +444,62 @@ function OvbVerifierPanelView({
   const workersSelectId = useId();
   const failFastSwitchId = useId();
 
+  const loadDemoOvbBytesRef = useRef(loadDemoOvbBytes);
+  loadDemoOvbBytesRef.current = loadDemoOvbBytes;
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [trustSignerModalOpen, setTrustSignerModalOpen] = useState(false);
 
+  const wasmRef = useRef(wasm);
+  wasmRef.current = wasm;
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
+      return;
+    }
+    let cancelled = false;
+    const loader = loadDemoOvbBytesRef.current ?? defaultLoadDemoOvbBytes;
+    void loader()
+      .then((demoBytes) => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          demoLoadedRef.current ||
+          userAddedBundleRef.current ||
+          entriesRef.current.length > 0
+        ) {
+          return;
+        }
+        demoLoadedRef.current = true;
+        const id = `ovb-${nextEntryIdRef.current++}`;
+        const demoEntry = createDemoEntry(id, demoBytes);
+        updateEntries((prev) => (prev.length > 0 ? prev : [demoEntry]));
+        setSelectedId((prev) => prev ?? id);
+        setQueueTick((t) => t + 1);
+      })
+      .catch(() => {
+        // Ignora falha ao carregar o pacote de demonstração para manter o envio manual disponível.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    demoLoadedRef,
+    entriesRef,
+    mountedRef,
+    nextEntryIdRef,
+    setQueueTick,
+    setSelectedId,
+    updateEntries,
+    userAddedBundleRef,
+  ]);
 
   const announcePolite = useCallback(
     (message: string) => {
@@ -969,6 +1040,7 @@ function OvbVerifierPanelView({
   const enqueueDiscoveredFiles = useCallback(
     (discovered: readonly DiscoveredOvbFile[]) => {
       if (discovered.length === 0) return;
+      userAddedBundleRef.current = true;
       cancelRequestedRef.current = false;
       setHaltedByFailFast(false);
       setRecoveryError(null);
@@ -1056,6 +1128,7 @@ function OvbVerifierPanelView({
       setHaltedByFailFast,
       mountedRef.current,
       cancelRequestedRef,
+      userAddedBundleRef,
     ],
   );
 

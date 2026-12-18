@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import initWasm, {
   tamper_ovb_receipt_byte,
   validate_trust_root,
@@ -11,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
-import { getDemoOvbBytes } from './ovb-demo-fixture';
+import { loadDemoOvbBytes } from './ovb-demo-fixture';
 import { loadVerify, type VerifyApi } from './verify-adapter';
 import {
   classifyOvbFailure,
@@ -91,6 +92,7 @@ vi.mock('./verify-adapter', async (importOriginal) => {
 import { LocaleProvider } from '../i18n/LocaleProvider';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { App } from './App';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
   Object.defineProperty(input, 'files', {
@@ -335,7 +337,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
     expect(container.querySelector('[data-testid="ovb-sample-badge"]')).not.toBeNull();
 
-    const demoBytes = getDemoOvbBytes();
+    const demoBytes = await loadDemoOvbBytes();
     const customFile = new File([demoBytes.slice()], 'production-audit.ovb', {
       type: 'application/zip',
     });
@@ -674,6 +676,9 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     click(tab as HTMLElement);
 
+    await waitForCondition(
+      () => container.querySelector('[data-slot="file-dropzone-input"]') !== null,
+    );
     const dropzoneInput = container.querySelector<HTMLInputElement>(
       '[data-slot="file-dropzone-input"]',
     );
@@ -996,5 +1001,73 @@ describe('classifyOvbFailure', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.passed_phases).toBe(10);
     expect(parsed.total_checks).toBe(44);
+  });
+
+  it('loads demo.ovb asynchronously without blocking initial OvbVerifierPanel render', async () => {
+    const trustRootStoreSource = readFileSync(
+      resolve(import.meta.dirname, './trust-root-store.ts'),
+      'utf8',
+    );
+    const ovbPanelSource = readFileSync(
+      resolve(import.meta.dirname, './verification/OvbVerifierPanel.tsx'),
+      'utf8',
+    );
+
+    // Static graph check: trust-root-store.ts must not import ovb-demo-fixture.ts
+    // and OvbVerifierPanel.tsx must load ovb-demo-fixture dynamically.
+    expect(trustRootStoreSource).not.toMatch(/ovb-demo-fixture/);
+    expect(ovbPanelSource).not.toMatch(/^\s*import\s+[^;]*ovb-demo-fixture/m);
+    expect(ovbPanelSource).toMatch(/import\(\s*['"]\.\.\/ovb-demo-fixture['"]\s*\)/);
+
+    let resolveDemoBytes!: (bytes: Uint8Array) => void;
+    const deferredLoadDemo = vi.fn(
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          resolveDemoBytes = resolve;
+        }),
+    );
+
+    const mockVerifyOvbBundle = vi.fn(async () => makeSyntheticReport(12, true));
+    const readyWasm = {
+      kind: 'ready' as const,
+      api: {
+        verifyAttestation: vi.fn(),
+        validateTrustRoot: vi.fn(async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aaaa…aaaa'],
+          error: null,
+        })),
+        verifyOvbBundle: mockVerifyOvbBundle,
+        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+        dispose: vi.fn(),
+      } as unknown as VerifyApi,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <OvbVerifierPanel wasm={readyWasm} loadDemoOvbBytes={deferredLoadDemo} />
+      </LocaleProvider>,
+    );
+
+    // Initial render is unblocked before demo.ovb finishes loading asynchronously.
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
+    expect(deferredLoadDemo).toHaveBeenCalledTimes(1);
+    expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(0);
+
+    const demoBytes = await loadDemoOvbBytes();
+    await act(async () => {
+      resolveDemoBytes(demoBytes);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+    expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="ovb-selected-bundle-name"]')?.textContent).toBe(
+      'demo.ovb',
+    );
   });
 });

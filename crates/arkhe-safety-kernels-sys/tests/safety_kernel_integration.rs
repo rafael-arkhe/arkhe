@@ -1,3 +1,8 @@
+//! Testes de integração FFI para `ZenoKernel`, `Zeno_ContinueCycles` e `SafetyKernelSession`.
+
+use std::sync::Arc;
+use std::thread;
+
 use arkhe_safety_kernels_sys::{
     CoherenceState, SafetyKernelSession, SafetyStepStatus, ZenoKernel, ZENO_TARGET_RATIO,
     ZENO_TOLERANCE,
@@ -5,7 +10,29 @@ use arkhe_safety_kernels_sys::{
 
 #[test]
 fn rust_zeno_run_cycles_preserves_tripped_watchdog_and_custom_thresholds() {
-    // Limiar customizado (0.65 - 0.06 = 0.59 < 0.608) deve ser preservado por run_cycles
+    // 1. Limiar customizado acima do padrão (0.85 - 0.01 = 0.84) deve ser preservado por run_cycles
+    let mut coh_high = CoherenceState::normalized(0.90);
+    let mut zeno_high = ZenoKernel::new(0.85, 0.01, &mut coh_high);
+    assert!(!zeno_high.watchdog_tripped());
+
+    // 0.75 está acima do padrão (0.608), mas abaixo do limiar customizado (0.84)
+    coh_high = CoherenceState::normalized(0.75);
+    assert!(
+        zeno_high.run_cycles(&mut coh_high, 5, 0),
+        "ciclos estáveis após reconstrução não devem disparar watchdog"
+    );
+    assert!(!zeno_high.watchdog_tripped());
+    assert_eq!(zeno_high.measurement_count(), 5);
+    assert!(
+        zeno_high.veto_count() >= 1,
+        "limiar customizado (0.84) deve vetar 0.75 sem ser resetado para 0.608"
+    );
+    assert!(
+        coh_high.ratio >= 0.85,
+        "reconstrução deve restaurar acima do target_ratio customizado (0.85)"
+    );
+
+    // 2. Limiar customizado abaixo do padrão (0.65 - 0.06 = 0.59 < 0.608) deve ser preservado por run_cycles
     let mut coh = CoherenceState::normalized(0.75);
     let mut zeno = ZenoKernel::new(0.65, 0.06, &mut coh);
     assert!(!zeno.watchdog_tripped());
@@ -23,7 +50,7 @@ fn rust_zeno_run_cycles_preserves_tripped_watchdog_and_custom_thresholds() {
     assert_eq!(zeno.veto_count(), 0);
     assert!((sample.ratio - 0.60).abs() < 1e-12);
 
-    // Disparar watchdog via decaimento excessivo (dt_us=100)
+    // 3. Disparar watchdog via decaimento excessivo (dt_us=100)
     assert!(!zeno.run_cycles(&mut sample, 64, 100));
     assert!(zeno.watchdog_tripped());
     assert_eq!(sample.phi_c, 0.0);
@@ -68,15 +95,43 @@ fn rust_zeno_measure_zeroes_state_when_watchdog_tripped() {
 
 #[test]
 fn rust_session_respects_custom_threshold_below_default() {
-    // Limiar efetivo = 0.65 - 0.06 = 0.59 (abaixo do ZENO_VETO_THRESHOLD padrão 0.608)
-    let mut session = SafetyKernelSession::new(0.65, 0.06);
+    // 1. Limiar customizado abaixo do padrão: 0.50 - 0.01 = 0.49 (< 0.608)
+    let mut session = SafetyKernelSession::new(0.50, 0.01);
     assert!(!session.is_watchdog_tripped());
     assert!(!session.is_awake());
-    assert_eq!(session.veto_count(), 0);
     assert_eq!(session.measurement_count(), 0);
+    assert_eq!(session.veto_count(), 0);
 
-    // Amostra com ratio=0.60 >= 0.59 deve passar sem falso halt nem veto
-    let ok = session.step(CoherenceState::normalized(0.60), 1.0, 0);
+    // Razão 0.55 >= 0.49 deve passar sem veto e sem fail-closed
+    let mid = CoherenceState::normalized(0.55);
+    let ok_step = session.step(mid, 10.0, 0);
+    assert_eq!(ok_step.status, SafetyStepStatus::Ok);
+    assert!(!ok_step.halted);
+    assert!(ok_step.is_awake);
+    assert!(!ok_step.watchdog_tripped);
+    assert!((ok_step.state.ratio - 0.55).abs() < 1e-12);
+    assert_eq!(ok_step.veto_count, 0);
+    assert_eq!(ok_step.measurement_count, 1);
+    assert!(session.is_awake());
+    assert_eq!(session.veto_count(), 0);
+    assert_eq!(session.measurement_count(), 1);
+
+    // Razão 0.30 < 0.49 deve acionar veto e recuperar acima de 0.50 sem fail-closed
+    let low = CoherenceState::normalized(0.30);
+    let rec_step = session.step(low, 20.0, 0);
+    assert_eq!(rec_step.status, SafetyStepStatus::VetoRecovered);
+    assert!(!rec_step.halted);
+    assert!(rec_step.is_awake);
+    assert!(!rec_step.watchdog_tripped);
+    assert!(rec_step.state.ratio >= 0.50);
+    assert_eq!(rec_step.veto_count, 1);
+    assert_eq!(rec_step.measurement_count, 2);
+    assert_eq!(session.veto_count(), 1);
+    assert_eq!(session.measurement_count(), 2);
+
+    // 2. Limiar efetivo = 0.65 - 0.06 = 0.59 (abaixo do ZENO_VETO_THRESHOLD padrão 0.608)
+    let mut session_b = SafetyKernelSession::new(0.65, 0.06);
+    let ok = session_b.step(CoherenceState::normalized(0.60), 1.0, 0);
     assert_eq!(ok.status, SafetyStepStatus::Ok);
     assert!(!ok.halted);
     assert!(ok.is_awake);
@@ -84,13 +139,8 @@ fn rust_session_respects_custom_threshold_below_default() {
     assert!((ok.state.ratio - 0.60).abs() < 1e-12);
     assert_eq!(ok.veto_count, 0);
     assert_eq!(ok.measurement_count, 1);
-    assert!(session.is_awake());
-    assert!(!session.is_watchdog_tripped());
-    assert_eq!(session.veto_count(), 0);
-    assert_eq!(session.measurement_count(), 1);
 
-    // Amostra com ratio=0.58 < 0.59 deve acionar veto e recuperar acima de 0.65
-    let recovered = session.step(CoherenceState::normalized(0.58), 2.0, 0);
+    let recovered = session_b.step(CoherenceState::normalized(0.58), 2.0, 0);
     assert_eq!(recovered.status, SafetyStepStatus::VetoRecovered);
     assert!(!recovered.halted);
     assert!(recovered.is_awake);
@@ -98,6 +148,46 @@ fn rust_session_respects_custom_threshold_below_default() {
     assert!(recovered.state.ratio > 0.65);
     assert_eq!(recovered.veto_count, 1);
     assert_eq!(recovered.measurement_count, 2);
+}
+
+#[test]
+fn rust_session_latches_watchdog_and_fails_closed() {
+    let mut session = SafetyKernelSession::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE);
+
+    let healthy = CoherenceState::normalized(0.85);
+    let first = session.step(healthy, 1.0, 0);
+    assert_eq!(first.status, SafetyStepStatus::Ok);
+    assert!(!first.halted);
+    assert!(first.is_awake);
+    assert!(session.is_awake());
+    assert!(!session.is_watchdog_tripped());
+
+    let decoh = CoherenceState::normalized(0.20);
+    let mut tripped_result = None;
+    for idx in 0..20 {
+        let out = session.step(decoh, (idx + 2) as f64, 0);
+        if out.watchdog_tripped {
+            tripped_result = Some(out);
+            break;
+        }
+    }
+
+    let tripped = tripped_result.expect("watchdog da sessão deve disparar em decoerência contínua");
+    assert_eq!(tripped.status, SafetyStepStatus::WatchdogTripped);
+    assert!(tripped.halted);
+    assert!(!tripped.is_awake);
+    assert_eq!(tripped.state.ratio, 0.0);
+    assert_eq!(tripped.state.entropy, 1.0);
+    assert!(session.is_watchdog_tripped());
+    assert!(!session.is_awake());
+
+    let post_trip = session.step(healthy, 100.0, 0);
+    assert_eq!(post_trip.status, SafetyStepStatus::WatchdogTripped);
+    assert!(post_trip.halted);
+    assert!(post_trip.watchdog_tripped);
+    assert!(!post_trip.is_awake);
+    assert_eq!(post_trip.state.ratio, 0.0);
+    assert_eq!(post_trip.state.entropy, 1.0);
 }
 
 #[test]
@@ -133,4 +223,31 @@ fn rust_session_watchdog_trip_and_send_sync_bounds() {
     assert!(!after.is_awake);
     assert_eq!(after.state.ratio, 0.0);
     assert_eq!(after.state.entropy, 1.0);
+}
+
+#[test]
+fn rust_zeno_atomic_counters_readable_across_threads() {
+    let mut coh = CoherenceState::normalized(0.80);
+    let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut coh);
+    let _ = zeno.measure(&mut coh, 0);
+    let mut low = CoherenceState::normalized(0.20);
+    let _ = zeno.measure(&mut low, 0);
+
+    let shared = Arc::new(zeno);
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let kernel = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            for _ in 0..1000 {
+                assert_eq!(kernel.measurement_count(), 2);
+                assert_eq!(kernel.veto_count(), 1);
+                assert!(!kernel.watchdog_tripped());
+            }
+        }));
+    }
+    for handle in handles {
+        handle
+            .join()
+            .expect("thread leitora deve finalizar sem pânico");
+    }
 }

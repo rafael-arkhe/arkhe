@@ -36,7 +36,7 @@ export function useWasmVerifier(): {
       .then(
         (api) => {
           if (cancelled) {
-            api.dispose?.();
+            api?.dispose?.();
             return;
           }
           activeApi = api;

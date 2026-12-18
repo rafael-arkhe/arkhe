@@ -17,6 +17,9 @@
     "arkhe-soc-rtl/docs/**",
     "safe-core-monorepo/docs/**"
   ],
+  "parallelPtPtCatalogs": [
+    "arkhe-ui/src/i18n/pt-PT.ts"
+  ],
   "lexiconSourceExtensions": [
     ".ts",
     ".tsx",

@@ -88,6 +88,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check:css": "node scripts/check-css-tokens.mjs",
+    "check:bundle-budget": "node scripts/check-bundle-budget.mjs",
     "check:reachability": "knip && knip --production --include files",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",

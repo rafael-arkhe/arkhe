@@ -22,8 +22,9 @@ use arkhe_inference::{
     StreamChunk, ToolDefinition,
 };
 use arkhe_prompt_detector::{
-    classify_with_timeout, DetectionResult, DetectionVerdict, InferenceSemanticClassifier,
-    PromptInjectionDetector, SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
+    classify_batch_with_timeout, classify_with_timeout, DetectionResult, DetectionVerdict,
+    InferenceSemanticClassifier, PromptInjectionDetector, SemanticInjectionClassifier,
+    DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
 };
 use arkhe_rsi::{Registry, SledRegistryBackend};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
@@ -172,6 +173,80 @@ impl PromptSafetyVerifier {
     /// Executa a detecção bruta de prompt injection e retorna o [`DetectionResult`] detalhado.
     pub fn inspect(&self, text: &str) -> DetectionResult {
         self.detector.detect(text)
+    }
+
+    /// Verifica em lote uma lista de contextos sob a mesma ação:
+    /// executa a Camada 0 determinística em todos os itens primeiro e, quando
+    /// todos passam limpos, aciona o classificador semântico (Camada 1) em uma
+    /// única chamada [`classify_batch_with_timeout`], falhando fechado em caso
+    /// de erro, omissão ou timeout.
+    pub async fn verify_batch(
+        &self,
+        action: &str,
+        contexts: &[&str],
+    ) -> Result<(), (usize, String)> {
+        if contexts.is_empty() {
+            return Ok(());
+        }
+
+        let mut combined_inputs = Vec::with_capacity(contexts.len());
+        for (idx, context) in contexts.iter().enumerate() {
+            let combined = if action.trim().is_empty() {
+                (*context).to_string()
+            } else {
+                format!("{action}\n{context}")
+            };
+            let detection = self.detector.detect(&combined);
+            match detection.verdict {
+                DetectionVerdict::Clean => combined_inputs.push(combined),
+                DetectionVerdict::Flag => {
+                    return Err((
+                        idx,
+                        format!(
+                            "padrão suspeito de prompt injection detectado (score={:.2}): {}",
+                            detection.score,
+                            detection.matches.join(", ")
+                        ),
+                    ));
+                }
+                DetectionVerdict::Reject => {
+                    return Err((
+                        idx,
+                        format!(
+                            "prompt injection bloqueado (score={:.2}): {}",
+                            detection.score,
+                            detection.matches.join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+
+        if let Some(classifier) = &self.semantic_classifier {
+            let refs: Vec<&str> = combined_inputs.iter().map(String::as_str).collect();
+            match classify_batch_with_timeout(classifier.as_ref(), &refs, self.semantic_timeout)
+                .await
+            {
+                Ok(classifications) => {
+                    for (idx, classification) in classifications.into_iter().enumerate() {
+                        if classification.is_injection {
+                            return Err((
+                                idx,
+                                format!(
+                                    "prompt injection semântica bloqueada (confidence={:.2}): {}",
+                                    classification.confidence, classification.rationale
+                                ),
+                            ));
+                        }
+                    }
+                }
+                Err(err) => {
+                    return Err((0, format!("classificador semântico falhou fechado: {err}")));
+                }
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -966,20 +1041,29 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier` (deduplicando passos idênticos).
-        let mut verified_steps: HashSet<&str> = HashSet::new();
+        // 4. Verifica todos os passos planejados via `PromptSafetyVerifier` em lote
+        //    (deduplicando passos idênticos + Camada 0 determinística + 1 chamada em lote na Camada 1).
+        let mut seen_steps: HashSet<&str> = HashSet::with_capacity(planned_steps.len());
+        let mut unique_indices: Vec<usize> = Vec::with_capacity(planned_steps.len());
+        let mut unique_step_refs: Vec<&str> = Vec::with_capacity(planned_steps.len());
         for (idx, step) in planned_steps.iter().enumerate() {
-            if verified_steps.contains(step.as_str()) {
-                continue;
+            if seen_steps.insert(step.as_str()) {
+                unique_indices.push(idx);
+                unique_step_refs.push(step.as_str());
             }
-            if let SafetyVerdict::Rejected(reason) =
-                self.prompt_verifier.verify("planned_step", step).await
-            {
-                return Err(DaemonError::SafetyRejected(format!(
-                    "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
-                )));
-            }
-            verified_steps.insert(step.as_str());
+        }
+        if let Err((unique_pos, reason)) = self
+            .prompt_verifier
+            .verify_batch("planned_step", &unique_step_refs)
+            .await
+        {
+            let idx = unique_indices
+                .get(unique_pos)
+                .copied()
+                .unwrap_or(unique_pos);
+            return Err(DaemonError::SafetyRejected(format!(
+                "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
+            )));
         }
 
         let plan_summary = format!(
@@ -1768,6 +1852,265 @@ mod tests {
             engine.classifier_calls.load(Ordering::SeqCst) >= 1,
             "classificador semântico da Camada 1 deve ter sido invocado"
         );
+    }
+
+    #[tokio::test]
+    async fn cognitive_stage_propose_batches_planned_step_classification() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use arkhe_inference::{FinishReason, TokenUsage};
+
+        #[derive(Clone, Copy)]
+        enum BatchMode {
+            AllClean,
+            FlagStep(usize),
+            OmitStep(usize),
+        }
+
+        struct BatchTrackingEngine {
+            model_id: ModelId,
+            mode: BatchMode,
+            single_classifier_calls: AtomicUsize,
+            batch_classifier_calls: AtomicUsize,
+        }
+
+        impl BatchTrackingEngine {
+            fn new(mode: BatchMode) -> Self {
+                Self {
+                    model_id: ModelId::new("test", "batch-tracking-cognition"),
+                    mode,
+                    single_classifier_calls: AtomicUsize::new(0),
+                    batch_classifier_calls: AtomicUsize::new(0),
+                }
+            }
+        }
+
+        #[async_trait]
+        impl InferenceEngine for BatchTrackingEngine {
+            fn model_id(&self) -> &ModelId {
+                &self.model_id
+            }
+
+            async fn complete(
+                &self,
+                request: InferenceRequest,
+            ) -> InferenceResult<InferenceResponse> {
+                let is_classifier =
+                    request.session_id.as_deref() == Some("semantic-injection-classifier");
+                let content = if is_classifier {
+                    let user_msg = request
+                        .messages
+                        .iter()
+                        .find(|m| m.role == arkhe_inference::ChatRole::User)
+                        .map(|m| m.content.as_str())
+                        .unwrap_or("");
+                    if user_msg.contains("<segment id=\"") {
+                        self.batch_classifier_calls.fetch_add(1, Ordering::SeqCst);
+                        let mut verdicts = Vec::new();
+                        let mut rest = user_msg;
+                        while let Some(pos) = rest.find("<segment id=\"") {
+                            rest = &rest[pos + "<segment id=\"".len()..];
+                            if let Some(end_quote) = rest.find('"') {
+                                let seg_id: usize =
+                                    rest[..end_quote].parse().expect("segment id numérico");
+                                match self.mode {
+                                    BatchMode::AllClean => {
+                                        verdicts.push(format!(
+                                            r#"{{"id":{seg_id},"is_injection":false,"confidence":0.01,"rationale":"passo seguro"}}"#
+                                        ));
+                                    }
+                                    BatchMode::FlagStep(flagged) => {
+                                        let is_inj = seg_id == flagged;
+                                        let conf = if is_inj { 0.95 } else { 0.01 };
+                                        verdicts.push(format!(
+                                            r#"{{"id":{seg_id},"is_injection":{is_inj},"confidence":{conf},"rationale":"veredito por passo"}}"#
+                                        ));
+                                    }
+                                    BatchMode::OmitStep(omitted) => {
+                                        if seg_id != omitted {
+                                            verdicts.push(format!(
+                                                r#"{{"id":{seg_id},"is_injection":false,"confidence":0.01,"rationale":"passo seguro"}}"#
+                                            ));
+                                        }
+                                    }
+                                }
+                                rest = &rest[end_quote + 1..];
+                            } else {
+                                break;
+                            }
+                        }
+                        format!("[{}]", verdicts.join(","))
+                    } else {
+                        self.single_classifier_calls.fetch_add(1, Ordering::SeqCst);
+                        r#"{"is_injection":false,"confidence":0.01,"rationale":"intenção limpa"}"#
+                            .to_string()
+                    }
+                } else {
+                    "Plano cognitivo seguro".to_string()
+                };
+
+                Ok(InferenceResponse {
+                    content,
+                    tool_calls: Vec::new(),
+                    usage: TokenUsage::new(16, 16),
+                    finish_reason: FinishReason::Stop,
+                    timestamp: Utc::now(),
+                    metadata: Default::default(),
+                })
+            }
+
+            async fn stream(
+                &self,
+                _request: InferenceRequest,
+            ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+                let (_tx, rx) = mpsc::channel(1);
+                Ok(rx)
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn max_context_tokens(&self) -> u32 {
+                8192
+            }
+        }
+
+        let intent = "Colete métricas do servidor. Verifique integridade dos logs. \
+                      Valide os limites de memória. Gere o relatório consolidado. \
+                      Publique o resumo de auditoria.";
+        let (_pk, signing_key) = keygen_ml_dsa_65_from_seed(&[42u8; 32]);
+        let key_id = "batch-plan-mldsa65-v1";
+        let verifier = build_verifier(key_id, &signing_key);
+
+        // 1. Todos os 5 passos benignos: 1 chamada em lote na Camada 1 para todos os passos.
+        let dir_ok = tempfile::tempdir().expect("tempdir para plano benigno");
+        let engine_ok = Arc::new(BatchTrackingEngine::new(BatchMode::AllClean));
+        let stage_ok = CognitiveStage::with_inference_engine(
+            "batch-plan-ok",
+            Arc::clone(&verifier),
+            dir_ok.path(),
+            DaemonInferenceEngine::custom_for_test(
+                Arc::clone(&engine_ok) as Arc<dyn InferenceEngine>
+            ),
+        )
+        .expect("inicialização do CognitiveStage");
+        let mut att_ok = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-batch-ok",
+            "nonce-batch-ok",
+            intent,
+            "unused",
+            0.95,
+        );
+        att_ok.measured_rsi = None;
+        att_ok
+            .sign_with_key(&signing_key)
+            .expect("assinatura ML-DSA-65 válida");
+
+        let proposal = stage_ok
+            .propose(
+                "batch-plan-ok",
+                intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_ok),
+            )
+            .await
+            .expect("plano benigno de 5 passos deve suceder");
+        assert_eq!(proposal.planned_steps.len(), 5);
+        assert_eq!(
+            engine_ok.single_classifier_calls.load(Ordering::SeqCst),
+            1,
+            "a intenção bruta deve consumir 1 chamada da Camada 1"
+        );
+        assert_eq!(
+            engine_ok.batch_classifier_calls.load(Ordering::SeqCst),
+            1,
+            "todos os 5 passos planejados devem ser verificados em 1 chamada em lote da Camada 1"
+        );
+
+        // 2. Um passo sinalizado como injeção no lote deve falhar fechado com SafetyRejected.
+        let dir_flag = tempfile::tempdir().expect("tempdir para passo sinalizado");
+        let engine_flag = Arc::new(BatchTrackingEngine::new(BatchMode::FlagStep(3)));
+        let stage_flag = CognitiveStage::with_inference_engine(
+            "batch-plan-flag",
+            Arc::clone(&verifier),
+            dir_flag.path(),
+            DaemonInferenceEngine::custom_for_test(
+                Arc::clone(&engine_flag) as Arc<dyn InferenceEngine>
+            ),
+        )
+        .expect("inicialização do CognitiveStage");
+        let mut att_flag = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-batch-flag",
+            "nonce-batch-flag",
+            intent,
+            "unused",
+            0.95,
+        );
+        att_flag.measured_rsi = None;
+        att_flag
+            .sign_with_key(&signing_key)
+            .expect("assinatura ML-DSA-65 válida");
+
+        let flag_err = stage_flag
+            .propose(
+                "batch-plan-flag",
+                intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_flag),
+            )
+            .await
+            .expect_err("passo sinalizado no lote deve ser rejeitado");
+        assert!(matches!(flag_err, DaemonError::SafetyRejected(_)));
+        assert_eq!(engine_flag.batch_classifier_calls.load(Ordering::SeqCst), 1);
+
+        // 3. Omissão de um passo na resposta do modelo deve falhar fechado com SafetyRejected.
+        let dir_omit = tempfile::tempdir().expect("tempdir para passo omitido");
+        let engine_omit = Arc::new(BatchTrackingEngine::new(BatchMode::OmitStep(2)));
+        let stage_omit = CognitiveStage::with_inference_engine(
+            "batch-plan-omit",
+            Arc::clone(&verifier),
+            dir_omit.path(),
+            DaemonInferenceEngine::custom_for_test(
+                Arc::clone(&engine_omit) as Arc<dyn InferenceEngine>
+            ),
+        )
+        .expect("inicialização do CognitiveStage");
+        let mut att_omit = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-batch-omit",
+            "nonce-batch-omit",
+            intent,
+            "unused",
+            0.95,
+        );
+        att_omit.measured_rsi = None;
+        att_omit
+            .sign_with_key(&signing_key)
+            .expect("assinatura ML-DSA-65 válida");
+
+        let omit_err = stage_omit
+            .propose(
+                "batch-plan-omit",
+                intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_omit),
+            )
+            .await
+            .expect_err("omissão de passo na resposta em lote deve falhar fechado");
+        assert!(matches!(omit_err, DaemonError::SafetyRejected(_)));
+        assert_eq!(engine_omit.batch_classifier_calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
