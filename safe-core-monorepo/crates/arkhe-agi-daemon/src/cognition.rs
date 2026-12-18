@@ -6,7 +6,7 @@
 //! por avaliador fixado ou dry-run isolado sem efeitos colaterais em `arkhe-agent-vm`,
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -967,12 +967,16 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado concorrentemente via `PromptSafetyVerifier`
-        //    com limite de concorrência e aborto imediato em falha fechada.
+        // 4. Verifica cada passo planejado único concorrentemente via `PromptSafetyVerifier`
+        //    com limite de concorrência, deduplicação de passos idênticos e aborto imediato em falha fechada.
         let safety_concurrency = self.coordinator.config().max_safety_concurrency.max(1);
         let safety_semaphore = Arc::new(Semaphore::new(safety_concurrency));
         let mut safety_join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
+        let mut seen_steps: HashSet<&str> = HashSet::new();
         for (idx, step) in planned_steps.iter().enumerate() {
+            if !seen_steps.insert(step.as_str()) {
+                continue;
+            }
             let verifier = Arc::clone(&self.prompt_verifier);
             let sem = Arc::clone(&safety_semaphore);
             let step_text = step.clone();

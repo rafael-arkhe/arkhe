@@ -29,6 +29,7 @@ const BUNDLE_FILES = [
   WASM_BINARY_NAME,
   'arkhe_verify_wasm_bg.wasm.d.ts',
 ];
+const BASELINE_WASM_BYTES = 1_086_100;
 
 function fail(message) {
   console.error(`[package:wasm] ${message}`);
@@ -173,6 +174,18 @@ function main() {
     fail(error instanceof Error ? error.message : String(error));
   }
 
+  let preWasmOptBytes = null;
+  const buildMetaPath = path.join(inDir, '.build-meta.json');
+  if (existsSync(buildMetaPath)) {
+    try {
+      const buildMeta = JSON.parse(readFileSync(buildMetaPath, 'utf8'));
+      if (typeof buildMeta?.preWasmOptBytes === 'number') {
+        preWasmOptBytes = buildMeta.preWasmOptBytes;
+      }
+    } catch {
+      // Ignore malformed .build-meta.json
+    }
+  }
   const archiveBuffer = createDeterministicTarGz(entries);
   const archiveSha256 = sha256Hex(archiveBuffer);
   const archiveName = artifactMeta.archive;
@@ -192,6 +205,7 @@ function main() {
       ...artifactMeta,
       maxWasmBytes,
       wasmBytes,
+      ...(preWasmOptBytes !== null ? { preWasmOptBytes } : {}),
       sha256: archiveSha256,
       files: fileHashes,
     },
@@ -199,6 +213,14 @@ function main() {
   const manifestPath = path.join(outDir, 'manifest.json');
   const manifestText = `${JSON.stringify(releaseManifest, null, 2)}\n`;
   writeFileSync(manifestPath, manifestText, 'utf8');
+
+  const sizeReportLines = [
+    `baseline_bytes=${BASELINE_WASM_BYTES}`,
+    ...(preWasmOptBytes !== null ? [`pre_wasm_opt_bytes=${preWasmOptBytes}`] : []),
+    `post_wasm_opt_bytes=${wasmBytes}`,
+    `max_wasm_bytes=${maxWasmBytes}`,
+  ];
+  writeFileSync(path.join(outDir, 'wasm-size.txt'), `${sizeReportLines.join('\n')}\n`, 'utf8');
 
   const manifestSha256 = sha256Hex(Buffer.from(manifestText, 'utf8'));
   const sha256Sums = `${archiveSha256}  ${archiveName}\n${manifestSha256}  manifest.json\n`;

@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
-use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use crate::l10n::{t_fmt_for, t_for};
+use arkhe_l10n::Locale;
 use arkhe_verify_primitives::signature::Fips204Context;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
@@ -3344,24 +3345,131 @@ pub fn tamper_ovb_receipt_byte_inner(
         }
     }
 
-    let mut cursor = Cursor::new(Vec::new());
+    #[cfg(target_arch = "wasm32")]
     {
-        let mut writer = ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        for (path, content) in &entries {
-            writer
-                .start_file(path, options)
-                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-            writer
-                .write_all(content)
-                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-        }
-        writer
-            .finish()
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+        write_stored_zip(&entries)
     }
 
-    Ok(cursor.into_inner())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (path, content) in &entries {
+                writer
+                    .start_file(path, options)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+                writer
+                    .write_all(content)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            }
+            writer
+                .finish()
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+        }
+
+        Ok(cursor.into_inner())
+    }
+}
+
+/// Computes standard IEEE 802.3 CRC-32 for Stored ZIP entries without pulling in
+/// `ZipWriter` or deflate compression code on `wasm32`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+        }
+    }
+    !crc
+}
+
+/// Writes a minimal standards-compliant Stored (method 0) ZIP archive in memory.
+///
+/// Used on `wasm32` by [`tamper_ovb_receipt_byte_inner`] so LLVM LTO can strip
+/// `zip::ZipWriter` and the deflate encoder from the browser WASM bundle.
+#[cfg(any(target_arch = "wasm32", test))]
+fn write_stored_zip(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, VerifyError> {
+    if entries.len() > usize::from(u16::MAX) {
+        return Err(VerifyError::InvalidOvb(
+            "too many ZIP entries for Stored writer".to_string(),
+        ));
+    }
+
+    let mut out = Vec::new();
+    let mut central_dir = Vec::new();
+
+    for (name, content) in entries {
+        let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len())
+            .map_err(|_| VerifyError::InvalidOvb("ZIP entry name too long".to_string()))?;
+        let data_len = u32::try_from(content.len())
+            .map_err(|_| VerifyError::InvalidOvb("ZIP entry too large".to_string()))?;
+        let local_offset = u32::try_from(out.len())
+            .map_err(|_| VerifyError::InvalidOvb("ZIP archive too large".to_string()))?;
+        let crc = crc32_ieee(content);
+
+        // Local file header (30 bytes + name)
+        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes()); // signature
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed (2.0)
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // compression method: Stored (0)
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&crc.to_le_bytes()); // crc32
+        out.extend_from_slice(&data_len.to_le_bytes()); // compressed size
+        out.extend_from_slice(&data_len.to_le_bytes()); // uncompressed size
+        out.extend_from_slice(&name_len.to_le_bytes()); // file name length
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra field length
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(content);
+
+        // Central directory header (46 bytes + name)
+        central_dir.extend_from_slice(&0x0201_4B50u32.to_le_bytes()); // signature
+        central_dir.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central_dir.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // compression method: Stored (0)
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        central_dir.extend_from_slice(&crc.to_le_bytes()); // crc32
+        central_dir.extend_from_slice(&data_len.to_le_bytes()); // compressed size
+        central_dir.extend_from_slice(&data_len.to_le_bytes()); // uncompressed size
+        central_dir.extend_from_slice(&name_len.to_le_bytes()); // file name length
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // extra field length
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // comment length
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+        central_dir.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central_dir.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central_dir.extend_from_slice(&local_offset.to_le_bytes()); // local header offset
+        central_dir.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = u32::try_from(out.len())
+        .map_err(|_| VerifyError::InvalidOvb("ZIP archive too large".to_string()))?;
+    let cd_size = u32::try_from(central_dir.len())
+        .map_err(|_| VerifyError::InvalidOvb("ZIP central directory too large".to_string()))?;
+    let entry_count = u16::try_from(entries.len())
+        .map_err(|_| VerifyError::InvalidOvb("too many ZIP entries".to_string()))?;
+
+    out.extend_from_slice(&central_dir);
+
+    // End of central directory record (22 bytes)
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes()); // signature
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk with cd
+    out.extend_from_slice(&entry_count.to_le_bytes()); // entries on this disk
+    out.extend_from_slice(&entry_count.to_le_bytes()); // total entries
+    out.extend_from_slice(&cd_size.to_le_bytes()); // cd size
+    out.extend_from_slice(&cd_offset.to_le_bytes()); // cd offset
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment length
+
+    Ok(out)
 }
 
 /// Computes the BLAKE3 hex digest of a byte slice (convenience re-export for OVB callers).
@@ -4486,5 +4594,26 @@ mod tests {
             !wrong_ctx_report.phases[7].ok,
             "phase 8 must reject AFiR receipt signed with FIPS204_CTX_HYBRID_PQC_V1"
         );
+    }
+
+    #[test]
+    fn write_stored_zip_roundtrips_with_zip_archive() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+
+        let mut entries = BTreeMap::new();
+        entries.insert("manifest.cbor".to_string(), b"cbor-payload".to_vec());
+        entries.insert("receipts/0001.cbor".to_string(), vec![0xAA; 1024]);
+
+        let archive_bytes = write_stored_zip(&entries).expect("write stored zip");
+        let mut archive = ZipArchive::new(Cursor::new(&archive_bytes)).expect("read stored zip");
+        assert_eq!(archive.len(), 2);
+
+        for (expected_name, expected_data) in &entries {
+            let mut file = archive.by_name(expected_name).expect("entry exists");
+            assert_eq!(file.compression(), CompressionMethod::Stored);
+            let mut actual = Vec::new();
+            file.read_to_end(&mut actual).expect("read entry");
+            assert_eq!(&actual, expected_data);
+        }
     }
 }
