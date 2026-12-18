@@ -35,7 +35,11 @@ use arkhe_session_evaluator::{
 };
 use std::collections::HashSet;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tracing::{error, info, warn};
+
+const DEFAULT_MAX_TOOL_CONCURRENCY: usize = 4;
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
 /// evaluation feedback persistence, and prompt-injection screening.
@@ -369,6 +373,7 @@ where
         let mut added_any = false;
         let mut seen = HashSet::new();
 
+        let mut candidates = Vec::new();
         for entry in entries {
             if is_evaluation_memory_entry(&entry) {
                 continue;
@@ -380,9 +385,27 @@ where
             {
                 continue;
             }
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("memory_recall", value).await
-            {
+            candidates.push(entry);
+        }
+
+        let verdicts = if candidates.is_empty() {
+            Vec::new()
+        } else {
+            let checks: Vec<(&str, &str)> = candidates
+                .iter()
+                .map(|entry| ("memory_recall", entry.value.trim()))
+                .collect();
+            self.safety.verify_batch(&checks).await
+        };
+
+        for (idx, entry) in candidates.into_iter().enumerate() {
+            let value = entry.value.trim();
+            let verdict = verdicts.get(idx).cloned().unwrap_or_else(|| {
+                SafetyVerdict::Rejected(
+                    "verificador de segurança em lote não retornou veredito".to_string(),
+                )
+            });
+            if let SafetyVerdict::Rejected(reason) = verdict {
                 warn!(
                     key = %entry.key,
                     reason = %reason,
@@ -519,10 +542,29 @@ where
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
 
-            for call in &response.tool_calls {
-                let tool_payload = format!("{}:{}", call.name, call.arguments);
-                let tool_verdict = self.safety.verify("tool_execution", &tool_payload).await;
-                let (tool_result_text, formatted_note, succeeded) = match tool_verdict {
+            let tool_payloads: Vec<String> = response
+                .tool_calls
+                .iter()
+                .map(|call| format!("{}:{}", call.name, call.arguments))
+                .collect();
+            let tool_checks: Vec<(&str, &str)> = tool_payloads
+                .iter()
+                .map(|payload| ("tool_execution", payload.as_str()))
+                .collect();
+            let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
+
+            let mut outcomes: Vec<Option<(String, String, bool)>> =
+                vec![None; response.tool_calls.len()];
+            let semaphore = Arc::new(Semaphore::new(DEFAULT_MAX_TOOL_CONCURRENCY));
+            let mut join_set = JoinSet::new();
+
+            for (idx, call) in response.tool_calls.iter().enumerate() {
+                let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
+                    SafetyVerdict::Rejected(
+                        "verificador de segurança em lote não retornou veredito".to_string(),
+                    )
+                });
+                match tool_verdict {
                     SafetyVerdict::Rejected(reason) => {
                         warn!(
                             session = %session_id,
@@ -532,29 +574,53 @@ where
                         );
                         let note =
                             format!("[tool:{} failed] safety rejected: {}", call.name, reason);
-                        (note.clone(), note, false)
+                        outcomes[idx] = Some((note.clone(), note, false));
                     }
-                    SafetyVerdict::Allowed => match self.tools.execute(call).await {
-                        Ok(result) => {
-                            let (screened, allowed) =
-                                self.prompt_guard.screen_tool_output(&call.name, &result);
-                            if allowed {
-                                (
-                                    screened.clone(),
-                                    format!("[tool:{}] {}", call.name, screened),
-                                    true,
-                                )
-                            } else {
-                                (screened.clone(), screened, false)
-                            }
-                        }
-                        Err(err) => {
-                            warn!(tool = %call.name, error = %err, "Tool execution failed");
-                            let note = format!("[tool:{} failed] {}", call.name, err);
-                            (note.clone(), note, false)
-                        }
-                    },
-                };
+                    SafetyVerdict::Allowed => {
+                        let tools = Arc::clone(&self.tools);
+                        let sem = Arc::clone(&semaphore);
+                        let call_cloned = call.clone();
+                        join_set.spawn(async move {
+                            let _permit = sem.acquire_owned().await;
+                            let result = tools.execute(&call_cloned).await;
+                            (idx, call_cloned.name, result)
+                        });
+                    }
+                }
+            }
+
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok((idx, tool_name, Ok(result))) => {
+                        let (screened, allowed) =
+                            self.prompt_guard.screen_tool_output(&tool_name, &result);
+                        let outcome = if allowed {
+                            (
+                                screened.clone(),
+                                format!("[tool:{}] {}", tool_name, screened),
+                                true,
+                            )
+                        } else {
+                            (screened.clone(), screened, false)
+                        };
+                        outcomes[idx] = Some(outcome);
+                    }
+                    Ok((idx, tool_name, Err(err))) => {
+                        warn!(tool = %tool_name, error = %err, "Tool execution failed");
+                        let note = format!("[tool:{} failed] {}", tool_name, err);
+                        outcomes[idx] = Some((note.clone(), note, false));
+                    }
+                    Err(join_err) => {
+                        warn!(error = %join_err, "Tool execution task panicked");
+                    }
+                }
+            }
+
+            for (call, outcome) in response.tool_calls.iter().zip(outcomes) {
+                let (tool_result_text, formatted_note, succeeded) = outcome.unwrap_or_else(|| {
+                    let note = format!("[tool:{} failed] task aborted", call.name);
+                    (note.clone(), note, false)
+                });
 
                 if !succeeded {
                     all_tools_succeeded = false;

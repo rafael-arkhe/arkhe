@@ -1296,14 +1296,25 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier`.
-        for (idx, step) in planned_steps.iter().enumerate() {
-            if let SafetyVerdict::Rejected(reason) =
-                self.prompt_verifier.verify("planned_step", step).await
-            {
-                return Err(DaemonError::SafetyRejected(format!(
-                    "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
-                )));
+        // 4. Verifica todos os passos planejados em lote via `PromptSafetyVerifier`.
+        if !planned_steps.is_empty() {
+            let step_checks: Vec<(&str, &str)> = planned_steps
+                .iter()
+                .map(|step| ("planned_step", step.as_str()))
+                .collect();
+            let step_verdicts = self.prompt_verifier.verify_batch(&step_checks).await;
+            if step_verdicts.len() != planned_steps.len() {
+                return Err(DaemonError::SafetyRejected(
+                    "verificador de segurança em lote retornou quantidade incompatível de vereditos"
+                        .to_string(),
+                ));
+            }
+            for (idx, verdict) in step_verdicts.into_iter().enumerate() {
+                if let SafetyVerdict::Rejected(reason) = verdict {
+                    return Err(DaemonError::SafetyRejected(format!(
+                        "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
+                    )));
+                }
             }
         }
 

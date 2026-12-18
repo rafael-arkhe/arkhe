@@ -564,23 +564,48 @@ where
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
-        // Verify safety for every node in the batch before spawning any tool I/O.
-        for node in nodes {
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("llm_inference", &node.prompt).await
-            {
+        // Verify safety for every node in the batch in one verify_batch call before spawning any tool I/O.
+        let tool_payloads: Vec<(String, String)> = nodes
+            .iter()
+            .map(|node| {
+                let tool_name = node.tool_name.clone().unwrap_or_default();
+                let args = node
+                    .tool_arguments
+                    .clone()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let payload = format!("{tool_name}:{args}");
+                (tool_name, payload)
+            })
+            .collect();
+        let mut safety_items: Vec<(&str, &str)> = Vec::with_capacity(nodes.len() * 2);
+        for (node, (_, tool_payload)) in nodes.iter().zip(&tool_payloads) {
+            safety_items.push(("llm_inference", node.prompt.as_str()));
+            safety_items.push(("tool_execution", tool_payload.as_str()));
+        }
+        let safety_verdicts = if safety_items.is_empty() {
+            Vec::new()
+        } else {
+            self.safety.verify_batch(&safety_items).await
+        };
+        for (idx, (node, (tool_name, _))) in nodes.iter().zip(&tool_payloads).enumerate() {
+            let prompt_verdict = safety_verdicts.get(idx * 2).cloned().unwrap_or_else(|| {
+                SafetyVerdict::Rejected(
+                    "verificador de segurança em lote não retornou veredito".to_string(),
+                )
+            });
+            if let SafetyVerdict::Rejected(reason) = prompt_verdict {
                 warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
                 return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
             }
-            let tool_name = node.tool_name.as_deref().unwrap_or_default();
-            let args = node
-                .tool_arguments
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({}));
-            let tool_payload = format!("{tool_name}:{args}");
-            if let SafetyVerdict::Rejected(reason) =
-                self.safety.verify("tool_execution", &tool_payload).await
-            {
+            let tool_verdict = safety_verdicts
+                .get(idx * 2 + 1)
+                .cloned()
+                .unwrap_or_else(|| {
+                    SafetyVerdict::Rejected(
+                        "verificador de segurança em lote não retornou veredito".to_string(),
+                    )
+                });
+            if let SafetyVerdict::Rejected(reason) = tool_verdict {
                 warn!(
                     session = %session_id,
                     node = %node.id,
@@ -780,8 +805,22 @@ where
             .await;
         let mut retrieved_entries = Vec::with_capacity(raw_retrieved.len());
         let mut node_tainted = false;
-        for entry in raw_retrieved {
-            match self.safety.verify("memory_recall", &entry.value).await {
+        let memory_verdicts = if raw_retrieved.is_empty() {
+            Vec::new()
+        } else {
+            let checks: Vec<(&str, &str)> = raw_retrieved
+                .iter()
+                .map(|entry| ("memory_recall", entry.value.as_str()))
+                .collect();
+            self.safety.verify_batch(&checks).await
+        };
+        for (idx, entry) in raw_retrieved.into_iter().enumerate() {
+            let verdict = memory_verdicts.get(idx).cloned().unwrap_or_else(|| {
+                SafetyVerdict::Rejected(
+                    "verificador de segurança em lote não retornou veredito".to_string(),
+                )
+            });
+            match verdict {
                 SafetyVerdict::Allowed => {
                     if entry.tainted {
                         node_tainted = true;

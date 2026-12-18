@@ -957,3 +957,90 @@ async fn feature_gated_candle_engine_backend_wires_into_coordinator() {
         .unwrap_err();
     assert!(err.to_string().contains("Candle"));
 }
+
+#[tokio::test]
+async fn workflow_submits_node_safety_checks_as_batch() {
+    struct BatchSpyVerifier {
+        batches: Mutex<Vec<Vec<(String, String)>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl arkhe_core::SafetyVerifier for BatchSpyVerifier {
+        async fn verify(&self, _action: &str, _context: &str) -> arkhe_core::SafetyVerdict {
+            arkhe_core::SafetyVerdict::Allowed
+        }
+
+        async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<arkhe_core::SafetyVerdict> {
+            let owned = items
+                .iter()
+                .map(|(a, c)| ((*a).to_string(), (*c).to_string()))
+                .collect();
+            self.batches.lock().await.push(owned);
+            vec![arkhe_core::SafetyVerdict::Allowed; items.len()]
+        }
+    }
+
+    let verifier = Arc::new(BatchSpyVerifier {
+        batches: Mutex::new(Vec::new()),
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(4));
+
+    let coord = AgiCoordinator::with_config(
+        Arc::clone(&verifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ScriptedEngine::new(Vec::new())),
+        Arc::new(SessionEvaluator::new()),
+        "wf-batch-safety",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            max_concurrency: 4,
+            enable_reflection: false,
+            enable_consolidation: false,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+    coord
+        .register_tool(BarrierTool {
+            barrier,
+            calls: Arc::clone(&calls),
+        })
+        .await;
+
+    let mut plan = PlanGraph::new("parallel wave of 4 tool nodes");
+    for (id, prompt, src) in [
+        ("n1", "Fetch source 1", "s1"),
+        ("n2", "Fetch source 2", "s2"),
+        ("n3", "Fetch source 3", "s3"),
+        ("n4", "Fetch source 4", "s4"),
+    ] {
+        plan.add_node(PlanNode::tool(
+            id,
+            prompt,
+            Some("parallel_fetch".to_string()),
+            Some(serde_json::json!({ "source": src })),
+        ));
+    }
+
+    let output = coord.execute_plan(plan).await.unwrap();
+    assert_eq!(output.node_outputs.len(), 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+    let batches = verifier.batches.lock().await;
+    assert_eq!(
+        batches.len(),
+        1,
+        "execute_concurrent_tool_nodes must call verify_batch once per wave"
+    );
+    assert_eq!(
+        batches[0].len(),
+        8,
+        "4 tool nodes must submit all 8 (llm_inference, tool_execution) pairs in one batch"
+    );
+    for idx in 0..4 {
+        assert_eq!(batches[0][idx * 2].0, "llm_inference");
+        assert_eq!(batches[0][idx * 2 + 1].0, "tool_execution");
+    }
+}
