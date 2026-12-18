@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
 import { appendSignerKeyToTrustRootJson, shortSignerFingerprint } from '../trust-root-merge';
-import type { TrustRootProfile } from '../trust-root-store';
+import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
 
 const FOCUSABLE_SELECTOR = [
@@ -54,10 +54,11 @@ export function TrustSignerDialog({
   onCopy,
 }: TrustSignerDialogProps) {
   const m = catalog.app.ovb.trustSignerModal;
-  const isReadonlyPreset = activeProfile.readonly;
+  const isReadonlyProfile = activeProfile.readonly;
+  const isSession = isSessionProfile(activeProfile);
   const shortFp = shortSignerFingerprint(signerKeyFingerprint);
 
-  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyPreset ? 'create' : 'append');
+  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyProfile ? 'create' : 'append');
   const [profileName, setProfileName] = useState<string>(() =>
     m.defaultClonedProfileName(activeProfile.name, shortFp),
   );
@@ -73,6 +74,7 @@ export function TrustSignerDialog({
   const titleId = useId();
   const descId = useId();
   const profileNameId = useId();
+  const errorId = useId();
   const oobCheckboxId = useId();
 
   // Reset form state whenever the dialog opens or the active profile / signer changes.
@@ -141,10 +143,9 @@ export function TrustSignerDialog({
 
   if (!open) return null;
 
-  const effectiveMode: TargetMode = isReadonlyPreset ? 'create' : targetMode;
+  const effectiveMode: TargetMode = isReadonlyProfile ? 'create' : targetMode;
   const trimmedProfileName = profileName.trim();
-  const canSubmit =
-    oobConfirmed && !submitting && (effectiveMode === 'append' || trimmedProfileName.length > 0);
+  const canSubmit = oobConfirmed && !submitting;
 
   const handleConfirm = async () => {
     if (!oobConfirmed || submitting) return;
@@ -289,12 +290,14 @@ export function TrustSignerDialog({
           <fieldset className="ovb-trust-signer-modal__fieldset">
             <legend className="ovb-trust-signer-modal__legend">{m.targetSectionLabel}</legend>
 
-            {isReadonlyPreset ? (
+            {isReadonlyProfile ? (
               <p
                 className="ovb-trust-signer-modal__readonly-hint"
                 data-testid="trust-signer-readonly-hint"
               >
-                {m.targetReadonlyHint(activeProfile.name)}
+                {isSession
+                  ? m.targetSessionReadonlyHint(activeProfile.name)
+                  : m.targetReadonlyHint(activeProfile.name)}
               </p>
             ) : (
               <div className="ovb-trust-signer-modal__radios">
@@ -342,6 +345,10 @@ export function TrustSignerDialog({
                   data-testid="trust-signer-profile-name-input"
                   value={profileName}
                   placeholder={m.profileNamePlaceholder}
+                  required
+                  aria-required="true"
+                  aria-invalid={errorMessage !== null ? true : undefined}
+                  aria-describedby={errorMessage !== null ? errorId : undefined}
                   onChange={(event) => {
                     setProfileName(event.target.value);
                     if (errorMessage) setErrorMessage(null);
@@ -375,6 +382,7 @@ export function TrustSignerDialog({
 
           {errorMessage !== null && (
             <div
+              id={errorId}
               className="ovb-trust-signer-modal__error"
               role="alert"
               data-testid="trust-signer-error"

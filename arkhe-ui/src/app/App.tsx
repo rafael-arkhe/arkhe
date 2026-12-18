@@ -161,7 +161,6 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
             hideTrustRootEditor={true}
             trustRootProfilesSlot={
               <ActiveTrustRootStrip
