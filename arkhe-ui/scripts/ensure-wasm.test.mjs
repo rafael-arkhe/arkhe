@@ -18,6 +18,7 @@ import { describe, it } from 'node:test';
 import {
   assertWasmSizeWithinBudget,
   installPrebuiltWasm,
+  loadToolchainManifest,
   parseSha256Sums,
   resolveMaxWasmBytes,
   sha256Hex,
@@ -240,6 +241,20 @@ describe('ensure-wasm prebuilt fallback and integrity verification', () => {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
+
+  it('enforces the 500,000-byte raw WASM size gate and pinned wasm-opt flags', () => {
+    const manifest = loadToolchainManifest();
+    assert.equal(manifest.wasmArtifact.maxWasmBytes, 500_000);
+    assert.equal(resolveMaxWasmBytes(manifest), 500_000);
+    assert.ok(WASM_OPT_FLAGS.includes('-Oz'));
+    assert.ok(WASM_OPT_FLAGS.includes('--strip-debug'));
+
+    assert.equal(assertWasmSizeWithinBudget(500_000, 500_000), 500_000);
+    assert.throws(
+      () => assertWasmSizeWithinBudget(500_001, 500_000),
+      /WASM size gate failed: arkhe_verify_wasm_bg\.wasm is 500001 bytes/,
+    );
+  });
 });
 
 function writeExecutable(filePath, content) {
@@ -380,7 +395,10 @@ describe('ensure-wasm and package-wasm-artifact size gate & wasm-opt regression'
       assert.equal(existsSync(path.join(failPkgDir, 'arkhe_verify_wasm_bg.wasm')), false);
 
       const failLog = readFileSync(failLogPath, 'utf8');
-      assert.match(failLog, /cargo build --profile wasm-release --target wasm32-unknown-unknown/);
+      assert.match(
+        failLog,
+        /cargo build --profile wasm-release --no-default-features --target wasm32-unknown-unknown/,
+      );
       assert.match(failLog, /wasm-release[\\/]arkhe_verify_wasm\.wasm/);
       assert.match(failLog, /wasm-opt -Oz --strip-debug/);
 

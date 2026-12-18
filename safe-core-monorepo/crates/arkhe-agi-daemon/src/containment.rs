@@ -541,6 +541,9 @@ mod tests {
 
     #[test]
     fn containment_temporal_chain_rejects_malformed_genesis_bytes() {
+        let _safe_genesis_contract: fn(&mut TemporalHashChain, &[u8]) -> bool =
+            TemporalHashChain::import_genesis;
+
         let mut chain = TemporalHashChain::new(1);
         assert!(!chain.import_genesis(&[]));
         assert!(!chain.import_genesis(&[0xFFu8; 16]));
@@ -554,5 +557,10 @@ mod tests {
         assert!(chain.import_genesis(&valid_genesis));
         assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
         assert_ne!(chain.header.genesis_hash, [0u8; 32]);
+
+        let hash = chain.add_block(b"arkhe-agi-daemon:safe-containment-event");
+        assert_ne!(hash, [0u8; 32]);
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 2);
+        assert!(chain.verify_integrity());
     }
 }

@@ -11,7 +11,7 @@ import {
   ThemeProvider,
 } from '@arkhe/ui';
 import axe from 'axe-core';
-import { useEffect } from 'react';
+import { act, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./verify-adapter', () => ({
@@ -28,7 +28,9 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import type { TrustRootProfile } from './trust-root-store';
 import { VerifierShell } from './VerifierShell';
+import { TrustSignerDialog } from './verification/TrustSignerDialog';
 import type { OvbVerificationReport } from './verify-protocol';
 
 type ThemeMode = 'dark' | 'light';
@@ -644,6 +646,119 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(searchInput?.getAttribute('data-slot')).toBe('input');
       expect(searchInput?.className).toContain('border-border-control');
       expect(searchInput?.className).toContain('focus-ring');
+
+      const countSummary = container.querySelector<HTMLSpanElement>(
+        '[data-testid="gguf-kv-count-summary"]',
+      );
+      expect(countSummary).not.toBeNull();
+      expect(countSummary?.getAttribute('role')).toBe('status');
+      expect(countSummary?.getAttribute('aria-live')).toBe('polite');
+      expect(countSummary?.getAttribute('aria-atomic')).toBe('true');
+
+      act(() => {
+        if (searchInput) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+          setter?.call(searchInput, 'nonexistent-metadata-key');
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+
+      const emptyMessage = container.querySelector<HTMLParagraphElement>('.gguf-metadata__empty');
+      expect(emptyMessage).not.toBeNull();
+      expect(emptyMessage?.getAttribute('role')).toBe('status');
+      expect(emptyMessage?.getAttribute('aria-live')).toBe('polite');
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    });
+
+    it('renders TrustSignerDialog profile name validation ARIA bindings on empty submission with zero axe violations', async () => {
+      applyTheme(theme);
+
+      const activeProfile: TrustRootProfile = {
+        id: 'official-preset',
+        name: 'Official Release',
+        description: 'Built-in readonly preset',
+        trustRootJson: '[]',
+        readonly: true,
+      };
+      const validateTrustRoot = vi.fn(async () => ({
+        ok: true as const,
+        keyCount: 1,
+        fingerprints: [],
+        error: null,
+      }));
+      const onCreateProfile = vi.fn(
+        (name: string, trustRootJson: string, description?: string) => ({
+          id: 'custom-created',
+          name,
+          description: description ?? '',
+          trustRootJson,
+          readonly: false,
+        }),
+      );
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <TrustSignerDialog
+                open
+                signerPublicKey={'ab'.repeat(32)}
+                signerKeyFingerprint={'cd'.repeat(32)}
+                activeProfile={activeProfile}
+                storageAvailable
+                catalog={EN}
+                validateTrustRoot={validateTrustRoot}
+                onCreateProfile={onCreateProfile}
+                onUpdateProfileJson={vi.fn()}
+                onClose={vi.fn()}
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const profileInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-signer-profile-name-input"]',
+      );
+      expect(profileInput).not.toBeNull();
+      expect(profileInput?.hasAttribute('required')).toBe(true);
+      expect(profileInput?.getAttribute('aria-required')).toBe('true');
+      expect(profileInput?.getAttribute('aria-invalid')).toBeNull();
+      expect(profileInput?.getAttribute('aria-describedby')).toBeNull();
+
+      act(() => {
+        if (profileInput) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+          setter?.call(profileInput, '   ');
+          profileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+
+      const oobCheckbox = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-signer-oob-checkbox"]',
+      );
+      expect(oobCheckbox).not.toBeNull();
+      if (oobCheckbox) click(oobCheckbox);
+
+      const confirmBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-trust-signer-confirm"]',
+      );
+      expect(confirmBtn).not.toBeNull();
+      expect(confirmBtn?.disabled).toBe(false);
+      if (confirmBtn) click(confirmBtn);
+
+      const errorEl = container.querySelector<HTMLDivElement>('[data-testid="trust-signer-error"]');
+      expect(errorEl).not.toBeNull();
+      expect(errorEl?.getAttribute('role')).toBe('alert');
+      const errorId = errorEl?.getAttribute('id');
+      expect(errorId).toBeTruthy();
+
+      expect(profileInput?.getAttribute('aria-invalid')).toBe('true');
+      expect(profileInput?.getAttribute('aria-describedby')).toBe(errorId);
+      expect(validateTrustRoot).not.toHaveBeenCalled();
+      expect(onCreateProfile).not.toHaveBeenCalled();
 
       const results = await axe.run(container);
       expect(results.violations).toEqual([]);

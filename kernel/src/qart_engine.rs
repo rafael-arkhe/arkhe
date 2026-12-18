@@ -12,7 +12,7 @@ pub enum ArtBlockType {
 }
 
 impl TryFrom<u8> for ArtBlockType {
-    type Error = ();
+    type Error = u8;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
@@ -20,7 +20,7 @@ impl TryFrom<u8> for ArtBlockType {
             1 => Ok(Self::Musical),
             2 => Ok(Self::Literary),
             3 => Ok(Self::Generative),
-            _ => Err(()),
+            other => Err(other),
         }
     }
 }
@@ -157,22 +157,35 @@ mod tests {
     #[test]
     fn decodes_all_valid_art_block_types_little_endian() {
         let mut e = QArtEngine::new();
-        let expected_royalties = [(0u8, 100u64), (1, 150), (2, 80), (3, 120)];
+        let expected_royalties = [
+            (0u8, ArtBlockType::Visual, 100u64),
+            (1, ArtBlockType::Musical, 150),
+            (2, ArtBlockType::Literary, 80),
+            (3, ArtBlockType::Generative, 120),
+        ];
         let mut running_total = 0u64;
-        for (idx, (disc, royalty)) in expected_royalties.into_iter().enumerate() {
+        for (idx, (disc, expected_type, royalty)) in expected_royalties.into_iter().enumerate() {
             let mut payload = art_bytes(disc);
             payload[4..6].copy_from_slice(&2u16.to_le_bytes());
-            payload[7..15].copy_from_slice(&999_999u64.to_le_bytes());
+            payload[7..15].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
             payload[15..19].copy_from_slice(&4096u32.to_le_bytes());
+            payload[19..23].copy_from_slice(&64u32.to_le_bytes());
+            payload[23..27].copy_from_slice(&128u32.to_le_bytes());
             let header = e
                 .process_art_block(&payload, idx as u64)
                 .expect("header válido deve ser decodificado");
             let version = header.version;
+            let block_type = header.block_type;
             let timestamp_ns = header.timestamp_ns;
             let data_length = header.data_length;
+            let style_offset = header.style_embedding_offset;
+            let perceptual_offset = header.perceptual_hash_offset;
             assert_eq!(version, 2);
-            assert_eq!(timestamp_ns, 999_999);
+            assert_eq!(block_type, expected_type);
+            assert_eq!(timestamp_ns, 0x0102_0304_0506_0708);
             assert_eq!(data_length, 4096);
+            assert_eq!(style_offset, 64);
+            assert_eq!(perceptual_offset, 128);
             running_total += royalty;
         }
         assert_eq!(e.registered_artworks, 4);

@@ -97,7 +97,7 @@ pub enum QuantizationType {
 }
 
 impl TryFrom<u8> for QuantizationType {
-    type Error = ();
+    type Error = u8;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
@@ -108,7 +108,7 @@ impl TryFrom<u8> for QuantizationType {
             4 => Ok(Self::FP8_E4M3),
             5 => Ok(Self::FP4),
             6 => Ok(Self::NF4),
-            _ => Err(()),
+            other => Err(other),
         }
     }
 }
@@ -170,7 +170,9 @@ impl ModelLoader {
         let Some(checkpoint) = ModelCheckpoint::try_from_bytes(checkpoint_bytes) else {
             return false;
         };
-        self.state.phase = AtomicU8::new(LoadPhase::Distributing as u8);
+        self.state
+            .phase
+            .store(LoadPhase::Distributing as u8, Ordering::SeqCst);
         self.checkpoint = Some(checkpoint);
         self.state.total_parameters = checkpoint.parameter_count;
         self.state.total_layers = self.calculate_layers(checkpoint.parameter_count);

@@ -1058,7 +1058,13 @@ export function GgufWorkbenchView({
                         onChange={(e) => setMetadataQuery(e.target.value)}
                       />
                     </div>
-                    <span className="ovb-mono-muted" data-testid="gguf-kv-count-summary">
+                    <span
+                      className="ovb-mono-muted"
+                      data-testid="gguf-kv-count-summary"
+                      role="status"
+                      aria-live="polite"
+                      aria-atomic="true"
+                    >
                       {wb.metadataCountSummary(filteredMetadata.length, metadataEntries.length)}
                     </span>
                   </div>
@@ -1097,9 +1103,13 @@ export function GgufWorkbenchView({
                   )}
 
                   {metadataEntries.length === 0 ? (
-                    <p className="gguf-metadata__empty">{wb.metadataEmpty}</p>
+                    <p className="gguf-metadata__empty" role="status" aria-live="polite">
+                      {wb.metadataEmpty}
+                    </p>
                   ) : filteredMetadata.length === 0 ? (
-                    <p className="gguf-metadata__empty">{wb.metadataNoMatch}</p>
+                    <p className="gguf-metadata__empty" role="status" aria-live="polite">
+                      {wb.metadataNoMatch}
+                    </p>
                   ) : (
                     <ScrollableRegion
                       as="div"
