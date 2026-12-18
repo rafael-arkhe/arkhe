@@ -33,7 +33,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio::task::JoinSet;
 
 use crate::attestation::{
     compute_canonical_payload_digest, AttestationSource, AttestationVerifier,
@@ -967,8 +968,7 @@ impl CognitiveStage {
         };
 
         // 4. Verifica cada passo planejado único concorrentemente via `PromptSafetyVerifier`
-        //    com deduplicação, limite de concorrência e aborto antecipado fail-closed.
-        const MAX_CONCURRENT_PLANNED_STEPS: usize = 4;
+        //    com deduplicação, limite de concorrência configurável e aborto antecipado fail-closed.
         let mut seen_steps: HashSet<&str> = HashSet::new();
         let unique_steps: Vec<(usize, String)> = planned_steps
             .iter()
@@ -982,8 +982,10 @@ impl CognitiveStage {
                 Cancelled,
             }
 
-            let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANNED_STEPS));
-            let mut join_set: tokio::task::JoinSet<StepTaskOutcome> = tokio::task::JoinSet::new();
+            let semaphore = Arc::new(Semaphore::new(
+                self.coordinator.config().max_safety_concurrency.max(1),
+            ));
+            let mut join_set: JoinSet<StepTaskOutcome> = JoinSet::new();
 
             for (idx, step) in unique_steps {
                 let verifier = Arc::clone(&self.prompt_verifier);
