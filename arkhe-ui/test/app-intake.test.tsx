@@ -133,6 +133,15 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
+    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    if (legacyTab) {
+      click(legacyTab);
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('[data-slot="file-dropzone"]')) break;
+        await flushAsync();
+      }
+    }
+
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File([ATTESTATION_PAYLOAD], 'attestation.json', { type: 'application/json' }),
@@ -195,6 +204,15 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   it('mostra erro inline em português europeu ao soltar ficheiro .ovb ou JSON malformado', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
+
+    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    if (legacyTab) {
+      click(legacyTab);
+      for (let i = 0; i < 40; i++) {
+        if (container.querySelector('[data-slot="file-dropzone"]')) break;
+        await flushAsync();
+      }
+    }
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [

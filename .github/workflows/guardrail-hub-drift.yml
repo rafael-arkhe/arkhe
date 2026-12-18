@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       max_lag_commits:
-        description: "Número máximo permitido de commits atrás do HEAD de rafael-arkhe/arkhe"
+        description: "Número máximo permitido de commits em hub_paths atrás do alvo de rafael-arkhe/arkhe"
         type: string
         default: "0"
 
@@ -38,7 +38,7 @@ jobs:
 
       - name: Check guardrail hub SHA drift across linked repositories
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ secrets.GUARDRAIL_HUB_READ_TOKEN || github.token }}
           MAX_LAG_COMMITS: ${{ inputs.max_lag_commits || '0' }}
         run: |
           set -euo pipefail

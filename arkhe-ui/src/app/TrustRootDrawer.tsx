@@ -7,7 +7,6 @@ import {
   Lock,
   Pencil,
   Plus,
-  Save,
   Trash2,
   Upload,
   X,
@@ -405,6 +404,36 @@ export function TrustRootDrawer({
     [renameDraft, renameProfile],
   );
 
+  const handlePromoteSessionProfile = useCallback(
+    (profileId: string) => {
+      if (editorMode?.kind === 'edit' && editorMode.profileId === profileId) {
+        setEditorMode(null);
+        setEditorError(null);
+      }
+      if (renamingId === profileId) {
+        setRenamingId(null);
+        setRenameDraft('');
+      }
+      promoteSessionProfile(profileId);
+    },
+    [editorMode, promoteSessionProfile, renamingId],
+  );
+
+  const handleDeleteProfile = useCallback(
+    (profileId: string) => {
+      if (editorMode?.kind === 'edit' && editorMode.profileId === profileId) {
+        setEditorMode(null);
+        setEditorError(null);
+      }
+      if (renamingId === profileId) {
+        setRenamingId(null);
+        setRenameDraft('');
+      }
+      deleteProfile(profileId);
+    },
+    [deleteProfile, editorMode, renamingId],
+  );
+
   if (!open) {
     return null;
   }
@@ -469,6 +498,171 @@ export function TrustRootDrawer({
         <span className="ovb-pill__dot" aria-hidden="true" />
         {drawerCopy.activeWithKeys(activeValidation.keyCount)}
       </span>
+    );
+  };
+
+  const renderEditableProfileCard = (profile: TrustRootProfile, isSession: boolean) => {
+    const isActive = profile.id === activeProfile.id;
+    const fps = parseFallbackKeyFingerprints(profile.trustRootJson);
+    const isRenaming = renamingId === profile.id;
+
+    return (
+      <article
+        key={profile.id}
+        className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
+        data-testid={`trust-root-card-${profile.id}`}
+      >
+        <div className="ovb-drawer-card__top">
+          <div className="ovb-drawer-card__info">
+            {isRenaming ? (
+              <div className="ovb-drawer-rename">
+                <label htmlFor={renameInputId} className="app__sr-only">
+                  {drawerCopy.rename.inputAriaLabel}
+                </label>
+                <Input
+                  id={renameInputId}
+                  size="sm"
+                  value={renameDraft}
+                  onChange={(event) => setRenameDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      handleConfirmRename(profile.id);
+                    }
+                  }}
+                  data-testid={`trust-root-rename-input-${profile.id}`}
+                />
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--primary ovb-btn--compact"
+                  data-testid={`trust-root-rename-save-${profile.id}`}
+                  onClick={() => handleConfirmRename(profile.id)}
+                >
+                  {drawerCopy.rename.saveButton}
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  onClick={() => setRenamingId(null)}
+                >
+                  {drawerCopy.rename.cancelButton}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="ovb-drawer-card__name">{profile.name}</div>
+                <div className="ovb-drawer-card__meta">
+                  {fps.length > 0 ? `${fps[0]} · ` : ''}
+                  {drawerCopy.keyCount(fps.length)}
+                </div>
+              </>
+            )}
+          </div>
+
+          {!isRenaming && isSession && (
+            <span
+              className="ovb-pill ovb-pill--compact ovb-pill--pending"
+              data-testid={`trust-root-session-badge-${profile.id}`}
+            >
+              {catalog.trustRoots.summaryBar.sessionOnlyBadge}
+            </span>
+          )}
+
+          {!isActive && !isRenaming && (
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-drawer-card__use-btn"
+              data-testid={`trust-root-use-${profile.id}`}
+              onClick={() => selectProfile(profile.id)}
+            >
+              {drawerCopy.useProfileButton}
+            </button>
+          )}
+        </div>
+
+        {isActive && (
+          <>
+            <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
+            {activeValidation.status === 'invalid' && (
+              <div
+                className="ovb-drawer-diagnostic-callout"
+                role="alert"
+                data-testid={`trust-root-active-error-${profile.id}`}
+              >
+                <AlertCircle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-drawer-diagnostic-callout__icon"
+                  aria-hidden="true"
+                />
+                <span className="ovb-drawer-diagnostic-callout__text">
+                  {renderValidationDiagnostic(activeValidation.error)}
+                </span>
+              </div>
+            )}
+            {activeFingerprints.length > 0 && (
+              <ul className="ovb-drawer-card__fps" aria-label={drawerCopy.fingerprintsLabel}>
+                {activeFingerprints.map((fp) => (
+                  <li key={fp}>
+                    <code className="ovb-drawer-fp">{fp}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+
+        <div className="ovb-drawer-card__footer">
+          <div className="ovb-drawer-card__footer-left">
+            {isSession && (
+              <button
+                type="button"
+                className="ovb-drawer-card__link-btn"
+                data-testid={`trust-root-promote-${profile.id}`}
+                onClick={() => handlePromoteSessionProfile(profile.id)}
+              >
+                {drawerCopy.savePermanentlyButton}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ovb-drawer-card__link-btn"
+              data-testid={`trust-root-edit-${profile.id}`}
+              onClick={() => handleOpenEditJson(profile)}
+            >
+              {drawerCopy.editJsonButton}
+            </button>
+            <button
+              type="button"
+              className="ovb-drawer-card__link-btn"
+              data-testid={`trust-root-rename-${profile.id}`}
+              onClick={() => handleStartRename(profile)}
+            >
+              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{drawerCopy.renameButton}</span>
+            </button>
+            <button
+              type="button"
+              className="ovb-drawer-card__link-btn"
+              data-testid={`trust-root-export-${profile.id}`}
+              onClick={() => handleExportProfile(profile)}
+            >
+              <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{drawerCopy.exportButton}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
+            data-testid={`trust-root-delete-${profile.id}`}
+            onClick={() => handleDeleteProfile(profile.id)}
+          >
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{drawerCopy.deleteButton}</span>
+          </button>
+        </div>
+      </article>
     );
   };
 
@@ -706,171 +900,21 @@ export function TrustRootDrawer({
             </section>
           )}
 
-          {/* Session Profiles */}
+          {/* Session Profiles (in-memory only) */}
           {sessionProfiles.length > 0 && (
             <section
               className="ovb-drawer__section"
               aria-label={drawerCopy.sessionSectionTitle}
-              data-testid="trust-root-session-section"
+              data-testid="trust-root-drawer-session-section"
             >
-              <h3 className="ovb-drawer__section-title">{drawerCopy.sessionSectionTitle}</h3>
+              <div className="ovb-drawer__section-header">
+                <h3 className="ovb-drawer__section-title">{drawerCopy.sessionSectionTitle}</h3>
+                <span className="ovb-drawer__section-count">
+                  {drawerCopy.sessionCount(sessionProfiles.length)}
+                </span>
+              </div>
               <div className="ovb-drawer__list">
-                {sessionProfiles.map((session) => {
-                  const isActive = session.id === activeProfile.id;
-                  const isInspected = inspectedPresetId === session.id;
-                  const fps = parseFallbackKeyFingerprints(session.trustRootJson);
-                  return (
-                    <article
-                      key={session.id}
-                      className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
-                      data-testid={`trust-root-card-${session.id}`}
-                    >
-                      <div className="ovb-drawer-card__top">
-                        <div className="ovb-drawer-card__info">
-                          <div className="ovb-drawer-card__name">{session.name}</div>
-                          {!isActive && (
-                            <div className="ovb-drawer-card__meta">
-                              {fps.length > 0 ? `${fps[0]} · ` : ''}
-                              {drawerCopy.keyCount(fps.length)}
-                            </div>
-                          )}
-                        </div>
-                        {isActive ? (
-                          <span className="ovb-drawer-card__badge">
-                            {catalog.trustRoots.summaryBar.sessionOnlyBadge}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                            data-testid={`trust-root-use-${session.id}`}
-                            onClick={() => selectProfile(session.id)}
-                          >
-                            {drawerCopy.useProfileButton}
-                          </button>
-                        )}
-                      </div>
-
-                      {isActive && (
-                        <>
-                          <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
-                          {activeValidation.status === 'invalid' && (
-                            <div
-                              className="ovb-drawer-diagnostic-callout"
-                              role="alert"
-                              data-testid={`trust-root-active-error-${session.id}`}
-                            >
-                              <AlertCircle
-                                size={16}
-                                strokeWidth={1.75}
-                                className="ovb-drawer-diagnostic-callout__icon"
-                                aria-hidden="true"
-                              />
-                              <span className="ovb-drawer-diagnostic-callout__text">
-                                {renderValidationDiagnostic(activeValidation.error)}
-                              </span>
-                            </div>
-                          )}
-                          {activeFingerprints.length > 0 ? (
-                            <ul
-                              className="ovb-drawer-card__fps"
-                              aria-label={drawerCopy.fingerprintsLabel}
-                            >
-                              {activeFingerprints.map((fp) => (
-                                <li key={fp}>
-                                  <code className="ovb-drawer-fp">{fp}</code>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <span className="ovb-text-muted">{drawerCopy.noFingerprints}</span>
-                          )}
-                        </>
-                      )}
-
-                      {isInspected && (
-                        <div
-                          className="ovb-drawer-readonly"
-                          data-testid={`trust-root-readonly-viewer-${session.id}`}
-                        >
-                          <Textarea
-                            readOnly
-                            aria-readonly="true"
-                            aria-label={drawerCopy.readOnlyJsonLabel(session.name)}
-                            rows={5}
-                            value={formatTrustRootForExport(session.trustRootJson)}
-                            className="ovb-drawer-readonly__textarea"
-                            data-testid={`trust-root-readonly-json-${session.id}`}
-                          />
-                          <div className="ovb-drawer-readonly__notice">
-                            <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{drawerCopy.sessionReadOnlyNotice}</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="ovb-btn ovb-btn--secondary ovb-drawer-readonly__duplicate-btn"
-                            data-testid={`trust-root-duplicate-${session.id}`}
-                            onClick={() => handleDuplicatePreset(session)}
-                          >
-                            <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{drawerCopy.duplicateAsCustomButton}</span>
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="ovb-drawer-card__footer">
-                        <div className="ovb-drawer-card__footer-left">
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-inspect-${session.id}`}
-                            aria-expanded={isInspected}
-                            onClick={() =>
-                              setInspectedPresetId((prev) =>
-                                prev === session.id ? null : session.id,
-                              )
-                            }
-                          >
-                            <Code2 size={12} strokeWidth={1.75} aria-hidden="true" />
-                            <span>
-                              {isInspected
-                                ? drawerCopy.hideJsonButton
-                                : drawerCopy.inspectJsonButton}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-export-${session.id}`}
-                            onClick={() => handleExportProfile(session)}
-                          >
-                            <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{drawerCopy.exportButton}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-promote-${session.id}`}
-                            onClick={() => promoteSessionProfile(session.id)}
-                          >
-                            <Save size={12} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{catalog.trustRoots.summaryBar.savePermanentlyButton}</span>
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
-                          data-testid={`trust-root-dismiss-${session.id}`}
-                          onClick={() => deleteProfile(session.id)}
-                        >
-                          <X size={12} strokeWidth={1.75} aria-hidden="true" />
-                          <span>{drawerCopy.dismissButton}</span>
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+                {sessionProfiles.map((profile) => renderEditableProfileCard(profile, true))}
               </div>
             </section>
           )}
@@ -1001,153 +1045,7 @@ export function TrustRootDrawer({
               <p className="ovb-drawer__empty">{drawerCopy.emptyCustomMessage}</p>
             ) : (
               <div className="ovb-drawer__list">
-                {customProfiles.map((profile) => {
-                  const isActive = profile.id === activeProfile.id;
-                  const fps = parseFallbackKeyFingerprints(profile.trustRootJson);
-                  const isRenaming = renamingId === profile.id;
-
-                  return (
-                    <article
-                      key={profile.id}
-                      className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
-                      data-testid={`trust-root-card-${profile.id}`}
-                    >
-                      <div className="ovb-drawer-card__top">
-                        <div className="ovb-drawer-card__info">
-                          {isRenaming ? (
-                            <div className="ovb-drawer-rename">
-                              <label htmlFor={renameInputId} className="app__sr-only">
-                                {drawerCopy.rename.inputAriaLabel}
-                              </label>
-                              <Input
-                                id={renameInputId}
-                                size="sm"
-                                value={renameDraft}
-                                onChange={(event) => setRenameDraft(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter') {
-                                    event.preventDefault();
-                                    handleConfirmRename(profile.id);
-                                  }
-                                }}
-                                data-testid={`trust-root-rename-input-${profile.id}`}
-                              />
-                              <button
-                                type="button"
-                                className="ovb-btn ovb-btn--primary ovb-btn--compact"
-                                onClick={() => handleConfirmRename(profile.id)}
-                              >
-                                {drawerCopy.rename.saveButton}
-                              </button>
-                              <button
-                                type="button"
-                                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                                onClick={() => setRenamingId(null)}
-                              >
-                                {drawerCopy.rename.cancelButton}
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="ovb-drawer-card__name">{profile.name}</div>
-                              <div className="ovb-drawer-card__meta">
-                                {fps.length > 0 ? `${fps[0]} · ` : ''}
-                                {drawerCopy.keyCount(fps.length)}
-                              </div>
-                            </>
-                          )}
-                        </div>
-
-                        {!isActive && !isRenaming && (
-                          <button
-                            type="button"
-                            className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-drawer-card__use-btn"
-                            data-testid={`trust-root-use-${profile.id}`}
-                            onClick={() => selectProfile(profile.id)}
-                          >
-                            {drawerCopy.useProfileButton}
-                          </button>
-                        )}
-                      </div>
-
-                      {isActive && (
-                        <>
-                          <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
-                          {activeValidation.status === 'invalid' && (
-                            <div
-                              className="ovb-drawer-diagnostic-callout"
-                              role="alert"
-                              data-testid={`trust-root-active-error-${profile.id}`}
-                            >
-                              <AlertCircle
-                                size={16}
-                                strokeWidth={1.75}
-                                className="ovb-drawer-diagnostic-callout__icon"
-                                aria-hidden="true"
-                              />
-                              <span className="ovb-drawer-diagnostic-callout__text">
-                                {renderValidationDiagnostic(activeValidation.error)}
-                              </span>
-                            </div>
-                          )}
-                          {activeFingerprints.length > 0 && (
-                            <ul
-                              className="ovb-drawer-card__fps"
-                              aria-label={drawerCopy.fingerprintsLabel}
-                            >
-                              {activeFingerprints.map((fp) => (
-                                <li key={fp}>
-                                  <code className="ovb-drawer-fp">{fp}</code>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </>
-                      )}
-
-                      <div className="ovb-drawer-card__footer">
-                        <div className="ovb-drawer-card__footer-left">
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-edit-${profile.id}`}
-                            onClick={() => handleOpenEditJson(profile)}
-                          >
-                            {drawerCopy.editJsonButton}
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-rename-${profile.id}`}
-                            onClick={() => handleStartRename(profile)}
-                          >
-                            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{drawerCopy.renameButton}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-drawer-card__link-btn"
-                            data-testid={`trust-root-export-${profile.id}`}
-                            onClick={() => handleExportProfile(profile)}
-                          >
-                            <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{drawerCopy.exportButton}</span>
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
-                          data-testid={`trust-root-delete-${profile.id}`}
-                          onClick={() => deleteProfile(profile.id)}
-                        >
-                          <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
-                          <span>{drawerCopy.deleteButton}</span>
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+                {customProfiles.map((profile) => renderEditableProfileCard(profile, false))}
               </div>
             )}
           </section>

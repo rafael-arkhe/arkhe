@@ -23,28 +23,20 @@ import {
 } from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 
-function SessionOvbHarness({
-  api,
-  sessionName,
-  sessionJson,
-}: {
-  api: VerifyApi;
-  sessionName: string;
-  sessionJson: string;
-}) {
-  const { createSessionProfile, activeProfile } = useTrustRoots();
+function SessionActivationTrigger({ existingKey }: { existingKey: string }) {
+  const { activeProfile, createSessionProfile } = useTrustRoots();
   return (
     <>
-      <div data-testid="active-profile-scope">{activeProfile.scope ?? ''}</div>
-      <div data-testid="active-profile-readonly">{String(activeProfile.readonly)}</div>
       <button
         type="button"
         data-testid="activate-session-profile"
-        onClick={() => createSessionProfile(sessionName, sessionJson, true)}
+        onClick={() =>
+          createSessionProfile('Dropped Partner Root', JSON.stringify([existingKey]), true)
+        }
       >
-        Activate session profile
+        Activate session
       </button>
-      <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      <output data-testid="session-active-json">{activeProfile.trustRootJson}</output>
     </>
   );
 }
@@ -248,12 +240,21 @@ async function flushAsync(): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await flushAsync();
+  }
+}
+
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
     const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await waitForCondition(() => verifyOvbBundle.mock.calls.length >= 1);
     await flushAsync();
 
     expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
@@ -1791,11 +1792,10 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     ).not.toBeNull();
   });
 
-  it('clones read-only session profile into custom profile on signer authorization and auto-re-verifies', async () => {
-    const EXISTING_KEY = '22'.repeat(32);
-    const SIGNER_PK = 'cd'.repeat(1952);
-    const SIGNER_FP = '77'.repeat(32);
-    const SESSION_NAME = 'Dropped GGUF Session';
+  it('appends signer key to active session profile in memory and auto-re-verifies without persisting to storage', async () => {
+    const EXISTING_KEY = '11'.repeat(32);
+    const SIGNER_PK = 'ef'.repeat(1952);
+    const SIGNER_FP = '99'.repeat(32);
 
     const backing = new Map<string, string>();
     const memoryStorage: Storage = {
@@ -1805,55 +1805,43 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
       clear: () => backing.clear(),
       getItem: (key: string) => backing.get(key) ?? null,
       key: (index: number) => Array.from(backing.keys())[index] ?? null,
-      removeItem: (key: string) => backing.delete(key),
-      setItem: (key: string, value: string) => backing.set(key, value),
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
     };
 
-    const verifyOvbBundle = vi.fn(
-      async (_input: OvbBundleInput, trustRootJson?: string): Promise<OvbVerificationReport> => {
-        const keys = JSON.parse(trustRootJson ?? '[]') as string[];
-        if (keys.includes(SIGNER_PK)) {
-          return makeReport({
-            ok: true,
-            verdictKind: 'verified',
-            metadata: {
-              formatVersion: 2,
-              bundleId: FULL_BUNDLE_ID,
-              algorithm: 'ML-DSA-65 / BLAKE3',
-              mmrRoot: FULL_MMR_ROOT,
-              computedMmrRoot: FULL_MMR_ROOT,
-              wasmDigest: FULL_WASM_DIGEST,
-              policyDigest: FULL_POLICY_DIGEST,
-              signerPublicKey: SIGNER_PK,
-              signerKeyFingerprint: SIGNER_FP,
-              receiptCount: 12,
-              archiveBytes: 2048,
-            },
-          });
-        }
-        return makeReport({
-          ok: false,
-          verdictKind: 'untrusted_signer',
-          metadata: {
-            formatVersion: 2,
-            bundleId: FULL_BUNDLE_ID,
-            algorithm: 'ML-DSA-65 / BLAKE3',
-            mmrRoot: FULL_MMR_ROOT,
-            computedMmrRoot: FULL_MMR_ROOT,
-            wasmDigest: FULL_WASM_DIGEST,
-            policyDigest: FULL_POLICY_DIGEST,
-            signerPublicKey: SIGNER_PK,
-            signerKeyFingerprint: SIGNER_FP,
-            receiptCount: 12,
-            archiveBytes: 2048,
-          },
-        });
-      },
-    );
-    const validateTrustRoot = vi.fn(async (json: string) => {
-      const keys = JSON.parse(json) as string[];
-      return { ok: true, keyCount: keys.length, fingerprints: ['2222…2222'], error: null };
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeVerifiedReport();
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
     });
+
+    const validateTrustRoot = vi.fn(async (json: string) => {
+      const parsed = JSON.parse(json) as string[];
+      return { ok: true, keyCount: parsed.length, fingerprints: [], error: null };
+    });
+
     const api: VerifyApi = {
       ...makeVerifyApi(verifyOvbBundle),
       validateTrustRoot,
@@ -1863,11 +1851,8 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
       <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-session">
         <LiveAnnouncerProvider>
           <TrustRootProvider storage={memoryStorage}>
-            <SessionOvbHarness
-              api={api}
-              sessionName={SESSION_NAME}
-              sessionJson={JSON.stringify([EXISTING_KEY])}
-            />
+            <SessionActivationTrigger existingKey={EXISTING_KEY} />
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
           </TrustRootProvider>
         </LiveAnnouncerProvider>
       </LocaleProvider>,
@@ -1875,121 +1860,47 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
 
     await flushAsync();
 
-    // Activate temporary session profile
-    click(
-      container.querySelector<HTMLButtonElement>(
-        '[data-testid="activate-session-profile"]',
-      ) as HTMLButtonElement,
-    );
+    // Activate temporary session profile in memory (storage remains empty).
+    click(container.querySelector('[data-testid="activate-session-profile"]') as HTMLButtonElement);
     await flushAsync();
     await flushAsync();
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
 
-    expect(container.querySelector('[data-testid="active-profile-scope"]')?.textContent).toBe(
-      'session',
-    );
-    expect(container.querySelector('[data-testid="active-profile-readonly"]')?.textContent).toBe(
-      'true',
-    );
-    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
-
-    // Open TrustSignerDialog and verify read-only session clone-on-write UX (no append mode)
+    // Open TrustSignerDialog from untrusted_signer warning.
     const trustBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-untrusted-trust-signer-btn"]',
     );
     expect(trustBtn).not.toBeNull();
-    if (trustBtn) click(trustBtn);
+    click(trustBtn as HTMLButtonElement);
 
-    expect(container.querySelector('[data-testid="trust-signer-mode-append"]')).toBeNull();
-    const readonlyHint = container.querySelector('[data-testid="trust-signer-readonly-hint"]');
-    expect(readonlyHint?.textContent).toBe(
-      EN.app.ovb.trustSignerModal.targetSessionReadonlyHint(SESSION_NAME),
+    // Append mode is selected by default and displays the session-only notice.
+    const appendRadio = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-mode-append"]',
     );
-    expect(
-      container.querySelector('[data-testid="trust-signer-profile-name-input"]'),
-    ).not.toBeNull();
+    expect(appendRadio?.checked).toBe(true);
+    const sessionNotice = container.querySelector(
+      '[data-testid="trust-signer-session-only-notice"]',
+    );
+    expect(sessionNotice).not.toBeNull();
+    expect(sessionNotice?.textContent).toContain(EN.app.ovb.trustSignerModal.activeSessionNotice);
 
-    // Confirm out-of-band verification and authorize signer
-    const checkbox = container.querySelector<HTMLInputElement>(
-      '[data-testid="trust-signer-oob-checkbox"]',
-    );
-    if (checkbox) click(checkbox);
-
-    const confirmBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-trust-signer-confirm"]',
-    );
-    expect(confirmBtn?.disabled).toBe(false);
-    if (confirmBtn) click(confirmBtn);
+    // Confirm out-of-band verification and authorize signer into the session profile.
+    click(container.querySelector('[data-testid="trust-signer-oob-checkbox"]') as HTMLInputElement);
+    click(container.querySelector('[data-testid="btn-trust-signer-confirm"]') as HTMLButtonElement);
     await flushAsync();
     await flushAsync();
 
-    // New custom profile was created with both keys, persisted, and activated
-    const persisted = JSON.parse(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY) ?? '{}') as {
-      customProfiles: Array<{ id: string; trustRootJson: string }>;
-      activeProfileId: string;
-    };
-    expect(persisted.customProfiles).toHaveLength(1);
-    expect(persisted.activeProfileId).toBe(persisted.customProfiles[0]?.id);
-    expect(JSON.parse(persisted.customProfiles[0]?.trustRootJson ?? '[]')).toEqual([
-      EXISTING_KEY,
-      SIGNER_PK,
-    ]);
-    expect(container.querySelector('[data-testid="active-profile-scope"]')?.textContent).toBe(
-      'custom',
-    );
-    expect(container.querySelector('[data-testid="active-profile-readonly"]')?.textContent).toBe(
-      'false',
-    );
+    // In-memory session profile was updated with SIGNER_PK without persisting to localStorage.
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+    const updatedKeys = JSON.parse(
+      container.querySelector('[data-testid="session-active-json"]')?.textContent ?? '[]',
+    ) as string[];
+    expect(updatedKeys).toEqual([EXISTING_KEY, SIGNER_PK]);
 
-    // Automatic re-verification flipped verdict to verified and cleared warning
+    // OvbVerifierPanel automatically re-verified and transitioned to verified.
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
-
-    // Verify storageAvailable=false fallback keeps cloned profile in memory and shows sessionOnlyNotice
-    cleanupAll();
-    const { container: memoryOnlyContainer } = render(
-      <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-session-nostorage">
-        <LiveAnnouncerProvider>
-          <TrustRootProvider storage={null}>
-            <SessionOvbHarness
-              api={api}
-              sessionName={SESSION_NAME}
-              sessionJson={JSON.stringify([EXISTING_KEY])}
-            />
-          </TrustRootProvider>
-        </LiveAnnouncerProvider>
-      </LocaleProvider>,
-    );
-    await flushAsync();
-    click(
-      memoryOnlyContainer.querySelector<HTMLButtonElement>(
-        '[data-testid="activate-session-profile"]',
-      ) as HTMLButtonElement,
-    );
-    await flushAsync();
-    await flushAsync();
-
-    const memTrustBtn = memoryOnlyContainer.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-untrusted-trust-signer-btn"]',
-    );
-    if (memTrustBtn) click(memTrustBtn);
-    expect(
-      memoryOnlyContainer.querySelector('[data-testid="trust-signer-session-only-notice"]')
-        ?.textContent,
-    ).toContain(EN.app.ovb.trustSignerModal.sessionOnlyNotice);
-
-    const memCheckbox = memoryOnlyContainer.querySelector<HTMLInputElement>(
-      '[data-testid="trust-signer-oob-checkbox"]',
-    );
-    if (memCheckbox) click(memCheckbox);
-    const memConfirm = memoryOnlyContainer.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-trust-signer-confirm"]',
-    );
-    if (memConfirm) click(memConfirm);
-    await flushAsync();
-    await flushAsync();
-
-    expect(
-      memoryOnlyContainer.querySelector('[data-testid="ovb-untrusted-signer-warning"]'),
-    ).toBeNull();
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('Verified');
   });
 });

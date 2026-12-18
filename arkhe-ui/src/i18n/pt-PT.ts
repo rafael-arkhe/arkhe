@@ -632,11 +632,11 @@ export const PT_PT: MessageCatalog = {
         targetSectionLabel: 'Perfil de destino da raiz de confiança',
         targetAppendOption: (profileName: string) =>
           `Adicionar chave ao perfil personalizado ativo (${profileName})`,
+        targetAppendSessionOption: (profileName: string) =>
+          `Adicionar chave ao perfil temporário da sessão (${profileName})`,
         targetCreateOption: 'Clonar para um novo perfil personalizado',
         targetReadonlyHint: (presetName: string) =>
           `O perfil predefinido "${presetName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
-        targetSessionReadonlyHint: (profileName: string) =>
-          `O perfil de sessão "${profileName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
         profileNameLabel: 'Nome do novo perfil personalizado',
         profileNamePlaceholder: 'Ex.: Signatários de lançamento parceiros',
         profileNameRequiredError: 'Indique um nome para o novo perfil personalizado.',
@@ -648,6 +648,8 @@ export const PT_PT: MessageCatalog = {
           'Verifiquei esta impressão digital BLAKE3 por um canal independente e pretendo confiar nesta chave ML-DSA-65.',
         sessionOnlyNotice:
           'O armazenamento local do navegador está indisponível. Este perfil personalizado permanecerá ativo apenas nesta sessão.',
+        activeSessionNotice:
+          'Esta alteração atualiza o perfil temporário da sessão apenas em memória e não será guardada no armazenamento local do navegador.',
         validationFailedFallback:
           'A raiz de confiança atualizada falhou na validação e não foi guardada.',
         cancelButton: 'Cancelar',
@@ -657,6 +659,8 @@ export const PT_PT: MessageCatalog = {
           `Perfil personalizado "${profileName}" criado; nova verificação iniciada.`,
         announceProfileUpdated: (profileName: string) =>
           `Perfil personalizado "${profileName}" atualizado; nova verificação iniciada.`,
+        announceSessionProfileUpdated: (profileName: string) =>
+          `Perfil temporário da sessão "${profileName}" atualizado em memória; nova verificação iniciada.`,
       },
       configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
@@ -1038,6 +1042,10 @@ export const PT_PT: MessageCatalog = {
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',
       sidebarEmpty: 'Nenhum modelo inspeccionado nesta sessão.',
+      clearModelsButton: 'Limpar',
+      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
+      removeModelAriaLabel: (name: string) => `Remover ${name} da sessão`,
+      dialogFilterName: 'Modelo GGUF',
       inspectFileButton: 'Inspeccionar ficheiro .gguf',
       inspectingButton: 'A inspeccionar…',
       dropzoneHint: 'Ou arraste um ficheiro .gguf para esta janela',
@@ -1055,10 +1063,6 @@ export const PT_PT: MessageCatalog = {
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
-      dialogFilterName: 'Modelo GGUF',
-      clearModelsButton: 'Limpar',
-      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
-      removeModelAriaLabel: (modelName: string) => `Remover ${modelName}`,
       staleBannerText:
         'A raiz de confiança activa ou o JSON de atestação foi alterado. Verifique novamente para actualizar o veredicto.',
       reverifyNowButton: 'Verificar novamente',
@@ -1120,25 +1124,28 @@ export const PT_PT: MessageCatalog = {
       attestationPayloadModeLabel: 'Modo de vinculação',
       attestationPayloadFullValue: 'Carga completa (byte a byte)',
       attestationPayloadStreamingValue: 'Resumo em streaming (acima de 256 MiB)',
+      overrideLabel: (source: string) =>
+        `Substituição da raiz de confiança deste modelo: ${source}`,
+      overrideFallbackSource: 'ficheiro carregado',
+      overrideRevertButton: 'Reverter para o perfil activo',
+      overrideSaveButton: 'Guardar em Raízes de Confiança',
+      overrideGlobalMutedLabel: 'Perfil global (substituído):',
+      attestationStaleNotice:
+        'Os dados de entrada ou a raiz de confiança mudaram desde a última verificação.',
+      attestationReverifyButton: 'Re-verificar agora',
       footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
       footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
       footerChunkInfo: 'Leitura em streaming de 64 KiB',
-      footerBrowserPrefixInfo: 'Prefixo até 2 MiB · SHA-256 completo até 32 MiB',
-      loadSampleButton: 'Carregar modelo GGUF de exemplo',
-      browserEmptyDescription:
-        'Seleccione ou arraste um ficheiro .gguf para ler o cabeçalho e extrair metadados KV localmente via WASM (até 2 MiB de prefixo). Modelos até 32 MiB também calculam o SHA-256 completo e permitem verificar atestações no navegador.',
-      browserPrefixOnlyBadge: 'Apenas prefixo (>32 MiB)',
-      browserPrefixOnlyNotice:
-        'Inspecção por prefixo no navegador (até 2 MiB): este ficheiro excede 32 MiB, pelo que o resumo SHA-256 completo e a verificação de atestação não foram executados aqui. Utilize a aplicação de ambiente de trabalho Arkhe ou o arkhe-cli para hash completo em streaming.',
-      browserAttestationUnavailableNote:
-        'A verificação de atestação no navegador está disponível para modelos até 32 MiB. Para ficheiros maiores, utilize a aplicação de ambiente de trabalho Arkhe ou o arkhe-cli.',
+      footerWebChunkInfo: 'Leitura em streaming WASM de 4 MiB',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `A calcular SHA-256 em streaming… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancelar',
+      loadSampleModelButton: 'Carregar modelo de exemplo',
+      exportToolbarAriaLabel: 'Exportar relatório GGUF',
       exportJsonButton: 'Exportar JSON',
       exportCsvButton: 'Exportar CSV',
-      printSummaryButton: 'Imprimir resumo',
-      exportJsonAnnouncement: (filename: string) => `Relatório JSON exportado: ${filename}.`,
-      exportCsvAnnouncement: (filename: string) => `Resumo CSV exportado: ${filename}.`,
-      sampleLoadedAnnouncement: (filename: string) =>
-        `Modelo GGUF de exemplo carregado e inspeccionado: ${filename}.`,
+      exportSarifButton: 'Exportar SARIF',
+      exportPrintButton: 'Imprimir',
     },
   },
   intake: {
@@ -1216,11 +1223,10 @@ export const PT_PT: MessageCatalog = {
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
-      sessionSectionTitle: 'Perfis de sessão',
-      sessionReadOnlyNotice:
-        'Os perfis de sessão são só de leitura. Guarde permanentemente ou duplique como perfil personalizado para editar.',
-      dismissButton: 'Dispensar',
       builtInSectionTitle: 'Predefinições integradas',
+      sessionSectionTitle: 'Perfis da sessão',
+      sessionCount: (count: number) => (count === 1 ? '1 temporário' : `${count} temporários`),
+      savePermanentlyButton: 'Guardar permanentemente',
       readOnlyBadge: 'Só de leitura',
       inspectJsonButton: 'Inspeccionar JSON',
       hideJsonButton: 'Ocultar JSON',
@@ -1275,6 +1281,7 @@ export const PT_PT: MessageCatalog = {
       profileLabel: 'Perfil de raiz de confiança',
       builtInBadge: 'Predefinido · Só de leitura',
       customBadge: 'Personalizado',
+      sessionBadge: 'Apenas nesta sessão',
       importButton: 'Importar .json',
       exportButton: 'Exportar .json',
       renameButton: 'Renomear',
@@ -1304,10 +1311,11 @@ export const PT_PT: MessageCatalog = {
     view: {
       readOnlyNotice:
         'Esta predefinição integrada é só de leitura. Duplique-a para fazer alterações.',
-      sessionReadOnlyNotice:
-        'Este perfil de sessão é só de leitura. Guarde-o permanentemente ou duplique-o como perfil personalizado para fazer alterações.',
       duplicateButton: 'Duplicar como perfil personalizado',
       duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
+      sessionNotice:
+        'Este perfil temporário fica activo apenas nesta sessão e as suas edições permanecem em memória. Guarde-o permanentemente para o reutilizar entre sessões.',
+      savePermanentlyButton: 'Guardar permanentemente',
     },
   },
   errors: {

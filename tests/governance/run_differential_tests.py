@@ -10,8 +10,10 @@ Verifica:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
+import os
 import pathlib
 import subprocess
 import sys
@@ -19,23 +21,35 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GOVERNANCE_DIR = ROOT / "src" / "Governance"
+GOVERNANCE_PY_DIR = ROOT / "tools" / "governance_py"
 VECTORS_PATH = pathlib.Path(__file__).resolve().parent / "differential_vectors.json"
 HARNESS_C = pathlib.Path(__file__).resolve().parent / "c_differential_harness.c"
 
-sys.path.insert(0, str(ROOT))
+if importlib.util.find_spec("arkhe_validators") is not None:
+    from arkhe_validators import (  # noqa: E402
+        likelihood_analysis,
+        thermodynamics_simulator,
+        toon_ledger,
+    )
+else:
+    if str(GOVERNANCE_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
+    import likelihood_analysis  # noqa: E402
+    import thermodynamics_simulator  # noqa: E402
+    import toon_ledger  # noqa: E402
 
-from arkhe_validators import (  # noqa: E402
-    likelihood_analysis,
-    thermodynamics_simulator,
-    toon_ledger,
-)
 
-
-def run_cmd(cmd: list[str], cwd: pathlib.Path | None = None, stdin_text: str | None = None) -> str:
+def run_cmd(
+    cmd: list[str],
+    cwd: pathlib.Path | None = None,
+    stdin_text: str | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
     proc = subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         input=stdin_text,
+        env=env,
         text=True,
         capture_output=True,
         check=False,
@@ -86,12 +100,23 @@ def run_c_unit_tests(tmpdir: pathlib.Path) -> None:
 
 def run_python_selftests() -> None:
     print("==> Executando autotestes Python...")
-    for module in (
-        "arkhe_validators.toon_ledger",
-        "arkhe_validators.likelihood_analysis",
-        "arkhe_validators.thermodynamics_simulator",
-    ):
-        run_cmd([sys.executable, "-m", module], cwd=ROOT)
+    if importlib.util.find_spec("arkhe_validators") is not None:
+        for module in (
+            "arkhe_validators.toon_ledger",
+            "arkhe_validators.likelihood_analysis",
+            "arkhe_validators.thermodynamics_simulator",
+        ):
+            run_cmd([sys.executable, "-m", module], cwd=ROOT)
+    else:
+        env = os.environ.copy()
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = (
+            f"{GOVERNANCE_PY_DIR}{os.pathsep}{existing_pp}"
+            if existing_pp
+            else str(GOVERNANCE_PY_DIR)
+        )
+        for module in ("toon_ledger", "likelihood_analysis", "thermodynamics_simulator"):
+            run_cmd([sys.executable, "-m", module], cwd=ROOT, env=env)
     print("OK: Todos os autotestes Python passaram.")
 
 

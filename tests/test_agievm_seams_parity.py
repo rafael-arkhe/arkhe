@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -11,25 +12,45 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = ROOT / "tools" / "scripts" / "check_agievm_seams_parity.py"
-MANIFEST_PATH = ROOT / "lean-ethereum" / "agievm_reason_codes.manifest.json"
+MANIFEST_PATH = ROOT / "lean-ethereum" / "agievm_manifest.json"
 SEAMS_DIR = ROOT / "lean-ethereum" / "AgievmSeams"
 ROOT_MODULE = ROOT / "lean-ethereum" / "AgievmSeams.lean"
 
+NEW_G0_AND_CLAIM_CODES = (
+    "REJECTED_UNREGISTERED_CLAIM",
+    "REJECTED_MISSING_IDENTITY_PROOF",
+    "REJECTED_INVALID_IDENTITY_PROOF",
+    "REJECTED_IDENTITY_NULLIFIER_REPLAY",
+    "REJECTED_IDENTITY_EXPIRED",
+    "REJECTED_IDENTITY_REVOKED",
+    "REJECTED_UNAUTHORIZED_ISSUER",
+    "REJECTED_IDENTITY_POLICY_MISMATCH",
+)
+
 
 def _run_parity(
-    manifest: Path, seams_dir: Path, root_module: Path
+    manifest: Path,
+    seams_dir: Path,
+    root_module: Path,
+    expected_sha256: str | None = None,
+    arkhe_chain_dir: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    cmd = [
+        sys.executable,
+        str(SCRIPT_PATH),
+        "--manifest",
+        str(manifest),
+        "--seams-dir",
+        str(seams_dir),
+        "--root-module",
+        str(root_module),
+    ]
+    if expected_sha256 is not None:
+        cmd.extend(["--expected-manifest-sha256", expected_sha256])
+    if arkhe_chain_dir is not None:
+        cmd.extend(["--arkhe-chain-dir", str(arkhe_chain_dir)])
     return subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT_PATH),
-            "--manifest",
-            str(manifest),
-            "--seams-dir",
-            str(seams_dir),
-            "--root-module",
-            str(root_module),
-        ],
+        cmd,
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -37,11 +58,65 @@ def _run_parity(
     )
 
 
+def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) -> Path:
+    src_dir = base_dir / "contracts" / "agievm" / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    seams = manifest["seams"]
+    assert isinstance(seams, dict)
+    sol_codes = list(seams["reason_codes"])
+    rc_lines = [
+        "// SPDX-License-Identifier: Apache-2.0",
+        "pragma solidity 0.8.28;",
+        "library ReasonCodes {",
+        *[f'    bytes32 internal constant {c} = keccak256("{c}");' for c in sol_codes],
+        '    bytes32 internal constant PROOF_SCHEME_BN254_GROTH16 = keccak256("PROOF_SCHEME_BN254_GROTH16");',
+        '    bytes32 internal constant SCHEME_ECDSA_SECP256K1 = keccak256("ECDSA_SECP256K1");',
+        "}",
+    ]
+    (src_dir / "ReasonCodes.sol").write_text("\n".join(rc_lines) + "\n", encoding="utf-8")
+    (src_dir / "IChatModel.sol").write_text(
+        "interface IChatModel {\n"
+        "    struct Answer {\n"
+        "        bytes read;\n"
+        "        bytes reply;\n"
+        "        bytes32 seed;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (src_dir / "SafetyPlane.sol").write_text(
+        "contract SafetyPlane {\n"
+        "    function isActionAllowed(bytes32 proposalHash, bytes32 modelId) public view returns (bool, bytes32) {\n"
+        "        if (requireRegisteredClaim) { return (false, ReasonCodes.REJECTED_UNREGISTERED_CLAIM); }\n"
+        "        if (!allowedModels[modelId]) { return (false, ReasonCodes.REJECTED_MODEL_NOT_ALLOWED); }\n"
+        "        return (true, ReasonCodes.APPROVED);\n"
+        "    }\n"
+        "    function consumeActionBudget(bytes32, bytes32 modelId, bytes32) external returns (bool, bytes32) {\n"
+        "        windowActionCount[modelId][0] += 1;\n"
+        "        return (true, ReasonCodes.APPROVED);\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (src_dir / "ActionGate.sol").write_text(
+        "contract ActionGate {\n"
+        "    function _preflightAndExecute() internal {\n"
+        "        _verifyIdentityG0();\n"
+        "        safetyPlane.evaluateAction();\n"
+        "        _consumeIdentityG0();\n"
+        "        IChatModel(modelAddr).chat(req.prompt);\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return base_dir
+
+
 class TestAgievmSeamsParity(unittest.TestCase):
     """Garante que o portão de paridade passa no estado canônico e falha em qualquer regressão."""
 
     def _copy_fixture(self, tmp_dir: Path) -> tuple[Path, Path, Path]:
-        manifest = tmp_dir / "agievm_reason_codes.manifest.json"
+        manifest = tmp_dir / "agievm_manifest.json"
         seams_dir = tmp_dir / "AgievmSeams"
         root_module = tmp_dir / "AgievmSeams.lean"
         shutil.copy2(MANIFEST_PATH, manifest)
@@ -50,9 +125,11 @@ class TestAgievmSeamsParity(unittest.TestCase):
         return manifest, seams_dir, root_module
 
     def test_repository_state_passes_parity(self) -> None:
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        expected_count = len(manifest["seams"]["reason_codes"])
         proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("56/56 construtores `ReasonCode`", proc.stdout)
+        self.assertIn(f"{expected_count}/{expected_count} códigos Solidity", proc.stdout)
         self.assertIn("3/3 campos de `IChatModel.Answer`", proc.stdout)
 
     def test_fails_when_safety_veto_is_removed(self) -> None:
@@ -78,6 +155,58 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc = _run_parity(manifest, seams_dir, root_module)
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("REJECTED_INDETERMINATE", proc.stderr)
+
+    def test_fails_when_any_g0_or_claim_code_is_removed(self) -> None:
+        for code in NEW_G0_AND_CLAIM_CODES:
+            with self.subTest(code=code):
+                with tempfile.TemporaryDirectory() as tmp:
+                    manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+                    rc_path = seams_dir / "ReasonCodes.lean"
+                    content = rc_path.read_text(encoding="utf-8").replace(f"  | {code}\n", "")
+                    rc_path.write_text(content, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+
+    def test_fails_when_require_registered_claim_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            sp_path = seams_dir / "SafetyPlane.lean"
+            content = sp_path.read_text(encoding="utf-8").replace(
+                "require_registered_claim", "claim_guard_removed"
+            )
+            sp_path.write_text(content, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("require_registered_claim", proc.stderr)
+
+    def test_fails_when_g0_step0_verify_identity_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            content = ag_path.read_text(encoding="utf-8").replace(
+                "verifyIdentityG0", "verifyIdentityRemoved"
+            )
+            ag_path.write_text(content, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("verifyIdentityG0", proc.stderr)
+
+    def test_fails_when_g0_step7_consume_identity_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            content = ag_path.read_text(encoding="utf-8").replace(
+                "consumeIdentityG0", "consumeIdentityRemoved"
+            )
+            ag_path.write_text(content, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("consumeIdentityG0", proc.stderr)
 
     def test_fails_when_g_fail_or_seam_s7_code_is_removed(self) -> None:
         for code in ("G_FAIL", "REJECTED_SEAM_S7_MISSING", "REJECTED_SEAM_S7_FAILED"):
@@ -184,6 +313,26 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("window_action_count + 1", proc.stderr)
 
+    def test_supports_consume_action_budget_mode_for_pr794(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            manifest_data["budget_consumption_mode"] = "consumeActionBudget"
+            manifest.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+
+            sp_path = seams_dir / "SafetyPlane.lean"
+            sp_text = sp_path.read_text(encoding="utf-8").replace(
+                "window_action_count + 1", "window_action_count"
+            )
+            sp_text += (
+                "\ndef SafetyPlane.consumeActionBudget (sp : SafetyPlane) : SafetyPlane :=\n"
+                "  { sp with window_action_count := sp.window_action_count + 1 }\n"
+            )
+            sp_path.write_text(sp_text, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
     def test_fails_when_obsolete_action_gate_symbol_is_reintroduced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
@@ -194,6 +343,39 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc = _run_parity(manifest, seams_dir, root_module)
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("_preflightAndResolve", proc.stderr)
+
+    def test_live_arkhe_chain_dir_passes_and_detects_solidity_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+
+            ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            # Inject an unmapped Solidity decision code and verify exit code 1.
+            rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
+            rc_sol.write_text(
+                rc_sol.read_text(encoding="utf-8").replace(
+                    "}",
+                    '    bytes32 internal constant REJECTED_UNMAPPED_DRIFT = keccak256("REJECTED_UNMAPPED_DRIFT");\n}\n',
+                ),
+                encoding="utf-8",
+            )
+            drift_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(drift_proc.returncode, 1)
+            self.assertIn("REJECTED_UNMAPPED_DRIFT", drift_proc.stderr)
+
+    def test_fails_when_manifest_sha256_mismatches_pinned_digest(self) -> None:
+        proc = _run_parity(
+            MANIFEST_PATH,
+            SEAMS_DIR,
+            ROOT_MODULE,
+            expected_sha256="0" * 64,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("SHA-256", proc.stderr)
 
 
 if __name__ == "__main__":
