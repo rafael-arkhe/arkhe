@@ -5,6 +5,7 @@
     ".": {
       "entry": [
         "src/app/main.tsx!",
+        "src/app/desktop-bootstrap.ts!",
         "src/app/desktop-main.tsx!",
         "src/styles/surfaces/*.css!",
         "src/**/*.stories.{ts,tsx}!"

@@ -1159,11 +1159,15 @@
 .ovb-trust-signer-modal__input {
   width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: 0.5rem;
   background-color: var(--panel);
   color: var(--text-primary);
   font-size: 0.875rem;
+}
+
+.ovb-trust-signer-modal__input[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .ovb-trust-signer-modal__input:focus-visible {
@@ -4161,7 +4165,7 @@
   padding: 0.625rem 0.75rem;
   text-align: left;
   background-color: var(--surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-control);
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
@@ -4175,7 +4179,7 @@
 }
 
 .gguf-model-item:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control-strong);
 }
 
 .gguf-model-item--active {
@@ -4353,7 +4357,7 @@
 .gguf-tabs__btn--active {
   color: var(--text-primary);
   background-color: var(--control);
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   font-weight: 600;
 }
 

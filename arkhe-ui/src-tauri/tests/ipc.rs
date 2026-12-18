@@ -53,23 +53,18 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 
-/// Um caminho único no directorio temporário, sem trazer uma dependência
-/// (`tempfile`) só para isto.
-///
-/// Duplicado do `mod tests` do `lib.rs` de propósito: um alvo de integração não
-/// vê os `fn` privados do crate — só a API pública —, e exportar este helper
-/// para poupar oito linhas seria alargar a superfície pública por causa de um
-/// teste. A alternativa, escrever num caminho fixo, faria dois testes a
-/// disputar o mesmo ficheiro quando correm em paralelo.
-fn caminho_temporario(nome: &str) -> std::path::PathBuf {
+/// Cria um diretório raiz temporário único para isolar a allowlist de cada teste.
+fn raiz_temporaria(nome: &str) -> std::path::PathBuf {
     let unico = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("relógio antes da epoch")
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "arkhe-ui-app-ipc-{}-{unico}-{nome}",
+    let dir = std::env::temp_dir().join(format!(
+        "arkhe-ui-app-ipc-root-{}-{unico}-{nome}",
         std::process::id()
-    ))
+    ));
+    std::fs::create_dir_all(&dir).expect("criar diretório raiz de teste");
+    dir
 }
 
 /// `SHA-256` dos bytes de [`bytes_gguf_valido`] (28 bytes), calculado **fora**
@@ -147,6 +142,15 @@ fn app_de_teste() -> tauri::App<MockRuntime> {
     arkhe_ui_app_lib::registar_comandos(mock_builder())
         .build(tauri::generate_context!())
         .expect("construir a app de teste")
+}
+
+fn app_de_teste_com_raizes(raizes: Vec<std::path::PathBuf>) -> tauri::App<MockRuntime> {
+    arkhe_ui_app_lib::registar_comandos_com_raizes(
+        mock_builder(),
+        arkhe_ui_app_lib::AllowedModelRoots::new(raizes),
+    )
+    .build(tauri::generate_context!())
+    .expect("construir a app de teste com raízes permitidas")
 }
 
 /// A webview de onde se despacha, com o label do `tauri.conf.json` (`main`).
@@ -231,10 +235,11 @@ fn invocar(
 /// ao teste seria mudar o tipo por causa do teste.
 #[test]
 fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("caminho-feliz");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-sintetico.bin");
+    let caminho = raiz.join("gguf-sintetico.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -262,7 +267,7 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
         cabecalho["error"]
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 2. O caso truncado: 16 dos 24 bytes do cabeçalho.
@@ -275,14 +280,15 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
 /// `get_ipc_response` é o canal que rejeita a promessa do `invoke` no frontend.
 #[test]
 fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("truncado");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
     let mut truncado = bytes_gguf_valido();
     truncado.truncate(16);
     assert_eq!(truncado.len(), 16);
 
-    let caminho = caminho_temporario("gguf-truncado.bin");
+    let caminho = raiz.join("gguf-truncado.gguf");
     std::fs::write(&caminho, &truncado).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -319,7 +325,7 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
         "causa inesperada: {causa}"
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 3. Um caminho que não existe: o comando devolve `Err`, e o IPC empacota-o no
@@ -333,10 +339,12 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
 /// deste comando chega ao frontend como uma **string JSON**, não como um objeto.
 #[test]
 fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("inexistente");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("nao-existe-mesmo.bin")
+    let caminho = raiz
+        .join("nao-existe-mesmo.gguf")
         .to_string_lossy()
         .into_owned();
 
@@ -351,9 +359,11 @@ fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
         .as_str()
         .expect("o Err de um comando Result<_, String> é uma string JSON");
     assert!(
-        texto.contains("não foi possível ler"),
+        texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 4. Um comando que não existe é rejeitado pelo **despachante**.
@@ -417,10 +427,11 @@ fn despacho_rejeita_comando_desconhecido() {
 /// seria testar um comando que não existe. Fica **por cobrir**, e está dito.
 #[test]
 fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("chave");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-chave.bin");
+    let caminho = raiz.join("gguf-chave.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -450,7 +461,7 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
         "a causa tem de nomear o argumento e o comando"
     );
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 6. Um GGUF sintético multi-bloco (1 MiB, 16 leituras de 64 KiB): valida que
@@ -460,7 +471,8 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
 fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     const TOTAL_BYTES: usize = 1024 * 1024;
 
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("multi-bloco");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
     let mut bytes = Vec::with_capacity(TOTAL_BYTES);
@@ -474,7 +486,7 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
 
     let expected_digest = arkhe_verify::gguf::model_digest(&bytes);
 
-    let caminho = caminho_temporario("gguf-1mib.bin");
+    let caminho = raiz.join("gguf-1mib.gguf");
     std::fs::write(&caminho, &bytes).expect("escrever fixture multi-bloco");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -504,7 +516,7 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     assert_eq!(cabecalho["metadata_kv_count"].as_u64(), Some(8));
     assert!(cabecalho["error"].is_null());
 
-    std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 const IPC_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -515,10 +527,11 @@ const IPC_GGUF_TRUST_ROOT_JSON: &str = r#"["d54207da194977dcf46adbfec2bc2e75b52d
 ///    argumentos (`attestationJson`, `trustRootJson`) e o JSON do relatório.
 #[test]
 fn despacho_verify_model_attestation_caminho_feliz() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("verify-feliz");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("gguf-atestado.bin");
+    let caminho = raiz.join("gguf-atestado.gguf");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -548,20 +561,21 @@ fn despacho_verify_model_attestation_caminho_feliz() {
     assert_eq!(resposta["attestation"]["quorum"].as_bool(), Some(true));
     assert!(resposta["error"].is_null());
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
 /// 8. Despacho IPC de `verify_model_attestation` com modelo divergente:
 ///    devolve `Ok` com `ok: false`, `link.ok: false`, `payload_is_model: false`.
 #[test]
 fn despacho_verify_model_attestation_modelo_divergente() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("verify-divergente");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
     let mut alterado = bytes_gguf_valido();
     *alterado.last_mut().expect("bytes não vazios") ^= 0x01;
 
-    let caminho = caminho_temporario("gguf-divergente-ipc.bin");
+    let caminho = raiz.join("gguf-divergente-ipc.gguf");
     std::fs::write(&caminho, &alterado).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
@@ -582,16 +596,18 @@ fn despacho_verify_model_attestation_modelo_divergente() {
     assert_eq!(resposta["payload_is_model"].as_bool(), Some(false));
     assert!(resposta["error"].as_str().is_some());
 
-    std::fs::remove_file(&caminho).expect("remover fixture");
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
 
-/// 9. Despacho IPC de `verify_model_attestation` com ficheiro ausente devolve Err.
+/// 9. Despacho IPC de `verify_model_attestation` com arquivo `.gguf` ausente dentro da allowlist devolve Err.
 #[test]
 fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
-    let app = app_de_teste();
+    let raiz = raiz_temporaria("verify-inexistente");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("nao-existe-verify.bin")
+    let caminho = raiz
+        .join("nao-existe-verify.gguf")
         .to_string_lossy()
         .into_owned();
 
@@ -608,7 +624,189 @@ fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
 
     let texto = erro.as_str().expect("erro como string JSON");
     assert!(
-        texto.contains("não foi possível ler"),
+        texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+}
+
+/// 10. Guardrail consumer-failing: caminhos fora da allowlist (diretos ou via travessia `../`)
+///     devem ser rejeitados com `[ARKHE_GGUF_PATH_NOT_ALLOWED]` em ambos os comandos IPC.
+#[test]
+fn despacho_rejeita_caminho_fora_da_allowlist() {
+    let raiz_permitida = raiz_temporaria("allowlist-permitida");
+    let raiz_externa = raiz_temporaria("allowlist-externa");
+    let app = app_de_teste_com_raizes(vec![raiz_permitida.clone()]);
+    let webview = webview_de_teste(&app);
+
+    let arquivo_externo = raiz_externa.join("externo.gguf");
+    std::fs::write(&arquivo_externo, bytes_gguf_valido()).expect("escrever fixture externa");
+    let nome_externa = raiz_externa.file_name().expect("nome do diretório externo");
+    let caminho_travessia = raiz_permitida
+        .join("..")
+        .join(nome_externa)
+        .join("externo.gguf");
+
+    for candidato in [
+        arquivo_externo.to_string_lossy().into_owned(),
+        caminho_travessia.to_string_lossy().into_owned(),
+    ] {
+        let erro_inspect = invocar(
+            &webview,
+            "inspect_gguf_model",
+            serde_json::json!({"path": candidato}),
+        )
+        .expect_err("caminho fora da allowlist deve ser rejeitado em inspect_gguf_model");
+        let texto_inspect = erro_inspect.as_str().expect("erro como string JSON");
+        assert!(
+            texto_inspect.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"),
+            "erro inesperado em inspect_gguf_model: {texto_inspect}"
+        );
+
+        let erro_verify = invocar(
+            &webview,
+            "verify_model_attestation",
+            serde_json::json!({
+                "path": candidato,
+                "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+                "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+            }),
+        )
+        .expect_err("caminho fora da allowlist deve ser rejeitado em verify_model_attestation");
+        let texto_verify = erro_verify.as_str().expect("erro como string JSON");
+        assert!(
+            texto_verify.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]"),
+            "erro inesperado em verify_model_attestation: {texto_verify}"
+        );
+    }
+
+    std::fs::remove_dir_all(&raiz_permitida).expect("remover raiz permitida");
+    std::fs::remove_dir_all(&raiz_externa).expect("remover raiz externa");
+}
+
+/// 11. Arquivos sem extensão `.gguf` dentro da raiz permitida são rejeitados antes de abrir.
+#[test]
+fn despacho_rejeita_extensao_nao_gguf() {
+    let raiz = raiz_temporaria("nao-gguf");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
+    let webview = webview_de_teste(&app);
+
+    let arquivo_txt = raiz.join("segredo.txt");
+    std::fs::write(&arquivo_txt, b"conteudo confidencial").expect("escrever arquivo .txt");
+    let caminho = arquivo_txt.to_string_lossy().into_owned();
+
+    let erro_inspect = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho}),
+    )
+    .expect_err("extensão não .gguf deve ser rejeitada em inspect_gguf_model");
+    assert!(
+        erro_inspect
+            .as_str()
+            .is_some_and(|s| s.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]")),
+        "erro inesperado: {erro_inspect}"
+    );
+
+    let erro_verify = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect_err("extensão não .gguf deve ser rejeitada em verify_model_attestation");
+    assert!(
+        erro_verify
+            .as_str()
+            .is_some_and(|s| s.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]")),
+        "erro inesperado: {erro_verify}"
+    );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+}
+
+/// 12. Caminhos contendo byte NUL são rejeitados com `[ARKHE_GGUF_PATH_NOT_ALLOWED]`.
+#[test]
+fn despacho_rejeita_byte_nul_no_caminho() {
+    let raiz = raiz_temporaria("byte-nul");
+    let app = app_de_teste_com_raizes(vec![raiz.clone()]);
+    let webview = webview_de_teste(&app);
+
+    let caminho_nul = format!("{}/modelo\0.gguf", raiz.display());
+    let erro = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho_nul}),
+    )
+    .expect_err("caminho com byte NUL deve ser rejeitado");
+    assert!(
+        erro.as_str()
+            .is_some_and(|s| s.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]")),
+        "erro inesperado: {erro}"
+    );
+
+    std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+}
+
+/// 13. Symlinks dentro da allowlist que escapam da raiz permitida ou apontam para
+///     arquivos não `.gguf` são rejeitados após canonicalização.
+#[cfg(unix)]
+#[test]
+fn despacho_rejeita_symlink_escapando_da_allowlist() {
+    use std::os::unix::fs::symlink;
+
+    let raiz_permitida = raiz_temporaria("symlink-permitida");
+    let raiz_externa = raiz_temporaria("symlink-externa");
+    let app = app_de_teste_com_raizes(vec![raiz_permitida.clone()]);
+    let webview = webview_de_teste(&app);
+
+    let alvo_externo = raiz_externa.join("alvo.gguf");
+    std::fs::write(&alvo_externo, bytes_gguf_valido()).expect("escrever alvo externo");
+    let link_escapando = raiz_permitida.join("escape.gguf");
+    symlink(&alvo_externo, &link_escapando).expect("criar symlink escapando");
+
+    let alvo_txt_interno = raiz_permitida.join("segredo.txt");
+    std::fs::write(&alvo_txt_interno, b"segredo").expect("escrever arquivo .txt interno");
+    let link_disfarce = raiz_permitida.join("disfarce.gguf");
+    symlink(&alvo_txt_interno, &link_disfarce).expect("criar symlink para .txt");
+
+    for link in [link_escapando, link_disfarce] {
+        let caminho = link.to_string_lossy().into_owned();
+        let erro_inspect = invocar(
+            &webview,
+            "inspect_gguf_model",
+            serde_json::json!({"path": caminho}),
+        )
+        .expect_err("symlink inválido deve ser rejeitado em inspect_gguf_model");
+        assert!(
+            erro_inspect
+                .as_str()
+                .is_some_and(|s| s.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]")),
+            "erro inesperado: {erro_inspect}"
+        );
+
+        let erro_verify = invocar(
+            &webview,
+            "verify_model_attestation",
+            serde_json::json!({
+                "path": caminho,
+                "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+                "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+            }),
+        )
+        .expect_err("symlink inválido deve ser rejeitado em verify_model_attestation");
+        assert!(
+            erro_verify
+                .as_str()
+                .is_some_and(|s| s.contains("[ARKHE_GGUF_PATH_NOT_ALLOWED]")),
+            "erro inesperado: {erro_verify}"
+        );
+    }
+
+    std::fs::remove_dir_all(&raiz_permitida).expect("remover raiz permitida");
+    std::fs::remove_dir_all(&raiz_externa).expect("remover raiz externa");
 }
