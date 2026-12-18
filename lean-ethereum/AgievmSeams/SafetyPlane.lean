@@ -23,7 +23,13 @@ inductive PolicyStatus where
   | revoked
   deriving Repr, DecidableEq, BEq
 
-/-- Estado do plano de segurança AGIEVM (`SafetyPlane.sol:L339-L444`). -/
+/-- Alegação tipada AEGIS registrada no `AegisPolicyRegistry` (`SafetyPlane.sol:L640-L649`). -/
+structure RegisteredClaim where
+  recordedAt : Nat
+  policyId : String
+  deriving Repr, DecidableEq, BEq
+
+/-- Estado do plano de segurança AGIEVM (`SafetyPlane.sol:L590-L708`). -/
 structure SafetyPlane where
   permanentSafetyVeto : ProposalHash → Bool
   circuitBreakerTripped : Bool
@@ -34,10 +40,20 @@ structure SafetyPlane where
   vetoedProposal : ProposalHash → Bool
   pausedModel : ModelId → Bool
   policyStatus : PolicyStatus
+  active_policy_id : String := ""
+  require_registered_claim : Bool := false
+  registered_claim : ProposalHash → Option RegisteredClaim := fun _ => none
   allowedModels : ModelId → Bool
   rateLimitExceeded : ModelId → Bool
   window_action_count : Nat := 0
   max_actions_per_window : Nat := 0
+
+/-- Retorna `true` se existir uma alegação AEGIS registrada e vinculada à política ativa
+    (`SafetyPlane.sol:L641-L649`). Falha fechada (`false`) em ausência, `recordedAt = 0` ou divergência de `policyId`. -/
+def SafetyPlane.hasValidRegisteredClaim (sp : SafetyPlane) (proposalHash : ProposalHash) : Bool :=
+  match sp.registered_claim proposalHash with
+  | none => false
+  | some claim => claim.recordedAt != 0 && claim.policyId == sp.active_policy_id
 
 /-- Retorna `true` se a supervisão de heartbeat estiver desabilitada ou se o último
     heartbeat Juno `x/clock` v2 estiver dentro do TTL (`SafetyPlane.isHeartbeatFresh`). -/

@@ -68,6 +68,21 @@ structure SeamS6State where
   quorumDigestPresent : Bool := true
   deriving Repr, DecidableEq, BEq
 
+/-- Estado da prova e do verificador OpenAC+ G0 (`ActionGate._verifyIdentityG0` / `_consumeIdentityG0`,
+    `ActionGate.sol:L1156-L1204`, `IOpenACVerifier.sol`). -/
+structure OpenACIdentityState where
+  verifierConfigured : Bool := true
+  verifierHasCode : Bool := true
+  policyBound : Bool := true
+  issuerAuthorized : Bool := true
+  expired : Bool := false
+  revoked : Bool := false
+  nullifierConsumed : Bool := false
+  proofValid : Bool := true
+  consumeSucceeds : Bool := true
+  consumeFailureReason : ReasonCode := .REJECTED_IDENTITY_NULLIFIER_REPLAY
+  deriving Repr, DecidableEq, BEq
+
 /-- Requisição de preflight e execução submetida ao `ActionGate`. -/
 structure ActionRequest where
   nowTs : Nat
@@ -76,6 +91,9 @@ structure ActionRequest where
   prompt : Prompt
   nonce : Nat
   seamS6 : SeamS6State := {}
+  open_ac_required : Bool := false
+  has_identity : Bool := false
+  identityG0 : OpenACIdentityState := {}
   signature : SignatureCheck
   trust : TrustCheck
   unknownCapabilities : Bool
@@ -93,6 +111,47 @@ structure GateReceipt where
   windowActionCount : Nat
   answer : Option Answer
   deriving Repr, DecidableEq, BEq
+
+/-- Etapa 0 (OpenAC+ G0): verifica prova de identidade antes de G1–G5 em modo fail-closed
+    (`ActionGate._verifyIdentityG0`, `ActionGate.sol:L580-L587,L1156-L1181`). -/
+def verifyIdentityG0 (has_identity : Bool) (g0 : OpenACIdentityState) : Bool × ReasonCode :=
+  if !has_identity then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.verifierConfigured then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.verifierHasCode then
+    (false, .REJECTED_INVALID_IDENTITY_PROOF)
+  else if !g0.policyBound then
+    (false, .REJECTED_IDENTITY_POLICY_MISMATCH)
+  else if !g0.issuerAuthorized then
+    (false, .REJECTED_UNAUTHORIZED_ISSUER)
+  else if g0.expired then
+    (false, .REJECTED_IDENTITY_EXPIRED)
+  else if g0.revoked then
+    (false, .REJECTED_IDENTITY_REVOKED)
+  else if g0.nullifierConsumed then
+    (false, .REJECTED_IDENTITY_NULLIFIER_REPLAY)
+  else if !g0.proofValid then
+    (false, .REJECTED_INVALID_IDENTITY_PROOF)
+  else
+    (true, .APPROVED)
+
+/-- Etapa 7 (OpenAC+ G0): consome atomicamente o nullifier G0 imediatamente antes de `IChatModel.chat`
+    (`ActionGate._consumeIdentityG0`, `ActionGate.sol:L677-L689,L1183-L1204`). -/
+def consumeIdentityG0 (g0 : OpenACIdentityState) : Bool × ReasonCode :=
+  if !g0.verifierConfigured then
+    (false, .REJECTED_MISSING_IDENTITY_PROOF)
+  else if !g0.verifierHasCode then
+    (false, .REJECTED_INVALID_IDENTITY_PROOF)
+  else if g0.nullifierConsumed then
+    (false, .REJECTED_IDENTITY_NULLIFIER_REPLAY)
+  else if !g0.consumeSucceeds then
+    if g0.consumeFailureReason == .APPROVED then
+      (false, .REJECTED_INVALID_IDENTITY_PROOF)
+    else
+      (false, g0.consumeFailureReason)
+  else
+    (true, .APPROVED)
 
 /-- Etapa 0.5 (Seam S6): avalia enforcement constitucional L7 e âncora axiomática em modo fail-closed. -/
 def evaluateSeamS6 (s6 : SeamS6State) : Bool × ReasonCode :=
