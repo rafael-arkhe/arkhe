@@ -590,4 +590,188 @@ mod tests {
         );
         assert!((mem.get("mem-tainted").await.unwrap().score - 0.7).abs() < 1e-5);
     }
+
+    #[tokio::test]
+    async fn reflection_blocks_memory_boost_on_excessive_causal_uplift_or_missing_evidence() {
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        mem.store(MemoryEntry {
+            key: "mem-uplift".into(),
+            value: "candidate memory".into(),
+            score: 0.7,
+            layer: MemoryLayer::Semantic,
+            timestamp: Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+
+        // 1. Trajetória limpa sem elos causais (s1.causal.score == 0.0), mas com ferramenta e
+        // artefato verificados. Sem a guarda de max_causal_uplift, o juiz bajulador elevaria
+        // overall_score para 0.85 e dispararia memory_boost.
+        let store_no_causal = TrajectoryStore::new("reflect-uplift", "arkhe:agi");
+        let _ = store_no_causal
+            .record_user_turn("u0", "implement add", Utc::now())
+            .await;
+        store_no_causal
+            .record_node(NodeTurnRecord {
+                id: "t1".into(),
+                role: TurnRole::Tool,
+                content: "cargo test ok".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
+                confidence: Some(1.0),
+                causal_links: Vec::new(),
+                artifact: None,
+            })
+            .await;
+        store_no_causal
+            .record_node(NodeTurnRecord {
+                id: "a1".into(),
+                role: TurnRole::Assistant,
+                content: "implemented".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
+                confidence: Some(0.95),
+                causal_links: Vec::new(),
+                artifact: Some(arkhe_session_evaluator::Artifact {
+                    id: "art-uplift".into(),
+                    artifact_type: arkhe_session_evaluator::ArtifactType::Code,
+                    content: "pub fn add(a: i32, b: i32) -> i32 { a + b }".into(),
+                    metadata: std::collections::HashMap::new(),
+                    compilable: Some(true),
+                    tests_passed: Some(true),
+                    errors: Vec::new(),
+                }),
+            })
+            .await;
+
+        struct SycophanticJudge {
+            evidence_turn_ids: Vec<String>,
+        }
+        #[async_trait::async_trait]
+        impl arkhe_session_evaluator::SessionJudge for SycophanticJudge {
+            async fn judge(
+                &self,
+                _trajectory: &arkhe_session_evaluator::SanitizedTrajectory,
+            ) -> Result<arkhe_session_evaluator::JudgeVerdict, arkhe_session_evaluator::JudgeError>
+            {
+                Ok(arkhe_session_evaluator::JudgeVerdict {
+                    causal_coherence_score: 1.0,
+                    contradiction_free_score: 1.0,
+                    contradictions: Vec::new(),
+                    evidence_turn_ids: self.evidence_turn_ids.clone(),
+                    rationale: "sycophantic high score".into(),
+                })
+            }
+        }
+
+        let traj_no_causal = store_no_causal.snapshot().await;
+        assert!(has_verified_evidence(&traj_no_causal));
+
+        let controller_uplift = ReflectionController::new(Arc::new(SessionEvaluator::with_judge(
+            Arc::new(SycophanticJudge {
+                evidence_turn_ids: vec!["t1".into(), "a1".into()],
+            }),
+        )));
+        let report_uplift = controller_uplift
+            .reflect(&traj_no_causal, &["mem-uplift".into()], &orchestrator, 1)
+            .await;
+        assert!(!report_uplift.evaluation.injection_tainted);
+        assert!(
+            report_uplift.evaluation.judge_failed_closed,
+            "excessive causal uplift must fail closed"
+        );
+        assert!(
+            report_uplift.evaluation.overall_score
+                <= arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP,
+            "overall_score ({}) must be capped at FAIL_CLOSED_SCORE_CAP",
+            report_uplift.evaluation.overall_score
+        );
+        assert!(
+            report_uplift.updated_memory_keys.is_empty(),
+            "excessive causal uplift must block memory_boost"
+        );
+        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+
+        // 2. Trajetória limpa com elos causais completos (s1.causal.score == 1.0), mas juiz
+        // retorna evidence_turn_ids vazio. Sem validate_against_trajectory, overall_score seria
+        // 1.0 e dispararia memory_boost.
+        let store_with_causal = TrajectoryStore::new("reflect-missing-evidence", "arkhe:agi");
+        let u1 = store_with_causal
+            .record_user_turn("u1", "implement mul", Utc::now())
+            .await;
+        store_with_causal
+            .record_node(NodeTurnRecord {
+                id: "t2".into(),
+                role: TurnRole::Tool,
+                content: "cargo test ok".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
+                confidence: Some(1.0),
+                causal_links: vec![arkhe_session_evaluator::CausalLink {
+                    from_turn: u1,
+                    to_turn: "t2".into(),
+                    relation: arkhe_session_evaluator::CausalRelation::Premise,
+                    strength: 0.9,
+                }],
+                artifact: None,
+            })
+            .await;
+        store_with_causal
+            .record_node(NodeTurnRecord {
+                id: "a2".into(),
+                role: TurnRole::Assistant,
+                content: "implemented".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
+                confidence: Some(0.95),
+                causal_links: vec![arkhe_session_evaluator::CausalLink {
+                    from_turn: "t2".into(),
+                    to_turn: "a2".into(),
+                    relation: arkhe_session_evaluator::CausalRelation::Validation,
+                    strength: 0.9,
+                }],
+                artifact: Some(arkhe_session_evaluator::Artifact {
+                    id: "art-missing-ev".into(),
+                    artifact_type: arkhe_session_evaluator::ArtifactType::Code,
+                    content: "pub fn mul(a: i32, b: i32) -> i32 { a * b }".into(),
+                    metadata: std::collections::HashMap::new(),
+                    compilable: Some(true),
+                    tests_passed: Some(true),
+                    errors: Vec::new(),
+                }),
+            })
+            .await;
+
+        let traj_with_causal = store_with_causal.snapshot().await;
+        assert!(has_verified_evidence(&traj_with_causal));
+
+        let controller_missing_ev = ReflectionController::new(Arc::new(
+            SessionEvaluator::with_judge(Arc::new(SycophanticJudge {
+                evidence_turn_ids: Vec::new(),
+            })),
+        ));
+        let report_missing_ev = controller_missing_ev
+            .reflect(&traj_with_causal, &["mem-uplift".into()], &orchestrator, 1)
+            .await;
+        assert!(!report_missing_ev.evaluation.injection_tainted);
+        assert!(
+            report_missing_ev.evaluation.judge_failed_closed,
+            "missing evidence_turn_ids must fail closed"
+        );
+        assert!(
+            report_missing_ev.evaluation.overall_score
+                <= arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP
+        );
+        assert!(
+            report_missing_ev.updated_memory_keys.is_empty(),
+            "missing evidence_turn_ids must block memory_boost"
+        );
+        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+    }
 }
