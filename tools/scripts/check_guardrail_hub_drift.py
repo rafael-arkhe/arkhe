@@ -32,6 +32,10 @@ HUB_REF_RE = re.compile(r"^\s*hub_ref\s*:\s*([^#\n]+)")
 VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
 
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "guardrail-hub-manifest.json"
+DEFAULT_HUB_PATHS: tuple[str, ...] = (
+    ".github/workflows/reusable-guardrail-audit.yml",
+    "tools/scripts/audit_guardrails.py",
+)
 
 
 @dataclass(frozen=True)
@@ -307,6 +311,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Explicit 40-char hub SHA override (skips git rev-parse).",
     )
     parser.add_argument(
+        "--hub-paths",
+        nargs="+",
+        default=None,
+        help=(
+            "Repo-relative hub paths that govern guardrail drift "
+            "(default: manifest hub_paths or reusable-guardrail-audit.yml + audit_guardrails.py)."
+        ),
+    )
+    parser.add_argument(
         "--max-lag-commits",
         type=int,
         default=None,
@@ -334,6 +347,12 @@ def main(argv: list[str] | None = None) -> int:
         "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
     )
     workflow_path = manifest.get("workflow_path", ".github/workflows/guardrail-audit.yml")
+    raw_hub_paths = (
+        args.hub_paths
+        if args.hub_paths is not None
+        else manifest.get("hub_paths", list(DEFAULT_HUB_PATHS))
+    )
+    hub_paths = [str(p).strip() for p in raw_hub_paths if str(p).strip()]
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
@@ -389,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
 
     report = {
         "hub_sha": hub_sha,
+        "hub_paths": hub_paths,
         "max_lag_commits": max_lag,
         "checked_repositories": checked_repos,
         "violation_count": len(findings),
