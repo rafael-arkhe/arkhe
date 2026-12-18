@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::status::{EpistemicError, LabeledClaim};
+use crate::status::{EpistemicError, LabeledClaim, Tau};
 
 /// Erros fail-closed emitidos por implementações de [`HumanBoundary`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,9 +30,21 @@ impl fmt::Display for BoundaryError {
 
 impl core::error::Error for BoundaryError {}
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct OperatorIdWire(String);
+
 /// Identificador canônico de um operador humano responsável por imputação/consentimento.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "OperatorIdWire")]
 pub struct OperatorId(String);
+
+impl TryFrom<OperatorIdWire> for OperatorId {
+    type Error = EpistemicError;
+
+    fn try_from(wire: OperatorIdWire) -> Result<Self, Self::Error> {
+        Self::new(wire.0)
+    }
+}
 
 impl OperatorId {
     /// Constrói um [`OperatorId`] rejeitando strings vazias ou só com espaços.
@@ -50,8 +62,16 @@ impl OperatorId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ImputationPointWire {
+    point_id: String,
+    domain: String,
+    rationale: String,
+}
+
 /// Ponto explícito de imputação de responsabilidade humana.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "ImputationPointWire")]
 pub struct ImputationPoint {
     /// Identificador estável do ponto de decisão/imputação.
     point_id: String,
@@ -59,6 +79,14 @@ pub struct ImputationPoint {
     domain: String,
     /// Justificativa ou contexto normativo da imputação.
     rationale: String,
+}
+
+impl TryFrom<ImputationPointWire> for ImputationPoint {
+    type Error = EpistemicError;
+
+    fn try_from(wire: ImputationPointWire) -> Result<Self, Self::Error> {
+        Self::new(wire.point_id, wire.domain, wire.rationale)
+    }
 }
 
 impl ImputationPoint {
@@ -116,8 +144,17 @@ pub enum ImpactLevel {
     Critical,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ConsentScopeWire {
+    action: String,
+    resource: String,
+    expires_at: u64,
+    max_impact: ImpactLevel,
+}
+
 /// Escopo delimitado de consentimento humano com expiração determinística.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ConsentScopeWire")]
 pub struct ConsentScope {
     /// Ação autorizada no escopo.
     action: String,
@@ -127,6 +164,14 @@ pub struct ConsentScope {
     expires_at: u64,
     /// Nível máximo de impacto coberto por este consentimento.
     max_impact: ImpactLevel,
+}
+
+impl TryFrom<ConsentScopeWire> for ConsentScope {
+    type Error = EpistemicError;
+
+    fn try_from(wire: ConsentScopeWire) -> Result<Self, Self::Error> {
+        Self::new(wire.action, wire.resource, wire.expires_at, wire.max_impact)
+    }
 }
 
 impl ConsentScope {
@@ -293,6 +338,17 @@ impl HumanBoundary for StrictConsentBoundary {
             });
         }
 
+        if matches!(claim.tau(), Tau::Hipotese | Tau::NaoEncontrado) || claim.evidence().is_empty()
+        {
+            return Ok(BoundaryDecision::Escalated {
+                imputation: point.clone(),
+                reason: String::from(
+                    "alegação sem evidência ou em Tau::Hipotese/NaoEncontrado não pode ser aprovada diretamente",
+                ),
+                decided_at: now,
+            });
+        }
+
         if scope.max_impact >= ImpactLevel::High && !claim.tau().is_confirmed() {
             return Ok(BoundaryDecision::Escalated {
                 imputation: point.clone(),
@@ -317,6 +373,9 @@ impl HumanBoundary for StrictConsentBoundary {
         point: &ImputationPoint,
         now: u64,
     ) -> Result<(), Self::Error> {
+        if !self.authorized_operators.contains(operator) {
+            return Err(BoundaryError::UnauthorizedOperator);
+        }
         self.imputations.push(ImputationRecord {
             operator: operator.clone(),
             point: point.clone(),
