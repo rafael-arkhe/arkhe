@@ -623,11 +623,11 @@ export const EN: MessageCatalog = {
         targetSectionLabel: 'Target trust root profile',
         targetAppendOption: (profileName: string) =>
           `Append key to active custom profile (${profileName})`,
+        targetAppendSessionOption: (profileName: string) =>
+          `Append key to active session profile (${profileName})`,
         targetCreateOption: 'Clone into a new custom profile',
         targetReadonlyHint: (presetName: string) =>
           `Built-in preset "${presetName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
-        targetSessionReadonlyHint: (profileName: string) =>
-          `Session profile "${profileName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
         profileNameLabel: 'New custom profile name',
         profileNamePlaceholder: 'e.g. Partner Release Signers',
         profileNameRequiredError: 'Enter a name for the new custom profile.',
@@ -639,6 +639,8 @@ export const EN: MessageCatalog = {
           'I verified this BLAKE3 signer fingerprint out-of-band and want to trust this ML-DSA-65 key.',
         sessionOnlyNotice:
           'Browser storage is unavailable. This custom profile will remain active for this session only.',
+        activeSessionNotice:
+          'This updates the temporary session profile in memory only and will not be saved to browser storage.',
         validationFailedFallback: 'The updated trust root failed validation and was not saved.',
         cancelButton: 'Cancel',
         confirmButton: 'Authorize signer and re-verify',
@@ -647,6 +649,8 @@ export const EN: MessageCatalog = {
           `Created custom trust root profile "${profileName}" and started re-verification.`,
         announceProfileUpdated: (profileName: string) =>
           `Updated custom trust root profile "${profileName}" and started re-verification.`,
+        announceSessionProfileUpdated: (profileName: string) =>
+          `Updated session trust root profile "${profileName}" in memory and started re-verification.`,
       },
       configureTrustRootButton: 'Configure trust root',
       phases: {
@@ -1191,11 +1195,10 @@ export const EN: MessageCatalog = {
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
-      sessionSectionTitle: 'Session profiles',
-      sessionReadOnlyNotice:
-        'Session profiles are read-only. Save permanently or duplicate as a custom profile to edit.',
-      dismissButton: 'Dismiss',
       builtInSectionTitle: 'Built-in presets',
+      sessionSectionTitle: 'Session profiles',
+      sessionCount: (count: number) => `${count} temporary`,
+      savePermanentlyButton: 'Save permanently',
       readOnlyBadge: 'Read-only',
       inspectJsonButton: 'Inspect JSON',
       hideJsonButton: 'Hide JSON',
@@ -1249,6 +1252,7 @@ export const EN: MessageCatalog = {
       profileLabel: 'Trust root profile',
       builtInBadge: 'Built-in · Read-only',
       customBadge: 'Custom',
+      sessionBadge: 'Session only',
       importButton: 'Import .json',
       exportButton: 'Export .json',
       renameButton: 'Rename',
@@ -1275,10 +1279,11 @@ export const EN: MessageCatalog = {
     },
     view: {
       readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
-      sessionReadOnlyNotice:
-        'This session profile is read-only. Save it permanently or duplicate it as a custom profile to make changes.',
       duplicateButton: 'Duplicate as custom profile',
       duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
+      sessionNotice:
+        'This temporary profile is active for this session only and edits remain in memory. Save it permanently to reuse it across sessions.',
+      savePermanentlyButton: 'Save permanently',
     },
   },
   errors: {

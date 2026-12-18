@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = ROOT / "tools" / "scripts" / "check_agievm_seams_parity.py"
-MANIFEST_PATH = ROOT / "lean-ethereum" / "agievm_reason_codes.manifest.json"
+MANIFEST_PATH = ROOT / "lean-ethereum" / "agievm_manifest.json"
 SEAMS_DIR = ROOT / "lean-ethereum" / "AgievmSeams"
 ROOT_MODULE = ROOT / "lean-ethereum" / "AgievmSeams.lean"
 
@@ -32,6 +32,7 @@ def _run_parity(
     manifest: Path,
     seams_dir: Path,
     root_module: Path,
+    expected_sha256: str | None = None,
     arkhe_chain_dir: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd = [
@@ -44,6 +45,8 @@ def _run_parity(
         "--root-module",
         str(root_module),
     ]
+    if expected_sha256 is not None:
+        cmd.extend(["--expected-manifest-sha256", expected_sha256])
     if arkhe_chain_dir is not None:
         cmd.extend(["--arkhe-chain-dir", str(arkhe_chain_dir)])
     return subprocess.run(
@@ -58,8 +61,9 @@ def _run_parity(
 def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) -> Path:
     src_dir = base_dir / "contracts" / "agievm" / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
-    lean_only = set(manifest.get("lean_only_reason_codes", []))
-    sol_codes = [c for c in manifest["reason_codes"] if c not in lean_only]
+    seams = manifest["seams"]
+    assert isinstance(seams, dict)
+    sol_codes = list(seams["reason_codes"])
     rc_lines = [
         "// SPDX-License-Identifier: Apache-2.0",
         "pragma solidity 0.8.28;",
@@ -112,7 +116,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
     """Garante que o portão de paridade passa no estado canônico e falha em qualquer regressão."""
 
     def _copy_fixture(self, tmp_dir: Path) -> tuple[Path, Path, Path]:
-        manifest = tmp_dir / "agievm_reason_codes.manifest.json"
+        manifest = tmp_dir / "agievm_manifest.json"
         seams_dir = tmp_dir / "AgievmSeams"
         root_module = tmp_dir / "AgievmSeams.lean"
         shutil.copy2(MANIFEST_PATH, manifest)
@@ -122,10 +126,10 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_repository_state_passes_parity(self) -> None:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-        expected_count = len(manifest["reason_codes"])
+        expected_count = len(manifest["seams"]["reason_codes"])
         proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn(f"{expected_count}/{expected_count} construtores `ReasonCode`", proc.stdout)
+        self.assertIn(f"{expected_count}/{expected_count} códigos Solidity", proc.stdout)
         self.assertIn("3/3 campos de `IChatModel.Answer`", proc.stdout)
 
     def test_fails_when_safety_veto_is_removed(self) -> None:
@@ -362,6 +366,16 @@ class TestAgievmSeamsParity(unittest.TestCase):
             drift_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(drift_proc.returncode, 1)
             self.assertIn("REJECTED_UNMAPPED_DRIFT", drift_proc.stderr)
+
+    def test_fails_when_manifest_sha256_mismatches_pinned_digest(self) -> None:
+        proc = _run_parity(
+            MANIFEST_PATH,
+            SEAMS_DIR,
+            ROOT_MODULE,
+            expected_sha256="0" * 64,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("SHA-256", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -4,12 +4,12 @@
 
   Espelho formal std-only em Lean 4 dos 64 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
-  incluindo OpenAC+ G0, alegações AEGIS, Seam S6 e Seam S7).
+  incluindo OpenAC+ G0, alegações AEGIS, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 64 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol:L7-L90` + extensão Seam S6). -/
+/-- Os 64 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -67,10 +67,10 @@ inductive ReasonCode where
   -- Códigos de verificação duplo fator ZK/PQ + TEE e ciclo de vida de esquemas de prova
   | REJECTED_DEPRECATED_PROOF_SCHEME
   | REJECTED_UNSUPPORTED_PROOF_SCHEME
-  | REJECTED_INVALID_PROOF
   | REJECTED_MISSING_TEE_ATTESTATION
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
+  | REJECTED_INVALID_PROOF
   -- Códigos canônicos do portão de identidade OpenAC+ G0 (Fase 0)
   | REJECTED_MISSING_IDENTITY_PROOF
   | REJECTED_INVALID_IDENTITY_PROOF

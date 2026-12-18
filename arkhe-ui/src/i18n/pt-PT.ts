@@ -632,11 +632,11 @@ export const PT_PT: MessageCatalog = {
         targetSectionLabel: 'Perfil de destino da raiz de confiança',
         targetAppendOption: (profileName: string) =>
           `Adicionar chave ao perfil personalizado ativo (${profileName})`,
+        targetAppendSessionOption: (profileName: string) =>
+          `Adicionar chave ao perfil temporário da sessão (${profileName})`,
         targetCreateOption: 'Clonar para um novo perfil personalizado',
         targetReadonlyHint: (presetName: string) =>
           `O perfil predefinido "${presetName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
-        targetSessionReadonlyHint: (profileName: string) =>
-          `O perfil de sessão "${profileName}" é só de leitura. Ao confirmar, as respetivas chaves serão clonadas para um novo perfil personalizado que ficará ativo.`,
         profileNameLabel: 'Nome do novo perfil personalizado',
         profileNamePlaceholder: 'Ex.: Signatários de lançamento parceiros',
         profileNameRequiredError: 'Indique um nome para o novo perfil personalizado.',
@@ -648,6 +648,8 @@ export const PT_PT: MessageCatalog = {
           'Verifiquei esta impressão digital BLAKE3 por um canal independente e pretendo confiar nesta chave ML-DSA-65.',
         sessionOnlyNotice:
           'O armazenamento local do navegador está indisponível. Este perfil personalizado permanecerá ativo apenas nesta sessão.',
+        activeSessionNotice:
+          'Esta alteração atualiza o perfil temporário da sessão apenas em memória e não será guardada no armazenamento local do navegador.',
         validationFailedFallback:
           'A raiz de confiança atualizada falhou na validação e não foi guardada.',
         cancelButton: 'Cancelar',
@@ -657,6 +659,8 @@ export const PT_PT: MessageCatalog = {
           `Perfil personalizado "${profileName}" criado; nova verificação iniciada.`,
         announceProfileUpdated: (profileName: string) =>
           `Perfil personalizado "${profileName}" atualizado; nova verificação iniciada.`,
+        announceSessionProfileUpdated: (profileName: string) =>
+          `Perfil temporário da sessão "${profileName}" atualizado em memória; nova verificação iniciada.`,
       },
       configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
@@ -1216,11 +1220,10 @@ export const PT_PT: MessageCatalog = {
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
-      sessionSectionTitle: 'Perfis de sessão',
-      sessionReadOnlyNotice:
-        'Os perfis de sessão são só de leitura. Guarde permanentemente ou duplique como perfil personalizado para editar.',
-      dismissButton: 'Dispensar',
       builtInSectionTitle: 'Predefinições integradas',
+      sessionSectionTitle: 'Perfis da sessão',
+      sessionCount: (count: number) => (count === 1 ? '1 temporário' : `${count} temporários`),
+      savePermanentlyButton: 'Guardar permanentemente',
       readOnlyBadge: 'Só de leitura',
       inspectJsonButton: 'Inspeccionar JSON',
       hideJsonButton: 'Ocultar JSON',
@@ -1275,6 +1278,7 @@ export const PT_PT: MessageCatalog = {
       profileLabel: 'Perfil de raiz de confiança',
       builtInBadge: 'Predefinido · Só de leitura',
       customBadge: 'Personalizado',
+      sessionBadge: 'Apenas nesta sessão',
       importButton: 'Importar .json',
       exportButton: 'Exportar .json',
       renameButton: 'Renomear',
@@ -1304,10 +1308,11 @@ export const PT_PT: MessageCatalog = {
     view: {
       readOnlyNotice:
         'Esta predefinição integrada é só de leitura. Duplique-a para fazer alterações.',
-      sessionReadOnlyNotice:
-        'Este perfil de sessão é só de leitura. Guarde-o permanentemente ou duplique-o como perfil personalizado para fazer alterações.',
       duplicateButton: 'Duplicar como perfil personalizado',
       duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
+      sessionNotice:
+        'Este perfil temporário fica activo apenas nesta sessão e as suas edições permanecem em memória. Guarde-o permanentemente para o reutilizar entre sessões.',
+      savePermanentlyButton: 'Guardar permanentemente',
     },
   },
   errors: {

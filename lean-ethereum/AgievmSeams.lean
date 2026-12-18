@@ -7,9 +7,9 @@
   `rafael-arkhe/arkhe-chain/contracts/agievm/src/` e ao verificador externo S3 em
   `rafael-arkhe/quadratic-agi/tools/agievm_verifier/src/agievm_verifier/client.py`:
 
-    - `AgievmSeams.ReasonCodes`: os 64 códigos canônicos de decisão (`ReasonCodes.sol`),
+    - `AgievmSeams.ReasonCodes`: os 64 códigos canônicos de decisão (`ReasonCodes.sol`,
       incluindo OpenAC+ G0, alegações AEGIS, L7, Seam S6, `G_FAIL`,
-      `REJECTED_SEAM_S7_MISSING` e `REJECTED_SEAM_S7_FAILED`.
+      `REJECTED_SEAM_S7_MISSING` e `REJECTED_SEAM_S7_FAILED`).
     - `AgievmSeams.ChatModel`: interface Stage 0 `IChatModel` (`Answer { read, reply, seed }`).
     - `AgievmSeams.ModelRegistry`: registro append-only e ciclo de vida de esquemas de prova.
     - `AgievmSeams.SafetyPlane`: precedência fail-closed, `require_registered_claim`, efeito colateral de janela em
