@@ -1,5 +1,5 @@
 import { Button, useLocale } from '@arkhe/ui';
-import { KeyRound } from 'lucide-react';
+import { FlaskConical, KeyRound, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
@@ -133,6 +133,7 @@ export function ActiveTrustRootStrip({
   fallbackTrustRootJson,
   overridden = false,
   labelOverride,
+  verdictOrigin,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
@@ -223,14 +224,44 @@ export function ActiveTrustRootStrip({
           ? catalog.trustRoots.summaryBar.validating
           : catalog.trustRoots.summaryBar.unverified;
 
-  const statusBadge = (
-    <span
-      className={statusBadgeClassName}
-      data-testid={`${testIdPrefix}-status`}
-      {...statusBadgeLiveRegion}
-    >
-      {statusBadgeText}
-    </span>
+  const resolvedVerdictOrigin = resolveEpistemicVerdictOrigin(verdictOrigin);
+  const isSignedPreregVerdict = resolvedVerdictOrigin === 'signed_prereg_verdict';
+  const signedPreregDigest =
+    isSignedPreregVerdict && verdictOrigin?.kind === 'signed_prereg_verdict'
+      ? verdictOrigin.preregDigest.trim()
+      : null;
+
+  const profileStatusBadges = (
+    <>
+      <span
+        className={statusBadgeClassName}
+        data-testid={`${testIdPrefix}-status`}
+        {...statusBadgeLiveRegion}
+      >
+        {statusBadgeText}
+      </span>
+      {isSignedPreregVerdict ? (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--verified"
+          data-testid={`${testIdPrefix}-verdict-origin`}
+          data-verdict-origin="signed_prereg_verdict"
+          data-prereg-digest={signedPreregDigest ?? undefined}
+          title={signedPreregDigest ?? undefined}
+        >
+          <ShieldCheck size={12} strokeWidth={2} aria-hidden="true" />
+          {catalog.trustRoots.summaryBar.signedPreregVerdictOrigin}
+        </span>
+      ) : (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--warning"
+          data-testid={`${testIdPrefix}-verdict-origin`}
+          data-verdict-origin="exploratory_forecast"
+        >
+          <FlaskConical size={12} strokeWidth={2} aria-hidden="true" />
+          {catalog.trustRoots.summaryBar.exploratoryVerdictOrigin}
+        </span>
+      )}
+    </>
   );
 
   const isSessionProfile = Boolean(
@@ -268,7 +299,7 @@ export function ActiveTrustRootStrip({
               {catalog.trustRoots.summaryBar.sessionOnlyBadge}
             </span>
           )}
-          {!overridden && statusBadge}
+          {!overridden && profileStatusBadges}
         </div>
         <div className="ovb-trust-root-strip__actions">
           {!overridden && isSessionProfile && trustRootContext && (
