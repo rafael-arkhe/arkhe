@@ -1168,10 +1168,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkhe-pea"
-version = "0.1.0"
-
-[[package]]
 name = "arkhe-pott"
 version = "0.1.0"
 dependencies = [
@@ -1395,14 +1391,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "arkhe-safe-memory"
-version = "0.1.0"
-dependencies = [
- "rmp-serde",
- "sled",
 ]
 
 [[package]]

@@ -83,8 +83,6 @@ members = [
     # safe-core-monorepo
     "safe-core-monorepo/crates/arkhe-safe-core",
     "safe-core-monorepo/crates/arkhe-identity",
-    "safe-core-monorepo/crates/arkhe-pea",
-    "safe-core-monorepo/crates/arkhe-memory",
     "safe-core-monorepo/crates/arkhe-inference",
     "safe-core-monorepo/crates/arkhe-session-evaluator",
     "safe-core-monorepo/crates/arkhe-reflector-agent",
