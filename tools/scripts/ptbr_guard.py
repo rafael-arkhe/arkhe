@@ -1443,6 +1443,14 @@ def check_locale_format(
 
 JS_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 JS_LINE_COMMENT_RE = re.compile(r"(?m)//[^\n]*$")
+EPISTEMIC_REPORT_EXTENSIONS: frozenset[str] = frozenset({".md", ".json", ".html", ".htm", ".txt"})
+EPISTEMIC_REPORT_PATH_TOKEN_RE = re.compile(
+    r"(?:^|[/_.-])"
+    r"(?:ood|report|reports|relatorio|relatorios|relatório|relatórios"
+    r"|eval|evals|evaluation|evaluations|avaliacao|avaliação|benchmark|benchmarks)"
+    r"(?:[/_.-]|$)",
+    re.IGNORECASE,
+)
 
 
 def _strip_js_comments_preserving_lines(text: str) -> str:
@@ -1455,6 +1463,20 @@ def _compile_epistemic_term_regex(term: str) -> re.Pattern[str]:
     prefix = r"(?<!\w)" if term and term[0].isalnum() else ""
     suffix = r"(?!\w)" if term and term[-1].isalnum() else ""
     return re.compile(f"{prefix}{re.escape(term)}{suffix}", re.IGNORECASE)
+
+
+def _is_epistemic_report_target(fpath: Path, rel: str) -> bool:
+    """Contrato de escopo para relatórios de recuperação OOD e avaliação sob epistemic-clarity.
+
+    Inclui artefatos de relatório (.md, .json, .html, .htm, .txt) cujo caminho relativo
+    identifique recuperação OOD, avaliação ou benchmark, excluindo documentação em inglês
+    (`docs/en/`) e documentos institucionais padrão (`DEFAULT_EXCLUDED_DOC_NAMES`).
+    """
+    if fpath.suffix.lower() not in EPISTEMIC_REPORT_EXTENSIONS:
+        return False
+    if fpath.name in DEFAULT_EXCLUDED_DOC_NAMES or rel.startswith("docs/en/"):
+        return False
+    return EPISTEMIC_REPORT_PATH_TOKEN_RE.search(rel) is not None
 
 
 def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
