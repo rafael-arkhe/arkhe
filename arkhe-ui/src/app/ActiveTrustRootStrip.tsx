@@ -1,6 +1,6 @@
 import { Button, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useState } from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -64,6 +64,117 @@ export interface ActiveTrustRootStripProps {
   testIdPrefix?: string;
 }
 
+function isDomainParityList(
+  value: readonly DomainParityBadgeProps[] | DomainParityBadgeProps,
+): value is readonly DomainParityBadgeProps[] {
+  return Array.isArray(value);
+}
+
+function normalizeDomainParityEntries(
+  domainParity: ActiveTrustRootStripProps['domainParity'],
+): readonly DomainParityBadgeProps[] {
+  if (!domainParity) {
+    return [];
+  }
+  return isDomainParityList(domainParity) ? domainParity : [domainParity];
+}
+
+function isValidParityFloor(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function formatParityFloorPtBr(floor: number): string {
+  const formatted = Number.isInteger(floor) ? String(floor) : floor.toFixed(1).replace('.', ',');
+  return `${formatted}%`;
+}
+
+interface ResolvedDomainParitySummary {
+  readonly status: 'verified' | 'jagged-frontier' | 'unverified';
+  readonly hasJaggedFrontier: boolean;
+  readonly badgeClassName: string;
+  readonly badgeText: string;
+  readonly tooltipText: string;
+}
+
+function resolveDomainParitySummary(
+  domainParity: ActiveTrustRootStripProps['domainParity'],
+): ResolvedDomainParitySummary {
+  const entries = normalizeDomainParityEntries(domainParity);
+  if (entries.length === 0) {
+    return {
+      status: 'unverified',
+      hasJaggedFrontier: false,
+      badgeClassName: 'ovb-pill ovb-pill--compact ovb-pill--warning',
+      badgeText: 'Paridade por domínio: NÃO VERIFICADO',
+      tooltipText:
+        'Resumo de paridade humana por domínio: NÃO VERIFICADO — dados de paridade indisponíveis; não inferir paridade nominal.',
+    };
+  }
+
+  let hasInvalidEntry = false;
+  let hasJaggedFrontier = false;
+  let minFloor = Number.POSITIVE_INFINITY;
+  const detailLines: string[] = [];
+
+  for (const entry of entries) {
+    const domainName = entry.domain.trim() || 'Domínio sem identificação';
+    const hasValidDomain = entry.domain.trim().length > 0;
+    const floorValid = isValidParityFloor(entry.parityFloor);
+    const noteSuffix = entry.jaggedFrontierNote?.trim()
+      ? ` (${entry.jaggedFrontierNote.trim()})`
+      : '';
+    const jaggedSuffix = entry.jaggedFrontier
+      ? ` — ATENÇÃO: jagged frontier conhecido${noteSuffix}`
+      : '';
+
+    if (entry.jaggedFrontier) {
+      hasJaggedFrontier = true;
+    }
+
+    if (hasValidDomain && floorValid) {
+      if (entry.parityFloor < minFloor) {
+        minFloor = entry.parityFloor;
+      }
+      detailLines.push(
+        `• ${domainName}: piso de ${formatParityFloorPtBr(entry.parityFloor)} vs. humano competente${jaggedSuffix}`,
+      );
+    } else {
+      hasInvalidEntry = true;
+      detailLines.push(
+        `• ${domainName}: NÃO VERIFICADO (dados de paridade indisponíveis; não inferir paridade nominal)${jaggedSuffix}`,
+      );
+    }
+  }
+
+  const tooltipText = `Resumo de paridade humana por domínio:\n${detailLines.join('\n')}`;
+
+  if (hasInvalidEntry || !Number.isFinite(minFloor)) {
+    return {
+      status: 'unverified',
+      hasJaggedFrontier,
+      badgeClassName: 'ovb-pill ovb-pill--compact ovb-pill--warning',
+      badgeText: hasJaggedFrontier
+        ? 'Paridade por domínio: NÃO VERIFICADO · jagged frontier'
+        : 'Paridade por domínio: NÃO VERIFICADO',
+      tooltipText,
+    };
+  }
+
+  const floorLabel = formatParityFloorPtBr(minFloor);
+  const scopeLabel = entries.length === 1 ? entries[0].domain.trim() : `${entries.length} domínios`;
+  const jaggedLabel = hasJaggedFrontier ? ' · jagged frontier' : '';
+
+  return {
+    status: hasJaggedFrontier ? 'jagged-frontier' : 'verified',
+    hasJaggedFrontier,
+    badgeClassName: hasJaggedFrontier
+      ? 'ovb-pill ovb-pill--compact ovb-pill--warning ovb-tabular-nums'
+      : 'ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums',
+    badgeText: `Paridade (${scopeLabel}): piso ${floorLabel}${jaggedLabel}`,
+    tooltipText,
+  };
+}
+
 function toValidationState(
   result: TrustRootValidation | null | undefined,
 ): TrustRootValidationState {
@@ -109,10 +220,13 @@ export function ActiveTrustRootStrip({
   fallbackTrustRootJson,
   overridden = false,
   labelOverride,
+  domainParity,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
+  const parityTooltipId = `${useId()}-domain-parity-tooltip`;
+  const [parityTooltipDismissed, setParityTooltipDismissed] = useState(false);
   const profileName =
     trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
 
@@ -199,14 +313,49 @@ export function ActiveTrustRootStrip({
           ? catalog.trustRoots.summaryBar.validating
           : catalog.trustRoots.summaryBar.unverified;
 
-  const statusBadge = (
-    <span
-      className={statusBadgeClassName}
-      data-testid={`${testIdPrefix}-status`}
-      {...statusBadgeLiveRegion}
-    >
-      {statusBadgeText}
-    </span>
+  const paritySummary = resolveDomainParitySummary(domainParity);
+  const handleParityTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Escape') {
+      setParityTooltipDismissed(true);
+    }
+  };
+
+  const trustAndParitySummary = (
+    <>
+      <span
+        className={statusBadgeClassName}
+        data-testid={`${testIdPrefix}-status`}
+        {...statusBadgeLiveRegion}
+      >
+        {statusBadgeText}
+      </span>
+      <span
+        className={`ovb-trust-root-strip__parity${parityTooltipDismissed ? ' ovb-trust-root-strip__parity--dismissed' : ''}`}
+      >
+        <button
+          type="button"
+          className={`${paritySummary.badgeClassName} ovb-trust-root-strip__parity-trigger`}
+          data-testid={`${testIdPrefix}-domain-parity`}
+          data-parity-status={paritySummary.status}
+          data-jagged-frontier={paritySummary.hasJaggedFrontier ? 'true' : 'false'}
+          aria-describedby={parityTooltipId}
+          title={paritySummary.tooltipText}
+          onKeyDown={handleParityTriggerKeyDown}
+          onBlur={() => setParityTooltipDismissed(false)}
+          onMouseLeave={() => setParityTooltipDismissed(false)}
+        >
+          {paritySummary.badgeText}
+        </button>
+        <span
+          id={parityTooltipId}
+          role="tooltip"
+          className="ovb-trust-root-strip__parity-tooltip"
+          data-testid={`${testIdPrefix}-domain-parity-tooltip`}
+        >
+          {paritySummary.tooltipText}
+        </span>
+      </span>
+    </>
   );
 
   const isSessionProfile = Boolean(
@@ -244,7 +393,7 @@ export function ActiveTrustRootStrip({
               {catalog.trustRoots.summaryBar.sessionOnlyBadge}
             </span>
           )}
-          {!overridden && statusBadge}
+          {!overridden && trustAndParitySummary}
         </div>
         <div className="ovb-trust-root-strip__actions">
           {!overridden && isSessionProfile && trustRootContext && (
