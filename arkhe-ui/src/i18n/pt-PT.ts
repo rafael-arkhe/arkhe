@@ -96,6 +96,30 @@ export const PT_PT: MessageCatalog = {
     },
     tauSrOnlyPrefix: 'Estado epistémico tau:',
     tauDegraded: 'ACAL degradado',
+    oodMode: {
+      labels: {
+        nominal: 'Nominal',
+        'ood-hold': 'OOD-HOLD',
+        recovering: 'Recuperando',
+      },
+      nominalSummary: 'Operação nominal dentro do envelope validado.',
+      oodHoldTitle: 'OOD-HOLD — ações autónomas pausadas',
+      oodHoldSummary:
+        'O agente pausou ações autónomas porque o runtime detetou operação fora do envelope validado. Nenhuma ação crítica será executada até à verificação e recuperação do envelope.',
+      oodHoldStepsHeading: 'Passos de verificação e recuperação:',
+      oodHoldSteps: [
+        'Inspecione a telemetria e as evidências do desvio fora do envelope validado.',
+        'Confirme o regresso ao domínio validado e a integridade das camadas L0–L9.',
+        'Aguarde a transição para Recuperando e nova validação antes de retomar ações autónomas.',
+      ],
+      recoveringTitle: 'Recuperando — validação intermédia em curso',
+      recoveringSummary:
+        'O runtime está a regressar ao envelope validado em modo intermédio. O estado epistémico permanece provisório (HIPÓTESE) até à conclusão integral das verificações.',
+      recoveringStepsHeading: 'Verificações em curso:',
+      recoveringSteps: [
+        'Acompanhe a revalidação das etapas de prova e do quórum antes de tratar o estado como Nominal.',
+      ],
+    },
     acalTau: {
       CONFIRMADO: 'CONFIRMADO',
       REPORTADO: 'REPORTADO',
@@ -157,6 +181,7 @@ export const PT_PT: MessageCatalog = {
         incomplete: (detail: string) => `Evidência incompleta: ${detail}`,
         refuted: (detail: string) => `Evidência refutada: ${detail}`,
         pending: (detail: string) => `Evidência pendente: ${detail}`,
+        oodHold: 'Bloqueado em OOD-HOLD: ações autónomas pausadas fora do envelope validado',
       },
     },
     ruleShift: {
@@ -1101,7 +1126,16 @@ export const PT_PT: MessageCatalog = {
       statusStale: 'Desactualizado',
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
+      statusCalibratedAbstention: 'Abstenção calibrada',
+      statusRuntimeError: 'Erro técnico',
       statusFailed: 'Falhou',
+      abstentionBannerTitle: 'Abstenção Calibrada',
+      abstentionRuleLabel: (ruleId: string, version?: string) =>
+        version ? `Regra alterada: ${ruleId} (${version})` : `Regra alterada: ${ruleId}`,
+      abstentionConfirmAction: 'Confirmar e reavaliar',
+      runtimeErrorBannerTitle: 'Erro Técnico',
+      runtimeErrorCodeLabel: (code: string) => `Código diagnóstico: ${code}`,
+      runtimeErrorRetryAction: 'Tentar novamente',
       staleBannerText:
         'A raiz de confiança activa ou o JSON de atestação foi alterado. Verifique novamente para actualizar o veredicto.',
       reverifyNowButton: 'Verificar novamente',
@@ -1201,6 +1235,30 @@ export const PT_PT: MessageCatalog = {
       exportSarifButton: 'Exportar SARIF',
       exportPrintButton: 'Imprimir',
       exportStaleHint: 'Re-verifique antes de exportar JSON, CSV ou SARIF.',
+      replicationPanelTitle: 'Comparação de replicação independente',
+      replicationPanelDescription:
+        'Importe um pacote JSON de replicação de terceiro (manifestHash, seed, modelSha256 e métricas) para comparar contra esta execução local.',
+      replicationVerifyButton: 'Verificar Replicação Independente',
+      replicationClearButton: 'Limpar pacote',
+      replicationVerdictReplicated:
+        'Replicação confirmada — hashes, seed e métricas dentro da tolerância.',
+      replicationVerdictDrift:
+        'Degradação detectada — divergência de hashes, seed ou métricas acima da tolerância.',
+      replicationVerdictInvalid:
+        'Pacote de replicação inválido — não foi possível auditar a replicação.',
+      replicationDegradationWarningTitle: 'Aviso explícito de degradação',
+      replicationDiffTableAriaLabel:
+        'Tabela comparativa entre execução local e pacote externo de replicação',
+      replicationColumnField: 'Campo / Métrica',
+      replicationColumnLocal: 'Execução local',
+      replicationColumnExternal: 'Pacote externo',
+      replicationColumnDelta: 'Delta (tolerância)',
+      replicationColumnStatus: 'Estado',
+      replicationStatusMatched: 'Confere',
+      replicationStatusDivergent: 'Divergente',
+      replicationStatusWithinTolerance: 'Dentro da tolerância',
+      replicationStatusDrift: 'Drift',
+      replicationSourceLabel: (source: string) => `Pacote externo: ${source}`,
     },
   },
   intake: {

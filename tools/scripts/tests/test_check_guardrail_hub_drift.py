@@ -111,6 +111,63 @@ def _workflow_text(
     return "\n".join(lines) + "\n"
 
 
+def _ptbr_workflow_text(
+    uses_sha: str,
+    glossary_ref: str | None = None,
+) -> str:
+    lines = [
+        "name: pt-BR Governance",
+        "on: [pull_request]",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  ptbr-guard:",
+        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml@{uses_sha} # main",
+        "    with:",
+        "      baseline_path: .github/ptbr-baseline.json",
+        "      config_path: .github/ptbr-guard.json",
+    ]
+    if glossary_ref is not None:
+        lines.append(f"      glossary_ref: {glossary_ref}")
+    lines.append("      artifact_name: ptbr-governance-report-demo")
+    return "\n".join(lines) + "\n"
+
+
+def _init_hub_repo_with_multi_workflow_paths(hub_dir: Path) -> tuple[str, str, str, str]:
+    """Create a git repo with guardrail + ptbr hub-path commits and an unrelated HEAD commit.
+
+    Returns `(older_sha, latest_guardrail_sha, latest_ptbr_sha, head_sha)`.
+    """
+    hub_dir.mkdir(parents=True, exist_ok=True)
+    _git(hub_dir, "init")
+    _git(hub_dir, "config", "user.name", "Test")
+    _git(hub_dir, "config", "user.email", "test@example.com")
+
+    _write(hub_dir / "tools" / "scripts" / "audit_guardrails.py", "# v1\n")
+    _write(hub_dir / ".github" / "workflows" / "reusable-guardrail-audit.yml", "name: v1\n")
+    _write(hub_dir / "tools" / "scripts" / "ptbr_guard.py", "# v1\n")
+    _write(hub_dir / ".github" / "workflows" / "reusable-ptbr-guard.yml", "name: v1\n")
+    _git(hub_dir, "add", ".")
+    _git(hub_dir, "commit", "-m", "initial hub workflows")
+    older_sha = _git(hub_dir, "rev-parse", "HEAD")
+
+    _write(hub_dir / "tools" / "scripts" / "audit_guardrails.py", "# v2\n")
+    _git(hub_dir, "add", "tools/scripts/audit_guardrails.py")
+    _git(hub_dir, "commit", "-m", "update guardrail audit script")
+    latest_guardrail_sha = _git(hub_dir, "rev-parse", "HEAD")
+
+    _write(hub_dir / "tools" / "scripts" / "ptbr_guard.py", "# v2\n")
+    _git(hub_dir, "add", "tools/scripts/ptbr_guard.py")
+    _git(hub_dir, "commit", "-m", "update ptbr guard script")
+    latest_ptbr_sha = _git(hub_dir, "rev-parse", "HEAD")
+
+    _write(hub_dir / "README.md", "unrelated change\n")
+    _git(hub_dir, "add", "README.md")
+    _git(hub_dir, "commit", "-m", "unrelated docs change")
+    head_sha = _git(hub_dir, "rev-parse", "HEAD")
+    return older_sha, latest_guardrail_sha, latest_ptbr_sha, head_sha
+
+
 class TestCheckGuardrailHubDrift(unittest.TestCase):
     def _write_manifest(
         self,
@@ -118,16 +175,22 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
         repos: list[str],
         max_lag: int = 0,
         hub_paths: list[str] | None = None,
+        workflows: list[dict[str, object]] | None = None,
     ) -> None:
         payload: dict[str, object] = {
             "hub_repo": "rafael-arkhe/arkhe",
-            "workflow_path": ".github/workflows/guardrail-audit.yml",
-            "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
             "max_lag_commits": max_lag,
             "repositories": [{"repo": r, "branch": "main"} for r in repos],
         }
-        if hub_paths is not None:
-            payload["hub_paths"] = hub_paths
+        if workflows is not None:
+            payload["workflows"] = workflows
+        else:
+            payload["workflow_path"] = ".github/workflows/guardrail-audit.yml"
+            payload["reusable_workflow"] = (
+                "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml"
+            )
+            if hub_paths is not None:
+                payload["hub_paths"] = hub_paths
         _write(path, json.dumps(payload, indent=2) + "\n")
 
     def test_passes_when_all_pins_match_head_and_parity_enabled(self) -> None:
@@ -370,6 +433,180 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc_allowed, 0)
+
+        # Multi-workflow manifest: spoke aligned on guardrail-audit.yml but lagging on
+        # reusable-ptbr-guard.yml must also fail closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, latest_guardrail_sha, latest_ptbr_sha, head_sha = (
+                _init_hub_repo_with_multi_workflow_paths(hub)
+            )
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-multi"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/guardrail-audit.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml"
+                        ),
+                        "ref_input": "hub_ref",
+                        "check_ci_parity": True,
+                        "hub_paths": [
+                            ".github/workflows/reusable-guardrail-audit.yml",
+                            "tools/scripts/audit_guardrails.py",
+                        ],
+                    },
+                    {
+                        "workflow_path": ".github/workflows/ptbr-governance.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                        ),
+                        "ref_input": "glossary_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-ptbr-guard.yml",
+                            "tools/scripts/ptbr_guard.py",
+                        ],
+                    },
+                ],
+            )
+
+            _write(
+                ws / "repo-multi" / ".github" / "workflows" / "guardrail-audit.yml",
+                _workflow_text(
+                    latest_guardrail_sha,
+                    hub_ref=latest_guardrail_sha,
+                    validate_ci_parity="true",
+                ),
+            )
+            _write(
+                ws / "repo-multi" / ".github" / "workflows" / "ptbr-governance.yml",
+                _ptbr_workflow_text(older_sha, glossary_ref=older_sha),
+            )
+
+            report_out = ws / "report-multi.json"
+            rc_ptbr_stale = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc_ptbr_stale, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["hub_sha"], head_sha)
+            self.assertEqual(report["violation_count"], 1)
+            self.assertEqual(report["findings"][0]["category"], "hub-sha-drift")
+            self.assertEqual(report["findings"][0]["file"], ".github/workflows/ptbr-governance.yml")
+            self.assertIn("1 hub-path commit(s)", report["findings"][0]["message"])
+            self.assertIn(latest_ptbr_sha, report["findings"][0]["message"])
+
+            # Aligning ptbr-governance.yml to latest_ptbr_sha passes both workflows.
+            _write(
+                ws / "repo-multi" / ".github" / "workflows" / "ptbr-governance.yml",
+                _ptbr_workflow_text(latest_ptbr_sha, glossary_ref=latest_ptbr_sha),
+            )
+            rc_all_aligned = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc_all_aligned, 0)
+            report_ok = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report_ok["violation_count"], 0)
+            self.assertEqual(len(report_ok["workflows"]), 2)
+
+    def test_multi_workflow_manifest_detects_ptbr_glossary_ref_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, latest_guardrail_sha, latest_ptbr_sha, _ = (
+                _init_hub_repo_with_multi_workflow_paths(hub)
+            )
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-ptbr-mismatch"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/guardrail-audit.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml"
+                        ),
+                        "ref_input": "hub_ref",
+                        "check_ci_parity": True,
+                        "hub_paths": [
+                            ".github/workflows/reusable-guardrail-audit.yml",
+                            "tools/scripts/audit_guardrails.py",
+                        ],
+                    },
+                    {
+                        "workflow_path": ".github/workflows/ptbr-governance.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                        ),
+                        "ref_input": "glossary_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-ptbr-guard.yml",
+                            "tools/scripts/ptbr_guard.py",
+                        ],
+                    },
+                ],
+            )
+            _write(
+                ws / "repo-ptbr-mismatch" / ".github" / "workflows" / "guardrail-audit.yml",
+                _workflow_text(
+                    latest_guardrail_sha,
+                    hub_ref=latest_guardrail_sha,
+                    validate_ci_parity="true",
+                ),
+            )
+            _write(
+                ws / "repo-ptbr-mismatch" / ".github" / "workflows" / "ptbr-governance.yml",
+                _ptbr_workflow_text(latest_ptbr_sha, glossary_ref=older_sha),
+            )
+
+            report_out = ws / "report-mismatch.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["violation_count"], 1)
+            self.assertEqual(report["findings"][0]["category"], "hub-ref-mismatch")
+            self.assertEqual(report["findings"][0]["file"], ".github/workflows/ptbr-governance.yml")
+            self.assertIn("glossary_ref", report["findings"][0]["message"])
 
     def test_fails_closed_on_http_404_for_private_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

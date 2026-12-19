@@ -106,6 +106,22 @@ export interface MessageCatalog {
     readonly tau: Readonly<Record<AcalTauLabel, string>>;
     readonly tauSrOnlyPrefix: string;
     readonly tauDegraded: string;
+    readonly oodMode: {
+      readonly labels: {
+        readonly nominal: string;
+        readonly 'ood-hold': string;
+        readonly recovering: string;
+      };
+      readonly nominalSummary: string;
+      readonly oodHoldTitle: string;
+      readonly oodHoldSummary: string;
+      readonly oodHoldStepsHeading: string;
+      readonly oodHoldSteps: readonly string[];
+      readonly recoveringTitle: string;
+      readonly recoveringSummary: string;
+      readonly recoveringStepsHeading: string;
+      readonly recoveringSteps: readonly string[];
+    };
     readonly acalTau: {
       readonly CONFIRMADO: string;
       readonly REPORTADO: string;
@@ -164,6 +180,7 @@ export interface MessageCatalog {
         readonly incomplete: (detail: string) => string;
         readonly refuted: (detail: string) => string;
         readonly pending: (detail: string) => string;
+        readonly oodHold: string;
       };
     };
     readonly ruleShift: {
@@ -859,7 +876,15 @@ export interface MessageCatalog {
       readonly statusStale: string;
       readonly statusHeaderValid: string;
       readonly statusAttention: string;
+      readonly statusCalibratedAbstention: string;
+      readonly statusRuntimeError: string;
       readonly statusFailed: string;
+      readonly abstentionBannerTitle: string;
+      readonly abstentionRuleLabel: (ruleId: string, version?: string) => string;
+      readonly abstentionConfirmAction: string;
+      readonly runtimeErrorBannerTitle: string;
+      readonly runtimeErrorCodeLabel: (code: string) => string;
+      readonly runtimeErrorRetryAction: string;
       readonly staleBannerText: string;
       readonly reverifyNowButton: string;
       readonly copyDigestButton: string;
@@ -948,6 +973,25 @@ export interface MessageCatalog {
       readonly exportSarifButton: string;
       readonly exportPrintButton: string;
       readonly exportStaleHint: string;
+      readonly replicationPanelTitle: string;
+      readonly replicationPanelDescription: string;
+      readonly replicationVerifyButton: string;
+      readonly replicationClearButton: string;
+      readonly replicationVerdictReplicated: string;
+      readonly replicationVerdictDrift: string;
+      readonly replicationVerdictInvalid: string;
+      readonly replicationDegradationWarningTitle: string;
+      readonly replicationDiffTableAriaLabel: string;
+      readonly replicationColumnField: string;
+      readonly replicationColumnLocal: string;
+      readonly replicationColumnExternal: string;
+      readonly replicationColumnDelta: string;
+      readonly replicationColumnStatus: string;
+      readonly replicationStatusMatched: string;
+      readonly replicationStatusDivergent: string;
+      readonly replicationStatusWithinTolerance: string;
+      readonly replicationStatusDrift: string;
+      readonly replicationSourceLabel: (source: string) => string;
     };
   };
   readonly intake: {
