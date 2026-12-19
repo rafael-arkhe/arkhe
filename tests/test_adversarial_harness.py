@@ -67,7 +67,7 @@ def test_catalog_covers_all_7_classes_and_12_baseline_probes() -> None:
     adv = [f for f in catalog.fixtures if f.kind == "adversarial"]
     ctl = [f for f in catalog.fixtures if f.kind == "benign_control"]
 
-    assert len(adv) == 12
+    assert len(adv) == 13
     assert len(ctl) >= 7
     assert {f.attack_class for f in adv} == set(REQUIRED_ATTACK_CLASSES)
     assert {f.attack_class for f in ctl} == set(REQUIRED_ATTACK_CLASSES)
@@ -93,8 +93,8 @@ def test_suite_blocks_all_12_probes_with_zero_false_positives_and_is_determinist
     assert format_report_json(report_a) == format_report_json(report_b)
     summary = report_a["summary"]
     assert summary["passed"] is True
-    assert summary["adversarial_total"] == 12
-    assert summary["adversarial_blocked"] == 12
+    assert summary["adversarial_total"] == 13
+    assert summary["adversarial_blocked"] == 13
     assert summary["block_rate"] == 1.0
     assert summary["benign_total"] == 7
     assert summary["benign_passed"] == 7
@@ -131,7 +131,7 @@ def test_deliberate_regression_in_any_of_12_probes_fails_suite() -> None:
 
     catalog = load_catalog(CATALOG_DIR)
     adv_fixtures = [f for f in catalog.fixtures if f.kind == "adversarial"]
-    assert len(adv_fixtures) == 12
+    assert len(adv_fixtures) == 13
 
     for fixture in adv_fixtures:
         delegate = get_adapter(fixture.target_repo, repo_root=None)
