@@ -1,12 +1,21 @@
 'use client';
 
-import { CheckCircle2, CircleDashed, HelpCircle, Lock, MinusCircle, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  HelpCircle,
+  Lock,
+  MinusCircle,
+  XCircle,
+} from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { type MessageCatalog, useLocale } from '../i18n';
 import {
   type CockpitCopy,
   type CockpitCopyOverrides,
   cascade,
+  classifyGoalShiftParity,
   DEFAULT_COCKPIT_COPY,
   type Evidence,
   type GateBlockKind,
@@ -14,6 +23,9 @@ import {
   type GateReasonCode,
   type GateReasonParams,
   type GateState,
+  type GoalShiftParityInput,
+  type GoalShiftParityState,
+  type GoalShiftParityStatus,
   gateState,
   isTau,
   LAYERS,
@@ -42,6 +54,9 @@ export type {
   GateReasonCode,
   GateReasonParams,
   GateState,
+  GoalShiftParityInput,
+  GoalShiftParityState,
+  GoalShiftParityStatus,
   LayerId,
   ProofStep,
   ProofVerdictDetailCode,
@@ -55,6 +70,7 @@ export type {
 };
 export {
   cascade,
+  classifyGoalShiftParity,
   DEFAULT_COCKPIT_COPY,
   gateState,
   isTau,
@@ -164,6 +180,68 @@ export function TauBadge({
   );
 }
 
+const PARITY_STYLE: Record<GoalShiftParityStatus, string> = {
+  PARITY_HELD: 'text-ck-lemma bg-ck-lemma/10 border-ck-lemma/40',
+  FRONTIER_REGRESSION: 'text-ck-refuted bg-ck-refuted/10 border-ck-refuted/40 border-dashed',
+  BASELINE_UNAVAILABLE: 'text-ck-refuted bg-ck-refuted/10 border-ck-refuted/40 border-dashed',
+};
+
+/**
+ * Indicador explícito de estabilidade de paridade frente ao baseline humano sob
+ * mudança dinâmica de objetivo. Fail-closed quando o baseline humano está ausente.
+ */
+export function GoalShiftParityIndicator({
+  parity,
+  copy,
+  className,
+}: {
+  parity: GoalShiftParityInput | GoalShiftParityState | null | undefined;
+  copy?: CockpitCopyOverrides;
+  className?: string;
+}) {
+  const { catalog } = useLocale();
+  const state = classifyGoalShiftParity(parity);
+  const parityCatalog = catalog.cockpit.goalShiftParity;
+  const isAlert = state.status !== 'PARITY_HELD';
+
+  const statusLabel =
+    state.status === 'PARITY_HELD'
+      ? parityCatalog.parityHeld
+      : state.status === 'FRONTIER_REGRESSION'
+        ? parityCatalog.frontierRegression
+        : parityCatalog.baselineUnavailable;
+
+  const detailText =
+    state.baselineScore !== null && state.currentScore !== null
+      ? parityCatalog.revisionSummary(
+          state.goalRevision,
+          state.currentScore.toFixed(2),
+          state.baselineScore.toFixed(2),
+        )
+      : parityCatalog.baselineUnavailableDetail(state.goalRevision);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid={isAlert ? 'goal-shift-parity-alert' : undefined}
+      data-parity-status={state.status}
+      data-goal-revision={String(state.goalRevision)}
+      data-degraded={state.degraded ? 'true' : undefined}
+      className={`inline-flex flex-wrap items-center gap-2 rounded border px-2.5 py-1 font-ck-mono text-ck-meta ${PARITY_STYLE[state.status]}${className ? ` ${className}` : ''}`}
+    >
+      {isAlert ? (
+        <AlertTriangle size={14} aria-hidden="true" />
+      ) : (
+        <CheckCircle2 size={14} aria-hidden="true" />
+      )}
+      <span className="font-semibold">{statusLabel}</span>
+      <span className="text-ck-text-2">{detailText}</span>
+      <TauBadge tau={state.tau} degraded={state.degraded} copy={copy} />
+    </div>
+  );
+}
+
 /**
  * Uma das três garantias independentes (integridade, autoridade, disponibilidade).
  */
@@ -173,6 +251,7 @@ export function TriadGauge({
   need,
   tau,
   detail,
+  goalShiftParity,
   copy,
 }: {
   kind: TriadKind;
@@ -180,6 +259,7 @@ export function TriadGauge({
   need: number;
   tau: Tau;
   detail: string;
+  goalShiftParity?: GoalShiftParityInput | GoalShiftParityState | null;
   copy?: CockpitCopyOverrides;
 }) {
   const { catalog } = useLocale();
@@ -193,9 +273,13 @@ export function TriadGauge({
       className="flex flex-col gap-3 rounded-lg border border-ck-border bg-ck-surface p-4"
       aria-label={title}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="m-0 font-ck-mono text-ck-label uppercase text-ck-muted">{title}</h3>
-        <TauBadge tau={state.tau} copy={copy} />
+        {goalShiftParity !== undefined ? (
+          <GoalShiftParityIndicator parity={goalShiftParity} copy={copy} />
+        ) : (
+          <TauBadge tau={state.tau} copy={copy} />
+        )}
       </div>
       <div className="flex items-center gap-4">
         <svg
