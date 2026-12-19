@@ -208,57 +208,127 @@ impl LocalMlDsa65Signer {
 
     /// Grava o par de chaves em disco: chave privada em PEM (`0600` em Unix) e
     /// chave pública em hexadecimal minúsculo.
-    pub fn save_keypair_files(&self, key_path: &Path, pub_path: &Path) -> Result<(), VerifyError> {
+    ///
+    /// Quando `overwrite` é `false`, usa criação exclusiva (`create_new(true)`)
+    /// para recusar sobrescrita de forma atômica (sem janela TOCTOU), retornando
+    /// erro explícito `AlreadyExists` sem alterar arquivos existentes.
+    pub fn save_keypair_files(
+        &self,
+        key_path: &Path,
+        pub_path: &Path,
+        overwrite: bool,
+    ) -> Result<(), VerifyError> {
+        let mut key_file = open_key_file(key_path, overwrite, true)?;
+        let mut pub_file = match open_key_file(pub_path, overwrite, false) {
+            Ok(file) => file,
+            Err(err) => {
+                drop(key_file);
+                if !overwrite {
+                    let _ = fs::remove_file(key_path);
+                }
+                return Err(err);
+            }
+        };
+
         let mut pem = self.to_pem();
-        write_secret_file(key_path, pem.as_bytes())?;
+        let write_key_res = write_all_bytes(&mut key_file, key_path, pem.as_bytes(), true);
         pem.zeroize();
+        if let Err(err) = write_key_res {
+            drop(key_file);
+            drop(pub_file);
+            if !overwrite {
+                let _ = fs::remove_file(key_path);
+                let _ = fs::remove_file(pub_path);
+            }
+            return Err(err);
+        }
 
         let pub_hex = format!("{}\n", self.public_key_hex());
-        fs::write(pub_path, pub_hex.as_bytes()).map_err(|e| {
-            VerifyError::InvalidOvb(format!(
-                "não foi possível gravar a chave pública em '{}': {e}",
-                pub_path.display()
-            ))
-        })?;
+        if let Err(err) = write_all_bytes(&mut pub_file, pub_path, pub_hex.as_bytes(), false) {
+            drop(key_file);
+            drop(pub_file);
+            if !overwrite {
+                let _ = fs::remove_file(key_path);
+                let _ = fs::remove_file(pub_path);
+            }
+            return Err(err);
+        }
         Ok(())
     }
 }
 
-fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), VerifyError> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+fn open_key_file(path: &Path, overwrite: bool, secret: bool) -> Result<fs::File, VerifyError> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true);
+    if overwrite {
+        opts.create(true).truncate(true);
+    } else {
+        opts.create_new(true);
+    }
 
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
+    #[cfg(unix)]
+    if secret {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let file = opts.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            let label = if secret {
+                "chave privada"
+            } else {
+                "chave pública"
+            };
+            VerifyError::InvalidOvb(format!(
+                "arquivo de {label} já existe em '{}' (AlreadyExists): use --force apenas quando a substituição for intencional",
+                path.display()
+            ))
+        } else {
+            let label = if secret {
+                "chave privada"
+            } else {
+                "chave pública"
+            };
+            VerifyError::InvalidOvb(format!(
+                "não foi possível criar o arquivo de {label} '{}': {e}",
+                path.display()
+            ))
+        }
+    })?;
+
+    #[cfg(unix)]
+    if secret && overwrite {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
             .map_err(|e| {
                 VerifyError::InvalidOvb(format!(
-                    "não foi possível criar o arquivo de chave '{}': {e}",
+                    "não foi possível aplicar permissões 0600 à chave privada '{}': {e}",
                     path.display()
                 ))
             })?;
-        file.write_all(data).map_err(|e| {
-            VerifyError::InvalidOvb(format!(
-                "não foi possível gravar a chave privada em '{}': {e}",
-                path.display()
-            ))
-        })?;
-        Ok(())
     }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, data).map_err(|e| {
-            VerifyError::InvalidOvb(format!(
-                "não foi possível gravar a chave privada em '{}': {e}",
-                path.display()
-            ))
-        })
-    }
+
+    Ok(file)
+}
+
+fn write_all_bytes(
+    file: &mut fs::File,
+    path: &Path,
+    data: &[u8],
+    secret: bool,
+) -> Result<(), VerifyError> {
+    use std::io::Write;
+    file.write_all(data).map_err(|e| {
+        let label = if secret {
+            "chave privada"
+        } else {
+            "chave pública"
+        };
+        VerifyError::InvalidOvb(format!(
+            "não foi possível gravar a {label} em '{}': {e}",
+            path.display()
+        ))
+    })
 }
 
 impl OvbSigner for LocalMlDsa65Signer {
@@ -438,7 +508,7 @@ mod tests {
         let pub_path = dir.path().join("signer.pub");
 
         signer
-            .save_keypair_files(&key_path, &pub_path)
+            .save_keypair_files(&key_path, &pub_path, false)
             .expect("save keypair");
         let loaded = LocalMlDsa65Signer::load_from_file(&key_path).expect("load key");
         assert_eq!(loaded.public_key_hex(), signer.public_key_hex());
@@ -475,5 +545,67 @@ mod tests {
         let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("tr");
         let report = verify_ovb_bundle_with_trust_root(&bundle, Some(&tr));
         assert!(report.ok, "unexpected failure: {:?}", report.error);
+    }
+
+    #[test]
+    fn save_keypair_files_refuses_overwrite_without_force_and_preserves_bytes() {
+        let first = LocalMlDsa65Signer::generate().expect("keygen 1");
+        let second = LocalMlDsa65Signer::generate().expect("keygen 2");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("signer.key");
+        let pub_path = dir.path().join("signer.pub");
+
+        first
+            .save_keypair_files(&key_path, &pub_path, false)
+            .expect("initial save");
+
+        let orig_key_bytes = fs::read(&key_path).expect("read original key");
+        let orig_pub_bytes = fs::read(&pub_path).expect("read original pub");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "private key must have mode 0600");
+        }
+
+        // Collision on key_path (and pub_path) must fail with AlreadyExists and preserve bytes.
+        let err = second
+            .save_keypair_files(&key_path, &pub_path, false)
+            .expect_err("must refuse overwrite when overwrite=false");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("AlreadyExists") && msg.contains("--force"),
+            "unexpected error message: {msg}"
+        );
+        assert_eq!(fs::read(&key_path).unwrap(), orig_key_bytes);
+        assert_eq!(fs::read(&pub_path).unwrap(), orig_pub_bytes);
+
+        // Collision only on pub_path must fail and not leave behind a stray new key_path.
+        let new_key_path = dir.path().join("fresh.key");
+        let err_pub = second
+            .save_keypair_files(&new_key_path, &pub_path, false)
+            .expect_err("must refuse overwrite when pub_path exists");
+        assert!(err_pub.to_string().contains("AlreadyExists"));
+        assert!(
+            !new_key_path.exists(),
+            "stray private key must be cleaned up"
+        );
+        assert_eq!(fs::read(&pub_path).unwrap(), orig_pub_bytes);
+
+        // With overwrite=true, both files are replaced and Unix mode remains 0600.
+        second
+            .save_keypair_files(&key_path, &pub_path, true)
+            .expect("overwrite with force");
+        assert_ne!(fs::read(&key_path).unwrap(), orig_key_bytes);
+        assert_ne!(fs::read(&pub_path).unwrap(), orig_pub_bytes);
+        let reloaded = LocalMlDsa65Signer::load_from_file(&key_path).expect("reload overwritten");
+        assert_eq!(reloaded.public_key_hex(), second.public_key_hex());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "overwritten private key must keep mode 0600");
+        }
     }
 }
