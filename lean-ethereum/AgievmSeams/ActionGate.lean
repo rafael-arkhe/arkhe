@@ -22,11 +22,21 @@ structure SignatureCheck where
   signatureValid : Bool
   deriving Repr, DecidableEq, BEq
 
-/-- Estado de atestação de confiança para decaimento monotônico
-    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L724-L749`). -/
+/-- Rótulos epistêmicos `τ` alinhados a `ActionGate.sol:L167-171`
+    (`TAU_CONFIRMADO..TAU_NAO_ENCONTRADO`). -/
+def tauConfirmado : Nat := 0
+def tauReportado : Nat := 1
+def tauDerivado : Nat := 2
+def tauHipotese : Nat := 3
+def tauNaoEncontrado : Nat := 4
+
+/-- Estado de atestação de confiança para decaimento monotônico e disciplina epistêmica `τ`
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1021-L1033`). -/
 structure TrustCheck where
   enforcementEnabled : Bool
   attested : Bool
+  evidenceDigestNonZero : Bool := true
+  tauLabel : Nat := 0
   lastVerifiedAt : Nat
   decayLambda : Nat
   effectiveTrust : Nat
@@ -184,11 +194,15 @@ def checkSignature (sig : SignatureCheck) : Bool × ReasonCode :=
   else
     (true, .APPROVED)
 
-/-- Etapa 3: verifica decaimento monotônico de confiança atestada em modo fail-closed. -/
+/-- Etapa 3: verifica disciplina epistêmica `τ`, digest de evidência não nulo e
+    decaimento monotônico de confiança atestada em modo fail-closed
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1021-L1033`). -/
 def checkTrust (trust : TrustCheck) (nowTs : Nat) : Bool × ReasonCode :=
   if !trust.enforcementEnabled then
     (true, .APPROVED)
-  else if !trust.attested || trust.lastVerifiedAt == 0 || trust.lastVerifiedAt > nowTs
+  else if !trust.attested || !trust.evidenceDigestNonZero
+      || trust.tauLabel == tauHipotese || trust.tauLabel >= tauNaoEncontrado
+      || trust.lastVerifiedAt == 0 || trust.lastVerifiedAt > nowTs
       || trust.decayLambda == 0 || trust.effectiveTrust < trust.minEffectiveTrust then
     (false, .REJECTED_LOW_TRUST)
   else
@@ -344,7 +358,9 @@ theorem checkTrust_ok_iff_approved (trust : TrustCheck) (nowTs : Nat) :
   by_cases h1 : trust.enforcementEnabled = false
   · simp [h1]
   · by_cases h2 :
-        ((!trust.attested || trust.lastVerifiedAt == 0 || trust.lastVerifiedAt > nowTs ||
+        ((!trust.attested || !trust.evidenceDigestNonZero ||
+          trust.tauLabel == tauHipotese || trust.tauLabel >= tauNaoEncontrado ||
+          trust.lastVerifiedAt == 0 || trust.lastVerifiedAt > nowTs ||
           trust.decayLambda == 0 || trust.effectiveTrust < trust.minEffectiveTrust) = true)
     · simp [h1, h2]
     · simp [h1, h2]
@@ -726,6 +742,79 @@ theorem high_s_signature_blocks_execution
   rw [h_g0, h_s6]
   simp [h_sp, checkSignature, h_sup, h_high_s]
 
+/-- Etapa 3: `evidenceDigest` zerado (`evidenceDigestNonZero = false`) bloqueia execução
+    em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e `lastNonce` preservado
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1026-L1031`). -/
+theorem zero_evidence_digest_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_en : req.trust.enforcementEnabled = true)
+    (h_zero : req.trust.evidenceDigestNonZero = false) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_LOW_TRUST ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_sig, checkTrust, h_en, h_zero, mkRejectedReceipt]
+
+/-- Etapa 3: rótulo epistêmico `TAU_HIPOTESE` (`tauLabel = tauHipotese`) bloqueia execução
+    em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e `lastNonce` preservado
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1026-L1031`). -/
+theorem tau_hipotese_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_en : req.trust.enforcementEnabled = true)
+    (h_tau : req.trust.tauLabel = tauHipotese) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_LOW_TRUST ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_sig, checkTrust, h_en, h_tau, mkRejectedReceipt]
+
+/-- Etapa 3: rótulo epistêmico `TAU_NAO_ENCONTRADO` ou superior (`tauLabel ≥ tauNaoEncontrado`)
+    bloqueia execução em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e
+    `lastNonce` preservado (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1026-L1031`). -/
+theorem tau_nao_encontrado_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_en : req.trust.enforcementEnabled = true)
+    (h_tau : req.trust.tauLabel ≥ tauNaoEncontrado) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_LOW_TRUST ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  have h_ge : decide (req.trust.tauLabel ≥ tauNaoEncontrado) = true := decide_eq_true h_tau
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_sig, checkTrust, h_en, h_ge, mkRejectedReceipt]
+
 /-- Etapa 4: nonce não monotônico (`req.nonce <= prevNonce`) bloqueia com `REJECTED_REPLAY_NONCE`. -/
 theorem stale_nonce_blocks_execution
     (registry : ModelRegistry)
@@ -843,10 +932,34 @@ example :
     mkRejectedReceipt .REJECTED_INVALID_SIGNATURE 4 := by
   decide
 
--- Etapa 3: low trust
+-- Etapa 3: low trust, evidenceDigest zerado e disciplina epistêmica τ
 example :
     (executeAction gateSampleRegistry gateSamplePlane 4
       { gateValidRequest with trust := { gateValidRequest.trust with effectiveTrust := 10 } }) =
+    mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with trust := { gateValidRequest.trust with evidenceDigestNonZero := false } }) =
+    mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with trust := { gateValidRequest.trust with tauLabel := tauHipotese } }) =
+    mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with trust := { gateValidRequest.trust with tauLabel := tauNaoEncontrado } }) =
+    mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with trust := { gateValidRequest.trust with tauLabel := 5 } }) =
     mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
   decide
 
