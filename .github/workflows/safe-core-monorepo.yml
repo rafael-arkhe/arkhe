@@ -88,7 +88,7 @@ jobs:
           PY
       - name: Verify Lean AGIKernel verdict code parity with Rust bridge
         run: python3 tools/scripts/check_lean_bridge_verdict_parity.py
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       - run: rustup target add wasm32-wasip1
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
