@@ -76,6 +76,7 @@
 
 #![deny(unsafe_code)]
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -174,7 +175,7 @@ impl Status {
 /// que só `--verbose` mostra.
 #[derive(Debug)]
 struct Gate {
-    name: &'static str,
+    name: Cow<'static, str>,
     status: Status,
     summary: String,
     detail: Vec<String>,
@@ -182,9 +183,9 @@ struct Gate {
 
 impl Gate {
     /// Um gate que passou.
-    fn passed(name: &'static str, summary: impl Into<String>) -> Self {
+    fn passed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
             status: Status::Passed,
             summary: summary.into(),
             detail: Vec::new(),
@@ -192,9 +193,9 @@ impl Gate {
     }
 
     /// Um gate que correu e foi recusado.
-    fn failed(name: &'static str, summary: impl Into<String>) -> Self {
+    fn failed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
             status: Status::Failed,
             summary: summary.into(),
             detail: Vec::new(),
@@ -204,13 +205,13 @@ impl Gate {
     /// Um gate que não foi avaliado, com o motivo **completo** em `reason`.
     fn skipped(
         locale: Locale,
-        name: &'static str,
+        name: impl Into<Cow<'static, str>>,
         summary: impl Into<String>,
         reason: impl Into<String>,
     ) -> Self {
         let reason_str = reason.into();
         Self {
-            name,
+            name: name.into(),
             status: Status::Skipped,
             summary: summary.into(),
             detail: vec![t_fmt_for(

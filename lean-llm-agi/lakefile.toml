@@ -1,5 +1,5 @@
 name = "llm_agi"
-defaultTargets = ["LLM", "AGI", "DeepAlignment", "MetaLearning", "CausalPlanning", "Percolation", "AGIKernel", "NeuralAbstraction", "generate_agi_vectors"]
+defaultTargets = ["LLM", "AGI", "DeepAlignment", "MetaLearning", "CausalPlanning", "Percolation", "AGIKernel", "AcalEpistemic", "NeuralAbstraction", "generate_agi_vectors", "generate_acal_vectors"]
 
 # Mathlib pinned to the release tag matching lean-toolchain (v4.32.0), so
 # `lake exe cache get` can fetch prebuilt oleans instead of building Mathlib
@@ -48,6 +48,13 @@ name = "Percolation"
 [[lean_lib]]
 name = "NeuralAbstraction"
 
+[[lean_lib]]
+name = "AcalEpistemic"
+
 [[lean_exe]]
 name = "generate_agi_vectors"
 root = "GenerateVectors"
+
+[[lean_exe]]
+name = "generate_acal_vectors"
+root = "AcalEpistemic"

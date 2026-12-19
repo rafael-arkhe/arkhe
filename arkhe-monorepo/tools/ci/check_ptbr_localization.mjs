@@ -134,6 +134,16 @@ function validateFile(filePath, glossary) {
     }
   }
 
+  // 5. Check forbidden ACAL anthropomorphic / English confirmation regressions
+  for (const forbidden of ["CONSCIÊNCIA: Fail-Closed Estrito", "[CONFIRMED]"]) {
+    if (content.includes(forbidden)) {
+      violations.push({
+        rule: "acal-epistemic-clarity",
+        message: `Forbidden string "${forbidden}" found in localized dashboard`,
+      });
+    }
+  }
+
   return violations;
 }
 

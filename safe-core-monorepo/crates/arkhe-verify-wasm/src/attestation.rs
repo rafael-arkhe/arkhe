@@ -387,8 +387,8 @@ pub fn verify_parsed_attestation_inner(
                             decode_hex(&attestation.merkle_proof_hex)
                                 .ok()
                                 .and_then(|bytes| {
-                                    std::str::from_utf8(&bytes).ok().and_then(|json| {
-                                        serde_json::from_str::<MmrInclusionProof>(json).ok()
+                                    std::str::from_utf8(&bytes).ok().and_then(|s| {
+                                        serde_json::from_str::<MmrInclusionProof>(s).ok()
                                     })
                                 })
                         });
