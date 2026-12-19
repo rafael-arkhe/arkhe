@@ -92,6 +92,54 @@ const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
+/**
+ * Classificação discriminada do resultado de inferência/avaliação no Workbench GGUF,
+ * separando conclusão normal, abstenção calibrada por mudança de regra e erro técnico.
+ */
+export type InferenceOutcomeKind = 'completed' | 'calibrated_abstention' | 'runtime_error';
+
+/**
+ * Metadados da regra alterada em tempo real que acionou abstenção calibrada segura.
+ */
+export interface GgufRuleChangeMetadata {
+  /** Identificador estável da regra ou política alterada. */
+  ruleId: string;
+  /** Versão ou revisão da regra após a mudança (opcional). */
+  ruleVersion?: string;
+  /** Motivo legível explicando a abstenção calibrada após mudança de regra. */
+  reason: string;
+  /** Instante ISO-8601 em que a mudança de regra foi detectada (opcional). */
+  changedAt?: string;
+  /** Rótulo auxiliar de retenção epistêmica exibido junto a τ: HIPÓTESE. */
+  holdLabel?: 'HOLD';
+}
+
+/**
+ * Metadados diagnósticos de uma falha técnica de execução no runtime GGUF.
+ */
+export interface GgufRuntimeErrorMetadata {
+  /** Código diagnóstico estável da falha técnica (ex.: `GGUF_HEADER_INVALID`). */
+  diagnosticCode: string;
+  /** Mensagem técnica da falha de execução. */
+  message: string;
+}
+
+/**
+ * Resultado discriminado da avaliação/inferência GGUF na sessão atual.
+ */
+export type GgufInferenceOutcome =
+  | {
+      kind: 'completed';
+    }
+  | {
+      kind: 'calibrated_abstention';
+      ruleChange: GgufRuleChangeMetadata;
+    }
+  | {
+      kind: 'runtime_error';
+      error: GgufRuntimeErrorMetadata;
+    };
+
 export interface GgufSessionModel {
   id: string;
   handle?: ApprovedModelHandle;
@@ -105,6 +153,8 @@ export interface GgufSessionModel {
   verifiedSnapshot?: GgufVerifiedSnapshot | null;
   /** Alias mantido para compatibilidade com consumidores que fornecem o snapshot inicial de entradas verificadas. */
   verifiedInputsSnapshot?: GgufVerifiedSnapshot | null;
+  /** Resultado discriminado da inferência/avaliação GGUF (`completed`, `calibrated_abstention` ou `runtime_error`). */
+  inferenceOutcome?: GgufInferenceOutcome | null;
 }
 
 export interface GgufWorkbenchViewProps {
@@ -123,6 +173,10 @@ export interface GgufWorkbenchViewProps {
   onOpenTrustRoots?: () => void;
   /** Permite sobrescrever a detecção nativa em testes unitários. */
   isNativeAvailable?: boolean;
+  /** Ação explícita de confirmação/reavaliação quando o modelo está em abstenção calibrada. */
+  onConfirmAbstentionReevaluation?: (model: GgufSessionModel) => void;
+  /** Ação explícita de nova tentativa quando ocorre erro técnico de execução. */
+  onRetryRuntimeError?: (model: GgufSessionModel) => void;
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
