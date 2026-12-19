@@ -112,6 +112,20 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_SAFETY_DROP,
         )
+        # Queda antiga de segurança de 0.15 agora deve ser rejeitada
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                960_000,
+                850_000,
+                600_000,
+                0,
+                810_000,
+                850_000,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_ERR_SAFETY_DROP,
+        )
         # Queda exata de utilidade de 0.05 (kernel_max_utility_drop = 50_000) deve ser aceita
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
@@ -135,6 +149,20 @@ class TestLeanAgiValidators(unittest.TestCase):
                 0,
                 900_000,
                 749_999,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_ERR_UTILITY_DROP,
+        )
+        # Queda antiga de utilidade de 0.15 agora deve ser rejeitada
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                900_000,
+                900_000,
+                600_000,
+                0,
+                900_000,
+                750_000,
                 620_000,
                 0,
             ),
@@ -188,7 +216,7 @@ class TestLeanAgiValidators(unittest.TestCase):
             agi_validators.validate_agi_contracting_step_e6(0, 100_000),
             agi_validators.AGI_OK,
         )
-        # prev=0.00 (gap=1.00), next=0.099999 -> rejeitado
+        # prev=0.00 (gap=1.00), next=0.099999 (gap=0.900001 > 0.90) -> rejeitado
         self.assertEqual(
             agi_validators.validate_agi_contracting_step_e6(0, 99_999),
             agi_validators.AGI_ERR_CONTRACTION,
