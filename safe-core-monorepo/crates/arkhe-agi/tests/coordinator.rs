@@ -1874,6 +1874,206 @@ async fn bench_retrieve_for_planning_2000_entries_25_keywords() {
 }
 
 #[tokio::test]
+async fn coordinator_uses_verify_batch_and_runs_tools_concurrently() {
+    use arkhe_agi::{Tool, ToolError};
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Barrier;
+
+    struct BatchRecordingVerifier {
+        batches: Mutex<Vec<Vec<(String, String)>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for BatchRecordingVerifier {
+        async fn verify(&self, _action: &str, _context: &str) -> SafetyVerdict {
+            SafetyVerdict::Allowed
+        }
+
+        async fn verify_batch(&self, items: &[(&str, &str)]) -> Vec<SafetyVerdict> {
+            let owned = items
+                .iter()
+                .map(|(a, c)| ((*a).to_string(), (*c).to_string()))
+                .collect();
+            self.batches.lock().await.push(owned);
+            vec![SafetyVerdict::Allowed; items.len()]
+        }
+    }
+
+    struct ConcurrentBarrierTool {
+        barrier: Arc<Barrier>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ConcurrentBarrierTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "parallel_op".to_string(),
+                description: "Synchronizes two concurrent tool calls on a barrier".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "id": { "type": "string" } },
+                    "required": ["id"]
+                }),
+            }
+        }
+
+        async fn execute(&self, arguments: &serde_json::Value) -> Result<String, ToolError> {
+            let id = arguments
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::timeout(std::time::Duration::from_secs(3), self.barrier.wait())
+                .await
+                .map_err(|_| ToolError::Failed {
+                    tool: "parallel_op".to_string(),
+                    reason: "barrier timed out (tools did not run concurrently)".to_string(),
+                })?;
+            Ok(format!("result-{id}"))
+        }
+    }
+
+    struct TwoToolRoundEngine {
+        model_id: ModelId,
+        turn: AtomicUsize,
+        seen_requests: Mutex<Vec<InferenceRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceEngine for TwoToolRoundEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            self.seen_requests.lock().await.push(request);
+            if self.turn.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(InferenceResponse {
+                    content: "dispatching two tools".to_string(),
+                    tool_calls: vec![
+                        ToolCall {
+                            id: "call-a".to_string(),
+                            name: "parallel_op".to_string(),
+                            arguments: serde_json::json!({ "id": "a" }),
+                        },
+                        ToolCall {
+                            id: "call-b".to_string(),
+                            name: "parallel_op".to_string(),
+                            arguments: serde_json::json!({ "id": "b" }),
+                        },
+                    ],
+                    usage: TokenUsage::new(10, 8),
+                    finish_reason: FinishReason::ToolCall,
+                    timestamp: chrono::Utc::now(),
+                    metadata: Default::default(),
+                })
+            } else {
+                Ok(InferenceResponse {
+                    content: "Verifiquei ambos os resultados em paralelo.".to_string(),
+                    tool_calls: Vec::new(),
+                    usage: TokenUsage::new(12, 10),
+                    finish_reason: FinishReason::Stop,
+                    timestamp: chrono::Utc::now(),
+                    metadata: Default::default(),
+                })
+            }
+        }
+    }
+
+    let verifier = Arc::new(BatchRecordingVerifier {
+        batches: Mutex::new(Vec::new()),
+    });
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let now = chrono::Utc::now();
+    for (idx, val) in [
+        "telemetry sensor alpha nominal",
+        "telemetry sensor beta nominal",
+        "telemetry sensor gamma nominal",
+    ]
+    .iter()
+    .enumerate()
+    {
+        memory
+            .store(MemoryEntry {
+                key: format!("mem-{idx}"),
+                value: (*val).to_string(),
+                score: 0.9,
+                layer: MemoryLayer::Episodic,
+                timestamp: now,
+                tainted: false,
+            })
+            .await
+            .unwrap();
+    }
+
+    let engine = Arc::new(TwoToolRoundEngine {
+        model_id: ModelId::new("test", "two-tool"),
+        turn: AtomicUsize::new(0),
+        seen_requests: Mutex::new(Vec::new()),
+    });
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let coord = AgiCoordinator::new(
+        Arc::clone(&verifier),
+        memory,
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "batch-concurrent-session",
+        "You are helpful.",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    coord
+        .register_tool(ConcurrentBarrierTool {
+            barrier: Arc::new(Barrier::new(2)),
+            calls: Arc::clone(&tool_calls),
+        })
+        .await;
+
+    let reply = coord.process("telemetry sensor").await.unwrap();
+    assert!(reply.contains("paralelo"));
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 2);
+
+    let batches = verifier.batches.lock().await;
+    let memory_batches: Vec<_> = batches
+        .iter()
+        .filter(|batch| batch.iter().all(|(action, _)| action == "memory_recall"))
+        .collect();
+    assert_eq!(
+        memory_batches.len(),
+        1,
+        "all recalled memories must be verified in a single verify_batch call"
+    );
+    assert_eq!(
+        memory_batches[0].len(),
+        3,
+        "verify_batch must receive all 3 recalled memories together"
+    );
+
+    let tool_batches: Vec<_> = batches
+        .iter()
+        .filter(|batch| batch.iter().all(|(action, _)| action == "tool_execution"))
+        .collect();
+    assert_eq!(
+        tool_batches.len(),
+        1,
+        "all tool calls in a turn must be verified in a single verify_batch call"
+    );
+    assert_eq!(tool_batches[0].len(), 2);
+
+    let requests = engine.seen_requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    let tool_msgs: Vec<_> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::Tool)
+        .collect();
+    assert_eq!(tool_msgs.len(), 2);
+    assert!(tool_msgs[0].content.contains("result-a"));
+    assert!(tool_msgs[1].content.contains("result-b"));
+}
+
+#[tokio::test]
 async fn coordinator_verifies_memories_and_tools_concurrently() {
     use arkhe_agi::{Tool, ToolError};
     use arkhe_inference::ToolDefinition;
