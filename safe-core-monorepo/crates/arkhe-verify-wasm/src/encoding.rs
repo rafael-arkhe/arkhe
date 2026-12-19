@@ -91,18 +91,78 @@ pub struct TrustRoot {
     slh_dsa_sha2_128s_keys: BTreeSet<[u8; SLH_DSA_SHA2_128S_PK_LEN]>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum TrustRootJsonEntry {
     Hex(String),
     Typed(TypedTrustRootEntry),
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TypedTrustRootEntry {
     suite: String,
     public_key_hex: String,
+}
+
+impl<'de> serde::Deserialize<'de> for TrustRootJsonEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EntryVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+            type Value = TrustRootJsonEntry;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a hex public key string or a typed trust root entry object")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(TrustRootJsonEntry::Hex(v.to_owned()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(TrustRootJsonEntry::Hex(v))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut suite: Option<String> = None;
+                let mut public_key_hex: Option<String> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "suite" => {
+                            if suite.is_some() {
+                                return Err(serde::de::Error::duplicate_field("suite"));
+                            }
+                            suite = Some(map.next_value()?);
+                        }
+                        "public_key_hex" => {
+                            if public_key_hex.is_some() {
+                                return Err(serde::de::Error::duplicate_field("public_key_hex"));
+                            }
+                            public_key_hex = Some(map.next_value()?);
+                        }
+                        other => {
+                            return Err(serde::de::Error::unknown_field(
+                                other,
+                                &["suite", "public_key_hex"],
+                            ));
+                        }
+                    }
+                }
+                let suite = suite.ok_or_else(|| serde::de::Error::missing_field("suite"))?;
+                let public_key_hex = public_key_hex
+                    .ok_or_else(|| serde::de::Error::missing_field("public_key_hex"))?;
+                Ok(TrustRootJsonEntry::Typed(TypedTrustRootEntry {
+                    suite,
+                    public_key_hex,
+                }))
+            }
+        }
+
+        deserializer.deserialize_any(EntryVisitor)
+    }
 }
 
 impl TrustRoot {
