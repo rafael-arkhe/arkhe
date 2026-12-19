@@ -1,4 +1,5 @@
 # crates/arkhe-pea/Cargo.toml
+# Placeholder documentado mantido em disco e excluído de [workspace].members em Cargo.toml.
 [package]
 name = "arkhe-pea"
 version.workspace = true

@@ -1,4 +1,5 @@
 # crates/arkhe-memory/Cargo.toml
+# Placeholder documentado mantido em disco e excluído de [workspace].members em Cargo.toml.
 [package]
 name = "arkhe-safe-memory"
 version.workspace = true
