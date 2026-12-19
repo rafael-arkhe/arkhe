@@ -573,3 +573,642 @@ fn metatron_kernel_rejects_overflow_without_abort_or_ub() {
         "MetatronKernel::new(1e308, 1e308) deve rejeitar overflow de Cayley sem abortar"
     );
 }
+
+/// Aritmética *double-double* (~106 bits de significando, ~31 dígitos decimais)
+/// para o oráculo diferencial de precisão estendida do Cubo de Metatron.
+#[derive(Debug, Clone, Copy)]
+struct DoubleDouble {
+    hi: f64,
+    lo: f64,
+}
+
+impl DoubleDouble {
+    const ZERO: Self = Self { hi: 0.0, lo: 0.0 };
+    const ONE: Self = Self { hi: 1.0, lo: 0.0 };
+
+    #[inline]
+    fn from_f64(value: f64) -> Self {
+        Self { hi: value, lo: 0.0 }
+    }
+
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self.hi + self.lo
+    }
+
+    #[inline]
+    fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
+        let s = a + b;
+        let e = b - (s - a);
+        (s, e)
+    }
+
+    #[inline]
+    fn two_sum(a: f64, b: f64) -> (f64, f64) {
+        let s = a + b;
+        let bb = s - a;
+        let e = (a - (s - bb)) + (b - bb);
+        (s, e)
+    }
+
+    #[inline]
+    fn two_prod(a: f64, b: f64) -> (f64, f64) {
+        let p = a * b;
+        let e = a.mul_add(b, -p);
+        (p, e)
+    }
+
+    #[inline]
+    fn neg(self) -> Self {
+        Self {
+            hi: -self.hi,
+            lo: -self.lo,
+        }
+    }
+
+    #[inline]
+    fn abs(self) -> Self {
+        if self.hi < 0.0 {
+            self.neg()
+        } else {
+            self
+        }
+    }
+
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        let (s1, s2) = Self::two_sum(self.hi, rhs.hi);
+        let (t1, t2) = Self::two_sum(self.lo, rhs.lo);
+        let c = s2 + t1;
+        let (v1, v2) = Self::quick_two_sum(s1, c);
+        let w = t2 + v2;
+        let (hi, lo) = Self::quick_two_sum(v1, w);
+        Self { hi, lo }
+    }
+
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        self.add(rhs.neg())
+    }
+
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        let (p1, p2) = Self::two_prod(self.hi, rhs.hi);
+        let p2 = p2 + self.hi.mul_add(rhs.lo, self.lo * rhs.hi);
+        let (hi, lo) = Self::quick_two_sum(p1, p2);
+        Self { hi, lo }
+    }
+
+    #[inline]
+    fn div(self, rhs: Self) -> Self {
+        let q1 = self.hi / rhs.hi;
+        let r = self.sub(rhs.mul(Self::from_f64(q1)));
+        let q2 = r.hi / rhs.hi;
+        let r = r.sub(rhs.mul(Self::from_f64(q2)));
+        let q3 = r.hi / rhs.hi;
+        let (s_hi, s_lo) = Self::quick_two_sum(q1, q2);
+        Self { hi: s_hi, lo: s_lo }.add(Self::from_f64(q3))
+    }
+
+    #[inline]
+    fn sqrt(self) -> Self {
+        if self.hi <= 0.0 {
+            return Self::ZERO;
+        }
+        let approx = Self::from_f64(self.hi.sqrt());
+        approx.add(self.div(approx)).mul(Self::from_f64(0.5))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ComplexDD {
+    re: DoubleDouble,
+    im: DoubleDouble,
+}
+
+impl ComplexDD {
+    const ZERO: Self = Self {
+        re: DoubleDouble::ZERO,
+        im: DoubleDouble::ZERO,
+    };
+    const ONE: Self = Self {
+        re: DoubleDouble::ONE,
+        im: DoubleDouble::ZERO,
+    };
+
+    #[inline]
+    fn new(re: DoubleDouble, im: DoubleDouble) -> Self {
+        Self { re, im }
+    }
+
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        Self {
+            re: self.re.add(rhs.re),
+            im: self.im.add(rhs.im),
+        }
+    }
+
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        Self {
+            re: self.re.sub(rhs.re),
+            im: self.im.sub(rhs.im),
+        }
+    }
+
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        Self {
+            re: self.re.mul(rhs.re).sub(self.im.mul(rhs.im)),
+            im: self.re.mul(rhs.im).add(self.im.mul(rhs.re)),
+        }
+    }
+
+    #[inline]
+    fn div(self, rhs: Self) -> Self {
+        let ar = rhs.re.abs();
+        let ai = rhs.im.abs();
+        let scale = if ar.hi >= ai.hi { ar } else { ai };
+        let sr = rhs.re.div(scale);
+        let si = rhs.im.div(scale);
+        let denom = sr.mul(sr).add(si.mul(si));
+        let nr = self.re.div(scale);
+        let ni = self.im.div(scale);
+        Self {
+            re: nr.mul(sr).add(ni.mul(si)).div(denom),
+            im: ni.mul(sr).sub(nr.mul(si)).div(denom),
+        }
+    }
+
+    #[inline]
+    fn norm_sq(self) -> DoubleDouble {
+        self.re.mul(self.re).add(self.im.mul(self.im))
+    }
+
+    #[inline]
+    fn abs(self) -> DoubleDouble {
+        self.norm_sq().sqrt()
+    }
+}
+
+fn dd_cmat_mul(
+    a: &[[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM];
+         arkhe_safety_kernels_sys::METATRON_DIM],
+    b: &[[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM];
+         arkhe_safety_kernels_sys::METATRON_DIM],
+) -> [[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM]; arkhe_safety_kernels_sys::METATRON_DIM] {
+    use arkhe_safety_kernels_sys::METATRON_DIM;
+
+    let mut out = [[ComplexDD::ZERO; METATRON_DIM]; METATRON_DIM];
+    for i in 0..METATRON_DIM {
+        for j in 0..METATRON_DIM {
+            let mut acc = ComplexDD::ZERO;
+            for k in 0..METATRON_DIM {
+                acc = acc.add(a[i][k].mul(b[k][j]));
+            }
+            out[i][j] = acc;
+        }
+    }
+    out
+}
+
+fn dd_cmat_inv(
+    a: &[[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM];
+         arkhe_safety_kernels_sys::METATRON_DIM],
+) -> [[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM]; arkhe_safety_kernels_sys::METATRON_DIM] {
+    use arkhe_safety_kernels_sys::METATRON_DIM;
+
+    let mut aug = [[ComplexDD::ZERO; 2 * METATRON_DIM]; METATRON_DIM];
+    for i in 0..METATRON_DIM {
+        for j in 0..METATRON_DIM {
+            aug[i][j] = a[i][j];
+        }
+        aug[i][METATRON_DIM + i] = ComplexDD::ONE;
+    }
+
+    for col in 0..METATRON_DIM {
+        let mut piv = col;
+        let mut best = -1.0_f64;
+        for (r, row) in aug.iter().enumerate().skip(col) {
+            let mag = row[col].abs().to_f64();
+            assert!(mag.is_finite(), "pivô não finito no oráculo double-double");
+            if mag > best {
+                best = mag;
+                piv = r;
+            }
+        }
+        assert!(best > 1e-300, "matriz singular no oráculo double-double");
+
+        if piv != col {
+            aug.swap(col, piv);
+        }
+
+        let d = aug[col][col];
+        for cell in &mut aug[col] {
+            *cell = cell.div(d);
+        }
+
+        let piv_row = aug[col];
+        for (r, row) in aug.iter_mut().enumerate() {
+            if r == col {
+                continue;
+            }
+            let f = row[col];
+            if f.re.hi != 0.0 || f.re.lo != 0.0 || f.im.hi != 0.0 || f.im.lo != 0.0 {
+                for c in 0..(2 * METATRON_DIM) {
+                    row[c] = row[c].sub(f.mul(piv_row[c]));
+                }
+            }
+        }
+    }
+
+    let mut inv = [[ComplexDD::ZERO; METATRON_DIM]; METATRON_DIM];
+    for i in 0..METATRON_DIM {
+        for j in 0..METATRON_DIM {
+            inv[i][j] = aug[i][METATRON_DIM + j];
+        }
+    }
+    inv
+}
+
+fn dd_cmat_pow(
+    base: &[[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM];
+         arkhe_safety_kernels_sys::METATRON_DIM],
+    mut exp: u32,
+) -> [[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM]; arkhe_safety_kernels_sys::METATRON_DIM] {
+    use arkhe_safety_kernels_sys::METATRON_DIM;
+
+    let mut result = [[ComplexDD::ZERO; METATRON_DIM]; METATRON_DIM];
+    for (i, row) in result.iter_mut().enumerate() {
+        row[i] = ComplexDD::ONE;
+    }
+    let mut factor = *base;
+    while exp > 0 {
+        if (exp & 1) != 0 {
+            result = dd_cmat_mul(&result, &factor);
+        }
+        exp >>= 1;
+        if exp > 0 {
+            factor = dd_cmat_mul(&factor, &factor);
+        }
+    }
+    result
+}
+
+struct MetatronOracleResult {
+    u: [[ComplexDD; arkhe_safety_kernels_sys::METATRON_DIM];
+        arkhe_safety_kernels_sys::METATRON_DIM],
+    norm: f64,
+    handover: f64,
+}
+
+/// Oráculo diferencial independente em precisão estendida (~106 bits) para a porta
+/// unitária de Cayley e evolução `psi <- U^steps psi` sobre o grafo completo K13.
+fn run_extended_precision_metatron_oracle(
+    dt: f64,
+    gamma_b: f64,
+    first_mag: Option<f64>,
+    steps: u32,
+) -> MetatronOracleResult {
+    use arkhe_safety_kernels_sys::METATRON_DIM;
+
+    let off_diag = DoubleDouble::ONE.div(DoubleDouble::from_f64(12.0));
+    let diag_h = DoubleDouble::ONE.add(DoubleDouble::from_f64(gamma_b));
+    let half_dt = DoubleDouble::from_f64(dt).mul(DoubleDouble::from_f64(0.5));
+
+    let mut temp_a = [[ComplexDD::ZERO; METATRON_DIM]; METATRON_DIM];
+    let mut temp_b = [[ComplexDD::ZERO; METATRON_DIM]; METATRON_DIM];
+
+    for i in 0..METATRON_DIM {
+        for j in 0..METATRON_DIM {
+            let h_ij = if i == j { diag_h } else { off_diag };
+            let imag_term = half_dt.mul(h_ij);
+            let diag = if i == j {
+                DoubleDouble::ONE
+            } else {
+                DoubleDouble::ZERO
+            };
+            temp_a[i][j] = ComplexDD::new(diag, imag_term.neg());
+            temp_b[i][j] = ComplexDD::new(diag, imag_term);
+        }
+    }
+
+    let inv_a = dd_cmat_inv(&temp_a);
+    let u = dd_cmat_mul(&inv_a, &temp_b);
+
+    // Autoverificação espectral do oráculo contra a fórmula fechada de K13:
+    // H_eff = (11/12 + gamma_b) I + (1/12) J => autovalores lambda_1 = 2 + gamma_b,
+    // lambda_2 = 11/12 + gamma_b.
+    let lambda1 = DoubleDouble::from_f64(2.0).add(DoubleDouble::from_f64(gamma_b));
+    let lambda2 = DoubleDouble::from_f64(11.0)
+        .div(DoubleDouble::from_f64(12.0))
+        .add(DoubleDouble::from_f64(gamma_b));
+    let u1 = ComplexDD::new(DoubleDouble::ONE, half_dt.mul(lambda1)).div(ComplexDD::new(
+        DoubleDouble::ONE,
+        half_dt.mul(lambda1).neg(),
+    ));
+    let u2 = ComplexDD::new(DoubleDouble::ONE, half_dt.mul(lambda2)).div(ComplexDD::new(
+        DoubleDouble::ONE,
+        half_dt.mul(lambda2).neg(),
+    ));
+    let delta_over_dim = u1.sub(u2).div(ComplexDD::new(
+        DoubleDouble::from_f64(13.0),
+        DoubleDouble::ZERO,
+    ));
+
+    let mut oracle_self_err = 0.0_f64;
+    for (i, row) in u.iter().enumerate() {
+        for (j, entry) in row.iter().enumerate() {
+            let spectral = if i == j {
+                u2.add(delta_over_dim)
+            } else {
+                delta_over_dim
+            };
+            let err = entry.sub(spectral).abs().to_f64();
+            if err > oracle_self_err {
+                oracle_self_err = err;
+            }
+        }
+    }
+    assert!(
+        oracle_self_err < 1e-24,
+        "divergência interna do oráculo double-double contra solução espectral: {oracle_self_err:.3e}"
+    );
+
+    let mut psi0 = [ComplexDD::ZERO; METATRON_DIM];
+    match first_mag {
+        Some(m) => {
+            let m_dd = DoubleDouble::from_f64(m);
+            let rem_dd = DoubleDouble::ONE.sub(m_dd);
+            psi0[0] = ComplexDD::new(m_dd.sqrt(), DoubleDouble::ZERO);
+            psi0[1] = ComplexDD::new(rem_dd.sqrt(), DoubleDouble::ZERO);
+        }
+        None => {
+            psi0[0] = ComplexDD::ONE;
+        }
+    }
+
+    let u_pow = dd_cmat_pow(&u, steps);
+    let mut psi_n = [ComplexDD::ZERO; METATRON_DIM];
+    for i in 0..METATRON_DIM {
+        let mut acc = ComplexDD::ZERO;
+        for j in 0..METATRON_DIM {
+            acc = acc.add(u_pow[i][j].mul(psi0[j]));
+        }
+        psi_n[i] = acc;
+    }
+
+    let mut norm_dd = DoubleDouble::ZERO;
+    for comp in &psi_n {
+        norm_dd = norm_dd.add(comp.norm_sq());
+    }
+    let handover_dd = psi_n[0].norm_sq();
+
+    MetatronOracleResult {
+        u,
+        norm: norm_dd.to_f64(),
+        handover: handover_dd.to_f64(),
+    }
+}
+
+fn max_unitarity_error(
+    u: &[[arkhe_safety_kernels_sys::CComplex64; arkhe_safety_kernels_sys::METATRON_DIM];
+         arkhe_safety_kernels_sys::METATRON_DIM],
+) -> (f64, f64) {
+    use arkhe_safety_kernels_sys::METATRON_DIM;
+
+    let mut worst_left = 0.0_f64;
+    let mut worst_right = 0.0_f64;
+
+    for i in 0..METATRON_DIM {
+        for j in 0..METATRON_DIM {
+            let mut acc_left_re = 0.0_f64;
+            let mut acc_left_im = 0.0_f64;
+            let mut acc_right_re = 0.0_f64;
+            let mut acc_right_im = 0.0_f64;
+
+            for k in 0..METATRON_DIM {
+                // (U† U)_{ij} = sum_k conj(U_{ki}) * U_{kj}
+                let a = u[k][i];
+                let b = u[k][j];
+                acc_left_re += a.re * b.re + a.im * b.im;
+                acc_left_im += a.re * b.im - a.im * b.re;
+
+                // (U U†)_{ij} = sum_k U_{ik} * conj(U_{jk})
+                let c = u[i][k];
+                let d = u[j][k];
+                acc_right_re += c.re * d.re + c.im * d.im;
+                acc_right_im += c.im * d.re - c.re * d.im;
+            }
+
+            let target_re = if i == j { 1.0 } else { 0.0 };
+            let err_left = (acc_left_re - target_re).hypot(acc_left_im);
+            let err_right = (acc_right_re - target_re).hypot(acc_right_im);
+            if err_left > worst_left {
+                worst_left = err_left;
+            }
+            if err_right > worst_right {
+                worst_right = err_right;
+            }
+        }
+    }
+
+    (worst_left, worst_right)
+}
+
+#[test]
+fn metatron_unitary_kernel_matches_extended_precision_differential_oracle() {
+    use arkhe_safety_kernels_sys::{MetatronKernel, METATRON_DIM, METATRON_UNITARY_TOLERANCE};
+
+    assert!(
+        METATRON_UNITARY_TOLERANCE.is_valid(),
+        "contrato METATRON_UNITARY_TOLERANCE deve conter limites finitos e positivos"
+    );
+
+    struct Regime {
+        label: &'static str,
+        dt: f64,
+        gamma_b: f64,
+        first_mag: Option<f64>,
+        steps: u32,
+    }
+
+    let regimes = [
+        Regime {
+            label: "canonico_bloco_507",
+            dt: 0.001,
+            gamma_b: 255.0,
+            first_mag: None,
+            steps: 1000,
+        },
+        Regime {
+            label: "canonico_estado_posicionado",
+            dt: 0.001,
+            gamma_b: 255.0,
+            first_mag: Some(0.37),
+            steps: 1000,
+        },
+        Regime {
+            label: "dt_extremo_pequeno",
+            dt: 1e-9,
+            gamma_b: 1.0,
+            first_mag: Some(0.75),
+            steps: 500,
+        },
+        Regime {
+            label: "dt_extremo_grande_gamma_pequeno",
+            dt: 1e4,
+            gamma_b: 1e-6,
+            first_mag: Some(0.5),
+            steps: 250,
+        },
+        Regime {
+            label: "gamma_b_muito_pequeno",
+            dt: 0.25,
+            gamma_b: 1e-9,
+            first_mag: None,
+            steps: 1000,
+        },
+        Regime {
+            label: "gamma_b_muito_grande",
+            dt: 1e-6,
+            gamma_b: 1e6,
+            first_mag: Some(0.25),
+            steps: 500,
+        },
+        Regime {
+            label: "alto_acoplamento_dt_gamma",
+            dt: 10.0,
+            gamma_b: 1e3,
+            first_mag: Some(0.85),
+            steps: 1000,
+        },
+        Regime {
+            label: "muitos_passos_acumulados",
+            dt: 0.05,
+            gamma_b: 1.0,
+            first_mag: Some(0.618),
+            steps: 5000,
+        },
+    ];
+
+    let tol = METATRON_UNITARY_TOLERANCE;
+
+    for regime in &regimes {
+        let mut kernel = MetatronKernel::new(regime.dt, regime.gamma_b)
+            .unwrap_or_else(|e| panic!("regime '{}' falhou em new(): {e}", regime.label));
+
+        if let Some(first_mag) = regime.first_mag {
+            kernel.place_unit_state(first_mag).unwrap_or_else(|e| {
+                panic!(
+                    "regime '{}' falhou em place_unit_state(): {e}",
+                    regime.label
+                )
+            });
+            assert!(
+                (kernel.handover() - first_mag).abs() <= tol.placement_max_err,
+                "regime '{}': erro inicial de handover excedeu placement_max_err",
+                regime.label
+            );
+            assert!(
+                (kernel.norm() - 1.0).abs() <= tol.placement_max_err,
+                "regime '{}': erro inicial de norma excedeu placement_max_err",
+                regime.label
+            );
+        }
+
+        kernel.evolve(regime.steps);
+        assert_eq!(kernel.steps(), regime.steps);
+
+        let oracle = run_extended_precision_metatron_oracle(
+            regime.dt,
+            regime.gamma_b,
+            regime.first_mag,
+            regime.steps,
+        );
+
+        let u_c = kernel.unitary_matrix();
+        let (left_unitarity_err, right_unitarity_err) = max_unitarity_error(u_c);
+        assert!(
+            left_unitarity_err <= tol.unitarity_max_err,
+            "regime '{}': ||U†U - I||_max = {:.3e} > {:.3e}",
+            regime.label,
+            left_unitarity_err,
+            tol.unitarity_max_err
+        );
+        assert!(
+            right_unitarity_err <= tol.unitarity_max_err,
+            "regime '{}': ||UU† - I||_max = {:.3e} > {:.3e}",
+            regime.label,
+            right_unitarity_err,
+            tol.unitarity_max_err
+        );
+
+        let mut max_u_diff = 0.0_f64;
+        for i in 0..METATRON_DIM {
+            for j in 0..METATRON_DIM {
+                let re_err = u_c[i][j].re - oracle.u[i][j].re.to_f64();
+                let im_err = u_c[i][j].im - oracle.u[i][j].im.to_f64();
+                let err = re_err.hypot(im_err);
+                assert!(
+                    err.is_finite(),
+                    "regime '{}': entrada U[{i}][{j}] não finita",
+                    regime.label
+                );
+                if err > max_u_diff {
+                    max_u_diff = err;
+                }
+            }
+        }
+        assert!(
+            max_u_diff <= tol.matrix_oracle_max_err,
+            "regime '{}': ||U_c - U_oracle||_max = {:.3e} > {:.3e}",
+            regime.label,
+            max_u_diff,
+            tol.matrix_oracle_max_err
+        );
+
+        let norm_c = kernel.norm();
+        let norm_unit_err = (norm_c - 1.0).abs();
+        let norm_oracle_err = (norm_c - oracle.norm).abs();
+        assert!(
+            norm_unit_err <= tol.norm_max_err,
+            "regime '{}': |norm_c - 1.0| = {:.3e} > {:.3e}",
+            regime.label,
+            norm_unit_err,
+            tol.norm_max_err
+        );
+        assert!(
+            norm_oracle_err <= tol.norm_max_err,
+            "regime '{}': |norm_c - norm_oracle| = {:.3e} > {:.3e}",
+            regime.label,
+            norm_oracle_err,
+            tol.norm_max_err
+        );
+
+        let handover_c = kernel.handover();
+        assert!(
+            handover_c.is_finite() && (0.0..=1.0).contains(&handover_c),
+            "regime '{}': handover fora de [0, 1]: {handover_c}",
+            regime.label
+        );
+        let handover_err = (handover_c - oracle.handover).abs();
+        assert!(
+            handover_err <= tol.handover_max_err,
+            "regime '{}': |handover_c - handover_oracle| = {:.3e} > {:.3e}",
+            regime.label,
+            handover_err,
+            tol.handover_max_err
+        );
+
+        // Valida que state_vector() é consistente com norm() e handover()
+        let psi = kernel.state_vector();
+        let psi0_sq = psi[0].re * psi[0].re + psi[0].im * psi[0].im;
+        assert!(
+            (psi0_sq - handover_c).abs() <= tol.placement_max_err,
+            "regime '{}': |psi[0]|^2 ({psi0_sq}) diverge de handover() ({handover_c})",
+            regime.label
+        );
+    }
+}
