@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +14,7 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import { getFocusableElements } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
@@ -48,8 +51,14 @@ function FocusRestoreHarness() {
   return (
     <LocaleProvider defaultLocale="en">
       <TrustRootProvider>
+        <button type="button" data-testid="outside-before">
+          Outside before
+        </button>
         <button type="button" data-testid="custom-trigger" onClick={() => setOpen(true)}>
           Manage profiles
+        </button>
+        <button type="button" data-testid="outside-after">
+          Outside after
         </button>
         <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
       </TrustRootProvider>
@@ -400,6 +409,141 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     await flushMicrotasks();
 
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('traps_tab_and_shift_tab_inside_drawer_and_closes_on_escape', async () => {
+    const { container } = render(<FocusRestoreHarness />);
+
+    const outsideBefore = container.querySelector<HTMLButtonElement>(
+      '[data-testid="outside-before"]',
+    );
+    const trigger = container.querySelector<HTMLButtonElement>('[data-testid="custom-trigger"]');
+    const outsideAfter = container.querySelector<HTMLButtonElement>(
+      '[data-testid="outside-after"]',
+    );
+    expect(outsideBefore).not.toBeNull();
+    expect(trigger).not.toBeNull();
+    expect(outsideAfter).not.toBeNull();
+
+    trigger?.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    click(trigger as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.getAttribute('role')).toBe('dialog');
+    expect(drawer?.getAttribute('aria-modal')).toBe('true');
+
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-drawer-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    expect(document.activeElement).toBe(closeBtn);
+
+    const focusables = getFocusableElements(drawer as HTMLElement);
+    expect(focusables.length).toBeGreaterThanOrEqual(2);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    expect(first).toBe(closeBtn);
+    expect(last).not.toBe(first);
+    expect(drawer?.contains(last as Node)).toBe(true);
+    expect(focusables).not.toContain(outsideBefore);
+    expect(focusables).not.toContain(trigger);
+    expect(focusables).not.toContain(outsideAfter);
+
+    // Shift+Tab on first focusable element wraps around to last focusable inside the drawer.
+    const shiftTabEvent = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      document.dispatchEvent(shiftTabEvent);
+    });
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(drawer?.contains(document.activeElement)).toBe(true);
+
+    // Tab on last focusable element wraps back to first focusable inside the drawer.
+    const tabEvent = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      document.dispatchEvent(tabEvent);
+    });
+    expect(tabEvent.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(drawer?.contains(document.activeElement)).toBe(true);
+
+    // If focus is pushed outside the open dialog, Tab / Shift+Tab immediately recaptures it inside.
+    outsideBefore?.focus();
+    expect(document.activeElement).toBe(outsideBefore);
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(first);
+    expect(drawer?.contains(document.activeElement)).toBe(true);
+
+    outsideAfter?.focus();
+    expect(document.activeElement).toBe(outsideAfter);
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(last);
+    expect(drawer?.contains(document.activeElement)).toBe(true);
+
+    // Escape closes the drawer and restores focus to the triggering element.
+    const escapeEvent = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      document.dispatchEvent(escapeEvent);
+    });
+    await flushMicrotasks();
+
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('enforces_visible_unobscured_focus_indicators_for_drawer_and_modal_controls', () => {
+    const verifierCss = readFileSync(resolve(process.cwd(), 'src/app/verifier.css'), 'utf8');
+
+    // WCAG 2.2 SC 2.4.7: explicit :focus-visible outline and offset on drawer/modal controls.
+    expect(verifierCss).toMatch(
+      /\.ovb-drawer__close-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\);[^}]*outline-offset:\s*2px;/s,
+    );
+    expect(verifierCss).toMatch(
+      /\.ovb-drawer-card__link-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\);[^}]*outline-offset:\s*2px;/s,
+    );
+    expect(verifierCss).toMatch(
+      /\.ovb-recovery-modal__close:focus-visible,\s*\.ovb-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\);[^}]*outline-offset:\s*2px;/s,
+    );
+
+    // WCAG 2.2 SC 2.4.11: drawer and modal sit in top stacking contexts with non-overlapping flex layout.
+    expect(verifierCss).toMatch(
+      /\.ovb-drawer-root\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*60;/s,
+    );
+    expect(verifierCss).toMatch(
+      /\.ovb-drawer\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s,
+    );
+    expect(verifierCss).toMatch(/\.ovb-drawer__body\s*\{[^}]*flex:\s*1;[^}]*overflow-y:\s*auto;/s);
   });
 
   it('synchronizes TrustRootDrawer and ActiveTrustRootStrip with TrustRootProvider activeValidation state transitions', async () => {

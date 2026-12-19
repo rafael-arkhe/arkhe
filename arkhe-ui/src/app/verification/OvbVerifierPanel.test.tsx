@@ -1590,17 +1590,53 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     expect(trustBtn).not.toBeNull();
     expect(trustBtn?.textContent).toContain(EN.app.ovb.verdicts.untrusted_signer.trustSignerButton);
 
-    // Clicking opens accessible modal dialog.
+    // Clicking opens accessible modal dialog and moves focus into the modal close button.
+    trustBtn?.focus();
+    expect(document.activeElement).toBe(trustBtn);
     if (trustBtn) click(trustBtn);
     const dialogBackdrop = container.querySelector('[data-testid="trust-signer-modal-backdrop"]');
+    const dialogModal = container.querySelector<HTMLElement>('[data-testid="trust-signer-modal"]');
+    const signerCloseBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-close"]',
+    );
+    const signerCancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-cancel"]',
+    );
     expect(dialogBackdrop?.getAttribute('role')).toBe('dialog');
     expect(dialogBackdrop?.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(signerCloseBtn);
 
-    // Escape dismisses the modal cleanly.
+    // Shift+Tab from first focusable wraps to the last enabled focusable (Cancel while Confirm is disabled).
     act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(signerCancelBtn);
+    expect(dialogModal?.contains(document.activeElement)).toBe(true);
+
+    // Tab from last focusable wraps back to the first focusable element inside the dialog.
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(signerCloseBtn);
+    expect(dialogModal?.contains(document.activeElement)).toBe(true);
+
+    // Escape dismisses the modal cleanly and restores focus to the triggering button.
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+    expect(document.activeElement).toBe(trustBtn);
 
     // Re-open dialog and verify fingerprint, collapsed public key, readonly hint, and disabled confirm.
     if (trustBtn) click(trustBtn);
