@@ -1181,6 +1181,30 @@ export const PT_PT: MessageCatalog = {
       exportSarifButton: 'Exportar SARIF',
       exportPrintButton: 'Imprimir',
       exportStaleHint: 'Re-verifique antes de exportar JSON, CSV ou SARIF.',
+      replicationPanelTitle: 'Comparação de replicação independente',
+      replicationPanelDescription:
+        'Importe um pacote JSON de replicação de terceiro (manifestHash, seed, modelSha256 e métricas) para comparar contra esta execução local.',
+      replicationVerifyButton: 'Verificar Replicação Independente',
+      replicationClearButton: 'Limpar pacote',
+      replicationVerdictReplicated:
+        'Replicação confirmada — hashes, seed e métricas dentro da tolerância.',
+      replicationVerdictDrift:
+        'Degradação detectada — divergência de hashes, seed ou métricas acima da tolerância.',
+      replicationVerdictInvalid:
+        'Pacote de replicação inválido — não foi possível auditar a replicação.',
+      replicationDegradationWarningTitle: 'Aviso explícito de degradação',
+      replicationDiffTableAriaLabel:
+        'Tabela comparativa entre execução local e pacote externo de replicação',
+      replicationColumnField: 'Campo / Métrica',
+      replicationColumnLocal: 'Execução local',
+      replicationColumnExternal: 'Pacote externo',
+      replicationColumnDelta: 'Delta (tolerância)',
+      replicationColumnStatus: 'Estado',
+      replicationStatusMatched: 'Confere',
+      replicationStatusDivergent: 'Divergente',
+      replicationStatusWithinTolerance: 'Dentro da tolerância',
+      replicationStatusDrift: 'Drift',
+      replicationSourceLabel: (source: string) => `Pacote externo: ${source}`,
     },
   },
   intake: {

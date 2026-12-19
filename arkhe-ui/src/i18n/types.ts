@@ -932,6 +932,25 @@ export interface MessageCatalog {
       readonly exportSarifButton: string;
       readonly exportPrintButton: string;
       readonly exportStaleHint: string;
+      readonly replicationPanelTitle: string;
+      readonly replicationPanelDescription: string;
+      readonly replicationVerifyButton: string;
+      readonly replicationClearButton: string;
+      readonly replicationVerdictReplicated: string;
+      readonly replicationVerdictDrift: string;
+      readonly replicationVerdictInvalid: string;
+      readonly replicationDegradationWarningTitle: string;
+      readonly replicationDiffTableAriaLabel: string;
+      readonly replicationColumnField: string;
+      readonly replicationColumnLocal: string;
+      readonly replicationColumnExternal: string;
+      readonly replicationColumnDelta: string;
+      readonly replicationColumnStatus: string;
+      readonly replicationStatusMatched: string;
+      readonly replicationStatusDivergent: string;
+      readonly replicationStatusWithinTolerance: string;
+      readonly replicationStatusDrift: string;
+      readonly replicationSourceLabel: (source: string) => string;
     };
   };
   readonly intake: {
