@@ -1063,6 +1063,86 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       container.querySelector('#desktop-shell-panel-updates [data-testid="btn-start-install"]'),
     ).not.toBeNull();
   });
+
+  it('web_gguf_workbench_removes_single_model_and_clears_session', async () => {
+    mockNativeInspectionAvailable.mockReturnValue(false);
+
+    const { container } = render(
+      <ThemeProvider>
+        <LocaleProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    expect(ggufTab).not.toBeNull();
+    click(ggufTab as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="btn-load-sample-gguf-sidebar"]') !== null,
+    );
+
+    // 1. Load first model (demo)
+    click(
+      container.querySelector('[data-testid="btn-load-sample-gguf-sidebar"]') as HTMLButtonElement,
+    );
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '1',
+    );
+
+    // 2. Load second model via browser file input
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="gguf-file-input"]');
+    expect(fileInput).not.toBeNull();
+    const secondFile = new File([new Uint8Array([0x47, 0x47, 0x55, 0x46])], 'second-model.gguf', {
+      type: 'application/octet-stream',
+    });
+    Object.defineProperty(fileInput as HTMLInputElement, 'files', {
+      configurable: true,
+      value: [secondFile],
+    });
+    act(() => {
+      (fileInput as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '2',
+    );
+
+    // 3. Remove the currently selected model (second-model.gguf) -> demo model remains selected
+    const removeSecondBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-remove-model-second-model.gguf"]',
+    );
+    expect(removeSecondBtn).not.toBeNull();
+    click(removeSecondBtn as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '1',
+    );
+    expect(
+      container.querySelector('[data-testid="gguf-session-item-second-model.gguf"]'),
+    ).toBeNull();
+    const demoItem = container.querySelector(
+      `[data-testid="gguf-session-item-${DEMO_GGUF_FILENAME}"]`,
+    );
+    expect(demoItem).not.toBeNull();
+    expect(demoItem?.getAttribute('aria-current')).toBe('true');
+
+    // 4. Clear all remaining models from the session
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-gguf-models"]',
+    );
+    expect(clearBtn).not.toBeNull();
+    click(clearBtn as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-session-count"]')?.textContent === '0',
+    );
+    expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
 });
 
 interface BundleBudgetResult {

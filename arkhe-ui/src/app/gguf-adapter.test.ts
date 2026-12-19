@@ -847,8 +847,11 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
     }
   });
 
-  it('usa o verificador WASM no Tauri quando handle é null (modelo demo em memória) sem invocar o IPC', async () => {
+  it('usa o fallback WASM quando handle é null mesmo com isTauri() === true', async () => {
     mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockRejectedValue(
+      `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
+    );
     const verifyDigestSpy = vi.fn(() =>
       JSON.stringify({
         ...RELATORIO_LIGADO_VALIDO,
@@ -891,9 +894,12 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
     }
   });
 
-  it('devolve `unavailable` no Tauri quando handle é null e não há contexto WASM', async () => {
+  it('devolve `unavailable` sem chamar `invoke` quando handle é null e context é omitido mesmo com isTauri() === true', async () => {
     mocks.isTauri.mockReturnValue(true);
-    await expect(verifyModelAttestation(null, '{}', '[]')).resolves.toEqual({
+
+    await expect(
+      verifyModelAttestation(null, '{"attestation":true}', '{"keys":[]}'),
+    ).resolves.toEqual({
       kind: 'unavailable',
     });
     expect(mocks.invoke).not.toHaveBeenCalled();

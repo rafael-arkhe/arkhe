@@ -726,16 +726,17 @@ export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => voi
 /**
  * Verifica a ligação entre o modelo GGUF e a atestação/trust root fornecidos.
  *
- * - No Tauri (desktop), quando `handle !== null`, pede ao processo Rust que
- *   verifique a ligação entre o modelo aprovado por `handle` e a
- *   atestação/trust root fornecidos, delegando em
- *   `arkhe_verify::gguf::verify_model_attestation`.
- * - No navegador (`!isTauri()`) ou para modelos em memória sem handle aprovado
- *   (`handle === null`, como o modelo demo no Tauri), quando `context`
+ * Invariante de roteamento:
+ * - Quando `isTauri() && Boolean(handle)` (handle opaco aprovado presente em
+ *   runtime Tauri desktop), pede ao processo Rust que verifique a ligação entre
+ *   o modelo aprovado por `handle` e a atestação/trust root fornecidos,
+ *   delegando em `arkhe_verify::gguf::verify_model_attestation`.
+ * - Caso contrário (`!isTauri()` ou `handle` ausente/nulo, como modelos em
+ *   memória e o modelo demo mesmo no desktop Tauri), quando `context`
  *   (cabeçalho, digest e tamanho calculados pelo streaming WASM) é fornecido,
- *   verifica offline via `verify_gguf_attestation_digest` no Web Worker WASM.
- *   Sem `context`, devolve `unavailable` para manter compatibilidade com
- *   chamadores somente-Tauri.
+ *   verifica offline via `verifyGgufAttestationDigest` no Web Worker WASM. Sem
+ *   `context`, devolve `unavailable` para manter compatibilidade com chamadores
+ *   somente-Tauri.
  *
  * Nunca lança: devolve `verified`, `unavailable` ou `failed`.
  */
@@ -746,7 +747,8 @@ export async function verifyModelAttestation(
   catalog: MessageCatalog = PT_BR,
   context?: VerifyModelAttestationContext,
 ): Promise<ModelAttestationResult> {
-  if (!isTauri() || handle === null) {
+  const hasApprovedHandle = typeof handle === 'string' && handle.trim() !== '';
+  if (!isTauri() || !hasApprovedHandle) {
     if (!context) {
       return { kind: 'unavailable' };
     }
