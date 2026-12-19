@@ -2436,6 +2436,54 @@
   outline-offset: 2px;
 }
 
+.ovb-trust-root-strip--envelope-breached {
+  border-color: var(--danger);
+  background-color: var(--status-error-bg);
+}
+
+.ovb-trust-root-strip__envelope-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--status-error-fg);
+  background-color: var(--panel);
+  color: var(--status-error-fg);
+}
+
+.ovb-trust-root-strip__envelope-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ovb-trust-root-strip__envelope-icon {
+  color: var(--status-error-fg);
+  flex-shrink: 0;
+}
+
+.ovb-trust-root-strip__envelope-workload {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.ovb-trust-root-strip__envelope-workload-id {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ovb-trust-root-strip__envelope-reason {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--status-error-fg);
+}
+
 .gguf-sidebar__header-group {
   display: inline-flex;
   align-items: center;

@@ -1,6 +1,6 @@
 import { Button, useLocale } from '@arkhe/ui';
-import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { KeyRound, ShieldAlert } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -95,6 +95,75 @@ function getInitialStandaloneValidation(
   return { status: 'loading' };
 }
 
+const DEFAULT_ENVELOPE_BREACH_REASON =
+  'Violação de envelope operacional detectada; validação retida em estado epistêmico HOLD.';
+
+function renderOperationalEnvelopeSlot(params: {
+  operationalEnvelope?: OperationalEnvelopeState;
+  overridden: boolean;
+  isSessionProfile: boolean;
+  sessionScopeNote: string;
+  testIdPrefix: string;
+}): ReactNode {
+  const { operationalEnvelope, overridden, isSessionProfile, sessionScopeNote, testIdPrefix } =
+    params;
+
+  if (operationalEnvelope?.status === 'breached_hold') {
+    const breachReason = operationalEnvelope.breachReason?.trim() || DEFAULT_ENVELOPE_BREACH_REASON;
+    const workloadId = operationalEnvelope.workloadId?.trim();
+
+    return (
+      <div
+        className="ovb-trust-root-strip__envelope-banner"
+        data-testid={`${testIdPrefix}-envelope-hold-banner`}
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+      >
+        <div className="ovb-trust-root-strip__envelope-header">
+          <ShieldAlert
+            size={16}
+            strokeWidth={1.75}
+            className="ovb-trust-root-strip__envelope-icon"
+            aria-hidden="true"
+          />
+          <span
+            className="ovb-pill ovb-pill--compact ovb-pill--error"
+            data-testid={`${testIdPrefix}-envelope-hold-badge`}
+          >
+            HOLD · ENVELOPE VIOLADO
+          </span>
+          {workloadId && (
+            <span
+              className="ovb-trust-root-strip__envelope-workload"
+              data-testid={`${testIdPrefix}-envelope-hold-workload`}
+            >
+              Carga afetada:{' '}
+              <code className="ovb-trust-root-strip__envelope-workload-id">{workloadId}</code>
+            </span>
+          )}
+        </div>
+        <p
+          className="ovb-trust-root-strip__envelope-reason"
+          data-testid={`${testIdPrefix}-envelope-hold-reason`}
+        >
+          {breachReason}
+        </p>
+      </div>
+    );
+  }
+
+  if (!overridden && isSessionProfile) {
+    return (
+      <p className="ovb-trust-root-strip__note" data-testid={`${testIdPrefix}-session-note`}>
+        {sessionScopeNote}
+      </p>
+    );
+  }
+
+  return null;
+}
+
 /**
  * Compact active trust root summary strip shared across `.ovb`, Legacy JSON,
  * and GGUF verification workflows. Opens the unified `TrustRootDrawer`.
@@ -106,6 +175,7 @@ export function ActiveTrustRootStrip({
   fallbackTrustRootJson,
   overridden = false,
   labelOverride,
+  operationalEnvelope,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
@@ -212,12 +282,14 @@ export function ActiveTrustRootStrip({
     ),
   );
   const previousProfileId = trustRootContext?.previousProfileId ?? null;
+  const isEnvelopeBreached = operationalEnvelope?.status === 'breached_hold';
 
   return (
     <div
-      className={`ovb-trust-root-strip${isSessionProfile ? ' ovb-trust-root-strip--session' : ''}${overridden ? ' ovb-trust-root-strip--overridden' : ''}`}
+      className={`ovb-trust-root-strip${isSessionProfile ? ' ovb-trust-root-strip--session' : ''}${overridden ? ' ovb-trust-root-strip--overridden' : ''}${isEnvelopeBreached ? ' ovb-trust-root-strip--envelope-breached' : ''}`}
       data-testid={`${testIdPrefix}-strip`}
       data-overridden={overridden ? 'true' : undefined}
+      data-envelope-status={operationalEnvelope?.status ?? 'within_envelope'}
     >
       <div className="ovb-trust-root-strip__row">
         <div className="ovb-trust-root-strip__info">
@@ -241,7 +313,7 @@ export function ActiveTrustRootStrip({
               {catalog.trustRoots.summaryBar.sessionOnlyBadge}
             </span>
           )}
-          {!overridden && statusBadge}
+          {!overridden && !isEnvelopeBreached && statusBadge}
         </div>
         <div className="ovb-trust-root-strip__actions">
           {!overridden && isSessionProfile && trustRootContext && (
@@ -283,11 +355,13 @@ export function ActiveTrustRootStrip({
           )}
         </div>
       </div>
-      {!overridden && isSessionProfile && (
-        <p className="ovb-trust-root-strip__note" data-testid={`${testIdPrefix}-session-note`}>
-          {catalog.trustRoots.summaryBar.sessionScopeNote}
-        </p>
-      )}
+      {renderOperationalEnvelopeSlot({
+        operationalEnvelope,
+        overridden,
+        isSessionProfile,
+        sessionScopeNote: catalog.trustRoots.summaryBar.sessionScopeNote,
+        testIdPrefix,
+      })}
     </div>
   );
 }
