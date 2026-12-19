@@ -2,18 +2,18 @@
 
 **Status:** Aprovada
 **Data:** 2026-12-15
-**Última atualização de estado:** 2026-12-17
+**Última atualização de estado:** 2026-12-19
 **Relacionada:** [ADR-0001](ADR-0001-two-pqc-crates.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md), [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml)
 
-<!-- arkhe-pqc-core-consumers: internal=12; pending-fips204-satellites=0 -->
+<!-- arkhe-pqc-core-consumers: internal=14; pending-fips204-satellites=17 -->
 
-## Contexto e Auditoria PQC (atualizada em 2026-12-17)
+## Contexto e Auditoria PQC (atualizada em 2026-12-19)
 
 A auditoria pós-quântica inicial de 2026-12-15 e a verificação de entrega da Fase 1 da Trilha A em 2026-12-17 avaliaram toda a superfície PQC da pilha Arkhe, cobrindo o núcleo Rust compartilhado, os crates consumidores internos/externos e os contratos on-chain:
 
 1. **Núcleo Rust (`arkhe-pqc-core` `0.2.0`) e crates consumidores:**
    - `safe-core-monorepo/crates/arkhe-pqc-core` (`0.2.0`) opera em Rust puro (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"`, `fips203 = "0.4"` (opcional) e `fips205 = "0.4"` (opcional), com `ZeroizeOnDrop` herdado dos tipos de chave secreta, matriz completa de features (`std`, `verify-only`, `sign`, `kem`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `slh-dsa`, `legacy-fips204-context-audit`) e pipeline de empacotamento/release em [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml).
-   - É consumido por 12 crates internos do workspace (`arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`) e por 3 repositórios satélites externos (`arkhe-chain` e `arkhe-solana` como consumidores diretos de `slh-dsa`, além de `quadratic-agi` via `arkhe-verify-primitives` com `[patch]` transitório para `arkhe-pqc-core` após a remoção de `arkhe-agi-p2p` em `quadratic-agi#422`).
+   - É consumido por **14 pacotes internos do workspace** (`arkhe-orchestrator-gate`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-agi-daemon`, `arkhe-crypto-pqc`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-safe-core`, `arkhe-verify`, `arkhe-verify-primitives`, `arkhe-safe-verify-wasm` e `arkhe-safe-verify-wasm-standalone`) e por 3 repositórios satélites externos (`arkhe-chain` e `arkhe-solana` como consumidores diretos de `slh-dsa`, além de `quadratic-agi` via `arkhe-verify-primitives` com `[patch]` transitório para `arkhe-pqc-core` após a remoção de `arkhe-agi-p2p` em `quadratic-agi#422`), restando **17 crates satélites ainda em `fips204`** pendentes de migração.
    - `arkhe-verify-primitives` (`0.2.0`) centraliza o registro normativo `Fips204Context::ALL` e o envelope multi-suíte `ReceiptEnvelope` (`AKG-CBOR-v1` + `BLAKE3`, rejeição fail-closed de downgrade) com os rótulos canônicos de `SuiteId::as_str()`: `ml-dsa-65` (`SuiteId::MlDsa65 = 1`, padrão), `ml-dsa-44` (`SuiteId::MlDsa44 = 2`, legado RBB), `ed25519` (`SuiteId::Ed25519 = 3`, legado) e `slh-dsa-sha2-128s` (`SuiteId::SlhDsaSha2_128s = 4`, opt-in da Trilha A).
 2. **Contratos on-chain auditados:**
    - **Solidity / EVM:** `PQCVerifier.sol` (verificação ECDSA on-chain combinada com atestação de oráculo off-chain, sem precompile ML-DSA inexistente), `SignatureVerifierRouter.sol` e `PqStarkVerifierAdapter.sol` (verificação indireta via provas STARK/zkVM).
@@ -71,7 +71,7 @@ Estado verificado localmente nos crates PQC do repositório `rafael-arkhe/arkhe`
 | `arkhe-crypto-pqc` | `cargo test -p arkhe-crypto-pqc` | 18/18 testes aprovados (assinatura híbrida Ed25519 + ML-DSA-65, contexto obrigatório sem fallback vazio, ML-KEM-1024) |
 | `arkhe-pqc` | `cargo test -p arkhe-pqc` | 12/12 testes aprovados (rejeição estrita de contexto legado, ML-DSA-65, ML-KEM-768, rotação/revogação) |
 | `arkhe-pqc-identity` | `cargo test -p arkhe-pqc-identity` | 16/16 testes aprovados (1 unitário + 10 KAT + 5 testes de zeroização `miri_zeroize`) |
-| `arkhe-verify-primitives` | `cargo test --locked -p arkhe-verify-primitives --all-features` | 38/38 testes aprovados (30 unitários + 3 `fips204_docs_conformance` + 4 `multi_suite_golden` + 1 `unified_golden_vectors`, cobrindo `SuiteId::SlhDsaSha2_128s = 4` e conformidade de ADRs) |
+| `arkhe-verify-primitives` | `cargo test --locked -p arkhe-verify-primitives --all-features` | 39/39 testes aprovados (30 unitários + 4 `fips204_docs_conformance` + 4 `multi_suite_golden` + 1 `unified_golden_vectors`, cobrindo `SuiteId::SlhDsaSha2_128s = 4` e conformidade de ADRs) |
 
 ## Estado das Ações de Convergência e Entregas (2026-12-17)
 

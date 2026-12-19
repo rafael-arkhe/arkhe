@@ -421,15 +421,54 @@ fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
         "workspace must contain at least one Cargo.toml depending on arkhe-pqc-core"
     );
 
+    let actual_count = actual_consumers.len();
+    let expected_internal_phrase = format!("{actual_count} pacotes internos");
+    let mut reference_pending_satellites = None;
+
     for rel in PQC_ADRS {
         let adr_path = repo_root.join(rel);
         let content = fs::read_to_string(&adr_path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", adr_path.display()));
         let marker = parse_adr_pqc_consumer_marker(&content, rel);
-        assert!(
-            marker.internal > 0,
-            "{rel} consumer marker must declare a positive internal consumer count"
+
+        assert_eq!(
+            marker.internal, actual_count,
+            "{rel} declares {} internal arkhe-pqc-core consumers, but workspace Cargo.toml manifests contain {} ({:?})",
+            marker.internal, actual_count, actual_consumers
         );
-        let _ = marker.pending_fips204_satellites;
+
+        assert!(
+            marker.pending_fips204_satellites > 0,
+            "{rel} must declare a positive `pending-fips204-satellites` count"
+        );
+        if let Some(prev) = reference_pending_satellites {
+            assert_eq!(
+                marker.pending_fips204_satellites, prev,
+                "{rel} drifted in `pending-fips204-satellites` ({}) vs ADR-0001 ({prev})",
+                marker.pending_fips204_satellites
+            );
+        } else {
+            reference_pending_satellites = Some(marker.pending_fips204_satellites);
+        }
+
+        assert!(
+            content.contains(&expected_internal_phrase),
+            "{rel} prose/table must mention `{expected_internal_phrase}` matching the workspace count ({actual_count})"
+        );
+        let expected_satellite_phrase = format!(
+            "{} crates satélites ainda em `fips204`",
+            marker.pending_fips204_satellites
+        );
+        assert!(
+            content.contains(&expected_satellite_phrase),
+            "{rel} must mention `{expected_satellite_phrase}` matching its structured marker"
+        );
+
+        for consumer in &actual_consumers {
+            assert!(
+                contains_exact_token(&content, consumer),
+                "{rel} is missing internal arkhe-pqc-core consumer `{consumer}` found in workspace Cargo.toml manifests"
+            );
+        }
     }
 }
