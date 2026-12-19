@@ -1441,6 +1441,165 @@ def check_locale_format(
     return findings, metrics
 
 
+JS_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+JS_LINE_COMMENT_RE = re.compile(r"(?m)//[^\n]*$")
+
+
+def _strip_js_comments_preserving_lines(text: str) -> str:
+    cleaned = JS_BLOCK_COMMENT_RE.sub(_preserve_newlines, text)
+    cleaned = JS_LINE_COMMENT_RE.sub("", cleaned)
+    return cleaned
+
+
+def _compile_epistemic_term_regex(term: str) -> re.Pattern[str]:
+    prefix = r"(?<!\w)" if term and term[0].isalnum() else ""
+    suffix = r"(?!\w)" if term and term[-1].isalnum() else ""
+    return re.compile(f"{prefix}{re.escape(term)}{suffix}", re.IGNORECASE)
+
+
+def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
+    if not _is_i18n_file(rel):
+        return False
+    suffix = fpath.suffix.lower()
+    name_lower = fpath.name.lower()
+    if suffix == ".json":
+        if name_lower in EN_CATALOG_NAMES or name_lower.endswith((".en.json", ".en-us.json")):
+            return False
+        if PT_PT_LOCALE_FILE_RE.match(fpath.name):
+            return False
+        return True
+    if suffix in {".ts", ".tsx", ".js", ".mjs"}:
+        return "pt-br" in name_lower or "pt_br" in name_lower
+    if suffix in {".html", ".htm"}:
+        return _is_template_fragment(rel)
+    return False
+
+
+def _iter_json_string_entries(obj: Any, prefix: str = "") -> list[tuple[str, str, str]]:
+    entries: list[tuple[str, str, str]] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            raw_key = str(k)
+            full_key = f"{prefix}.{raw_key}" if prefix else raw_key
+            if isinstance(v, dict):
+                entries.extend(_iter_json_string_entries(v, full_key))
+            elif isinstance(v, str):
+                entries.append((full_key, raw_key, v))
+    return entries
+
+
+def check_epistemic_clarity(
+    files: list[Path],
+    repo_root: Path,
+    glossary: dict[str, Any],
+    config: GuardConfig | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
+    """Bloqueia linguagem antropomórfica enganosa em catálogos e superfícies UI pt-BR."""
+    epistemic_cfg = glossary.get("epistemicClarity") or {}
+    forbidden_terms: list[str] = list(epistemic_cfg.get("forbiddenAnthropomorphicUiTerms") or [])
+    glossary_files = (
+        HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
+        if config is not None
+        else GLOSSARY_SELF_FILES
+    )
+    lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
+    parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
+
+    compiled_terms: list[tuple[str, re.Pattern[str]]] = [
+        (term, _compile_epistemic_term_regex(term))
+        for term in sorted(forbidden_terms, key=str.casefold)
+    ]
+
+    findings: list[Finding] = []
+    scanned = 0
+    files_with_violations: set[str] = set()
+
+    if not compiled_terms:
+        return findings, {
+            "scannedFiles": 0,
+            "filesWithViolations": 0,
+            "totalViolations": 0,
+        }
+
+    for fpath in files:
+        rel = _rel_posix(fpath, repo_root)
+        if rel in glossary_files:
+            continue
+        if _matches_any_glob(rel, lexicon_ignore_globs):
+            continue
+        if _is_test_file(fpath.name):
+            continue
+        if _is_valid_parallel_pt_pt_catalog(fpath, rel, repo_root, parallel_pt_pt_catalogs):
+            continue
+        if not _is_epistemic_clarity_target(fpath, rel):
+            continue
+
+        raw = _read_text_safe(fpath)
+        if raw is None:
+            continue
+
+        scanned += 1
+        suffix = fpath.suffix.lower()
+
+        if suffix == ".json":
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, dict) else []
+            for key, raw_key, value in sorted(json_entries, key=lambda item: item[0]):
+                for term, regex in compiled_terms:
+                    match = regex.search(value)
+                    if match:
+                        line_no = _find_json_key_line(raw, raw_key)
+                        files_with_violations.add(rel)
+                        findings.append(
+                            Finding(
+                                rule="epistemic-clarity",
+                                file=rel,
+                                line=line_no,
+                                message=(
+                                    f'Chave "{key}" contém termo antropomórfico enganoso proibido '
+                                    f'"{match.group(0)}" (regra ACAL epistemicClarity); '
+                                    "use terminologia operacional/funcional com rótulo τ explícito."
+                                ),
+                                fingerprint=f"epistemic-clarity:{rel}:{key}:{term.casefold()}",
+                            )
+                        )
+            continue
+
+        sanitized = (
+            _strip_html_preserving_lines(raw)
+            if suffix in {".html", ".htm"}
+            else _strip_js_comments_preserving_lines(raw)
+        )
+        for term, regex in compiled_terms:
+            match = regex.search(sanitized)
+            if match:
+                line_no = sanitized[: match.start()].count("\n") + 1
+                files_with_violations.add(rel)
+                findings.append(
+                    Finding(
+                        rule="epistemic-clarity",
+                        file=rel,
+                        line=line_no,
+                        message=(
+                            f'Termo antropomórfico enganoso proibido "{match.group(0)}" '
+                            "(regra ACAL epistemicClarity); "
+                            "use terminologia operacional/funcional com rótulo τ explícito."
+                        ),
+                        fingerprint=f"epistemic-clarity:{rel}:{term.casefold()}",
+                    )
+                )
+
+    metrics: dict[str, Any] = {
+        "scannedFiles": scanned,
+        "filesWithViolations": len(files_with_violations),
+        "totalViolations": len(findings),
+    }
+    return findings, metrics
+
+
 def load_baseline(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
@@ -1481,6 +1640,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-i18n-catalogs", type=_parse_bool, default=True)
     parser.add_argument("--check-docs-language", type=_parse_bool, default=True)
     parser.add_argument("--check-locale-format", type=_parse_bool, default=True)
+    parser.add_argument("--check-epistemic-clarity", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-regression", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-stale-baseline", type=_parse_bool, default=False)
     parser.add_argument("--exclude-paths", type=str, default="")
@@ -1554,6 +1714,11 @@ def main(argv: list[str] | None = None) -> int:
         f_locale, m_locale = check_locale_format(files, repo_root, guard_config)
         all_findings.extend(f_locale)
         metrics["localeFormat"] = m_locale
+
+    if args.check_epistemic_clarity:
+        f_epistemic, m_epistemic = check_epistemic_clarity(files, repo_root, glossary, guard_config)
+        all_findings.extend(f_epistemic)
+        metrics["epistemicClarity"] = m_epistemic
 
     all_findings.sort(key=lambda f: (f.file, f.line, f.rule, f.fingerprint))
     deduped_findings: list[Finding] = []
@@ -1640,6 +1805,11 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  Locale format pt-BR: scanned={metrics['localeFormat']['scannedFiles']} "
             f"violations={metrics['localeFormat']['totalViolations']}"
+        )
+    if "epistemicClarity" in metrics:
+        print(
+            f"  Epistemic clarity ACAL: scanned={metrics['epistemicClarity']['scannedFiles']} "
+            f"violations={metrics['epistemicClarity']['totalViolations']}"
         )
 
     if (len(regressions) > 0 and args.fail_on_regression) or stale_failed:

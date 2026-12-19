@@ -77,6 +77,8 @@
     "catedral.v280.table_summary": "Dados da grade {rows}x{cols} (Coerência Phi)",
     "catedral.v280.table_summary_empty": "Dados da grade (Coerência Phi)",
     "catedral.v280.table_summary_static": "Dados da grade 16x16 (Coerência Phi)",
+    "catedral.v280.tau_badge_label": "Estatuto τ:",
+    "catedral.v280.tau_badge_value": "DERIVADO (simulação/grade)",
     "catedral.v280.tunnel_heading": "Túnel de Coerência 3D — Phi_total = {phi}",
     "catedral.v280.tunnel_heading_static": "Túnel de Coerência 3D — Phi_total = 0.500",
     "catedral.v280.warp_label": "Warp:",
@@ -145,6 +147,7 @@
     "catedral.web.phi_epistemic_notice": "Indicador funcional/simulado (τ: DERIVADO) — não representa consciência fenomenal nem senciência.",
     "catedral.web.phi_heading": "Coerência Constitucional Φ_C",
     "catedral.web.phi_jurisdiction": "jurisdição [0.577350, 0.999900]",
+    "catedral.web.phi_tau_badge": "τ: DERIVADO · SIMULAÇÃO",
     "catedral.web.substrates": "Substratos",
     "catedral.web.subtitle": "ARKHE OS · Runtime Constitucional de Contêineres"
   }

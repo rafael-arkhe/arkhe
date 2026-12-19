@@ -17,6 +17,8 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   return value === 'pt-BR' || value === 'pt-PT' || value === 'en';
 }
 
+export type AcalTauLabel = 'CONFIRMADO' | 'REPORTADO' | 'DERIVADO' | 'HIPÓTESE' | 'NÃO ENCONTRADO';
+
 export interface ErrorMessageEntry {
   readonly summary: string;
   readonly hint: string;
@@ -115,6 +117,7 @@ export interface MessageCatalog {
       readonly NAO_ENCONTRADO: string;
     };
     readonly observationalOnlyNotice: string;
+    readonly functionalIndicatorNotice: string;
     readonly triad: {
       readonly integrity: string;
       readonly authority: string;

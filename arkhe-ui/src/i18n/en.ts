@@ -101,6 +101,8 @@ export const EN: MessageCatalog = {
     },
     observationalOnlyNotice:
       'ACAL monitoring is strictly observational (functional indicators only; does not establish phenomenal consciousness or sentience).',
+    functionalIndicatorNotice:
+      'ACAL functional indicators (GWT+HOT, AST, τ): mathematical and operational measurements — they do not imply phenomenal consciousness or sentience.',
     triad: {
       integrity: 'Integrity',
       authority: 'Authority',

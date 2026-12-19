@@ -102,6 +102,8 @@ export const PT_PT: MessageCatalog = {
     },
     observationalOnlyNotice:
       'Monitorização ACAL estritamente observacional (indicadores funcionais; não comprova consciência fenomenal nem senciência).',
+    functionalIndicatorNotice:
+      'Indicadores funcionais ACAL (GWT+HOT, AST, τ): medidas matemáticas e operacionais — não implicam consciência fenomenal ou senciência.',
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',
