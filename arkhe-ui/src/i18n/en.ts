@@ -94,6 +94,30 @@ export const EN: MessageCatalog = {
       'NÃO ENCONTRADO': 'Not found',
     },
     tauDegraded: 'ACAL degraded',
+    oodMode: {
+      labels: {
+        nominal: 'Nominal',
+        'ood-hold': 'OOD-HOLD',
+        recovering: 'Recovering',
+      },
+      nominalSummary: 'Nominal operation within the validated envelope.',
+      oodHoldTitle: 'OOD-HOLD — autonomous actions paused',
+      oodHoldSummary:
+        'The agent paused autonomous actions because the runtime detected operation outside the validated envelope. No critical action will execute until the envelope is verified and recovered.',
+      oodHoldStepsHeading: 'Verification and recovery steps:',
+      oodHoldSteps: [
+        'Inspect telemetry and evidence for the deviation outside the validated envelope.',
+        'Confirm return to the validated domain and integrity of layers L0–L9.',
+        'Wait for transition to Recovering and revalidation before resuming autonomous actions.',
+      ],
+      recoveringTitle: 'Recovering — intermediate validation in progress',
+      recoveringSummary:
+        'The runtime is returning to the validated envelope in an intermediate state. Epistemic status remains provisional (Hypothesis) until all checks complete.',
+      recoveringStepsHeading: 'Checks in progress:',
+      recoveringSteps: [
+        'Monitor revalidation of proof steps and quorum before treating status as Nominal.',
+      ],
+    },
     acalTau: {
       CONFIRMADO: 'CONFIRMED',
       REPORTADO: 'REPORTED',
@@ -155,6 +179,7 @@ export const EN: MessageCatalog = {
         incomplete: (detail: string) => `Incomplete evidence: ${detail}`,
         refuted: (detail: string) => `Refuted evidence: ${detail}`,
         pending: (detail: string) => `Pending evidence: ${detail}`,
+        oodHold: 'Blocked in OOD-HOLD: autonomous actions paused outside the validated envelope',
       },
     },
   },

@@ -105,6 +105,22 @@ export interface MessageCatalog {
   readonly cockpit: {
     readonly tau: Readonly<Record<AcalTauLabel, string>>;
     readonly tauDegraded: string;
+    readonly oodMode: {
+      readonly labels: {
+        readonly nominal: string;
+        readonly 'ood-hold': string;
+        readonly recovering: string;
+      };
+      readonly nominalSummary: string;
+      readonly oodHoldTitle: string;
+      readonly oodHoldSummary: string;
+      readonly oodHoldStepsHeading: string;
+      readonly oodHoldSteps: readonly string[];
+      readonly recoveringTitle: string;
+      readonly recoveringSummary: string;
+      readonly recoveringStepsHeading: string;
+      readonly recoveringSteps: readonly string[];
+    };
     readonly acalTau: {
       readonly CONFIRMADO: string;
       readonly REPORTADO: string;
@@ -163,6 +179,7 @@ export interface MessageCatalog {
         readonly incomplete: (detail: string) => string;
         readonly refuted: (detail: string) => string;
         readonly pending: (detail: string) => string;
+        readonly oodHold: string;
       };
     };
   };

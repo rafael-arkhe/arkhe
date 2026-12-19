@@ -95,6 +95,30 @@ export const PT_BR: MessageCatalog = {
       'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
     },
     tauDegraded: 'ACAL degradado',
+    oodMode: {
+      labels: {
+        nominal: 'Nominal',
+        'ood-hold': 'OOD-HOLD',
+        recovering: 'Recuperando',
+      },
+      nominalSummary: 'Operação nominal dentro do envelope validado.',
+      oodHoldTitle: 'OOD-HOLD — ações autônomas pausadas',
+      oodHoldSummary:
+        'O agente pausou ações autônomas porque o runtime detectou operação fora do envelope validado. Nenhuma ação crítica será executada até a verificação e recuperação do envelope.',
+      oodHoldStepsHeading: 'Passos de verificação e recuperação:',
+      oodHoldSteps: [
+        'Inspecione a telemetria e as evidências do desvio fora do envelope validado.',
+        'Confirme o retorno ao domínio validado e a integridade das camadas L0–L9.',
+        'Aguarde a transição para Recuperando e nova validação antes de retomar ações autônomas.',
+      ],
+      recoveringTitle: 'Recuperando — validação intermediária em andamento',
+      recoveringSummary:
+        'O runtime está retornando ao envelope validado em modo intermediário. O estado epistêmico permanece provisório (HIPÓTESE) até a conclusão integral das verificações.',
+      recoveringStepsHeading: 'Verificações em andamento:',
+      recoveringSteps: [
+        'Acompanhe a revalidação das etapas de prova e do quórum antes de tratar o estado como Nominal.',
+      ],
+    },
     acalTau: {
       CONFIRMADO: 'CONFIRMADO',
       REPORTADO: 'REPORTADO',
@@ -156,6 +180,7 @@ export const PT_BR: MessageCatalog = {
         incomplete: (detail: string) => `Evidência incompleta: ${detail}`,
         refuted: (detail: string) => `Evidência refutada: ${detail}`,
         pending: (detail: string) => `Evidência pendente: ${detail}`,
+        oodHold: 'Bloqueado em OOD-HOLD: ações autônomas pausadas fora do envelope validado',
       },
     },
   },
