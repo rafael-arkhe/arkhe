@@ -288,6 +288,16 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Perfil `{profile}` ativado em {path} ({count} chave(s))",
             "Activated profile `{profile}` at {path} ({count} key(s))",
         ),
+        "cli.verify_replication.about" => (
+            "Verifica pacotes de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo de protocolo e custo)",
+            "Verifica pacotes de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo de protocolo e custo)",
+            "Verify independent replication bundles fail-closed (SHA-256 hashes, seeds, protocol seal, and cost accounting)",
+        ),
+        "cli.verify_replication.examples" => (
+            "Exemplos:\n  arkhe verify-replication ./pacote-replicacao/\n  arkhe verify-replication ./pacote/replication_manifest.json --json\n  arkhe verify replication ./pacote/ --expected-protocol-seal <sha256> --max-cost 50.0",
+            "Exemplos:\n  arkhe verify-replication ./pacote-replicacao/\n  arkhe verify-replication ./pacote/replication_manifest.json --json\n  arkhe verify replication ./pacote/ --expected-protocol-seal <sha256> --max-cost 50.0",
+            "Examples:\n  arkhe verify-replication ./replication-bundle/\n  arkhe verify-replication ./bundle/replication_manifest.json --json\n  arkhe verify replication ./bundle/ --expected-protocol-seal <sha256> --max-cost 50.0",
+        ),
         _ => return None,
     };
 
