@@ -1,3 +1,4 @@
-// crates/arkhe-cli/src/lib.rs
+//! Biblioteca de suporte e contrato JSON canônico do `arkhe-cli`.
 #![warn(missing_docs)]
-//! CLI — re-export.
+
+pub mod json_contract;
