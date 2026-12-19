@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { PT_BR } from './pt-BR';
@@ -121,5 +123,34 @@ describe('PT_BR message catalog', () => {
     expect(Object.keys(PT_BR.app.ovb.phases)).toHaveLength(10);
     expect(PT_BR.app.ovb.phases.file_integrity).toBe('5. Integridade de arquivos');
     expect(PT_BR.app.ovb.wasmReady).toBe('Verificador local: pronto');
+  });
+
+  it('expõe os 5 rótulos tau ACAL e o aviso observacional em PT_BR', () => {
+    expect(PT_BR.cockpit.acalTau).toEqual({
+      CONFIRMADO: 'CONFIRMADO',
+      REPORTADO: 'REPORTADO',
+      DERIVADO: 'DERIVADO',
+      HIPOTESE: 'HIPÓTESE',
+      NAO_ENCONTRADO: 'NÃO ENCONTRADO',
+    });
+    expect(PT_BR.cockpit.observationalOnlyNotice).toContain('observacional');
+    expect(PT_BR.cockpit.observationalOnlyNotice).toContain('não comprova consciência fenomenal');
+  });
+
+  it('valida catedral.pt-BR.json sem termos proibidos e com legenda não fenomenal', () => {
+    const catedralPath = path.resolve(
+      import.meta.dirname,
+      '../../../i18n/catalogs/catedral.pt-BR.json',
+    );
+    const raw = fs.readFileSync(catedralPath, 'utf8');
+    const parsed = JSON.parse(raw) as { messages?: Record<string, string> };
+    const messages = parsed.messages ?? {};
+
+    expect(raw).not.toContain('CONSCIÊNCIA: Fail-Closed Estrito');
+    expect(raw).not.toContain('[CONFIRMED]');
+    expect(messages['catedral.v280.phi_epistemic_notice']).toMatch(/funcional/i);
+    expect(messages['catedral.v280.phi_epistemic_notice']).toMatch(/fenomenal/i);
+    expect(messages['catedral.web.phi_epistemic_notice']).toMatch(/funcional/i);
+    expect(messages['catedral.web.phi_epistemic_notice']).toMatch(/fenomenal/i);
   });
 });

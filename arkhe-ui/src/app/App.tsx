@@ -49,6 +49,8 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const [drawerMounted, setDrawerMounted] = useState(false);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
+  const ggufModelsRef = useRef<GgufSessionModel[]>(ggufModels);
+  ggufModelsRef.current = ggufModels;
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const openTrustRoots = useCallback(() => {
@@ -86,6 +88,26 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
       return next;
     });
     setSelectedGgufModelId(model.id);
+  }, []);
+
+  const handleRemoveGgufModel = useCallback((id: string) => {
+    const prev = ggufModelsRef.current;
+    const idx = prev.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const next = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+    ggufModelsRef.current = next;
+    setGgufModels(next);
+    setSelectedGgufModelId((currentSelected) => {
+      if (currentSelected !== id) return currentSelected;
+      const fallback = next[idx] ?? next[idx - 1] ?? null;
+      return fallback ? fallback.id : null;
+    });
+  }, []);
+
+  const handleClearGgufModels = useCallback(() => {
+    ggufModelsRef.current = [];
+    setGgufModels([]);
+    setSelectedGgufModelId(null);
   }, []);
 
   useEffect(() => {
@@ -209,6 +231,8 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
               selectedModelId={selectedGgufModelId}
               onAddOrUpdateModel={handleAddOrUpdateGgufModel}
               onSelectModel={setSelectedGgufModelId}
+              onRemoveModel={handleRemoveGgufModel}
+              onClearModels={handleClearGgufModels}
               defaultTrustRootJson={activeProfile.trustRootJson}
               verifyApi={wasm.kind === 'ready' ? wasm.api : null}
               wasmLoading={wasm.kind === 'loading'}

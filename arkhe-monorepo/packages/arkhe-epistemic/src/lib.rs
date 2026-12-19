@@ -29,8 +29,8 @@ pub mod status;
 
 pub use arithmetic::{a, verify_a_neq_p3_minus_p2, A051193};
 pub use human_boundary::{
-    BoundaryDecision, ConsentScope, HumanBoundary, ImpactLevel, ImputationPoint, OperatorId,
-    StrictConsentBoundary,
+    BoundaryDecision, BoundaryError, ConsentScope, HumanBoundary, ImpactLevel, ImputationPoint,
+    OperatorId, StrictConsentBoundary,
 };
 #[cfg(feature = "std")]
 pub use lean_bridge::{LeanResult, LeanVerifier};
