@@ -285,7 +285,9 @@ def check_live_arkhe_chain_parity(
 
             for code in sol_codes:
                 if code not in manifest_set:
-                    errors.append(f"{rc_sol}: código Solidity ausente no manifesto canônico: {code}")
+                    errors.append(
+                        f"{rc_sol}: código Solidity ausente no manifesto canônico: {code}"
+                    )
                 if code not in lean_set:
                     errors.append(
                         f"{rc_sol}: código Solidity ausente em AgievmSeams/ReasonCodes.lean: {code}"
@@ -439,9 +441,14 @@ def verify_seams_manifest_integrity(
 
     seams = manifest.get("seams")
     if not isinstance(seams, dict):
-        return None, None, errors + [
-            f"{manifest_path}: seção obrigatória `seams` ausente (regenere via arkhe-chain export_abis.py)"
-        ]
+        return (
+            None,
+            None,
+            errors
+            + [
+                f"{manifest_path}: seção obrigatória `seams` ausente (regenere via arkhe-chain export_abis.py)"
+            ],
+        )
 
     if seams.get("schema_version") != SEAMS_SCHEMA_VERSION:
         errors.append(
@@ -914,6 +921,67 @@ def check_parity(
                     f"{action_gate_path}: `s6_axiomatic_violation_blocks_execution` deve provar "
                     "`.REJECTED_AXIOMATIC_INVARIANT` e `chat_calls = 0`"
                 )
+
+        # Verificações de paridade da invariante de imutabilidade de protocolo pré-registrado.
+        prereg_struct_block = _extract_top_level_block(
+            ag_clean, r"^structure\s+PreregisteredProtocol\b"
+        )
+        if prereg_struct_block is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `PreregisteredProtocol` ausente "
+                "(requerida para a invariante de imutabilidade de protocolo pré-registrado)"
+            )
+        else:
+            for req_field in ("preregisteredAt", "preregDigest", "thresholdDigest"):
+                if not re.search(rf"\b{req_field}\b", prereg_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure PreregisteredProtocol`"
+                    )
+
+        prereg_eval_block = _extract_top_level_block(
+            ag_clean, r"^def\s+evaluateAgainstPreregisteredProtocol\b"
+        )
+        if prereg_eval_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def evaluateAgainstPreregisteredProtocol` não encontrada"
+            )
+
+        prereg_imm_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+preregistered_protocol_immutability\b"
+        )
+        if prereg_imm_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `preregistered_protocol_immutability` não encontrado"
+            )
+        else:
+            for token in (
+                "PreregisteredProtocol",
+                "snap.modifiedAt ≤ protocol.preregisteredAt",
+                "snap.thresholdDigest = protocol.thresholdDigest",
+            ):
+                if token not in prereg_imm_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `preregistered_protocol_immutability` deve referenciar `{token}`"
+                    )
+
+        prereg_mut_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+post_prereg_threshold_mutation_blocks_evaluation\b"
+        )
+        if prereg_mut_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `post_prereg_threshold_mutation_blocks_evaluation` não encontrado"
+            )
+        else:
+            for token in (
+                ".REJECTED_POLICY_VIOLATION",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in prereg_mut_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `post_prereg_threshold_mutation_blocks_evaluation` "
+                        f"deve referenciar `{token}`"
+                    )
 
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():
