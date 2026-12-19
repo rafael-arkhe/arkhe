@@ -557,3 +557,180 @@ describe('GgufWorkbenchView demo attestation in Tauri & stale export guard', () 
     expect(downloadSarifSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('GgufWorkbenchView quantization & weight memory summary', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('renders quantization breakdown and weight memory estimate from parsed GGUF', () => {
+    const model: GgufSessionModel = {
+      id: 'quant-model-1',
+      inspection: {
+        path: '/models/arkhe-llama-8b-q4km.gguf',
+        bytes: 13_905_920,
+        digest_hex: 'b'.repeat(64),
+        inspection_scope: 'full_file',
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 13_905_920,
+          version: 3,
+          tensor_count: 3,
+          metadata_kv_count: 4,
+          error: null,
+        },
+        metadata_entries: [
+          { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+          {
+            key: 'general.name',
+            value_type: 'string',
+            value: 'Arkhe Llama 8B Q4_K_M',
+            truncated: false,
+          },
+          { key: 'general.file_type', value_type: 'uint32', value: '15', truncated: false },
+          { key: 'llama.context_length', value_type: 'uint32', value: '4096', truncated: false },
+        ],
+        metadata_truncated: false,
+        metadata_error: null,
+        tensors: [
+          {
+            name: 'blk.0.attn_q.weight',
+            dimensions: [4096, 4096],
+            ggml_type: 12,
+            ggml_type_name: 'Q4_K',
+            offset: 0,
+          },
+          {
+            name: 'blk.0.attn_k.weight',
+            dimensions: [4096, 1024],
+            ggml_type: 8,
+            ggml_type_name: 'Q8_0',
+            offset: 9_437_184,
+          },
+          {
+            name: 'blk.0.attn_norm.weight',
+            dimensions: [4096],
+            ggml_type: 1,
+            ggml_type_name: 'F16',
+            offset: 13_893_632,
+          },
+        ],
+      },
+      attestationReport: null,
+      attestationError: null,
+      attestationJson: '',
+    };
+
+    const { container } = render(
+      <LocaleProvider>
+        <GgufWorkbenchView
+          models={[model]}
+          selectedModelId={model.id}
+          onAddOrUpdateModel={vi.fn()}
+          onSelectModel={vi.fn()}
+          defaultTrustRootJson="{}"
+          isNativeAvailable={false}
+        />
+      </LocaleProvider>,
+    );
+
+    expect(container.querySelector('[data-testid="gguf-quantization-summary"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="gguf-quant-model-name"]')?.textContent).toBe(
+      'Arkhe Llama 8B Q4_K_M',
+    );
+    expect(container.querySelector('[data-testid="gguf-quant-dominant"]')?.textContent).toBe(
+      'Q4_K_M',
+    );
+    expect(container.querySelector('[data-testid="gguf-quant-parameters"]')?.textContent).toBe(
+      '20,98 M',
+    );
+    expect(container.querySelector('[data-testid="gguf-quant-memory"]')?.textContent).toBe(
+      '13.3 MiB',
+    );
+    expect(container.querySelector('[data-testid="gguf-quant-context"]')?.textContent).toBe(
+      '4.096',
+    );
+
+    const q4Chip = container.querySelector('[data-testid="gguf-quant-type-Q4_K"]');
+    const q8Chip = container.querySelector('[data-testid="gguf-quant-type-Q8_0"]');
+    const f16Chip = container.querySelector('[data-testid="gguf-quant-type-F16"]');
+    expect(q4Chip?.textContent).toContain('Q4_K');
+    expect(q4Chip?.textContent).toContain('80%');
+    expect(q8Chip?.textContent).toContain('Q8_0');
+    expect(q8Chip?.textContent).toContain('20%');
+    expect(f16Chip?.textContent).toContain('F16');
+
+    expect(container.querySelector('[data-testid="gguf-quant-partial-notice"]')).toBeNull();
+    expect(container.querySelector('[data-testid="gguf-quant-weights-note"]')?.textContent).toBe(
+      PT_BR.app.ggufWorkbench.quantizationWeightsOnlyNote,
+    );
+  });
+
+  it('sinaliza estimativa parcial quando apenas o prefixo do arquivo foi inspecionado', () => {
+    const partialModel: GgufSessionModel = {
+      id: 'partial-model-1',
+      inspection: {
+        path: '/models/large-70b-q4km.gguf',
+        bytes: 40 * 1024 * 1024 * 1024,
+        digest_hex: '',
+        inspection_scope: 'prefix_only',
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 2 * 1024 * 1024,
+          version: 3,
+          tensor_count: 10,
+          metadata_kv_count: 2,
+          error: null,
+        },
+        metadata_entries: [
+          { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+          { key: 'general.file_type', value_type: 'uint32', value: '15', truncated: false },
+        ],
+        metadata_truncated: false,
+        metadata_error: null,
+        tensors: [
+          {
+            name: 'blk.0.attn_q.weight',
+            dimensions: [4096, 4096],
+            ggml_type: 12,
+            ggml_type_name: 'Q4_K',
+            offset: 0,
+          },
+          {
+            name: 'blk.0.attn_k.weight',
+            dimensions: [4096, 1024],
+            ggml_type: 8,
+            ggml_type_name: 'Q8_0',
+            offset: 9_437_184,
+          },
+        ],
+      },
+      attestationReport: null,
+      attestationError: null,
+      attestationJson: '',
+    };
+
+    const { container } = render(
+      <LocaleProvider>
+        <GgufWorkbenchView
+          models={[partialModel]}
+          selectedModelId={partialModel.id}
+          onAddOrUpdateModel={vi.fn()}
+          onSelectModel={vi.fn()}
+          defaultTrustRootJson="{}"
+          isNativeAvailable={false}
+        />
+      </LocaleProvider>,
+    );
+
+    const partialNotice = container.querySelector('[data-testid="gguf-quant-partial-notice"]');
+    expect(partialNotice).not.toBeNull();
+    expect(partialNotice?.textContent).toBe(
+      PT_BR.app.ggufWorkbench.quantizationPartialTensorsNotice(2, 10),
+    );
+    expect(container.querySelector('[data-testid="gguf-quant-weights-note"]')).toBeNull();
+  });
+});

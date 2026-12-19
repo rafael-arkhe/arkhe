@@ -1102,6 +1102,21 @@ export const PT_BR: MessageCatalog = {
       overviewPath: 'Caminho local',
       overviewUnknownArchitecture: 'Não declarada',
       overviewHeaderErrorTitle: 'Diagnóstico do cabeçalho',
+      quantizationSummaryTitle: 'Resumo de quantização e memória',
+      quantizationDominantLabel: 'Quantização predominante',
+      quantizationParametersLabel: 'Parâmetros',
+      quantizationWeightsMemoryLabel: 'Memória estimada dos pesos',
+      quantizationContextLengthLabel: 'Comprimento de contexto',
+      quantizationBreakdownLabel: 'Distribuição de tipos ggml_type',
+      quantizationUnknown: 'Não declarada',
+      quantizationWeightsOnlyNote:
+        'Estimativa referente apenas aos pesos dos tensores; o uso real de VRAM inclui cache KV e sobrecarga do runtime.',
+      quantizationPartialPrefixNotice:
+        'Estimativa parcial (cabeçalho/prefixo): baseada nos metadados e tensores presentes no prefixo inspecionado; refere-se apenas aos pesos, sem cache KV.',
+      quantizationPartialTensorsNotice: (inspected: number, declared: number) =>
+        `Estimativa parcial (prefixo): calculada sobre ${inspected} de ${declared} tensores presentes no cabeçalho/prefixo inspecionado (apenas pesos, sem cache KV).`,
+      quantizationTensorCountLabel: (count: number) =>
+        count === 1 ? '1 tensor' : `${count} tensores`,
       metadataSearchPlaceholder: 'Filtrar chaves, tipos ou valores…',
       metadataSearchAriaLabel: 'Filtrar metadados chave-valor',
       metadataCountSummary: (shown: number, total: number) =>

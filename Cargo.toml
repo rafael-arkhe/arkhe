@@ -126,11 +126,8 @@ members = [
 ]
 
 # Pacote standalone de compatibilidade WASM que reutiliza src de arkhe-verify-wasm
-# e placeholders documentados mantidos em disco fora do workspace raiz
 exclude = [
     "safe-core-monorepo/verifier-workspace",
-    "safe-core-monorepo/crates/arkhe-pea",
-    "safe-core-monorepo/crates/arkhe-memory",
 ]
 
 [workspace.package]

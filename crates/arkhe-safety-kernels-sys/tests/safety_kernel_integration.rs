@@ -481,3 +481,95 @@ fn rust_zeno_continue_cycles_fails_closed_when_reentrant_processing_busy() {
         assert!(!ffi::Zeno_IsWatchdogTripped(state.as_ref()));
     }
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn zeno_evaluate_veto_and_bridge_fail_closed_under_contention() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    use arkhe_safety_kernels_sys::{
+        ffi, ObsVetoStatus, SafetyVetoStatus, ZenoState, ZenoVetoContext,
+    };
+
+    let mut state = Box::new(ZenoState {
+        phi_c: 0.0,
+        phi_delta: 0.0,
+        ratio: 0.0,
+        measurement_count: AtomicU64::new(0),
+        veto_count: AtomicU64::new(0),
+        target_ratio: 0.0,
+        tolerance: 0.0,
+        stabilization_rate: 0.0,
+        watchdog_tripped: AtomicBool::new(false),
+        consecutive_vetos: 0,
+        window_cycles: 0,
+        window_vetos: 0,
+        watchdog_strikes: 0,
+        is_processing: 0,
+        seq: 0,
+        ratio_history: [0.0; 1000],
+        history_ptr: 0,
+    });
+    let mut coh = CoherenceState::normalized(0.85);
+
+    unsafe {
+        ffi::Zeno_Init(state.as_mut(), ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut coh);
+        assert!(!ffi::Zeno_Measure(state.as_mut(), &mut coh, 0));
+        let prev_meas = ffi::Zeno_GetMeasurementCount(state.as_ref());
+
+        // Simula contenção em is_processing
+        state.is_processing = 1;
+
+        let mut eval_probe = CoherenceState::normalized(0.85);
+        let eval_status = ffi::Zeno_EvaluateVeto(
+            (state.as_mut() as *mut ZenoState).cast::<c_void>(),
+            &mut eval_probe,
+        );
+        assert_eq!(
+            eval_status,
+            SafetyVetoStatus::Failed,
+            "Zeno_EvaluateVeto não pode retornar Recovered sob contenção de is_processing"
+        );
+        assert_eq!(ffi::Zeno_GetMeasurementCount(state.as_ref()), prev_meas);
+        assert_eq!(eval_probe.phi_c, 0.0);
+        assert_eq!(eval_probe.phi_delta, 1.0);
+        assert_eq!(eval_probe.ratio, 0.0);
+        assert_eq!(eval_probe.entropy, 1.0);
+
+        let mut vctx = ZenoVetoContext {
+            zeno: state.as_mut(),
+            dt_us: 10,
+        };
+        let mut bridge_probe = CoherenceState::normalized(0.85);
+        let bridge_status = ffi::Zeno_VetoBridge(
+            (&mut vctx as *mut ZenoVetoContext).cast::<c_void>(),
+            &mut bridge_probe,
+        );
+        assert_eq!(
+            bridge_status,
+            ObsVetoStatus::Failed,
+            "Zeno_VetoBridge não pode retornar Restored sob contenção de is_processing"
+        );
+        assert_eq!(ffi::Zeno_GetMeasurementCount(state.as_ref()), prev_meas);
+        assert_eq!(bridge_probe.phi_c, 0.0);
+        assert_eq!(bridge_probe.phi_delta, 1.0);
+        assert_eq!(bridge_probe.ratio, 0.0);
+        assert_eq!(bridge_probe.entropy, 1.0);
+
+        state.is_processing = 0;
+    }
+}
+
+#[test]
+fn metatron_kernel_rejects_overflow_without_abort_or_ub() {
+    use arkhe_safety_kernels_sys::MetatronKernel;
+
+    // Parâmetros finitos positivos cujo produto half_step * H sofre overflow para infinito
+    // devem falhar de forma controlada (Err) sem acionar SIGABRT nem UB.
+    let res = MetatronKernel::new(1e308, 1e308);
+    assert!(
+        res.is_err(),
+        "MetatronKernel::new(1e308, 1e308) deve rejeitar overflow de Cayley sem abortar"
+    );
+}

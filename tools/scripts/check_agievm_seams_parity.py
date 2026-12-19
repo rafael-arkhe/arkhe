@@ -6,9 +6,8 @@ Valida:
    `rafael-arkhe/arkhe-chain:contracts/agievm/abi/manifest.json`), incluindo `seams_sha256`
    e digest SHA-256 opcional/fixado via `--expected-manifest-sha256`.
 2. Todos os construtores canônicos de `ReasonCodes.sol` listados em `seams.reason_codes`
-   existem em `AgievmSeams/ReasonCodes.lean` (admitindo apenas extensões pendentes explícitas
-   de Seam S6 até sincronização em `arkhe-chain`), incluindo `REJECTED_UNREGISTERED_CLAIM`,
-   os 7 códigos OpenAC+ G0 e os códigos Seam S7/`G_FAIL`.
+   correspondem exatamente a `AgievmSeams/ReasonCodes.lean`, incluindo `REJECTED_UNREGISTERED_CLAIM`,
+   os 7 códigos OpenAC+ G0, os 3 códigos Seam S6 e os códigos Seam S7/`G_FAIL`.
 3. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
    exatamente a `seams.answer_fields` (`["read", "reply", "seed"]`, sem `model_id`).
 4. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de
@@ -92,14 +91,6 @@ OBSOLETE_ACTION_GATE_CITATIONS = (
 SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
-# Extensões Seam S6 presentes em Lean enquanto arkhe-chain#843 sincroniza ReasonCodes.sol.
-PENDING_SEAM_S6_LEAN_CODES = frozenset(
-    {
-        "WARDEN_HOLD",
-        "REJECTED_AXIOMATIC_INVARIANT",
-        "REJECTED_SEAM_S6_UNAVAILABLE",
-    }
-)
 
 
 def strip_lean_comments(source: str) -> str:
@@ -300,7 +291,7 @@ def check_live_arkhe_chain_parity(
                     )
 
             for code in expected_codes:
-                if code not in sol_set and code not in PENDING_SEAM_S6_LEAN_CODES:
+                if code not in sol_set:
                     errors.append(
                         f"{rc_sol}: código do manifesto ausente em ReasonCodes.sol: {code}"
                     )
@@ -495,11 +486,7 @@ def check_parity(
 
             expected_code_set = set(expected_codes)
             missing_codes = [c for c in expected_codes if c not in seen]
-            extra_codes = [
-                c
-                for c in actual_codes
-                if c not in expected_code_set and c not in PENDING_SEAM_S6_LEAN_CODES
-            ]
+            extra_codes = [c for c in actual_codes if c not in expected_code_set]
             for code in missing_codes:
                 errors.append(f"{reason_codes_path}: código canônico ausente em ReasonCode: {code}")
             for code in extra_codes:
