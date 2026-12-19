@@ -35,6 +35,17 @@ export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
   invalid: { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' },
 };
 
+/**
+ * Estado do envelope operacional vinculado à carga verificada pela raiz de confiança.
+ * Quando em `breached_hold`, a interface deve reter a confiança em estado epistêmico `HOLD`
+ * e sobrepor visualmente qualquer indicador verde de chaves válidas.
+ */
+export interface OperationalEnvelopeState {
+  readonly status: 'within_envelope' | 'breached_hold';
+  readonly breachReason?: string;
+  readonly workloadId?: string;
+}
+
 export interface ActiveTrustRootStripProps {
   verifyApi?: VerifyApi | null;
   wasmLoading?: boolean;
@@ -45,6 +56,8 @@ export interface ActiveTrustRootStripProps {
   overridden?: boolean;
   /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
   labelOverride?: string;
+  /** Estado do envelope operacional da carga verificada (sinaliza violação em estado `HOLD`). */
+  operationalEnvelope?: OperationalEnvelopeState;
   testIdPrefix?: string;
 }
 
