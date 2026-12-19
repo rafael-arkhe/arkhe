@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -25,6 +26,11 @@ NEW_G0_AND_CLAIM_CODES = (
     "REJECTED_IDENTITY_REVOKED",
     "REJECTED_UNAUTHORIZED_ISSUER",
     "REJECTED_IDENTITY_POLICY_MISMATCH",
+)
+SEAM_S6_CODES = (
+    "WARDEN_HOLD",
+    "REJECTED_AXIOMATIC_INVARIANT",
+    "REJECTED_SEAM_S6_UNAVAILABLE",
 )
 
 
@@ -219,6 +225,64 @@ class TestAgievmSeamsParity(unittest.TestCase):
                 proc = _run_parity(manifest, seams_dir, root_module)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(code, proc.stderr)
+
+    def test_fails_when_seam_s6_code_is_removed_from_lean(self) -> None:
+        for code in SEAM_S6_CODES:
+            with self.subTest(code=code):
+                with tempfile.TemporaryDirectory() as tmp:
+                    manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+                    rc_path = seams_dir / "ReasonCodes.lean"
+                    content = rc_path.read_text(encoding="utf-8").replace(f"  | {code}\n", "")
+                    rc_path.write_text(content, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+
+    def test_fails_when_seam_s6_code_is_missing_from_manifest(self) -> None:
+        for code in SEAM_S6_CODES:
+            with self.subTest(code=code):
+                with tempfile.TemporaryDirectory() as tmp:
+                    manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+                    manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+                    seams = manifest_data["seams"]
+                    seams["reason_codes"] = [c for c in seams["reason_codes"] if c != code]
+                    seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
+                    seams["seams_sha256"] = hashlib.sha256(
+                        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode(
+                            "utf-8"
+                        )
+                    ).hexdigest()
+                    manifest.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn("construtor extra não registrado no manifesto", proc.stderr)
+                    self.assertIn(code, proc.stderr)
+
+    def test_fails_when_seam_s6_code_is_missing_from_solidity(self) -> None:
+        for code in SEAM_S6_CODES:
+            with self.subTest(code=code):
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_path = Path(tmp)
+                    manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+                    manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+                    chain_dir = _write_synthetic_arkhe_chain(
+                        tmp_path / "arkhe-chain", manifest_data
+                    )
+                    rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
+                    rc_sol.write_text(
+                        rc_sol.read_text(encoding="utf-8").replace(
+                            f'    bytes32 internal constant {code} = keccak256("{code}");\n',
+                            "",
+                        ),
+                        encoding="utf-8",
+                    )
+
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn("código do manifesto ausente em ReasonCodes.sol", proc.stderr)
+                    self.assertIn(code, proc.stderr)
 
     def test_fails_when_answer_read_is_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
