@@ -95,6 +95,15 @@ export const PT_BR: MessageCatalog = {
       'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
     },
     tauDegraded: 'ACAL degradado',
+    acalTau: {
+      CONFIRMADO: 'CONFIRMADO',
+      REPORTADO: 'REPORTADO',
+      DERIVADO: 'DERIVADO',
+      HIPOTESE: 'HIPÓTESE',
+      NAO_ENCONTRADO: 'NÃO ENCONTRADO',
+    },
+    observationalOnlyNotice:
+      'Monitoramento ACAL estritamente observacional (indicadores funcionais; não comprova consciência fenomenal nem senciência).',
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',

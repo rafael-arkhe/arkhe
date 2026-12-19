@@ -10,8 +10,8 @@
 //!   pendente e erro da fronteira.
 
 use arkhe_epistemic::{
-    BoundaryDecision, ConsentScope, EpistemicError, EvidenceKind, EvidenceRef, FixedClock,
-    HumanBoundary, ImpactLevel, ImputationPoint, LabeledClaim, OperatorId, RawClaim,
+    BoundaryDecision, BoundaryError, ConsentScope, EpistemicError, EvidenceKind, EvidenceRef,
+    FixedClock, HumanBoundary, ImpactLevel, ImputationPoint, LabeledClaim, OperatorId, RawClaim,
     StrictConsentBoundary, Tau,
 };
 use arkhe_orchestrator_gate::{
@@ -424,4 +424,39 @@ fn recibo_canonico_v2_detecta_adulteracao_de_tau_operador_fronteira_e_assinatura
         verify_decision_receipt(&bad_sig, &pk.to_bytes()),
         Err(CanonicalReceiptError::Pqc(PqcError::InvalidSignature))
     ));
+}
+
+#[test]
+fn strict_boundary_alinha_estagio2_e_bloqueia_impute_nao_autorizado() {
+    let op_ok = OperatorId::new("op:rafael").unwrap();
+    let op_bad = OperatorId::new("op:intruso").unwrap();
+    let point = ImputationPoint::new(
+        "ip-orchestrator-align",
+        "arkhe-orchestrator-gate",
+        "alinhamento fail-closed da fronteira humana com o Estágio 2",
+    )
+    .unwrap();
+    let mut boundary = StrictConsentBoundary::new(vec![op_ok.clone()]);
+
+    assert_eq!(
+        boundary.impute(&op_bad, &point, 1_000).unwrap_err(),
+        BoundaryError::UnauthorizedOperator
+    );
+    assert!(boundary.imputations().is_empty());
+
+    let hip = RawClaim::new("hipótese não confirmada")
+        .unwrap()
+        .hypothesize();
+    let nao_enc = RawClaim::new("evidência ausente").unwrap().mark_not_found();
+    for impact in [ImpactLevel::Low, ImpactLevel::Medium] {
+        let scope = ConsentScope::new("execute_step", "pipeline:prod", 2_000, impact).unwrap();
+        for claim in [&hip, &nao_enc] {
+            let decision = boundary
+                .request_consent(&op_ok, claim, &point, &scope, 1_000)
+                .unwrap();
+            assert!(!decision.is_approved());
+            assert!(matches!(decision, BoundaryDecision::Escalated { .. }));
+        }
+    }
+    assert!(boundary.imputations().is_empty());
 }

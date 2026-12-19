@@ -109,6 +109,14 @@ export interface MessageCatalog {
       readonly 'NÃO ENCONTRADO': string;
     };
     readonly tauDegraded: string;
+    readonly acalTau: {
+      readonly CONFIRMADO: string;
+      readonly REPORTADO: string;
+      readonly DERIVADO: string;
+      readonly HIPOTESE: string;
+      readonly NAO_ENCONTRADO: string;
+    };
+    readonly observationalOnlyNotice: string;
     readonly triad: {
       readonly integrity: string;
       readonly authority: string;

@@ -1,10 +1,30 @@
 import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanupAll, render } from '../../test/render';
+const tauriMocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  isTauri: vi.fn(() => false),
+  listen: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: tauriMocks.invoke,
+  isTauri: tauriMocks.isTauri,
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: tauriMocks.listen,
+}));
+
+import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { ARKHE_GGUF_PATH_NOT_APPROVED } from './gguf-adapter';
+import { DEMO_GGUF_DIGEST_HEX, DEMO_GGUF_FILENAME } from './gguf-demo-fixture';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import { TrustRootProvider } from './TrustRootProvider';
+import type { VerifyApi } from './verify-adapter';
 import type { OvbVerificationReport } from './verify-protocol';
 
 function makeSessionModel(
@@ -51,9 +71,50 @@ function getStatValue(container: HTMLElement, label: string): string | null {
   return match?.querySelector('.gguf-stat-card__value')?.textContent?.trim() ?? null;
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+function StatefulWorkbench({ verifyApi }: { verifyApi: VerifyApi }) {
+  const [models, setModels] = useState<GgufSessionModel[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  return (
+    <LocaleProvider>
+      <TrustRootProvider verifyApi={verifyApi}>
+        <GgufWorkbenchView
+          models={models}
+          selectedModelId={selectedId}
+          onAddOrUpdateModel={(model) => {
+            setModels((prev) => {
+              const idx = prev.findIndex((item) => item.id === model.id);
+              if (idx === -1) return [model, ...prev];
+              const next = [...prev];
+              next[idx] = model;
+              return next;
+            });
+            setSelectedId(model.id);
+          }}
+          onSelectModel={setSelectedId}
+          defaultTrustRootJson="{}"
+          verifyApi={verifyApi}
+          isNativeAvailable={true}
+        />
+      </TrustRootProvider>
+    </LocaleProvider>
+  );
+}
+
 describe('GgufWorkbenchView locale formatting', () => {
   afterEach(() => {
     cleanupAll();
+    tauriMocks.invoke.mockReset();
+    tauriMocks.isTauri.mockReset();
+    tauriMocks.isTauri.mockReturnValue(false);
+    tauriMocks.listen.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -187,6 +248,114 @@ describe('GgufWorkbenchView locale formatting', () => {
     expect(b3?.textContent).toContain('τ: HIPÓTESE');
     expect(b3?.getAttribute('data-degraded')).toBe('true');
     expect(b3?.textContent).toContain('ACAL degradado');
+  });
+
+  it('verifies_in_memory_demo_via_wasm_even_when_tauri_is_true', async () => {
+    tauriMocks.isTauri.mockReturnValue(true);
+    tauriMocks.listen.mockResolvedValue(() => {});
+    tauriMocks.invoke.mockRejectedValue(
+      `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
+    );
+
+    const demoHeader = {
+      ok: true,
+      magic_ok: true,
+      available_bytes: 374,
+      version: 3,
+      tensor_count: 1,
+      metadata_kv_count: 2,
+      error: null,
+    };
+
+    const inspectGgufStream = vi.fn(async () => ({
+      bytes: 374,
+      digest_hex: DEMO_GGUF_DIGEST_HEX,
+      header: demoHeader,
+      metadata_entries: [
+        {
+          key: 'general.architecture',
+          value_type: 'string',
+          value: 'llama',
+          truncated: false,
+        },
+      ],
+      metadata_truncated: false,
+      metadata_error: null,
+    }));
+
+    const verifyGgufAttestationDigest = vi.fn(async () => ({
+      ok: true,
+      header: demoHeader,
+      model_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      declared_payload_digest_hex: DEMO_GGUF_DIGEST_HEX,
+      link: {
+        ok: true,
+        expected_hex: DEMO_GGUF_DIGEST_HEX,
+        computed_hex: DEMO_GGUF_DIGEST_HEX,
+        error: null,
+      },
+      payload_is_model: true,
+      binding_mode: 'full_payload' as const,
+      attestation: {
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      },
+      error: null,
+    }));
+
+    const verifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      validateTrustRoot: vi.fn(async () => ({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['aaaa…aaaa'],
+        error: null,
+      })),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      inspectGgufStream,
+      verifyGgufAttestationDigest,
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(<StatefulWorkbench verifyApi={verifyApi} />);
+    const loadSampleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-load-sample-gguf-sidebar"]',
+    );
+    expect(loadSampleBtn).not.toBeNull();
+    click(loadSampleBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(inspectGgufStream).toHaveBeenCalledTimes(1);
+    expect(verifyGgufAttestationDigest).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.invoke).not.toHaveBeenCalled();
+
+    const statusBadge = container.querySelector(
+      `[data-testid="gguf-session-status-${DEMO_GGUF_FILENAME}"]`,
+    );
+    expect(statusBadge?.textContent?.trim()).toBe(PT_BR.app.ggufWorkbench.statusVerified);
+
+    // Re-verifying the in-memory demo model from the Attestation tab also uses WASM instead of Tauri IPC
+    const attestationTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-tab-attestation"]',
+    );
+    expect(attestationTab).not.toBeNull();
+    click(attestationTab as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const verifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-gguf-attestation"]',
+    );
+    expect(verifyBtn).not.toBeNull();
+    click(verifyBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(verifyGgufAttestationDigest).toHaveBeenCalledTimes(2);
+    expect(tauriMocks.invoke).not.toHaveBeenCalled();
   });
 });
 

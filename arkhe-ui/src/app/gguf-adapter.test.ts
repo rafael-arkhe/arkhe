@@ -846,4 +846,60 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
       expect(resultado.report.binding_mode).toBe('full_payload');
     }
   });
+
+  it('usa o fallback WASM quando handle é null mesmo com isTauri() === true', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockRejectedValue(
+      `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
+    );
+
+    const verifyDigestSpy = vi.fn(() =>
+      JSON.stringify({
+        ...RELATORIO_LIGADO_VALIDO,
+        binding_mode: 'full_payload',
+      }),
+    );
+
+    const api = await createWorkerVerifyApi(() =>
+      createInMemoryGgufWorker({
+        inspectorFactory: () => ({
+          push_chunk: () => 0,
+          bytes_processed: () => 0,
+          finalize_json: () => '{}',
+          free: () => {},
+        }),
+        verifyGgufAttestationDigest: verifyDigestSpy,
+      }),
+    );
+
+    const resultado = await verifyModelAttestation(
+      null,
+      '{"attestation":true}',
+      '{"keys":[]}',
+      undefined,
+      {
+        header: RESPOSTA_VALIDA.header,
+        digestHex: SHA256_VAZIO,
+        bytes: 374,
+        verifyApi: api,
+      },
+    );
+
+    api.dispose();
+
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(verifyDigestSpy).toHaveBeenCalledTimes(1);
+    expect(resultado.kind).toBe('verified');
+  });
+
+  it('devolve `unavailable` sem chamar `invoke` quando handle é null e context é omitido mesmo com isTauri() === true', async () => {
+    mocks.isTauri.mockReturnValue(true);
+
+    await expect(
+      verifyModelAttestation(null, '{"attestation":true}', '{"keys":[]}'),
+    ).resolves.toEqual({
+      kind: 'unavailable',
+    });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
 });
