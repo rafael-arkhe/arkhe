@@ -15,6 +15,7 @@ export {
 export { PT_BR, type PtBrCatalog } from './pt-BR';
 export { PT_PT, type PtPtCatalog } from './pt-PT';
 export {
+  type AcalTauLabel,
   DEFAULT_LOCALE,
   type ErrorMessageEntry,
   isSupportedLocale,

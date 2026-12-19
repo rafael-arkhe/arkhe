@@ -4,8 +4,11 @@
 Verifica todos os arquivos `.github/workflows/*.yml`, `.github/workflows/*.yaml`,
 `.github/actions/**/action.yml` e `.github/actions/**/action.yaml` contra:
 1. Referências externas `uses:` não fixadas em SHA de commit de 40 caracteres hexadecimais.
-2. Etapas shell com pipes remotos não verificados (`curl`/`wget` para `sh`/`bash`/`zsh`).
-3. Etapas shell com `git clone` não fixado (prefira `actions/checkout` com SHA fixado).
+2. Chamadores cross-repo de workflows reutilizáveis de hub sem input explícito de ref
+   correspondente ao SHA de 40 caracteres em `uses:`.
+3. Workflows `workflow_call` que usam `github.workflow_ref` para checkout de repositório hub.
+4. Etapas shell com pipes remotos não verificados (`curl`/`wget` para `sh`/`bash`/`zsh`).
+5. Etapas shell com `git clone` não fixado (prefira `actions/checkout` com SHA fixado).
 """
 
 from __future__ import annotations
@@ -25,6 +28,24 @@ REMOTE_PIPE_RE = re.compile(
     re.IGNORECASE,
 )
 GIT_CLONE_RE = re.compile(r"""\bgit\s+clone\b""")
+WORKFLOW_CALL_RE = re.compile(r"^\s*workflow_call\s*:")
+CHECKOUT_REPO_RE = re.compile(r"^\s*repository:\s*\S+")
+WORKFLOW_REF_EXPR_RE = re.compile(r"\b(?:github\.workflow_ref|GITHUB_WORKFLOW_REF)\b")
+YAML_KV_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$")
+
+HUB_WORKFLOW_REF_INPUTS: dict[str, str] = {
+    "rafael-arkhe/arkhe/.github/workflows/reusable-adversarial-harness.yml": "harness_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-cargo-workspace-validation.yml": "hub_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml": "guard_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml": "hub_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml": "glossary_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-python-ruff.yml": "hub_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml": "tools_ref",
+    "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-permissions-guard.yml": "tools_ref",
+    "rafael-arkhe/arkhe-chain/.github/workflows/architecture-registry-guard.yml": "registry_ref",
+    "rafael-arkhe/arkhe-chain/.github/workflows/reusable-architecture-guard.yml": "registry_ref",
+    "rafael-arkhe/arkhe-chain/.github/workflows/reusable-secondary-containment-oidc.yml": "canonical_ref",
+}
 
 
 @dataclass(frozen=True)
@@ -70,6 +91,71 @@ def strip_inline_comment(line: str) -> str:
     return line
 
 
+def _extract_job_with_inputs(lines: list[str], uses_idx: int) -> dict[str, tuple[int, str]]:
+    """Extrai pares `chave: valor` do bloco `with:` irmão de uma linha `uses:` em um job."""
+    uses_line = lines[uses_idx]
+    uses_indent = len(uses_line) - len(uses_line.lstrip())
+
+    start_idx = uses_idx
+    while start_idx > 0:
+        prev = lines[start_idx - 1]
+        stripped = prev.lstrip()
+        if not stripped or stripped.startswith("#"):
+            start_idx -= 1
+            continue
+        if len(prev) - len(stripped) < uses_indent:
+            break
+        start_idx -= 1
+
+    end_idx = uses_idx + 1
+    while end_idx < len(lines):
+        nxt = lines[end_idx]
+        stripped = nxt.lstrip()
+        if not stripped or stripped.startswith("#"):
+            end_idx += 1
+            continue
+        if len(nxt) - len(stripped) < uses_indent:
+            break
+        end_idx += 1
+
+    with_inputs: dict[str, tuple[int, str]] = {}
+    idx = start_idx
+    while idx < end_idx:
+        raw = lines[idx]
+        stripped = raw.lstrip()
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        indent = len(raw) - len(stripped)
+        if indent == uses_indent and strip_inline_comment(stripped).strip() == "with:":
+            idx += 1
+            child_indent: int | None = None
+            while idx < end_idx:
+                child_raw = lines[idx]
+                child_stripped = child_raw.lstrip()
+                if not child_stripped or child_stripped.startswith("#"):
+                    idx += 1
+                    continue
+                c_indent = len(child_raw) - len(child_stripped)
+                if c_indent <= uses_indent:
+                    break
+                if child_indent is None:
+                    child_indent = c_indent
+                if c_indent == child_indent:
+                    kv_match = YAML_KV_RE.match(strip_inline_comment(child_raw))
+                    if kv_match:
+                        key = kv_match.group(1)
+                        val = kv_match.group(2).strip()
+                        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                            val = val[1:-1]
+                        with_inputs[key] = (idx + 1, val)
+                idx += 1
+            continue
+        idx += 1
+
+    return with_inputs
+
+
 def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Finding]]:
     rel_path = wf_path.relative_to(repo_root).as_posix()
     findings: list[Finding] = []
@@ -77,6 +163,17 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
     pinned_uses = 0
 
     lines = wf_path.read_text(encoding="utf-8").splitlines()
+    is_workflow_call = any(
+        WORKFLOW_CALL_RE.match(strip_inline_comment(line))
+        for line in lines
+        if line.lstrip() and not line.lstrip().startswith("#")
+    )
+    has_hub_checkout = any(
+        CHECKOUT_REPO_RE.match(strip_inline_comment(line))
+        for line in lines
+        if line.lstrip() and not line.lstrip().startswith("#")
+    )
+
     for lineno, raw_line in enumerate(lines, start=1):
         stripped = raw_line.lstrip()
         if not stripped or stripped.startswith("#"):
@@ -102,6 +199,38 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
                     action, version = ref.rsplit("@", 1)
                     if SHA40_RE.match(version):
                         pinned_uses += 1
+                        expected_input = HUB_WORKFLOW_REF_INPUTS.get(action)
+                        if expected_input is not None:
+                            with_inputs = _extract_job_with_inputs(lines, lineno - 1)
+                            if (
+                                expected_input not in with_inputs
+                                or not with_inputs[expected_input][1]
+                            ):
+                                findings.append(
+                                    Finding(
+                                        file=rel_path,
+                                        line=lineno,
+                                        rule="missing-explicit-hub-ref",
+                                        message=(
+                                            f"Chamador cross-repo de '{action}' deve informar "
+                                            f"`with.{expected_input}: {version}` igual ao SHA em `uses:`."
+                                        ),
+                                    )
+                                )
+                            else:
+                                input_lineno, input_val = with_inputs[expected_input]
+                                if input_val != version:
+                                    findings.append(
+                                        Finding(
+                                            file=rel_path,
+                                            line=input_lineno,
+                                            rule="mismatched-explicit-hub-ref",
+                                            message=(
+                                                f"Input `with.{expected_input}` ('{input_val}') diverge "
+                                                f"do SHA fixado em `uses:` ('{version}') para '{action}'."
+                                            ),
+                                        )
+                                    )
                     else:
                         findings.append(
                             Finding(
@@ -117,6 +246,19 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
             continue
 
         code_part = strip_inline_comment(raw_line)
+        if is_workflow_call and has_hub_checkout and WORKFLOW_REF_EXPR_RE.search(code_part):
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=lineno,
+                    rule="workflow-ref-checkout",
+                    message=(
+                        "Workflow `workflow_call` não pode usar `github.workflow_ref` para "
+                        "resolver ref de checkout do repositório hub; exija input SHA de 40 "
+                        "caracteres com validação fail-closed."
+                    ),
+                )
+            )
         if REMOTE_PIPE_RE.search(code_part):
             findings.append(
                 Finding(

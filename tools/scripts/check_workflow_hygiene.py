@@ -8,6 +8,9 @@ Verifica todos os arquivos YAML não vazios em `.github/workflows/`:
      (matrizes que definem `os` ou `target` diretamente ou via `include`).
   4. Proibição de `cancel-in-progress: true` incondicional em workflows de release,
      tag ou assinatura Cosign.
+  5. Proibição de `concurrency.group` iniciado por `${{ github.workflow }}` sem
+     prefixo distinto em workflows com gatilho `workflow_call` (evita colisão
+     com o chamador e `startup_failure` com 0 jobs).
 
 Uso:
   python3 tools/scripts/check_workflow_hygiene.py [--workflows-dir .github/workflows]
@@ -72,6 +75,20 @@ def _parse_top_level_block(lines: list[str], key: str) -> list[str] | None:
             block.append(sub_clean)
         return block
     return None
+
+
+def _has_workflow_call(on_block: list[str] | None) -> bool:
+    if not on_block:
+        return False
+    on_joined = "\n".join(on_block)
+    if re.search(r"^\s+workflow_call\s*:", on_joined, re.M):
+        return True
+    first = on_block[0].strip()
+    if first == "workflow_call":
+        return True
+    if first.startswith("[") and re.search(r"\bworkflow_call\b", first):
+        return True
+    return False
 
 
 def _is_release_or_signing_workflow(path: Path, text: str, on_block: list[str] | None) -> bool:
@@ -169,9 +186,9 @@ def audit_workflow_file(path: Path) -> list[Finding]:
         )
     else:
         conc_text = "\n".join(conc_block)
-        has_group = bool(re.search(r"\bgroup\s*:", conc_text))
+        group_match = re.search(r"\bgroup\s*:\s*(.+)", conc_text)
         cip_match = re.search(r"\bcancel-in-progress\s*:\s*(.+)", conc_text)
-        if not has_group:
+        if not group_match:
             findings.append(
                 Finding(
                     path=path,
@@ -179,6 +196,22 @@ def audit_workflow_file(path: Path) -> list[Finding]:
                     message="bloco `concurrency` sem campo `group`.",
                 )
             )
+        else:
+            group_val = group_match.group(1).strip().strip("'\"")
+            if _has_workflow_call(on_block) and re.match(
+                r"^\$\{\{\s*github\.workflow\s*\}\}", group_val
+            ):
+                findings.append(
+                    Finding(
+                        path=path,
+                        rule="reusable-concurrency-collision",
+                        message=(
+                            "workflow com `workflow_call` nao pode iniciar `concurrency.group` "
+                            "com `${{ github.workflow }}` sem prefixo distinto "
+                            "(ex.: `reusable-<nome>-${{ github.ref }}`)."
+                        ),
+                    )
+                )
         if not cip_match:
             findings.append(
                 Finding(

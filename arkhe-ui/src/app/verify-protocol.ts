@@ -161,6 +161,15 @@ export interface GgufSha256Report {
   error: string | null;
 }
 
+/** Descritor de tensor GGUF extraído do cabeçalho/prefixo. */
+export interface GgufTensorInfo {
+  name: string;
+  dimensions: number[];
+  ggml_type: number;
+  ggml_type_name: string;
+  offset: number;
+}
+
 /** Relatório devolvido pela inspeção limitada de prefixo GGUF. */
 export interface GgufPrefixInspection {
   bytes: number;
@@ -170,6 +179,8 @@ export interface GgufPrefixInspection {
   metadata_entries: GgufMetadataEntry[];
   metadata_truncated: boolean;
   metadata_error: string | null;
+  /** Descritores de tensores lidos do prefixo quando disponíveis após a seção KV. */
+  tensors?: GgufTensorInfo[];
 }
 
 /** Resultado da inspeção GGUF em streaming via WASM. */

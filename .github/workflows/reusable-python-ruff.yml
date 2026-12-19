@@ -112,20 +112,22 @@ jobs:
         id: hub
         env:
           INPUT_HUB_REF: ${{ inputs.hub_ref }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
           CURRENT_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [[ -n "$INPUT_HUB_REF" ]]; then
+            if [[ ! "$INPUT_HUB_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::inputs.hub_ref deve ser um SHA de commit hexadecimal de 40 caracteres (recebido: '${INPUT_HUB_REF}')."
+              exit 1
+            fi
             echo "use_local=false" >> "$GITHUB_OUTPUT"
             echo "ref=${INPUT_HUB_REF}" >> "$GITHUB_OUTPUT"
           elif [[ "$CURRENT_REPO" == "rafael-arkhe/arkhe" && -f "tools/scripts/ruff_diff_check.py" ]]; then
             echo "use_local=true" >> "$GITHUB_OUTPUT"
             echo "ref=" >> "$GITHUB_OUTPUT"
           else
-            extracted="${WORKFLOW_REF##*@}"
-            echo "use_local=false" >> "$GITHUB_OUTPUT"
-            echo "ref=${extracted}" >> "$GITHUB_OUTPUT"
+            echo "::error::Chamador externo deve informar inputs.hub_ref com o SHA imutável de 40 caracteres de rafael-arkhe/arkhe."
+            exit 1
           fi
 
       - name: Checkout centralized guardrail tools (rafael-arkhe/arkhe)

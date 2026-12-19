@@ -6,8 +6,8 @@ Valida:
    `rafael-arkhe/arkhe-chain:contracts/agievm/abi/manifest.json`), incluindo `seams_sha256`
    e digest SHA-256 opcional/fixado via `--expected-manifest-sha256`.
 2. Todos os construtores canônicos de `ReasonCodes.sol` listados em `seams.reason_codes`
-   correspondem exatamente a `AgievmSeams/ReasonCodes.lean` (sem exceções pendentes),
-   incluindo `REJECTED_UNREGISTERED_CLAIM`, os 7 códigos OpenAC+ G0, Seam S6 e Seam S7/`G_FAIL`.
+   correspondem exatamente a `AgievmSeams/ReasonCodes.lean`, incluindo `REJECTED_UNREGISTERED_CLAIM`,
+   os 7 códigos OpenAC+ G0, os 3 códigos Seam S6 e os códigos Seam S7/`G_FAIL`.
 3. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
    exatamente a `seams.answer_fields` (`["read", "reply", "seed"]`, sem `model_id`).
 4. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de

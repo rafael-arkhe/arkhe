@@ -163,13 +163,13 @@ Veredictos possíveis: **EXISTE COM ESSE NOME** · **candidato: X (não confirma
 | `arkhe-mcp-bridge` | P2 — integração MCP | `Cargo.toml` → `"MCP protocol bridge"`; `src/lib.rs:1` → `"MCP Bridge — stub."` |
 | `arkhe-mcp` | P2 / §4 — servidor MCP que expõe verificação | `Cargo.toml` → `"...servidor MCP (stdio) que expõe a verificação do Arkhe a agentes de IA. As ferramentas delegam às funções reais de arkhe-verify..."` |
 | `arkhe-memory-v2` | P2 — memória evolutiva | `src/lib.rs:1` → `"Evolutionary Memory V2 — stub."` |
-| `arkhe-memory` | P2 — memória de agente | `Cargo.toml` e `src/lib.rs` sem `description`/doc-header; 1 arquivo em `src/`. Evidência apenas nominal. |
+| `arkhe-memory` | P2 — memória de agente (**removido**) | **Resolvido:** stub vazio (`arkhe-safe-memory`, apenas 3 linhas de comentário/lint em `src/lib.rs`, zero símbolos exportados e zero dependentes) removido da árvore de trabalho e de `Cargo.toml`. |
 | `arkhe-mobile-bridge` | **FDS** | `Cargo.toml` → `"Mobile FFI bridge — exposes policy check + audit to Android/iOS via uniffi"`. "Edge-First" é princípio declarado (§ cabeçalho), mas nenhuma seção declara um bridge móvel. |
 | `arkhe-network` | P1 / §24 — mensagens autenticadas, nonces | `Cargo.toml` → `"FI-071/075/077/078 — authenticated messages, per-sender nonces, panic-free parsing, TLS 1.3 config. Not a full P2P/transport stack — see README."` |
 | `arkhe-nostr-anchor` | P1 / §24 — raízes de identidade Nostr | `Cargo.toml` → `"FI-032 — real NIP-01 event IDs and BIP-340 Schnorr signing (k256), anchoring an arkhe-identity Gdid to a Nostr identity-root event. No live relay/WebSocket client."` |
 | `arkhe-orcid` | P1 — identidade científica | `Cargo.toml` → `"ORCID iD validation (ISO 7064 mod 11-2) and verification against the ORCID public API"` |
 | `arkhe-output-filter` | **FDS** | `Cargo.toml` → `"Output filtering — schema validation, harmful content, injection blocking"`. `src/` tem **0 arquivos**. |
-| `arkhe-pea` | **FDS** | **Sem `description`, sem doc-header.** `src/lib.rs` tem **2 linhas**: `// crates/arkhe-pea/src/lib.rs` e `#![warn(missing_docs)]`. Crate declarado no workspace (`safe-core-monorepo/Cargo.toml:6`) e efetivamente vazio. Nenhuma evidência de função existe. |
+| `arkhe-pea` | **FDS** (**removido**) | **Resolvido:** stub vazio (`src/lib.rs` com apenas comentário/lint `#![warn(missing_docs)]`, zero símbolos exportados e zero dependentes) removido da árvore de trabalho e de `Cargo.toml`. |
 | `arkhe-policy-gateway` | §32 — execução de política com auditoria | `Cargo.toml` → `"Unified policy enforcement gateway with Rego + audit trail"` |
 | `arkhe-policy-regorus` | §32 — motor Rego/OPA | `Cargo.toml` → `"Rego/OPA policy engine integration for Arkhe OS"` |
 | `arkhe-pqc-core` | §22 — criptografia pós-quântica (implementação paralela) | `Cargo.toml` → `"Hybrid PQC (Ed25519 + ML-DSA-65 via pqcrypto-dilithium, ML-KEM-1024 via pqcrypto-mlkem) — parallel implementation to arkhe-crypto-pqc, kept as a separate crate by explicit choice rather than a replacement"` |
@@ -285,7 +285,7 @@ Nenhum dos 125 foi classificado como "resolve uma das 9 lacunas de §5/§6": a c
 Três achados de leitura que vale reter, todos com evidência acima:
 
 - **Dois crates com `src/` vazio não são membros de workspace nenhum:** `arkhe-output-filter` (0 arquivos em `src/`) e `arkhe-tool-sandbox` (0 arquivos em `src/`). Nenhum dos dois aparece em `"crates/…"` ativo do manifesto — não são compilados, não falham, simplesmente não existem.
-- **`arkhe-pea` é membro ativo do workspace e está vazio:** `safe-core-monorepo/Cargo.toml:6` → `"crates/arkhe-pea"` (não comentado), e o `src/lib.rs` tem **2 linhas** (`// crates/arkhe-pea/src/lib.rs` e `#![warn(missing_docs)]`). Zero código.
+- ~~**`arkhe-pea` é membro ativo do workspace e está vazio:**~~ **Resolvido:** tanto `arkhe-pea` quanto `arkhe-memory` (`arkhe-safe-memory`), ambos stubs vazios com zero símbolos exportados e zero dependentes, foram removidos da árvore de trabalho e de `[workspace].members` no `Cargo.toml` raiz.
 - **`arkhe-hallucination` contradiz a própria `description`:** a `description` promete deteção de alucinações; `src/lib.rs:1` diz `"⚠️ STUB ARQUITETURAL — Não é detecção real de alucinações."`
 - **A maioria dos FDS vem de um programa científico paralelo** — física de substratos, RF, materiais, DTN, quântica. Não é lixo: é um segundo projeto, que o Documento Mestre não descreve.
 
