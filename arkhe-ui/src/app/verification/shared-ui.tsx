@@ -1,11 +1,160 @@
 import { useLocale } from '@arkhe/ui';
 import { ExternalLink } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type MappedError, mapWasmLoadError } from '../error-mapper';
 import type { VerifyApi } from '../verify-adapter';
 
 export { TechnicalDetails } from '@arkhe/ui';
+
+const MODAL_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+export interface ModalFocusTrapOptions {
+  /** Indica se o diálogo/drawer modal está aberto e deve reter o foco do teclado. */
+  open: boolean;
+  /** Referência ao contêiner do diálogo que delimita o ciclo de foco. */
+  containerRef: RefObject<HTMLElement | null>;
+  /** Callback acionado ao pressionar `Escape` enquanto o modal está aberto. */
+  onClose: () => void;
+  /** Elemento opcional que recebe foco inicial ao abrir (fallback: primeiro focável). */
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Elemento alternativo caso o acionador original seja desmontado antes do fechamento. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
+  /** Restaura o foco ao elemento acionador (ou fallback) ao fechar. Padrão: `true`. */
+  restoreFocusOnClose?: boolean;
+}
+
+/**
+ * Retorna os elementos focáveis visíveis e habilitados dentro de um contêiner modal,
+ * excluindo elementos ocultos, desabilitados, `tabindex="-1"` ou sob ancestrais inertes.
+ */
+export function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR)).filter(
+    (el) => {
+      if (el.hidden || el.hasAttribute('disabled')) return false;
+      if (el.getAttribute('tabindex') === '-1') return false;
+      if (el.getAttribute('aria-hidden') === 'true') return false;
+      if (el.closest('[hidden], [aria-hidden="true"], [inert]') !== null) return false;
+      return true;
+    },
+  );
+}
+
+/**
+ * Hook compartilhado de focus trap modal (WCAG 2.2 SC 2.1.1, 2.1.2 e 2.4.3):
+ * - captura o elemento acionador ao abrir e move o foco para dentro do diálogo;
+ * - mantém `Tab` e `Shift+Tab` em ciclo fechado dentro de `containerRef`;
+ * - fecha via `Escape` chamando `onClose`;
+ * - restaura o foco ao acionador (ou `fallbackFocusRef`) ao fechar.
+ */
+export function useModalFocusTrap({
+  open,
+  containerRef,
+  onClose,
+  initialFocusRef,
+  fallbackFocusRef,
+  restoreFocusOnClose = true,
+}: ModalFocusTrapOptions): void {
+  const invokerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const restoreFocus = useCallback(() => {
+    const target = invokerRef.current;
+    invokerRef.current = null;
+    if (!restoreFocusOnClose) return;
+    if (target?.isConnected) {
+      target.focus();
+    } else if (fallbackFocusRef?.current?.isConnected) {
+      fallbackFocusRef.current.focus();
+    }
+  }, [fallbackFocusRef, restoreFocusOnClose]);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      invokerRef.current = activeEl && activeEl !== document.body ? activeEl : null;
+
+      const initialTarget = initialFocusRef?.current;
+      if (initialTarget?.isConnected) {
+        initialTarget.focus();
+      } else if (containerRef.current) {
+        getFocusableElements(containerRef.current)[0]?.focus();
+      }
+      return;
+    }
+
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      restoreFocus();
+    }
+  }, [open, containerRef, initialFocusRef, restoreFocus]);
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        restoreFocus();
+      }
+    };
+  }, [restoreFocus]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+
+      const container = containerRef.current;
+      if (!container) return;
+
+      const focusables = getFocusableElements(container);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+
+      const current = document.activeElement;
+      if (event.shiftKey) {
+        if (current === first || !container.contains(current)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (current === last || !container.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, containerRef]);
+}
 
 export type WasmState =
   | { kind: 'loading' }

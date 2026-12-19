@@ -75,7 +75,7 @@ import {
   MAX_TRAVERSAL_FILES,
   supportsDirectorySelection,
 } from './ovb-directory-intake';
-import { TroubleshootingLink, type WasmState } from './shared-ui';
+import { TroubleshootingLink, useModalFocusTrap, type WasmState } from './shared-ui';
 import { TrustSignerDialog } from './TrustSignerDialog';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -172,13 +172,6 @@ function createDemoEntry(id: string, demoBytes: Uint8Array): SessionBundleEntry 
     verifiedTrustRootJson: undefined,
     stale: false,
   };
-}
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  const nodes = container.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  );
-  return Array.from(nodes).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
 }
 
 type BatchRowCatalog = ReturnType<typeof useLocale>['catalog']['app']['ovb']['batch'];
@@ -458,7 +451,6 @@ function OvbVerifierPanelView({
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
@@ -517,54 +509,14 @@ function OvbVerifierPanelView({
 
   const dismissRecoveryModal = useCallback(() => {
     setRecoveryError(null);
-    const prev = previousFocusRef.current;
-    previousFocusRef.current = null;
-    if (prev?.isConnected) {
-      prev.focus();
-    }
   }, [setRecoveryError]);
 
-  // Focus management and keyboard focus trap for the recovery modal.
-  useEffect(() => {
-    if (recoveryError === null) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    modalCloseBtnRef.current?.focus();
-
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        dismissRecoveryModal();
-        return;
-      }
-      if (event.key !== 'Tab' || !modalRef.current) return;
-      const focusables = getFocusableElements(modalRef.current);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) return;
-      if (event.shiftKey) {
-        if (
-          document.activeElement === first ||
-          !modalRef.current.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (
-        document.activeElement === last ||
-        !modalRef.current.contains(document.activeElement)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [recoveryError, dismissRecoveryModal]);
+  useModalFocusTrap({
+    open: recoveryError !== null,
+    containerRef: modalRef,
+    initialFocusRef: modalCloseBtnRef,
+    onClose: dismissRecoveryModal,
+  });
 
   const formatVerdictAnnouncement = useCallback(
     (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
@@ -1497,7 +1449,6 @@ function OvbVerifierPanelView({
 
   const onRecoveryLoadAnother = useCallback(() => {
     setRecoveryError(null);
-    previousFocusRef.current = null;
     openFilePickerRef.current?.();
   }, [setRecoveryError]);
 
@@ -1505,7 +1456,6 @@ function OvbVerifierPanelView({
     if (!recoveryError) return;
     const { entryId, operation, receiptIndex } = recoveryError;
     setRecoveryError(null);
-    previousFocusRef.current = null;
     if (operation === 'tamper' && receiptIndex !== undefined) {
       onSimulateTamper(receiptIndex);
     } else {
