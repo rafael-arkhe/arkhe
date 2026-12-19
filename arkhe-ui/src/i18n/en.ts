@@ -93,6 +93,7 @@ export const EN: MessageCatalog = {
       REPORTADO: 'Reported',
       'NÃO ENCONTRADO': 'Not found',
     },
+    tauSrOnlyPrefix: 'Epistemic tau status:',
     tauDegraded: 'ACAL degraded',
     acalTau: {
       CONFIRMADO: 'CONFIRMED',
@@ -156,6 +157,24 @@ export const EN: MessageCatalog = {
         refuted: (detail: string) => `Refuted evidence: ${detail}`,
         pending: (detail: string) => `Pending evidence: ${detail}`,
       },
+    },
+    ruleShift: {
+      title: 'Real-time rule shift detected',
+      badge: 'Rule shift',
+      summary: (fromRule: string, toRule: string) =>
+        `Active rule transitioned from ${fromRule} to ${toRule}. Prior evidence requires revalidation before release.`,
+      holdNotice: 'Execution held in fail-closed containment until the new rule set is verified.',
+      ariaLabel: 'Real-time rule shift alert',
+    },
+    abstention: {
+      title: 'Calibrated abstention triggered',
+      badge: 'Calibrated abstention',
+      summary: (reason: string) =>
+        `The system abstained from executing the action due to calibrated uncertainty (${reason}).`,
+      defaultReason: 'evidence outside calibrated envelope',
+      epistemicNotice:
+        'Operational ACAL calibration indicator; abstention does not imply subjective state or sentience.',
+      ariaLabel: 'Calibrated abstention alert',
     },
   },
   primitives: {

@@ -104,6 +104,7 @@ export interface MessageCatalog {
   };
   readonly cockpit: {
     readonly tau: Readonly<Record<AcalTauLabel, string>>;
+    readonly tauSrOnlyPrefix: string;
     readonly tauDegraded: string;
     readonly acalTau: {
       readonly CONFIRMADO: string;
@@ -164,6 +165,21 @@ export interface MessageCatalog {
         readonly refuted: (detail: string) => string;
         readonly pending: (detail: string) => string;
       };
+    };
+    readonly ruleShift: {
+      readonly title: string;
+      readonly badge: string;
+      readonly summary: (fromRule: string, toRule: string) => string;
+      readonly holdNotice: string;
+      readonly ariaLabel: string;
+    };
+    readonly abstention: {
+      readonly title: string;
+      readonly badge: string;
+      readonly summary: (reason: string) => string;
+      readonly defaultReason: string;
+      readonly epistemicNotice: string;
+      readonly ariaLabel: string;
     };
   };
   readonly primitives: {
@@ -1132,3 +1148,5 @@ export interface MessageCatalog {
     };
   };
 }
+
+export type I18nCatalog = MessageCatalog;

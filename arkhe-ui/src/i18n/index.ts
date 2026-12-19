@@ -18,6 +18,7 @@ export {
   type AcalTauLabel,
   DEFAULT_LOCALE,
   type ErrorMessageEntry,
+  type I18nCatalog,
   isSupportedLocale,
   LOCALE_STORAGE_KEY,
   type MessageCatalog,

@@ -94,6 +94,7 @@ export const PT_BR: MessageCatalog = {
       REPORTADO: 'REPORTADO',
       'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
     },
+    tauSrOnlyPrefix: 'Status epistêmico tau:',
     tauDegraded: 'ACAL degradado',
     acalTau: {
       CONFIRMADO: 'CONFIRMADO',
@@ -157,6 +158,25 @@ export const PT_BR: MessageCatalog = {
         refuted: (detail: string) => `Evidência refutada: ${detail}`,
         pending: (detail: string) => `Evidência pendente: ${detail}`,
       },
+    },
+    ruleShift: {
+      title: 'Mudança de regra em tempo real detectada',
+      badge: 'Mudança de regra',
+      summary: (fromRule: string, toRule: string) =>
+        `Transição de regra ativa de ${fromRule} para ${toRule}. Evidências anteriores exigem revalidação antes da liberação.`,
+      holdNotice:
+        'Execução mantida em contenção (fail-closed) até que o novo conjunto de regras seja verificado.',
+      ariaLabel: 'Alerta de mudança de regra em tempo real',
+    },
+    abstention: {
+      title: 'Abstenção calibrada acionada',
+      badge: 'Abstenção calibrada',
+      summary: (reason: string) =>
+        `O sistema absteve-se de executar a ação por incerteza calibrada (${reason}).`,
+      defaultReason: 'evidência fora do envelope calibrado',
+      epistemicNotice:
+        'Indicador operacional de calibração ACAL; abstenção não implica estado subjetivo ou senciência.',
+      ariaLabel: 'Alerta de abstenção calibrada',
     },
   },
   primitives: {
