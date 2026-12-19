@@ -1281,3 +1281,162 @@ fn trust_root_remove_and_use_rotate_keys_and_switch_profiles() {
         "failed trust-root use calls must preserve trusted_root.json byte-for-byte"
     );
 }
+
+#[test]
+fn test_keygen_refuses_overwrite_without_force() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key_path = dir.path().join("operator.key");
+    let pub_path = dir.path().join("operator.pub");
+
+    let first = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run initial arkhe keygen");
+    assert!(
+        first.status.success(),
+        "initial keygen failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    let orig_key_bytes = fs::read(&key_path).expect("read original private key");
+    let orig_pub_bytes = fs::read(&pub_path).expect("read original public key");
+
+    let second = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run duplicate arkhe keygen without --force");
+    assert!(
+        !second.status.success(),
+        "second keygen without --force must fail closed"
+    );
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        stderr.contains("--force"),
+        "stderr must guide operator to use --force: {stderr}"
+    );
+    assert!(
+        stderr.contains(&key_path.display().to_string()),
+        "stderr must mention conflicting key path: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&key_path).expect("read private key after refused overwrite"),
+        orig_key_bytes,
+        "existing private key must be preserved byte-for-byte"
+    );
+    assert_eq!(
+        fs::read(&pub_path).expect("read public key after refused overwrite"),
+        orig_pub_bytes,
+        "existing public key must be preserved byte-for-byte"
+    );
+
+    // Colliding only on output-pub must also fail closed and not leave an orphaned private key.
+    let fresh_key_path = dir.path().join("fresh.key");
+    let pub_collision = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            fresh_key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run keygen with colliding output-pub");
+    assert!(
+        !pub_collision.status.success(),
+        "keygen with existing --output-pub without --force must fail closed"
+    );
+    let pub_stderr = String::from_utf8_lossy(&pub_collision.stderr);
+    assert!(
+        pub_stderr.contains("--force") && pub_stderr.contains(&pub_path.display().to_string()),
+        "stderr must mention conflicting pub path and --force: {pub_stderr}"
+    );
+    assert!(
+        !fresh_key_path.exists(),
+        "failed keygen must not leave an orphaned private key on disk"
+    );
+    assert_eq!(
+        fs::read(&pub_path).expect("read public key after pub collision"),
+        orig_pub_bytes,
+        "existing public key must remain untouched"
+    );
+}
+
+#[test]
+fn test_keygen_allows_overwrite_with_force() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key_path = dir.path().join("operator.key");
+    let pub_path = dir.path().join("operator.pub");
+
+    let first = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run initial arkhe keygen");
+    assert!(
+        first.status.success(),
+        "initial keygen failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    let orig_key_bytes = fs::read(&key_path).expect("read original private key");
+    let orig_pub_bytes = fs::read(&pub_path).expect("read original public key");
+
+    let forced = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+            "--force",
+        ])
+        .output()
+        .expect("run arkhe keygen --force");
+    assert!(
+        forced.status.success(),
+        "keygen --force failed: {}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+
+    let new_key_bytes = fs::read(&key_path).expect("read overwritten private key");
+    let new_pub_bytes = fs::read(&pub_path).expect("read overwritten public key");
+    assert_ne!(
+        new_key_bytes, orig_key_bytes,
+        "keygen --force must replace the private key"
+    );
+    assert_ne!(
+        new_pub_bytes, orig_pub_bytes,
+        "keygen --force must replace the public key"
+    );
+
+    let reloaded = LocalMlDsa65Signer::load_from_file(&key_path).expect("load overwritten key");
+    assert_eq!(
+        reloaded.public_key_hex(),
+        String::from_utf8_lossy(&new_pub_bytes).trim(),
+        "overwritten private and public keys must match"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "overwritten private key must keep mode 0600");
+    }
+}

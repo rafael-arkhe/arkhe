@@ -182,6 +182,9 @@ enum Commands {
         /// Caminho de saída da chave pública ML-DSA-65 (hex)
         #[arg(long = "output-pub")]
         output_pub: PathBuf,
+        /// Sobrescreve arquivos de chave já existentes (use apenas quando a substituição for intencional)
+        #[arg(long, default_value_t = false)]
+        force: bool,
     },
     /// Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65
     PackOvb {
@@ -871,7 +874,8 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
         Commands::Keygen {
             output_key,
             output_pub,
-        } => run_keygen(&output_key, &output_pub, locale),
+            force,
+        } => run_keygen(&output_key, &output_pub, force, locale),
         Commands::ExportOvb(args) => run_export_ovb(&args, locale),
         Commands::PackOvb {
             artifacts,
@@ -1416,7 +1420,12 @@ struct OvbBuildManifest {
     receipts: Vec<ManifestReceiptEntry>,
 }
 
-fn run_keygen(output_key: &Path, output_pub: &Path, locale: Locale) -> Result<ExitCode> {
+fn run_keygen(
+    output_key: &Path,
+    output_pub: &Path,
+    force: bool,
+    locale: Locale,
+) -> Result<ExitCode> {
     let signer = LocalMlDsa65Signer::generate().map_err(|e| {
         let err = e.to_string();
         anyhow::anyhow!(t_fmt_for(
@@ -1426,10 +1435,15 @@ fn run_keygen(output_key: &Path, output_pub: &Path, locale: Locale) -> Result<Ex
         ))
     })?;
     signer
-        .save_keypair_files(output_key, output_pub)
+        .save_keypair_files(output_key, output_pub, force)
         .map_err(|e| {
             let err = e.to_string();
-            anyhow::anyhow!(t_fmt_for(locale, "cli.err.keygen_save", &[("error", &err)]))
+            let rendered = t_fmt_for(locale, "cli.err.keygen_save", &[("error", &err)]);
+            if rendered == "cli.err.keygen_save" || !rendered.contains(&err) {
+                anyhow::anyhow!("falha ao salvar par de chaves: {err}")
+            } else {
+                anyhow::anyhow!(rendered)
+            }
         })?;
     let pub_hex = signer.public_key_hex();
     let fingerprint = format!("{}…{}", &pub_hex[..8], &pub_hex[pub_hex.len() - 8..]);
