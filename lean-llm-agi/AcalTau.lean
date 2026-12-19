@@ -207,18 +207,22 @@ theorem acal_claim_valid_witness :
       isValidAcalClaim provenance tauStatus seedCount = true ∧
       provenance.validateTau tauStatus = true ∧
       minBaselineSeeds ≤ seedCount := by
-  sorry
+  refine ⟨.hardwareAttested "sha256:attestation-witness-v2", .confirmado, canonicalBaselineSeeds,
+    ?_, ?_, ?_⟩
+  · decide
+  · decide
+  · decide
 
 /-- Contraexemplo executável: telemetria `inMemorySimulation` marcada como `CONFIRMADO`
     é rejeitada em modo fail-closed mesmo com a quantidade canônica de seeds (`n = 32`). -/
 theorem acal_in_memory_confirmado_counterexample :
     isValidAcalClaim .inMemorySimulation .confirmado canonicalBaselineSeeds = false := by
-  sorry
+  decide
 
 /-- Contraexemplo executável: mesmo com proveniência `hardwareAttested` válida e rótulo
     `CONFIRMADO`, uma execução com `19` seeds (`< minBaselineSeeds = 20`) é rejeitada. -/
 theorem acal_insufficient_seeds_counterexample :
     isValidAcalClaim (.hardwareAttested "sha256:attestation-witness-v2") .confirmado 19 = false := by
-  sorry
+  decide
 
 end Arkhe.AcalTau

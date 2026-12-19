@@ -555,3 +555,143 @@ def test_verify_lake_module_coverage_passes_on_key_repo_packages() -> None:
             ]
         )
         assert proc.returncode == 0, f"{rel_pkg}: {proc.stdout}\n{proc.stderr}"
+
+
+def test_required_anti_vacuity_witnesses_pass_on_repository() -> None:
+    files = [str(ROOT / rel) for rel in audit_lean_soundness.REQUIRED_ANTI_VACUITY_WITNESSES]
+    proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(ROOT),
+            "--keywords-only",
+            "--files",
+            *files,
+        ]
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "OK: Syntax gate passed" in proc.stdout
+
+
+def test_auditor_fails_if_any_anti_vacuity_witness_is_deleted(tmp_path: Path) -> None:
+    for rel_path, witnesses in audit_lean_soundness.REQUIRED_ANTI_VACUITY_WITNESSES.items():
+        original = (ROOT / rel_path).read_text(encoding="utf-8")
+        target = tmp_path / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        # Unmodified copy passes.
+        target.write_text(original, encoding="utf-8")
+        ok_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(tmp_path),
+                "--keywords-only",
+                "--files",
+                str(target),
+            ]
+        )
+        assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+
+        # Deleting each required witness individually must fail the soundness gate.
+        for witness in witnesses:
+            mutated = re.sub(
+                rf"\btheorem\s+{re.escape(witness)}\b",
+                f"theorem deleted_{witness}",
+                original,
+                count=1,
+            )
+            assert mutated != original, f"Witness {witness} not found in {rel_path}"
+            target.write_text(mutated, encoding="utf-8")
+            fail_proc = _run(
+                [
+                    sys.executable,
+                    str(AUDIT_SCRIPT),
+                    "--root",
+                    str(tmp_path),
+                    "--keywords-only",
+                    "--files",
+                    str(target),
+                ]
+            )
+            assert fail_proc.returncode == 1, f"Expected failure when deleting {witness}"
+            assert (
+                f"missing required anti-vacuity witness/counterexample theorem '{witness}'"
+                in fail_proc.stderr
+            ), fail_proc.stderr
+
+
+def test_auditor_fails_if_contradictory_hypothesis_added_to_witness(tmp_path: Path) -> None:
+    # 1. Binder hypothesis (h : False) added to acal_claim_valid_witness.
+    acal_rel = "lean-llm-agi/AcalTau.lean"
+    acal_src = (ROOT / acal_rel).read_text(encoding="utf-8")
+    acal_target = tmp_path / acal_rel
+    acal_target.parent.mkdir(parents=True, exist_ok=True)
+    acal_mutated = acal_src.replace(
+        "theorem acal_claim_valid_witness :",
+        "theorem acal_claim_valid_witness (h : False) :",
+        1,
+    )
+    assert acal_mutated != acal_src
+    acal_target.write_text(acal_mutated, encoding="utf-8")
+    binder_proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--files",
+            str(acal_target),
+        ]
+    )
+    assert binder_proc.returncode == 1
+    assert "must be a closed theorem without binder hypotheses" in binder_proc.stderr
+
+    # 2. Leading `False →` implication added to boundary_system_nonvacuous_witness.
+    boundary_rel = "lean-llm-agi/Boundary.lean"
+    boundary_src = (ROOT / boundary_rel).read_text(encoding="utf-8")
+    boundary_target = tmp_path / boundary_rel
+    boundary_target.parent.mkdir(parents=True, exist_ok=True)
+    boundary_mutated = boundary_src.replace(
+        "theorem boundary_system_nonvacuous_witness :",
+        "theorem boundary_system_nonvacuous_witness : False →",
+        1,
+    )
+    assert boundary_mutated != boundary_src
+    boundary_target.write_text(boundary_mutated, encoding="utf-8")
+    false_proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--files",
+            str(boundary_target),
+        ]
+    )
+    assert false_proc.returncode == 1
+    assert "cannot assume contradictory 'False' hypothesis" in false_proc.stderr
+
+
+@pytest.mark.skipif(not HAS_LEAN, reason="Lean toolchain not installed in this environment")
+def test_lean_rejects_contradictory_acal_claim_witness(tmp_path: Path) -> None:
+    lean_bin = verify_lake_module_coverage.find_lean_binary()
+    assert lean_bin is not None
+    acal_src = (ROOT / "lean-llm-agi" / "AcalTau.lean").read_text(encoding="utf-8")
+
+    # Mutate AcalTau so validateTau always returns false (contradictory/unsatisfiable system).
+    mutated = acal_src.replace(
+        "  | .hardwareAttested digest =>\n    hasNonWhitespaceChar digest",
+        "  | .hardwareAttested _ =>\n    false",
+        1,
+    )
+    assert mutated != acal_src
+    mutated_file = tmp_path / "AcalTauMutated.lean"
+    mutated_file.write_text(mutated, encoding="utf-8")
+
+    proc = _run([str(lean_bin), str(mutated_file)], cwd=ROOT / "lean-llm-agi")
+    assert proc.returncode != 0, "Expected Lean to reject unsatisfiable acal_claim_valid_witness"
