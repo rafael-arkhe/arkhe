@@ -18,6 +18,47 @@ pub const ZENO_VETO_THRESHOLD: f64 = ZENO_TARGET_RATIO - ZENO_TOLERANCE;
 /// Dimensão do espaço de estados do Cubo de Metatron (`METATRON_DIM`).
 pub const METATRON_DIM: usize = 13;
 
+/// Contrato numérico explícito de tolerância para convergência e conservação unitária
+/// do kernel `metatron_unitary_kernel.c`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MetatronConvergenceTolerance {
+    /// Erro máximo permitido para unitariedade (`||U†U - I||_max` e `||UU† - I||_max`).
+    pub unitarity_max_err: f64,
+    /// Erro máximo elemento a elemento contra o oráculo diferencial em precisão estendida (`||U_c - U_oracle||_max`).
+    pub matrix_oracle_max_err: f64,
+    /// Erro máximo permitido para conservação e aderência da norma quadrada `|psi|^2`.
+    pub norm_max_err: f64,
+    /// Erro máximo permitido para aderência do handover `|psi[0]|^2` contra o oráculo.
+    pub handover_max_err: f64,
+    /// Erro máximo permitido ao posicionar estado unitário via `place_unit_state`.
+    pub placement_max_err: f64,
+}
+
+impl MetatronConvergenceTolerance {
+    /// Valida que todos os limites de tolerância são finitos e estritamente positivos.
+    pub const fn is_valid(&self) -> bool {
+        self.unitarity_max_err.is_finite()
+            && self.unitarity_max_err > 0.0
+            && self.matrix_oracle_max_err.is_finite()
+            && self.matrix_oracle_max_err > 0.0
+            && self.norm_max_err.is_finite()
+            && self.norm_max_err > 0.0
+            && self.handover_max_err.is_finite()
+            && self.handover_max_err > 0.0
+            && self.placement_max_err.is_finite()
+            && self.placement_max_err > 0.0
+    }
+}
+
+/// Contrato canônico único de tolerância numérica do Cubo de Metatron.
+pub const METATRON_UNITARY_TOLERANCE: MetatronConvergenceTolerance = MetatronConvergenceTolerance {
+    unitarity_max_err: 1e-9,
+    matrix_oracle_max_err: 1e-9,
+    norm_max_err: 1e-9,
+    handover_max_err: 1e-9,
+    placement_max_err: 1e-12,
+};
+
 const ZENO_MAX_VETO_HISTORY: usize = 1000;
 const OBSERVADOR_MAX_HISTORY: usize = 1024;
 
@@ -631,6 +672,16 @@ impl MetatronKernel {
         unsafe { ffi::metatron_cube_steps(self.cube.as_ref()) }
     }
 
+    /// Retorna a matriz unitária de Cayley `U` (`13x13`) calculada pelo kernel C.
+    pub fn unitary_matrix(&self) -> &[[CComplex64; METATRON_DIM]; METATRON_DIM] {
+        &self.cube.u
+    }
+
+    /// Retorna o vetor de estado complexo atual `psi` (`13` componentes).
+    pub fn state_vector(&self) -> &[CComplex64; METATRON_DIM] {
+        &self.cube.psi
+    }
+
     /// Projeta o estado do Cubo de Metatron para o contrato `CoherenceState`.
     pub fn to_coherence(&self) -> CoherenceState {
         unsafe { ffi::metatron_cube_to_coherence(self.cube.as_ref()) }
@@ -707,13 +758,15 @@ mod tests {
 
     #[test]
     fn metatron_unitary_kernel_preserves_norm_and_bridges_to_observer() {
+        assert!(METATRON_UNITARY_TOLERANCE.is_valid());
         let mut cube = MetatronKernel::new(0.05, 1.0).expect("parâmetros válidos");
         cube.place_unit_state(0.9).expect("magnitude válida");
-        assert!((cube.norm() - 1.0).abs() < 1e-12);
+        assert!((cube.norm() - 1.0).abs() <= METATRON_UNITARY_TOLERANCE.placement_max_err);
+        assert!((cube.handover() - 0.9).abs() <= METATRON_UNITARY_TOLERANCE.placement_max_err);
 
         cube.evolve(25);
         assert_eq!(cube.steps(), 25);
-        assert!((cube.norm() - 1.0).abs() < 1e-9);
+        assert!((cube.norm() - 1.0).abs() <= METATRON_UNITARY_TOLERANCE.norm_max_err);
         assert!((0.0..=1.0).contains(&cube.handover()));
 
         let coh = cube.to_coherence();
