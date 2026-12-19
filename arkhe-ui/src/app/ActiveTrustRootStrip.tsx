@@ -35,6 +35,20 @@ export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
   invalid: { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' },
 };
 
+export interface DomainParityBadgeProps {
+  /** Domínio de tarefa avaliado (ex.: "Verificação criptográfica"). */
+  readonly domain: string;
+  /**
+   * Piso de paridade em percentual (0 a 100) em relação a um humano competente.
+   * Quando ausente, `null`, `NaN` ou fora de [0, 100], degrada fail-closed para `NÃO VERIFICADO`.
+   */
+  readonly parityFloor?: number | null;
+  /** Indica se o domínio possui histórico conhecido de jagged frontier. */
+  readonly jaggedFrontier: boolean;
+  /** Nota opcional em pt-BR detalhando o risco de jagged frontier no domínio. */
+  readonly jaggedFrontierNote?: string;
+}
+
 export interface ActiveTrustRootStripProps {
   verifyApi?: VerifyApi | null;
   wasmLoading?: boolean;
@@ -45,6 +59,8 @@ export interface ActiveTrustRootStripProps {
   overridden?: boolean;
   /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
   labelOverride?: string;
+  /** Resumo tipado de paridade humana por domínio (ou lista de domínios). */
+  domainParity?: readonly DomainParityBadgeProps[] | DomainParityBadgeProps | null;
   testIdPrefix?: string;
 }
 
