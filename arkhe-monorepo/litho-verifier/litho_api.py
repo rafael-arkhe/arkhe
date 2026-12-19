@@ -11,13 +11,17 @@ Endpoints:
 
 import base64
 import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 # Importar do litho_verifier (deve estar no mesmo diretório)
@@ -30,10 +34,94 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_BIND_HOST = "127.0.0.1"
+DEFAULT_BIND_PORT = 8000
 MAX_SPEC_BYTES = int(os.environ.get("LITHO_MAX_SPEC_BYTES", 1024 * 1024))
 MAX_JSON_BYTES = int(os.environ.get("LITHO_MAX_JSON_BYTES", 512 * 1024))
 UPLOAD_CHUNK_SIZE = 64 * 1024
 ALLOWED_SPEC_SUFFIXES = frozenset({".txt", ".md", ".spec"})
+
+
+@dataclass(frozen=True)
+class LithoAuthConfig:
+    """Configuração de bind e autenticação Bearer da API Litho Verifier."""
+
+    bind_host: str = DEFAULT_BIND_HOST
+    bind_port: int = DEFAULT_BIND_PORT
+    api_token: str | None = None
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "LithoAuthConfig":
+        source = os.environ if env is None else env
+        raw_host = source.get("LITHO_BIND_HOST", DEFAULT_BIND_HOST).strip()
+        bind_host = raw_host or DEFAULT_BIND_HOST
+        raw_port = source.get("LITHO_BIND_PORT", str(DEFAULT_BIND_PORT)).strip()
+        try:
+            bind_port = int(raw_port) if raw_port else DEFAULT_BIND_PORT
+        except ValueError as exc:
+            raise ValueError(f"FAIL_CLOSED: LITHO_BIND_PORT inválido: {raw_port!r}") from exc
+        if not (1 <= bind_port <= 65535):
+            raise ValueError(
+                f"FAIL_CLOSED: LITHO_BIND_PORT fora da faixa permitida (1-65535): {bind_port}"
+            )
+        raw_token = source.get("LITHO_API_TOKEN", "").strip()
+        api_token = raw_token or None
+        return cls(bind_host=bind_host, bind_port=bind_port, api_token=api_token)
+
+
+def _is_loopback_host(host: str) -> bool:
+    """Retorna True apenas se o host informado representar um endereço de loopback."""
+    normalized = host.strip().lower().strip("[]")
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def resolve_bind_config(env: Mapping[str, str] | None = None) -> LithoAuthConfig:
+    """Resolve bind/auth falhando fechado para host não-loopback sem LITHO_API_TOKEN."""
+    config = LithoAuthConfig.from_env(env)
+    if not _is_loopback_host(config.bind_host) and not config.api_token:
+        raise RuntimeError(
+            "FAIL_CLOSED: LITHO_API_TOKEN é obrigatório quando "
+            f"LITHO_BIND_HOST={config.bind_host!r} não é loopback."
+        )
+    return config
+
+
+def require_litho_token(authorization: str | None = Header(default=None)) -> None:
+    """Valida Authorization: Bearer <token> em tempo constante (fail-closed)."""
+    expected_token = LithoAuthConfig.from_env().api_token
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="FAIL_CLOSED: LITHO_API_TOKEN não configurado",
+        )
+    if not authorization:
+        raise HTTPException(
+            status_code=401,
+            detail="Token Bearer ausente ou inválido",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    parts = authorization.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        raise HTTPException(
+            status_code=401,
+            detail="Token Bearer ausente ou inválido",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    provided_token = parts[1]
+    if not hmac.compare_digest(
+        provided_token.encode("utf-8"),
+        expected_token.encode("utf-8"),
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Token Bearer ausente ou inválido",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def _sanitize_spec_suffix(filename: str | None) -> str:
