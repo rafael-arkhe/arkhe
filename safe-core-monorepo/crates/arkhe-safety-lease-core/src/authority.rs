@@ -11,6 +11,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -254,6 +255,30 @@ impl AuthorityToken {
         now_unix_secs: u64,
         max_clock_skew_secs: u64,
     ) -> Result<(), AuthorityError> {
+        self.verify_at_with_min_sequence(
+            trusted_keys,
+            expected_epoch_id,
+            required_scope,
+            current_stage,
+            revocation_table,
+            now_unix_secs,
+            max_clock_skew_secs,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_at_with_min_sequence(
+        &self,
+        trusted_keys: &HashMap<String, VerifyingKey>,
+        expected_epoch_id: Option<u64>,
+        required_scope: Option<&str>,
+        current_stage: Option<GraduatedStage>,
+        revocation_table: &LiveRevocationTable,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
+        min_revocation_sequence: Option<u64>,
+    ) -> Result<(), AuthorityError> {
         if self.token_id.trim().is_empty() {
             return Err(AuthorityError::InvalidField(
                 "token_id must be non-empty".into(),
@@ -332,7 +357,7 @@ impl AuthorityToken {
             Some(self.epoch_id),
             now_unix_secs,
             max_clock_skew_secs,
-            None,
+            min_revocation_sequence,
         )?;
         if revocation_table.is_revoked(&self.token_id) {
             return Err(AuthorityError::TokenRevoked {
@@ -341,6 +366,37 @@ impl AuthorityToken {
         }
 
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_with_revocation_bus(
+        &self,
+        trusted_keys: &HashMap<String, VerifyingKey>,
+        expected_epoch_id: Option<u64>,
+        required_scope: Option<&str>,
+        current_stage: Option<GraduatedStage>,
+        revocation_bus: &SharedMemoryRevocationBus,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
+    ) -> Result<LiveRevocationTable, AuthorityError> {
+        let table = revocation_bus.read_verified_table(
+            trusted_keys,
+            Some(self.epoch_id),
+            now_unix_secs,
+            max_clock_skew_secs,
+        )?;
+        let observed_sequence = table.sequence;
+        self.verify_at_with_min_sequence(
+            trusted_keys,
+            expected_epoch_id,
+            required_scope,
+            current_stage,
+            &table,
+            now_unix_secs,
+            max_clock_skew_secs,
+            Some(observed_sequence),
+        )?;
+        Ok(table)
     }
 }
 
@@ -465,24 +521,115 @@ impl LiveRevocationTable {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct RevocationHighWaterMark {
+    #[serde(default)]
+    max_seen_epoch: u64,
+    #[serde(default)]
+    last_seen_sequence_by_epoch: HashMap<u64, u64>,
+}
+
+impl RevocationHighWaterMark {
+    fn merge_from(&mut self, other: &Self) {
+        self.max_seen_epoch = self.max_seen_epoch.max(other.max_seen_epoch);
+        for (&epoch_id, &seq) in &other.last_seen_sequence_by_epoch {
+            self.last_seen_sequence_by_epoch
+                .entry(epoch_id)
+                .and_modify(|existing| *existing = (*existing).max(seq))
+                .or_insert(seq);
+        }
+    }
+}
+
+fn default_hwm_state_path(table_path: &Path) -> PathBuf {
+    let mut os = table_path.as_os_str().to_os_string();
+    os.push(".hwm.json");
+    PathBuf::from(os)
+}
+
 /// Shared-memory bus (`/dev/shm`) for atomic writes (`tmp` + `rename`) and reads of
-/// [`LiveRevocationTable`].
+/// [`LiveRevocationTable`], with durable atomic high-water mark persistence across restarts.
 #[derive(Debug, Clone)]
 pub struct SharedMemoryRevocationBus {
     path: PathBuf,
-    last_seen_sequence_by_epoch: Arc<Mutex<HashMap<u64, u64>>>,
+    state_path: PathBuf,
+    high_water_mark: Arc<Mutex<RevocationHighWaterMark>>,
 }
 
 impl SharedMemoryRevocationBus {
     pub fn new(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let state_path = default_hwm_state_path(&path);
         Self {
-            path: path.into(),
-            last_seen_sequence_by_epoch: Arc::new(Mutex::new(HashMap::new())),
+            path,
+            state_path,
+            high_water_mark: Arc::new(Mutex::new(RevocationHighWaterMark::default())),
         }
+    }
+
+    pub fn with_state_path(mut self, state_path: impl Into<PathBuf>) -> Self {
+        self.state_path = state_path.into();
+        self
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn state_path(&self) -> &Path {
+        &self.state_path
+    }
+
+    fn load_hwm_from_disk(&self) -> Result<Option<RevocationHighWaterMark>, AuthorityError> {
+        match std::fs::read(&self.state_path) {
+            Ok(raw) => serde_json::from_slice::<RevocationHighWaterMark>(&raw)
+                .map(Some)
+                .map_err(|e| {
+                    AuthorityError::RevocationTableCorrupted(format!(
+                        "revocation high-water mark corrupted ({}): {e}",
+                        self.state_path.display()
+                    ))
+                }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(AuthorityError::RevocationTableUnavailable(format!(
+                "revocation high-water mark unreadable ({}): {e}",
+                self.state_path.display()
+            ))),
+        }
+    }
+
+    fn persist_hwm_atomically(&self, hwm: &RevocationHighWaterMark) -> Result<(), AuthorityError> {
+        if let Some(parent) = self.state_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| AuthorityError::RevocationTableUnavailable(e.to_string()))?;
+            }
+        }
+        let encoded = serde_json::to_vec(hwm).map_err(|e| {
+            AuthorityError::RevocationTableCorrupted(format!("hwm encode failed: {e}"))
+        })?;
+        let mut tmp_os = self.state_path.as_os_str().to_os_string();
+        tmp_os.push(format!(
+            ".tmp.{}.{}",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        let tmp_path = PathBuf::from(tmp_os);
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp_path)?;
+            file.write_all(&encoded)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(AuthorityError::RevocationTableUnavailable(e.to_string()));
+        }
+        std::fs::rename(&tmp_path, &self.state_path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            AuthorityError::RevocationTableUnavailable(e.to_string())
+        })?;
+        Ok(())
     }
 
     pub fn write_table(&self, table: &LiveRevocationTable) -> Result<(), AuthorityError> {
@@ -524,12 +671,29 @@ impl SharedMemoryRevocationBus {
         max_clock_skew_secs: u64,
     ) -> Result<LiveRevocationTable, AuthorityError> {
         let table = self.read_table()?;
-        let mut guard = self.last_seen_sequence_by_epoch.lock().map_err(|_| {
+        let mut guard = self.high_water_mark.lock().map_err(|_| {
             AuthorityError::RevocationTableCorrupted(
                 "revocation table sequence lock poisoned (fail-closed)".into(),
             )
         })?;
-        let last_seen = guard.get(&table.epoch_id).copied();
+
+        let disk_hwm = self.load_hwm_from_disk()?;
+        let mut effective_hwm = guard.clone();
+        if let Some(ref persisted) = disk_hwm {
+            effective_hwm.merge_from(persisted);
+        }
+
+        if table.epoch_id < effective_hwm.max_seen_epoch {
+            return Err(AuthorityError::EpochMismatch {
+                token_epoch: table.epoch_id,
+                expected_epoch: effective_hwm.max_seen_epoch,
+            });
+        }
+
+        let last_seen = effective_hwm
+            .last_seen_sequence_by_epoch
+            .get(&table.epoch_id)
+            .copied();
         table.verify(
             trusted_keys,
             expected_epoch_id,
@@ -537,7 +701,19 @@ impl SharedMemoryRevocationBus {
             max_clock_skew_secs,
             last_seen,
         )?;
-        guard.insert(table.epoch_id, table.sequence);
+
+        let mut next_hwm = effective_hwm;
+        next_hwm.max_seen_epoch = next_hwm.max_seen_epoch.max(table.epoch_id);
+        next_hwm
+            .last_seen_sequence_by_epoch
+            .entry(table.epoch_id)
+            .and_modify(|seq| *seq = (*seq).max(table.sequence))
+            .or_insert(table.sequence);
+
+        if disk_hwm.as_ref() != Some(&next_hwm) {
+            self.persist_hwm_atomically(&next_hwm)?;
+        }
+        *guard = next_hwm;
         Ok(table)
     }
 }
@@ -909,6 +1085,7 @@ mod tests {
         ));
 
         let _ = std::fs::remove_file(&table_path);
+        let _ = std::fs::remove_file(bus.state_path());
     }
 
     #[test]
@@ -1096,6 +1273,7 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&table_path);
+        let _ = std::fs::remove_file(bus.state_path());
     }
 
     #[test]
@@ -1197,5 +1375,137 @@ mod tests {
 
         let _ = std::fs::remove_file(&table_path);
         let _ = std::fs::remove_file(&hwm_path);
+    }
+
+    #[test]
+    fn revocation_bus_rejects_epoch_regression_and_corrupted_hwm_across_restart() {
+        let sk = SigningKey::from_bytes(&[0x74u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("authority-dist-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_600;
+        let table_path = std::env::temp_dir().join(format!(
+            "arkhe-revocation-epoch-hwm-{}-{}.json",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        let state_path = std::env::temp_dir().join(format!(
+            "arkhe-revocation-epoch-hwm-state-{}-{}.json",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+
+        let bus1 = SharedMemoryRevocationBus::new(&table_path).with_state_path(&state_path);
+        let mut epoch15 = LiveRevocationTable::new(15, 3, now, 120);
+        epoch15.sign_with("authority-dist-v1", &sk);
+        bus1.write_table(&epoch15).expect("write epoch 15");
+        bus1.read_verified_table(&trusted, Some(15), now + 1, 5)
+            .expect("epoch 15 accepted");
+        drop(bus1);
+
+        // After restart, regressing to epoch 14 MUST fail closed even with a higher sequence
+        let bus2 = SharedMemoryRevocationBus::new(&table_path).with_state_path(&state_path);
+        let mut epoch14 = LiveRevocationTable::new(14, 99, now + 2, 120);
+        epoch14.sign_with("authority-dist-v1", &sk);
+        bus2.write_table(&epoch14).expect("write epoch 14");
+        assert_eq!(
+            bus2.read_verified_table(&trusted, None, now + 3, 5),
+            Err(AuthorityError::EpochMismatch {
+                token_epoch: 14,
+                expected_epoch: 15,
+            })
+        );
+
+        // Corrupted HWM state file MUST fail closed instead of resetting to empty
+        std::fs::write(&state_path, b"{not valid json").expect("corrupt hwm file");
+        assert!(matches!(
+            bus2.read_verified_table(&trusted, None, now + 4, 5),
+            Err(AuthorityError::RevocationTableCorrupted(_))
+        ));
+
+        let _ = std::fs::remove_file(&table_path);
+        let _ = std::fs::remove_file(&state_path);
+    }
+
+    #[test]
+    fn authority_token_verify_at_with_min_sequence_and_bus_enforces_hwm() {
+        let sk = SigningKey::from_bytes(&[0x75u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("authority-dist-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_700;
+        let tok = sample_authority_token(
+            "tok-hwm-check",
+            "repo_write",
+            20,
+            now,
+            120,
+            GraduatedStage::Throttled,
+            &sk,
+        );
+
+        let mut seq5 = LiveRevocationTable::new(20, 5, now, 120);
+        seq5.sign_with("authority-dist-v1", &sk);
+
+        assert_eq!(
+            tok.verify_at_with_min_sequence(
+                &trusted,
+                Some(20),
+                Some("repo_write"),
+                Some(GraduatedStage::Nominal),
+                &seq5,
+                now + 1,
+                5,
+                Some(6),
+            ),
+            Err(AuthorityError::RevocationTableSequenceRollback {
+                epoch_id: 20,
+                provided: 5,
+                last_seen: 6,
+            })
+        );
+
+        let table_path = std::env::temp_dir().join(format!(
+            "arkhe-revocation-tok-bus-{}-{}.json",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        let bus = SharedMemoryRevocationBus::new(&table_path);
+        let mut seq6 = LiveRevocationTable::new(20, 6, now + 1, 120);
+        seq6.sign_with("authority-dist-v1", &sk);
+        bus.write_table(&seq6).expect("write seq6");
+        tok.verify_with_revocation_bus(
+            &trusted,
+            Some(20),
+            Some("repo_write"),
+            Some(GraduatedStage::Nominal),
+            &bus,
+            now + 2,
+            5,
+        )
+        .expect("token verifies against seq6 on bus");
+
+        // Replaying seq5 on the bus MUST fail token verification via persisted HWM
+        let bus_restarted = SharedMemoryRevocationBus::new(&table_path);
+        bus_restarted.write_table(&seq5).expect("replay seq5");
+        assert_eq!(
+            tok.verify_with_revocation_bus(
+                &trusted,
+                Some(20),
+                Some("repo_write"),
+                Some(GraduatedStage::Nominal),
+                &bus_restarted,
+                now + 3,
+                5,
+            ),
+            Err(AuthorityError::RevocationTableSequenceRollback {
+                epoch_id: 20,
+                provided: 5,
+                last_seen: 6,
+            })
+        );
+
+        let _ = std::fs::remove_file(&table_path);
+        let _ = std::fs::remove_file(bus.state_path());
     }
 }

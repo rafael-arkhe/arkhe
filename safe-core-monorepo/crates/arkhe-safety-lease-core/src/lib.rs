@@ -394,7 +394,12 @@ impl SafetyEpochLeaseVerifier {
                 "juno_block_hash must be non-empty".into(),
             ));
         }
-        validate_evm_proof_hash(&lease.evm_proof_hash)?;
+        validate_evm_proof_hash(
+            &lease.evm_proof_hash,
+            lease.juno_block_height,
+            lease.juno_block_time_secs,
+            &lease.juno_block_hash,
+        )?;
         if lease.ttl_secs == 0 {
             return Err(SafetyLeaseError::InvalidTtl(
                 "ttl_secs must be greater than zero".into(),
@@ -489,8 +494,7 @@ impl SafetyEpochLeaseVerifier {
                 last_seen: state.max_seen_height,
             });
         }
-        if lease.juno_block_height == state.max_seen_height && lease.epoch_id < state.max_seen_epoch
-        {
+        if lease.epoch_id < state.max_seen_epoch {
             return Err(SafetyLeaseError::EpochReplay {
                 height: lease.juno_block_height,
                 provided: lease.epoch_id,
@@ -500,8 +504,8 @@ impl SafetyEpochLeaseVerifier {
 
         let lease_key = (lease.juno_block_height, lease.epoch_id);
         if state.current_lease_key != Some(lease_key) {
-            state.max_seen_height = lease.juno_block_height;
-            state.max_seen_epoch = lease.epoch_id;
+            state.max_seen_height = state.max_seen_height.max(lease.juno_block_height);
+            state.max_seen_epoch = state.max_seen_epoch.max(lease.epoch_id);
             state.current_lease_key = Some(lease_key);
             state.current_lease_observed_at = Some(now_monotonic);
             let remaining_wall = max_valid_unix.saturating_sub(now_unix_secs);
@@ -520,7 +524,12 @@ impl SafetyEpochLeaseVerifier {
     }
 }
 
-fn validate_evm_proof_hash(raw: &str) -> Result<(), SafetyLeaseError> {
+fn validate_evm_proof_hash(
+    raw: &str,
+    juno_block_height: u64,
+    juno_block_time_secs: u64,
+    juno_block_hash: &str,
+) -> Result<(), SafetyLeaseError> {
     let trimmed = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
     let bytes = hex::decode(trimmed)
         .map_err(|_| SafetyLeaseError::InvalidAnchor("evm_proof_hash is not valid hex".into()))?;
@@ -532,6 +541,12 @@ fn validate_evm_proof_hash(raw: &str) -> Result<(), SafetyLeaseError> {
     if bytes.iter().all(|&b| b == 0) {
         return Err(SafetyLeaseError::InvalidAnchor(
             "evm_proof_hash must be non-zero".into(),
+        ));
+    }
+    let expected = derive_evm_proof_hash(juno_block_height, juno_block_time_secs, juno_block_hash);
+    if bytes.as_slice() != expected.as_slice() {
+        return Err(SafetyLeaseError::InvalidAnchor(
+            "evm_proof_hash does not match expected derivation".into(),
         ));
     }
     Ok(())
@@ -566,7 +581,7 @@ mod tests {
             juno_block_height: 1000,
             juno_block_time_secs: 1_700_000_000,
             juno_block_hash: "juno_hash_v2".into(),
-            evm_proof_hash: "ab".repeat(32),
+            evm_proof_hash: hex::encode(derive_evm_proof_hash(1000, 1_700_000_000, "juno_hash_v2")),
             global_estop: false,
             safety_veto_active: false,
             local_estop_revoked: local_revoked,
