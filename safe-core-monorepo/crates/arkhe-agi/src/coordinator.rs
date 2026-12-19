@@ -344,19 +344,58 @@ where
         let wrapper_chars = outer_wrapper_chars + header.chars().count();
         let max_chars = self.config.max_memory_chars;
 
+        let mut seen = HashSet::new();
+        let mut candidates: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
+
+        for entry in entries {
+            if is_evaluation_memory_entry(&entry) {
+                continue;
+            }
+            let value = entry.value.trim();
+            if value.is_empty()
+                || is_duplicate_of_history(value, &history_contents)
+                || !seen.insert(value.to_string())
+            {
+                continue;
+            }
+            candidates.push(entry);
+        }
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        let checks: Vec<(&str, &str)> = candidates
+            .iter()
+            .map(|entry| ("memory_recall", entry.value.trim()))
+            .collect();
+        let verdicts = self.safety.verify_batch(&checks).await;
+
+        let mut approved_candidates: Vec<MemoryEntry> = Vec::with_capacity(candidates.len());
+        for (idx, entry) in candidates.into_iter().enumerate() {
+            let verdict = verdicts.get(idx).cloned().unwrap_or_else(|| {
+                SafetyVerdict::Rejected(
+                    "verificador de segurança em lote não retornou veredito".to_string(),
+                )
+            });
+            if let SafetyVerdict::Rejected(reason) = verdict {
+                warn!(
+                    key = %entry.key,
+                    reason = %reason,
+                    "Entrada de memória recuperada rejeitada pelo verificador de segurança"
+                );
+                continue;
+            }
+            approved_candidates.push(entry);
+        }
+
+        if approved_candidates.is_empty() {
+            return None;
+        }
+
         if max_chars <= wrapper_chars {
-            let mut seen = HashSet::new();
-            for entry in entries {
-                if is_evaluation_memory_entry(&entry) {
-                    continue;
-                }
+            for entry in approved_candidates {
                 let value = entry.value.trim();
-                if value.is_empty()
-                    || is_duplicate_of_history(value, &history_contents)
-                    || !seen.insert(value.to_string())
-                {
-                    continue;
-                }
                 let sanitized = match self.prompt_guard.screen(value) {
                     ScreenOutcome::Allowed { sanitized, .. } => sanitized,
                     ScreenOutcome::Rejected { result } => {
@@ -381,47 +420,8 @@ where
         let mut body = String::new();
         let mut used_body_chars = 0usize;
         let mut added_any = false;
-        let mut seen = HashSet::new();
-        let mut candidates: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
 
-        for entry in entries {
-            if is_evaluation_memory_entry(&entry) {
-                continue;
-            }
-            let value = entry.value.trim();
-            if value.is_empty()
-                || is_duplicate_of_history(value, &history_contents)
-                || !seen.insert(value.to_string())
-            {
-                continue;
-            }
-            candidates.push(entry);
-        }
-
-        let verdicts = if candidates.is_empty() {
-            Vec::new()
-        } else {
-            let checks: Vec<(&str, &str)> = candidates
-                .iter()
-                .map(|entry| ("memory_recall", entry.value.trim()))
-                .collect();
-            self.safety.verify_batch(&checks).await
-        };
-
-        for (idx, entry) in candidates.into_iter().enumerate() {
-            let verdict = verdicts.get(idx).cloned().unwrap_or_else(|| {
-                SafetyVerdict::Rejected(
-                    "verificador de segurança em lote não retornou veredito".to_string(),
-                )
-            });
-            if let SafetyVerdict::Rejected(reason) = verdict {
-                warn!(
-                    key = %entry.key,
-                    reason = %reason,
-                    "Entrada de memória recuperada rejeitada pelo verificador de segurança"
-                );
-                continue;
-            }
+        for entry in approved_candidates {
             let value = entry.value.trim();
 
             let sanitized = match self.prompt_guard.screen(value) {

@@ -398,7 +398,7 @@ where
             let overall_score = final_reflection
                 .as_ref()
                 .map(|r| r.evaluation.overall_score)
-                .unwrap_or(0.8);
+                .unwrap_or(REFLECTION_DISABLED_DEFAULT_SCORE);
             let candidates: Vec<ConsolidationCandidate> = all_outputs
                 .iter()
                 .map(|rec| ConsolidationCandidate {

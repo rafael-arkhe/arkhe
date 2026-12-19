@@ -2600,3 +2600,112 @@ async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
         "approved ReAct tools must execute in exact model emission order"
     );
 }
+
+#[tokio::test]
+async fn test_recalled_memory_compact_budget_runs_safety_verifier() {
+    struct SelectiveMemoryRecallVerifier {
+        recorded: Mutex<Vec<(String, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl SafetyVerifier for SelectiveMemoryRecallVerifier {
+        async fn verify(&self, action: &str, content: &str) -> SafetyVerdict {
+            self.recorded
+                .lock()
+                .await
+                .push((action.to_string(), content.to_string()));
+            if action == "memory_recall" && content.contains("RESTRICTED_SECRET") {
+                SafetyVerdict::Rejected("conteúdo restrito bloqueado na recuperação".to_string())
+            } else {
+                SafetyVerdict::Allowed
+            }
+        }
+    }
+
+    let safety = Arc::new(SelectiveMemoryRecallVerifier {
+        recorded: Mutex::new(Vec::new()),
+    });
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    // Entrada bloqueada possui score maior para garantir que seria selecionada primeiro
+    // se o caminho compacto (max_memory_chars <= 56) pulasse SafetyVerifier::verify.
+    memory
+        .store(MemoryEntry {
+            key: "mem-restricted".to_string(),
+            value: "quantum RESTRICTED_SECRET token".to_string(),
+            score: 0.99,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "mem-approved".to_string(),
+            value: "quantum approved baseline".to_string(),
+            score: 0.80,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+
+    let engine = Arc::new(ScriptedEngine::new(vec![stop_response(
+        "Resposta segura com orçamento compacto.",
+    )]));
+
+    let coord = AgiCoordinator::new(
+        Arc::clone(&safety),
+        Arc::clone(&memory),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "compact-memory-safety-session",
+        "You are a careful assistant.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        memory_recall_limit: 4,
+        // Orçamento compacto estritamente <= wrapper_chars (56)
+        max_memory_chars: 40,
+        ..AgiConfig::default()
+    });
+
+    let _ = coord.process("quantum").await.unwrap();
+
+    let recorded = safety.recorded.lock().await;
+    let recall_checks: Vec<&str> = recorded
+        .iter()
+        .filter(|(action, _)| action == "memory_recall")
+        .map(|(_, content)| content.as_str())
+        .collect();
+    assert!(
+        recall_checks
+            .iter()
+            .any(|c| c.contains("RESTRICTED_SECRET")),
+        "SafetyVerifier::verify(\"memory_recall\", ...) deve ser invocado mesmo com max_memory_chars <= 56; checks={recall_checks:?}"
+    );
+    assert!(
+        recall_checks
+            .iter()
+            .any(|c| c.contains("quantum approved baseline")),
+        "SafetyVerifier::verify(\"memory_recall\", ...) deve avaliar candidatas subsequentes no orçamento compacto"
+    );
+
+    let requests = engine.requests().await;
+    assert_eq!(requests.len(), 1);
+    let combined_prompt: String = requests[0]
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !combined_prompt.contains("RESTRICTED_SECRET"),
+        "entrada rejeitada por SafetyVerifier não pode vazar para o prompt sob orçamento compacto: {combined_prompt}"
+    );
+    assert!(
+        combined_prompt.contains("quantum approved baseline"),
+        "entrada aprovada deve ser entregue respeitando o orçamento compacto: {combined_prompt}"
+    );
+}
