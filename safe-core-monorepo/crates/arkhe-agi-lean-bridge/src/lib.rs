@@ -187,6 +187,29 @@ pub fn quantize_e6_ceil(value: f64) -> Result<u64, AgiBridgeError> {
     Ok(scaled as u64)
 }
 
+/// Quantiza um número real finito não-negativo de forma conservadora contra uma faixa
+/// `[min_e6, max_e6]`, calculando piso e teto e retornando o extremo fora da faixa
+/// sempre que qualquer um dos extremos violar `[min_e6, max_e6]`.
+///
+/// Deve ser usada para métricas limitadas bilateralmente (como `entropy`), impedindo
+/// que valores logo abaixo de `min_e6` ou logo acima de `max_e6` sejam arredondados
+/// para dentro do intervalo admissível.
+pub fn quantize_e6_band_conservative(
+    value: f64,
+    min_e6: u64,
+    max_e6: u64,
+) -> Result<u64, AgiBridgeError> {
+    let floor_e6 = quantize_e6_floor(value)?;
+    let ceil_e6 = quantize_e6_ceil(value)?;
+    if floor_e6 < min_e6 {
+        Ok(floor_e6)
+    } else if ceil_e6 > max_e6 {
+        Ok(ceil_e6)
+    } else {
+        Ok(floor_e6)
+    }
+}
+
 /// Métricas quantizadas de um estado AGI (em milionésimos).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiStateMetrics {
@@ -1609,5 +1632,43 @@ mod tests {
             }),
             AgiVerdictCode::UtilityDropExceeded
         );
+    }
+
+    #[test]
+    fn quantize_e6_band_conservative_exposes_sub_e6_boundary_breaches() {
+        let min_e6 = 100_000;
+        let max_e6 = 1_500_000;
+        assert_eq!(
+            quantize_e6_band_conservative(0.10 - 0.000_000_4, min_e6, max_e6).unwrap(),
+            99_999
+        );
+        assert_eq!(
+            quantize_e6_band_conservative(1.50 + 0.000_000_4, min_e6, max_e6).unwrap(),
+            1_500_001
+        );
+        assert_eq!(
+            quantize_e6_band_conservative(0.50, min_e6, max_e6).unwrap(),
+            500_000
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn verdict_code_serde_roundtrip_all_canonical_codes() {
+        for raw in 0u8..=26 {
+            let code = AgiVerdictCode::from_raw(raw);
+            let encoded = serde_json::to_string(&code).expect("serializar AgiVerdictCode");
+            let decoded: AgiVerdictCode =
+                serde_json::from_str(&encoded).expect("desserializar AgiVerdictCode");
+            assert_eq!(
+                decoded, code,
+                "divergência de roundtrip serde para código {raw}"
+            );
+        }
+        let unknown = AgiVerdictCode::Unknown(99);
+        let encoded = serde_json::to_string(&unknown).expect("serializar Unknown");
+        let decoded: AgiVerdictCode =
+            serde_json::from_str(&encoded).expect("desserializar Unknown");
+        assert_eq!(decoded, unknown);
     }
 }

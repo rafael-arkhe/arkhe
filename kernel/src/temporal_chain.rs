@@ -254,11 +254,11 @@ impl TemporalHashChain {
         let count = self.header.block_count.load(Ordering::SeqCst);
         let start = count.saturating_sub(VERIFY_CACHE_SIZE as u64);
         for i in start..count {
-            if let Some(entry) = self.verify_cache.get(i)
-                && !entry.is_valid
-            {
-                self.integrity_ok = false;
-                return false;
+            if let Some(entry) = self.verify_cache.get(i) {
+                if !entry.is_valid {
+                    self.integrity_ok = false;
+                    return false;
+                }
             }
         }
         true

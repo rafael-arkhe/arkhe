@@ -8,6 +8,7 @@ use std::fmt;
 
 /// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AgiVerdictCode {
     /// Estado ou transição aprovada (refina `agi_invariant` / `CausalTransition`).
     Ok,
