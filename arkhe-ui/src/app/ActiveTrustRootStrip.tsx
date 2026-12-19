@@ -35,6 +35,40 @@ export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
   invalid: { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' },
 };
 
+/**
+ * Origem epistêmica do veredito exibido na faixa de raiz de confiança:
+ * - `exploratory_forecast`: previsão exploratória ou não assinada (sem lastro pré-registrado).
+ * - `signed_prereg_verdict`: veredito respaldado por protocolo pré-registrado com digest e assinatura.
+ */
+export type EpistemicVerdictOrigin =
+  | { readonly kind: 'exploratory_forecast' }
+  | {
+      readonly kind: 'signed_prereg_verdict';
+      readonly preregDigest: string;
+      readonly signatureVerified: boolean;
+    };
+
+export type ResolvedVerdictOriginKind = 'exploratory_forecast' | 'signed_prereg_verdict';
+
+/**
+ * Resolve de forma fail-closed a origem epistêmica do veredito.
+ * Qualquer origem ausente, com `signatureVerified !== true` ou sem digest
+ * pré-registrado degrada explicitamente para `exploratory_forecast`.
+ */
+export function resolveEpistemicVerdictOrigin(
+  origin: EpistemicVerdictOrigin | null | undefined,
+): ResolvedVerdictOriginKind {
+  if (
+    origin?.kind === 'signed_prereg_verdict' &&
+    origin.signatureVerified === true &&
+    typeof origin.preregDigest === 'string' &&
+    origin.preregDigest.trim().length > 0
+  ) {
+    return 'signed_prereg_verdict';
+  }
+  return 'exploratory_forecast';
+}
+
 export interface ActiveTrustRootStripProps {
   verifyApi?: VerifyApi | null;
   wasmLoading?: boolean;
@@ -45,6 +79,12 @@ export interface ActiveTrustRootStripProps {
   overridden?: boolean;
   /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
   labelOverride?: string;
+  /**
+   * Origem epistêmica do veredito (`exploratory_forecast` vs. `signed_prereg_verdict`).
+   * Comportamento fail-closed: quando ausente ou com `signatureVerified !== true`,
+   * degrada explicitamente para o selo `Exploratório / Não Assinado`.
+   */
+  verdictOrigin?: EpistemicVerdictOrigin | null;
   testIdPrefix?: string;
 }
 
