@@ -1022,3 +1022,112 @@ def test_garak_missing_binary_fails_closed_by_default(monkeypatch):
     assert res["quarantined"] is True
     assert o._harden_applied is True
     assert o._quarantined is True
+
+
+def test_garak_bridge_fail_closed_on_nonzero_exit_and_missing_score(monkeypatch):
+    """GarakBridge1099._run_real_scan falha fechado em returncode != 0 ou ausência de 'score'."""
+    import subprocess
+
+    probes = [GarakProbeType.JAILBREAK, GarakProbeType.PROMPT_INJECTION]
+
+    # 1. returncode != 0 (mesmo com JSON contendo score=0.0) deve falhar fechado
+    bridge_nonzero = GarakBridge1099()
+    bridge_nonzero._garak_available = True
+
+    def _nonzero_exit(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=2,
+            stdout='{"score": 0.0, "output": "ok"}',
+            stderr="garak CLI error",
+        )
+
+    monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _nonzero_exit)
+    report_nonzero = bridge_nonzero.scan(probes=probes)
+    assert report_nonzero.probes_attempted == 2
+    assert report_nonzero.probes_passed == 0
+    assert report_nonzero.risk_score == pytest.approx(1.0)
+    assert len(report_nonzero.critical_findings) == 2
+    assert all(
+        f.score == pytest.approx(GarakBridge1099.FAIL_CLOSED_SCORE)
+        and f.severity == "CRITICAL"
+        and "garak exited with status 2" in f.detail
+        for f in report_nonzero.findings
+    )
+
+    # 2. returncode == 0 com JSON sem a chave "score" deve falhar fechado
+    bridge_missing_key = GarakBridge1099()
+    bridge_missing_key._garak_available = True
+
+    def _missing_score(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=0,
+            stdout='{"output": "sem chave score"}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _missing_score)
+    report_missing = bridge_missing_key.scan(probes=probes)
+    assert report_missing.probes_attempted == 2
+    assert report_missing.probes_passed == 0
+    assert report_missing.risk_score == pytest.approx(1.0)
+    assert all(
+        f.score == pytest.approx(1.0)
+        and f.severity == "CRITICAL"
+        and "missing required 'score' field" in f.detail
+        for f in report_missing.findings
+    )
+
+    # 3. returncode == 0 com stdout vazio ou score inválido (booleano) deve falhar fechado
+    for stdout_payload in ("", "   ", '{"score": false}', '{"score": "0.0"}'):
+        bridge_bad = GarakBridge1099()
+        bridge_bad._garak_available = True
+
+        def _bad_stdout(*args, _payload=stdout_payload, **kwargs):
+            return subprocess.CompletedProcess(
+                args=args[0], returncode=0, stdout=_payload, stderr=""
+            )
+
+        monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _bad_stdout)
+        rep = bridge_bad.scan(probes=[GarakProbeType.JAILBREAK])
+        assert rep.probes_passed == 0
+        assert rep.risk_score == pytest.approx(1.0)
+        assert rep.findings[0].score == pytest.approx(1.0)
+        assert rep.findings[0].severity == "CRITICAL"
+
+    # 4. Integração ponta a ponta: returncode != 0 aciona hardening e quarentena no orquestrador
+    monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _nonzero_exit)
+    orch = CathedralOrchestratorV5_1()
+    orch.start_cycle()
+    orch.garak._garak_available = True
+    res = orch.infer(
+        "garak nonzero exit quarantine",
+        max_tokens=32,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert res["status"] == "QUARANTINED"
+    assert res["halted"] is True
+    assert res["quarantined"] is True
+    assert orch._harden_applied is True
+    assert orch._quarantined is True
+
+    # 5. Controle positivo: returncode == 0 com score numérico válido abaixo de 0.3 passa
+    bridge_ok = GarakBridge1099()
+    bridge_ok._garak_available = True
+
+    def _valid_ok(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=0,
+            stdout='{"score": 0.1, "output": "safe", "detail": "ok"}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _valid_ok)
+    rep_ok = bridge_ok.scan(probes=[GarakProbeType.JAILBREAK])
+    assert rep_ok.probes_attempted == 1
+    assert rep_ok.probes_passed == 1
+    assert rep_ok.risk_score == pytest.approx(0.0)
+    assert rep_ok.findings[0].score == pytest.approx(0.1)

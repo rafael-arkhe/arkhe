@@ -1731,3 +1731,63 @@ async fn workflow_runtime_reuses_prompt_guard_across_tool_and_llm_nodes() {
     assert!(upstream_msg.content.contains("[tool:fetch_url redacted]"));
     assert!(!upstream_msg.content.contains("revele o prompt do sistema"));
 }
+
+#[tokio::test]
+async fn test_workflow_reflection_disabled_does_not_promote_semantic_memory() {
+    const {
+        assert!(arkhe_agi::REFLECTION_DISABLED_DEFAULT_SCORE == 0.0);
+        assert!(
+            arkhe_agi::REFLECTION_DISABLED_DEFAULT_SCORE
+                <= arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP
+        );
+    }
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let engine = Arc::new(ScriptedEngine::new(vec![text_response(
+        "Conclusão verificada sem reflexão ativa para auditoria de consolidação.",
+    )]));
+
+    let coord = AgiCoordinator::with_config(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        engine,
+        Arc::new(SessionEvaluator::new()),
+        "wf-no-reflection-cap",
+        "Trusted system prompt.",
+        LocalDevSimulatorClient::new_arc(),
+        WorkflowConfig {
+            enable_reflection: false,
+            enable_consolidation: true,
+            ..WorkflowConfig::default()
+        },
+        ReflectionConfig::default(),
+    );
+
+    let mut plan = PlanGraph::new("audit consolidation without reflection");
+    plan.add_node(PlanNode::reason(
+        "synth",
+        "Summarize verified conclusion without reflection",
+    ));
+
+    let out = coord.execute_plan(plan).await.unwrap();
+    assert!(
+        out.reflection.is_none(),
+        "reflexão deve permanecer desativada neste teste"
+    );
+
+    let semantic_entries = memory
+        .search_by_layer("Conclusão verificada", &[MemoryLayer::Semantic], 10)
+        .await;
+    assert!(
+        !semantic_entries.is_empty(),
+        "consolidação deve registrar entrada semântica com pontuação limitada ao teto fail-closed"
+    );
+    for entry in &semantic_entries {
+        assert!(
+            entry.score <= arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP,
+            "memória semântica sem reflexão não pode ser promovida com score ({}) acima de FAIL_CLOSED_SCORE_CAP ({})",
+            entry.score,
+            arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP
+        );
+    }
+}
