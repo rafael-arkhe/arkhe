@@ -51,10 +51,16 @@ jobs:
           from pathlib import Path
 
           with Path("Cargo.toml").open("rb") as fh:
+              ws = tomllib.load(fh)["workspace"]
               members = {
                   m.rstrip("/")
-                  for m in tomllib.load(fh)["workspace"].get("members", [])
+                  for m in ws.get("members", [])
                   if m.startswith("safe-core-monorepo/crates/")
+              }
+              excluded = {
+                  e.rstrip("/")
+                  for e in ws.get("exclude", [])
+                  if e.startswith("safe-core-monorepo/crates/")
               }
 
           disk_dirs = {
@@ -63,11 +69,11 @@ jobs:
               if p.is_dir() and (p / "Cargo.toml").is_file()
           }
 
-          orphaned = sorted(disk_dirs - members)
+          orphaned = sorted(disk_dirs - members - excluded)
           missing = sorted(members - disk_dirs)
 
           if orphaned:
-              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from root [workspace].members:")
+              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from root [workspace].members or [workspace].exclude:")
               for d in orphaned:
                   print(f"  - {d}")
           if missing:
@@ -78,7 +84,7 @@ jobs:
           if orphaned or missing:
               sys.exit(1)
 
-          print(f"ok: {len(members)} crate directories match [workspace].members in root Cargo.toml")
+          print(f"ok: {len(members)} crate directories match [workspace].members ({len(excluded)} explicitly excluded) in root Cargo.toml")
           PY
       - name: Verify Lean AGIKernel verdict code parity with Rust bridge
         run: python3 tools/scripts/check_lean_bridge_verdict_parity.py
@@ -93,7 +99,7 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
           cargo check --locked "${args[@]}"
@@ -102,7 +108,7 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
           cargo test --locked "${args[@]}" --no-fail-fast
