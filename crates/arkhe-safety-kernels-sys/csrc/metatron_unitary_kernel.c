@@ -24,7 +24,6 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdio.h>
-#include <assert.h>
 #include "coherence.h"
 
 #ifndef ARKHE_BARE_METAL
@@ -79,9 +78,10 @@ static int cmat_inv(int n, const double complex (*a)[METATRON_DIM],
         double best = -1.0;
         for (int r = col; r < n; r++) {
             double mag = cabs(aug[r][col]);
+            if (!isfinite(mag)) return -1;
             if (mag > best) { best = mag; piv = r; }
         }
-        if (!(best > 1e-300)) return -1;                /* singular */
+        if (!isfinite(best) || !(best > 1e-300)) return -1; /* singular ou não-finito */
 
         if (piv != col) {
             double complex tmp[2 * METATRON_DIM];
@@ -102,8 +102,15 @@ static int cmat_inv(int n, const double complex (*a)[METATRON_DIM],
         }
     }
 
-    for (int i = 0; i < n; i++)
-        for (int j = 0; j < n; j++) inv[i][j] = aug[i][n + j];
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            double complex val = aug[i][n + j];
+            if (!isfinite(creal(val)) || !isfinite(cimag(val))) {
+                return -1;
+            }
+            inv[i][j] = val;
+        }
+    }
     return 0;
 }
 
@@ -127,10 +134,16 @@ static void metatron_cube_refresh(MetatronCube *cube) {
     cube->handover = cabs(cube->psi[0]) * cabs(cube->psi[0]);
 }
 
-void metatron_cube_init(MetatronCube *cube, double dt, double gamma_b) {
-    assert(cube != NULL);
-    assert(dt > 0.0);
-    assert(gamma_b > 0.0);
+bool metatron_cube_init(MetatronCube *cube, double dt, double gamma_b) {
+    if (cube == NULL) {
+        return false;
+    }
+    memset(cube, 0, sizeof(*cube));
+    cube->initialized = false;
+
+    if (!isfinite(dt) || dt <= 0.0 || !isfinite(gamma_b) || gamma_b <= 0.0) {
+        return false;
+    }
 
     double complex H[METATRON_DIM][METATRON_DIM];
     double complex tempA[METATRON_DIM][METATRON_DIM];   /* I - i*(dt/2)*H_eff */
@@ -139,48 +152,77 @@ void metatron_cube_init(MetatronCube *cube, double dt, double gamma_b) {
     double complex U[METATRON_DIM][METATRON_DIM];
 
     metatron_build_hamiltonian(H);
-    for (int i = 0; i < METATRON_DIM; i++) H[i][i] += gamma_b;   /* H_eff */
+    for (int i = 0; i < METATRON_DIM; i++) {
+        H[i][i] += gamma_b;   /* H_eff */
+        if (!isfinite(creal(H[i][i])) || !isfinite(cimag(H[i][i]))) {
+            return false;
+        }
+    }
 
     double complex half_step = (dt / 2.0) * I;
+    if (!isfinite(creal(half_step)) || !isfinite(cimag(half_step))) {
+        return false;
+    }
     for (int i = 0; i < METATRON_DIM; i++) {
         for (int j = 0; j < METATRON_DIM; j++) {
-            tempA[i][j] = (i == j) ? 1.0 : 0.0;
-            tempB[i][j] = (i == j) ? 1.0 : 0.0;
-            tempA[i][j] -= half_step * H[i][j];
-            tempB[i][j] += half_step * H[i][j];
+            double complex term = half_step * H[i][j];
+            if (!isfinite(creal(term)) || !isfinite(cimag(term))) {
+                return false;
+            }
+            double complex diag = (i == j) ? 1.0 : 0.0;
+            tempA[i][j] = diag - term;
+            tempB[i][j] = diag + term;
+            if (!isfinite(creal(tempA[i][j])) || !isfinite(cimag(tempA[i][j])) ||
+                !isfinite(creal(tempB[i][j])) || !isfinite(cimag(tempB[i][j]))) {
+                return false;
+            }
         }
     }
 
     int rc = cmat_inv(METATRON_DIM, tempA, invA);
-    assert(rc == 0);
-    (void)rc;
+    if (rc != 0) {
+        return false;
+    }
     cmat_mul(METATRON_DIM, invA, tempB, U);
+    for (int i = 0; i < METATRON_DIM; i++) {
+        for (int j = 0; j < METATRON_DIM; j++) {
+            if (!isfinite(creal(U[i][j])) || !isfinite(cimag(U[i][j]))) {
+                return false;
+            }
+        }
+    }
 
-    memset(cube->U, 0, sizeof(cube->U));
     memcpy(cube->U, U, sizeof(U));
-    memset(cube->psi, 0, sizeof(cube->psi));
     cube->psi[0] = 1.0 + 0.0 * I;
     cube->dt = dt;
     cube->gamma_b = gamma_b;
     cube->steps = 0;
     metatron_cube_refresh(cube);
     cube->initialized = true;
+    return true;
 }
 
 /* Coloca um vetor unitário com |psi[0]|^2 = first_mag (para cenários de colapso). */
-void metatron_place_unit_state(MetatronCube *cube, double first_mag) {
-    assert(cube != NULL && cube->initialized);
-    assert(first_mag >= 0.0 && first_mag <= 1.0);
+bool metatron_place_unit_state(MetatronCube *cube, double first_mag) {
+    if (cube == NULL || !cube->initialized) {
+        return false;
+    }
+    if (!isfinite(first_mag) || first_mag < 0.0 || first_mag > 1.0) {
+        return false;
+    }
     memset(cube->psi, 0, sizeof(cube->psi));
     cube->psi[0] = sqrt(first_mag) + 0.0 * I;
     cube->psi[1] = sqrt(1.0 - first_mag) + 0.0 * I;
     cube->steps = 0;
     metatron_cube_refresh(cube);
+    return true;
 }
 
 /* Evolução in-place por passos: psi <- U^k psi (uma multiplicacao por passo). */
-void metatron_cube_evolve(MetatronCube *cube, uint32_t steps) {
-    assert(cube != NULL && cube->initialized);
+bool metatron_cube_evolve(MetatronCube *cube, uint32_t steps) {
+    if (cube == NULL || !cube->initialized) {
+        return false;
+    }
     double complex next[METATRON_DIM];
 
     for (uint32_t s = 0; s < steps; s++) {
@@ -193,22 +235,33 @@ void metatron_cube_evolve(MetatronCube *cube, uint32_t steps) {
         memcpy(cube->psi, next, sizeof(next));
     }
 
-    cube->steps += steps;
+    if (steps > UINT32_MAX - cube->steps) {
+        cube->steps = UINT32_MAX;
+    } else {
+        cube->steps += steps;
+    }
     metatron_cube_refresh(cube);
+    return true;
 }
 
 double metatron_cube_handover(const MetatronCube *cube) {
-    assert(cube != NULL);
+    if (cube == NULL || !cube->initialized) {
+        return 0.0;
+    }
     return cube->handover;
 }
 
 double metatron_cube_norm(const MetatronCube *cube) {
-    assert(cube != NULL);
+    if (cube == NULL || !cube->initialized) {
+        return 0.0;
+    }
     return cube->norm;
 }
 
 uint32_t metatron_cube_steps(const MetatronCube *cube) {
-    assert(cube != NULL);
+    if (cube == NULL || !cube->initialized) {
+        return 0U;
+    }
     return cube->steps;
 }
 
@@ -677,6 +730,43 @@ static void test_observer_zeno_shared_contract(void) {
     printf("✅ test_observer_zeno_shared_contract PASSED\n");
 }
 
+static void test_runtime_guards_overflow_and_step_saturation(void) {
+    /* Ponteiro NULL em todas as funções falha fechado sem abortar */
+    assert(metatron_cube_init(NULL, 0.001, 255.0) == false);
+    assert(metatron_place_unit_state(NULL, 0.5) == false);
+    assert(metatron_cube_evolve(NULL, 1U) == false);
+    assert(metatron_cube_handover(NULL) == 0.0);
+    assert(metatron_cube_norm(NULL) == 0.0);
+    assert(metatron_cube_steps(NULL) == 0U);
+
+    /* Overflow numérico em half_step * H deixa initialized = false e retorna false */
+    MetatronCube cube;
+    assert(metatron_cube_init(&cube, 1e308, 1e308) == false);
+    assert(cube.initialized == false);
+    assert(metatron_place_unit_state(&cube, 0.5) == false);
+    assert(metatron_cube_evolve(&cube, 1U) == false);
+    assert(metatron_cube_handover(&cube) == 0.0);
+    assert(metatron_cube_norm(&cube) == 0.0);
+    assert(metatron_cube_steps(&cube) == 0U);
+
+    /* Parâmetros inválidos retornam false */
+    assert(metatron_cube_init(&cube, 0.0, 1.0) == false);
+    assert(metatron_cube_init(&cube, -1.0, 1.0) == false);
+    assert(metatron_cube_init(&cube, NAN, 1.0) == false);
+    assert(metatron_cube_init(&cube, 0.001, INFINITY) == false);
+
+    /* Saturação de cube->steps em UINT32_MAX sem wrap-around */
+    assert(metatron_cube_init(&cube, 0.001, 255.0) == true);
+    assert(metatron_place_unit_state(&cube, -0.1) == false);
+    assert(metatron_place_unit_state(&cube, 1.1) == false);
+    assert(metatron_place_unit_state(&cube, NAN) == false);
+    cube.steps = UINT32_MAX - 1U;
+    assert(metatron_cube_evolve(&cube, 5U) == true);
+    assert(metatron_cube_steps(&cube) == UINT32_MAX);
+
+    printf("✅ test_runtime_guards_overflow_and_step_saturation PASSED\n");
+}
+
 int main(void) {
     printf("=== METATRON UNIT TESTS (K13, dt=0.001, gamma_b=255.0) ===\n");
     test_cayley_invert_roundtrip();
@@ -688,6 +778,7 @@ int main(void) {
     test_zeno_contract_handoff();
     test_lean_contract_validation();
     test_observer_zeno_shared_contract();
+    test_runtime_guards_overflow_and_step_saturation();
     printf("=== ALL METATRON TESTS PASSED ===\n");
     return 0;
 }

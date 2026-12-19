@@ -816,11 +816,12 @@ class SafetyKernelGate:
                 ratio=float(ratio),
                 entropy=float(entropy),
             )
+            dt_us_clamped = min(0xFFFFFFFF, max(0, int(dt_us)))
             out = self._lib.SafetyKernelSession_Step(
                 self._session_ptr,
                 state,
                 ctypes.c_double(float(time_ms)),
-                ctypes.c_uint32(max(0, int(dt_us))),
+                ctypes.c_uint32(dt_us_clamped),
             )
             status_code = int(out.status)
             status_name = SAFETY_STEP_STATUS_NAMES.get(status_code, f"UNKNOWN({status_code})")
