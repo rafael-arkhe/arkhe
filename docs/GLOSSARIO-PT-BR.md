@@ -182,10 +182,14 @@ Rótulos `τ` canônicos (alinhados a `AcalTauLabel` em `acal-ipc/v2`):
 
 Termos antropomórficos enganosos proibidos em interfaces e catálogos `pt-BR`:
 
+- `compreensão consciente`
+- `consciência emergente`
 - `consciência fenomenal ativa`
 - `CONSCIÊNCIA:`
+- `entendimento consciente`
 - `experiência subjetiva real`
 - `IA senciente`
+- `recuperação consciente`
 - `senciência ativa`
 - `senciência comprovada`
 - `sistema senciente`

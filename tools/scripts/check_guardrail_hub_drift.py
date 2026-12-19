@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Detect guardrail hub SHA drift and disabled CI parity across linked Arkhe repositories.
 
-Reads `.github/workflows/guardrail-audit.yml` from each linked repository listed
-in `tools/scripts/guardrail-hub-manifest.json` (either from local sibling
-checkouts or via the GitHub REST API) and verifies two conditions:
-1. The pinned `rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml@<sha>`
-   commit SHA (and optional `hub_ref` input) matches `arkhe` HEAD within the
-   allowed lag window (0 commits by default).
-2. `validate_ci_parity` is not set to `false`.
+Reads each reusable workflow caller listed in `tools/scripts/guardrail-hub-manifest.json`
+(such as `.github/workflows/guardrail-audit.yml` and `.github/workflows/ptbr-governance.yml`,
+either from local sibling checkouts or via the GitHub REST API) and verifies:
+1. The pinned `rafael-arkhe/arkhe/.github/workflows/<reusable>.yml@<sha>` commit SHA
+   (and optional ref input such as `hub_ref` or `glossary_ref`) matches `arkhe` HEAD
+   within the allowed lag window (0 commits by default).
+2. `validate_ci_parity` is not set to `false` when parity checking is enabled for the workflow.
 
 Uses only the Python 3.10+ standard library.
 """
@@ -45,6 +45,74 @@ class DriftFinding:
     file: str
     line: int
     message: str
+
+
+@dataclass(frozen=True)
+class WorkflowSpec:
+    workflow_path: str
+    reusable_workflow: str
+    hub_paths: tuple[str, ...]
+    ref_input: str = "hub_ref"
+    check_ci_parity: bool = True
+
+
+def _load_workflow_specs(
+    manifest: dict[str, object],
+    cli_hub_paths: list[str] | None,
+) -> list[WorkflowSpec]:
+    raw_workflows = manifest.get("workflows")
+    specs: list[WorkflowSpec] = []
+    if isinstance(raw_workflows, list) and raw_workflows:
+        for entry in raw_workflows:
+            if not isinstance(entry, dict):
+                continue
+            raw_paths = (
+                cli_hub_paths
+                if cli_hub_paths is not None
+                else entry.get("hub_paths", list(DEFAULT_HUB_PATHS))
+            )
+            paths = tuple(str(p).strip() for p in raw_paths if str(p).strip())
+            specs.append(
+                WorkflowSpec(
+                    workflow_path=str(
+                        entry.get("workflow_path", ".github/workflows/guardrail-audit.yml")
+                    ),
+                    reusable_workflow=str(
+                        entry.get(
+                            "reusable_workflow",
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+                        )
+                    ),
+                    hub_paths=paths,
+                    ref_input=str(entry.get("ref_input", "hub_ref")),
+                    check_ci_parity=bool(entry.get("check_ci_parity", True)),
+                )
+            )
+        if specs:
+            return specs
+
+    raw_paths = (
+        cli_hub_paths
+        if cli_hub_paths is not None
+        else manifest.get("hub_paths", list(DEFAULT_HUB_PATHS))
+    )
+    paths = tuple(str(p).strip() for p in raw_paths if str(p).strip())
+    return [
+        WorkflowSpec(
+            workflow_path=str(
+                manifest.get("workflow_path", ".github/workflows/guardrail-audit.yml")
+            ),
+            reusable_workflow=str(
+                manifest.get(
+                    "reusable_workflow",
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+                )
+            ),
+            hub_paths=paths,
+            ref_input=str(manifest.get("ref_input", "hub_ref")),
+            check_ci_parity=bool(manifest.get("check_ci_parity", True)),
+        )
+    ]
 
 
 def _strip_scalar(raw: str) -> str:
@@ -200,15 +268,22 @@ def inspect_workflow_text(
     hub_repo_root: Path | None = None,
     required_hub_sha: str | None = None,
     hub_paths: list[str] | None = None,
+    ref_input: str = "hub_ref",
+    check_ci_parity: bool = True,
 ) -> list[DriftFinding]:
-    """Validate a single repository's `guardrail-audit.yml` against hub target SHA and parity."""
+    """Validate a single repository workflow against hub target SHA and parity."""
     findings: list[DriftFinding] = []
     uses_sha: str | None = None
     uses_line = 1
-    hub_ref_val: str | None = None
-    hub_ref_line = 1
+    ref_input_val: str | None = None
+    ref_input_line = 1
     parity_val: str | None = None
     parity_line = 1
+    ref_input_re = (
+        HUB_REF_RE
+        if ref_input == "hub_ref"
+        else re.compile(rf"^\s*{re.escape(ref_input)}\s*:\s*([^#\n]+)")
+    )
 
     for idx, line in enumerate(text.splitlines(), start=1):
         uses_match = USES_RE.match(line)
@@ -217,16 +292,18 @@ def inspect_workflow_text(
             uses_line = idx
             continue
 
-        hub_ref_match = HUB_REF_RE.match(line)
-        if hub_ref_match:
-            hub_ref_val = _strip_scalar(hub_ref_match.group(1))
-            hub_ref_line = idx
-            continue
+        if ref_input:
+            ref_input_match = ref_input_re.match(line)
+            if ref_input_match:
+                ref_input_val = _strip_scalar(ref_input_match.group(1))
+                ref_input_line = idx
+                continue
 
-        parity_match = VALIDATE_CI_PARITY_RE.match(line)
-        if parity_match:
-            parity_val = _strip_scalar(parity_match.group(1)).lower()
-            parity_line = idx
+        if check_ci_parity:
+            parity_match = VALIDATE_CI_PARITY_RE.match(line)
+            if parity_match:
+                parity_val = _strip_scalar(parity_match.group(1)).lower()
+                parity_line = idx
 
     if uses_sha is None:
         findings.append(
@@ -281,32 +358,34 @@ def inspect_workflow_text(
                 )
             )
 
-    if hub_ref_val is not None:
-        if not SHA40_RE.match(hub_ref_val):
+    if ref_input_val is not None:
+        if not SHA40_RE.match(ref_input_val):
             findings.append(
                 DriftFinding(
                     repo=repo,
                     category="non-sha-pin",
                     file=workflow_path,
-                    line=hub_ref_line,
-                    message=(f"Repository '{repo}' sets non-40-char hub_ref '{hub_ref_val}'."),
+                    line=ref_input_line,
+                    message=(
+                        f"Repository '{repo}' sets non-40-char {ref_input} '{ref_input_val}'."
+                    ),
                 )
             )
-        elif hub_ref_val != uses_sha:
+        elif ref_input_val != uses_sha:
             findings.append(
                 DriftFinding(
                     repo=repo,
                     category="hub-ref-mismatch",
                     file=workflow_path,
-                    line=hub_ref_line,
+                    line=ref_input_line,
                     message=(
-                        f"Repository '{repo}' sets hub_ref '{hub_ref_val}' which does not match "
+                        f"Repository '{repo}' sets {ref_input} '{ref_input_val}' which does not match "
                         f"uses SHA '{uses_sha}'."
                     ),
                 )
             )
 
-    if parity_val == "false":
+    if check_ci_parity and parity_val == "false":
         findings.append(
             DriftFinding(
                 repo=repo,
@@ -392,17 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path = Path(args.manifest).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    reusable_workflow = manifest.get(
-        "reusable_workflow",
-        "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
-    )
-    workflow_path = manifest.get("workflow_path", ".github/workflows/guardrail-audit.yml")
-    raw_hub_paths = (
-        args.hub_paths
-        if args.hub_paths is not None
-        else manifest.get("hub_paths", list(DEFAULT_HUB_PATHS))
-    )
-    hub_paths = [str(p).strip() for p in raw_hub_paths if str(p).strip()]
+    workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
+    is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
@@ -418,12 +488,20 @@ def main(argv: list[str] | None = None) -> int:
         hub_sha = _resolve_hub_sha(repo_root, args.hub_ref)
 
     hub_repo_root = repo_root if (repo_root / ".git").exists() else None
-    if hub_repo_root is not None:
-        required_hub_sha, path_filter_active = _resolve_required_hub_sha(
-            hub_repo_root, hub_sha, hub_paths
-        )
-    else:
-        required_hub_sha, path_filter_active = hub_sha, False
+    resolved_specs: list[tuple[WorkflowSpec, str, bool]] = []
+    combined_hub_paths: list[str] = []
+    for spec in workflow_specs:
+        spec_paths = list(spec.hub_paths)
+        for p in spec_paths:
+            if p not in combined_hub_paths:
+                combined_hub_paths.append(p)
+        if hub_repo_root is not None:
+            req_sha, filter_active = _resolve_required_hub_sha(hub_repo_root, hub_sha, spec_paths)
+        else:
+            req_sha, filter_active = hub_sha, False
+        resolved_specs.append((spec, req_sha, filter_active))
+
+    required_hub_sha = resolved_specs[0][1] if resolved_specs else hub_sha
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     findings: list[DriftFinding] = []
@@ -432,44 +510,62 @@ def main(argv: list[str] | None = None) -> int:
     for repo_entry in manifest.get("repositories", []):
         repo_full = repo_entry["repo"]
         checked_repos.append(repo_full)
-        wf_path = repo_entry.get("workflow_path", workflow_path)
-        text, err = _load_workflow_text(
-            repo_entry=repo_entry,
-            workflow_path=wf_path,
-            workspace_root=workspace_root,
-            source=args.source,
-            token=token,
-        )
-        if err is not None or text is None:
-            findings.append(
-                DriftFinding(
+        for spec, spec_required_sha, spec_filter_active in resolved_specs:
+            wf_path = (
+                repo_entry.get("workflow_path", spec.workflow_path)
+                if is_legacy_single
+                else spec.workflow_path
+            )
+            text, err = _load_workflow_text(
+                repo_entry=repo_entry,
+                workflow_path=wf_path,
+                workspace_root=workspace_root,
+                source=args.source,
+                token=token,
+            )
+            if err is not None or text is None:
+                findings.append(
+                    DriftFinding(
+                        repo=repo_full,
+                        category="fetch-error",
+                        file=wf_path,
+                        line=1,
+                        message=err or f"Unable to load '{wf_path}' for '{repo_full}'.",
+                    )
+                )
+                continue
+
+            findings.extend(
+                inspect_workflow_text(
                     repo=repo_full,
-                    category="fetch-error",
-                    file=wf_path,
-                    line=1,
-                    message=err or f"Unable to load '{wf_path}' for '{repo_full}'.",
+                    workflow_path=wf_path,
+                    text=text,
+                    reusable_workflow=spec.reusable_workflow,
+                    hub_sha=hub_sha,
+                    max_lag_commits=max_lag,
+                    hub_repo_root=hub_repo_root,
+                    required_hub_sha=spec_required_sha,
+                    hub_paths=list(spec.hub_paths) if spec_filter_active else None,
+                    ref_input=spec.ref_input,
+                    check_ci_parity=spec.check_ci_parity,
                 )
             )
-            continue
-
-        findings.extend(
-            inspect_workflow_text(
-                repo=repo_full,
-                workflow_path=wf_path,
-                text=text,
-                reusable_workflow=reusable_workflow,
-                hub_sha=hub_sha,
-                max_lag_commits=max_lag,
-                hub_repo_root=hub_repo_root,
-                required_hub_sha=required_hub_sha,
-                hub_paths=hub_paths if path_filter_active else None,
-            )
-        )
 
     report = {
         "hub_sha": hub_sha,
         "required_hub_sha": required_hub_sha,
-        "hub_paths": hub_paths,
+        "hub_paths": combined_hub_paths,
+        "workflows": [
+            {
+                "workflow_path": spec.workflow_path,
+                "reusable_workflow": spec.reusable_workflow,
+                "ref_input": spec.ref_input,
+                "check_ci_parity": spec.check_ci_parity,
+                "hub_paths": list(spec.hub_paths),
+                "required_hub_sha": spec_required_sha,
+            }
+            for spec, spec_required_sha, _ in resolved_specs
+        ],
         "max_lag_commits": max_lag,
         "checked_repositories": checked_repos,
         "violation_count": len(findings),

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EN } from '../i18n/en';
@@ -7,12 +8,14 @@ import {
   type BatchOvbExportEntry,
   buildBatchOvbReportFilename,
   buildExportFilename,
+  buildVerifiableDiagnosticBundle,
+  canonicalizeJson,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
   downloadBatchOvbReportSarif,
-  formatCliOvbJson,
   formatOvbSarif,
   formatReceiptsCsv,
+  resolveOvbTau,
   type SarifLog,
   serializeBatchOvbReportToCliJson,
   serializeBatchOvbReportToCsv,
@@ -22,6 +25,7 @@ import {
   toCliBatchOvbReport,
   toCliOvbReport,
   toOvbSarifLog,
+  VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
 } from './ovb-export';
 import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
@@ -121,9 +125,51 @@ describe('ovb-export utilities', () => {
     expect(cli.receipts[0]?.blake3_hex).toBe(SAMPLE_REPORT.receipts[0]?.blake3Hex);
     expect(cli.receipts[0]?.expected_blake3_hex).toBe(SAMPLE_REPORT.receipts[0]?.expectedBlake3Hex);
 
-    const json = formatCliOvbJson(SAMPLE_REPORT);
+    const json = JSON.stringify(cli, null, 2);
     const reparsed = parseOvbReport(json);
     expect(reparsed).toEqual(SAMPLE_REPORT);
+  });
+
+  it('builds deterministic VerifiableDiagnosticBundle with epistemic_state and canonical SHA-256 bundle_digest', () => {
+    const generatedAt = '2026-12-19T12:00:00.000Z';
+    const bundle = buildVerifiableDiagnosticBundle({
+      report: SAMPLE_REPORT,
+      isTampered: true,
+      generatedAt,
+    });
+
+    expect(bundle.schema_version).toBe(VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION);
+    expect(bundle.generated_at).toBe(generatedAt);
+    expect(bundle.epistemic_state).toEqual({
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'Digest mismatch on receipts/04.cbor',
+    });
+    expect(bundle.ovb_payload).toEqual(toCliOvbReport(SAMPLE_REPORT));
+    expect(bundle.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+
+    const { bundle_digest, ...unsignedBundle } = bundle;
+    const expectedDigest = createHash('sha256')
+      .update(canonicalizeJson(unsignedBundle), 'utf8')
+      .digest('hex');
+    expect(bundle_digest).toBe(expectedDigest);
+
+    // Policy violation maps to HIPÓTESE degraded state
+    const policyState = resolveOvbTau(
+      { ...SAMPLE_REPORT, ok: false, verdictKind: 'policy_violation', error: null },
+      false,
+    );
+    expect(policyState.tau).toBe('HIPÓTESE');
+    expect(policyState.degraded).toBe(true);
+    expect(policyState.reason.length).toBeGreaterThan(0);
+
+    // Untrusted signer maps to REPORTADO non-degraded state
+    const untrustedState = resolveOvbTau(
+      { ...SAMPLE_REPORT, ok: false, verdictKind: 'untrusted_signer', error: null },
+      false,
+    );
+    expect(untrustedState.tau).toBe('REPORTADO');
+    expect(untrustedState.degraded).toBe(false);
   });
 
   it('exports signer_public_key and signer_key_fingerprint in CLI JSON and SARIF metadata', () => {
@@ -140,7 +186,7 @@ describe('ovb-export utilities', () => {
     const cli = toCliOvbReport(reportWithSigner);
     expect(cli.metadata.signer_public_key).toBe(signerPublicKey);
     expect(cli.metadata.signer_key_fingerprint).toBe(signerKeyFingerprint);
-    expect(parseOvbReport(formatCliOvbJson(reportWithSigner))).toEqual(reportWithSigner);
+    expect(parseOvbReport(JSON.stringify(cli, null, 2))).toEqual(reportWithSigner);
 
     const sarif = toOvbSarifLog(reportWithSigner, 'signed.ovb');
     expect(sarif.runs[0]?.invocations[0]?.properties.signerKeyFingerprint).toBe(
@@ -192,8 +238,13 @@ describe('ovb-export utilities', () => {
       '99. Unknown phase',
     ]);
 
-    // With EN catalog via formatCliOvbJson.
-    const enReparsed = parseOvbReport(formatCliOvbJson(reportWithAfir, EN));
+    // With EN catalog via buildVerifiableDiagnosticBundle.
+    const enBundle = buildVerifiableDiagnosticBundle({
+      report: reportWithAfir,
+      isTampered: false,
+      catalog: EN,
+    });
+    const enReparsed = parseOvbReport(JSON.stringify(enBundle.ovb_payload));
     expect(enReparsed?.phases.map((p) => p.label)).toEqual([
       EN.app.ovb.phases.zip_parse,
       EN.app.ovb.phases.file_integrity,

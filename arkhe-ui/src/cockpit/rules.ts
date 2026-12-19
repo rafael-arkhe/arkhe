@@ -10,6 +10,23 @@ export const TAU = Object.freeze([
 ] as const);
 export type Tau = (typeof TAU)[number];
 
+export const COCKPIT_OOD_OPERATIONAL_MODES = Object.freeze([
+  'nominal',
+  'ood-hold',
+  'recovering',
+] as const);
+export type CockpitOodOperationalMode = (typeof COCKPIT_OOD_OPERATIONAL_MODES)[number];
+
+export interface CockpitOodModeDescriptor {
+  readonly mode: CockpitOodOperationalMode;
+  readonly label: string;
+  readonly blocksAutonomousActions: boolean;
+  readonly allowsConfirmedTau: boolean;
+  readonly bannerTitle: string | null;
+  readonly bannerSummary: string | null;
+  readonly recoverySteps: readonly string[];
+}
+
 export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9';
 
 export interface LayerDefinition {
@@ -75,7 +92,11 @@ export interface Evidence {
   readonly detail?: string;
 }
 
-export type GateReasonCode = 'evidence-missing' | 'incomplete' | 'refuted' | 'pending';
+export type GateReasonCode = 'evidence-missing' | 'incomplete' | 'refuted' | 'pending' | 'ood-hold';
+
+export interface GateStateOptions {
+  readonly operationalMode?: CockpitOodOperationalMode;
+}
 
 export interface GateReasonParams {
   readonly detail?: string;
@@ -99,6 +120,8 @@ export interface CockpitCopy {
   readonly tauPrefix: string;
   readonly tauLabels: Readonly<Record<Tau, string>>;
   readonly tauDegradedLabel?: string;
+  readonly oodModeLabels?: Readonly<Record<CockpitOodOperationalMode, string>>;
+  readonly oodHoldGateReason?: string;
   readonly triadTitles: Readonly<Record<TriadKind, string>>;
   readonly layerStackLabel: string;
   readonly layerNames: Readonly<Record<string, string>>;
@@ -112,9 +135,10 @@ export interface CockpitCopy {
 }
 
 export type CockpitCopyOverrides = Partial<
-  Omit<CockpitCopy, 'tauLabels' | 'triadTitles' | 'layerNames' | 'verdictLabels'>
+  Omit<CockpitCopy, 'tauLabels' | 'oodModeLabels' | 'triadTitles' | 'layerNames' | 'verdictLabels'>
 > & {
   readonly tauLabels?: Partial<Record<Tau, string>>;
+  readonly oodModeLabels?: Partial<Record<CockpitOodOperationalMode, string>>;
   readonly triadTitles?: Partial<Record<TriadKind, string>>;
   readonly layerNames?: Partial<Record<string, string>>;
   readonly verdictLabels?: Partial<Record<ProofVerdictStatus, string>>;
@@ -143,6 +167,12 @@ export const DEFAULT_COCKPIT_COPY: Readonly<CockpitCopy> = Object.freeze({
     'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
   }),
   tauDegradedLabel: 'ACAL degradado',
+  oodModeLabels: Object.freeze({
+    nominal: 'Nominal',
+    'ood-hold': 'OOD-HOLD',
+    recovering: 'Recuperando',
+  }),
+  oodHoldGateReason: 'Bloqueado em OOD-HOLD: ações autônomas pausadas fora do envelope validado',
   triadTitles: Object.freeze({
     integrity: 'Integridade',
     authority: 'Autoridade',
@@ -205,6 +235,15 @@ export function resolveCockpitCopy(overrides?: CockpitCopyOverrides): CockpitCop
     tauPrefix: overrides.tauPrefix ?? DEFAULT_COCKPIT_COPY.tauPrefix,
     tauLabels: { ...DEFAULT_COCKPIT_COPY.tauLabels, ...overrides.tauLabels },
     tauDegradedLabel: overrides.tauDegradedLabel ?? DEFAULT_COCKPIT_COPY.tauDegradedLabel,
+    oodModeLabels: overrides.oodModeLabels
+      ? {
+          ...(DEFAULT_COCKPIT_COPY.oodModeLabels as Readonly<
+            Record<CockpitOodOperationalMode, string>
+          >),
+          ...overrides.oodModeLabels,
+        }
+      : DEFAULT_COCKPIT_COPY.oodModeLabels,
+    oodHoldGateReason: overrides.oodHoldGateReason ?? DEFAULT_COCKPIT_COPY.oodHoldGateReason,
     triadTitles: { ...DEFAULT_COCKPIT_COPY.triadTitles, ...overrides.triadTitles },
     layerStackLabel: overrides.layerStackLabel ?? DEFAULT_COCKPIT_COPY.layerStackLabel,
     layerNames: mergeLayerNames(DEFAULT_COCKPIT_COPY.layerNames, overrides.layerNames),
@@ -235,6 +274,83 @@ export const LAYERS: readonly LayerDefinition[] = Object.freeze([
 
 export function isTau(value: unknown): value is Tau {
   return typeof value === 'string' && (TAU as readonly string[]).includes(value);
+}
+
+export function isCockpitOodOperationalMode(value: unknown): value is CockpitOodOperationalMode {
+  return (
+    typeof value === 'string' &&
+    (COCKPIT_OOD_OPERATIONAL_MODES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Resolve o modo operacional graduado (`nominal | ood-hold | recovering`).
+ * Valores desconhecidos explícitos falham fechado para `ood-hold`; o sinalizador
+ * legado `degraded: true` mapeia para `ood-hold`.
+ */
+export function resolveCockpitOodOperationalMode(
+  mode?: unknown,
+  degraded?: boolean,
+): CockpitOodOperationalMode {
+  if (isCockpitOodOperationalMode(mode)) return mode;
+  if (mode !== undefined && mode !== null) return 'ood-hold';
+  return degraded === true ? 'ood-hold' : 'nominal';
+}
+
+/**
+ * Impede simular certeza `CONFIRMADO` fora do modo `nominal` validado.
+ */
+export function effectiveTauForOperationalMode(tau: Tau, mode: CockpitOodOperationalMode): Tau {
+  if (mode === 'nominal') return tau;
+  return tau === 'CONFIRMADO' ? 'HIPÓTESE' : tau;
+}
+
+const OOD_MODE_DESCRIPTORS: Readonly<Record<CockpitOodOperationalMode, CockpitOodModeDescriptor>> =
+  Object.freeze({
+    nominal: Object.freeze({
+      mode: 'nominal',
+      label: 'Nominal',
+      blocksAutonomousActions: false,
+      allowsConfirmedTau: true,
+      bannerTitle: null,
+      bannerSummary: null,
+      recoverySteps: Object.freeze([]),
+    }),
+    'ood-hold': Object.freeze({
+      mode: 'ood-hold',
+      label: 'OOD-HOLD',
+      blocksAutonomousActions: true,
+      allowsConfirmedTau: false,
+      bannerTitle: 'OOD-HOLD — ações autônomas pausadas',
+      bannerSummary:
+        'O agente pausou ações autônomas porque o runtime detectou operação fora do envelope validado. Nenhuma ação crítica será executada até a verificação e recuperação do envelope.',
+      recoverySteps: Object.freeze([
+        'Inspecione a telemetria e as evidências do desvio fora do envelope validado.',
+        'Confirme o retorno ao domínio validado e a integridade das camadas L0–L9.',
+        'Aguarde a transição para Recuperando e nova validação antes de retomar ações autônomas.',
+      ]),
+    }),
+    recovering: Object.freeze({
+      mode: 'recovering',
+      label: 'Recuperando',
+      blocksAutonomousActions: false,
+      allowsConfirmedTau: false,
+      bannerTitle: 'Recuperando — validação intermediária em andamento',
+      bannerSummary:
+        'O runtime está retornando ao envelope validado em modo intermediário. O estado epistêmico permanece provisório (HIPÓTESE) até a conclusão integral das verificações.',
+      recoverySteps: Object.freeze([
+        'Acompanhe a revalidação das etapas de prova e do quórum antes de tratar o estado como Nominal.',
+      ]),
+    }),
+  });
+
+/**
+ * Retorna a descrição pura em `pt-BR` e as garantias operacionais de cada modo OOD.
+ */
+export function describeCockpitOodOperationalMode(
+  mode: CockpitOodOperationalMode,
+): CockpitOodModeDescriptor {
+  return OOD_MODE_DESCRIPTORS[resolveCockpitOodOperationalMode(mode)];
 }
 
 /**
@@ -328,10 +444,23 @@ const BLOCK_KIND_REASON_CODE: Record<GateBlockKind, Exclude<GateReasonCode, 'evi
 };
 
 /**
- * Gate de ação. Somente `{ ok: true }` habilita; qualquer outro caso produz
- * bloqueio tipado. Não há parâmetro de bypass por design.
+ * Gate de ação. Somente `{ ok: true }` fora de `ood-hold` habilita; qualquer outro
+ * caso produz bloqueio tipado. Não há parâmetro de bypass por design.
  */
-export function gateState(evidence: Evidence | null | undefined): GateState {
+export function gateState(
+  evidence: Evidence | null | undefined,
+  options?: GateStateOptions,
+): GateState {
+  if (options?.operationalMode === 'ood-hold') {
+    const detail = 'ood-hold';
+    return {
+      enabled: false,
+      reason: `Refuted{${detail}}`,
+      reasonCode: 'ood-hold',
+      reasonParams: { detail },
+      reasonDetail: { kind: 'Refuted', detail },
+    };
+  }
   if (evidence && evidence.ok === true) {
     return {
       enabled: true,
