@@ -116,6 +116,70 @@ jobs:
         findings = self._audit_yaml("release.yml", wf)
         self.assertEqual([f.rule for f in findings], ["release-cancel-in-progress"])
 
+    def test_workflow_call_unprefixed_concurrency_group_fails(self) -> None:
+        wf = """\
+name: Reusable Guard
+on:
+  workflow_call:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo audit
+"""
+        findings = self._audit_yaml("reusable-guard.yml", wf)
+        self.assertEqual([f.rule for f in findings], ["reusable-concurrency-collision"])
+
+    def test_workflow_call_quoted_and_inline_unprefixed_concurrency_group_fails(self) -> None:
+        wf = """\
+name: Inline Reusable
+on: [push, workflow_call]
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo audit
+"""
+        findings = self._audit_yaml("inline-reusable.yml", wf)
+        self.assertEqual([f.rule for f in findings], ["reusable-concurrency-collision"])
+
+    def test_workflow_call_prefixed_concurrency_group_passes(self) -> None:
+        wf_static_prefix = """\
+name: Reusable Prefixed
+on:
+  workflow_call:
+concurrency:
+  group: reusable-ci-supply-chain-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo audit
+"""
+        wf_with_workflow_suffix = """\
+name: Reusable Prefixed With Workflow
+on:
+  workflow_call:
+concurrency:
+  group: reusable-guard-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo audit
+"""
+        self.assertEqual(self._audit_yaml("reusable-prefixed.yml", wf_static_prefix), [])
+        self.assertEqual(self._audit_yaml("reusable-prefixed-wf.yml", wf_with_workflow_suffix), [])
+
     def test_reusable_workflow_guard_wires_hygiene_checker(self) -> None:
         guard_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-guard.yml"
         legacy_path = REPO_ROOT / ".github" / "workflows" / "reusable-workflow-hygiene.yml"
