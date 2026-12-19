@@ -1,12 +1,31 @@
 {
   "hub_repo": "rafael-arkhe/arkhe",
-  "workflow_path": ".github/workflows/guardrail-audit.yml",
-  "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
-  "hub_paths": [
-    ".github/workflows/reusable-guardrail-audit.yml",
-    "tools/scripts/audit_guardrails.py"
-  ],
   "max_lag_commits": 0,
+  "workflows": [
+    {
+      "workflow_path": ".github/workflows/guardrail-audit.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+      "ref_input": "hub_ref",
+      "check_ci_parity": true,
+      "hub_paths": [
+        ".github/workflows/reusable-guardrail-audit.yml",
+        "tools/scripts/audit_guardrails.py"
+      ]
+    },
+    {
+      "workflow_path": ".github/workflows/ptbr-governance.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml",
+      "ref_input": "glossary_ref",
+      "check_ci_parity": false,
+      "hub_paths": [
+        ".github/workflows/reusable-ptbr-guard.yml",
+        "tools/scripts/ptbr_guard.py",
+        "governance/ptbr-glossary.v1.json",
+        "governance/ptbr-glossary.schema.json",
+        "governance/ptbr-guard-config.schema.json"
+      ]
+    }
+  ],
   "repositories": [
     {
       "repo": "rafael-arkhe/arkhe-chain",
