@@ -1131,3 +1131,16 @@ def test_garak_bridge_fail_closed_on_nonzero_exit_and_missing_score(monkeypatch)
     assert rep_ok.probes_passed == 1
     assert rep_ok.risk_score == pytest.approx(0.0)
     assert rep_ok.findings[0].score == pytest.approx(0.1)
+
+
+def test_safety_kernel_gate_saturates_dt_us_above_u32_max():
+    """SafetyKernelGate.step satura dt_us > UINT32_MAX em 0xFFFFFFFF sem truncar 2**32 para 0."""
+    gate = SafetyKernelGate()
+
+    # dt_us = 2**32 não pode truncar módulo 2^32 para 0 e pular Coherence_Evolve (fail-open).
+    res = gate.step(0.85, 1.0, 0.85, 0.15, time_ms=1.0, dt_us=2**32)
+    assert res["status"] == "VETO_RECOVERED"
+    assert res["veto_count"] == 1
+    assert res["measurement_count"] == 1
+    assert gate.veto_count == 1
+

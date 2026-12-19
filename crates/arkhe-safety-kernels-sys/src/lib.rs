@@ -86,6 +86,22 @@ pub enum SafetyVetoStatus {
     Failed = 2,
 }
 
+/// Contrato V2 de retorno de veto (`ObsVetoStatus` em `observador_primordial.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObsVetoStatus {
+    Failed = 0,
+    Restored = 1,
+    AlreadyCoherent = 2,
+}
+
+/// Contexto V2 para integração com `Zeno_VetoBridge` (`ZenoVetoContext` em `zeno_veto.h`).
+#[repr(C)]
+pub struct ZenoVetoContext {
+    pub zeno: *mut ZenoState,
+    pub dt_us: u32,
+}
+
 /// Status de retorno de um passo da sessão unificada (`SafetyStepStatus` em `safety_kernel_contract.h`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +217,7 @@ pub mod ffi {
         pub fn Zeno_IsWatchdogTripped(zeno: *const ZenoState) -> bool;
         pub fn Zeno_GetMeasurementCount(zeno: *const ZenoState) -> u64;
         pub fn Zeno_GetVetoCount(zeno: *const ZenoState) -> u64;
+        pub fn Zeno_VetoBridge(ctx: *mut c_void, state: *mut CoherenceState) -> ObsVetoStatus;
 
         // observador_primordial.c
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);

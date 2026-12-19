@@ -1449,6 +1449,38 @@ void test_continue_cycles_fails_closed_when_reentrant_processing_busy(void) {
     printf("✅ test_continue_cycles_fails_closed_when_reentrant_processing_busy PASSED\n");
 }
 
+void test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+    assert(Zeno_Measure(&zeno, &coh, 0U) == false);
+
+    uint64_t prev_meas = Zeno_GetMeasurementCount(&zeno);
+    assert(SAFETY_PROCESSING_TRY_ACQUIRE(&zeno.is_processing) == true);
+
+    /* Zeno_EvaluateVeto sob contenção deve falhar fechado e zerar *coh */
+    CoherenceState eval_probe = { .phi_c = 0.85, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
+    assert(Zeno_EvaluateVeto(&zeno, &eval_probe) == SAFETY_VETO_FAILED);
+    assert(Zeno_GetMeasurementCount(&zeno) == prev_meas);
+    assert(eval_probe.phi_c == 0.0 &&
+           eval_probe.phi_delta == 1.0 &&
+           eval_probe.ratio == 0.0 &&
+           eval_probe.entropy == 1.0);
+
+    /* Zeno_VetoBridge sob contenção deve falhar fechado e zerar *state */
+    ZenoVetoContext vctx = { .zeno = &zeno, .dt_us = 10U };
+    CoherenceState bridge_probe = { .phi_c = 0.85, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
+    assert(Zeno_VetoBridge(&vctx, &bridge_probe) == OBS_VETO_FAILED);
+    assert(Zeno_GetMeasurementCount(&zeno) == prev_meas);
+    assert(bridge_probe.phi_c == 0.0 &&
+           bridge_probe.phi_delta == 1.0 &&
+           bridge_probe.ratio == 0.0 &&
+           bridge_probe.entropy == 1.0);
+
+    SAFETY_PROCESSING_RELEASE(&zeno.is_processing);
+    printf("✅ test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention PASSED\n");
+}
+
 int main(void) {
     printf("=== ZENO VETO UNIT TESTS ===\n");
     test_zeno_init();
@@ -1476,6 +1508,7 @@ int main(void) {
     test_run_cycles_preserves_watchdog_and_thresholds();
     test_measure_returns_true_on_exact_watchdog_trip_cycle();
     test_continue_cycles_fails_closed_when_reentrant_processing_busy();
+    test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }
