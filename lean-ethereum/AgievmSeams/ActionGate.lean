@@ -22,11 +22,21 @@ structure SignatureCheck where
   signatureValid : Bool
   deriving Repr, DecidableEq, BEq
 
-/-- Estado de atestação de confiança para decaimento monotônico
-    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L724-L749`). -/
+/-- Rótulos epistêmicos `τ` alinhados a `ActionGate.sol:L167-171`
+    (`TAU_CONFIRMADO..TAU_NAO_ENCONTRADO`). -/
+def tauConfirmado : Nat := 0
+def tauReportado : Nat := 1
+def tauDerivado : Nat := 2
+def tauHipotese : Nat := 3
+def tauNaoEncontrado : Nat := 4
+
+/-- Estado de atestação de confiança para decaimento monotônico e disciplina epistêmica `τ`
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L1021-L1033`). -/
 structure TrustCheck where
   enforcementEnabled : Bool
   attested : Bool
+  evidenceDigestNonZero : Bool := true
+  tauLabel : Nat := 0
   lastVerifiedAt : Nat
   decayLambda : Nat
   effectiveTrust : Nat
