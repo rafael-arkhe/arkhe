@@ -59,6 +59,8 @@ export const WASM_RELEASE_PROFILE = 'wasm-release';
 export const WASM_OPT_FLAGS = [
   '-Oz',
   '--strip-debug',
+  '--strip-producers',
+  '--converge',
   '--enable-bulk-memory',
   '--enable-nontrapping-float-to-int',
   '--enable-sign-ext',
