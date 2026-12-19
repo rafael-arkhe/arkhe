@@ -32,6 +32,19 @@ SEAM_S6_CODES = (
     "REJECTED_AXIOMATIC_INVARIANT",
     "REJECTED_SEAM_S6_UNAVAILABLE",
 )
+SYNCED_11_REASON_CODES = (
+    "REJECTED_POLICY_SCOPE_MISMATCH",
+    "REJECTED_GAS_LIMIT_EXCEEDED",
+    "REJECTED_HTN_STEP_OUT_OF_ORDER",
+    "REJECTED_HTN_PARENT_NOT_ANCHORED",
+    "REJECTED_HTN_VERIFIER_UNSET",
+    "REJECTED_HTN_INVALID_PLAN",
+    "REJECTED_MISSING_ABLATION_EVIDENCE",
+    "REJECTED_ABLATION_NOT_SIGNIFICANT",
+    "REJECTED_SEAM_S7_REVOKED",
+    "REJECTED_INVALID_INFERENCE_RECEIPT",
+    "REJECTED_MODEL_WEIGHTS_MISMATCH",
+)
 
 
 def _run_parity(
@@ -426,15 +439,22 @@ class TestAgievmSeamsParity(unittest.TestCase):
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            seams_codes = manifest_data["seams"]["reason_codes"]
+            self.assertEqual(len(seams_codes), 75)
+            for code in SYNCED_11_REASON_CODES:
+                self.assertIn(code, seams_codes)
+
             chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+            self.assertIn("75/75 códigos Solidity", ok_proc.stdout)
 
-            # Inject an unmapped Solidity decision code and verify exit code 1.
+            # Injetar código Solidity não mapeado deve falhar com exit code 1.
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
+            original_rc_sol = rc_sol.read_text(encoding="utf-8")
             rc_sol.write_text(
-                rc_sol.read_text(encoding="utf-8").replace(
+                original_rc_sol.replace(
                     "}",
                     '    bytes32 internal constant REJECTED_UNMAPPED_DRIFT = keccak256("REJECTED_UNMAPPED_DRIFT");\n}\n',
                 ),
@@ -443,6 +463,159 @@ class TestAgievmSeamsParity(unittest.TestCase):
             drift_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(drift_proc.returncode, 1)
             self.assertIn("REJECTED_UNMAPPED_DRIFT", drift_proc.stderr)
+            rc_sol.write_text(original_rc_sol, encoding="utf-8")
+
+            # Remover qualquer um dos 11 novos códigos em Lean ou Solidity deve falhar.
+            rc_lean = seams_dir / "ReasonCodes.lean"
+            original_rc_lean = rc_lean.read_text(encoding="utf-8")
+            for code in SYNCED_11_REASON_CODES:
+                with self.subTest(removed_lean_code=code):
+                    rc_lean.write_text(
+                        original_rc_lean.replace(f"  | {code}\n", ""),
+                        encoding="utf-8",
+                    )
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+                    rc_lean.write_text(original_rc_lean, encoding="utf-8")
+
+                with self.subTest(removed_sol_code=code):
+                    rc_sol.write_text(
+                        original_rc_sol.replace(
+                            f'    bytes32 internal constant {code} = keccak256("{code}");\n',
+                            "",
+                        ),
+                        encoding="utf-8",
+                    )
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+                    rc_sol.write_text(original_rc_sol, encoding="utf-8")
+
+            # Layout com helpers delegados (SafetyPlane._isActionAllowed, ActionGate._evaluateSafetyPlane e _invokeChatModel).
+            sp_sol = chain_dir / "contracts" / "agievm" / "src" / "SafetyPlane.sol"
+            ag_sol = chain_dir / "contracts" / "agievm" / "src" / "ActionGate.sol"
+            delegated_sp = (
+                "contract SafetyPlane {\n"
+                "    function isActionAllowed(bytes32 proposalHash, bytes32 modelId) public view returns (bool, bytes32) {\n"
+                "        return _isActionAllowed(proposalHash, modelId, bytes32(0), false);\n"
+                "    }\n"
+                "    function _isActionAllowed(bytes32 proposalHash, bytes32 modelId, bytes32, bool) internal view returns (bool, bytes32) {\n"
+                "        if (requireRegisteredClaim) { return (false, ReasonCodes.REJECTED_UNREGISTERED_CLAIM); }\n"
+                "        if (!allowedModels[modelId]) { return (false, ReasonCodes.REJECTED_MODEL_NOT_ALLOWED); }\n"
+                "        return (true, ReasonCodes.APPROVED);\n"
+                "    }\n"
+                "    function consumeActionBudget(bytes32, bytes32 modelId, bytes32) external returns (bool, bytes32) {\n"
+                "        windowActionCount[modelId][0] += 1;\n"
+                "        return (true, ReasonCodes.APPROVED);\n"
+                "    }\n"
+                "}\n"
+            )
+            delegated_ag = (
+                "contract ActionGate {\n"
+                "    uint8 public constant TAU_CONFIRMADO = 0;\n"
+                "    uint8 public constant TAU_REPORTADO = 1;\n"
+                "    uint8 public constant TAU_DERIVADO = 2;\n"
+                "    uint8 public constant TAU_HIPOTESE = 3;\n"
+                "    uint8 public constant TAU_NAO_ENCONTRADO = 4;\n"
+                "    function _verifyAttestedTrust(bytes32 signerKey) internal view returns (bool ok, bytes32 reasonCode) {\n"
+                "        if (!trustEnforcementEnabled) { return (true, ReasonCodes.APPROVED); }\n"
+                "        TrustAttestation storage att = agentTrust[signerKey];\n"
+                "        if (!att.attested || att.evidenceDigest == bytes32(0) || att.tauLabel == TAU_HIPOTESE || att.tauLabel >= TAU_NAO_ENCONTRADO) {\n"
+                "            return (false, ReasonCodes.REJECTED_LOW_TRUST);\n"
+                "        }\n"
+                "        return (true, ReasonCodes.APPROVED);\n"
+                "    }\n"
+                "    function _preflightAndExecute() internal {\n"
+                "        _verifyIdentityG0();\n"
+                "        _evaluateSafetyPlane();\n"
+                "        _consumeIdentityG0();\n"
+                "        _invokeChatModel(modelAddr, req.prompt, maxGas);\n"
+                "    }\n"
+                "    function _evaluateSafetyPlane() internal returns (bool, bytes32) {\n"
+                "        return safetyPlane.evaluateAction(req.proposalHash, req.modelId, signerKey);\n"
+                "    }\n"
+                "    function _invokeChatModel(address modelAddr, bytes memory prompt, uint256 maxGas) internal view returns (bool, IChatModel.Answer memory ans) {\n"
+                "        try IChatModel(modelAddr).chat{gas: maxGas}(prompt) returns (IChatModel.Answer memory a) { return (true, a); } catch { return (false, ans); }\n"
+                "    }\n"
+                "}\n"
+            )
+            sp_sol.write_text(delegated_sp, encoding="utf-8")
+            ag_sol.write_text(delegated_ag, encoding="utf-8")
+
+            delegated_ok = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(
+                delegated_ok.returncode, 0, msg=delegated_ok.stdout + delegated_ok.stderr
+            )
+
+            # Mutação 1: inverter requireRegisteredClaim e allowedModels[modelId] em _isActionAllowed deve falhar.
+            sp_sol.write_text(
+                delegated_sp.replace(
+                    "        if (requireRegisteredClaim) { return (false, ReasonCodes.REJECTED_UNREGISTERED_CLAIM); }\n"
+                    "        if (!allowedModels[modelId]) { return (false, ReasonCodes.REJECTED_MODEL_NOT_ALLOWED); }\n",
+                    "        if (!allowedModels[modelId]) { return (false, ReasonCodes.REJECTED_MODEL_NOT_ALLOWED); }\n"
+                    "        if (requireRegisteredClaim) { return (false, ReasonCodes.REJECTED_UNREGISTERED_CLAIM); }\n",
+                ),
+                encoding="utf-8",
+            )
+            sp_order_fail = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(sp_order_fail.returncode, 1)
+            self.assertIn("requireRegisteredClaim", sp_order_fail.stderr)
+            sp_sol.write_text(delegated_sp, encoding="utf-8")
+
+            # Mutação 2: inverter G0 (_verifyIdentityG0) e SafetyPlane (_evaluateSafetyPlane) deve falhar.
+            ag_sol.write_text(
+                delegated_ag.replace(
+                    "        _verifyIdentityG0();\n        _evaluateSafetyPlane();\n",
+                    "        _evaluateSafetyPlane();\n        _verifyIdentityG0();\n",
+                ),
+                encoding="utf-8",
+            )
+            g0_order_fail = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(g0_order_fail.returncode, 1)
+            self.assertIn("_verifyIdentityG0", g0_order_fail.stderr)
+
+            # Mutação 3: inverter SafetyPlane (_evaluateSafetyPlane) e _consumeIdentityG0 deve falhar.
+            ag_sol.write_text(
+                delegated_ag.replace(
+                    "        _evaluateSafetyPlane();\n        _consumeIdentityG0();\n",
+                    "        _consumeIdentityG0();\n        _evaluateSafetyPlane();\n",
+                ),
+                encoding="utf-8",
+            )
+            sp_consume_fail = _run_parity(
+                manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+            )
+            self.assertEqual(sp_consume_fail.returncode, 1)
+            self.assertIn("_consumeIdentityG0", sp_consume_fail.stderr)
+
+            # Mutação 4: inverter _consumeIdentityG0 e _invokeChatModel deve falhar.
+            ag_sol.write_text(
+                delegated_ag.replace(
+                    "        _consumeIdentityG0();\n        _invokeChatModel(modelAddr, req.prompt, maxGas);\n",
+                    "        _invokeChatModel(modelAddr, req.prompt, maxGas);\n        _consumeIdentityG0();\n",
+                ),
+                encoding="utf-8",
+            )
+            chat_order_fail = _run_parity(
+                manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+            )
+            self.assertEqual(chat_order_fail.returncode, 1)
+            self.assertIn(".chat(", chat_order_fail.stderr)
+
+            # Mutação 5: remover chamada .chat do helper _invokeChatModel deve falhar.
+            ag_sol.write_text(
+                delegated_ag.replace(
+                    "IChatModel(modelAddr).chat{gas: maxGas}(prompt)",
+                    "IChatModel(modelAddr).noop(prompt)",
+                ),
+                encoding="utf-8",
+            )
+            missing_chat_fail = _run_parity(
+                manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+            )
+            self.assertEqual(missing_chat_fail.returncode, 1)
+            self.assertIn(".chat(", missing_chat_fail.stderr)
 
     def test_seams_parity_rejects_missing_tau_in_check_trust(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
