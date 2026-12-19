@@ -2,6 +2,7 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+export type { OfflineReplicationVerificationResult } from './offline-replication-verifier';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
@@ -18,6 +19,12 @@ import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 const LegacyAttestationPanel = lazy(() =>
   import('./verification/LegacyAttestationPanel').then((mod) => ({
     default: mod.LegacyAttestationPanel,
+  })),
+);
+
+const OfflineReplicationVerifier = lazy(() =>
+  import('./offline-replication-verifier').then((mod) => ({
+    default: mod.OfflineReplicationVerifier,
   })),
 );
 
@@ -218,6 +225,15 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
                 />
               }
               defaultManualEditorOpen
+              onAnnounceResult={(message) => {
+                if (message) {
+                  announce(message, 'polite');
+                }
+              }}
+            />
+            <OfflineReplicationVerifier
+              wasm={wasm}
+              trustRootJson={activeProfile.trustRootJson}
               onAnnounceResult={(message) => {
                 if (message) {
                   announce(message, 'polite');
