@@ -1,7 +1,7 @@
 use arkhe_epistemic::{
-    a, verify_a_neq_p3_minus_p2, AuditLog, BoundaryDecision, ConsentScope, EpistemicError,
-    EvidenceKind, EvidenceRef, FixedClock, HumanBoundary, ImpactLevel, ImputationPoint,
-    LabeledClaim, OperatorId, RawClaim, StrictConsentBoundary, Tau,
+    a, verify_a_neq_p3_minus_p2, AuditLog, BoundaryDecision, BoundaryError, ConsentScope,
+    EpistemicError, EvidenceKind, EvidenceRef, FixedClock, HumanBoundary, ImpactLevel,
+    ImputationPoint, LabeledClaim, OperatorId, RawClaim, StrictConsentBoundary, Tau,
 };
 
 const SAMPLE_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -128,4 +128,45 @@ fn test_negative_control_invalid_evidence_and_non_monotonic_clock_rejected() {
             observed: 499
         })
     ));
+}
+
+#[test]
+fn test_human_boundary_fail_closed_impute_serde_and_low_medium_tau() {
+    let op_ok = OperatorId::new("op:auditor-1").unwrap();
+    let op_bad = OperatorId::new("op:intruso").unwrap();
+    let point =
+        ImputationPoint::new("ip-fail-closed", "arkhe-epistemic", "validar fronteira").unwrap();
+    let mut boundary = StrictConsentBoundary::new(vec![op_ok.clone()]);
+
+    assert_eq!(
+        boundary.impute(&op_bad, &point, 1_000).unwrap_err(),
+        BoundaryError::UnauthorizedOperator
+    );
+    assert!(boundary.imputations().is_empty());
+
+    assert!(serde_json::from_str::<OperatorId>(r#""   ""#).is_err());
+    assert!(serde_json::from_str::<ImputationPoint>(
+        r#"{"point_id":"","domain":"arkhe-epistemic","rationale":"motivo"}"#
+    )
+    .is_err());
+    assert!(serde_json::from_str::<ConsentScope>(
+        r#"{"action":"  ","resource":"audit_log","expires_at":2000,"max_impact":"Low"}"#
+    )
+    .is_err());
+
+    let hyp = RawClaim::new("hipótese não confirmada")
+        .unwrap()
+        .hypothesize();
+    let not_found = RawClaim::new("sem evidência").unwrap().mark_not_found();
+    for impact in [ImpactLevel::Low, ImpactLevel::Medium] {
+        let scope = ConsentScope::new("executar", "audit_log", 2_000, impact).unwrap();
+        for claim in [&hyp, &not_found] {
+            let decision = boundary
+                .request_consent(&op_ok, claim, &point, &scope, 1_500)
+                .unwrap();
+            assert!(!decision.is_approved());
+            assert!(matches!(decision, BoundaryDecision::Escalated { .. }));
+        }
+    }
+    assert!(boundary.imputations().is_empty());
 }
