@@ -26,7 +26,7 @@ on:
       - '.github/workflows/safe-core-monorepo.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: reusable-safe-core-monorepo-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
