@@ -21,7 +21,7 @@ const VALID_SHA256: &str = "1111111111111111111111111111111111111111111111111111
 /// aprovação da fronteira humana (`HumanBoundary`) antes de atestar um
 /// invariante no `InvariantRegistry` e gravar no `AuditLog` determinístico.
 #[allow(clippy::too_many_arguments)]
-fn atestar_com_fronteira_humana<B: HumanBoundary<Error = EpistemicError>>(
+fn atestar_com_fronteira_humana<B: HumanBoundary>(
     registry: &mut InvariantRegistry,
     boundary: &mut B,
     audit_log: &mut AuditLog<FixedClock>,
@@ -30,7 +30,10 @@ fn atestar_com_fronteira_humana<B: HumanBoundary<Error = EpistemicError>>(
     scope: &ConsentScope,
     claim: LabeledClaim,
     invariante: Invariante,
-) -> Result<BoundaryDecision, String> {
+) -> Result<BoundaryDecision, String>
+where
+    B::Error: std::fmt::Display,
+{
     let now = audit_log.clock().now();
     let decision = boundary
         .request_consent(operator, &claim, point, scope, now)
@@ -242,7 +245,7 @@ fn consumer_rejeita_evidencia_invalida_e_exige_todos_os_cinco_rotulos_tau() {
     assert_eq!(registry.referencias_rejeitadas().len(), 1);
     assert_eq!(
         registry.referencias_rejeitadas()[0].motivo_rejeicao,
-        "τ=NAO_ENCONTRADO"
+        "τ=NÃO ENCONTRADO"
     );
 }
 

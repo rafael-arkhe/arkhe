@@ -791,6 +791,11 @@
 }
 
 .gguf-sidebar__clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.5rem;
+  min-width: 1.5rem;
   padding: 0.25rem 0.5rem;
   border: 0;
   border-radius: var(--radius-control);
@@ -899,14 +904,18 @@
 }
 
 .ovb-trust-root-strip--overridden {
-  opacity: 0.75;
+  border-style: dashed;
+  border-color: var(--border-stale);
+  background-color: var(--surface-stale);
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   border-top-width: 0;
 }
 
 .gguf-verdict-card--stale {
-  border-color: var(--status-partial-border);
+  border-style: dashed;
+  border-color: var(--border-stale);
+  background-color: var(--surface-stale);
 }
 
 .gguf-verdict-card__stale-banner {
@@ -932,5 +941,5 @@
 }
 
 .gguf-verdict-card__body--stale {
-  opacity: 0.6;
+  background-color: var(--surface-stale);
 }
