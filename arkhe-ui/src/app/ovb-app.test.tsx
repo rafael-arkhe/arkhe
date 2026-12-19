@@ -991,16 +991,21 @@ describe('classifyOvbFailure', () => {
       container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
     ).toBe('matched');
 
-    // Switch to Raw JSON tab and verify snake_case CLI report structure
+    // Switch to Raw JSON tab and verify VerifiableDiagnosticBundle structure
     const rawJsonTab = container.querySelector<HTMLElement>('[data-testid="tab-raw-json"]');
     expect(rawJsonTab).not.toBeNull();
     click(rawJsonTab as HTMLElement);
     const jsonText =
       container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
     const parsed = JSON.parse(jsonText) as Record<string, unknown>;
-    expect(parsed.ok).toBe(true);
-    expect(parsed.passed_phases).toBe(10);
-    expect(parsed.total_checks).toBe(44);
+    const ovbPayload = parsed.ovb_payload as Record<string, unknown>;
+    const epistemicState = parsed.epistemic_state as Record<string, unknown>;
+    expect(parsed.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(epistemicState.tau).toBe('CONFIRMADO');
+    expect(epistemicState.degraded).toBe(false);
+    expect(ovbPayload.ok).toBe(true);
+    expect(ovbPayload.passed_phases).toBe(10);
+    expect(ovbPayload.total_checks).toBe(44);
   });
 
   it('loads demo.ovb asynchronously without blocking initial OvbVerifierPanel render', async () => {
