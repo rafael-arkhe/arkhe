@@ -1059,7 +1059,16 @@ export const EN: MessageCatalog = {
       statusStale: 'Stale',
       statusHeaderValid: 'Header valid',
       statusAttention: 'Attention',
+      statusCalibratedAbstention: 'Calibrated abstention',
+      statusRuntimeError: 'Technical error',
       statusFailed: 'Failed',
+      abstentionBannerTitle: 'Calibrated Abstention',
+      abstentionRuleLabel: (ruleId: string, version?: string) =>
+        version ? `Changed rule: ${ruleId} (${version})` : `Changed rule: ${ruleId}`,
+      abstentionConfirmAction: 'Confirm and re-evaluate',
+      runtimeErrorBannerTitle: 'Technical Error',
+      runtimeErrorCodeLabel: (code: string) => `Diagnostic code: ${code}`,
+      runtimeErrorRetryAction: 'Try again',
       staleBannerText:
         'Active trust root or attestation JSON changed. Re-verify to update verdict.',
       reverifyNowButton: 'Re-verify now',

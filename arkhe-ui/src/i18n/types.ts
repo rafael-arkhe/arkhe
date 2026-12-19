@@ -843,7 +843,15 @@ export interface MessageCatalog {
       readonly statusStale: string;
       readonly statusHeaderValid: string;
       readonly statusAttention: string;
+      readonly statusCalibratedAbstention: string;
+      readonly statusRuntimeError: string;
       readonly statusFailed: string;
+      readonly abstentionBannerTitle: string;
+      readonly abstentionRuleLabel: (ruleId: string, version?: string) => string;
+      readonly abstentionConfirmAction: string;
+      readonly runtimeErrorBannerTitle: string;
+      readonly runtimeErrorCodeLabel: (code: string) => string;
+      readonly runtimeErrorRetryAction: string;
       readonly staleBannerText: string;
       readonly reverifyNowButton: string;
       readonly copyDigestButton: string;

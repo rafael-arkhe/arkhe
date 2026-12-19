@@ -235,15 +235,45 @@ function parseOverrideKeyCount(json: string): number | null {
     return null;
   }
 }
+function resolveInferenceOutcome(model: GgufSessionModel): GgufInferenceOutcome | null {
+  if (model.inferenceOutcome !== undefined && model.inferenceOutcome !== null) {
+    return model.inferenceOutcome;
+  }
+  if (!model.inspection.header.ok && model.inspection.header.error) {
+    return {
+      kind: 'runtime_error',
+      error: {
+        diagnosticCode: 'GGUF_HEADER_INVALID',
+        message: model.inspection.header.error,
+      },
+    };
+  }
+  return null;
+}
+
 function modelStatus(
   model: GgufSessionModel,
   isStale = false,
 ): {
-  kind: 'verified' | 'stale' | 'header-valid' | 'attention' | 'failed';
+  kind:
+    | 'verified'
+    | 'stale'
+    | 'header-valid'
+    | 'attention'
+    | 'calibrated-abstention'
+    | 'runtime-error'
+    | 'failed';
   badgeStatus: 'verified' | 'pending' | 'error';
 } {
+  const outcome = resolveInferenceOutcome(model);
+  if (outcome?.kind === 'calibrated_abstention') {
+    return { kind: 'calibrated-abstention', badgeStatus: 'pending' };
+  }
+  if (outcome?.kind === 'runtime_error') {
+    return { kind: 'runtime-error', badgeStatus: 'error' };
+  }
   if (!model.inspection.header.ok) {
-    return { kind: 'failed', badgeStatus: 'error' };
+    return { kind: 'runtime-error', badgeStatus: 'error' };
   }
   if (model.attestationReport !== null) {
     if (isStale) {
@@ -260,9 +290,13 @@ function modelStatus(
   return { kind: 'header-valid', badgeStatus: 'pending' };
 }
 
-function resolveGgufTau(kind: ReturnType<typeof modelStatus>['kind']): {
+function resolveGgufTau(
+  kind: ReturnType<typeof modelStatus>['kind'],
+  holdLabel?: 'HOLD',
+): {
   tau: Tau;
   degraded: boolean;
+  note?: string;
 } {
   switch (kind) {
     case 'verified':
@@ -273,6 +307,9 @@ function resolveGgufTau(kind: ReturnType<typeof modelStatus>['kind']): {
       return { tau: 'REPORTADO', degraded: false };
     case 'attention':
       return { tau: 'HIPÓTESE', degraded: true };
+    case 'calibrated-abstention':
+      return { tau: 'HIPÓTESE', degraded: false, note: holdLabel ?? 'HOLD' };
+    case 'runtime-error':
     case 'failed':
       return { tau: 'NÃO ENCONTRADO', degraded: true };
   }
@@ -298,6 +335,8 @@ export function GgufWorkbenchView({
   wasmLoading = false,
   onOpenTrustRoots,
   isNativeAvailable,
+  onConfirmAbstentionReevaluation,
+  onRetryRuntimeError,
 }: GgufWorkbenchViewProps) {
   const { catalog, locale } = useLocale();
   const { announce } = useLiveAnnouncer();
@@ -806,10 +845,64 @@ export function GgufWorkbenchView({
         return wb.statusHeaderValid;
       case 'attention':
         return wb.statusAttention;
+      case 'calibrated-abstention':
+        return wb.statusCalibratedAbstention;
+      case 'runtime-error':
+        return wb.statusRuntimeError;
       case 'failed':
         return wb.statusFailed;
     }
   };
+
+  const handleConfirmAbstentionReevaluation = useCallback(() => {
+    if (!selectedModel) return;
+    if (onConfirmAbstentionReevaluation) {
+      onConfirmAbstentionReevaluation(selectedModel);
+      return;
+    }
+    if (selectedModel.attestationJson.trim() !== '' && effectiveTrustRootJson.trim() !== '') {
+      void runVerifyAttestation();
+      return;
+    }
+    onAddOrUpdateModel({
+      ...selectedModel,
+      inferenceOutcome: { kind: 'completed' },
+    });
+  }, [
+    selectedModel,
+    onConfirmAbstentionReevaluation,
+    effectiveTrustRootJson,
+    runVerifyAttestation,
+    onAddOrUpdateModel,
+  ]);
+
+  const handleRetryRuntimeError = useCallback(() => {
+    if (!selectedModel) return;
+    if (onRetryRuntimeError) {
+      onRetryRuntimeError(selectedModel);
+      return;
+    }
+    if (nativeAvailable && selectedModel.handle) {
+      void handleInspectSelection({
+        handle: selectedModel.handle,
+        display_name: fileNameFromPath(selectedModel.inspection.path),
+      });
+      return;
+    }
+    if (selectedModel.attestationJson.trim() !== '' && effectiveTrustRootJson.trim() !== '') {
+      void runVerifyAttestation();
+      return;
+    }
+    void onPickFile();
+  }, [
+    selectedModel,
+    onRetryRuntimeError,
+    nativeAvailable,
+    handleInspectSelection,
+    effectiveTrustRootJson,
+    runVerifyAttestation,
+    onPickFile,
+  ]);
 
   const selectedArch = selectedModel
     ? extractArchitecture(selectedModel.inspection.metadata_entries)
@@ -822,8 +915,14 @@ export function GgufWorkbenchView({
     ? selectedModel.inspection.bytes > STREAMING_THRESHOLD_BYTES
     : false;
   const selectedBindingMode = selectedModel?.attestationReport?.binding_mode;
+  const selectedOutcome = selectedModel ? resolveInferenceOutcome(selectedModel) : null;
   const selectedTau = selectedModel
-    ? resolveGgufTau(modelStatus(selectedModel, selectedIsStale).kind)
+    ? resolveGgufTau(
+        modelStatus(selectedModel, selectedIsStale).kind,
+        selectedOutcome?.kind === 'calibrated_abstention'
+          ? selectedOutcome.ruleChange.holdLabel
+          : undefined,
+      )
     : null;
 
   const attestationStages = useMemo(
@@ -1117,7 +1216,9 @@ export function GgufWorkbenchView({
                       tau={selectedTau.tau}
                       degraded={selectedTau.degraded}
                       data-testid="gguf-tau-badge"
-                    />
+                    >
+                      {selectedTau.note}
+                    </TauBadge>
                   ) : null}
                 </div>
               </div>
@@ -1235,14 +1336,90 @@ export function GgufWorkbenchView({
               {/* Tab Panels */}
               <TabPanel value="overview" className="gguf-tab-panel">
                 <div className="gguf-overview" data-testid="gguf-panel-overview">
-                  {!selectedModel.inspection.header.ok && selectedModel.inspection.header.error && (
-                    <div className="ovb-error-banner" role="alert">
-                      <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
+                  {selectedOutcome?.kind === 'calibrated_abstention' && (
+                    <div
+                      className="gguf-outcome-banner gguf-outcome-banner--abstention"
+                      role="status"
+                      aria-live="polite"
+                      data-testid="gguf-abstention-banner"
+                      data-outcome="calibrated_abstention"
+                    >
+                      <div className="gguf-outcome-banner__header">
+                        <div className="gguf-outcome-banner__title-row">
+                          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+                          <p className="gguf-outcome-banner__title">{wb.abstentionBannerTitle}</p>
+                        </div>
+                        <TauBadge
+                          tau="HIPÓTESE"
+                          degraded={false}
+                          data-testid="gguf-abstention-tau-badge"
+                        >
+                          {selectedOutcome.ruleChange.holdLabel ?? 'HOLD'}
+                        </TauBadge>
+                      </div>
+                      <p
+                        className="gguf-outcome-banner__meta"
+                        data-testid="gguf-abstention-rule-id"
+                      >
+                        {wb.abstentionRuleLabel(
+                          selectedOutcome.ruleChange.ruleId,
+                          selectedOutcome.ruleChange.ruleVersion,
+                        )}
+                      </p>
+                      <p
+                        className="gguf-outcome-banner__reason"
+                        data-testid="gguf-abstention-reason"
+                      >
+                        {selectedOutcome.ruleChange.reason}
+                      </p>
+                      <div className="gguf-outcome-banner__actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="btn-confirm-gguf-abstention"
+                          onClick={handleConfirmAbstentionReevaluation}
+                        >
+                          {wb.abstentionConfirmAction}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedOutcome?.kind === 'runtime_error' && (
+                    <div
+                      className="ovb-error-banner gguf-outcome-banner gguf-outcome-banner--runtime-error"
+                      role="alert"
+                      data-testid="gguf-runtime-error-banner"
+                      data-outcome="runtime_error"
+                    >
+                      <div className="gguf-outcome-banner__header">
+                        <div className="gguf-outcome-banner__title-row">
+                          <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
+                          <p className="ovb-error-banner__summary">{wb.runtimeErrorBannerTitle}</p>
+                        </div>
+                        <code
+                          className="gguf-outcome-banner__code"
+                          data-testid="gguf-runtime-error-code"
+                        >
+                          {wb.runtimeErrorCodeLabel(selectedOutcome.error.diagnosticCode)}
+                        </code>
+                      </div>
                       <div className="ovb-error-banner__body">
-                        <p className="ovb-error-banner__summary">{wb.overviewHeaderErrorTitle}</p>
                         <p className="ovb-error-banner__hint">
-                          <DiagnosticText message={selectedModel.inspection.header.error} />
+                          <DiagnosticText message={selectedOutcome.error.message} />
                         </p>
+                      </div>
+                      <div className="gguf-outcome-banner__actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="btn-retry-gguf-runtime-error"
+                          onClick={handleRetryRuntimeError}
+                        >
+                          {wb.runtimeErrorRetryAction}
+                        </Button>
                       </div>
                     </div>
                   )}
