@@ -6,9 +6,8 @@ Valida:
    `rafael-arkhe/arkhe-chain:contracts/agievm/abi/manifest.json`), incluindo `seams_sha256`
    e digest SHA-256 opcional/fixado via `--expected-manifest-sha256`.
 2. Todos os construtores canônicos de `ReasonCodes.sol` listados em `seams.reason_codes`
-   existem em `AgievmSeams/ReasonCodes.lean` (admitindo apenas extensões pendentes explícitas
-   de Seam S6 até sincronização em `arkhe-chain`), incluindo `REJECTED_UNREGISTERED_CLAIM`,
-   os 7 códigos OpenAC+ G0 e os códigos Seam S7/`G_FAIL`.
+   correspondem exatamente a `AgievmSeams/ReasonCodes.lean` (sem exceções pendentes),
+   incluindo `REJECTED_UNREGISTERED_CLAIM`, os 7 códigos OpenAC+ G0, Seam S6 e Seam S7/`G_FAIL`.
 3. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
    exatamente a `seams.answer_fields` (`["read", "reply", "seed"]`, sem `model_id`).
 4. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de
@@ -92,14 +91,6 @@ OBSOLETE_ACTION_GATE_CITATIONS = (
 SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
-# Extensões Seam S6 presentes em Lean enquanto arkhe-chain#843 sincroniza ReasonCodes.sol.
-PENDING_SEAM_S6_LEAN_CODES = frozenset(
-    {
-        "WARDEN_HOLD",
-        "REJECTED_AXIOMATIC_INVARIANT",
-        "REJECTED_SEAM_S6_UNAVAILABLE",
-    }
-)
 
 
 def strip_lean_comments(source: str) -> str:
@@ -262,6 +253,7 @@ def check_live_arkhe_chain_parity(
     arkhe_chain_dir: Path,
     seams: dict[str, object],
     actual_lean_codes: list[str],
+    action_gate_lean_path: Path | None = None,
 ) -> list[str]:
     """Valida zero drift contra os contratos Solidity canônicos em `arkhe-chain`."""
     errors: list[str] = []
@@ -300,7 +292,7 @@ def check_live_arkhe_chain_parity(
                     )
 
             for code in expected_codes:
-                if code not in sol_set and code not in PENDING_SEAM_S6_LEAN_CODES:
+                if code not in sol_set:
                     errors.append(
                         f"{rc_sol}: código do manifesto ausente em ReasonCodes.sol: {code}"
                     )
@@ -371,6 +363,53 @@ def check_live_arkhe_chain_parity(
                 errors.append(
                     f"{ag_sol}: `_consumeIdentityG0` deve preceder `.chat(` em `_preflightAndExecute`"
                 )
+
+        verify_trust_fn = _extract_solidity_function_block(ag_clean, "_verifyAttestedTrust")
+        if (
+            verify_trust_fn is not None
+            and action_gate_lean_path is not None
+            and action_gate_lean_path.is_file()
+        ):
+            ag_lean_clean = strip_lean_comments(action_gate_lean_path.read_text(encoding="utf-8"))
+            trust_struct_block = (
+                _extract_top_level_block(ag_lean_clean, r"^structure\s+TrustCheck\b") or ""
+            )
+            check_trust_block = (
+                _extract_top_level_block(ag_lean_clean, r"^def\s+checkTrust\b") or ""
+            )
+
+            if "evidenceDigest" in verify_trust_fn:
+                if not re.search(r"\bevidenceDigestNonZero\b", trust_struct_block):
+                    errors.append(
+                        f"{action_gate_lean_path}: `ActionGate.sol:_verifyAttestedTrust` impõe `evidenceDigest`, "
+                        "mas `structure TrustCheck` não declara `evidenceDigestNonZero`"
+                    )
+                if not re.search(r"!\s*trust\.evidenceDigestNonZero\b", check_trust_block):
+                    errors.append(
+                        f"{action_gate_lean_path}: `ActionGate.sol:_verifyAttestedTrust` impõe `evidenceDigest`, "
+                        "mas `def checkTrust` não verifica `!trust.evidenceDigestNonZero`"
+                    )
+
+            if (
+                "tauLabel" in verify_trust_fn
+                or "TAU_HIPOTESE" in verify_trust_fn
+                or "TAU_NAO_ENCONTRADO" in verify_trust_fn
+            ):
+                if not re.search(r"\btauLabel\b", trust_struct_block):
+                    errors.append(
+                        f"{action_gate_lean_path}: `ActionGate.sol:_verifyAttestedTrust` impõe `tauLabel`, "
+                        "mas `structure TrustCheck` não declara `tauLabel`"
+                    )
+                if not (
+                    re.search(r"trust\.tauLabel\s*==\s*(?:tauHipotese|3)\b", check_trust_block)
+                    and re.search(
+                        r"trust\.tauLabel\s*(?:>=|≥)\s*(?:tauNaoEncontrado|4)\b", check_trust_block
+                    )
+                ):
+                    errors.append(
+                        f"{action_gate_lean_path}: `ActionGate.sol:_verifyAttestedTrust` impõe `tauLabel`, "
+                        "mas `def checkTrust` não verifica `tauLabel` fail-closed"
+                    )
 
     return errors
 
@@ -495,11 +534,7 @@ def check_parity(
 
             expected_code_set = set(expected_codes)
             missing_codes = [c for c in expected_codes if c not in seen]
-            extra_codes = [
-                c
-                for c in actual_codes
-                if c not in expected_code_set and c not in PENDING_SEAM_S6_LEAN_CODES
-            ]
+            extra_codes = [c for c in actual_codes if c not in expected_code_set]
             for code in missing_codes:
                 errors.append(f"{reason_codes_path}: código canônico ausente em ReasonCode: {code}")
             for code in extra_codes:
@@ -650,6 +685,42 @@ def check_parity(
         if consume_g0_block is None:
             errors.append(f"{action_gate_path}: definição `def consumeIdentityG0` não encontrada")
 
+        trust_struct_block = _extract_top_level_block(ag_clean, r"^structure\s+TrustCheck\b")
+        if trust_struct_block is None:
+            errors.append(f"{action_gate_path}: estrutura `TrustCheck` não encontrada")
+        else:
+            for required_trust_field in ("evidenceDigestNonZero", "tauLabel"):
+                if not re.search(rf"\b{required_trust_field}\b", trust_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{required_trust_field}` ausente em `structure TrustCheck`"
+                    )
+
+        check_trust_block = _extract_top_level_block(ag_clean, r"^def\s+checkTrust\b")
+        if check_trust_block is None:
+            errors.append(f"{action_gate_path}: definição `def checkTrust` não encontrada")
+        else:
+            if not re.search(r"!\s*trust\.evidenceDigestNonZero\b", check_trust_block):
+                errors.append(
+                    f"{action_gate_path}: `checkTrust` deve rejeitar fail-closed `!trust.evidenceDigestNonZero` "
+                    "(alinhado a `ActionGate.sol:_verifyAttestedTrust`)"
+                )
+            has_tau_hipotese = re.search(
+                r"trust\.tauLabel\s*==\s*(?:tauHipotese|3)\b", check_trust_block
+            )
+            has_tau_nao_encontrado = re.search(
+                r"trust\.tauLabel\s*(?:>=|≥)\s*(?:tauNaoEncontrado|4)\b", check_trust_block
+            )
+            if not (has_tau_hipotese and has_tau_nao_encontrado):
+                errors.append(
+                    f"{action_gate_path}: `checkTrust` deve rejeitar fail-closed "
+                    "`trust.tauLabel == tauHipotese` (3) e `trust.tauLabel >= tauNaoEncontrado` (4) "
+                    "(alinhado a `ActionGate.sol:_verifyAttestedTrust`)"
+                )
+            if ".REJECTED_LOW_TRUST" not in check_trust_block:
+                errors.append(
+                    f"{action_gate_path}: `checkTrust` deve retornar `.REJECTED_LOW_TRUST` em falhas de confiança/`τ`"
+                )
+
         check_sig_block = _extract_top_level_block(ag_clean, r"^def\s+checkSignature\b")
         if check_sig_block is None:
             errors.append(f"{action_gate_path}: definição `def checkSignature` não encontrada")
@@ -735,13 +806,25 @@ def check_parity(
                     f"{action_gate_path}: `high_s_signature_blocks_execution` deve provar `.REJECTED_INVALID_SIGNATURE`"
                 )
 
-        # Teoremas obrigatórios de precedência G0, alegações AEGIS e M1 SAFETY_VETO.
+        # Teoremas obrigatórios de precedência G0, alegações AEGIS, disciplina τ e M1 SAFETY_VETO.
         required_theorems: list[tuple[str, tuple[str, ...]]] = [
             (
                 "m1_safety_veto_blocks_action_gate",
                 ("verifyIdentityG0", ".SAFETY_VETO", "chat_calls = 0", "answer = none"),
             ),
             ("m1_safety_veto_precedes_gate", ("verifyIdentityG0", ".SAFETY_VETO")),
+            (
+                "zero_evidence_digest_blocks_execution",
+                (".REJECTED_LOW_TRUST", "chat_calls = 0", "lastNonce = prevNonce"),
+            ),
+            (
+                "tau_hipotese_blocks_execution",
+                (".REJECTED_LOW_TRUST", "chat_calls = 0", "lastNonce = prevNonce"),
+            ),
+            (
+                "tau_nao_encontrado_blocks_execution",
+                (".REJECTED_LOW_TRUST", "chat_calls = 0", "lastNonce = prevNonce"),
+            ),
         ]
         if "verify_identity_g0" in expected_gate_steps:
             required_theorems.append(
@@ -866,7 +949,14 @@ def check_parity(
                 )
 
     if arkhe_chain_dir is not None:
-        errors.extend(check_live_arkhe_chain_parity(arkhe_chain_dir, seams, actual_codes))
+        errors.extend(
+            check_live_arkhe_chain_parity(
+                arkhe_chain_dir,
+                seams,
+                actual_codes,
+                action_gate_lean_path=action_gate_path,
+            )
+        )
 
     return errors, len(expected_codes), len(actual_codes), len(actual_fields)
 

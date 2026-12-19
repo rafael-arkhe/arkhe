@@ -100,6 +100,19 @@ def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) ->
     )
     (src_dir / "ActionGate.sol").write_text(
         "contract ActionGate {\n"
+        "    uint8 public constant TAU_CONFIRMADO = 0;\n"
+        "    uint8 public constant TAU_REPORTADO = 1;\n"
+        "    uint8 public constant TAU_DERIVADO = 2;\n"
+        "    uint8 public constant TAU_HIPOTESE = 3;\n"
+        "    uint8 public constant TAU_NAO_ENCONTRADO = 4;\n"
+        "    function _verifyAttestedTrust(bytes32 signerKey) internal view returns (bool ok, bytes32 reasonCode) {\n"
+        "        if (!trustEnforcementEnabled) { return (true, ReasonCodes.APPROVED); }\n"
+        "        TrustAttestation storage att = agentTrust[signerKey];\n"
+        "        if (!att.attested || att.evidenceDigest == bytes32(0) || att.tauLabel == TAU_HIPOTESE || att.tauLabel >= TAU_NAO_ENCONTRADO) {\n"
+        "            return (false, ReasonCodes.REJECTED_LOW_TRUST);\n"
+        "        }\n"
+        "        return (true, ReasonCodes.APPROVED);\n"
+        "    }\n"
         "    function _preflightAndExecute() internal {\n"
         "        _verifyIdentityG0();\n"
         "        safetyPlane.evaluateAction();\n"
@@ -366,6 +379,69 @@ class TestAgievmSeamsParity(unittest.TestCase):
             drift_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(drift_proc.returncode, 1)
             self.assertIn("REJECTED_UNMAPPED_DRIFT", drift_proc.stderr)
+
+    def test_seams_parity_rejects_missing_tau_in_check_trust(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+
+            ag_path = seams_dir / "ActionGate.lean"
+            content = ag_path.read_text(encoding="utf-8").replace(
+                "|| trust.tauLabel == tauHipotese || trust.tauLabel >= tauNaoEncontrado",
+                "",
+            )
+            ag_path.write_text(content, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("tauLabel", proc.stderr)
+
+            live_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(live_proc.returncode, 1)
+            self.assertIn("tauLabel", live_proc.stderr)
+
+    def test_seams_parity_rejects_missing_evidence_digest_in_check_trust(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+
+            ag_path = seams_dir / "ActionGate.lean"
+            content = ag_path.read_text(encoding="utf-8").replace(
+                "|| !trust.evidenceDigestNonZero",
+                "",
+            )
+            ag_path.write_text(content, encoding="utf-8")
+
+            proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("evidenceDigestNonZero", proc.stderr)
+
+            live_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(live_proc.returncode, 1)
+            self.assertIn("evidenceDigestNonZero", live_proc.stderr)
+
+    def test_seam_s6_bypass_removed_fails_on_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+
+            rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
+            rc_sol.write_text(
+                rc_sol.read_text(encoding="utf-8").replace(
+                    '    bytes32 internal constant WARDEN_HOLD = keccak256("WARDEN_HOLD");\n',
+                    "",
+                ),
+                encoding="utf-8",
+            )
+            proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("WARDEN_HOLD", proc.stderr)
 
     def test_fails_when_manifest_sha256_mismatches_pinned_digest(self) -> None:
         proc = _run_parity(
