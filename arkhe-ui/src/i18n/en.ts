@@ -87,11 +87,13 @@ export const EN: MessageCatalog = {
   },
   cockpit: {
     tau: {
-      LEMMA: 'Verified',
-      CONJECTURE: 'Unproven',
-      REFUTED: 'Refuted',
-      PENDING: 'Pending',
+      CONFIRMADO: 'Confirmed',
+      DERIVADO: 'Derived',
+      HIPÓTESE: 'Hypothesis',
+      REPORTADO: 'Reported',
+      'NÃO ENCONTRADO': 'Not found',
     },
+    tauDegraded: 'ACAL degraded',
     acalTau: {
       CONFIRMADO: 'CONFIRMED',
       REPORTADO: 'REPORTED',

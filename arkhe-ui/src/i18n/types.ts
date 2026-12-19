@@ -103,12 +103,8 @@ export interface MessageCatalog {
     };
   };
   readonly cockpit: {
-    readonly tau: {
-      readonly LEMMA: string;
-      readonly CONJECTURE: string;
-      readonly REFUTED: string;
-      readonly PENDING: string;
-    };
+    readonly tau: Readonly<Record<AcalTauLabel, string>>;
+    readonly tauDegraded: string;
     readonly acalTau: {
       readonly CONFIRMADO: string;
       readonly REPORTADO: string;
