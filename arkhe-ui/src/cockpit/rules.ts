@@ -95,6 +95,26 @@ export interface TriadState {
   readonly label: string;
 }
 
+export type GoalShiftParityStatus = 'PARITY_HELD' | 'FRONTIER_REGRESSION' | 'BASELINE_UNAVAILABLE';
+
+export interface GoalShiftParityInput {
+  readonly baselineScore?: number | null;
+  readonly currentScore?: number | null;
+  readonly goalRevision: number;
+  readonly previousGoalRevision?: number;
+  readonly tau?: unknown;
+}
+
+export interface GoalShiftParityState {
+  readonly baselineScore: number | null;
+  readonly currentScore: number | null;
+  readonly goalRevision: number;
+  readonly status: GoalShiftParityStatus;
+  readonly tau: Tau;
+  readonly degraded: boolean;
+  readonly goalShifted: boolean;
+}
+
 export interface CockpitCopy {
   readonly tauPrefix: string;
   readonly tauLabels: Readonly<Record<Tau, string>>;
@@ -375,4 +395,70 @@ export function triadState({
   let shown: Tau = isTau(tau) ? tau : 'HIPÓTESE';
   if (shown === 'CONFIRMADO' && have < need) shown = 'HIPÓTESE';
   return { tau: shown, fraction, label: `${have}/${need}` };
+}
+
+function isValidParityScore(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isValidGoalRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Classificação pura de paridade frente ao baseline humano sob mudança dinâmica
+ * de objetivo na mesma sessão operacional.
+ * Fail-closed: ausência de baseline humano ou escore atual degrada para
+ * `BASELINE_UNAVAILABLE` com `tau: 'NÃO ENCONTRADO'`; perda de paridade após
+ * troca de `goalRevision` sinaliza `FRONTIER_REGRESSION` e impede `CONFIRMADO`/`DERIVADO`.
+ */
+export function classifyGoalShiftParity(
+  input: GoalShiftParityInput | null | undefined,
+): GoalShiftParityState {
+  const goalRevision = isValidGoalRevision(input?.goalRevision) ? input.goalRevision : 0;
+  const hasPrev = isValidGoalRevision(input?.previousGoalRevision);
+  const goalShifted = hasPrev ? goalRevision !== input?.previousGoalRevision : goalRevision > 0;
+  const baselineScore = isValidParityScore(input?.baselineScore) ? input.baselineScore : null;
+  const currentScore = isValidParityScore(input?.currentScore) ? input.currentScore : null;
+
+  if (baselineScore === null || currentScore === null) {
+    return {
+      baselineScore,
+      currentScore,
+      goalRevision,
+      status: 'BASELINE_UNAVAILABLE',
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      goalShifted,
+    };
+  }
+
+  const baseTau: Tau = isTau(input?.tau) ? input.tau : 'HIPÓTESE';
+
+  if (currentScore < baselineScore && goalShifted) {
+    const regressedTau: Tau =
+      baseTau === 'CONFIRMADO' || baseTau === 'DERIVADO' ? 'HIPÓTESE' : baseTau;
+    return {
+      baselineScore,
+      currentScore,
+      goalRevision,
+      status: 'FRONTIER_REGRESSION',
+      tau: regressedTau,
+      degraded: true,
+      goalShifted: true,
+    };
+  }
+
+  const heldTau: Tau =
+    currentScore < baselineScore && baseTau === 'CONFIRMADO' ? 'HIPÓTESE' : baseTau;
+
+  return {
+    baselineScore,
+    currentScore,
+    goalRevision,
+    status: 'PARITY_HELD',
+    tau: heldTau,
+    degraded: false,
+    goalShifted,
+  };
 }
