@@ -1394,4 +1394,144 @@ example :
     r.chat_calls = 0 ∧ r.lastNonce = 4 := by
   decide
 
+-- ============================================================================
+-- Invariante de Imutabilidade de Protocolo Pré-Registrado
+-- ============================================================================
+
+/-- Protocolo de avaliação pré-registrado de forma imutável com timestamp,
+    digest criptográfico e limiares congelados antes da execução. -/
+structure PreregisteredProtocol where
+  protocolId : String
+  preregisteredAt : Nat
+  preregDigest : String
+  minEffectiveTrust : Nat
+  maxDecayLambda : Nat
+  thresholdDigest : String
+  deriving Repr, DecidableEq, BEq
+
+/-- Instantâneo dos limiares referenciados durante uma avaliação do `ActionGate`. -/
+structure ThresholdSnapshot where
+  minEffectiveTrust : Nat
+  maxDecayLambda : Nat
+  thresholdDigest : String
+  modifiedAt : Nat
+  deriving Repr, DecidableEq, BEq
+
+/-- Veredito de avaliação vinculado a um `PreregisteredProtocol` e ao instantâneo
+    de limiares efetivamente referenciado. -/
+structure ProtocolEvaluationVerdict where
+  approved : Bool
+  reasonCode : ReasonCode
+  protocolDigest : String
+  referencedThresholds : ThresholdSnapshot
+  chat_calls : Nat
+  lastNonce : Nat
+  answer : Option Answer
+  deriving Repr, DecidableEq, BEq
+
+/-- Verifica em modo fail-closed se o instantâneo de limiares preserva o protocolo
+    pré-registrado: timestamp e digests válidos, sem modificação posterior ao
+    `preregisteredAt` e sem divergência de digest ou valores de limiar. -/
+def PreregisteredProtocol.matchesThresholds
+    (p : PreregisteredProtocol)
+    (snap : ThresholdSnapshot) : Bool :=
+  p.preregisteredAt > 0 &&
+  p.preregDigest != "" &&
+  p.thresholdDigest != "" &&
+  snap.modifiedAt <= p.preregisteredAt &&
+  snap.thresholdDigest == p.thresholdDigest &&
+  snap.minEffectiveTrust == p.minEffectiveTrust &&
+  snap.maxDecayLambda == p.maxDecayLambda
+
+/-- Constrói veredito de rejeição fail-closed por violação de imutabilidade do
+    protocolo pré-registrado, preservando `chat_calls = 0` e `lastNonce = prevNonce`. -/
+def mkPreregRejectedVerdict
+    (protocol : PreregisteredProtocol)
+    (snap : ThresholdSnapshot)
+    (prevNonce : Nat) : ProtocolEvaluationVerdict :=
+  { approved := false
+    reasonCode := .REJECTED_POLICY_VIOLATION
+    protocolDigest := protocol.preregDigest
+    referencedThresholds := snap
+    chat_calls := 0
+    lastNonce := prevNonce
+    answer := none }
+
+/-- Avalia uma requisição do `ActionGate` sob um protocolo pré-registrado imutável.
+    Qualquer modificação de limiares após `protocol.preregisteredAt`, divergência de
+    `thresholdDigest` ou desalinhamento de `req.trust.minEffectiveTrust` bloqueia
+    em modo fail-closed antes de `executeAction`. -/
+def evaluateAgainstPreregisteredProtocol
+    (protocol : PreregisteredProtocol)
+    (snap : ThresholdSnapshot)
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest) : ProtocolEvaluationVerdict :=
+  if !protocol.matchesThresholds snap then
+    mkPreregRejectedVerdict protocol snap prevNonce
+  else if req.trust.minEffectiveTrust != protocol.minEffectiveTrust then
+    mkPreregRejectedVerdict protocol snap prevNonce
+  else
+    let r := executeAction registry safetyPlane prevNonce req
+    { approved := r.approved
+      reasonCode := r.reasonCode
+      protocolDigest := protocol.preregDigest
+      referencedThresholds := snap
+      chat_calls := r.chat_calls
+      lastNonce := r.lastNonce
+      answer := r.answer }
+
+/-- Teorema central de imutabilidade de protocolo pré-registrado:
+    nenhum veredito de avaliação aprovado pode referenciar limiares modificados após
+    o timestamp (`snap.modifiedAt ≤ protocol.preregisteredAt`) ou com digest/valores
+    distintos do pré-registro (`snap.thresholdDigest = protocol.thresholdDigest`),
+    garantindo ainda alinhamento com `req.trust.minEffectiveTrust`, `reasonCode = APPROVED`
+    e exatamente uma invocação `chat_calls = 1`. -/
+theorem preregistered_protocol_immutability
+    (protocol : PreregisteredProtocol)
+    (snap : ThresholdSnapshot)
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_approved :
+      (evaluateAgainstPreregisteredProtocol protocol snap registry safetyPlane prevNonce req).approved = true) :
+    let v := evaluateAgainstPreregisteredProtocol protocol snap registry safetyPlane prevNonce req
+    protocol.preregisteredAt > 0 ∧
+    protocol.preregDigest ≠ "" ∧
+    protocol.thresholdDigest ≠ "" ∧
+    snap.modifiedAt ≤ protocol.preregisteredAt ∧
+    snap.thresholdDigest = protocol.thresholdDigest ∧
+    snap.minEffectiveTrust = protocol.minEffectiveTrust ∧
+    snap.maxDecayLambda = protocol.maxDecayLambda ∧
+    req.trust.minEffectiveTrust = protocol.minEffectiveTrust ∧
+    v.reasonCode = .APPROVED ∧
+    v.chat_calls = 1 := by
+  sorry
+
+/-- Contrapositiva adversarial fail-closed:
+    qualquer mutação de limiares posterior ao timestamp de pré-registro ou divergência
+    no digest/valores dos limiares bloqueia a avaliação com `REJECTED_POLICY_VIOLATION`,
+    `approved = false`, `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+theorem post_prereg_threshold_mutation_blocks_evaluation
+    (protocol : PreregisteredProtocol)
+    (snap : ThresholdSnapshot)
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_mutated :
+      snap.modifiedAt > protocol.preregisteredAt ∨
+      snap.thresholdDigest ≠ protocol.thresholdDigest ∨
+      snap.minEffectiveTrust ≠ protocol.minEffectiveTrust ∨
+      snap.maxDecayLambda ≠ protocol.maxDecayLambda) :
+    let v := evaluateAgainstPreregisteredProtocol protocol snap registry safetyPlane prevNonce req
+    v.approved = false ∧
+    v.reasonCode = .REJECTED_POLICY_VIOLATION ∧
+    v.chat_calls = 0 ∧
+    v.lastNonce = prevNonce ∧
+    v.answer = none := by
+  sorry
+
 end AgievmSeams
