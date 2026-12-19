@@ -890,3 +890,198 @@ describe('GgufWorkbenchView quantization & weight memory summary', () => {
     expect(container.querySelector('[data-testid="gguf-quant-weights-note"]')).toBeNull();
   });
 });
+
+describe('GgufWorkbenchView independent replication diff comparator', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  async function importReplicationJson(
+    container: HTMLElement,
+    filename: string,
+    contents: string,
+  ): Promise<void> {
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="gguf-replication-file-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    const file = new File([contents], filename, { type: 'application/json' });
+    Object.defineProperty(file, 'text', {
+      value: () => Promise.resolve(contents),
+    });
+    Object.defineProperty(fileInput, 'files', {
+      value: [file],
+      configurable: true,
+    });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it('renders_third_party_replication_diff_verdict', async () => {
+    const localDigest = 'a'.repeat(64);
+    const localManifest = 'c'.repeat(64);
+    const model: GgufSessionModel = {
+      ...makeSessionModel(12, 4),
+      inspection: {
+        ...makeSessionModel(12, 4).inspection,
+        digest_hex: localDigest,
+        metadata_entries: [
+          { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+          {
+            key: 'arkhe.manifest_hash',
+            value_type: 'string',
+            value: localManifest,
+            truncated: false,
+          },
+          { key: 'arkhe.seed', value_type: 'uint32', value: '42', truncated: false },
+          {
+            key: 'arkhe.metric.perplexity',
+            value_type: 'float32',
+            value: '5.125',
+            truncated: false,
+          },
+        ],
+      },
+    };
+
+    const { container } = render(
+      <LocaleProvider>
+        <LiveAnnouncerProvider>
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable={false}
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    const verifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-independent-replication"]',
+    );
+    expect(verifyBtn).not.toBeNull();
+    expect(verifyBtn?.textContent).toContain('Verificar Replicação Independente');
+
+    // 1. Pacote de terceiro compatível -> REPLICATED + τ: CONFIRMADO
+    await importReplicationJson(
+      container,
+      'external-replicated.json',
+      JSON.stringify({
+        sourceLabel: 'auditoria-externa-v1',
+        manifestHash: localManifest,
+        seed: 42,
+        modelSha256: localDigest,
+        metrics: {
+          bytes: 4_096,
+          tensor_count: 12,
+          perplexity: 5.1250004,
+        },
+        metricTolerances: {
+          perplexity: 1e-4,
+        },
+      }),
+    );
+
+    const replicatedCard = container.querySelector('[data-testid="gguf-replication-verdict"]');
+    expect(replicatedCard?.getAttribute('data-verdict')).toBe('REPLICATED');
+    expect(
+      container.querySelector('[data-testid="gguf-replication-verdict-status"]')?.textContent,
+    ).toContain('REPLICATED');
+
+    const replicatedTau = container.querySelector('[data-testid="gguf-replication-tau-badge"]');
+    expect(replicatedTau?.getAttribute('data-tau')).toBe('CONFIRMADO');
+    expect(replicatedTau?.getAttribute('data-degraded')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="gguf-replication-degradation-warning"]'),
+    ).toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-check-manifestHash"]')
+        ?.getAttribute('data-matched'),
+    ).toBe('true');
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-check-seed"]')
+        ?.getAttribute('data-matched'),
+    ).toBe('true');
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-check-modelSha256"]')
+        ?.getAttribute('data-matched'),
+    ).toBe('true');
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-metric-perplexity"]')
+        ?.getAttribute('data-within-tolerance'),
+    ).toBe('true');
+
+    // 2. Pacote de terceiro com hashes/seed/métricas divergentes -> DRIFT_DETECTED + τ: HIPÓTESE degradado
+    await importReplicationJson(
+      container,
+      'external-drift.json',
+      JSON.stringify({
+        sourceLabel: 'auditoria-externa-drift',
+        manifestHash: 'd'.repeat(64),
+        seed: 99,
+        modelSha256: 'e'.repeat(64),
+        metrics: {
+          bytes: 4_096,
+          perplexity: 6.5,
+        },
+        metricTolerances: {
+          perplexity: 0.01,
+        },
+      }),
+    );
+
+    const driftCard = container.querySelector('[data-testid="gguf-replication-verdict"]');
+    expect(driftCard?.getAttribute('data-verdict')).toBe('DRIFT_DETECTED');
+    const driftTau = container.querySelector('[data-testid="gguf-replication-tau-badge"]');
+    expect(driftTau?.getAttribute('data-tau')).toBe('HIPÓTESE');
+    expect(driftTau?.getAttribute('data-degraded')).toBe('true');
+
+    const warningBanner = container.querySelector(
+      '[data-testid="gguf-replication-degradation-warning"]',
+    );
+    expect(warningBanner).not.toBeNull();
+    expect(warningBanner?.textContent).toContain('manifestHash');
+    expect(warningBanner?.textContent).toContain('seed');
+    expect(warningBanner?.textContent).toContain('perplexity');
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-check-manifestHash"]')
+        ?.getAttribute('data-matched'),
+    ).toBe('false');
+    expect(
+      container
+        .querySelector('[data-testid="gguf-replication-metric-perplexity"]')
+        ?.getAttribute('data-within-tolerance'),
+    ).toBe('false');
+
+    // 3. Pacote JSON malformado -> INVALID_BUNDLE + τ: NÃO ENCONTRADO degradado
+    await importReplicationJson(container, 'broken.json', '{invalid-json');
+    const invalidCard = container.querySelector('[data-testid="gguf-replication-verdict"]');
+    expect(invalidCard?.getAttribute('data-verdict')).toBe('INVALID_BUNDLE');
+    const invalidTau = container.querySelector('[data-testid="gguf-replication-tau-badge"]');
+    expect(invalidTau?.getAttribute('data-tau')).toBe('NÃO ENCONTRADO');
+    expect(invalidTau?.getAttribute('data-degraded')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="gguf-replication-degradation-warning"]'),
+    ).not.toBeNull();
+
+    // 4. Limpar pacote remove o veredito
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-replication-diff"]',
+    );
+    expect(clearBtn).not.toBeNull();
+    click(clearBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+  });
+});

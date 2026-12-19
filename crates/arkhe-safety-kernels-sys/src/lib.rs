@@ -17,6 +17,57 @@ pub const ZENO_TOLERANCE: f64 = 0.01;
 pub const ZENO_VETO_THRESHOLD: f64 = ZENO_TARGET_RATIO - ZENO_TOLERANCE;
 /// Dimensão do espaço de estados do Cubo de Metatron (`METATRON_DIM`).
 pub const METATRON_DIM: usize = 13;
+/// Janela mínima de observações despertas sustentadas (`OBSERVADOR_SUSTAINED_AWAKE_WINDOW`).
+pub const OBSERVADOR_SUSTAINED_AWAKE_WINDOW: u32 = 100;
+/// Limite inferior inclusivo de `time_ms` no envelope operacional padrão.
+pub const OBSERVADOR_ENVELOPE_MIN_TIME_MS: f64 = 0.0;
+/// Limite superior inclusivo de `time_ms` no envelope operacional padrão (100 anos em ms).
+pub const OBSERVADOR_ENVELOPE_MAX_TIME_MS: f64 = 3_153_600_000_000.0;
+/// Cadência mínima inclusiva `dt_ms` no envelope operacional padrão (1 µs em ms).
+pub const OBSERVADOR_ENVELOPE_MIN_DT_MS: f64 = 0.001;
+/// Cadência máxima inclusiva `dt_ms` no envelope operacional padrão (60 s em ms).
+pub const OBSERVADOR_ENVELOPE_MAX_DT_MS: f64 = 60_000.0;
+
+/// Contrato numérico explícito de tolerância para convergência e conservação unitária
+/// do kernel `metatron_unitary_kernel.c`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MetatronConvergenceTolerance {
+    /// Erro máximo permitido para unitariedade (`||U†U - I||_max` e `||UU† - I||_max`).
+    pub unitarity_max_err: f64,
+    /// Erro máximo elemento a elemento contra o oráculo diferencial em precisão estendida (`||U_c - U_oracle||_max`).
+    pub matrix_oracle_max_err: f64,
+    /// Erro máximo permitido para conservação e aderência da norma quadrada `|psi|^2`.
+    pub norm_max_err: f64,
+    /// Erro máximo permitido para aderência do handover `|psi[0]|^2` contra o oráculo.
+    pub handover_max_err: f64,
+    /// Erro máximo permitido ao posicionar estado unitário via `place_unit_state`.
+    pub placement_max_err: f64,
+}
+
+impl MetatronConvergenceTolerance {
+    /// Valida que todos os limites de tolerância são finitos e estritamente positivos.
+    pub const fn is_valid(&self) -> bool {
+        self.unitarity_max_err.is_finite()
+            && self.unitarity_max_err > 0.0
+            && self.matrix_oracle_max_err.is_finite()
+            && self.matrix_oracle_max_err > 0.0
+            && self.norm_max_err.is_finite()
+            && self.norm_max_err > 0.0
+            && self.handover_max_err.is_finite()
+            && self.handover_max_err > 0.0
+            && self.placement_max_err.is_finite()
+            && self.placement_max_err > 0.0
+    }
+}
+
+/// Contrato canônico único de tolerância numérica do Cubo de Metatron.
+pub const METATRON_UNITARY_TOLERANCE: MetatronConvergenceTolerance = MetatronConvergenceTolerance {
+    unitarity_max_err: 1e-9,
+    matrix_oracle_max_err: 1e-9,
+    norm_max_err: 1e-9,
+    handover_max_err: 1e-9,
+    placement_max_err: 1e-12,
+};
 
 const ZENO_MAX_VETO_HISTORY: usize = 1000;
 const OBSERVADOR_MAX_HISTORY: usize = 1024;
@@ -84,6 +135,46 @@ pub enum SafetyVetoStatus {
     OkNoAction = 0,
     Recovered = 1,
     Failed = 2,
+}
+
+/// Contrato explícito do envelope operacional do Observador Primordial (`observador_primordial.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObservadorOperationalEnvelope {
+    pub min_time_ms: f64,
+    pub max_time_ms: f64,
+    pub min_dt_ms: f64,
+    pub max_dt_ms: f64,
+    pub min_coherence_ratio: f64,
+    pub max_coherence_ratio: f64,
+}
+
+impl ObservadorOperationalEnvelope {
+    /// Retorna o envelope operacional padrão canônico definido no kernel C.
+    pub fn canonical_default() -> Self {
+        unsafe { ffi::ObservadorPrimordial_DefaultEnvelope() }
+    }
+
+    /// Valida se os limites do envelope são finitos, ordenados e respeitam o piso de coerência Zeno.
+    pub fn is_valid(&self) -> bool {
+        unsafe { ffi::ObservadorPrimordial_IsEnvelopeValid(self) }
+    }
+
+    /// Valida uma observação (`state`, `time_ms` e cadência `dt_ms`) contra este envelope (fail-closed).
+    pub fn validate_input(
+        &self,
+        state: &CoherenceState,
+        time_ms: f64,
+        prev_time_ms: Option<f64>,
+    ) -> bool {
+        let (has_prev, prev) = match prev_time_ms {
+            Some(t) => (true, t),
+            None => (false, 0.0),
+        };
+        unsafe {
+            ffi::ObservadorPrimordial_ValidateEnvelopeInput(self, state, time_ms, has_prev, prev)
+        }
+    }
 }
 
 /// Contrato V2 de retorno de veto (`ObsVetoStatus` em `observador_primordial.h`).
@@ -220,6 +311,17 @@ pub mod ffi {
         pub fn Zeno_VetoBridge(ctx: *mut c_void, state: *mut CoherenceState) -> ObsVetoStatus;
 
         // observador_primordial.c
+        pub fn ObservadorPrimordial_DefaultEnvelope() -> ObservadorOperationalEnvelope;
+        pub fn ObservadorPrimordial_IsEnvelopeValid(
+            envelope: *const ObservadorOperationalEnvelope,
+        ) -> bool;
+        pub fn ObservadorPrimordial_ValidateEnvelopeInput(
+            envelope: *const ObservadorOperationalEnvelope,
+            state: *const CoherenceState,
+            time_ms: f64,
+            has_prev_time: bool,
+            prev_time_ms: f64,
+        ) -> bool;
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
         pub fn ObservadorPrimordial_Observe(
             obs: *mut PrimordialState,
@@ -631,6 +733,16 @@ impl MetatronKernel {
         unsafe { ffi::metatron_cube_steps(self.cube.as_ref()) }
     }
 
+    /// Retorna a matriz unitária de Cayley `U` (`13x13`) calculada pelo kernel C.
+    pub fn unitary_matrix(&self) -> &[[CComplex64; METATRON_DIM]; METATRON_DIM] {
+        &self.cube.u
+    }
+
+    /// Retorna o vetor de estado complexo atual `psi` (`13` componentes).
+    pub fn state_vector(&self) -> &[CComplex64; METATRON_DIM] {
+        &self.cube.psi
+    }
+
     /// Projeta o estado do Cubo de Metatron para o contrato `CoherenceState`.
     pub fn to_coherence(&self) -> CoherenceState {
         unsafe { ffi::metatron_cube_to_coherence(self.cube.as_ref()) }
@@ -707,13 +819,15 @@ mod tests {
 
     #[test]
     fn metatron_unitary_kernel_preserves_norm_and_bridges_to_observer() {
+        assert!(METATRON_UNITARY_TOLERANCE.is_valid());
         let mut cube = MetatronKernel::new(0.05, 1.0).expect("parâmetros válidos");
         cube.place_unit_state(0.9).expect("magnitude válida");
-        assert!((cube.norm() - 1.0).abs() < 1e-12);
+        assert!((cube.norm() - 1.0).abs() <= METATRON_UNITARY_TOLERANCE.placement_max_err);
+        assert!((cube.handover() - 0.9).abs() <= METATRON_UNITARY_TOLERANCE.placement_max_err);
 
         cube.evolve(25);
         assert_eq!(cube.steps(), 25);
-        assert!((cube.norm() - 1.0).abs() < 1e-9);
+        assert!((cube.norm() - 1.0).abs() <= METATRON_UNITARY_TOLERANCE.norm_max_err);
         assert!((0.0..=1.0).contains(&cube.handover()));
 
         let coh = cube.to_coherence();

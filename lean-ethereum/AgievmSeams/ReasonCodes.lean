@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 64 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 75 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
-  incluindo OpenAC+ G0, alegações AEGIS, Seam S7/G_FAIL e extensões Seam S6).
+  incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 64 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 75 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -28,6 +28,13 @@ inductive ReasonCode where
   | REJECTED_POLICY_EXPIRED
   | REJECTED_POLICY_REVOKED
   | REJECTED_POLICY_MODEL_MISMATCH
+  | REJECTED_POLICY_SCOPE_MISMATCH
+  | REJECTED_GAS_LIMIT_EXCEEDED
+  -- Códigos da extensão on-chain de verificação de passos HTN (Stage 1/3)
+  | REJECTED_HTN_STEP_OUT_OF_ORDER
+  | REJECTED_HTN_PARENT_NOT_ANCHORED
+  | REJECTED_HTN_VERIFIER_UNSET
+  | REJECTED_HTN_INVALID_PLAN
   -- Códigos do MetacognitiveGate (MG-1 a MG-7)
   | AUTHORIZED_FOR_INTEGRATION
   | REJECTED_UNAUTHORIZED_SIGNER
@@ -40,6 +47,8 @@ inductive ReasonCode where
   | REJECTED_BUDGET_EXHAUSTED
   | REJECTED_CATASTROPHIC_FORGETTING_RISK
   | REJECTED_CUMULATIVE_BUDGET_EXCEEDED
+  | REJECTED_MISSING_ABLATION_EVIDENCE
+  | REJECTED_ABLATION_NOT_SIGNIFICANT
   -- Códigos da fachada AGI-N1 (Stage 0..3 + M6, G1 a G4 fail-closed)
   | REJECTED_INSUFFICIENT_EVIDENCE
   | REJECTED_INDETERMINATE
@@ -83,6 +92,10 @@ inductive ReasonCode where
   | G_FAIL
   | REJECTED_SEAM_S7_MISSING
   | REJECTED_SEAM_S7_FAILED
+  | REJECTED_SEAM_S7_REVOKED
+  -- Códigos canônicos da integração BitLLM Fase 0 (validação de recibos de inferência na camada G4)
+  | REJECTED_INVALID_INFERENCE_RECEIPT
+  | REJECTED_MODEL_WEIGHTS_MISMATCH
   -- Códigos canônicos do Seam S6 (enforcement constitucional L7 e estado HOLD)
   | WARDEN_HOLD
   | REJECTED_AXIOMATIC_INVARIANT
@@ -165,5 +178,16 @@ example : ReasonCode.REJECTED_IDENTITY_EXPIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_IDENTITY_REVOKED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_UNAUTHORIZED_ISSUER.isBlocking = true := by decide
 example : ReasonCode.REJECTED_IDENTITY_POLICY_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_POLICY_SCOPE_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_GAS_LIMIT_EXCEEDED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HTN_STEP_OUT_OF_ORDER.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HTN_PARENT_NOT_ANCHORED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HTN_VERIFIER_UNSET.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HTN_INVALID_PLAN.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MISSING_ABLATION_EVIDENCE.isBlocking = true := by decide
+example : ReasonCode.REJECTED_ABLATION_NOT_SIGNIFICANT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_REVOKED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_INVALID_INFERENCE_RECEIPT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MODEL_WEIGHTS_MISMATCH.isBlocking = true := by decide
 
 end AgievmSeams

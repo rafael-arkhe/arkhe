@@ -379,10 +379,15 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
 
     const exportedJson = await (exportedBlob as unknown as Blob).text();
     const parsedFromExport = JSON.parse(exportedJson) as Record<string, unknown>;
-    expect(parsedFromExport.ok).toBe(true);
-    expect(parsedFromExport.passed_phases).toBe(10);
-    expect((parsedFromExport.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
-    expect(parseOvbReport(exportedJson).metadata.wasmDigest).toBe(FULL_WASM_DIGEST);
+    const ovbPayload = parsedFromExport.ovb_payload as Record<string, unknown>;
+    const epistemicState = parsedFromExport.epistemic_state as Record<string, unknown>;
+    expect(parsedFromExport.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(epistemicState.tau).toBe('CONFIRMADO');
+    expect(epistemicState.degraded).toBe(false);
+    expect(ovbPayload.ok).toBe(true);
+    expect(ovbPayload.passed_phases).toBe(10);
+    expect((ovbPayload.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
+    expect(parseOvbReport(JSON.stringify(ovbPayload)).metadata.wasmDigest).toBe(FULL_WASM_DIGEST);
 
     // Accessibility check
     const results = await axe.run(container, {

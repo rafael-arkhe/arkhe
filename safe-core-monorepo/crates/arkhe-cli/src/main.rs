@@ -26,6 +26,10 @@ use arkhe_cli::json_contract::{
     classify_io_error_kind, raw_args_want_json, CliError, CliErrorCode, CliExitCode,
     CliJsonEnvelope,
 };
+use arkhe_cli::replication_audit::{
+    render_verdict_text, CanonicalReplicationAuditor, ReplicationAuditor, ReplicationOutputFormat,
+    VerifyReplicationArgs,
+};
 use arkhe_l10n::Locale;
 use clap::error::ErrorKind as ClapErrorKind;
 use clap::{
@@ -227,6 +231,8 @@ enum Commands {
         #[command(subcommand)]
         command: TrustRootCommands,
     },
+    /// Verifica um pacote de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo e custo)
+    VerifyReplication(VerifyReplicationArgs),
 
     // ── Aliases retrocompatíveis de nível superior ──────────────────────────
     /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
@@ -365,6 +371,9 @@ enum VerifyCommands {
     Release(VerifyOvbArgs),
     #[command(alias = "verify-custody")]
     Custody(VerifyOvbArgs),
+    /// Verifica um pacote de replicação independente em modo fail-closed
+    #[command(alias = "verify-replication")]
+    Replication(VerifyReplicationArgs),
     #[command(alias = "verify-attestation")]
     Attestation {
         attestation: PathBuf,
@@ -647,6 +656,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
             .mut_subcommand("custody", |c| {
                 c.about(t_for(locale, "cli.verify.custody.about"))
             })
+            .mut_subcommand("replication", |c| {
+                c.about(t_for(locale, "cli.verify_replication.about"))
+                    .after_help(t_for(locale, "cli.verify_replication.examples"))
+            })
             .mut_subcommand("attestation", |c| {
                 c.about(t_for(locale, "cli.verify.attestation.about"))
             })
@@ -815,6 +828,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
                     })
             })
     });
+    cmd = cmd.mut_subcommand("verify-replication", |sub| {
+        sub.about(t_for(locale, "cli.verify_replication.about"))
+            .after_help(t_for(locale, "cli.verify_replication.examples"))
+    });
 
     cmd
 }
@@ -826,6 +843,10 @@ fn wants_json(cmd: &Commands) -> bool {
         | Commands::Verify {
             command: VerifyCommands::ExportOvb(args),
         } => args.json,
+        Commands::VerifyReplication(args)
+        | Commands::Verify {
+            command: VerifyCommands::Replication(args),
+        } => args.effective_format() == ReplicationOutputFormat::Json,
         Commands::Verify {
             command:
                 VerifyCommands::Ovb(args)
@@ -989,6 +1010,9 @@ fn run(command: Commands, locale: Locale) -> Result<DispatchOutcome> {
         Commands::TrustRoot { command } => {
             Ok(DispatchOutcome::Contract(run_trust_root(command, locale)?))
         }
+        Commands::VerifyReplication(args) => Ok(DispatchOutcome::Contract(run_verify_replication(
+            &args, locale,
+        )?)),
         Commands::VerifyOvb(args) => Ok(DispatchOutcome::Contract(run_verify_ovb_batch(
             &args, false, locale,
         )?)),
@@ -1304,6 +1328,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<CliExitCode> {
         VerifyCommands::Ovb(args) => run_verify_ovb_batch(&args, false, locale),
         VerifyCommands::Release(args) => run_verify_ovb_batch(&args, false, locale),
         VerifyCommands::Custody(args) => run_verify_ovb_batch(&args, true, locale),
+        VerifyCommands::Replication(args) => run_verify_replication(&args, locale),
         VerifyCommands::InspectOvb {
             bundle,
             trust_root,
@@ -1521,6 +1546,21 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<CliExitCode> {
             Ok(CliExitCode::Ok)
         }
     }
+}
+
+fn run_verify_replication(args: &VerifyReplicationArgs, locale: Locale) -> Result<CliExitCode> {
+    let verdict = CanonicalReplicationAuditor.audit(args);
+    let rendered = match args.effective_format() {
+        ReplicationOutputFormat::Json => serde_json::to_string_pretty(&verdict)?,
+        ReplicationOutputFormat::Text => render_verdict_text(&verdict),
+    };
+    write_output(args.output.as_deref(), &rendered, locale)?;
+    Ok(match verdict.exit_code {
+        0 => CliExitCode::Ok,
+        1 => CliExitCode::VerificationFailed,
+        2 => CliExitCode::InvalidInput,
+        _ => CliExitCode::IoOrEnvironment,
+    })
 }
 
 fn run_pack_ovb(

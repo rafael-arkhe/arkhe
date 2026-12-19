@@ -1,4 +1,6 @@
-//! Biblioteca de suporte e contrato JSON canônico do `arkhe-cli`.
+//! Biblioteca de suporte, auditoria de replicação e contrato JSON canônico do `arkhe-cli`.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod json_contract;
+pub mod replication_audit;

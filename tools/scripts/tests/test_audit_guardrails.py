@@ -336,6 +336,110 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
             )
             self.assertEqual(rc_aligned, 0)
 
+    def test_rejects_duplicate_yaml_key_in_workflow_with_block(self) -> None:
+        hub_sha = "82d2ff76c551d7d1caf29adddf77fe1c1bdc9634"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf_path = root / ".github" / "workflows" / "ptbr-governance.yml"
+            _write(
+                wf_path,
+                "\n".join(
+                    [
+                        "name: pt-BR Governance",
+                        "on: [pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  ptbr-guard:",
+                        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml@{hub_sha} # main",
+                        "    with:",
+                        f"      glossary_ref: {hub_sha}",
+                        "      baseline_path: .github/ptbr-baseline.json",
+                        "      config_path: .github/ptbr-guard.json",
+                        f"      glossary_ref: {hub_sha}",
+                        "      artifact_name: ptbr-governance-report-demo",
+                        "",
+                    ]
+                ),
+            )
+
+            findings = audit.validate_workflow_duplicate_keys(root, ".github/workflows")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].category, "yaml-duplicate-key")
+            self.assertEqual(findings[0].file, ".github/workflows/ptbr-governance.yml")
+            self.assertEqual(findings[0].line, 12)
+            self.assertIn("glossary_ref", findings[0].message)
+            self.assertIn("linha 9", findings[0].message)
+
+            report_path = root / "report.json"
+            rc_dup = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-toml",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc_dup, 1)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "fail")
+            self.assertEqual(report["finding_count"], 1)
+            self.assertEqual(report["findings"][0]["category"], "yaml-duplicate-key")
+
+            # Removing the duplicate key clears the finding.
+            _write(
+                wf_path,
+                "\n".join(
+                    [
+                        "name: pt-BR Governance",
+                        "on: [pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  ptbr-guard:",
+                        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml@{hub_sha} # main",
+                        "    with:",
+                        "      baseline_path: .github/ptbr-baseline.json",
+                        "      config_path: .github/ptbr-guard.json",
+                        f"      glossary_ref: {hub_sha}",
+                        "      artifact_name: ptbr-governance-report-demo",
+                        "",
+                    ]
+                ),
+            )
+            self.assertEqual(audit.validate_workflow_duplicate_keys(root, ".github/workflows"), [])
+            rc_clean = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-toml",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                ]
+            )
+            self.assertEqual(rc_clean, 0)
+
 
 class TestAuditGuardrailsCiLocalParity(unittest.TestCase):
     def _setup_repo(
