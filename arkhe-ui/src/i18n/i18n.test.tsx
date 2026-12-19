@@ -232,6 +232,32 @@ describe('i18n catalogs parity and purity', () => {
     expect(EN.app.ovb.phases.file_integrity).toBe('5. File integrity');
     expect(PT_PT.app.ovb.phases.file_integrity).toBe('5. Integridade de ficheiros');
   });
+
+  it('expõe rótulos tau ACAL e aviso estritamente observacional com paridade entre PT_BR, PT_PT e EN', () => {
+    expect(PT_BR.cockpit.acalTau).toEqual({
+      CONFIRMADO: 'CONFIRMADO',
+      REPORTADO: 'REPORTADO',
+      DERIVADO: 'DERIVADO',
+      HIPOTESE: 'HIPÓTESE',
+      NAO_ENCONTRADO: 'NÃO ENCONTRADO',
+    });
+    expect(PT_PT.cockpit.acalTau).toEqual(PT_BR.cockpit.acalTau);
+    expect(EN.cockpit.acalTau).toEqual({
+      CONFIRMADO: 'CONFIRMED',
+      REPORTADO: 'REPORTED',
+      DERIVADO: 'DERIVED',
+      HIPOTESE: 'HYPOTHESIS',
+      NAO_ENCONTRADO: 'NOT FOUND',
+    });
+
+    for (const catalog of [PT_BR, PT_PT, EN]) {
+      expect(catalog.cockpit.observationalOnlyNotice.trim()).not.toBe('');
+    }
+    expect(PT_BR.cockpit.observationalOnlyNotice).toMatch(/observacional/i);
+    expect(PT_BR.cockpit.observationalOnlyNotice).toMatch(/fenomenal/i);
+    expect(EN.cockpit.observationalOnlyNotice).toMatch(/observational/i);
+    expect(EN.cockpit.observationalOnlyNotice).toMatch(/phenomenal/i);
+  });
 });
 
 describe('LocaleProvider and useLocale', () => {

@@ -29,6 +29,10 @@ pub mod policy;
 pub mod session;
 pub mod snapshot;
 
+pub use arkhe_core::{
+    verify_reward_integrity, verify_sandbagging_claim, verify_sandbagging_gap,
+    verify_specification_claim, RewardIntegrityClaim, SandbaggingClaim, SpecificationClaim,
+};
 pub use lifecycle::{InvalidTransition, Lifecycle, LifecycleState};
 pub use manager::{AAVMManager, AavmError, AavmSummary};
 pub use plan::{evaluate_plan, evaluate_service_health, PlanFailure, PlanOutcome};
