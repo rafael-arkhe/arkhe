@@ -6,13 +6,45 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::status::{EpistemicError, LabeledClaim};
+use crate::status::{EpistemicError, LabeledClaim, Tau};
+
+/// Erros fail-closed emitidos por implementações de [`HumanBoundary`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundaryError {
+    /// Operador não consta na lista de operadores autorizados pela fronteira.
+    UnauthorizedOperator,
+}
+
+impl fmt::Display for BoundaryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnauthorizedOperator => {
+                f.write_str("operador não autorizado na fronteira humana")
+            }
+        }
+    }
+}
+
+impl core::error::Error for BoundaryError {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct OperatorIdWire(String);
 
 /// Identificador canônico de um operador humano responsável por imputação/consentimento.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "OperatorIdWire")]
 pub struct OperatorId(String);
+
+impl TryFrom<OperatorIdWire> for OperatorId {
+    type Error = EpistemicError;
+
+    fn try_from(wire: OperatorIdWire) -> Result<Self, Self::Error> {
+        Self::new(wire.0)
+    }
+}
 
 impl OperatorId {
     /// Constrói um [`OperatorId`] rejeitando strings vazias ou só com espaços.
@@ -30,15 +62,31 @@ impl OperatorId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ImputationPointWire {
+    point_id: String,
+    domain: String,
+    rationale: String,
+}
+
 /// Ponto explícito de imputação de responsabilidade humana.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "ImputationPointWire")]
 pub struct ImputationPoint {
     /// Identificador estável do ponto de decisão/imputação.
-    pub point_id: String,
+    point_id: String,
     /// Domínio operacional ou constitucional afetado.
-    pub domain: String,
+    domain: String,
     /// Justificativa ou contexto normativo da imputação.
-    pub rationale: String,
+    rationale: String,
+}
+
+impl TryFrom<ImputationPointWire> for ImputationPoint {
+    type Error = EpistemicError;
+
+    fn try_from(wire: ImputationPointWire) -> Result<Self, Self::Error> {
+        Self::new(wire.point_id, wire.domain, wire.rationale)
+    }
 }
 
 impl ImputationPoint {
@@ -66,6 +114,21 @@ impl ImputationPoint {
             rationale,
         })
     }
+
+    /// Retorna o identificador estável do ponto de decisão/imputação.
+    pub fn point_id(&self) -> &str {
+        &self.point_id
+    }
+
+    /// Retorna o domínio operacional ou constitucional afetado.
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
+    /// Retorna a justificativa ou contexto normativo da imputação.
+    pub fn rationale(&self) -> &str {
+        &self.rationale
+    }
 }
 
 /// Nível de impacto operacional associado a um [`ConsentScope`].
@@ -81,17 +144,34 @@ pub enum ImpactLevel {
     Critical,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ConsentScopeWire {
+    action: String,
+    resource: String,
+    expires_at: u64,
+    max_impact: ImpactLevel,
+}
+
 /// Escopo delimitado de consentimento humano com expiração determinística.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ConsentScopeWire")]
 pub struct ConsentScope {
     /// Ação autorizada no escopo.
-    pub action: String,
+    action: String,
     /// Recurso ou alvo delimitado pelo consentimento.
-    pub resource: String,
+    resource: String,
     /// Instante determinístico de expiração (mesma unidade do `Clock`).
-    pub expires_at: u64,
+    expires_at: u64,
     /// Nível máximo de impacto coberto por este consentimento.
-    pub max_impact: ImpactLevel,
+    max_impact: ImpactLevel,
+}
+
+impl TryFrom<ConsentScopeWire> for ConsentScope {
+    type Error = EpistemicError;
+
+    fn try_from(wire: ConsentScopeWire) -> Result<Self, Self::Error> {
+        Self::new(wire.action, wire.resource, wire.expires_at, wire.max_impact)
+    }
 }
 
 impl ConsentScope {
@@ -116,6 +196,26 @@ impl ConsentScope {
             expires_at,
             max_impact,
         })
+    }
+
+    /// Retorna a ação autorizada no escopo.
+    pub fn action(&self) -> &str {
+        &self.action
+    }
+
+    /// Retorna o recurso ou alvo delimitado pelo consentimento.
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+
+    /// Retorna o instante determinístico de expiração.
+    pub const fn expires_at(&self) -> u64 {
+        self.expires_at
+    }
+
+    /// Retorna o nível máximo de impacto coberto por este consentimento.
+    pub const fn max_impact(&self) -> ImpactLevel {
+        self.max_impact
     }
 
     /// Retorna `true` se o escopo ainda estiver vigente no instante determinístico `now`.
@@ -212,7 +312,7 @@ impl StrictConsentBoundary {
 }
 
 impl HumanBoundary for StrictConsentBoundary {
-    type Error = EpistemicError;
+    type Error = BoundaryError;
 
     fn request_consent(
         &mut self,
@@ -234,6 +334,17 @@ impl HumanBoundary for StrictConsentBoundary {
             return Ok(BoundaryDecision::Denied {
                 operator: Some(operator.clone()),
                 reason: String::from("escopo de consentimento expirado"),
+                decided_at: now,
+            });
+        }
+
+        if matches!(claim.tau(), Tau::Hipotese | Tau::NaoEncontrado) || claim.evidence().is_empty()
+        {
+            return Ok(BoundaryDecision::Escalated {
+                imputation: point.clone(),
+                reason: String::from(
+                    "alegação sem evidência ou em Tau::Hipotese/NaoEncontrado não pode ser aprovada diretamente",
+                ),
                 decided_at: now,
             });
         }
@@ -262,6 +373,9 @@ impl HumanBoundary for StrictConsentBoundary {
         point: &ImputationPoint,
         now: u64,
     ) -> Result<(), Self::Error> {
+        if !self.authorized_operators.contains(operator) {
+            return Err(BoundaryError::UnauthorizedOperator);
+        }
         self.imputations.push(ImputationRecord {
             operator: operator.clone(),
             point: point.clone(),
@@ -352,5 +466,84 @@ mod tests {
         assert!(approved.is_approved());
         assert_eq!(boundary.imputations().len(), 1);
         assert_eq!(boundary.imputations()[0].recorded_at, 300);
+    }
+
+    #[test]
+    fn strict_boundary_impute_rejects_unauthorized_operator() {
+        let op_ok = OperatorId::new("op:rafael").unwrap();
+        let op_bad = OperatorId::new("op:intruso").unwrap();
+        let point = ImputationPoint::new("pt-3", "epistemic", "imputacao direta").unwrap();
+        let mut boundary = StrictConsentBoundary::new(vec![op_ok]);
+
+        assert_eq!(
+            boundary.impute(&op_bad, &point, 400).unwrap_err(),
+            BoundaryError::UnauthorizedOperator
+        );
+        assert!(boundary.imputations().is_empty());
+    }
+
+    #[test]
+    fn serde_rejects_blank_operator_id_and_consent_scope() {
+        assert!(serde_json::from_str::<OperatorId>(r#""""#).is_err());
+        assert!(serde_json::from_str::<OperatorId>(r#""   ""#).is_err());
+
+        let blank_point = r#"{"point_id":"  ","domain":"epistemic","rationale":"motivo"}"#;
+        assert!(serde_json::from_str::<ImputationPoint>(blank_point).is_err());
+
+        let blank_domain = r#"{"point_id":"pt-1","domain":"","rationale":"motivo"}"#;
+        assert!(serde_json::from_str::<ImputationPoint>(blank_domain).is_err());
+
+        let blank_rationale = r#"{"point_id":"pt-1","domain":"epistemic","rationale":" \t "}"#;
+        assert!(serde_json::from_str::<ImputationPoint>(blank_rationale).is_err());
+
+        let blank_action = r#"{"action":"","resource":"I645","expires_at":500,"max_impact":"Low"}"#;
+        assert!(serde_json::from_str::<ConsentScope>(blank_action).is_err());
+
+        let blank_resource =
+            r#"{"action":"ratificar","resource":"   ","expires_at":500,"max_impact":"Medium"}"#;
+        assert!(serde_json::from_str::<ConsentScope>(blank_resource).is_err());
+
+        let valid_op = OperatorId::new("op:rafael").unwrap();
+        let op_json = serde_json::to_string(&valid_op).unwrap();
+        assert_eq!(
+            serde_json::from_str::<OperatorId>(&op_json).unwrap(),
+            valid_op
+        );
+
+        let valid_point = ImputationPoint::new("pt-ok", "epistemic", "motivo").unwrap();
+        let point_json = serde_json::to_string(&valid_point).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ImputationPoint>(&point_json).unwrap(),
+            valid_point
+        );
+
+        let valid_scope = ConsentScope::new("ratificar", "I645", 500, ImpactLevel::High).unwrap();
+        let scope_json = serde_json::to_string(&valid_scope).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ConsentScope>(&scope_json).unwrap(),
+            valid_scope
+        );
+    }
+
+    #[test]
+    fn strict_boundary_escalona_hipotese_e_nao_encontrado_em_baixo_e_medio_impacto() {
+        let op = OperatorId::new("op:rafael").unwrap();
+        let point = ImputationPoint::new("pt-4", "epistemic", "alinhamento estagio 2").unwrap();
+        let mut boundary = StrictConsentBoundary::new(vec![op.clone()]);
+
+        let hyp = RawClaim::new("hipotese sem prova").unwrap().hypothesize();
+        let not_found = RawClaim::new("substrato ausente").unwrap().mark_not_found();
+
+        for impact in [ImpactLevel::Low, ImpactLevel::Medium] {
+            let scope = ConsentScope::new("executar", "recurso", 500, impact).unwrap();
+            for claim in [&hyp, &not_found] {
+                let decision = boundary
+                    .request_consent(&op, claim, &point, &scope, 300)
+                    .unwrap();
+                assert!(!decision.is_approved());
+                assert!(matches!(decision, BoundaryDecision::Escalated { .. }));
+            }
+        }
+        assert!(boundary.imputations().is_empty());
     }
 }

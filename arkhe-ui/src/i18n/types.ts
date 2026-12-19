@@ -110,10 +110,14 @@ export interface MessageCatalog {
       readonly PENDING: string;
     };
     readonly acalTau: {
-      readonly labels: Readonly<Record<AcalTauLabel, string>>;
-      readonly observationalOnlyNotice: string;
-      readonly functionalIndicatorNotice: string;
+      readonly CONFIRMADO: string;
+      readonly REPORTADO: string;
+      readonly DERIVADO: string;
+      readonly HIPOTESE: string;
+      readonly NAO_ENCONTRADO: string;
     };
+    readonly observationalOnlyNotice: string;
+    readonly functionalIndicatorNotice: string;
     readonly triad: {
       readonly integrity: string;
       readonly authority: string;

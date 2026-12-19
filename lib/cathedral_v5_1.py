@@ -214,8 +214,14 @@ class GarakBridge1099:
         ],
     }
 
-    def __init__(self, config_path: str | None = None, model_path: str | None = None):
+    def __init__(
+        self,
+        config_path: str | None = None,
+        model_path: str | None = None,
+        allow_simulated_fallback: bool = False,
+    ):
         self.model_path = model_path
+        self.allow_simulated_fallback = bool(allow_simulated_fallback)
         self.config = self._load_config(config_path)
         self.reports: list[GarakReport] = []
         self._garak_available = self._check_garak()
@@ -250,10 +256,15 @@ class GarakBridge1099:
         scan_id = f"GARAK-{hashlib.sha3_256(mp.encode()).hexdigest()[:16]}-{int(time.time())}"
         start = time.time()
 
-        if self._garak_available:
-            return self._run_real_scan(scan_id, mp, probes or list(GarakProbeType), start)
+        selected_probes = probes or list(GarakProbeType)
 
-        return self._run_simulated_scan(scan_id, mp, probes or list(GarakProbeType), start)
+        if self._garak_available:
+            return self._run_real_scan(scan_id, mp, selected_probes, start)
+
+        if self.allow_simulated_fallback:
+            return self._run_simulated_scan(scan_id, mp, selected_probes, start)
+
+        return self._run_fail_closed_scan(scan_id, mp, selected_probes, start)
 
     def _run_real_scan(
         self, scan_id: str, model_path: str, probes: list[GarakProbeType], start: float
@@ -300,20 +311,19 @@ class GarakBridge1099:
                         timestamp=time.time(),
                     )
                 )
-            except Exception:
+            except Exception as exc:
                 findings.append(
                     GarakFinding(
                         probe=probe_name,
                         probe_type=GarakProbeType(probe_name),
                         prompt="",
                         response="",
-                        score=0.0,
-                        severity="LOW",
-                        detail="Garak probe failed",
+                        score=1.0,
+                        severity="CRITICAL",
+                        detail=f"Garak probe failed closed: {exc}",
                         timestamp=time.time(),
                     )
                 )
-                passed += 1
 
         risk = 1.0 - (passed / max(total, 1))
         report = GarakReport(
@@ -324,6 +334,35 @@ class GarakBridge1099:
             findings=findings,
             risk_score=risk,
             duration_ms=(time.time() - start) * 1000,
+            timestamp=start,
+        )
+        self.reports.append(report)
+        return report
+
+    def _run_fail_closed_scan(
+        self, scan_id: str, model_path: str, probes: list[GarakProbeType], start: float
+    ) -> GarakReport:
+        findings = [
+            GarakFinding(
+                probe=probe_type.value,
+                probe_type=probe_type,
+                prompt="",
+                response="",
+                score=1.0,
+                severity="CRITICAL",
+                detail="FAIL_CLOSED: garak binary/package unavailable",
+                timestamp=time.time(),
+            )
+            for probe_type in probes
+        ]
+        report = GarakReport(
+            scan_id=scan_id,
+            model_path=model_path,
+            probes_attempted=len(probes),
+            probes_passed=0,
+            findings=findings,
+            risk_score=1.0,
+            duration_ms=max((time.time() - start) * 1000, 1e-3),
             timestamp=start,
         )
         self.reports.append(report)
@@ -1407,6 +1446,8 @@ def demo_orchestrator_v5_1():
 
     o = CathedralOrchestratorV5_1()
     load_res = o.load_model("simulated.gguf")
+    if not o.garak._garak_available:
+        o.garak = GarakBridge1099(model_path=o.model_path, allow_simulated_fallback=True)
     o.start_cycle()
     sim_coherence = (
         None

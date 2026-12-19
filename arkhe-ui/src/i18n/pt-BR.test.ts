@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { PT_BR } from './pt-BR';
@@ -123,18 +125,33 @@ describe('PT_BR message catalog', () => {
     expect(PT_BR.app.ovb.wasmReady).toBe('Verificador local: pronto');
   });
 
-  it('mapeia os 5 rótulos canônicos AcalTauLabel e o aviso de autoridade observacional em cockpit.acalTau', () => {
-    expect(PT_BR.cockpit.acalTau.labels).toEqual({
+  it('expõe os 5 rótulos tau ACAL e o aviso observacional em PT_BR', () => {
+    expect(PT_BR.cockpit.acalTau).toEqual({
       CONFIRMADO: 'CONFIRMADO',
       REPORTADO: 'REPORTADO',
       DERIVADO: 'DERIVADO',
-      HIPÓTESE: 'HIPÓTESE',
-      'NÃO ENCONTRADO': 'NÃO ENCONTRADO',
+      HIPOTESE: 'HIPÓTESE',
+      NAO_ENCONTRADO: 'NÃO ENCONTRADO',
     });
-    expect(PT_BR.cockpit.acalTau.observationalOnlyNotice).toMatch(/observacional/i);
-    expect(PT_BR.cockpit.acalTau.observationalOnlyNotice).toMatch(/portão de contenção/i);
-    expect(PT_BR.cockpit.acalTau.functionalIndicatorNotice).toMatch(
-      /não implicam consciência fenomenal/i,
+    expect(PT_BR.cockpit.observationalOnlyNotice).toContain('observacional');
+    expect(PT_BR.cockpit.observationalOnlyNotice).toContain('não comprova consciência fenomenal');
+    expect(PT_BR.cockpit.functionalIndicatorNotice).toMatch(/não implicam consciência fenomenal/i);
+  });
+
+  it('valida catedral.pt-BR.json sem termos proibidos e com legenda não fenomenal', () => {
+    const catedralPath = path.resolve(
+      import.meta.dirname,
+      '../../../i18n/catalogs/catedral.pt-BR.json',
     );
+    const raw = fs.readFileSync(catedralPath, 'utf8');
+    const parsed = JSON.parse(raw) as { messages?: Record<string, string> };
+    const messages = parsed.messages ?? {};
+
+    expect(raw).not.toContain('CONSCIÊNCIA: Fail-Closed Estrito');
+    expect(raw).not.toContain('[CONFIRMED]');
+    expect(messages['catedral.v280.phi_epistemic_notice']).toMatch(/funcional/i);
+    expect(messages['catedral.v280.phi_epistemic_notice']).toMatch(/fenomenal/i);
+    expect(messages['catedral.web.phi_epistemic_notice']).toMatch(/funcional/i);
+    expect(messages['catedral.web.phi_epistemic_notice']).toMatch(/fenomenal/i);
   });
 });

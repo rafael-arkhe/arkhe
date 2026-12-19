@@ -93,18 +93,16 @@ export const EN: MessageCatalog = {
       PENDING: 'Pending',
     },
     acalTau: {
-      labels: {
-        CONFIRMADO: 'CONFIRMED',
-        REPORTADO: 'REPORTED',
-        DERIVADO: 'DERIVED',
-        HIPÓTESE: 'HYPOTHESIS',
-        'NÃO ENCONTRADO': 'NOT FOUND',
-      },
-      observationalOnlyNotice:
-        'Strictly observational authority (read-only): ACAL metrics do not authorize actions or replace the containment gate.',
-      functionalIndicatorNotice:
-        'ACAL functional indicators (GWT+HOT, AST, τ): mathematical and operational measurements — they do not imply phenomenal consciousness or sentience.',
+      CONFIRMADO: 'CONFIRMED',
+      REPORTADO: 'REPORTED',
+      DERIVADO: 'DERIVED',
+      HIPOTESE: 'HYPOTHESIS',
+      NAO_ENCONTRADO: 'NOT FOUND',
     },
+    observationalOnlyNotice:
+      'ACAL monitoring is strictly observational (functional indicators only; does not establish phenomenal consciousness or sentience).',
+    functionalIndicatorNotice:
+      'ACAL functional indicators (GWT+HOT, AST, τ): mathematical and operational measurements — they do not imply phenomenal consciousness or sentience.',
     triad: {
       integrity: 'Integrity',
       authority: 'Authority',
