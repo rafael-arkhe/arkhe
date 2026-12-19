@@ -128,6 +128,12 @@ export const PT_BR: MessageCatalog = {
     },
     proof: {
       optionalBadge: 'opcional',
+      stepStatuses: {
+        pass: 'Aprovada',
+        fail: 'Reprovada',
+        pending: 'Pendente',
+        skipped: 'Ignorada',
+      },
       verdicts: {
         Verified: 'Verificado',
         Rejected: 'Rejeitado',

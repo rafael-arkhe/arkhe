@@ -6,6 +6,7 @@
   --ck-surface: 18 24 32; /* #121820 */
   --ck-elevated: 24 34 48; /* #182230 */
   --ck-border: 31 41 55; /* #1f2937 */
+  --ck-track: 100 116 139; /* #64748b — >= 3.0:1 sobre --ck-surface (SC 1.4.11) */
   --ck-text: 224 226 234; /* #e0e2ea */
   --ck-text-2: 187 202 191; /* #bbcabf */
   --ck-muted: 148 163 184; /* #94a3b8 */
@@ -18,6 +19,24 @@
   color: rgb(var(--ck-text));
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   border-radius: 12px;
+}
+[data-theme="light"] .cockpit {
+  --ck-canvas: 248 250 252; /* #f8fafc */
+  --ck-surface: 255 255 255; /* #ffffff */
+  --ck-elevated: 241 245 249; /* #f1f5f9 */
+  --ck-border: 203 213 225; /* #cbd5e1 */
+  --ck-track: 100 116 139; /* #64748b — >= 3.0:1 sobre --ck-surface (SC 1.4.11) */
+  --ck-text: 15 23 42; /* #0f172a */
+  --ck-text-2: 51 65 85; /* #334155 */
+  --ck-muted: 71 85 105; /* #475569 */
+  --ck-faint: 148 163 184; /* #94a3b8 decorative only */
+  --ck-lemma: 6 95 70; /* #065f46 — >= 4.5:1 sobre fundo claro (SC 1.4.3) */
+  --ck-refuted: 159 18 57; /* #9f1239 — >= 4.5:1 sobre fundo claro (SC 1.4.3) */
+  --ck-conjecture: 146 64 14; /* #92400e — >= 4.5:1 sobre fundo claro (SC 1.4.3) */
+  --ck-pending: 7 89 133; /* #075985 — >= 4.5:1 sobre fundo claro (SC 1.4.3) */
+}
+.cockpit .stroke-ck-track {
+  stroke: rgb(var(--ck-track));
 }
 .cockpit p {
   color: rgb(var(--ck-text-2));
