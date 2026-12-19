@@ -25,7 +25,7 @@ import sys
 import unicodedata
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -674,7 +674,7 @@ class GooseMCPCathedralServer:
             {
                 "tool": name,
                 "arguments": arguments,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
 

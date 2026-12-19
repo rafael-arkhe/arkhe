@@ -1,0 +1,12 @@
+[package]
+name = "arkhe-likelihood-kernel"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Núcleo no_std de análise de verossimilhança (PLR + Wilks + Gross-Vitells determinístico)"
+
+[dependencies]
+libm = "0.2"
+
+[lints]
+workspace = true

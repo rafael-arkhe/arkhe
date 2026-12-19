@@ -25,7 +25,7 @@ import json
 import re
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -576,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
 
     report: dict[str, Any] = {
         "repository": args.repository_name or repo_root.name,
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "workflows_checked": len(files),
         "violations_count": len(violations),
         "status": "pass" if not violations else "fail",

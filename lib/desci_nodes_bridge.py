@@ -7,7 +7,7 @@ Deities: Prometheus, Athena, Mnemosyne, Thoth
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -38,7 +38,7 @@ class FAIRMetadata:
     cross_references: list = field(default_factory=list)
     provenance: str = ""
     version: str = "1.0.0"
-    creation_date: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    creation_date: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def compute_fair_score(self) -> float:
         s = 0.0
@@ -78,7 +78,7 @@ class ResearchObject:
     is_published: bool = False
     is_peer_reviewed: bool = False
     review_count: int = 0
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     temporal_anchor: str | None = None
     seal: str = ""
 
@@ -125,7 +125,7 @@ class DeSciNodesBridge:
             "title": title,
             "content_hash": content_hash,
             "cid": cid,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "substrate": self.SUBSTRATE_ID,
         }
         manifest_cid = (

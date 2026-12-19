@@ -14,7 +14,7 @@
 |---|---|---|
 | Papel no workspace | Núcleo compartilhado de primitivas FIPS 204 (`ML-DSA-65`/`44`), FIPS 203 (`ML-KEM-768`/`1024`) e FIPS 205 (`SLH-DSA-SHA2-128s`, opt-in) | Camada de assinatura híbrida (`Ed25519 + ML-DSA-65`) e KEM (`ML-KEM-1024`) sobre `arkhe-pqc-core` |
 | Backend | `fips204 = "=0.4.6"`, `fips203 = "0.4"` (opcional) e `fips205 = "0.4"` (opcional, Rust puro) | Delega operações PQC para `arkhe-pqc-core` (`features = ["sign", "kem", "ml-dsa-65"]`) |
-| Features Cargo | `std`, `verify-only`, `sign`, `kem`, `ml-dsa-44`, `ml-dsa-65`, `slh-dsa`, `legacy-fips204-context-audit` | Consome `sign`, `kem` e `ml-dsa-65` de `arkhe-pqc-core` |
+| Features Cargo | `std`, `verify-only`, `sign`, `kem`, `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `slh-dsa`, `legacy-fips204-context-audit` | Consome `sign`, `kem` e `ml-dsa-65` de `arkhe-pqc-core` |
 | Suítes canônicas (`SuiteId`) | Suporta os rótulos de `ReceiptEnvelope`: `ml-dsa-65`, `ml-dsa-44`, `ed25519` (via `arkhe-verify-primitives`) e `slh-dsa-sha2-128s` (`SuiteId::SlhDsaSha2_128s = 4`) | Emissão híbrida com `ml-dsa-65` + `ed25519` |
 | Segurança de memória e alvo | `#![deny(unsafe_code)]`, `no_std`-ready, `verify-only` compatível com `wasm32-unknown-unknown` | `std`, integração com `ed25519-dalek`, `zeroize` e `arkhe-verify-primitives` |
 | Zeroização de chave secreta | Herdada (`ZeroizeOnDrop` via `fips204::ml_dsa_65::PrivateKey` e tipos `fips203`/`fips205`) | Herdada de `arkhe-pqc-core` + `ZeroizeOnDrop` nos tipos híbridos |

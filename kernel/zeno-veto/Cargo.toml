@@ -1,0 +1,12 @@
+[package]
+name = "arkhe-zeno-veto"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Implementação no_std do Efeito Zeno e contrato canônico CoherenceState no Kernel AQ2"
+
+[dependencies]
+libm = "0.2"
+
+[lints]
+workspace = true

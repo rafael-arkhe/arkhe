@@ -13,7 +13,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -43,7 +43,7 @@ class DarkARKRecord:
     metadata_hash: str = ""
     owner: str = ""
     status: ARKStatus = ARKStatus.MINTED
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     seal: str = ""
     temporal_anchor: str | None = None
 
@@ -152,7 +152,7 @@ class DarkPIDAdapter:
     async def _mint_simulated(
         self, target_url: str, metadata: dict, external_pids: dict | None, owner: str | None
     ) -> DarkMintResult:
-        seed = f"{target_url}{json.dumps(metadata, sort_keys=True)}{datetime.now(timezone.utc).isoformat()}"
+        seed = f"{target_url}{json.dumps(metadata, sort_keys=True)}{datetime.now(UTC).isoformat()}"
         h = hashlib.sha3_256(seed.encode()).hexdigest()
         ark_id = f"ark:/12345/fk4{h[:8]}"
         dark_pid = f"dark-pid://12345/fk4{h[:8]}"

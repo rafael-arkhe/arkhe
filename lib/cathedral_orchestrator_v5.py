@@ -47,7 +47,7 @@ import warnings
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 
@@ -1044,9 +1044,7 @@ class KlerosTrigger1085:
         self, gate, theosis_reading, stethoscope_reading=None, llm_result=None, zk_proof=None
     ):
         self._case_counter += 1
-        case_id = (
-            f"KLR-{self._case_counter:06d}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-        )
+        case_id = f"KLR-{self._case_counter:06d}-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
         tee = theosis_reading.get("tee", 0.0)
         theosis = theosis_reading.get("theosis", 0.0)
         fatigue = theosis_reading.get("refined_fatigue", 0.0)

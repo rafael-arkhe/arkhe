@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 from src.arkhe_bridge import ArkheBridge, ArkhePriority
@@ -23,7 +23,7 @@ def create_genesis_payload() -> dict:
     return {
         "amazon": {
             "fpr_signature": "φ³-963-α7",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "sensor_data": [0.987, 1.234, 0.567, 0.891, 1.101],
             "location": {
                 "latitude": -3.4653,
@@ -51,7 +51,7 @@ def create_genesis_payload() -> dict:
         "manifest": {
             "version": "8.1",
             "arkhe_phase": "GENESIS",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "session": None,
             "purpose": "Marco zero do ecossistema Arkhe",
             "signature": "🌌⛓️🪐",
@@ -110,7 +110,7 @@ def main() -> int:
         result = bridge.process_engram(
             raw_data=payload,
             signal=signal,
-            dataset_name=f"genesis_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}",
+            dataset_name=f"genesis_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}",
             priority=ArkhePriority.CRITICAL,
             validate_topology=True,
             wait_for_roquo=False,

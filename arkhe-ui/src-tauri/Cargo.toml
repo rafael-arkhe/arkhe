@@ -33,17 +33,7 @@ authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rafael-arkhe/arkhe"
 
-# Workspace próprio, deliberadamente.
-#
-# O `Cargo.toml` da raiz deste repositório declara um `[workspace]` (o do
-# kernel) que **não** inclui este pacote. O cargo sobe a árvore a partir daqui,
-# encontra esse workspace e recusa o pacote como membro implícito — a tabela
-# vazia abaixo faz deste diretório a raiz do seu próprio workspace, que é o que
-# uma app Tauri é. Efeito colateral desejado: o `Cargo.lock` da app fica
-# separado do lock da raiz, o que é correto — são duas árvores de dependências
-# diferentes, com versões de `serde` diferentes (a raiz usa 1.0 solto, o
-# `safe-core-monorepo` tem o seu).
-[workspace]
+# Membro do workspace raiz unificado.
 
 [lib]
 # O entrypoint real vive na biblioteca (e não no `main.rs`) porque o macro
@@ -177,12 +167,4 @@ ct-merkle = "0.3.0"
 ed25519-dalek = "2.2"
 sha2 = "0.11"
 
-# Perfil de release de uma app distribuível: um binário só, sem símbolos, e o
-# menor possível. `panic = "abort"` é seguro aqui — nada nesta app depende de
-# `catch_unwind`, e o webview não sobrevive a um panic de qualquer forma.
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "s"
-panic = "abort"
-strip = true
+# Perfil de release consolidado no Cargo.toml da raiz do workspace.

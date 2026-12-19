@@ -29,7 +29,7 @@ import time
 import warnings
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, auto
 
 import numpy as np
@@ -358,7 +358,7 @@ class DashboardExporter1064:
         self._current_file = self._new_file()
 
     def _new_file(self):
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         f = f"telemetry_{ts}_{self._file_counter:04d}.jsonl"
         self._file_counter += 1
         return os.path.join(self.output_dir, f)
@@ -373,7 +373,7 @@ class DashboardExporter1064:
     def emit(self, record):
         with self._lock:
             record["_meta"] = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "seq": self._total_records,
                 "hash": hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[
                     :16
@@ -645,7 +645,7 @@ class IntegratedOrchestrator1076:
         r = {
             "action": "CYCLE_START",
             "cycle": self.cycle_count,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "module": "IntegratedOrchestrator1076",
             "version": "3.1.0-FULL",
             "substrate": "1076.3",
@@ -790,7 +790,7 @@ class IntegratedOrchestrator1076:
         r = {
             "action": "CYCLE_END",
             "cycle": self.cycle_count,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "emergencies": self.emergency_count,
             "garden_paths": self.garden_path_count,
             "sindy_activations": self.sindy_activations,

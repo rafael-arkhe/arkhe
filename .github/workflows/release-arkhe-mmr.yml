@@ -68,10 +68,10 @@ jobs:
       - name: Test arkhe-mmr (std, wasm feature, wasm32 target, and crate packaging)
         run: |
           set -euo pipefail
-          cargo test -p arkhe-mmr
-          cargo check -p arkhe-mmr --features wasm
-          cargo check -p arkhe-mmr --target wasm32-unknown-unknown --features wasm
-          cargo package --manifest-path safe-core-monorepo/crates/arkhe-mmr/Cargo.toml --no-verify
+          cargo test --locked -p arkhe-mmr
+          cargo check --locked -p arkhe-mmr --features wasm
+          cargo check --locked -p arkhe-mmr --target wasm32-unknown-unknown --features wasm
+          cargo package --locked --manifest-path safe-core-monorepo/crates/arkhe-mmr/Cargo.toml --no-verify
 
       - name: Install pinned wasm-pack
         shell: bash

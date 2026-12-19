@@ -1,16 +1,3 @@
-[workspace]
-resolver = "2"
-members = [
-    ".",
-    "bindings/python",
-    "bindings/wasm",
-]
-
-[workspace.package]
-version = "1.0.0"
-edition = "2024"
-authors = ["Arquiteto ORCID 0009-0005-2697-4668"]
-
 [package]
 name = "arkhe-kernel-baremetal"
 version.workspace = true
@@ -22,5 +9,3 @@ sha3 = { version = "0.10", default-features = false }
 
 [features]
 default = []
-
-[lints]

@@ -1,60 +1,27 @@
 [workspace]
 resolver = "2"
 members = [
-    # Crates raiz, FFI de segurança em C e proxy
+    # Kernel raiz & bindings
+    "kernel",
+    "kernel/bindings/python",
+    "kernel/bindings/wasm",
+    # Kernels de segurança no_std (migração dos kernels C legados)
+    "kernel/zeno-veto",
+    "kernel/observador-primordial",
+    "kernel/metatron-unitary-kernel",
+    "kernel/no-cloning",
+    "kernel/likelihood-kernel",
+    "kernel/thermodynamics-kernel",
+    # Bindings FFI C dos kernels de segurança (libarkhe_safety.so / SafetyKernelSession)
     "crates/arkhe-safety-kernels-sys",
+    # Projetos raiz
     "projects/arkhe-sagemaker-proxy",
+    # Crates standalone absorvidos
     "arkhe-potts",
     "arkhe-saturon",
     "arkhe-soc-tlm",
-
-    # safe-core-monorepo (consolidado na raiz)
-    "safe-core-monorepo/crates/arkhe-safe-core",
-    "safe-core-monorepo/crates/arkhe-identity",
-    "safe-core-monorepo/crates/arkhe-pea",
-    "safe-core-monorepo/crates/arkhe-memory",
-    "safe-core-monorepo/crates/arkhe-inference",
-    "safe-core-monorepo/crates/arkhe-session-evaluator",
-    "safe-core-monorepo/crates/arkhe-reflector-agent",
-    "safe-core-monorepo/crates/arkhe-agi-lean-bridge",
-    "safe-core-monorepo/crates/arkhe-agi",
-    "safe-core-monorepo/crates/arkhe-agi-daemon",
-    "safe-core-monorepo/crates/arkhe-cli",
-    "safe-core-monorepo/crates/arkhe-lean-spec-derive",
-    "safe-core-monorepo/crates/arkhe-rate-limit",
-    "safe-core-monorepo/crates/arkhe-bom",
-    "safe-core-monorepo/crates/arkhe-prompt-detector",
-    "safe-core-monorepo/crates/arkhe-hallucination",
-    "safe-core-monorepo/crates/arkhe-rsi-core",
-    "safe-core-monorepo/crates/arkhe-rsi",
-    "safe-core-monorepo/crates/arkhe-web3-security",
-    "safe-core-monorepo/crates/arkhe-pqc-core",
-    "safe-core-monorepo/crates/arkhe-crypto-pqc",
-    "safe-core-monorepo/crates/arkhe-agent-vm",
-    "safe-core-monorepo/crates/arkhe-evidence",
-    "safe-core-monorepo/crates/arkhe-evidence-verify",
-    "safe-core-monorepo/crates/arkhe-evidence-client",
-    "safe-core-monorepo/crates/arkhe-evidence-service",
-    "safe-core-monorepo/crates/arkhe-network",
-    "safe-core-monorepo/crates/arkhe-reasoning",
-    "safe-core-monorepo/crates/arkhe-health-check",
-    "safe-core-monorepo/crates/arkhe-storage",
-    "safe-core-monorepo/crates/arkhe-nostr-anchor",
-    "safe-core-monorepo/crates/arkhe-blossom",
-    "safe-core-monorepo/crates/arkhe-geometric-verifier",
-    "safe-core-monorepo/crates/arkhe-orcid",
-    "safe-core-monorepo/crates/arkhe-mmr",
-    "safe-core-monorepo/crates/arkhe-verify-primitives",
-    "safe-core-monorepo/crates/arkhe-verify-wasm",
-    "safe-core-monorepo/crates/arkhe-verify",
-    "safe-core-monorepo/crates/arkhe-tee",
-    "safe-core-monorepo/crates/arkhe-event-bus",
-    "safe-core-monorepo/crates/arkhe-mcp",
-    "safe-core-monorepo/crates/arkhe-federation-services",
-    "safe-core-monorepo/crates/arkhe-safety-lease-core",
-    "safe-core-monorepo/crates/arkhe-safety-lease-py",
-
-    # arkhe-monorepo (consolidado na raiz)
+    "arkhe-ui/src-tauri",
+    # arkhe-monorepo
     "arkhe-monorepo/packages/arkhe-pqc",
     "arkhe-monorepo/packages/identity",
     "arkhe-monorepo/packages/arkhe-mhd",
@@ -109,26 +76,66 @@ members = [
     "arkhe-monorepo/packages/arkhe-stark",
     "arkhe-monorepo/packages/arkhe-crypto",
     "arkhe-monorepo/tests/adversarial",
-
-    # arkhe-spectral (consolidado na raiz)
+    # arkhe-spectral
     "arkhe-monorepo/arkhe-spectral/crates/spectral-core",
     "arkhe-monorepo/arkhe-spectral/crates/concept-pca",
     "arkhe-monorepo/arkhe-spectral/crates/signature-audit",
+    # safe-core-monorepo
+    "safe-core-monorepo/crates/arkhe-safe-core",
+    "safe-core-monorepo/crates/arkhe-identity",
+    "safe-core-monorepo/crates/arkhe-pea",
+    "safe-core-monorepo/crates/arkhe-memory",
+    "safe-core-monorepo/crates/arkhe-inference",
+    "safe-core-monorepo/crates/arkhe-session-evaluator",
+    "safe-core-monorepo/crates/arkhe-reflector-agent",
+    "safe-core-monorepo/crates/arkhe-agi-lean-bridge",
+    "safe-core-monorepo/crates/arkhe-agi",
+    "safe-core-monorepo/crates/arkhe-agi-daemon",
+    "safe-core-monorepo/crates/arkhe-cli",
+    "safe-core-monorepo/crates/arkhe-lean-spec-derive",
+    "safe-core-monorepo/crates/arkhe-rate-limit",
+    "safe-core-monorepo/crates/arkhe-bom",
+    "safe-core-monorepo/crates/arkhe-prompt-detector",
+    "safe-core-monorepo/crates/arkhe-hallucination",
+    "safe-core-monorepo/crates/arkhe-rsi-core",
+    "safe-core-monorepo/crates/arkhe-rsi",
+    "safe-core-monorepo/crates/arkhe-web3-security",
+    "safe-core-monorepo/crates/arkhe-pqc-core",
+    "safe-core-monorepo/crates/arkhe-crypto-pqc",
+    "safe-core-monorepo/crates/arkhe-agent-vm",
+    "safe-core-monorepo/crates/arkhe-evidence",
+    "safe-core-monorepo/crates/arkhe-evidence-verify",
+    "safe-core-monorepo/crates/arkhe-evidence-client",
+    "safe-core-monorepo/crates/arkhe-evidence-service",
+    "safe-core-monorepo/crates/arkhe-network",
+    "safe-core-monorepo/crates/arkhe-reasoning",
+    "safe-core-monorepo/crates/arkhe-health-check",
+    "safe-core-monorepo/crates/arkhe-storage",
+    "safe-core-monorepo/crates/arkhe-nostr-anchor",
+    "safe-core-monorepo/crates/arkhe-blossom",
+    "safe-core-monorepo/crates/arkhe-geometric-verifier",
+    "safe-core-monorepo/crates/arkhe-orcid",
+    "safe-core-monorepo/crates/arkhe-mmr",
+    "safe-core-monorepo/crates/arkhe-verify-primitives",
+    "safe-core-monorepo/crates/arkhe-verify-wasm",
+    "safe-core-monorepo/crates/arkhe-verify",
+    "safe-core-monorepo/crates/arkhe-tee",
+    "safe-core-monorepo/crates/arkhe-event-bus",
+    "safe-core-monorepo/crates/arkhe-mcp",
+    "safe-core-monorepo/crates/arkhe-federation-services",
+    "safe-core-monorepo/crates/arkhe-safety-lease-core",
+    "safe-core-monorepo/crates/arkhe-safety-lease-py",
 ]
 
-# Fronteiras de toolchain preservadas e registradas em architecture-registry.toml
+# Pacote standalone de compatibilidade WASM que reutiliza src de arkhe-verify-wasm
 exclude = [
-    "kernel",
-    "arkhe-ui/src-tauri",
     "safe-core-monorepo/verifier-workspace",
-    "verification/arkhe-proof-release",
-    "verification/arkhe-proof-release/loader",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
+authors = ["Arquiteto ORCID 0009-0005-2697-4668", "Arkhe OS Architects <arkhe@arkhe-os.org>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rafael-arkhe/arkhe"
 
@@ -172,7 +179,7 @@ ed25519-dalek = { version = "2.2" }
 zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"
 bs58 = "0.5"
-serde-big-array = "0.5"
+serde-big-array = "0.5.1"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
 # Crate canônico compartilhado consolidado em rafael-arkhe/arkhe-chain (fixado por SHA)
@@ -191,7 +198,7 @@ all = { level = "warn", priority = -1 }
 opt-level = 3
 lto = true
 codegen-units = 1
-strip = "symbols"
+strip = true
 
 [profile.wasm-release]
 inherits = "release"
@@ -201,5 +208,8 @@ codegen-units = 1
 strip = "symbols"
 panic = "abort"
 
+# hardy-bpv7 0.6.0 no crates.io falha com E0283 (Box::from ambíguo) quando outro
+# membro do workspace ativa `hybrid-array/alloc`; o commit abaixo corrige o erro
+# mantendo a versão 0.6.0 compatível.
 [patch.crates-io]
 hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }

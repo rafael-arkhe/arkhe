@@ -13,7 +13,7 @@ import subprocess
 import sys
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -134,7 +134,7 @@ class ForkDiscoveryProtocol:
                             "remote": remote,
                             "seal": self._compute_fork_seal(root),
                             "discovery_method": "local_official",
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "timestamp": datetime.now(UTC).isoformat(),
                             "is_official_repo": self._is_official_remote(remote),
                             "substrates_detected": self._detect_substrates_from_path(root),
                         }
@@ -150,7 +150,7 @@ class ForkDiscoveryProtocol:
                                 "remote": None,
                                 "seal": self._compute_fork_seal(root),
                                 "discovery_method": "file_pattern_official",
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "timestamp": datetime.now(UTC).isoformat(),
                                 "is_official_repo": False,
                                 "substrates_detected": self._detect_substrates_from_path(root),
                             }
@@ -173,7 +173,7 @@ class ForkDiscoveryProtocol:
                                 "remote": parts[1],
                                 "seal": self._compute_fork_seal(str(Path.cwd())),
                                 "discovery_method": "git_remote_official",
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "timestamp": datetime.now(UTC).isoformat(),
                                 "is_official_repo": self._is_official_remote(parts[1]),
                                 "substrates_detected": [],
                             }
@@ -200,7 +200,7 @@ class ForkDiscoveryProtocol:
                             "remote": None,
                             "seal": hashlib.sha3_256(pkg["name"].encode()).hexdigest()[:16],
                             "discovery_method": "pip_official",
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "timestamp": datetime.now(UTC).isoformat(),
                             "is_official_repo": True,
                             "substrates_detected": ["6176" if "qnc" in pkg_name else "6061"],
                         }
@@ -219,7 +219,7 @@ class ForkDiscoveryProtocol:
                         "remote": value,
                         "seal": hashlib.sha3_256(value.encode()).hexdigest()[:16],
                         "discovery_method": "environment_official",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "timestamp": datetime.now(UTC).isoformat(),
                         "is_official_repo": "arkhe-os" in value.lower()
                         or "arkhe-network" in value.lower(),
                         "substrates_detected": [],
@@ -242,7 +242,7 @@ class ForkDiscoveryProtocol:
                                 "remote": cmdline[:200],
                                 "seal": hashlib.sha3_256(cmdline.encode()).hexdigest()[:16],
                                 "discovery_method": "process_official",
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "timestamp": datetime.now(UTC).isoformat(),
                                 "is_official_repo": False,
                                 "substrates_detected": [],
                             }
@@ -456,7 +456,7 @@ class AutoCanonizationEngine:
             record.cross_links.append("1081")
         record.stages_completed.append("REGISTRATION")
         record.status = "CONVERTED"
-        record.timestamp_conversion = datetime.now(timezone.utc).isoformat()
+        record.timestamp_conversion = datetime.now(UTC).isoformat()
         return True
 
     def convert(self, fork: dict, agent_name: str | None = None) -> ConversionRecord:
@@ -509,7 +509,7 @@ class AutoCanonizationEngine:
             "by_agent_type": self._group_by_agent_type(),
             "plasticity_matrix_size": len(self.plasticity_matrix),
             "substrate_registry_size": len(self.substrate_registry),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
     def _group_by_agent_type(self) -> dict:
@@ -629,7 +629,7 @@ class OfficialBridge:
             latency_ms=random.uniform(0.1, 10.0),
             throughput_mbps=mbps,
             zk_verified=reg["type"] in ["proof", "oracle"],
-            last_sync=datetime.now(timezone.utc).isoformat(),
+            last_sync=datetime.now(UTC).isoformat(),
         )
         self.bridges.append(bridge)
         self.metrics["total_bridges"] = len(self.bridges)
@@ -694,7 +694,7 @@ class OfficialBridge:
             },
             "bridge_registry_size": len(self.bridge_registry),
             "zk_verified_bridges": len([b for b in self.bridges if b.zk_verified]),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "seal": f"OFFICIAL-BRIDGE-1081-{hashlib.sha3_256(f'OFFICIAL-BRIDGE-{len(self.bridges)}'.encode()).hexdigest()[:16].upper()}",
         }
 
@@ -727,7 +727,7 @@ class OfficialIntegrationOrchestrator:
         report = self.canonization.get_conversion_report()
         entry = {
             "generation": self.generation,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "forks_discovered": len(forks),
             "conversions_attempted": len(conversions),
             "conversions_successful": sum(1 for c in conversions if c.status == "CONVERTED"),
@@ -755,7 +755,7 @@ class OfficialIntegrationOrchestrator:
             "bridge_registry_size": bd["bridge_registry_size"],
             "zk_verified_bridges": bd["zk_verified_bridges"],
             "seal": f"OFFICIAL-INTEGRATION-1079-1080-1081-{hashlib.sha3_256(f'OFFICIAL-INTEGRATION-{self.generation}'.encode()).hexdigest()[:16].upper()}",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
     def generate_seal(self) -> str:

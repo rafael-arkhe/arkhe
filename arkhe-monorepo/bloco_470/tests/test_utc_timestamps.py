@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -86,7 +86,7 @@ class TestDIDCacheTimestamps:
     def test_set_and_get_with_future_valid_until(self, cache_cls, valid_until_factory):
         fake_redis = FakeRedis()
         cache = _make_cache(cache_cls, fake_redis)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         did = "did:web:example.com"
         doc = {"id": did, "validUntil": valid_until_factory(now)}
 
@@ -115,7 +115,7 @@ class TestDIDCacheTimestamps:
     ):
         fake_redis = FakeRedis()
         cache = _make_cache(cache_cls, fake_redis)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         did = "did:web:expired.example.com"
         doc = {"id": did, "validUntil": valid_until_factory(now)}
 
@@ -143,7 +143,7 @@ class TestTrustMonitorTimestamps:
             threshold=0.3,
         )
         assert alert is not None
-        assert alert.timestamp.tzinfo == timezone.utc
+        assert alert.timestamp.tzinfo == UTC
         _assert_utc_iso(alert.timestamp.isoformat())
 
         # Within cooldown window -> suppressed
@@ -159,7 +159,7 @@ class TestTrustMonitorTimestamps:
     @pytest.mark.parametrize("naive", [True, False], ids=["naive_existing", "aware_existing"])
     def test_cooldown_handles_naive_and_aware_existing_timestamps(self, naive):
         monitor, _ = self._make_monitor(score=0.2)
-        recent_ts = datetime.now(timezone.utc) - timedelta(seconds=10)
+        recent_ts = datetime.now(UTC) - timedelta(seconds=10)
         if naive:
             recent_ts = recent_ts.replace(tzinfo=None)
 
@@ -188,9 +188,7 @@ class TestTrustMonitorTimestamps:
         )
 
         # Past cooldown -> refreshes existing alert with UTC-aware timestamp
-        expired_ts = datetime.now(timezone.utc) - timedelta(
-            seconds=monitor.thresholds.cooldown_seconds + 5
-        )
+        expired_ts = datetime.now(UTC) - timedelta(seconds=monitor.thresholds.cooldown_seconds + 5)
         existing.timestamp = expired_ts.replace(tzinfo=None) if naive else expired_ts
 
         refreshed = monitor._create_alert(
@@ -201,7 +199,7 @@ class TestTrustMonitorTimestamps:
             threshold=0.3,
         )
         assert refreshed is existing
-        assert refreshed.timestamp.tzinfo == timezone.utc
+        assert refreshed.timestamp.tzinfo == UTC
         assert refreshed.severity == trust_monitor_v13.AlertSeverity.CRITICAL
 
     def test_recovery_sets_utc_resolved_at_and_webhook_formats_iso(self):
@@ -214,7 +212,7 @@ class TestTrustMonitorTimestamps:
         monitor._check_peer("peer-1", peer)
         assert active.resolved is True
         assert active.resolved_at is not None
-        assert active.resolved_at.tzinfo == timezone.utc
+        assert active.resolved_at.tzinfo == UTC
 
         with patch("trust_monitor_v13.requests.post") as mock_post:
             handler = trust_monitor_v13.AlertHandlers.webhook_handler(

@@ -520,7 +520,7 @@ dep = { path = "../dep" }
             self.assertIn("isolated-ws/**", watched)
             self.assertIn("dep/**", watched)
 
-    def test_build_verify_wasm_includes_transitive_pqc_core_and_mmr(self) -> None:
+    def test_arkhe_ui_ci_includes_transitive_pqc_core_and_mmr(self) -> None:
         for changed in (
             "safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs",
             "safe-core-monorepo/crates/arkhe-mmr/src/lib.rs",
@@ -528,27 +528,29 @@ dep = { path = "../dep" }
             res = cac.detect_changes(
                 REPO_ROOT,
                 [
-                    "verification/arkhe-proof-release/Cargo.toml",
-                    "verification/arkhe-proof-release/loader/Cargo.toml",
+                    "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
+                    "arkhe-ui/src-tauri/Cargo.toml",
                 ],
                 [
-                    "verification/arkhe-proof-release/**",
-                    ".github/workflows/build-verify-wasm.yml",
+                    "arkhe-ui/**",
+                    "toolchain-manifest.json",
+                    ".github/workflows/arkhe-ui-ci.yml",
                 ],
                 changed_files=[changed],
             )
-            self.assertTrue(res.affected, f"Expected {changed} to trigger build-verify-wasm")
+            self.assertTrue(res.affected, f"Expected {changed} to trigger arkhe-ui-ci")
 
-    def test_docs_only_skips_both_arkhe_workflows(self) -> None:
+    def test_docs_only_skips_arkhe_ui_ci_workflow(self) -> None:
         res = cac.detect_changes(
             REPO_ROOT,
             [
-                "verification/arkhe-proof-release/Cargo.toml",
-                "verification/arkhe-proof-release/loader/Cargo.toml",
+                "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
+                "arkhe-ui/src-tauri/Cargo.toml",
             ],
             [
-                "verification/arkhe-proof-release/**",
-                ".github/workflows/build-verify-wasm.yml",
+                "arkhe-ui/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
             ],
             changed_files=["docs/README.md"],
         )

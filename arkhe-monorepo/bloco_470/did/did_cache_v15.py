@@ -16,7 +16,7 @@
 # =============================================================================
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import redis
 
@@ -67,8 +67,8 @@ class DIDCacheV15:
                 try:
                     valid_until = datetime.fromisoformat(doc["validUntil"])
                     if valid_until.tzinfo is None:
-                        valid_until = valid_until.replace(tzinfo=timezone.utc)
-                    if datetime.now(timezone.utc) > valid_until:
+                        valid_until = valid_until.replace(tzinfo=UTC)
+                    if datetime.now(UTC) > valid_until:
                         self.redis.delete(key)
                         self._stats["misses"] += 1
                         return None
@@ -93,15 +93,15 @@ class DIDCacheV15:
         key = f"{self.key_prefix}{did}"
 
         # Adiciona timestamp de cache
-        document["_cachedAt"] = datetime.now(timezone.utc).isoformat()
+        document["_cachedAt"] = datetime.now(UTC).isoformat()
 
         # Se o documento tem validUntil, usa como referência (máx. 24h)
         if "validUntil" in document:
             try:
                 valid_until = datetime.fromisoformat(document["validUntil"])
                 if valid_until.tzinfo is None:
-                    valid_until = valid_until.replace(tzinfo=timezone.utc)
-                cache_ttl = max(0, int((valid_until - datetime.now(timezone.utc)).total_seconds()))
+                    valid_until = valid_until.replace(tzinfo=UTC)
+                cache_ttl = max(0, int((valid_until - datetime.now(UTC)).total_seconds()))
                 if cache_ttl > 0:
                     self.redis.setex(key, min(cache_ttl, 86400), json.dumps(document))
                     return
