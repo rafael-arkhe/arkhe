@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { getDemoGgufBytes } from './gguf-demo-fixture';
 import {
   type GgufMetadataLimits,
   inspectGgufPrefixBytes,
   parseGgufHeader,
+  summarizeGgufQuantization,
 } from './gguf-prefix-parser';
 
 function sha256HexNode(bytes: Uint8Array): string {
@@ -63,6 +65,16 @@ function kvU32Array(key: string, items: number[]): Uint8Array {
     u32Le(4),
     u64Le(BigInt(items.length)),
     ...items.map((item) => u32Le(item)),
+  ]);
+}
+
+function tensorInfo(name: string, dims: bigint[], ggmlType: number, offset: bigint): Uint8Array {
+  return concatBytes([
+    ggufStr(name),
+    u32Le(dims.length),
+    ...dims.map((dim) => u64Le(dim)),
+    u32Le(ggmlType),
+    u64Le(offset),
   ]);
 }
 
@@ -217,5 +229,91 @@ describe('gguf-prefix-parser', () => {
     const negHeader = parseGgufHeader(negativeTensors);
     expect(negHeader.ok).toBe(false);
     expect(negHeader.error).toContain('contador de tensores negativo');
+  });
+
+  it('summarizes exact ggml_type breakdown, parameter count, and weight bytes from parsed tensors', () => {
+    const bytes = concatBytes([
+      new TextEncoder().encode('GGUF'),
+      u32Le(3),
+      i64Le(3n),
+      i64Le(3n),
+      kvStr('general.architecture', 'llama'),
+      kvStr('general.name', 'arkhe-llama-quant-test'),
+      kvU32('llama.context_length', 8192),
+      tensorInfo('blk.0.attn_q.weight', [4096n, 4096n], 12, 0n), // Q4_K: 16,777,216 params, 9,437,184 B
+      tensorInfo('blk.0.attn_k.weight', [4096n, 1024n], 8, 9_437_184n), // Q8_0: 4,194,304 params, 4,456,448 B
+      tensorInfo('blk.0.attn_norm.weight', [4096n], 1, 13_893_632n), // F16: 4,096 params, 8,192 B
+    ]);
+
+    const report = inspectGgufPrefixBytes(bytes, bytes.byteLength, sha256HexNode);
+    expect(report.tensors).toHaveLength(3);
+
+    const summary = summarizeGgufQuantization(report);
+    expect(summary.dominantQuantization).toBe('Q4_K');
+    expect(summary.modelName).toBe('arkhe-llama-quant-test');
+    expect(summary.contextLength).toBe(8192);
+    expect(summary.totalParameters).toBe(20_975_616);
+    expect(summary.estimatedWeightsBytes).toBe(13_901_824);
+    expect(summary.isPartialEstimate).toBe(false);
+    expect(summary.inspectedTensorCount).toBe(3);
+    expect(summary.declaredTensorCount).toBe(3);
+    expect(summary.typeBreakdown).toHaveLength(3);
+    expect(summary.typeBreakdown[0]).toMatchObject({
+      type: 'Q4_K',
+      tensorCount: 1,
+      parameterCount: 16_777_216,
+      estimatedBytes: 9_437_184,
+    });
+    expect(summary.typeBreakdown[1]).toMatchObject({
+      type: 'Q8_0',
+      tensorCount: 1,
+      parameterCount: 4_194_304,
+      estimatedBytes: 4_456_448,
+    });
+    expect(summary.typeBreakdown[2]).toMatchObject({
+      type: 'F16',
+      tensorCount: 1,
+      parameterCount: 4_096,
+      estimatedBytes: 8_192,
+    });
+  });
+
+  it('marks isPartialEstimate true when only a prefix or subset of tensors is inspected', () => {
+    const t1 = tensorInfo('blk.0.attn_q.weight', [4096n, 4096n], 12, 0n);
+    const t2 = tensorInfo('blk.0.attn_k.weight', [4096n, 1024n], 8, 9_437_184n);
+    const prefix = concatBytes([
+      new TextEncoder().encode('GGUF'),
+      u32Le(3),
+      i64Le(4n), // declares 4 tensors, but prefix only includes 2
+      i64Le(1n),
+      kvStr('general.architecture', 'llama'),
+      t1,
+      t2,
+    ]);
+
+    const report = inspectGgufPrefixBytes(prefix, 2 * 1024 * 1024 * 1024, sha256HexNode);
+    const summary = summarizeGgufQuantization(report);
+
+    expect(report.inspection_scope).toBe('prefix_only');
+    expect(summary.isPartialEstimate).toBe(true);
+    expect(summary.inspectedTensorCount).toBe(2);
+    expect(summary.declaredTensorCount).toBe(4);
+    expect(summary.dominantQuantization).toBe('Q4_K');
+    expect(summary.totalParameters).toBe(16_777_216 + 4_194_304);
+    expect(summary.estimatedWeightsBytes).toBe(9_437_184 + 4_456_448);
+  });
+
+  it('extracts dominant quantization and context from DEMO_GGUF_MODEL_BASE64 with partial flag', () => {
+    const demoBytes = getDemoGgufBytes();
+    const report = inspectGgufPrefixBytes(demoBytes, demoBytes.byteLength, sha256HexNode);
+    const summary = summarizeGgufQuantization(report);
+
+    expect(summary.dominantQuantization).toBe('Q4_K_M');
+    expect(summary.modelName).toBe('Arkhe Demo Tiny-1M Q4_K_M');
+    expect(summary.contextLength).toBe(4096);
+    expect(summary.estimatedWeightsBytes).toBe(demoBytes.byteLength);
+    expect(summary.isPartialEstimate).toBe(true);
+    expect(summary.typeBreakdown).toHaveLength(1);
+    expect(summary.typeBreakdown[0]?.type).toBe('Q4_K_M');
   });
 });
