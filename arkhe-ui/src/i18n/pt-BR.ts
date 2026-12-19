@@ -1079,7 +1079,16 @@ export const PT_BR: MessageCatalog = {
       statusStale: 'Desatualizado',
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
+      statusCalibratedAbstention: 'Abstenção calibrada',
+      statusRuntimeError: 'Erro técnico',
       statusFailed: 'Falhou',
+      abstentionBannerTitle: 'Abstenção Calibrada',
+      abstentionRuleLabel: (ruleId: string, version?: string) =>
+        version ? `Regra alterada: ${ruleId} (${version})` : `Regra alterada: ${ruleId}`,
+      abstentionConfirmAction: 'Confirmar e reavaliar',
+      runtimeErrorBannerTitle: 'Erro Técnico',
+      runtimeErrorCodeLabel: (code: string) => `Código diagnóstico: ${code}`,
+      runtimeErrorRetryAction: 'Tentar novamente',
       staleBannerText:
         'A raiz de confiança ativa ou o JSON de atestação foi alterado. Verifique novamente para atualizar o veredito.',
       reverifyNowButton: 'Verificar novamente',
