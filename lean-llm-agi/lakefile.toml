@@ -19,6 +19,9 @@ name = "AGIKernel"
 defaultFacets = ["leanArts", "static", "shared"]
 
 [[lean_lib]]
+name = "AcalEpistemic"
+
+[[lean_lib]]
 name = "AGIParams"
 
 [[lean_lib]]
@@ -49,9 +52,6 @@ name = "Percolation"
 name = "NeuralAbstraction"
 
 [[lean_lib]]
-name = "AcalEpistemic"
-
-[[lean_lib]]
 name = "AcalTau"
 
 [[lean_exe]]
@@ -60,4 +60,4 @@ root = "GenerateVectors"
 
 [[lean_exe]]
 name = "generate_acal_vectors"
-root = "AcalEpistemic"
+root = "GenerateAcalVectors"
