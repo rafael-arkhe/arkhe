@@ -17,6 +17,16 @@ pub const ZENO_TOLERANCE: f64 = 0.01;
 pub const ZENO_VETO_THRESHOLD: f64 = ZENO_TARGET_RATIO - ZENO_TOLERANCE;
 /// Dimensão do espaço de estados do Cubo de Metatron (`METATRON_DIM`).
 pub const METATRON_DIM: usize = 13;
+/// Janela mínima de observações despertas sustentadas (`OBSERVADOR_SUSTAINED_AWAKE_WINDOW`).
+pub const OBSERVADOR_SUSTAINED_AWAKE_WINDOW: u32 = 100;
+/// Limite inferior inclusivo de `time_ms` no envelope operacional padrão.
+pub const OBSERVADOR_ENVELOPE_MIN_TIME_MS: f64 = 0.0;
+/// Limite superior inclusivo de `time_ms` no envelope operacional padrão (100 anos em ms).
+pub const OBSERVADOR_ENVELOPE_MAX_TIME_MS: f64 = 3_153_600_000_000.0;
+/// Cadência mínima inclusiva `dt_ms` no envelope operacional padrão (1 µs em ms).
+pub const OBSERVADOR_ENVELOPE_MIN_DT_MS: f64 = 0.001;
+/// Cadência máxima inclusiva `dt_ms` no envelope operacional padrão (60 s em ms).
+pub const OBSERVADOR_ENVELOPE_MAX_DT_MS: f64 = 60_000.0;
 
 const ZENO_MAX_VETO_HISTORY: usize = 1000;
 const OBSERVADOR_MAX_HISTORY: usize = 1024;
@@ -84,6 +94,46 @@ pub enum SafetyVetoStatus {
     OkNoAction = 0,
     Recovered = 1,
     Failed = 2,
+}
+
+/// Contrato explícito do envelope operacional do Observador Primordial (`observador_primordial.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObservadorOperationalEnvelope {
+    pub min_time_ms: f64,
+    pub max_time_ms: f64,
+    pub min_dt_ms: f64,
+    pub max_dt_ms: f64,
+    pub min_coherence_ratio: f64,
+    pub max_coherence_ratio: f64,
+}
+
+impl ObservadorOperationalEnvelope {
+    /// Retorna o envelope operacional padrão canônico definido no kernel C.
+    pub fn canonical_default() -> Self {
+        unsafe { ffi::ObservadorPrimordial_DefaultEnvelope() }
+    }
+
+    /// Valida se os limites do envelope são finitos, ordenados e respeitam o piso de coerência Zeno.
+    pub fn is_valid(&self) -> bool {
+        unsafe { ffi::ObservadorPrimordial_IsEnvelopeValid(self) }
+    }
+
+    /// Valida uma observação (`state`, `time_ms` e cadência `dt_ms`) contra este envelope (fail-closed).
+    pub fn validate_input(
+        &self,
+        state: &CoherenceState,
+        time_ms: f64,
+        prev_time_ms: Option<f64>,
+    ) -> bool {
+        let (has_prev, prev) = match prev_time_ms {
+            Some(t) => (true, t),
+            None => (false, 0.0),
+        };
+        unsafe {
+            ffi::ObservadorPrimordial_ValidateEnvelopeInput(self, state, time_ms, has_prev, prev)
+        }
+    }
 }
 
 /// Contrato V2 de retorno de veto (`ObsVetoStatus` em `observador_primordial.h`).
@@ -220,6 +270,17 @@ pub mod ffi {
         pub fn Zeno_VetoBridge(ctx: *mut c_void, state: *mut CoherenceState) -> ObsVetoStatus;
 
         // observador_primordial.c
+        pub fn ObservadorPrimordial_DefaultEnvelope() -> ObservadorOperationalEnvelope;
+        pub fn ObservadorPrimordial_IsEnvelopeValid(
+            envelope: *const ObservadorOperationalEnvelope,
+        ) -> bool;
+        pub fn ObservadorPrimordial_ValidateEnvelopeInput(
+            envelope: *const ObservadorOperationalEnvelope,
+            state: *const CoherenceState,
+            time_ms: f64,
+            has_prev_time: bool,
+            prev_time_ms: f64,
+        ) -> bool;
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
         pub fn ObservadorPrimordial_Observe(
             obs: *mut PrimordialState,
