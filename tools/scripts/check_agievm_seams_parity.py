@@ -983,6 +983,77 @@ def check_parity(
                         f"deve referenciar `{token}`"
                     )
 
+        # Verificações de paridade da transição dinâmica de política (`updatePolicy`).
+        policy_upd_struct_block = _extract_top_level_block(
+            ag_clean, r"^structure\s+PolicyUpdateRequest\b"
+        )
+        if policy_upd_struct_block is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `PolicyUpdateRequest` ausente "
+                "(requerida para a transição dinâmica `updatePolicy`)"
+            )
+        else:
+            for req_field in (
+                "newPolicyId",
+                "newPolicyVersion",
+                "policyDigest",
+                "signature",
+                "seamS6",
+            ):
+                if not re.search(rf"\b{req_field}\b", policy_upd_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure PolicyUpdateRequest`"
+                    )
+
+        update_policy_block = _extract_top_level_block(ag_clean, r"^def\s+updatePolicy\b")
+        if update_policy_block is None:
+            errors.append(f"{action_gate_path}: definição `def updatePolicy` não encontrada")
+        elif "isValidPolicyUpdate" not in update_policy_block:
+            errors.append(
+                f"{action_gate_path}: `def updatePolicy` deve validar via `isValidPolicyUpdate`"
+            )
+
+        update_preserves_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+updatePolicy_preserves_safety_invariant\b"
+        )
+        if update_preserves_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `updatePolicy_preserves_safety_invariant` não encontrado"
+            )
+        else:
+            for token in (
+                "updatePolicy",
+                "permanentSafetyVeto",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in update_preserves_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `updatePolicy_preserves_safety_invariant` "
+                        f"deve referenciar `{token}`"
+                    )
+
+        invalid_update_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+invalid_policy_update_forces_hold_zero_chat_calls\b"
+        )
+        if invalid_update_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `invalid_policy_update_forces_hold_zero_chat_calls` não encontrado"
+            )
+        else:
+            for token in (
+                "updatePolicy",
+                "holdActive = true",
+                ".SAFETY_HOLD",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in invalid_update_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `invalid_policy_update_forces_hold_zero_chat_calls` "
+                        f"deve referenciar `{token}`"
+                    )
+
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():
         lean_files_to_scan.append(root_module)
