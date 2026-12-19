@@ -497,6 +497,92 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(getDrawerStatus()?.className).toContain('ovb-pill--warning');
   });
 
+  it('announces_trust_root_validation_transitions_via_aria_live', async () => {
+    const pendingResolvers: Array<(value: TrustRootValidation) => void> = [];
+    const validateTrustRoot = vi.fn(
+      () =>
+        new Promise<TrustRootValidation>((resolve) => {
+          pendingResolvers.push(resolve);
+        }),
+    );
+    const verifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot,
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(<ValidationSyncHarness verifyApi={verifyApi} />);
+    const getStripStatus = () =>
+      container.querySelector<HTMLElement>('[data-testid="sync-strip-status"]');
+
+    // 1. loading (validating) -> role="status", aria-live="polite", aria-atomic="true"
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    expect(getStripStatus()?.getAttribute('role')).toBe('status');
+    expect(getStripStatus()?.getAttribute('aria-live')).toBe('polite');
+    expect(getStripStatus()?.getAttribute('aria-atomic')).toBe('true');
+
+    // 2. valid -> role="status", aria-live="polite", aria-atomic="true"
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="set-wasm-ready"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    await act(async () => {
+      pendingResolvers.shift()?.({
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['aaaa…1111', 'bbbb…2222'],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(2));
+    expect(getStripStatus()?.getAttribute('role')).toBe('status');
+    expect(getStripStatus()?.getAttribute('aria-live')).toBe('polite');
+    expect(getStripStatus()?.getAttribute('aria-atomic')).toBe('true');
+
+    // 3. invalid -> role="alert", aria-live="assertive", aria-atomic="true"
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="activate-empty-session-profile"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    await act(async () => {
+      pendingResolvers.shift()?.({
+        ok: true,
+        keyCount: 0,
+        fingerprints: [],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+    expect(getStripStatus()?.getAttribute('role')).toBe('alert');
+    expect(getStripStatus()?.getAttribute('aria-live')).toBe('assertive');
+    expect(getStripStatus()?.getAttribute('aria-atomic')).toBe('true');
+
+    // 4. unverified -> role="status", aria-live="polite", aria-atomic="true"
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="set-wasm-unavailable"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    expect(getStripStatus()?.getAttribute('role')).toBe('status');
+    expect(getStripStatus()?.getAttribute('aria-live')).toBe('polite');
+    expect(getStripStatus()?.getAttribute('aria-atomic')).toBe('true');
+  });
+
   it('renders active session profile in drawer and supports edit, rename, promote, and delete', async () => {
     const KEY_A = '11'.repeat(32);
     const KEY_B = '22'.repeat(32);
