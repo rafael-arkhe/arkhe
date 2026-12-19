@@ -94,6 +94,30 @@ export const EN: MessageCatalog = {
       'NÃO ENCONTRADO': 'Not found',
     },
     tauDegraded: 'ACAL degraded',
+    oodMode: {
+      labels: {
+        nominal: 'Nominal',
+        'ood-hold': 'OOD-HOLD',
+        recovering: 'Recovering',
+      },
+      nominalSummary: 'Nominal operation within the validated envelope.',
+      oodHoldTitle: 'OOD-HOLD — autonomous actions paused',
+      oodHoldSummary:
+        'The agent paused autonomous actions because the runtime detected operation outside the validated envelope. No critical action will execute until the envelope is verified and recovered.',
+      oodHoldStepsHeading: 'Verification and recovery steps:',
+      oodHoldSteps: [
+        'Inspect telemetry and evidence for the deviation outside the validated envelope.',
+        'Confirm return to the validated domain and integrity of layers L0–L9.',
+        'Wait for transition to Recovering and revalidation before resuming autonomous actions.',
+      ],
+      recoveringTitle: 'Recovering — intermediate validation in progress',
+      recoveringSummary:
+        'The runtime is returning to the validated envelope in an intermediate state. Epistemic status remains provisional (Hypothesis) until all checks complete.',
+      recoveringStepsHeading: 'Checks in progress:',
+      recoveringSteps: [
+        'Monitor revalidation of proof steps and quorum before treating status as Nominal.',
+      ],
+    },
     acalTau: {
       CONFIRMADO: 'CONFIRMED',
       REPORTADO: 'REPORTED',
@@ -155,6 +179,7 @@ export const EN: MessageCatalog = {
         incomplete: (detail: string) => `Incomplete evidence: ${detail}`,
         refuted: (detail: string) => `Refuted evidence: ${detail}`,
         pending: (detail: string) => `Pending evidence: ${detail}`,
+        oodHold: 'Blocked in OOD-HOLD: autonomous actions paused outside the validated envelope',
       },
     },
     goalShiftParity: {
@@ -1068,7 +1093,16 @@ export const EN: MessageCatalog = {
       statusStale: 'Stale',
       statusHeaderValid: 'Header valid',
       statusAttention: 'Attention',
+      statusCalibratedAbstention: 'Calibrated abstention',
+      statusRuntimeError: 'Technical error',
       statusFailed: 'Failed',
+      abstentionBannerTitle: 'Calibrated Abstention',
+      abstentionRuleLabel: (ruleId: string, version?: string) =>
+        version ? `Changed rule: ${ruleId} (${version})` : `Changed rule: ${ruleId}`,
+      abstentionConfirmAction: 'Confirm and re-evaluate',
+      runtimeErrorBannerTitle: 'Technical Error',
+      runtimeErrorCodeLabel: (code: string) => `Diagnostic code: ${code}`,
+      runtimeErrorRetryAction: 'Try again',
       staleBannerText:
         'Active trust root or attestation JSON changed. Re-verify to update verdict.',
       reverifyNowButton: 'Re-verify now',
@@ -1166,6 +1200,29 @@ export const EN: MessageCatalog = {
       exportSarifButton: 'Export SARIF',
       exportPrintButton: 'Print',
       exportStaleHint: 'Re-verify before exporting JSON, CSV, or SARIF.',
+      replicationPanelTitle: 'Independent replication comparison',
+      replicationPanelDescription:
+        'Import a third-party JSON replication bundle (manifestHash, seed, modelSha256, and metrics) to compare against this local run.',
+      replicationVerifyButton: 'Verify Independent Replication',
+      replicationClearButton: 'Clear bundle',
+      replicationVerdictReplicated:
+        'Replication confirmed — hashes, seed, and metrics are within tolerance.',
+      replicationVerdictDrift:
+        'Degradation detected — hash, seed, or metric divergence exceeds tolerance.',
+      replicationVerdictInvalid: 'Invalid replication bundle — unable to audit replication.',
+      replicationDegradationWarningTitle: 'Explicit degradation warning',
+      replicationDiffTableAriaLabel:
+        'Side-by-side comparison table between local run and external replication bundle',
+      replicationColumnField: 'Field / Metric',
+      replicationColumnLocal: 'Local run',
+      replicationColumnExternal: 'External bundle',
+      replicationColumnDelta: 'Delta (tolerance)',
+      replicationColumnStatus: 'Status',
+      replicationStatusMatched: 'Matched',
+      replicationStatusDivergent: 'Divergent',
+      replicationStatusWithinTolerance: 'Within tolerance',
+      replicationStatusDrift: 'Drift',
+      replicationSourceLabel: (source: string) => `External bundle: ${source}`,
     },
   },
   intake: {

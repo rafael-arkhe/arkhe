@@ -7,26 +7,34 @@ import {
   HelpCircle,
   Lock,
   MinusCircle,
+  RefreshCw,
   XCircle,
 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { type MessageCatalog, useLocale } from '../i18n';
 import {
+  COCKPIT_OOD_OPERATIONAL_MODES,
   type CockpitCopy,
   type CockpitCopyOverrides,
+  type CockpitOodModeDescriptor,
+  type CockpitOodOperationalMode,
   cascade,
   classifyGoalShiftParity,
   DEFAULT_COCKPIT_COPY,
+  describeCockpitOodOperationalMode,
   type Evidence,
+  effectiveTauForOperationalMode,
   type GateBlockKind,
   type GateReason,
   type GateReasonCode,
   type GateReasonParams,
   type GateState,
+  type GateStateOptions,
   type GoalShiftParityInput,
   type GoalShiftParityState,
   type GoalShiftParityStatus,
   gateState,
+  isCockpitOodOperationalMode,
   isTau,
   LAYERS,
   type LayerId,
@@ -39,6 +47,7 @@ import {
   type ProofVerdictStatus,
   proofVerdict,
   resolveCockpitCopy,
+  resolveCockpitOodOperationalMode,
   TAU,
   type Tau,
   type TriadKind,
@@ -48,12 +57,15 @@ import {
 export type {
   CockpitCopy,
   CockpitCopyOverrides,
+  CockpitOodModeDescriptor,
+  CockpitOodOperationalMode,
   Evidence,
   GateBlockKind,
   GateReason,
   GateReasonCode,
   GateReasonParams,
   GateState,
+  GateStateOptions,
   GoalShiftParityInput,
   GoalShiftParityState,
   GoalShiftParityStatus,
@@ -69,14 +81,19 @@ export type {
   TriadKind,
 };
 export {
+  COCKPIT_OOD_OPERATIONAL_MODES,
   cascade,
   classifyGoalShiftParity,
   DEFAULT_COCKPIT_COPY,
+  describeCockpitOodOperationalMode,
+  effectiveTauForOperationalMode,
   gateState,
+  isCockpitOodOperationalMode,
   isTau,
   LAYERS,
   proofVerdict,
   resolveCockpitCopy,
+  resolveCockpitOodOperationalMode,
   TAU,
   triadState,
 };
@@ -140,21 +157,38 @@ function formatGateReason(
       return cockpitCatalog.gate.reasons.pending(
         detail ?? cockpitCatalog.gate.reasons.evidenceMissing,
       );
+    case 'ood-hold':
+      return cockpitCatalog.gate.reasons.oodHold;
     default:
       return null;
   }
 }
 
-/** Emblema de estado epistêmico ACAL. O rótulo é sempre textual; a cor apenas reforça. */
+const OOD_MODE_BADGE_STYLE: Record<CockpitOodOperationalMode, string> = {
+  nominal: 'text-ck-lemma',
+  'ood-hold': 'text-ck-refuted',
+  recovering: 'text-ck-conjecture',
+};
+
+const OOD_BANNER_STYLE: Record<CockpitOodOperationalMode, string> = {
+  nominal: 'border-ck-lemma/40 bg-ck-lemma/10 text-ck-text',
+  'ood-hold': 'border-dashed border-ck-refuted/60 bg-ck-refuted/10 text-ck-text',
+  recovering: 'border-dashed border-ck-conjecture/60 bg-ck-conjecture/10 text-ck-text',
+};
+
+/** Emblema de estado epistêmico ACAL com modo operacional graduado (Nominal | OOD-HOLD | Recuperando). */
 export function TauBadge({
   tau,
-  degraded = false,
+  operationalMode,
+  degraded,
   children,
   copy,
   className,
   'data-testid': dataTestId,
 }: {
   tau: Tau;
+  operationalMode?: CockpitOodOperationalMode;
+  /** @deprecated Prefira `operationalMode` (`'nominal' | 'ood-hold' | 'recovering'`). */
   degraded?: boolean;
   children?: ReactNode;
   copy?: CockpitCopyOverrides;
@@ -162,19 +196,32 @@ export function TauBadge({
   'data-testid'?: string;
 }) {
   const { catalog } = useLocale();
+  const resolvedMode = resolveCockpitOodOperationalMode(operationalMode, degraded);
+  const effectiveTau = effectiveTauForOperationalMode(tau, resolvedMode);
+  const isNonNominal = resolvedMode !== 'nominal';
+  const showModeLabel = operationalMode !== undefined || isNonNominal;
+  const showLegacyDegradedLabel = degraded === true && operationalMode === undefined;
   const tauPrefix = copy?.tauPrefix ?? 'τ:';
-  const tauLabel = copy?.tauLabels?.[tau] ?? catalog.cockpit.tau[tau];
+  const tauLabel = copy?.tauLabels?.[effectiveTau] ?? catalog.cockpit.tau[effectiveTau];
+  const modeLabel =
+    copy?.oodModeLabels?.[resolvedMode] ?? catalog.cockpit.oodMode.labels[resolvedMode];
   const degradedLabel = copy?.tauDegradedLabel ?? catalog.cockpit.tauDegraded;
   return (
     <span
       data-testid={dataTestId}
-      data-tau={tau}
-      data-degraded={degraded ? 'true' : undefined}
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[tau]}${degraded ? ' border-dashed' : ''}${className ? ` ${className}` : ''}`}
+      data-tau={effectiveTau}
+      data-operational-mode={resolvedMode}
+      data-degraded={isNonNominal ? 'true' : undefined}
+      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[effectiveTau]}${isNonNominal ? ' border-dashed' : ''}${className ? ` ${className}` : ''}`}
     >
       <span className="sr-only">Status epistêmico tau: </span>
       <span aria-hidden="true">{tauPrefix}</span> {tauLabel}
-      {degraded ? <span className="font-semibold text-ck-refuted">· {degradedLabel}</span> : null}
+      {showModeLabel ? (
+        <span className={`font-semibold ${OOD_MODE_BADGE_STYLE[resolvedMode]}`}>· {modeLabel}</span>
+      ) : null}
+      {showLegacyDegradedLabel ? (
+        <span className="font-semibold text-ck-refuted">· {degradedLabel}</span>
+      ) : null}
       {children ? <span className="text-ck-text-2">· {children}</span> : null}
     </span>
   );
@@ -238,6 +285,95 @@ export function GoalShiftParityIndicator({
       <span className="font-semibold">{statusLabel}</span>
       <span className="text-ck-text-2">{detailText}</span>
       <TauBadge tau={state.tau} degraded={state.degraded} copy={copy} />
+    </div>
+  );
+}
+
+/**
+ * Banner de orientação honesta para o modo operacional do Cockpit (`Nominal | OOD-HOLD | Recuperando`).
+ * Em `ood-hold`, informa que ações autônomas foram pausadas fora do envelope validado e lista passos
+ * de verificação/recuperação. Em `recovering`, exibe estado intermediário sem simular `CONFIRMADO`.
+ */
+export function OodOperationalBanner({
+  mode,
+  tau = 'CONFIRMADO',
+  copy,
+  className,
+  'data-testid': dataTestId,
+}: {
+  mode: CockpitOodOperationalMode;
+  tau?: Tau;
+  copy?: CockpitCopyOverrides;
+  className?: string;
+  'data-testid'?: string;
+}) {
+  const { catalog } = useLocale();
+  const resolvedMode = resolveCockpitOodOperationalMode(mode);
+  const effectiveTau = effectiveTauForOperationalMode(tau, resolvedMode);
+  const descriptor = describeCockpitOodOperationalMode(resolvedMode);
+  const oodCatalog = catalog.cockpit.oodMode;
+  const modeLabel = copy?.oodModeLabels?.[resolvedMode] ?? oodCatalog.labels[resolvedMode];
+
+  const title =
+    resolvedMode === 'ood-hold'
+      ? oodCatalog.oodHoldTitle
+      : resolvedMode === 'recovering'
+        ? oodCatalog.recoveringTitle
+        : modeLabel;
+  const summary =
+    resolvedMode === 'ood-hold'
+      ? oodCatalog.oodHoldSummary
+      : resolvedMode === 'recovering'
+        ? oodCatalog.recoveringSummary
+        : oodCatalog.nominalSummary;
+  const stepsHeading =
+    resolvedMode === 'ood-hold'
+      ? oodCatalog.oodHoldStepsHeading
+      : resolvedMode === 'recovering'
+        ? oodCatalog.recoveringStepsHeading
+        : null;
+  const steps =
+    resolvedMode === 'ood-hold'
+      ? oodCatalog.oodHoldSteps
+      : resolvedMode === 'recovering'
+        ? oodCatalog.recoveringSteps
+        : descriptor.recoverySteps;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid={dataTestId}
+      data-operational-mode={resolvedMode}
+      data-blocks-actions={descriptor.blocksAutonomousActions ? 'true' : 'false'}
+      className={`flex flex-col gap-2 rounded-lg border p-4 ${OOD_BANNER_STYLE[resolvedMode]}${className ? ` ${className}` : ''}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {resolvedMode === 'nominal' ? (
+            <CheckCircle2 size={16} className="text-ck-lemma" aria-hidden="true" />
+          ) : resolvedMode === 'ood-hold' ? (
+            <AlertTriangle size={16} className="text-ck-refuted" aria-hidden="true" />
+          ) : (
+            <RefreshCw size={16} className="text-ck-conjecture" aria-hidden="true" />
+          )}
+          <strong className={`font-ck-mono text-ck-label ${OOD_MODE_BADGE_STYLE[resolvedMode]}`}>
+            {title}
+          </strong>
+        </div>
+        <TauBadge tau={effectiveTau} operationalMode={resolvedMode} copy={copy} />
+      </div>
+      <p className="m-0 text-ck-body">{summary}</p>
+      {stepsHeading && steps.length > 0 ? (
+        <div className="mt-1 flex flex-col gap-1">
+          <span className="font-ck-mono text-ck-meta text-ck-muted">{stepsHeading}</span>
+          <ol className="m-0 list-decimal pl-5 text-ck-body">
+            {steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -443,25 +579,32 @@ export function ProofStepTree({
 export function FailClosedGate({
   label,
   evidence,
+  operationalMode,
   onAction,
   copy,
 }: {
   label: string;
   evidence: Evidence | null | undefined;
+  operationalMode?: CockpitOodOperationalMode;
   onAction: () => void;
   copy?: CockpitCopyOverrides;
 }) {
   const { catalog } = useLocale();
-  const gate = gateState(evidence);
+  const resolvedMode = resolveCockpitOodOperationalMode(operationalMode);
+  const gate = gateState(evidence, { operationalMode: resolvedMode });
   const reasonId = useId();
-  const reasonText = copy?.formatGateReason
-    ? gate.reasonDetail
-      ? copy.formatGateReason(gate.reasonDetail)
-      : null
-    : formatGateReason(gate, catalog.cockpit);
+  const reasonText =
+    gate.reasonCode === 'ood-hold' && copy?.oodHoldGateReason
+      ? copy.oodHoldGateReason
+      : copy?.formatGateReason
+        ? gate.reasonDetail
+          ? copy.formatGateReason(gate.reasonDetail)
+          : null
+        : formatGateReason(gate, catalog.cockpit);
   const evidencePresent = copy?.evidencePresentLabel ?? catalog.cockpit.gate.evidencePresent;
   return (
     <div
+      data-operational-mode={resolvedMode}
       className={`flex flex-wrap items-center gap-3 rounded-lg border p-3 ${gate.enabled ? 'border-ck-lemma/40 bg-ck-lemma/5' : 'border-ck-refuted/40 bg-ck-refuted/5'}`}
     >
       <button

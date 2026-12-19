@@ -561,6 +561,71 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertNotEqual(proc_struct.returncode, 0)
             self.assertIn("PreregisteredProtocol", proc_struct.stderr)
 
+    def test_lean_dynamic_rule_update_preserves_safety_invariant(self) -> None:
+        """Falha se os teoremas de `updatePolicy` forem removidos ou contiverem `sorry`."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            original = ag_path.read_text(encoding="utf-8")
+
+            # 1. Remover `updatePolicy_preserves_safety_invariant` deve falhar o portão de paridade.
+            deleted_preserves = original.replace(
+                "theorem updatePolicy_preserves_safety_invariant",
+                "theorem updatePolicy_preserves_safety_invariant_removed",
+            )
+            self.assertNotEqual(deleted_preserves, original)
+            ag_path.write_text(deleted_preserves, encoding="utf-8")
+            proc_deleted = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_deleted.returncode, 0)
+            self.assertIn("updatePolicy_preserves_safety_invariant", proc_deleted.stderr)
+
+            # 2. Remover `invalid_policy_update_forces_hold_zero_chat_calls` deve falhar o portão de paridade.
+            deleted_invalid = original.replace(
+                "theorem invalid_policy_update_forces_hold_zero_chat_calls",
+                "theorem invalid_policy_update_forces_hold_zero_chat_calls_removed",
+            )
+            self.assertNotEqual(deleted_invalid, original)
+            ag_path.write_text(deleted_invalid, encoding="utf-8")
+            proc_invalid = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_invalid.returncode, 0)
+            self.assertIn("invalid_policy_update_forces_hold_zero_chat_calls", proc_invalid.stderr)
+
+            # 3. Injetar `sorry` na prova de `updatePolicy_preserves_safety_invariant` deve falhar.
+            with_sorry = original.replace(
+                "  cases h_valid : isValidPolicyUpdate state upd with",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original)
+            ag_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_sorry.returncode, 0)
+            self.assertIn("sorry", proc_sorry.stderr)
+
+            # 4. Remover `structure PolicyUpdateRequest` ou `def updatePolicy` também deve falhar.
+            no_struct = original.replace(
+                "structure PolicyUpdateRequest where",
+                "structure PolicyUpdateRequestRemoved where",
+            )
+            self.assertNotEqual(no_struct, original)
+            ag_path.write_text(no_struct, encoding="utf-8")
+            proc_struct = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_struct.returncode, 0)
+            self.assertIn("PolicyUpdateRequest", proc_struct.stderr)
+
+            no_def = original.replace(
+                "def updatePolicy ",
+                "def updatePolicyRemoved ",
+            )
+            self.assertNotEqual(no_def, original)
+            ag_path.write_text(no_def, encoding="utf-8")
+            proc_def = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_def.returncode, 0)
+            self.assertIn("updatePolicy", proc_def.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
