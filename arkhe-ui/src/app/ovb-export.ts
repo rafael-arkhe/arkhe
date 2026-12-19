@@ -1,3 +1,4 @@
+import type { Tau } from '../cockpit/rules';
 import type { MessageCatalog } from '../i18n/types';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
@@ -76,6 +77,43 @@ export interface CliOvbVerificationReport {
   code?: string;
   params?: Record<string, string>;
 }
+
+/** Versão de esquema do pacote diagnóstico verificável exportado pelo console OVB. */
+export const VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION =
+  'arkhe.ovb.diagnostic-bundle.v1' as const;
+
+/** Estado epistêmico sincronizado com a disciplina tau da interface. */
+export interface OvbEpistemicState {
+  tau: Tau;
+  degraded: boolean;
+  reason: string;
+}
+
+/**
+ * Pacote diagnóstico verificável exportado pelo console OVB, contendo
+ * explicitamente o estado epistêmico (`tau`, `degraded`, `reason`),
+ * o relatório OVB completo e o digest SHA-256 canônico de integridade.
+ */
+export interface VerifiableDiagnosticBundle {
+  schema_version: typeof VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION;
+  generated_at: string;
+  epistemic_state: OvbEpistemicState;
+  ovb_payload: CliOvbVerificationReport;
+  bundle_digest: string;
+}
+
+/** Parâmetros de entrada para construção de um `VerifiableDiagnosticBundle`. */
+export interface BuildVerifiableDiagnosticBundleOptions {
+  report: OvbVerificationReport;
+  isTampered: boolean;
+  catalog?: MessageCatalog;
+  generatedAt?: string;
+}
+
+/** Assinatura canônica do construtor de `VerifiableDiagnosticBundle`. */
+export type BuildVerifiableDiagnosticBundle = (
+  options: BuildVerifiableDiagnosticBundleOptions,
+) => VerifiableDiagnosticBundle;
 
 function toCliCheck(check: OvbCheckReport, catalog?: MessageCatalog): CliOvbCheckReport {
   const label = catalog ? resolveOvbCheckLabel(check, catalog).text : check.label;
