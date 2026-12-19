@@ -14,7 +14,6 @@ SCRIPTS_DIR = ROOT / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import run_governance_c_matrix  # noqa: E402
 import sync_agi_params  # noqa: E402
 import sync_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
@@ -24,10 +23,10 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
     """Copia manifestos, artefatos gerados e consumidores declarados para um diretório temporário."""
     rel_files = [
         sync_zeno_params.MANIFEST_REL,
-        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.RUST_MODULE_REL,
         sync_zeno_params.LEAN_MODULE_REL,
-        sync_zeno_params.C_SOURCE_REL,
-        sync_params.OBSERVADOR_C_REL,
+        sync_zeno_params.RUST_ZENO_LIB_REL,
+        sync_zeno_params.RUST_OBSERVADOR_LIB_REL,
         sync_zeno_params.LEAN_PERCOLATION_REL,
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.ABI_MANIFEST_REL,
@@ -197,7 +196,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "target_rel",
     [
-        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.RUST_MODULE_REL,
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
@@ -266,8 +265,8 @@ def test_explicit_kernel_keys_tune_independently_of_perturbation_and_step_delta(
 @pytest.mark.parametrize(
     ("consumer_rel", "needle"),
     [
-        (sync_params.OBSERVADOR_C_REL, '#include "zeno_params.h"'),
-        (sync_zeno_params.C_SOURCE_REL, '#include "zeno_params.h"'),
+        (sync_zeno_params.RUST_OBSERVADOR_LIB_REL, "ZENO_VETO_THRESHOLD"),
+        (sync_zeno_params.RUST_ZENO_LIB_REL, "pub mod zeno_params;"),
         (sync_zeno_params.LEAN_PERCOLATION_REL, "import ZenoParams"),
         (sync_agi_params.LEAN_AGI_REL, "import AGIParams"),
         (sync_params.LEAN_KERNEL_AGI_REL, "import AGIKernelParams"),
@@ -308,46 +307,6 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
     assert len(targets) == expected_targets_skip_rsi + 1
     targets_skip_rsi = sync_params.build_targets(ROOT, scope="agi", skip_external_rsi=True)
     assert len(targets_skip_rsi) == expected_targets_skip_rsi
-
-
-def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(ROOT)]) == 0
-
-    # Monta cópia mínima da raiz para testar remoção intencional de kernel do manifesto/CI
-    manifest = run_governance_c_matrix.load_manifest(ROOT / run_governance_c_matrix.MANIFEST_REL)
-    files_to_copy = [
-        run_governance_c_matrix.MANIFEST_REL,
-        run_governance_c_matrix.WORKFLOW_REL,
-        *[Path(h) for h in manifest["common_headers"]],
-        *[Path(k["source"]) for k in manifest["kernels"]],
-        *[Path(extra) for k in manifest["kernels"] for extra in k.get("extra_sources", [])],
-    ]
-    for rel in files_to_copy:
-        dst = tmp_path / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, dst)
-
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 0
-
-    # 1. Remover um kernel do manifesto deve falhar deterministicamente
-    manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
-    tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
-    tampered["kernels"] = [
-        k
-        for k in tampered["kernels"]
-        if k["source"] != "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
-    ]
-    manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
-
-    # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
-    shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
-    wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
-    wf_text = wf_dst.read_text(encoding="utf-8").replace(
-        '      - "archive/c-kernels/arpa_randcast.c"\n', ""
-    )
-    wf_dst.write_text(wf_text, encoding="utf-8")
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
 
 
 def test_rsi_package_root_validates_external_package_and_fails_closed_when_missing(

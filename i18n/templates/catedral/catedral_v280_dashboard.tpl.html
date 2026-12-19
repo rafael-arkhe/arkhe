@@ -151,6 +151,15 @@
             font-size: 0.875rem;
             color: #434655;
         }
+        .epistemic-notice {
+            margin: 0;
+            padding: 10px 12px;
+            border-radius: 6px;
+            border: 1px solid #c3c6d7;
+            background: #eef4fc;
+            font-size: 0.8125rem;
+            color: #161c22;
+        }
         .data-disclosure {
             border: 1px solid var(--arkhe-border-control, #737686);
             border-radius: 8px;
@@ -234,11 +243,12 @@
                 <div class="metric-row"><dt>{{t "catedral.v280.warp_label"}}</dt><dd>0.849</dd></div>
                 <div class="metric-row"><dt>{{t "catedral.v280.handovers_label"}}</dt><dd>300</dd></div>
                 <div class="metric-row"><dt>{{t "catedral.v280.ledger_intact_label"}}</dt><dd class="metric-ok">{{t "catedral.v280.yes"}}</dd></div>
+                <div class="metric-row"><dt>{{t "catedral.v280.tau_badge_label"}}</dt><dd>{{t "catedral.v280.tau_badge_value"}}</dd></div>
             </dl>
         </aside>
         <main>
             <h2>{{t "catedral.v280.tunnel_heading_static"}}</h2>
-            <p id="phi-epistemic-notice" class="tunnel-summary">{{t "catedral.v280.phi_epistemic_notice"}}</p>
+            <p id="phi-epistemic-notice" class="epistemic-notice" role="note">{{t "catedral.v280.phi_epistemic_notice"}}</p>
             <div class="toolbar-row">
     <div class="camera-toolbar" role="toolbar" aria-label="{{t "catedral.v280.camera_toolbar_aria"}}">
         <button type="button" class="camera-btn camera-btn--active" data-preset="{{t "catedral.v280.camera_preset_default"}}" aria-pressed="true">{{t "catedral.v280.camera_preset_default"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_top"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_top"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_front"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_front"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_side"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_side"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_rotate_left"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_rotate_left"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_rotate_right"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_rotate_right"}}</button> <button type="button" class="camera-btn" data-preset="{{t "catedral.v280.camera_preset_reset"}}" aria-pressed="false">{{t "catedral.v280.camera_preset_reset"}}</button>

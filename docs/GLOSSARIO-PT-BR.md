@@ -170,6 +170,26 @@ Os termos técnicos, siglas criptográficas e nomes próprios abaixo são preser
 - `System Health & State`
 - `View Full Immutable Ledger`
 
+## Clareza Epistêmica ACAL e Disciplina τ
+
+Rótulos `τ` canônicos (alinhados a `AcalTauLabel` em `acal-ipc/v2`):
+
+- `CONFIRMADO`
+- `REPORTADO`
+- `DERIVADO`
+- `HIPÓTESE`
+- `NÃO ENCONTRADO`
+
+Termos antropomórficos enganosos proibidos em interfaces e catálogos `pt-BR`:
+
+- `consciência fenomenal ativa`
+- `CONSCIÊNCIA:`
+- `experiência subjetiva real`
+- `IA senciente`
+- `senciência ativa`
+- `senciência comprovada`
+- `sistema senciente`
+
 ## Como Atualizar Este Glossário
 
 1. Edite `governance/ptbr-glossary.v1.json` em `rafael-arkhe/arkhe`.

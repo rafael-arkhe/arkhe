@@ -5,7 +5,7 @@ Logger estruturado do ecossistema Arkhe 8.1.
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 _LOG_CONFIGURED = False
@@ -27,7 +27,7 @@ class ArkheFormatter(logging.Formatter):
     """Formatter com timestamp UTC ISO e campos Arkhe."""
 
     def format(self, record: logging.LogRecord) -> str:
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         return f"[{ts}] {record.levelname:7s} {record.name}: {record.getMessage()}"
 
 
@@ -44,7 +44,7 @@ def get_logger(name: str) -> logging.Logger:
 def log_structured(name: str, event: str, **fields: Any) -> None:
     """Emite um log estruturado em JSON."""
     payload: dict[str, Any] = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "logger": name,
         "event": event,
         **fields,

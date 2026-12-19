@@ -135,6 +135,7 @@ describe('PT_BR message catalog', () => {
     });
     expect(PT_BR.cockpit.observationalOnlyNotice).toContain('observacional');
     expect(PT_BR.cockpit.observationalOnlyNotice).toContain('não comprova consciência fenomenal');
+    expect(PT_BR.cockpit.functionalIndicatorNotice).toMatch(/não implicam consciência fenomenal/i);
   });
 
   it('valida catedral.pt-BR.json sem termos proibidos e com legenda não fenomenal', () => {

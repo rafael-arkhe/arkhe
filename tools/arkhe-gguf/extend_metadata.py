@@ -87,7 +87,7 @@ import hashlib
 import os
 import sys
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -368,7 +368,7 @@ def copy_tensors(reader: GGUFReader, writer: GGUFWriter) -> int:
 def extend(
     input_path: Path,
     output_path: Path,
-    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
     """Produz `output_path` a partir de `input_path`, com o schema v1.4.
 
@@ -393,7 +393,7 @@ def extend(
     print(f"BLAKE3:     {base_blake3 if base_blake3 else '(omitido)'}")
     print(f"tamanho:    {base_size} bytes")
 
-    extended_at = now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    extended_at = now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     reader = GGUFReader(input_path)
 

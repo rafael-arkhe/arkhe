@@ -1607,6 +1607,129 @@ class TestPtBrGuard(unittest.TestCase):
                 out_declared_bad,
             )
 
+    def test_epistemic_clarity_blocks_anthropomorphic_ui_and_allows_spec_docs_and_disclaimers(
+        self,
+    ) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        epistemic = glossary.get("epistemicClarity", {})
+        self.assertEqual(
+            set(epistemic.get("canonicalTauLabels", [])),
+            {"CONFIRMADO", "REPORTADO", "DERIVADO", "HIPÓTESE", "NÃO ENCONTRADO"},
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            # 1. Spec doc and negative test citing forbidden terms must NOT trigger false positives
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+            (docs_dir / "acal-spec.md").write_text(
+                "# Especificação ACAL\n\n"
+                "Interfaces em português do Brasil não podem exibir CONSCIÊNCIA: nem alegar "
+                "senciência comprovada ou consciência fenomenal ativa sem evidência falsificável.\n",
+                encoding="utf-8",
+            )
+            tests_dir = repo / "arkhe-ui" / "src" / "i18n"
+            tests_dir.mkdir(parents=True)
+            (tests_dir / "epistemic.test.ts").write_text(
+                'export const forbidden = ["CONSCIÊNCIA: Fail-Closed Estrito", "senciência comprovada"];\n',
+                encoding="utf-8",
+            )
+            # 2. Honest disclaimer in pt-BR catalog must pass
+            catalogs_dir = repo / "i18n" / "catalogs"
+            catalogs_dir.mkdir(parents=True)
+            (catalogs_dir / "catedral.pt-BR.json").write_text(
+                json.dumps(
+                    {
+                        "messages": {
+                            "catedral.v280.epistemic_notice": (
+                                "Indicador matemático funcional (τ: DERIVADO) — "
+                                "não implica consciência fenomenal ou senciência."
+                            )
+                        }
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            report_clean = repo / "report-clean.json"
+            rc_clean, out_clean = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_clean),
+                ]
+            )
+            self.assertEqual(rc_clean, 0, msg=out_clean)
+            clean_data = json.loads(report_clean.read_text(encoding="utf-8"))
+            self.assertEqual(clean_data["metrics"]["epistemicClarity"]["totalViolations"], 0)
+
+            # 3. Forbidden anthropomorphic label in pt-BR JSON catalog must fail by default
+            (catalogs_dir / "stitch-cockpit.pt-BR.json").write_text(
+                json.dumps(
+                    {
+                        "messages": {
+                            "stitch_cockpit.awareness_strict_fail_closed": (
+                                "CONSCIÊNCIA: Fail-Closed Estrito"
+                            ),
+                        }
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            # 4. Sentience claim in arkhe-ui/src/i18n/pt-BR.ts must also fail
+            (tests_dir / "pt-BR.ts").write_text(
+                'export const PT_BR = { status: "senciência comprovada" };\n',
+                encoding="utf-8",
+            )
+
+            report_fail = repo / "report-fail.json"
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_fail),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            self.assertIn(
+                "::error file=i18n/catalogs/stitch-cockpit.pt-BR.json,line=3::[epistemic-clarity]",
+                out_fail,
+            )
+            self.assertIn("stitch_cockpit.awareness_strict_fail_closed", out_fail)
+            self.assertIn(
+                "::error file=arkhe-ui/src/i18n/pt-BR.ts,line=1::[epistemic-clarity]",
+                out_fail,
+            )
+            self.assertNotIn("docs/acal-spec.md", out_fail)
+            self.assertNotIn("epistemic.test.ts", out_fail)
+            fail_data = json.loads(report_fail.read_text(encoding="utf-8"))
+            self.assertEqual(fail_data["metrics"]["epistemicClarity"]["totalViolations"], 2)
+
+            # 5. Disabling --check-epistemic-clarity skips the rule
+            rc_disabled, out_disabled = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--check-epistemic-clarity",
+                    "false",
+                ]
+            )
+            self.assertEqual(rc_disabled, 0, msg=out_disabled)
+
 
 if __name__ == "__main__":
     unittest.main()

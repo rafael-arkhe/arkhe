@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -142,7 +142,7 @@ class TrustMonitor:
         elif existing_alert and score >= self.thresholds.recovery_threshold:
             # Resolve o alerta
             existing_alert.resolved = True
-            existing_alert.resolved_at = datetime.now(timezone.utc)
+            existing_alert.resolved_at = datetime.now(UTC)
             self._send_alert(
                 existing_alert,
                 f"✅ Trust score recuperado: {score:.2f} (acima de {self.thresholds.recovery_threshold})",
@@ -159,10 +159,10 @@ class TrustMonitor:
         """Cria um novo alerta com deduplicação + cooldown."""
         existing = self._get_active_alert(peer)
         if existing:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             existing_timestamp = existing.timestamp
             if existing_timestamp.tzinfo is None:
-                existing_timestamp = existing_timestamp.replace(tzinfo=timezone.utc)
+                existing_timestamp = existing_timestamp.replace(tzinfo=UTC)
             age = (now - existing_timestamp).total_seconds()
             if age < self.thresholds.cooldown_seconds:
                 return None
@@ -174,7 +174,7 @@ class TrustMonitor:
             existing.timestamp = now
             alert = existing
         else:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             alert_id = hashlib.sha256(f"{peer}:{now.isoformat()}".encode()).hexdigest()[:8]
             alert = Alert(
                 id=alert_id,

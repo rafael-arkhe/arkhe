@@ -1,0 +1,37 @@
+name: Single Cargo Workspace Guard
+
+on:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.toml"
+      - "tools/scripts/check_single_workspace.py"
+      - ".github/workflows/single-workspace-guard.yml"
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.toml"
+      - "tools/scripts/check_single_workspace.py"
+      - ".github/workflows/single-workspace-guard.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  single-workspace-guard:
+    name: Enforce <= 1 Cargo [workspace] at repo root
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify single root Cargo workspace
+        run: python3 tools/scripts/check_single_workspace.py --repo-root .

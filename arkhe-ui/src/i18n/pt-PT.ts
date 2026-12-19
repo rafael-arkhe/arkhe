@@ -104,6 +104,8 @@ export const PT_PT: MessageCatalog = {
     },
     observationalOnlyNotice:
       'Monitorização ACAL estritamente observacional (indicadores funcionais; não comprova consciência fenomenal nem senciência).',
+    functionalIndicatorNotice:
+      'Indicadores funcionais ACAL (GWT+HOT, AST, τ): medidas matemáticas e operacionais — não implicam consciência fenomenal ou senciência.',
     triad: {
       integrity: 'Integridade',
       authority: 'Autoridade',
@@ -130,6 +132,12 @@ export const PT_PT: MessageCatalog = {
     },
     proof: {
       optionalBadge: 'opcional',
+      stepStatuses: {
+        pass: 'Aprovada',
+        fail: 'Reprovada',
+        pending: 'Pendente',
+        skipped: 'Ignorada',
+      },
       verdicts: {
         Verified: 'Verificado',
         Rejected: 'Rejeitado',
@@ -1157,6 +1165,7 @@ export const PT_PT: MessageCatalog = {
       exportCsvButton: 'Exportar CSV',
       exportSarifButton: 'Exportar SARIF',
       exportPrintButton: 'Imprimir',
+      exportStaleHint: 'Re-verifique antes de exportar JSON, CSV ou SARIF.',
     },
   },
   intake: {

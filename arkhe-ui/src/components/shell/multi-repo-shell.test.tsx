@@ -225,26 +225,107 @@ describe('cockpit fail-closed rules', () => {
     });
   });
 
-  it('renders cockpit components without axe violations', async () => {
-    const onAction = vi.fn();
-    const container = mount(
-      <div>
-        <TauBadge tau="DERIVADO" degraded data-testid="degraded-tau-badge" />
-        <TriadGauge kind="integrity" have={3} need={3} tau="CONFIRMADO" detail="Quórum completo" />
-        <LayerStack states={{ L0: 'CONFIRMADO', L1: 'CONFIRMADO' }} />
-        <ProofStepTree steps={[{ id: 's1', title: 'Hash SHA-256', status: 'pass' }]} />
-        <FailClosedGate
-          label="Publicar"
-          evidence={{ ok: false, detail: 'sem-prova' }}
-          onAction={onAction}
-        />
-      </div>,
-    );
-    const degradedBadge = container.querySelector('[data-testid="degraded-tau-badge"]');
-    expect(degradedBadge?.getAttribute('data-degraded')).toBe('true');
-    expect(degradedBadge?.textContent).toContain('ACAL degradado');
-    const results = await axe.run(container);
-    expect(results.violations).toEqual([]);
+  it('renders cockpit components across all 5 canonical ACAL TAU states with WCAG 2.2 ARIA semantics and zero axe violations', async () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const onAction = vi.fn();
+      const container = mount(
+        <div className="cockpit">
+          <TauBadge tau="CONFIRMADO" />
+          <TauBadge tau="DERIVADO" degraded data-testid="degraded-tau-badge" />
+          <TauBadge tau="HIPÓTESE" />
+          <TauBadge tau="REPORTADO" />
+          <TauBadge tau="NÃO ENCONTRADO" />
+          <TriadGauge
+            kind="integrity"
+            have={3}
+            need={3}
+            tau="CONFIRMADO"
+            detail="Quórum completo"
+          />
+          <TriadGauge kind="authority" have={1} need={2} tau="HIPÓTESE" detail="Quórum parcial" />
+          <TriadGauge
+            kind="availability"
+            have={0}
+            need={3}
+            tau="NÃO ENCONTRADO"
+            detail="Indisponível"
+          />
+          <TriadGauge
+            kind="integrity"
+            have={-1}
+            need={3}
+            tau="DERIVADO"
+            detail="Aguardando"
+            copy={{ triadTitles: { integrity: 'Integridade (pendente)' } }}
+          />
+          <LayerStack
+            states={{
+              L0: 'CONFIRMADO',
+              L1: 'HIPÓTESE',
+              L2: 'DERIVADO',
+              L3: 'NÃO ENCONTRADO',
+              L4: 'CONFIRMADO',
+            }}
+          />
+          <ProofStepTree
+            steps={[
+              { id: 's1', title: 'Hash SHA-256', status: 'pass' },
+              { id: 's2', title: 'Assinatura', status: 'fail' },
+              { id: 's3', title: 'Quórum', status: 'pending' },
+              { id: 's4', title: 'Auditoria', status: 'skipped', optional: true },
+            ]}
+          />
+          <FailClosedGate
+            label="Publicar"
+            evidence={{ ok: false, detail: 'sem-prova' }}
+            onAction={onAction}
+          />
+          <FailClosedGate label="Executar" evidence={{ ok: true }} onAction={onAction} />
+        </div>,
+        theme,
+      );
+
+      // TauBadge ACAL degradado
+      const degradedBadge = container.querySelector('[data-testid="degraded-tau-badge"]');
+      expect(degradedBadge?.getAttribute('data-degraded')).toBe('true');
+      expect(degradedBadge?.textContent).toContain('ACAL degradado');
+
+      // TauBadge: prefixo τ: decorativo (aria-hidden) + texto .sr-only
+      const srOnlyTexts = Array.from(container.querySelectorAll('.sr-only')).map(
+        (el) => el.textContent,
+      );
+      expect(srOnlyTexts.some((t) => t?.includes('Status epistêmico tau:'))).toBe(true);
+      const hiddenPrefixes = Array.from(container.querySelectorAll('[aria-hidden="true"]')).filter(
+        (el) => el.textContent?.trim() === 'τ:',
+      );
+      expect(hiddenPrefixes.length).toBeGreaterThanOrEqual(5);
+
+      // TriadGauge: trilha usa stroke-ck-track (>= 3.0:1) e não stroke-ck-border
+      expect(container.querySelectorAll('circle.stroke-ck-track').length).toBe(4);
+      expect(container.querySelectorAll('circle.stroke-ck-border').length).toBe(0);
+
+      // ProofStepTree: glifos ASCII ocultos de leitores de tela + rótulos .sr-only traduzidos
+      for (const glyph of ['[✔]', '[✗]', '[ ]', '[–]']) {
+        const hiddenGlyph = Array.from(container.querySelectorAll('[aria-hidden="true"]')).find(
+          (el) => el.textContent === glyph,
+        );
+        expect(hiddenGlyph, `glifo ${glyph} deve ter aria-hidden="true"`).toBeTruthy();
+      }
+      for (const expectedLabel of ['Aprovada:', 'Reprovada:', 'Pendente:', 'Ignorada:']) {
+        expect(
+          srOnlyTexts.some((t) => t?.trim() === expectedLabel),
+          `ProofStepTree deve expor rótulo .sr-only "${expectedLabel}"`,
+        ).toBe(true);
+      }
+
+      // FailClosedGate e LayerStack: anúncios vivos role="status" aria-live="polite"
+      const liveRegions = container.querySelectorAll('[role="status"][aria-live="polite"]');
+      expect(liveRegions.length).toBeGreaterThanOrEqual(12);
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+      unmountActive();
+    }
   });
 
   it('keeps blocked LayerStack rows readable without opacity-60 and exposes authority icon semantics', async () => {

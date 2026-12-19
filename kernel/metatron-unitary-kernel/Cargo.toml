@@ -1,0 +1,16 @@
+[package]
+name = "arkhe-metatron-unitary-kernel"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Alicerce Metatrônico no_std: porta de Cayley 13x13 sobre K13 com conservação de norma"
+
+[dependencies]
+arkhe-zeno-veto = { path = "../zeno-veto" }
+libm = "0.2"
+
+[dev-dependencies]
+arkhe-observador-primordial = { path = "../observador-primordial" }
+
+[lints]
+workspace = true

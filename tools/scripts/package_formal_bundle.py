@@ -20,6 +20,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -47,6 +48,17 @@ CANONICAL_FILES: tuple[tuple[str, Path], ...] = (
     ("agi_params.json", Path("agi_params.json")),
     ("agi_kernel_abi.json", Path("agi_kernel_abi.json")),
     ("agi_kernel_vectors.json", Path("lean-llm-agi/agi_kernel_vectors.json")),
+    ("AcalTau.lean", Path("lean-llm-agi/AcalTau.lean")),
+)
+
+REQUIRED_ACAL_TAU_MARKERS: tuple[str, ...] = (
+    "inductive TauEpistemicStatus",
+    "inductive AcalProvenance",
+    "def validateTau",
+    "def minBaselineSeeds : Nat := 20",
+    "theorem inMemory_confirmado_rejected",
+    "theorem confirmado_requires_hardware_attested",
+    "theorem insufficient_seeds_rejected",
 )
 
 
@@ -91,6 +103,73 @@ def validate_vectors_payload(vectors: dict[str, Any]) -> dict[str, int]:
     return suite_counts
 
 
+def _strip_lean_comments_and_strings(src: str) -> str:
+    """Remove comentários e literais de string Lean preservando quebras de linha."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    block_depth = 0
+    in_string = False
+    while i < n:
+        if in_string:
+            if src[i] == "\\" and i + 1 < n:
+                if src[i + 1] == "\n":
+                    out.append("\n")
+                i += 2
+                continue
+            if src[i] == '"':
+                in_string = False
+                out.append(" ")
+            elif src[i] == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if block_depth > 0:
+            if src[i : i + 2] == "/-":
+                block_depth += 1
+                i += 2
+                continue
+            if src[i : i + 2] == "-/":
+                block_depth -= 1
+                i += 2
+                continue
+            if src[i] == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if src[i : i + 2] == "--":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if src[i : i + 2] == "/-":
+            block_depth = 1
+            i += 2
+            continue
+        if src[i] == '"':
+            in_string = True
+            out.append(" ")
+            i += 1
+            continue
+        out.append(src[i])
+        i += 1
+    return "".join(out)
+
+
+def validate_acal_tau_source(lean_source: str) -> None:
+    """Valida em modo fail-closed o módulo formal `AcalTau.lean` (zero sorry/axiom/admit)."""
+    cleaned = _strip_lean_comments_and_strings(lean_source)
+    forbidden = re.search(r"\b(sorry|axiom|admit)\b", cleaned)
+    if forbidden:
+        raise ValueError(
+            f"FAIL_CLOSED: palavra-chave proibida em AcalTau.lean: {forbidden.group(1)!r}"
+        )
+    for marker in REQUIRED_ACAL_TAU_MARKERS:
+        if marker not in cleaned:
+            raise ValueError(
+                f"FAIL_CLOSED: declaração obrigatória ausente em AcalTau.lean: {marker!r}"
+            )
+
+
 def build_bundle(
     *,
     repo_root: Path,
@@ -120,6 +199,7 @@ def build_bundle(
     abi = json.loads(members["agi_kernel_abi.json"].decode("utf-8"))
     vectors = json.loads(members["agi_kernel_vectors.json"].decode("utf-8"))
     suite_counts = validate_vectors_payload(vectors)
+    validate_acal_tau_source(members["AcalTau.lean"].decode("utf-8"))
 
     manifest: dict[str, Any] = {
         "schema_version": BUNDLE_SCHEMA_VERSION,
@@ -228,6 +308,7 @@ def verify_bundle(bundle_path: Path, expected_sha256: str | None = None) -> dict
 
     vectors = json.loads(extracted["agi_kernel_vectors.json"].decode("utf-8"))
     suite_counts = validate_vectors_payload(vectors)
+    validate_acal_tau_source(extracted["AcalTau.lean"].decode("utf-8"))
 
     return {
         "bundle_sha256": actual_sha256,

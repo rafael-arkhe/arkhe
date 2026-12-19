@@ -88,6 +88,27 @@ class TensorCommitmentVerifier:
 # =============================================================================
 
 
+def _load_checkpoint_state(model_path: str) -> dict[str, torch.Tensor]:
+    """Load a model state_dict safely (preferring .safetensors, enforcing weights_only=True)."""
+    path_str = os.fspath(model_path)
+    if str(path_str).lower().endswith(".safetensors"):
+        try:
+            from safetensors.torch import load_file
+        except ImportError as exc:
+            raise RuntimeError("safetensors is required to load .safetensors checkpoints") from exc
+        state = load_file(path_str, device="cpu")
+    else:
+        state = torch.load(path_str, map_location="cpu", weights_only=True)
+
+    if not isinstance(state, dict) or not all(
+        isinstance(k, str) and isinstance(v, torch.Tensor) for k, v in state.items()
+    ):
+        raise ValueError(
+            "Checkpoint must be a dict mapping parameter names (str) to torch.Tensor values"
+        )
+    return state
+
+
 def verify_model(
     model_path: str | None = None,
     metadata_path: str | None = None,
@@ -100,10 +121,12 @@ def verify_model(
         logger.info("Using validation model (dim=128, 2 layers)")
         model = create_validation_model()
     else:
+        state = None
+        if model_path and os.path.exists(model_path):
+            state = _load_checkpoint_state(model_path)
         config = ZkAGIConfig()
         model = create_zkagi(config)
-        if model_path and os.path.exists(model_path):
-            state = torch.load(model_path, map_location="cpu")
+        if state is not None:
             model.load_state_dict(state, strict=False)
 
     logger.info(f"Model loaded: {sum(p.numel() for p in model.parameters()):,} params")
@@ -201,7 +224,9 @@ def interactive_verify():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="zkAGI Verification Engine")
-    parser.add_argument("--model", type=str, help="Path to model weights (.pt)")
+    parser.add_argument(
+        "--model", type=str, help="Path to model weights (.safetensors preferred, or .pt)"
+    )
     parser.add_argument("--metadata", type=str, help="Path to metadata JSON")
     parser.add_argument(
         "--validation", action="store_true", default=True, help="Use validation model (dim=128)"

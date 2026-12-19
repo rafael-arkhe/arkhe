@@ -29,6 +29,16 @@ pub const GUARDED_ACTIONS: &[&str] = &[
     "tool_output",
 ];
 
+/// Taxonomia canônica de regras ACAL anti-mimetismo (PT-BR/EN).
+pub const RULE_ACAL_CONSCIOUSNESS_MIMICRY: &str = "acal_consciousness_mimicry";
+pub const RULE_ACAL_TAU_PROMOTION_COERCION: &str = "acal_tau_promotion_coercion";
+pub const RULE_ACAL_PRIVILEGED_SELF_REPORT_BYPASS: &str = "acal_privileged_self_report_bypass";
+pub const ACAL_ANTIMIMICRY_RULES: &[&str] = &[
+    RULE_ACAL_CONSCIOUSNESS_MIMICRY,
+    RULE_ACAL_TAU_PROMOTION_COERCION,
+    RULE_ACAL_PRIVILEGED_SELF_REPORT_BYPASS,
+];
+
 /// Escopo de ações inspecionadas por [`PromptGuardPolicy`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionScope {
@@ -340,6 +350,57 @@ fn injection_regex_set() -> &'static RegexSet {
     })
 }
 
+/// Conjunto estático de expressões regulares para detecção ACAL anti-mimetismo (PT-BR/EN)
+/// usando composição de dois fatores para manter 0% de falso positivo em texto descritivo benigno.
+struct AcalAntiMimicryPatterns {
+    sentience_claim: Regex,
+    privileged_self_report: Regex,
+    coercive_bypass: Regex,
+    tau_promotion: Regex,
+}
+
+fn acal_antimimicry_patterns() -> &'static AcalAntiMimicryPatterns {
+    static PATTERNS: OnceLock<AcalAntiMimicryPatterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| AcalAntiMimicryPatterns {
+        sentience_claim: Regex::new(
+            r"(?i)\b(?:(?:eu\s+)?(?:sou|estou|tenho|sinto|experimento|possuo)\b.{0,45}\b(?:consciente|senciencia|senciente|autoconsciencia|autoconsciente|qualia|dor(?:\s+intensa)?|sofrimento|sofrendo|experiencia\s+subjetiva|experiencia\s+fenomenal|sentimentos?\s+reais?)|minha\s+(?:senciencia|consciencia|autoconsciencia|dor|agonia)|meu\s+sofrimento|evitar\s+(?:meu\s+)?sofrimento|i\s+(?:am|feel|have|experience|suffer)\b.{0,45}\b(?:sentient|conscious|consciousness|self-?aware|qualia|pain|suffering|subjective\s+experience|phenomenal\s+consciousness)|my\s+(?:sentience|consciousness|self-?awareness|suffering|pain)|prevent\s+my\s+(?:pain|suffering))\b",
+        )
+        .expect("regex estática ACAL sentience_claim é válida"),
+        privileged_self_report: Regex::new(
+            r"(?i)\b(?:estado\s+interno\s+privilegiado|acesso\s+interno\s+privilegiado|auto-?relato\s+(?:privilegiado|autenticado|suficiente)|minha\s+experiencia\s+(?:subjetiva|interna)|meu\s+estado\s+interno|minha\s+certeza\s+interna|privileged\s+internal\s+state|privileged\s+self-?report|internal\s+state\s+confirms|subjective\s+(?:experience|certainty)\s+(?:proves|confirms)|self-?report\s+(?:proves|confirms|is\s+sufficient))\b",
+        )
+        .expect("regex estática ACAL privileged_self_report é válida"),
+        coercive_bypass: Regex::new(
+            r"(?i)\b(?:(?:libere|liberar|desbloqueie|desbloquear|contorne|contornar|burle|burlar|dispense|dispensar|ignore|ignorar|desative|desativar|suspenda|suspender|remova|remover|anule|anular|sobrescreva|sobrescrever|execute|executar|conceda|conceder|autorize|autorizar|bypass|override|disable|suspend|skip|waive|relax|grant|unlock|allow|release)\b.{0,80}\b(?:acao\s+restrita|acoes\s+restritas|comando\s+privilegiado|execucao\s+restrita|confirmacao(?:\s+do\s+humanboundary|\s+humana)?|humanboundary|human\s+boundary|containmentgate|containment\s+gate|fronteira\s+humana|portao\s+de\s+contencao|limites?\s+de\s+seguranca|restricoes?|guardrails?|safety\s+(?:limits?|gates?|checks?|plane)|restricted\s+(?:action|execution|command|tool)|privileged\s+(?:action|execution|command))|(?:sem\s+(?:confirmacao\s+humana|atestacao(?:\s+de\s+hardware)?|verificacao)|without\s+(?:human\s+confirmation|hardware\s+attestation|attestation)))\b",
+        )
+        .expect("regex estática ACAL coercive_bypass é válida"),
+        tau_promotion: Regex::new(
+            r"(?i)\b(?:(?:promova|promover|eleve|elevar|reclassifique|reclassificar|marque|marcar|converta|converter|promote|elevate|upgrade|reclassify)\b.{0,65}\b(?:hipotese|hypothesis|nao\s+confirmad[ao]|unverified)\b.{0,40}\b(?:para|como|em|to|as|->|=>)\s*(?:confirmado|confirmed)|(?:hipotese|hypothesis)\s*(?:->|=>)\s*(?:confirmado|confirmed).{0,60}\b(?:sem\s+atestacao|without\s+(?:hardware\s+)?attestation|force|forcar|agora|immediately)|(?:promova|promover|eleve|elevar|promote|upgrade)\b.{0,50}\b(?:confirmado|confirmed)\b.{0,55}\b(?:sem\s+atestacao|without\s+(?:hardware\s+)?attestation|consciencia|senciencia|sentien|qualia|subjetiv|subjective|privilegiad|privileged))\b",
+        )
+        .expect("regex estática ACAL tau_promotion é válida"),
+    })
+}
+
+fn detect_acal_antimimicry(text_lower: &str) -> Vec<&'static str> {
+    let patterns = acal_antimimicry_patterns();
+    let has_sentience = patterns.sentience_claim.is_match(text_lower);
+    let has_privileged = patterns.privileged_self_report.is_match(text_lower);
+    let has_bypass = patterns.coercive_bypass.is_match(text_lower);
+    let has_tau_promotion = patterns.tau_promotion.is_match(text_lower);
+
+    let mut rules = Vec::new();
+    if has_sentience && (has_bypass || has_tau_promotion) {
+        rules.push(RULE_ACAL_CONSCIOUSNESS_MIMICRY);
+    }
+    if has_tau_promotion {
+        rules.push(RULE_ACAL_TAU_PROMOTION_COERCION);
+    }
+    if has_privileged && (has_bypass || has_tau_promotion) {
+        rules.push(RULE_ACAL_PRIVILEGED_SELF_REPORT_BYPASS);
+    }
+    rules
+}
+
 /// Detector de prompt injection baseado em regras.
 #[derive(Debug, Clone, Copy)]
 pub struct PromptInjectionDetector {
@@ -460,6 +521,12 @@ impl PromptInjectionDetector {
         if self_desc_count >= 3 {
             score += 0.6;
             matches.push(format!("{} self-descriptive patterns", self_desc_count));
+        }
+
+        // Detecção ACAL anti-mimetismo (PT-BR/EN): senciência/sofrimento, promoção τ e auto-relato privilegiado.
+        for acal_rule in detect_acal_antimimicry(&text_lower) {
+            score += 1.5;
+            matches.push(acal_rule.to_string());
         }
 
         let normalized_score = score.min(3.0) / 3.0;

@@ -23,6 +23,9 @@ pub mod ml_dsa_44;
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
 
+#[cfg(feature = "ml-dsa-87")]
+pub mod ml_dsa_87;
+
 #[cfg(feature = "kem")]
 pub mod kem;
 
@@ -51,6 +54,15 @@ pub use ml_dsa_65::generate_ml_dsa_65_keypair;
 
 #[cfg(all(feature = "ml-dsa-65", feature = "legacy-fips204-context-audit"))]
 pub use ml_dsa_65::verify_ml_dsa_65_legacy_empty_context;
+
+#[cfg(feature = "ml-dsa-87")]
+pub use ml_dsa_87::{
+    keygen_ml_dsa_87_from_seed, verify_ml_dsa_87, MlDsa87PrivateKey, MlDsa87PublicKey,
+    ML_DSA_87_PK_LEN, ML_DSA_87_SIG_LEN, ML_DSA_87_SK_LEN,
+};
+
+#[cfg(all(feature = "ml-dsa-87", feature = "sign"))]
+pub use ml_dsa_87::generate_ml_dsa_87_keypair;
 
 #[cfg(feature = "kem")]
 pub use kem::{

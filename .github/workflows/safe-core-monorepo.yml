@@ -1,21 +1,4 @@
-# Full-workspace CI for safe-core-monorepo — the general-purpose gate.
-#
-# `web3-security.yml` and `agent-vm.yml` predate most of this workspace's
-# current crates and only run `cargo test` for the specific crates they
-# were each written for (arkhe-crypto-pqc/arkhe-web3-security,
-# arkhe-agent-vm) — every crate added since (arkhe-reasoning,
-# arkhe-evidence, arkhe-network, arkhe-storage, arkhe-nostr-anchor,
-# arkhe-blossom, arkhe-health-check, arkhe-rsi, arkhe-rsi-core, ...) has
-# had `cargo check --workspace` cover it but never actually had its own
-# tests run in CI. This workflow closes that gap by running the whole
-# workspace's test suite (`--workspace`) instead of a hand-maintained
-# per-crate list, so a newly added crate is covered automatically, not
-# only once someone remembers to add a line here.
-#
-# `eval-fixture`'s "unclosed delimiter" build errors are `arkhe-rsi`'s own
-# deliberately-broken fixture code, exercised on purpose by its evaluator
-# tests; `--workspace` naturally includes them and they do not affect the
-# exit code of the crates that intentionally trigger them.
+# Full-workspace CI for safe-core-monorepo crates (unified in root Cargo.toml).
 name: Safe Core Monorepo CI
 
 on:
@@ -25,6 +8,8 @@ on:
     branches: [main, develop]
     paths:
       - 'safe-core-monorepo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'kernel/**'
       - 'lean-llm-agi/AGIKernel.lean'
       - 'tools/scripts/check_lean_bridge_verdict_parity.py'
@@ -33,6 +18,8 @@ on:
     branches: [main]
     paths:
       - 'safe-core-monorepo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'kernel/**'
       - 'lean-llm-agi/AGIKernel.lean'
       - 'tools/scripts/check_lean_bridge_verdict_parity.py'
@@ -56,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify workspace crate directory parity
+      - name: Verify safe-core-monorepo crate directory parity in root Cargo.toml
         run: |
           python3 - <<'PY'
           import sys
@@ -94,7 +81,7 @@ jobs:
           print(f"ok: {len(members)} crate directories match [workspace].members in root Cargo.toml")
           PY
       - name: Verify Lean AGIKernel verdict code parity with Rust bridge
-        run: python3 ../tools/scripts/check_lean_bridge_verdict_parity.py
+        run: python3 tools/scripts/check_lean_bridge_verdict_parity.py
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: rustup target add wasm32-wasip1
       - name: Cache cargo
@@ -109,7 +96,7 @@ jobs:
           mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
-          cargo check "${args[@]}"
+          cargo check --locked "${args[@]}"
       - name: Test safe-core-monorepo crates with warnings denied
         env:
           RUSTFLAGS: "-D warnings"
@@ -118,4 +105,4 @@ jobs:
           mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
-          cargo test "${args[@]}" --no-fail-fast
+          cargo test --locked "${args[@]}" --no-fail-fast

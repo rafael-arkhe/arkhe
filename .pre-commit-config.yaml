@@ -43,16 +43,15 @@ repos:
         entry: python3 tools/scripts/check_workspace_hygiene.py
         language: system
         pass_filenames: false
+      - id: single-workspace-guard
+        name: Guarda de workspace Cargo único na raiz
+        entry: python3 tools/scripts/check_single_workspace.py --repo-root .
+        language: system
+        pass_filenames: false
       - id: cargo-workspace-ci-coverage
         name: Verificador de cobertura de CI para workspaces Cargo
         entry: python3 scripts/check_cargo_workspace_ci_coverage.py
         language: system
-        pass_filenames: false
-      - id: cargo-lock-proof-release
-        name: Verificação de Cargo.lock travado (verification/arkhe-proof-release)
-        entry: bash -c 'cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null'
-        language: system
-        files: '^(verification/arkhe-proof-release/Cargo\.(toml|lock)|safe-core-monorepo/crates/arkhe-(pqc-core|mmr)/Cargo\.toml)$'
         pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
@@ -156,6 +155,11 @@ repos:
         entry: bash -c 'cd arkhe-monorepo/bloco_470/onchain && forge fmt --check'
         language: system
         files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
+        pass_filenames: false
+      - id: check-lean-bridge-verdict-parity
+        name: Guardrail Python de CI (tools/scripts/check_lean_bridge_verdict_parity.py)
+        entry: python3 tools/scripts/check_lean_bridge_verdict_parity.py
+        language: system
         pass_filenames: false
       - id: check-agievm-seams-parity
         name: Guardrail Python de CI (tools/scripts/check_agievm_seams_parity.py)

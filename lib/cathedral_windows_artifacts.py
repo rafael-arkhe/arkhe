@@ -26,7 +26,7 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -176,7 +176,7 @@ class WindowsNativeInterface:
                 "event_id": event_id,
                 "message": message,
                 "level": level,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
         )
 
@@ -623,7 +623,7 @@ class AGIOSWideOrchestrator:
             )
         entry = {
             "generation": self.generation,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "global_theosis": global_theosis,
             "global_fatigue": global_fatigue,
             "ethical_status": ethical_status,
@@ -704,7 +704,7 @@ class AGIOSWideOrchestrator:
             "ioctl_log_size": len(self.win_intf.ioctl_log),
             "driver_native": self.win_intf.is_windows,
             "seal": self.generate_seal(),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
     def generate_seal(self) -> str:

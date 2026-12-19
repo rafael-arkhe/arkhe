@@ -44,12 +44,14 @@ class PackageFormalBundleTests(unittest.TestCase):
             self.assertEqual(out1["manifest_sha256"], out2["manifest_sha256"])
             self.assertEqual(len(out1["vector_counts"]), 10)
             self.assertIn("validate_neural_cert", out1["vector_counts"])
+            self.assertIn("AcalTau.lean", out1["files"])
 
             verified = packager.verify_bundle(
                 Path(out1["tarball_path"]),
                 expected_sha256=out1["tarball_sha256"],
             )
             self.assertEqual(verified["bundle_sha256"], out1["tarball_sha256"])
+            self.assertIn("AcalTau.lean", verified["files"])
 
     def test_verify_fails_closed_on_sha256_mismatch_or_tampered_member(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

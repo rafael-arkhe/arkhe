@@ -1,0 +1,11 @@
+[package]
+name = "arkhe-thermodynamics-kernel"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Núcleo no_std do ledger termodinâmico e checagem exata do limite de Landauer"
+
+[dependencies]
+
+[lints]
+workspace = true

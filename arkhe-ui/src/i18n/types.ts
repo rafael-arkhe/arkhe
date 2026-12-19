@@ -17,6 +17,8 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   return value === 'pt-BR' || value === 'pt-PT' || value === 'en';
 }
 
+export type AcalTauLabel = 'CONFIRMADO' | 'REPORTADO' | 'DERIVADO' | 'HIPÓTESE' | 'NÃO ENCONTRADO';
+
 export interface ErrorMessageEntry {
   readonly summary: string;
   readonly hint: string;
@@ -117,6 +119,7 @@ export interface MessageCatalog {
       readonly NAO_ENCONTRADO: string;
     };
     readonly observationalOnlyNotice: string;
+    readonly functionalIndicatorNotice: string;
     readonly triad: {
       readonly integrity: string;
       readonly authority: string;
@@ -142,6 +145,12 @@ export interface MessageCatalog {
     };
     readonly proof: {
       readonly optionalBadge: string;
+      readonly stepStatuses: {
+        readonly pass: string;
+        readonly fail: string;
+        readonly pending: string;
+        readonly skipped: string;
+      };
       readonly verdicts: {
         readonly Verified: string;
         readonly Rejected: string;
@@ -917,6 +926,7 @@ export interface MessageCatalog {
       readonly exportCsvButton: string;
       readonly exportSarifButton: string;
       readonly exportPrintButton: string;
+      readonly exportStaleHint: string;
     };
   };
   readonly intake: {

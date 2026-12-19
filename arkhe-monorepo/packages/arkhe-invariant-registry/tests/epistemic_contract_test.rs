@@ -245,7 +245,7 @@ fn consumer_rejeita_evidencia_invalida_e_exige_todos_os_cinco_rotulos_tau() {
     assert_eq!(registry.referencias_rejeitadas().len(), 1);
     assert_eq!(
         registry.referencias_rejeitadas()[0].motivo_rejeicao,
-        "τ=NAO_ENCONTRADO"
+        "τ=NÃO ENCONTRADO"
     );
 }
 

@@ -15,7 +15,7 @@ import hashlib
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, auto
 
 import numpy as np
@@ -285,7 +285,7 @@ class OrchestratorRSI:
         return {
             "action": "CYCLE_START",
             "cycle": self.cycle_count,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "module": "OrchestratorRSI",
             "version": "3.1.0",
             "substrate": "1076.3",
@@ -379,7 +379,7 @@ class OrchestratorRSI:
         return {
             "action": "CYCLE_END",
             "cycle": self.cycle_count,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "telemetry": self.vt.get_telemetry(),
             "emergencies": self.emergency_count,
             "garden_paths": self.garden_path_count,

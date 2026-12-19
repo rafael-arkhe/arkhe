@@ -12,7 +12,7 @@ Status: CANONIZED_PROVISIONAL
 import asyncio
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -65,7 +65,7 @@ class OrchestratorMetrics:
     theosis: float = 0.0
     entropy: float = 0.0
     resilience: float = 0.0
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property
     def avg_latency_ms(self) -> float:
@@ -111,7 +111,7 @@ class UnifiedOrchestrator:
             self.health_checks[sid] = []
 
     def log(self, msg: str):
-        t = datetime.now(timezone.utc).isoformat()
+        t = datetime.now(UTC).isoformat()
         entry = f"[{t}] [ORCH] {msg}"
         self.logs.append(entry)
 
@@ -128,7 +128,7 @@ class UnifiedOrchestrator:
             lat = (time.time() - start) * 1000
             return HealthCheck(
                 substrate_id=substrate_id,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
                 latency_ms=lat,
                 status=SubstrateStatus.OFFLINE,
                 error="Not registered",
@@ -139,7 +139,7 @@ class UnifiedOrchestrator:
             lat = (time.time() - start) * 1000
             return HealthCheck(
                 substrate_id=substrate_id,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
                 latency_ms=lat,
                 status=SubstrateStatus.HEALTHY,
             )
@@ -147,7 +147,7 @@ class UnifiedOrchestrator:
             lat = (time.time() - start) * 1000
             return HealthCheck(
                 substrate_id=substrate_id,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
                 latency_ms=lat,
                 status=SubstrateStatus.UNHEALTHY,
                 error=str(e),
@@ -179,7 +179,7 @@ class UnifiedOrchestrator:
         elif cb.state == CircuitState.OPEN:
             if cb.last_failure:
                 last = datetime.fromisoformat(cb.last_failure.replace("Z", "+00:00"))
-                if (datetime.now(timezone.utc) - last).total_seconds() > cb.timeout_seconds:
+                if (datetime.now(UTC) - last).total_seconds() > cb.timeout_seconds:
                     cb.state = CircuitState.HALF_OPEN
                     cb.failure_count = 0
                     cb.success_count = 0
@@ -268,7 +268,7 @@ class UnifiedOrchestrator:
         self.metrics.theosis = healthy / total
         self.metrics.entropy = (degraded + unhealthy) / total
         self.metrics.resilience = 1.0 - (unhealthy / total)
-        self.metrics.timestamp = datetime.now(timezone.utc).isoformat()
+        self.metrics.timestamp = datetime.now(UTC).isoformat()
 
     def stop(self):
         self.is_running = False

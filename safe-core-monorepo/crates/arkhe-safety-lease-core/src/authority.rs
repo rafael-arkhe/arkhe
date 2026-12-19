@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
@@ -21,6 +22,7 @@ pub const LIVE_REVOCATION_TABLE_DOMAIN: &[u8] = b"ARKHE:SAFETY:LIVE_REVOCATION_T
 pub const PROVISIONAL_PERMISSION_DOMAIN: &[u8] = b"ARKHE:SAFETY:PROVISIONAL_PERMISSION:v1\0";
 
 pub const LIVE_REVOCATION_TABLE_VERSION: u32 = 1;
+pub const DEFAULT_REVOCATION_TABLE_MAX_AGE_SECS: u64 = 300;
 pub const DEFAULT_REVOCATION_TABLE_PATH: &str = "/dev/shm/arkhe-live-revocation-table.json";
 pub const REVOCATION_TABLE_PATH_ENV: &str = "ARKHE_REVOCATION_TABLE_PATH";
 
@@ -61,6 +63,18 @@ pub enum AuthorityError {
     RevocationTableCorrupted(String),
     #[error("unsupported live revocation table version: {0}")]
     UnsupportedRevocationTableVersion(u32),
+    #[error("live revocation table expired (wall clock)")]
+    RevocationTableExpired,
+    #[error("live revocation table updated_at_unix_secs is too far in the future")]
+    RevocationTableFutureUpdated,
+    #[error(
+        "live revocation table sequence rollback in epoch {epoch_id}: provided={provided}, last_seen={last_seen}"
+    )]
+    RevocationTableSequenceRollback {
+        epoch_id: u64,
+        provided: u64,
+        last_seen: u64,
+    },
     #[error("invalid graduated stage value: {0}")]
     InvalidStage(u8),
     #[error(
@@ -74,6 +88,10 @@ pub enum AuthorityError {
     },
     #[error("provisional permission token expired (fail-closed)")]
     ProvisionalTokenExpired,
+    #[error("provisional permission token issued in the future (now < issued_at)")]
+    ProvisionalTokenFutureIssued,
+    #[error("actuation forbidden in Halt stage (fail-closed)")]
+    HaltStageBlocked,
     #[error("epistemic hold active (fail-closed): {reason}")]
     EpistemicHoldActive { reason: String },
     #[error("invalid DITL approval hash: {0}")]
@@ -232,7 +250,7 @@ impl AuthorityToken {
         expected_epoch_id: Option<u64>,
         required_scope: Option<&str>,
         current_stage: Option<GraduatedStage>,
-        revocation_table: Option<&LiveRevocationTable>,
+        revocation_table: &LiveRevocationTable,
         now_unix_secs: u64,
         max_clock_skew_secs: u64,
     ) -> Result<(), AuthorityError> {
@@ -303,12 +321,23 @@ impl AuthorityToken {
             }
         }
 
-        if let Some(table) = revocation_table {
-            if table.is_revoked(&self.token_id) {
-                return Err(AuthorityError::TokenRevoked {
-                    token_id: self.token_id.clone(),
-                });
-            }
+        if revocation_table.epoch_id != self.epoch_id {
+            return Err(AuthorityError::EpochMismatch {
+                token_epoch: self.epoch_id,
+                expected_epoch: revocation_table.epoch_id,
+            });
+        }
+        revocation_table.verify(
+            trusted_keys,
+            Some(self.epoch_id),
+            now_unix_secs,
+            max_clock_skew_secs,
+            None,
+        )?;
+        if revocation_table.is_revoked(&self.token_id) {
+            return Err(AuthorityError::TokenRevoked {
+                token_id: self.token_id.clone(),
+            });
         }
 
         Ok(())
@@ -320,7 +349,9 @@ impl AuthorityToken {
 pub struct LiveRevocationTable {
     pub version: u32,
     pub epoch_id: u64,
+    pub sequence: u64,
     pub updated_at_unix_secs: u64,
+    pub max_age_secs: u64,
     pub revoked_token_ids: HashSet<String>,
     pub signer_key_id: String,
     pub verifying_key_hex: String,
@@ -328,11 +359,13 @@ pub struct LiveRevocationTable {
 }
 
 impl LiveRevocationTable {
-    pub fn new(epoch_id: u64, updated_at_unix_secs: u64) -> Self {
+    pub fn new(epoch_id: u64, sequence: u64, updated_at_unix_secs: u64, max_age_secs: u64) -> Self {
         Self {
             version: LIVE_REVOCATION_TABLE_VERSION,
             epoch_id,
+            sequence,
             updated_at_unix_secs,
+            max_age_secs,
             revoked_token_ids: HashSet::new(),
             signer_key_id: String::new(),
             verifying_key_hex: String::new(),
@@ -353,12 +386,14 @@ impl LiveRevocationTable {
         sorted.sort_unstable();
         let total_ids_bytes: usize = sorted.iter().map(|s| 4 + s.len()).sum();
         let mut buf = Vec::with_capacity(
-            LIVE_REVOCATION_TABLE_DOMAIN.len() + 4 + 8 + 8 + 4 + total_ids_bytes,
+            LIVE_REVOCATION_TABLE_DOMAIN.len() + 4 + 8 + 8 + 8 + 8 + 4 + total_ids_bytes,
         );
         buf.extend_from_slice(LIVE_REVOCATION_TABLE_DOMAIN);
         buf.extend_from_slice(&self.version.to_le_bytes());
         buf.extend_from_slice(&self.epoch_id.to_le_bytes());
+        buf.extend_from_slice(&self.sequence.to_le_bytes());
         buf.extend_from_slice(&self.updated_at_unix_secs.to_le_bytes());
+        buf.extend_from_slice(&self.max_age_secs.to_le_bytes());
         buf.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
         for token_id in sorted {
             write_len_prefixed_str(&mut buf, token_id);
@@ -378,10 +413,18 @@ impl LiveRevocationTable {
         &self,
         trusted_keys: &HashMap<String, VerifyingKey>,
         expected_epoch_id: Option<u64>,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
+        last_seen_sequence: Option<u64>,
     ) -> Result<(), AuthorityError> {
         if self.version != LIVE_REVOCATION_TABLE_VERSION {
             return Err(AuthorityError::UnsupportedRevocationTableVersion(
                 self.version,
+            ));
+        }
+        if self.max_age_secs == 0 {
+            return Err(AuthorityError::InvalidField(
+                "max_age_secs must be greater than zero".into(),
             ));
         }
         verify_single_ed25519(
@@ -399,6 +442,25 @@ impl LiveRevocationTable {
                 });
             }
         }
+        if now_unix_secs.saturating_add(max_clock_skew_secs) < self.updated_at_unix_secs {
+            return Err(AuthorityError::RevocationTableFutureUpdated);
+        }
+        let max_valid_unix = self
+            .updated_at_unix_secs
+            .saturating_add(self.max_age_secs)
+            .saturating_add(max_clock_skew_secs);
+        if now_unix_secs > max_valid_unix {
+            return Err(AuthorityError::RevocationTableExpired);
+        }
+        if let Some(last_seen) = last_seen_sequence {
+            if self.sequence < last_seen {
+                return Err(AuthorityError::RevocationTableSequenceRollback {
+                    epoch_id: self.epoch_id,
+                    provided: self.sequence,
+                    last_seen,
+                });
+            }
+        }
         Ok(())
     }
 }
@@ -408,11 +470,15 @@ impl LiveRevocationTable {
 #[derive(Debug, Clone)]
 pub struct SharedMemoryRevocationBus {
     path: PathBuf,
+    last_seen_sequence_by_epoch: Arc<Mutex<HashMap<u64, u64>>>,
 }
 
 impl SharedMemoryRevocationBus {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            last_seen_sequence_by_epoch: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -454,9 +520,24 @@ impl SharedMemoryRevocationBus {
         &self,
         trusted_keys: &HashMap<String, VerifyingKey>,
         expected_epoch_id: Option<u64>,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
     ) -> Result<LiveRevocationTable, AuthorityError> {
         let table = self.read_table()?;
-        table.verify(trusted_keys, expected_epoch_id)?;
+        let mut guard = self.last_seen_sequence_by_epoch.lock().map_err(|_| {
+            AuthorityError::RevocationTableCorrupted(
+                "revocation table sequence lock poisoned (fail-closed)".into(),
+            )
+        })?;
+        let last_seen = guard.get(&table.epoch_id).copied();
+        table.verify(
+            trusted_keys,
+            expected_epoch_id,
+            now_unix_secs,
+            max_clock_skew_secs,
+            last_seen,
+        )?;
+        guard.insert(table.epoch_id, table.sequence);
         Ok(table)
     }
 }
@@ -519,11 +600,27 @@ impl ProvisionalPermissionToken {
         now_unix_secs > self.issued_at_unix_secs.saturating_add(self.ttl_secs)
     }
 
-    pub fn is_actuation_allowed(&self, now_unix_secs: u64) -> bool {
-        self.verify_actuation_permitted(now_unix_secs).is_ok()
+    pub fn is_actuation_allowed(
+        &self,
+        trusted_keys: &HashMap<String, VerifyingKey>,
+        now_unix_secs: u64,
+    ) -> bool {
+        self.verify_actuation_permitted(trusted_keys, now_unix_secs)
+            .is_ok()
     }
 
-    pub fn verify_actuation_permitted(&self, now_unix_secs: u64) -> Result<(), AuthorityError> {
+    pub fn verify_actuation_permitted(
+        &self,
+        trusted_keys: &HashMap<String, VerifyingKey>,
+        now_unix_secs: u64,
+    ) -> Result<(), AuthorityError> {
+        self.verify_signature(trusted_keys)?;
+        if self.stage == GraduatedStage::Halt {
+            return Err(AuthorityError::HaltStageBlocked);
+        }
+        if now_unix_secs < self.issued_at_unix_secs {
+            return Err(AuthorityError::ProvisionalTokenFutureIssued);
+        }
         if self.is_expired(now_unix_secs) {
             return Err(AuthorityError::ProvisionalTokenExpired);
         }
@@ -732,11 +829,9 @@ mod tests {
             &sk,
         );
 
-        assert!(
-            write_tok
-                .canonical_signing_bytes()
-                .starts_with(AUTHORITY_TOKEN_DOMAIN)
-        );
+        assert!(write_tok
+            .canonical_signing_bytes()
+            .starts_with(AUTHORITY_TOKEN_DOMAIN));
 
         // Write live revocation table atomically to /dev/shm (fallback to temp_dir if unavailable)
         let base_dir = if Path::new("/dev/shm").is_dir() {
@@ -751,13 +846,13 @@ mod tests {
         ));
         let bus = SharedMemoryRevocationBus::new(&table_path);
 
-        let mut table = LiveRevocationTable::new(7, now);
+        let mut table = LiveRevocationTable::new(7, 1, now, DEFAULT_REVOCATION_TABLE_MAX_AGE_SECS);
         table.revoke("tok-repo-write-1");
         table.sign_with("authority-dist-v1", &sk);
         bus.write_table(&table).expect("atomic write to shm bus");
 
         let loaded = bus
-            .read_verified_table(&trusted, Some(7))
+            .read_verified_table(&trusted, Some(7), now + 5, 5)
             .expect("verified live revocation table");
         assert!(loaded.is_revoked("tok-repo-write-1"));
         assert!(!loaded.is_revoked("tok-read-audit-2"));
@@ -769,7 +864,7 @@ mod tests {
                 Some(7),
                 Some("repo_write"),
                 Some(GraduatedStage::Nominal),
-                Some(&loaded),
+                &loaded,
                 now + 5,
                 5,
             ),
@@ -779,19 +874,17 @@ mod tests {
         );
 
         // Sibling capability remains operational on the same host
-        assert!(
-            audit_tok
-                .verify_at(
-                    &trusted,
-                    Some(7),
-                    Some("read_only_audit"),
-                    Some(GraduatedStage::Nominal),
-                    Some(&loaded),
-                    now + 5,
-                    5,
-                )
-                .is_ok()
-        );
+        assert!(audit_tok
+            .verify_at(
+                &trusted,
+                Some(7),
+                Some("read_only_audit"),
+                Some(GraduatedStage::Nominal),
+                &loaded,
+                now + 5,
+                5,
+            )
+            .is_ok());
 
         // Stage ceiling exceeded fails closed
         assert!(matches!(
@@ -800,7 +893,7 @@ mod tests {
                 Some(7),
                 Some("read_only_audit"),
                 Some(GraduatedStage::RollbackOnly),
-                Some(&loaded),
+                &loaded,
                 now + 5,
                 5,
             ),
@@ -811,7 +904,7 @@ mod tests {
         let mut tampered = audit_tok.clone();
         tampered.capability_scope = "repo_write".into();
         assert!(matches!(
-            tampered.verify_at(&trusted, Some(7), None, None, None, now + 5, 5),
+            tampered.verify_at(&trusted, Some(7), None, None, &loaded, now + 5, 5),
             Err(AuthorityError::InvalidSignature { .. })
         ));
 
@@ -890,9 +983,9 @@ mod tests {
 
         // EpistemicHold MUST block actuation fail-closed
         assert_eq!(token.state, ProvisionalPermissionState::EpistemicHold);
-        assert!(!token.is_actuation_allowed(now + 5));
+        assert!(!token.is_actuation_allowed(&trusted, now + 5));
         assert!(matches!(
-            token.verify_actuation_permitted(now + 5),
+            token.verify_actuation_permitted(&trusted, now + 5),
             Err(AuthorityError::EpistemicHoldActive { .. })
         ));
 
@@ -904,26 +997,158 @@ mod tests {
             Err(AuthorityError::ProvisionalTokenExpired)
         );
         assert_eq!(expired_token.state, ProvisionalPermissionState::Expired);
-        assert!(!expired_token.is_actuation_allowed(now + 31));
+        assert!(!expired_token.is_actuation_allowed(&trusted, now + 31));
 
-        // Valid DITL approval before TTL permits actuation
+        // Valid DITL approval before TTL permits actuation only after trusted re-signing
         let approval_hash = "cd".repeat(32);
         token
             .approve_with_ditl(approval_hash.clone(), now + 10)
             .expect("DITL approval within TTL succeeds");
+        token.sign_with("sidecar-v1", &sk);
         assert_eq!(token.state, ProvisionalPermissionState::Approved);
         assert_eq!(
             token.ditl_approval_hash.as_deref(),
             Some(approval_hash.as_str())
         );
-        assert!(token.is_actuation_allowed(now + 15));
-        assert!(token.verify_actuation_permitted(now + 15).is_ok());
+        assert!(token.is_actuation_allowed(&trusted, now + 15));
+        assert!(token.verify_actuation_permitted(&trusted, now + 15).is_ok());
 
         // After TTL expires, even an approved provisional token fails closed
-        assert!(!token.is_actuation_allowed(now + 31));
+        assert!(!token.is_actuation_allowed(&trusted, now + 31));
         assert_eq!(
-            token.verify_actuation_permitted(now + 31),
+            token.verify_actuation_permitted(&trusted, now + 31),
             Err(AuthorityError::ProvisionalTokenExpired)
         );
+    }
+
+    #[test]
+    fn revocation_table_rejects_intra_epoch_sequence_rollback() {
+        let sk = SigningKey::from_bytes(&[0x71u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("authority-dist-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_300;
+        let table_path = std::env::temp_dir().join(format!(
+            "arkhe-revocation-rollback-{}-{}.json",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        let bus = SharedMemoryRevocationBus::new(&table_path);
+
+        // Snapshot 1 (seq=1): token not yet revoked
+        let mut seq1 = LiveRevocationTable::new(9, 1, now, 60);
+        seq1.sign_with("authority-dist-v1", &sk);
+        bus.write_table(&seq1).expect("write seq1");
+        let loaded1 = bus
+            .read_verified_table(&trusted, Some(9), now + 1, 5)
+            .expect("seq1 accepted");
+        assert_eq!(loaded1.sequence, 1);
+
+        // Snapshot 2 (seq=2): revokes token within the same epoch
+        let mut seq2 = LiveRevocationTable::new(9, 2, now + 2, 60);
+        seq2.revoke("tok-compromised");
+        seq2.sign_with("authority-dist-v1", &sk);
+        bus.write_table(&seq2).expect("write seq2");
+        let loaded2 = bus
+            .read_verified_table(&trusted, Some(9), now + 3, 5)
+            .expect("seq2 accepted");
+        assert_eq!(loaded2.sequence, 2);
+
+        // Re-reading the current sequence (seq=2) remains valid
+        assert!(bus
+            .read_verified_table(&trusted, Some(9), now + 4, 5)
+            .is_ok());
+
+        // Intra-epoch rollback replay of seq=1 MUST fail closed
+        bus.write_table(&seq1).expect("replay old seq1");
+        assert_eq!(
+            bus.read_verified_table(&trusted, Some(9), now + 5, 5),
+            Err(AuthorityError::RevocationTableSequenceRollback {
+                epoch_id: 9,
+                provided: 1,
+                last_seen: 2,
+            })
+        );
+
+        // Expired revocation table MUST fail closed
+        bus.write_table(&seq2).expect("restore seq2");
+        assert_eq!(
+            bus.read_verified_table(&trusted, Some(9), now + 2 + 60 + 6, 5),
+            Err(AuthorityError::RevocationTableExpired)
+        );
+
+        // AuthorityToken::verify_at MUST reject epoch mismatch between token and revocation table
+        let tok_other_epoch = sample_authority_token(
+            "tok-other",
+            "repo_write",
+            10,
+            now,
+            120,
+            GraduatedStage::Nominal,
+            &sk,
+        );
+        assert_eq!(
+            tok_other_epoch.verify_at(&trusted, None, None, None, &loaded2, now + 3, 5),
+            Err(AuthorityError::EpochMismatch {
+                token_epoch: 10,
+                expected_epoch: 9,
+            })
+        );
+
+        let _ = std::fs::remove_file(&table_path);
+    }
+
+    #[test]
+    fn provisional_token_rejects_unsigned_ditl_approval() {
+        let sk = SigningKey::from_bytes(&[0x72u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("sidecar-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_400;
+        let mut token = ProvisionalPermissionToken::new_epistemic_hold(
+            "prov-unsigned-1",
+            "op-unsigned-ditl",
+            now,
+            60,
+            "uncertain_intent",
+            GraduatedStage::SandboxHold,
+        );
+        token.sign_with("sidecar-v1", &sk);
+
+        // Approving DITL without re-signing invalidates the Ed25519 signature
+        token
+            .approve_with_ditl("ef".repeat(32), now + 5)
+            .expect("local DITL state mutation");
+        assert!(matches!(
+            token.verify_actuation_permitted(&trusted, now + 10),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+        assert!(!token.is_actuation_allowed(&trusted, now + 10));
+
+        // Even when re-signed, now < issued_at MUST fail closed
+        token.sign_with("sidecar-v1", &sk);
+        assert_eq!(
+            token.verify_actuation_permitted(&trusted, now - 1),
+            Err(AuthorityError::ProvisionalTokenFutureIssued)
+        );
+
+        // Even when approved and validly signed, stage == Halt MUST fail closed
+        let mut halt_token = ProvisionalPermissionToken::new_epistemic_hold(
+            "prov-halt-1",
+            "op-halt-blocked",
+            now,
+            60,
+            "halt_active",
+            GraduatedStage::Halt,
+        );
+        halt_token
+            .approve_with_ditl("ef".repeat(32), now + 5)
+            .expect("DITL approval");
+        halt_token.sign_with("sidecar-v1", &sk);
+        assert_eq!(
+            halt_token.verify_actuation_permitted(&trusted, now + 10),
+            Err(AuthorityError::HaltStageBlocked)
+        );
+        assert!(!halt_token.is_actuation_allowed(&trusted, now + 10));
     }
 }
