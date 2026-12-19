@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 # Importar do litho_verifier (deve estar no mesmo diretório)
@@ -188,7 +188,7 @@ async def health():
     return {"status": "ok", "version": "3.1.0", "equipment_count": len(DEFAULT_EQUIPMENT_DB)}
 
 
-@app.post("/validate")
+@app.post("/validate", dependencies=[Depends(require_litho_token)])
 async def validate(request: ValidateRequest):
     """Valida texto inline."""
     tmp_path: Path | None = None
@@ -252,7 +252,7 @@ async def validate(request: ValidateRequest):
             tol_file.unlink(missing_ok=True)
 
 
-@app.post("/validate/file")
+@app.post("/validate/file", dependencies=[Depends(require_litho_token)])
 async def validate_file(
     file: UploadFile = File(...),
     output_format: str = Form("json"),
@@ -287,7 +287,7 @@ async def validate_file(
             equip_path.unlink(missing_ok=True)
 
 
-@app.get("/equipment")
+@app.get("/equipment", dependencies=[Depends(require_litho_token)])
 async def list_equipment():
     """Lista equipamentos disponíveis."""
     return {
@@ -642,4 +642,5 @@ scan_speed: 6.25 m/s"></textarea>
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    bind_config = resolve_bind_config()
+    uvicorn.run(app, host=bind_config.bind_host, port=bind_config.bind_port)
