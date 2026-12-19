@@ -1151,4 +1151,51 @@ mod tests {
         );
         assert!(!halt_token.is_actuation_allowed(&trusted, now + 10));
     }
+
+    #[test]
+    fn revocation_bus_persists_last_seen_sequence_across_restart() {
+        let sk = SigningKey::from_bytes(&[0x73u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("authority-dist-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_500;
+        let table_path = std::env::temp_dir().join(format!(
+            "arkhe-revocation-restart-{}-{}.json",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        let mut hwm_os = table_path.as_os_str().to_os_string();
+        hwm_os.push(".hwm.json");
+        let hwm_path = PathBuf::from(hwm_os);
+
+        // Process 1 observes seq = 11 with tok-revoked revoked
+        let bus_before_restart = SharedMemoryRevocationBus::new(&table_path);
+        let mut seq11 = LiveRevocationTable::new(12, 11, now, 120);
+        seq11.revoke("tok-revoked");
+        seq11.sign_with("authority-dist-v1", &sk);
+        bus_before_restart.write_table(&seq11).expect("write seq11");
+        let loaded11 = bus_before_restart
+            .read_verified_table(&trusted, Some(12), now + 1, 5)
+            .expect("seq11 accepted before restart");
+        assert_eq!(loaded11.sequence, 11);
+        drop(bus_before_restart);
+
+        // Process 2 starts fresh after restart; replaying older seq = 10 MUST fail closed
+        let bus_after_restart = SharedMemoryRevocationBus::new(&table_path);
+        let mut seq10 = LiveRevocationTable::new(12, 10, now + 2, 120);
+        seq10.sign_with("authority-dist-v1", &sk);
+        bus_after_restart.write_table(&seq10).expect("write seq10");
+
+        assert_eq!(
+            bus_after_restart.read_verified_table(&trusted, Some(12), now + 3, 5),
+            Err(AuthorityError::RevocationTableSequenceRollback {
+                epoch_id: 12,
+                provided: 10,
+                last_seen: 11,
+            })
+        );
+
+        let _ = std::fs::remove_file(&table_path);
+        let _ = std::fs::remove_file(&hwm_path);
+    }
 }
