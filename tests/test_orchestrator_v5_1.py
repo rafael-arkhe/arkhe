@@ -1143,4 +1143,3 @@ def test_safety_kernel_gate_saturates_dt_us_above_u32_max():
     assert res["veto_count"] == 1
     assert res["measurement_count"] == 1
     assert gate.veto_count == 1
-

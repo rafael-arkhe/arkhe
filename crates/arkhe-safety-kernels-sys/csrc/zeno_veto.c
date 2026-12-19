@@ -193,15 +193,23 @@ static void Coherence_Evolve(CoherenceState *coh, uint32_t dt_us) {
     coh->entropy = 1.0 - coh->ratio;
 }
 
-static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
+typedef enum {
+    ZENO_MEASURE_OK = 0,
+    ZENO_MEASURE_VETOED = 1,
+    ZENO_MEASURE_WATCHDOG_TRIPPED = 2,
+    ZENO_MEASURE_CONTENDED = 3,
+    ZENO_MEASURE_INVALID = 4
+} ZenoMeasureOutcome;
+
+static ZenoMeasureOutcome Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
     if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
-        *coh = ZENO_FAIL_CLOSED_STATE;
+        Coherence_FailClosedZero(coh);
         SAFETY_SEQ_WRITE_BEGIN(&zeno->seq);
         SAFETY_ATOMIC_STORE_DOUBLE(&zeno->phi_c, coh->phi_c);
         SAFETY_ATOMIC_STORE_DOUBLE(&zeno->phi_delta, coh->phi_delta);
         SAFETY_ATOMIC_STORE_DOUBLE(&zeno->ratio, coh->ratio);
         SAFETY_SEQ_WRITE_END(&zeno->seq);
-        return true;
+        return ZENO_MEASURE_WATCHDOG_TRIPPED;
     }
 
     bool invalid_input = !Coherence_IsWellFormed(coh);
@@ -294,7 +302,22 @@ static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t 
     SAFETY_ATOMIC_STORE_DOUBLE(&zeno->ratio, coh->ratio);
 
     SAFETY_SEQ_WRITE_END(&zeno->seq);
-    return vetoed || tripped;
+    if (tripped) {
+        return ZENO_MEASURE_WATCHDOG_TRIPPED;
+    }
+    return vetoed ? ZENO_MEASURE_VETOED : ZENO_MEASURE_OK;
+}
+
+static ZenoMeasureOutcome Zeno_MeasureDetailed(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
+    if (zeno == NULL || coh == NULL) {
+        return ZENO_MEASURE_INVALID;
+    }
+    if (!SAFETY_PROCESSING_TRY_ACQUIRE(&zeno->is_processing)) {
+        return ZENO_MEASURE_CONTENDED;
+    }
+    ZenoMeasureOutcome outcome = Zeno_MeasureUnlocked(zeno, coh, dt_us);
+    SAFETY_PROCESSING_RELEASE(&zeno->is_processing);
+    return outcome;
 }
 
 /**
@@ -305,15 +328,7 @@ static bool Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *coh, uint32_t 
  * @return true se veto ativado, false caso contrário
  */
 bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
-    if (zeno == NULL || coh == NULL) {
-        return true;
-    }
-    if (!SAFETY_PROCESSING_TRY_ACQUIRE(&zeno->is_processing)) {
-        return true;
-    }
-    bool vetoed = Zeno_MeasureUnlocked(zeno, coh, dt_us);
-    SAFETY_PROCESSING_RELEASE(&zeno->is_processing);
-    return vetoed;
+    return Zeno_MeasureDetailed(zeno, coh, dt_us) != ZENO_MEASURE_OK;
 }
 
 /**
@@ -325,27 +340,35 @@ bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
 SafetyVetoStatus Zeno_EvaluateVeto(void *ctx, CoherenceState *coh) {
     ZenoState *zeno = (ZenoState *)ctx;
     if (zeno == NULL || coh == NULL) {
+        Coherence_FailClosedZero(coh);
         return SAFETY_VETO_FAILED;
     }
     if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        Coherence_FailClosedZero(coh);
         return SAFETY_VETO_FAILED;
     }
     double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->target_ratio);
     double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->tolerance);
     if (!isfinite(target_ratio) || target_ratio <= 0.0 || target_ratio > 1.0 ||
         !isfinite(tolerance) || tolerance < 0.0 || tolerance >= target_ratio) {
+        Coherence_FailClosedZero(coh);
         return SAFETY_VETO_FAILED;
     }
 
-    bool vetoed = Zeno_Measure(zeno, coh, 0U);
-    if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+    ZenoMeasureOutcome outcome = Zeno_MeasureDetailed(zeno, coh, 0U);
+    if (outcome == ZENO_MEASURE_CONTENDED ||
+        outcome == ZENO_MEASURE_INVALID ||
+        outcome == ZENO_MEASURE_WATCHDOG_TRIPPED ||
+        SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        Coherence_FailClosedZero(coh);
         return SAFETY_VETO_FAILED;
     }
-    if (!vetoed) {
+    if (outcome == ZENO_MEASURE_OK) {
         return SAFETY_VETO_OK_NO_ACTION;
     }
     if (!Coherence_IsWellFormed(coh) ||
         Zeno_ShouldVeto(coh->ratio, target_ratio, tolerance)) {
+        Coherence_FailClosedZero(coh);
         return SAFETY_VETO_FAILED;
     }
     return SAFETY_VETO_RECOVERED;
@@ -447,19 +470,13 @@ bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cy
     }
 
     for (uint32_t i = 0U; i < total_cycles; i++) {
-        uint64_t prev_meas = SAFETY_ATOMIC_LOAD_U64(&zeno->measurement_count);
-        bool vetoed = Zeno_Measure(zeno, coh, dt_us);
-        if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
-            *coh = ZENO_FAIL_CLOSED_STATE;
+        ZenoMeasureOutcome outcome = Zeno_MeasureDetailed(zeno, coh, dt_us);
+        if (outcome == ZENO_MEASURE_WATCHDOG_TRIPPED ||
+            outcome == ZENO_MEASURE_CONTENDED ||
+            outcome == ZENO_MEASURE_INVALID ||
+            SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+            Coherence_FailClosedZero(coh);
             return false;
-        }
-        if (vetoed) {
-            uint64_t next_meas = SAFETY_ATOMIC_LOAD_U64(&zeno->measurement_count);
-            if ((prev_meas < UINT64_MAX && next_meas == prev_meas) ||
-                SAFETY_PROCESSING_IS_SET(&zeno->is_processing)) {
-                *coh = ZENO_FAIL_CLOSED_STATE;
-                return false;
-            }
         }
     }
 
@@ -617,28 +634,36 @@ bool Zeno_IsInZenoRegime(const ZenoState *zeno, const CoherenceState *coh) {
  */
 ObsVetoStatus Zeno_VetoBridge(void *ctx, CoherenceState *state) {
     if (ctx == NULL || state == NULL) {
+        Coherence_FailClosedZero(state);
         return OBS_VETO_FAILED;
     }
     ZenoVetoContext *vctx = (ZenoVetoContext *)ctx;
     ZenoState *zeno = vctx->zeno;
     if (zeno == NULL || SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        Coherence_FailClosedZero(state);
         return OBS_VETO_FAILED;
     }
     double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->target_ratio);
     double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->tolerance);
     if (!isfinite(target_ratio) || target_ratio <= 0.0 || target_ratio > 1.0 ||
         !isfinite(tolerance) || tolerance < 0.0 || tolerance >= target_ratio) {
+        Coherence_FailClosedZero(state);
         return OBS_VETO_FAILED;
     }
-    bool vetoed = Zeno_Measure(zeno, state, vctx->dt_us);
-    if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+    ZenoMeasureOutcome outcome = Zeno_MeasureDetailed(zeno, state, vctx->dt_us);
+    if (outcome == ZENO_MEASURE_CONTENDED ||
+        outcome == ZENO_MEASURE_INVALID ||
+        outcome == ZENO_MEASURE_WATCHDOG_TRIPPED ||
+        SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
+        Coherence_FailClosedZero(state);
         return OBS_VETO_FAILED;
     }
-    if (!vetoed) {
+    if (outcome == ZENO_MEASURE_OK) {
         return OBS_VETO_ALREADY_COHERENT;
     }
     if (!Coherence_IsWellFormed(state) ||
         Zeno_ShouldVeto(state->ratio, target_ratio, tolerance)) {
+        Coherence_FailClosedZero(state);
         return OBS_VETO_FAILED;
     }
     return OBS_VETO_RESTORED;

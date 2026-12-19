@@ -55,4 +55,14 @@ static inline bool Coherence_IsWellFormed(const CoherenceState *state) {
     return true;
 }
 
+static inline void Coherence_FailClosedZero(CoherenceState *state) {
+    if (state == NULL) {
+        return;
+    }
+    state->phi_c = 0.0;
+    state->phi_delta = 1.0;
+    state->ratio = 0.0;
+    state->entropy = 1.0;
+}
+
 #endif /* COHERENCE_H */

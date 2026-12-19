@@ -278,9 +278,9 @@ pub mod ffi {
         ) -> u64;
 
         // metatron_unitary_kernel.c
-        pub fn metatron_cube_init(cube: *mut MetatronCube, dt: f64, gamma_b: f64);
-        pub fn metatron_place_unit_state(cube: *mut MetatronCube, first_mag: f64);
-        pub fn metatron_cube_evolve(cube: *mut MetatronCube, steps: u32);
+        pub fn metatron_cube_init(cube: *mut MetatronCube, dt: f64, gamma_b: f64) -> bool;
+        pub fn metatron_place_unit_state(cube: *mut MetatronCube, first_mag: f64) -> bool;
+        pub fn metatron_cube_evolve(cube: *mut MetatronCube, steps: u32) -> bool;
         pub fn metatron_cube_handover(cube: *const MetatronCube) -> f64;
         pub fn metatron_cube_norm(cube: *const MetatronCube) -> f64;
         pub fn metatron_cube_steps(cube: *const MetatronCube) -> u32;
@@ -592,8 +592,9 @@ impl MetatronKernel {
             steps: 0,
             initialized: false,
         });
-        unsafe {
-            ffi::metatron_cube_init(cube.as_mut(), dt, gamma_b);
+        let ok = unsafe { ffi::metatron_cube_init(cube.as_mut(), dt, gamma_b) };
+        if !ok || !cube.initialized {
+            return Err("falha na inicialização numérica do Cubo de Metatron");
         }
         Ok(Self { cube })
     }
@@ -603,17 +604,16 @@ impl MetatronKernel {
         if !(first_mag.is_finite() && (0.0..=1.0).contains(&first_mag)) {
             return Err("first_mag deve ser finito e estar em [0.0, 1.0]");
         }
-        unsafe {
-            ffi::metatron_place_unit_state(self.cube.as_mut(), first_mag);
+        let ok = unsafe { ffi::metatron_place_unit_state(self.cube.as_mut(), first_mag) };
+        if !ok {
+            return Err("falha ao posicionar estado unitário no Cubo de Metatron");
         }
         Ok(())
     }
 
     /// Evolui o estado unitário por `steps` passos discretos.
     pub fn evolve(&mut self, steps: u32) {
-        unsafe {
-            ffi::metatron_cube_evolve(self.cube.as_mut(), steps);
-        }
+        let _ = unsafe { ffi::metatron_cube_evolve(self.cube.as_mut(), steps) };
     }
 
     /// Retorna o handover `|psi[0]|^2`.
