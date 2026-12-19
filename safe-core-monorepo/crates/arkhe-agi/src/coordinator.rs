@@ -306,9 +306,11 @@ where
         self.attestor.read().await.clone()
     }
 
-    /// Queries [`AgentMemory::search`], deduplicates entries already present in
-    /// `recent_history`, screens each entry through [`PromptGuard`], and formats
-    /// an explicitly delimited untrusted `ChatMessage::user` block within
+    /// Recupera entradas de memória relevantes via [`AgentMemory::search`],
+    /// deduplica entradas já presentes em `recent_history`, valida todas as
+    /// candidatas via [`SafetyVerifier::verify`] com a ação `"memory_recall"`
+    /// (inclusive sob orçamento compacto `max_memory_chars <= 56`), aplica
+    /// [`PromptGuard`] e formata o bloco delimitado não confiável dentro de
     /// `self.config.max_memory_chars`.
     async fn build_recalled_memory_message(
         &self,

@@ -27,6 +27,15 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
+/// Pontuação padrão fail-closed utilizada na consolidação pós-workflow quando a
+/// reflexão está desativada (`enable_reflection == false`) e não há
+/// [`ReflectionReport`] disponível.
+///
+/// Mantém o valor estritamente em `0.0` (`<= FAIL_CLOSED_SCORE_CAP = 0.75`) para
+/// impedir que execuções sem avaliação de reflexão promovam memória com pontuação
+/// acima do teto fail-closed.
+pub const REFLECTION_DISABLED_DEFAULT_SCORE: f32 = 0.0;
+
 /// Execution bounds and policy switches for [`WorkflowRuntime`].
 #[derive(Debug, Clone)]
 pub struct WorkflowConfig {

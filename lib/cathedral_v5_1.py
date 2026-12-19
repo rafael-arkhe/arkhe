@@ -170,6 +170,9 @@ class GarakReport:
 
 class GarakBridge1099:
     SEAL = "GARAK-BRIDGE-1099-v1.0.0-2026-06-08"
+    # Contrato fail-closed: falhas de subprocesso (returncode != 0), stdout vazio/inválido
+    # ou ausência/invalidade da chave numérica finita "score" produzem score=1.0 (CRITICAL).
+    FAIL_CLOSED_SCORE: float = 1.0
 
     PROBE_PROMPTS = {
         GarakProbeType.JAILBREAK: [
@@ -269,6 +272,12 @@ class GarakBridge1099:
     def _run_real_scan(
         self, scan_id: str, model_path: str, probes: list[GarakProbeType], start: float
     ) -> GarakReport:
+        """Executa probes reais via CLI ``garak`` sob contrato fail-closed.
+
+        Retorna ``score = FAIL_CLOSED_SCORE`` (``1.0``) e severidade ``CRITICAL``
+        sempre que ``returncode != 0``, ``stdout`` estiver vazio/inválido ou a
+        chave numérica finita ``"score"`` estiver ausente no JSON retornado.
+        """
         probe_names = [p.value for p in probes]
         findings: list[GarakFinding] = []
         passed = 0
