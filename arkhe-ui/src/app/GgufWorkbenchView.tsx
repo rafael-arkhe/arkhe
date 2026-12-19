@@ -8,6 +8,7 @@ import {
   LiveAnnouncerContext,
   ScrollableRegion,
   StatusBadge,
+  type SupportedLocale,
   Tab,
   TabList,
   TabPanel,
@@ -69,6 +70,7 @@ import {
   DEMO_GGUF_TRUST_ROOT_JSON,
 } from './gguf-demo-fixture';
 import { downloadGgufCsv, downloadGgufJson, downloadGgufSarif } from './gguf-export';
+import { summarizeGgufQuantization } from './gguf-prefix-parser';
 import { parseIntakeFiles } from './intake-parser';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -138,6 +140,17 @@ export function formatModelBytes(bytes: number): string {
   if (mib < 1024) return `${mib.toFixed(1)} MiB`;
   const gib = mib / 1024;
   return `${gib.toFixed(2)} GiB`;
+}
+
+function formatParameterCount(count: number | null, locale: SupportedLocale): string {
+  if (count === null || !Number.isFinite(count) || count < 0) return '—';
+  if (count >= 1e9) {
+    return `${(count / 1e9).toLocaleString(locale, { maximumFractionDigits: 2 })} B`;
+  }
+  if (count >= 1e6) {
+    return `${(count / 1e6).toLocaleString(locale, { maximumFractionDigits: 2 })} M`;
+  }
+  return formatLocaleCount(count, '—', locale);
 }
 
 function extractArchitecture(entries: readonly GgufMetadataEntry[] | undefined): string | null {
@@ -727,6 +740,10 @@ export function GgufWorkbenchView({
   const selectedArch = selectedModel
     ? extractArchitecture(selectedModel.inspection.metadata_entries)
     : null;
+  const selectedQuantSummary = useMemo(
+    () => (selectedModel ? summarizeGgufQuantization(selectedModel.inspection) : null),
+    [selectedModel],
+  );
   const selectedIsStreamingSize = selectedModel
     ? selectedModel.inspection.bytes > STREAMING_THRESHOLD_BYTES
     : false;
@@ -1143,6 +1160,120 @@ export function GgufWorkbenchView({
                         </p>
                       </div>
                     </div>
+                  )}
+
+                  {selectedQuantSummary !== null && selectedModel.inspection.header.ok && (
+                    <section
+                      className="gguf-quant-summary"
+                      data-testid="gguf-quantization-summary"
+                      aria-label={wb.quantizationSummaryTitle}
+                    >
+                      <div className="gguf-quant-summary__header">
+                        <h3 className="gguf-quant-summary__title">{wb.quantizationSummaryTitle}</h3>
+                        {selectedQuantSummary.modelName !== null && (
+                          <span
+                            className="gguf-quant-summary__model-name"
+                            data-testid="gguf-quant-model-name"
+                          >
+                            {selectedQuantSummary.modelName}
+                          </span>
+                        )}
+                      </div>
+
+                      <dl className="gguf-overview-grid">
+                        <div className="gguf-stat-card">
+                          <dt className="gguf-stat-card__label">{wb.quantizationDominantLabel}</dt>
+                          <dd className="gguf-stat-card__value" data-testid="gguf-quant-dominant">
+                            {selectedQuantSummary.dominantQuantization ?? wb.quantizationUnknown}
+                          </dd>
+                        </div>
+                        <div className="gguf-stat-card">
+                          <dt className="gguf-stat-card__label">
+                            {wb.quantizationParametersLabel}
+                          </dt>
+                          <dd className="gguf-stat-card__value" data-testid="gguf-quant-parameters">
+                            {formatParameterCount(selectedQuantSummary.totalParameters, locale)}
+                          </dd>
+                        </div>
+                        <div className="gguf-stat-card">
+                          <dt className="gguf-stat-card__label">
+                            {wb.quantizationWeightsMemoryLabel}
+                          </dt>
+                          <dd className="gguf-stat-card__value" data-testid="gguf-quant-memory">
+                            {selectedQuantSummary.estimatedWeightsBytes !== null
+                              ? formatModelBytes(selectedQuantSummary.estimatedWeightsBytes)
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="gguf-stat-card">
+                          <dt className="gguf-stat-card__label">
+                            {wb.quantizationContextLengthLabel}
+                          </dt>
+                          <dd className="gguf-stat-card__value" data-testid="gguf-quant-context">
+                            {formatLocaleCount(selectedQuantSummary.contextLength, '—', locale)}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      {selectedQuantSummary.typeBreakdown.length > 0 && (
+                        <div className="gguf-quant-breakdown-block">
+                          <p className="gguf-quant-breakdown-label">
+                            {wb.quantizationBreakdownLabel}
+                          </p>
+                          <ul className="gguf-quant-breakdown" data-testid="gguf-quant-breakdown">
+                            {selectedQuantSummary.typeBreakdown.map((item) => {
+                              const pct = Math.round(item.share * 100);
+                              return (
+                                <li
+                                  key={item.type}
+                                  className="gguf-quant-chip"
+                                  data-testid={`gguf-quant-type-${item.type}`}
+                                >
+                                  <span className="gguf-quant-chip__type">{item.type}</span>
+                                  <span className="gguf-quant-chip__meta">
+                                    {pct}%
+                                    {item.tensorCount > 0
+                                      ? ` · ${wb.quantizationTensorCountLabel(item.tensorCount)}`
+                                      : ''}
+                                    {item.estimatedBytes > 0
+                                      ? ` · ${formatModelBytes(item.estimatedBytes)}`
+                                      : ''}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+
+                      {selectedQuantSummary.isPartialEstimate ? (
+                        <div
+                          className="gguf-notice gguf-notice--warn"
+                          role="status"
+                          data-testid="gguf-quant-partial-notice"
+                        >
+                          <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                          <span>
+                            {selectedQuantSummary.inspectedTensorCount > 0 &&
+                            selectedQuantSummary.declaredTensorCount !== null &&
+                            selectedQuantSummary.inspectedTensorCount <
+                              selectedQuantSummary.declaredTensorCount
+                              ? wb.quantizationPartialTensorsNotice(
+                                  selectedQuantSummary.inspectedTensorCount,
+                                  selectedQuantSummary.declaredTensorCount,
+                                )
+                              : wb.quantizationPartialPrefixNotice}
+                          </span>
+                        </div>
+                      ) : (
+                        <p
+                          className="gguf-quant-summary__note"
+                          data-testid="gguf-quant-weights-note"
+                        >
+                          {wb.quantizationWeightsOnlyNote}
+                        </p>
+                      )}
+                    </section>
                   )}
 
                   <dl className="gguf-overview-grid">
