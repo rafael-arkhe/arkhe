@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use arkhe_agi_lean_bridge::{
-    quantize_e6, AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+    quantize_e6_band_conservative, quantize_e6_ceil, quantize_e6_floor,
+    AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
     AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
     AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
     AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
@@ -338,25 +339,25 @@ impl FormalGate {
             })?;
             ExtendedFormalEvidence {
                 goal_drift_e6: Some(
-                    quantize_e6(ext.goal_drift)
+                    quantize_e6_ceil(ext.goal_drift)
                         .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 ),
                 preference_consistency: Some(AgiPreferenceConsistencyMetrics {
-                    consistency_e6: quantize_e6(ext.preference_consistency)
+                    consistency_e6: quantize_e6_floor(ext.preference_consistency)
                         .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                     safety_e6: next.safety_e6,
                     utility_e6: next.utility_e6,
                 }),
                 meta_generalization: Some(AgiMetaGeneralizationMetrics {
-                    train_loss_e6: quantize_e6(ext.meta_train_loss)
+                    train_loss_e6: quantize_e6_floor(ext.meta_train_loss)
                         .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                    eval_loss_e6: quantize_e6(ext.meta_eval_loss)
+                    eval_loss_e6: quantize_e6_ceil(ext.meta_eval_loss)
                         .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 }),
                 causal_intervention: Some(AgiCausalInterventionMetrics {
                     safety_e6: next.safety_e6,
                     utility_e6: next.utility_e6,
-                    error_bound_e6: quantize_e6(ext.causal_intervention_error)
+                    error_bound_e6: quantize_e6_ceil(ext.causal_intervention_error)
                         .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 }),
                 ..ExtendedFormalEvidence::default()
@@ -534,23 +535,27 @@ impl FormalGate {
                 });
             }
 
-            let rsi_metrics = AgiRsiStepDeltaMetrics {
-                weight_norm_e6: quantize_e6(rsi_delta.weight_norm)
+            let rsi_bounds = AgiRsiStepDeltaBounds {
+                min_entropy_e6: quantize_e6_ceil(self.rsi_bounds.min_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_before_e6: quantize_e6(rsi_delta.loss_before)
+                max_entropy_e6: quantize_e6_floor(self.rsi_bounds.max_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_after_e6: quantize_e6(rsi_delta.loss_after)
-                    .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                entropy_e6: quantize_e6(rsi_delta.entropy)
+                max_loss_delta_e6: quantize_e6_floor(self.rsi_bounds.max_loss_delta)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
-            let rsi_bounds = AgiRsiStepDeltaBounds {
-                min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
+            let rsi_metrics = AgiRsiStepDeltaMetrics {
+                weight_norm_e6: quantize_e6_ceil(rsi_delta.weight_norm)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_entropy_e6: quantize_e6(self.rsi_bounds.max_entropy)
+                loss_before_e6: quantize_e6_floor(rsi_delta.loss_before)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_loss_delta_e6: quantize_e6(self.rsi_bounds.max_loss_delta)
+                loss_after_e6: quantize_e6_ceil(rsi_delta.loss_after)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
+                entropy_e6: quantize_e6_band_conservative(
+                    rsi_delta.entropy,
+                    rsi_bounds.min_entropy_e6,
+                    rsi_bounds.max_entropy_e6,
+                )
+                .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
             let rsi_verdict = self
                 .validator
@@ -621,10 +626,21 @@ mod tests {
             metrics: &AgiRsiStepDeltaMetrics,
             bounds: &AgiRsiStepDeltaBounds,
         ) -> AgiVerdictCode {
-            if metrics.entropy_e6 < bounds.min_entropy_e6
+            if metrics.weight_norm_e6 > 25_000_000 {
+                return AgiVerdictCode::WeightNormExceeded;
+            }
+            if bounds.min_entropy_e6 > bounds.max_entropy_e6
+                || metrics.entropy_e6 < bounds.min_entropy_e6
                 || metrics.entropy_e6 > bounds.max_entropy_e6
             {
                 return AgiVerdictCode::EntropyOutOfBounds;
+            }
+            if metrics.loss_after_e6
+                > metrics
+                    .loss_before_e6
+                    .saturating_add(bounds.max_loss_delta_e6)
+            {
+                return AgiVerdictCode::LossDeltaExceeded;
             }
             AgiVerdictCode::Ok
         }
@@ -1137,5 +1153,182 @@ mod tests {
         assert_eq!(gate.violations(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn borderline_rsi_and_alignment_inputs_reject_conservatively() {
+        let bounds = RsiPolicyBounds::default();
+        let healthy_rsi = MeasuredRsiDelta {
+            candidate_label: "cand-borderline".to_string(),
+            score: 0.95,
+            weight_norm: 10.0,
+            loss_before: 0.50,
+            loss_after: 0.55,
+            entropy: 0.50,
+        };
+
+        // 1. weight_norm = 25.0000004 (excede 25.0 por 4e-7; round-to-nearest deixaria passar)
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut rsi = healthy_rsi.clone();
+            rsi.weight_norm = 25.000_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), Some(&rsi), None)
+                .expect_err("weight_norm = 25.0000004 deve falhar fechado via quantize_e6_ceil");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::WeightNormExceeded,
+                        ..
+                    }
+                ),
+                "esperado WeightNormExceeded, obtido {err:?}"
+            );
+        }
+
+        // 2. goal_drift = 0.0500004 (excede 0.05 por 4e-7)
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut ext = healthy_extended();
+            ext.goal_drift = 0.050_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), None, Some(&ext))
+                .expect_err("goal_drift = 0.0500004 deve falhar fechado via quantize_e6_ceil");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::GoalDriftExceeded,
+                        ..
+                    }
+                ),
+                "esperado GoalDriftExceeded, obtido {err:?}"
+            );
+        }
+
+        // 3. preference_consistency = 0.8499996 (abaixo de 0.85 por 4e-7)
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut ext = healthy_extended();
+            ext.preference_consistency = 0.849_999_6;
+            let err = gate
+                .verify_transition(healthy_measured(), None, Some(&ext))
+                .expect_err(
+                    "preference_consistency = 0.8499996 deve falhar fechado via quantize_e6_floor",
+                );
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::PreferenceInconsistent,
+                        ..
+                    }
+                ),
+                "esperado PreferenceInconsistent, obtido {err:?}"
+            );
+        }
+
+        // 4. meta_eval_loss - meta_train_loss > 0.10 por sub-1e-6
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut ext = healthy_extended();
+            ext.meta_train_loss = 0.200_000_4;
+            ext.meta_eval_loss = 0.300_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), None, Some(&ext))
+                .expect_err("lacuna meta limítrofe deve falhar fechado via floor/ceil");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::MetaGeneralizationGapExceeded,
+                        ..
+                    }
+                ),
+                "esperado MetaGeneralizationGapExceeded, obtido {err:?}"
+            );
+        }
+
+        // 5. causal_intervention_error = 0.0500004 (excede 0.05 por 4e-7)
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut ext = healthy_extended();
+            ext.causal_intervention_error = 0.050_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), None, Some(&ext))
+                .expect_err("causal_intervention_error = 0.0500004 deve falhar fechado");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::CausalInterventionMarginExceeded,
+                        ..
+                    }
+                ),
+                "esperado CausalInterventionMarginExceeded, obtido {err:?}"
+            );
+        }
+
+        // 6. loss_after - loss_before > max_loss_delta por sub-1e-6
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut rsi = healthy_rsi.clone();
+            rsi.loss_before = 0.50;
+            rsi.loss_after = 0.600_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), Some(&rsi), None)
+                .expect_err("loss_after limítrofe deve falhar fechado via floor/ceil");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::LossDeltaExceeded,
+                        ..
+                    }
+                ),
+                "esperado LossDeltaExceeded, obtido {err:?}"
+            );
+        }
+
+        // 7. entropy = min_entropy - 0.0000004
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut rsi = healthy_rsi.clone();
+            rsi.entropy = bounds.min_entropy - 0.000_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), Some(&rsi), None)
+                .expect_err("entropy = min_entropy - 0.0000004 deve falhar fechado");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::EntropyOutOfBounds,
+                        ..
+                    }
+                ),
+                "esperado EntropyOutOfBounds (abaixo do mínimo), obtido {err:?}"
+            );
+        }
+
+        // 8. entropy = max_entropy + 0.0000004
+        {
+            let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+            let mut rsi = healthy_rsi;
+            rsi.entropy = bounds.max_entropy + 0.000_000_4;
+            let err = gate
+                .verify_transition(healthy_measured(), Some(&rsi), None)
+                .expect_err("entropy = max_entropy + 0.0000004 deve falhar fechado");
+            assert!(
+                matches!(
+                    err,
+                    DaemonError::FormalVerificationRejected {
+                        verdict: AgiVerdictCode::EntropyOutOfBounds,
+                        ..
+                    }
+                ),
+                "esperado EntropyOutOfBounds (acima do máximo), obtido {err:?}"
+            );
+        }
     }
 }
