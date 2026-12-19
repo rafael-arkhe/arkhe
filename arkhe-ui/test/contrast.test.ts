@@ -783,3 +783,109 @@ describe('AppLauncher (WCAG 1.4.3 e 1.4.11)', () => {
     }
   });
 });
+
+describe('superfície Cockpit — tokens --ck-* (WCAG 1.4.3 e 1.4.11)', () => {
+  const cockpitCss = readFileSync(
+    fileURLToPath(new URL('../src/styles/surfaces/cockpit.css', import.meta.url)),
+    'utf8',
+  );
+  const cockpitBlocks = parseBlocks(cockpitCss);
+
+  const darkCockpitTokens: TokenMap = {};
+  for (const block of cockpitBlocks.filter((b) => b.selector === '.cockpit')) {
+    Object.assign(darkCockpitTokens, parseDeclarations(block.body));
+  }
+
+  const lightCockpitOverrides: TokenMap = {};
+  for (const block of cockpitBlocks.filter((b) =>
+    /\[data-theme=['"]light['"]\]\s+\.cockpit/.test(b.selector),
+  )) {
+    Object.assign(lightCockpitOverrides, parseDeclarations(block.body));
+  }
+
+  function parseRgbChannels(raw: string): Rgb {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(raw);
+    if (!match) {
+      throw new Error(`Canal RGB inválido em cockpit.css: "${raw}"`);
+    }
+    return { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) };
+  }
+
+  const cockpitThemes: Array<{ name: string; tokens: TokenMap }> = [
+    { name: 'dark', tokens: darkCockpitTokens },
+    { name: 'light', tokens: { ...darkCockpitTokens, ...lightCockpitOverrides } },
+  ];
+
+  it('define bloco [data-theme="light"] .cockpit com overrides para superfícies e estados τ', () => {
+    for (const token of [
+      '--ck-canvas',
+      '--ck-surface',
+      '--ck-elevated',
+      '--ck-track',
+      '--ck-text',
+      '--ck-text-2',
+      '--ck-muted',
+      '--ck-lemma',
+      '--ck-conjecture',
+      '--ck-refuted',
+      '--ck-pending',
+    ]) {
+      expect(
+        lightCockpitOverrides[token],
+        `[data-theme="light"] .cockpit deve definir ${token}`,
+      ).toBeDefined();
+    }
+  });
+
+  for (const theme of cockpitThemes) {
+    it(`atinge >= 4.5:1 para todos os textos/estados τ e >= 3.0:1 para --ck-track no tema ${theme.name}`, () => {
+      const surfaces = ['--ck-canvas', '--ck-surface', '--ck-elevated'] as const;
+      const textTokens = [
+        '--ck-text',
+        '--ck-text-2',
+        '--ck-muted',
+        '--ck-lemma',
+        '--ck-conjecture',
+        '--ck-refuted',
+        '--ck-pending',
+      ] as const;
+
+      for (const bgToken of surfaces) {
+        const bg = parseRgbChannels(theme.tokens[bgToken]);
+        for (const fgToken of textTokens) {
+          const fg = parseRgbChannels(theme.tokens[fgToken]);
+          expect(
+            contrastRatio(fg, bg),
+            `[${theme.name}] ${fgToken} sobre ${bgToken}`,
+          ).toBeGreaterThanOrEqual(TEXT_MIN);
+        }
+
+        const track = parseRgbChannels(theme.tokens['--ck-track']);
+        expect(
+          contrastRatio(track, bg),
+          `[${theme.name}] --ck-track sobre ${bgToken}`,
+        ).toBeGreaterThanOrEqual(UI_MIN);
+      }
+
+      // Badges τ utilizam bg-ck-*/10 sobre --ck-surface
+      const surfaceBg = parseRgbChannels(theme.tokens['--ck-surface']);
+      for (const tauToken of ['--ck-lemma', '--ck-conjecture', '--ck-refuted', '--ck-pending']) {
+        const fg = parseRgbChannels(theme.tokens[tauToken]);
+        const tintedBg = compositeOver({ ...fg, a: 0.1 }, surfaceBg);
+        expect(
+          contrastRatio(fg, tintedBg),
+          `[${theme.name}] ${tauToken} sobre ${tauToken}/10 em --ck-surface`,
+        ).toBeGreaterThanOrEqual(TEXT_MIN);
+      }
+    });
+  }
+
+  it('usa stroke-ck-track em TriadGauge em vez de stroke-ck-border', () => {
+    const cockpitSource = readFileSync(
+      fileURLToPath(new URL('../src/cockpit/index.tsx', import.meta.url)),
+      'utf8',
+    );
+    expect(cockpitSource).toContain('stroke-ck-track');
+    expect(cockpitSource).not.toContain('stroke-ck-border');
+  });
+});

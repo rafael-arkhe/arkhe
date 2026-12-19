@@ -7,7 +7,7 @@ Deities: Nemesis, Themis, Athena
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -32,7 +32,7 @@ class SanctionsCheck:
     sanctions_lists: list = field(default_factory=list)
     pep_countries: list = field(default_factory=list)
     adverse_media_mentions: int = 0
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     seal: str = ""
 
     def compute_seal(self) -> str:

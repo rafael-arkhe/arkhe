@@ -2,7 +2,7 @@
 Modelos de dados do pipeline de eventos Arkhe 8.1.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -12,12 +12,12 @@ class Event(BaseModel):
     """Evento bruto proveniente do pipeline de dados."""
 
     event_id: str = Field(
-        default_factory=lambda: f"evt-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+        default_factory=lambda: f"evt-{int(datetime.now(UTC).timestamp() * 1000)}"
     )
     source: str = "unknown"
     event_type: str = "generic"
     payload: dict[str, Any] = Field(default_factory=dict)
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
@@ -36,7 +36,7 @@ class ProcessedEvent(BaseModel):
     validation: str | None = None
     roquo_job_id: str | None = None
     glass5d_record_id: str | None = None
-    processed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    processed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

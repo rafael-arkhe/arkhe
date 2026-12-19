@@ -7,7 +7,7 @@ Em modo container as métricas são expostas em formato Prometheus.
 
 import threading
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -20,7 +20,7 @@ class MetricsManager:
         self._events_processed: dict[str, int] = defaultdict(int)
         self._errors: dict[str, int] = defaultdict(int)
         self._counters: dict[str, float] = defaultdict(float)
-        self._started_at = datetime.now(timezone.utc).isoformat()
+        self._started_at = datetime.now(UTC).isoformat()
 
     # ------------------------------------------------------------------
     # API interna de registro
@@ -32,7 +32,7 @@ class MetricsManager:
                 {
                     "operation": operation,
                     "duration_s": float(duration),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                 }
             )
             self._counters[f"db_operation_{operation}"] += 1

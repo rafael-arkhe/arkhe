@@ -3,7 +3,7 @@ Dashboard integrado para monitoramento do ecossistema Arkhe 8.1.
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -20,7 +20,7 @@ DASHBOARD_REFRESH_MS = 30_000
 
 st.title("🌌 Arkhe Manifold 8.1 — Dashboard Integrado")
 st.markdown("**O ecossistema completo: Verbal Chemistry + Event Processor + Glass5D + ROQUO**")
-st.caption(f"Atualizado: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
+st.caption(f"Atualizado: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
 
 with st.sidebar:
     st.header("🔮 Controles")
@@ -221,7 +221,7 @@ with tab4:
             "Glass5D Usado": "124.5 TB",
             "ROQUO Jobs": "156",
             "Taxa de Sucesso": "98.7%",
-            "Sessão Atual": f"ARKHE-8.1-{datetime.now(timezone.utc).strftime('%Y%m%d')}",
+            "Sessão Atual": f"ARKHE-8.1-{datetime.now(UTC).strftime('%Y%m%d')}",
         }
         for name, value in metrics.items():
             st.metric(name, value)

@@ -25,7 +25,7 @@
 
 ### Pré-requisitos (versões exatas)
 
-- **Rust:** `1.100.1` (`safe-core-monorepo` e [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json)); `1.96.0` fixado em [`verification/arkhe-proof-release/rust-toolchain.toml`](verification/arkhe-proof-release/rust-toolchain.toml) para `arkhe-verify-core`.
+- **Rust:** `1.100.1` (workspace raiz e [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json)); o fluxo `arkhe-verify-core` / `arkhe-proof-release` foi migrado para `rafael-arkhe/arkhe-chain`.
 - **Alvo WASM + `wasm-bindgen-cli`:** `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`) e `wasm-bindgen-cli` **`0.2.126`** (`cargo install wasm-bindgen-cli --version 0.2.126 --locked`, versão exata de [`Cargo.lock`](Cargo.lock)).
 - **Node.js e Python:** Node `>=22.22.2` (CI usa `24.21.0`, npm `11.x`) e Python `3.10+` (scripts de higiene).
 

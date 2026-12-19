@@ -1,8 +1,4 @@
-# Blocking CI for formal governance proofs and compiled C/Python validators in src/Governance/
-# Verifies zero custom axioms / sorry / admit / vacuous ': True' theorems,
-# builds all six Lean modules + static/shared C libraries with Lake (Init-only, no Mathlib),
-# audits kernel axioms via the shared tools/scripts/audit_lean_soundness.py gate,
-# links and runs C unit tests against Lean, and executes Python `ctypes` integration tests.
+# Blocking CI for formal governance proofs, Rust no_std safety kernels, and Python validators
 name: Governance Lean Proofs CI
 
 on:
@@ -11,10 +7,7 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
-      - "archive/c-kernels/arpa_randcast.c"
-      - "archive/c-kernels/cluster_client.c"
-      - "archive/c-kernels/likelihood_kernel.c"
-      - "archive/c-kernels/thermodynamics_kernel.c"
+      - "kernel/**"
       - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
@@ -25,7 +18,6 @@ on:
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
       - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "zeno_params.json"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
       - "agi_params.json"
       - "agi_kernel_abi.json"
       - "agi_validators.py"
@@ -39,8 +31,6 @@ on:
       - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
       - "tools/scripts/verify_lake_module_coverage.py"
-      - "tools/scripts/governance_c_kernels_manifest.json"
-      - "tools/scripts/run_governance_c_matrix.py"
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
@@ -55,10 +45,7 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
-      - "archive/c-kernels/arpa_randcast.c"
-      - "archive/c-kernels/cluster_client.c"
-      - "archive/c-kernels/likelihood_kernel.c"
-      - "archive/c-kernels/thermodynamics_kernel.c"
+      - "kernel/**"
       - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
@@ -69,7 +56,6 @@ on:
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
       - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "zeno_params.json"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
       - "agi_params.json"
       - "agi_kernel_abi.json"
       - "agi_validators.py"
@@ -83,8 +69,6 @@ on:
       - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
       - "tools/scripts/verify_lake_module_coverage.py"
-      - "tools/scripts/governance_c_kernels_manifest.json"
-      - "tools/scripts/run_governance_c_matrix.py"
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
@@ -104,7 +88,7 @@ permissions:
 
 jobs:
   lean-check:
-    name: Build and audit src/Governance Lean proofs and C/Python validators
+    name: Build and audit src/Governance Lean proofs, Rust no_std kernels, and Python validators
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -112,11 +96,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify unified parameter sync, declarative wiring, and C kernel manifest coverage
+      - name: Verify unified parameter sync and declarative wiring
         run: |
           set -euo pipefail
           python3 tools/scripts/sync_params.py --check --skip-external-rsi
-          python3 tools/scripts/run_governance_c_matrix.py --check-coverage
 
       - name: Block axiom, sorry, admit, and vacuous True theorems
         run: |
@@ -143,15 +126,26 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/audit_lean_soundness.py --package src/Governance
 
-      - name: Compile and run governance C kernel matrix (host Lean, bare-metal, ASan/UBSan, NDEBUG)
+      - name: Setup Rust toolchain for no_std safety kernels
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+
+      - name: Run Rust no_std safety kernel test matrix (debug and release)
         run: |
           set -euo pipefail
-          LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
-          GOV_LIB="src/Governance/.lake/build/lib/libgovernance__proofs_Governance.a"
-          python3 tools/scripts/run_governance_c_matrix.py \
-            --mode all \
-            --lean-libdir "${LEAN_LIBDIR}" \
-            --gov-lib "${GOV_LIB}"
+          cargo test --locked \
+            -p arkhe-zeno-veto \
+            -p arkhe-observador-primordial \
+            -p arkhe-metatron-unitary-kernel \
+            -p arkhe-no-cloning \
+            -p arkhe-likelihood-kernel \
+            -p arkhe-thermodynamics-kernel
+          cargo test --locked --release \
+            -p arkhe-zeno-veto \
+            -p arkhe-observador-primordial \
+            -p arkhe-metatron-unitary-kernel \
+            -p arkhe-no-cloning \
+            -p arkhe-likelihood-kernel \
+            -p arkhe-thermodynamics-kernel
 
       - name: Run Python ctypes validator selftests, parity suite, and integration tests
         env:

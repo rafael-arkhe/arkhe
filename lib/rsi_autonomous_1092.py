@@ -20,7 +20,7 @@ import os
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -367,7 +367,7 @@ class TemporalChainAnchor:
             "chain_id": self.chain_id,
             "seal": seal,
             "zk_proof": zk,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "metadata": metadata,
             "anchor_time": round(time.time() - start, 4),
         }
@@ -483,7 +483,7 @@ class RSIAutonomousCycle:
             "seal": seal,
             "merkle_root": anchor_result["merkle_root"],
             "tx_hash": anchor_result["tx_hash"],
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         results["phases"]["deploy"] = deploy_result
 

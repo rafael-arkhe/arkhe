@@ -31,9 +31,7 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
-      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
+      - "kernel/**"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -55,9 +53,7 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
-      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
-      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
+      - "kernel/**"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -266,5 +262,5 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          cargo test -p arkhe-agi-lean-bridge --no-fail-fast
-          cargo test -p arkhe-agi --test lean_invariant_gate --no-fail-fast
+          cargo test --locked -p arkhe-agi-lean-bridge --no-fail-fast
+          cargo test --locked -p arkhe-agi --test lean_invariant_gate --no-fail-fast

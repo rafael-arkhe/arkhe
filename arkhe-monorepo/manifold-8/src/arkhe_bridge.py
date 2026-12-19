@@ -12,7 +12,7 @@ import os
 import time
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -91,7 +91,7 @@ class ArkheBridge:
 
         # Sessão única para o ciclo
         self.session_id = hashlib.sha256(
-            f"{datetime.now(timezone.utc).isoformat()}:ARKHE".encode()
+            f"{datetime.now(UTC).isoformat()}:ARKHE".encode()
         ).hexdigest()[:16]
 
         # Sessão HTTP sem retries para fail-fast quando serviços estão offline
@@ -119,7 +119,7 @@ class ArkheBridge:
 
         # Estado do bridge
         self.status: dict[str, Any] = {
-            "initialized_at": datetime.now(timezone.utc).isoformat(),
+            "initialized_at": datetime.now(UTC).isoformat(),
             "roquo_connected": False,
             "glass5d_connected": False,
             "sqc_connected": False,
@@ -217,7 +217,7 @@ class ArkheBridge:
             "metadata": {
                 "source": "data_pipeline",
                 "session": self.session_id,
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
+                "submitted_at": datetime.now(UTC).isoformat(),
                 "version": "8.1",
             },
         }
@@ -233,7 +233,7 @@ class ArkheBridge:
             job_id = result.get("job_id")
             self._job_cache[job_id] = {
                 "status": "submitted",
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
+                "submitted_at": datetime.now(UTC).isoformat(),
                 "payload": job_payload,
             }
 
@@ -269,8 +269,8 @@ class ArkheBridge:
         job_id = f"roquo-sim-{uuid.uuid4().hex[:8]}"
         self._job_cache[job_id] = {
             "status": "completed",
-            "submitted_at": datetime.now(timezone.utc).isoformat(),
-            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": datetime.now(UTC).isoformat(),
+            "completed_at": datetime.now(UTC).isoformat(),
             "payload": job_payload,
             "simulated": True,
         }
@@ -297,7 +297,7 @@ class ArkheBridge:
 
             if job_id in self._job_cache:
                 self._job_cache[job_id]["status"] = result.get("status")
-                self._job_cache[job_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+                self._job_cache[job_id]["updated_at"] = datetime.now(UTC).isoformat()
 
             return result
         except Exception as e:
@@ -357,14 +357,14 @@ class ArkheBridge:
                 raise ConnectionError("Glass5D indisponível")
 
         if dataset_name is None:
-            dataset_name = f"engram_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+            dataset_name = f"engram_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
         glass_payload = {
             "dataset": dataset_name,
             "data": data,
             "metadata": {
                 "session": self.session_id,
-                "written_at": datetime.now(timezone.utc).isoformat(),
+                "written_at": datetime.now(UTC).isoformat(),
                 "format": "arkhe_v8.1",
                 "worm": True,
                 "encoding": "birefringence + phase voxels",
@@ -391,7 +391,7 @@ class ArkheBridge:
 
             self._glass5d_cache[record_id] = {
                 "dataset": dataset_name,
-                "written_at": datetime.now(timezone.utc).isoformat(),
+                "written_at": datetime.now(UTC).isoformat(),
                 "bytes_written": bytes_written,
                 "data": data,
             }
@@ -432,7 +432,7 @@ class ArkheBridge:
     ) -> dict[str, Any]:
         """Simula gravação no Glass5D."""
         if dataset_name is None:
-            dataset_name = f"engram_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+            dataset_name = f"engram_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
         payload_bytes = len(json.dumps(data, default=str, ensure_ascii=False).encode("utf-8"))
         bytes_written = payload_bytes * layer_count
@@ -440,7 +440,7 @@ class ArkheBridge:
 
         self._glass5d_cache[record_id] = {
             "dataset": dataset_name,
-            "written_at": datetime.now(timezone.utc).isoformat(),
+            "written_at": datetime.now(UTC).isoformat(),
             "bytes_written": bytes_written,
             "data": data,
             "simulated": True,
@@ -633,16 +633,16 @@ class ArkheBridge:
 
         engram_metadata = EngramMetadata(
             session_id=self.session_id,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(UTC).isoformat(),
             source="data_pipeline",
             topological_winding=0.0,
         )
 
         result: dict[str, Any] = {
             "session": self.session_id,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "engram_id": hashlib.sha256(
-                f"{self.session_id}:{datetime.now(timezone.utc).isoformat()}".encode()
+                f"{self.session_id}:{datetime.now(UTC).isoformat()}".encode()
             ).hexdigest()[:16],
             "steps": {},
             "status": "processing",
@@ -695,7 +695,7 @@ class ArkheBridge:
                     "metadata": engram_metadata.to_dict(),
                 },
                 dataset_name=dataset_name
-                or f"engram_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}",
+                or f"engram_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}",
                 metadata={
                     "engram_id": result["engram_id"],
                     "session": self.session_id,
@@ -757,13 +757,13 @@ class ArkheBridge:
             "simulation_mode": settings.SIMULATION_MODE,
             "engrams_processed": self.status["engrams_processed"],
             "glass5d_bytes_written": self.status["glass5d_bytes_written"],
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
     def reset_session(self) -> str:
         """Gera uma nova sessão."""
         self.session_id = hashlib.sha256(
-            f"{datetime.now(timezone.utc).isoformat()}:ARKHE".encode()
+            f"{datetime.now(UTC).isoformat()}:ARKHE".encode()
         ).hexdigest()[:16]
         self.headers["X-Session-Id"] = self.session_id
         logger.info(f"🔄 Nova sessão gerada: {self.session_id}")

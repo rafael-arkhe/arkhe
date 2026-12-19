@@ -15,7 +15,6 @@ on:
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
-      - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
       - '.github/workflows/i18n-catalogs.yml'
   pull_request:
@@ -32,7 +31,6 @@ on:
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
-      - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
       - '.github/workflows/i18n-catalogs.yml'
   workflow_dispatch:

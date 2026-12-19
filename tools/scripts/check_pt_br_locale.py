@@ -18,7 +18,6 @@ DEFAULT_TARGETS = [
     ROOT / "safe-core-monorepo/crates/arkhe-verify/src/sanitize.rs",
     ROOT / "safe-core-monorepo/crates/arkhe-verify/src/gguf.rs",
     ROOT / "safe-core-monorepo/crates/arkhe-mcp/src/server.rs",
-    ROOT / "verification/arkhe-proof-release/loader/src/bin/release.rs",
 ]
 
 FORBIDDEN_TERMS = [

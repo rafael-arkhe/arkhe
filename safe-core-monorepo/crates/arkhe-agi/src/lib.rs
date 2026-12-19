@@ -37,4 +37,7 @@ pub use prompt_guard::{PromptGuard, ScreenOutcome};
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
-pub use workflow::{NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime};
+pub use workflow::{
+    NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime,
+    REFLECTION_DISABLED_DEFAULT_SCORE,
+};

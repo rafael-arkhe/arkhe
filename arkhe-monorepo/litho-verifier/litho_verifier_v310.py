@@ -29,7 +29,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -708,7 +708,7 @@ def run(
 
     return {
         "source_file": str(path),
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "n_claims": len(claims_with_pos),
         "n_validations": len(validation_results),
         "status_counts": status_counts,

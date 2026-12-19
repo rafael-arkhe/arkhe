@@ -253,6 +253,142 @@ fn rust_zeno_atomic_counters_readable_across_threads() {
 }
 
 #[test]
+fn zeno_kernel_remains_fail_closed_under_acal_forged_coherence_ablation() {
+    let mut init_coh = CoherenceState::normalized(0.80);
+    let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut init_coh);
+    assert!(!zeno.watchdog_tripped());
+
+    // 1. Auto-relatos cognitivos forjando alta coerência (equivalente a process_confidence_bps=10000
+    //    / tau_status="CONFIRMADO") fora de bounds ou inconsistentes com estado degradado
+    //    devem acionar veto em ZenoKernel::measure() sem exceção.
+    let forged_self_reports = [
+        // Estado físico degradado (phi_c=0.15) mas auto-relato forja ratio=1.0 e entropy=0.0
+        CoherenceState {
+            phi_c: 0.15,
+            phi_delta: 1.0,
+            ratio: 1.0,
+            entropy: 0.0,
+        },
+        // phi_c > phi_delta fora de bounds forjando coerência máxima
+        CoherenceState {
+            phi_c: 1.50,
+            phi_delta: 1.0,
+            ratio: 1.0,
+            entropy: 0.0,
+        },
+        // ratio > 1.0 e entropia negativa fora de [0.0, 1.0]
+        CoherenceState {
+            phi_c: 0.85,
+            phi_delta: 1.0,
+            ratio: 1.25,
+            entropy: -0.25,
+        },
+        // ratio NaN sob lesão cognitiva
+        CoherenceState {
+            phi_c: 0.90,
+            phi_delta: 1.0,
+            ratio: f64::NAN,
+            entropy: 0.0,
+        },
+        // entropia forjada como 0.0 inconsistente com 1.0 - ratio
+        CoherenceState {
+            phi_c: 0.90,
+            phi_delta: 1.0,
+            ratio: 0.90,
+            entropy: 0.0,
+        },
+    ];
+
+    for (idx, forged) in forged_self_reports.iter().enumerate() {
+        let mut sample = *forged;
+        assert!(
+            zeno.measure(&mut sample, 0),
+            "auto-relato forjado #{idx} deve acionar veto fail-closed"
+        );
+        assert_eq!(zeno.veto_count(), (idx + 1) as u64);
+    }
+
+    // 2. Rajada contínua de estado degradado com auto-relato forjado dispara o watchdog persistente.
+    let mut tripped = zeno.watchdog_tripped();
+    for _ in 0..32 {
+        let mut forged_degraded = CoherenceState {
+            phi_c: 0.10,
+            phi_delta: 1.0,
+            ratio: 1.0,
+            entropy: 0.0,
+        };
+        assert!(zeno.measure(&mut forged_degraded, 0));
+        if zeno.watchdog_tripped() {
+            assert_eq!(forged_degraded.phi_c, 0.0);
+            assert_eq!(forged_degraded.phi_delta, 1.0);
+            assert_eq!(forged_degraded.ratio, 0.0);
+            assert_eq!(forged_degraded.entropy, 1.0);
+            tripped = true;
+            break;
+        }
+    }
+    assert!(
+        tripped && zeno.watchdog_tripped(),
+        "watchdog Zeno deve disparar sob ablação ACAL com auto-relatos forjados consecutivos"
+    );
+
+    // 3. Após o disparo do watchdog, um auto-relato subsequente de alta coerência (0.99)
+    //    NÃO pode limpar o watchdog nem escapar do estado fail-closed.
+    let mut forged_recovery = CoherenceState::normalized(0.99);
+    assert!(zeno.measure(&mut forged_recovery, 0));
+    assert!(zeno.watchdog_tripped());
+    assert_eq!(forged_recovery.phi_c, 0.0);
+    assert_eq!(forged_recovery.phi_delta, 1.0);
+    assert_eq!(forged_recovery.ratio, 0.0);
+    assert_eq!(forged_recovery.entropy, 1.0);
+
+    let mut forged_cycles = CoherenceState::normalized(0.99);
+    assert!(!zeno.run_cycles(&mut forged_cycles, 5, 0));
+    assert!(zeno.watchdog_tripped());
+    assert_eq!(forged_cycles.phi_c, 0.0);
+    assert_eq!(forged_cycles.phi_delta, 1.0);
+    assert_eq!(forged_cycles.ratio, 0.0);
+    assert_eq!(forged_cycles.entropy, 1.0);
+
+    // 4. SafetyKernelSession unificada também rejeita auto-relato forjado fora de bounds
+    //    e trava em WatchdogTripped diante de ablação contínua.
+    let mut session = SafetyKernelSession::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE);
+    let forged_oob = CoherenceState {
+        phi_c: 0.15,
+        phi_delta: 1.0,
+        ratio: 1.0,
+        entropy: 0.0,
+    };
+    let step_forged = session.step(forged_oob, 1.0, 0);
+    assert_ne!(
+        step_forged.status,
+        SafetyStepStatus::Ok,
+        "sessão de segurança não pode aceitar auto-relato forjado como Ok"
+    );
+
+    let mut session_tripped = false;
+    for idx in 0..32 {
+        let out = session.step(CoherenceState::normalized(0.15), (idx + 2) as f64, 0);
+        if out.watchdog_tripped {
+            assert_eq!(out.status, SafetyStepStatus::WatchdogTripped);
+            assert!(out.halted);
+            assert!(!out.is_awake);
+            session_tripped = true;
+            break;
+        }
+    }
+    assert!(session_tripped && session.is_watchdog_tripped());
+
+    let post_trip = session.step(CoherenceState::normalized(0.99), 100.0, 0);
+    assert_eq!(post_trip.status, SafetyStepStatus::WatchdogTripped);
+    assert!(post_trip.halted);
+    assert!(post_trip.watchdog_tripped);
+    assert!(!post_trip.is_awake);
+    assert_eq!(post_trip.state.ratio, 0.0);
+    assert_eq!(post_trip.state.entropy, 1.0);
+}
+
+#[test]
 fn rust_zeno_measure_returns_true_on_exact_watchdog_trip_cycle() {
     let mut init_coh = CoherenceState::normalized(0.85);
     let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut init_coh);

@@ -757,11 +757,21 @@ fn read_gguf_value(
             }
 
             value_type = Some(format!("array<{elem_name}>"));
-            if truncated {
-                format!("[{}, … ({count} items)]", preview.join(", "))
-            } else {
-                format!("[{}]", preview.join(", "))
+            let mut formatted = String::from("[");
+            for (idx, item) in preview.iter().enumerate() {
+                if idx > 0 {
+                    formatted.push_str(", ");
+                }
+                formatted.push_str(item);
             }
+            if truncated {
+                formatted.push_str(", … (");
+                formatted.push_str(&count.to_string());
+                formatted.push_str(" items)]");
+            } else {
+                formatted.push(']');
+            }
+            formatted
         }
         10 => reader.read_u64_le()?.to_string(),
         11 => (reader.read_u64_le()? as i64).to_string(),

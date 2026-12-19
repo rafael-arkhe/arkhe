@@ -280,63 +280,18 @@ Caso utilize o git hook isolado do monorepo em vez de `pre-commit`:
 git config core.hooksPath arkhe-monorepo/.githooks
 ```
 
-## Release Verificado de WASM e Política Arkhe (`verification/arkhe-proof-release`)
+## Release Verificado de WASM e Política Arkhe (migrado para `rafael-arkhe/arkhe-chain`)
 
-O workflow do GitHub Actions `.github/workflows/build-verify-wasm.yml` é executado em:
+O diretório legado `verification/arkhe-proof-release/` e seu workflow de build WASM de política foram migrados para o repositório canônico `rafael-arkhe/arkhe-chain` (sob `verification/`), eliminando espelhos duplicados neste repositório.
 
-- `pull_request` direcionado a `main` (alterando `verification/arkhe-proof-release/**` ou `.github/workflows/build-verify-wasm.yml`): executa testes de política, testes de despacho legado / replay SQLite, build WASM de produção + gate de tamanho de 380.000 bytes com `wasm-opt`, build do carregador nativo de admissão e envio dos artefatos de build. As etapas de assinatura OIDC e admissão assinada são puladas em pull requests porque PRs de forks não possuem `id-token: write` e `loader/src/production.rs` exige uma identidade de certificado `@refs/heads/`.
-- `push` para `main` e `workflow_dispatch` manual: executa todas as verificações acima além da captura de confiança TUF do Cosign, assinatura keyless OIDC do GitHub com Rekor, verificação offline do Cosign e execução de admissão assinada do WASM (`verify-run`).
+## Guarda de Workspace Cargo Único na Raiz (`.github/workflows/single-workspace-guard.yml`)
 
-### Comandos de Verificação Local
+Este repositório mantém estritamente **1 único manifesto `[workspace]`** no `Cargo.toml` da raiz. O workflow `.github/workflows/single-workspace-guard.yml` bloqueia qualquer PR que introduza um segundo `[workspace]` em subdiretórios.
 
-Antes de executar os testes do workspace (ou após alterar `verification/arkhe-proof-release/Cargo.{toml,lock}` ou crates locais patcheados como `safe-core-monorepo/crates/arkhe-pqc-core`), valide o alinhamento do `Cargo.lock` a partir da raiz do repositório (também executado pelo hook `cargo-lock-proof-release` em `.pre-commit-config.yaml` e pelo workflow `.github/workflows/reusable-guardrail-audit.yml`):
-
-```bash
-cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null
-```
-
-Execute todos os comandos abaixo a partir de `verification/arkhe-proof-release` (toolchain fixada em `verification/arkhe-proof-release/rust-toolchain.toml`, alvo `wasm32-unknown-unknown`):
+Execute a verificação localmente na raiz do repositório:
 
 ```bash
-cd verification/arkhe-proof-release
-```
-
-1. **Testes nativos de compatibilidade de política e testes adversariais**
-
-```bash
-mkdir -p artifacts
-ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json" \
-  cargo test --locked -p arkhe-verify-core --test policy_compatibility --test policy_adversarial
-```
-
-2. **Verificação de despacho legado e testes de atomicidade do journal SQLite, recuperação de falhas e replay**
-
-```bash
-cargo check --locked -p arkhe-host-dispatch
-cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticated_dispatch --test broker_durable --test action_broker
-```
-
-3. **Build WASM de produção do verificador e gate de tamanho de 380.000 bytes**
-
-```bash
-cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm
-wasm-opt -Oz --strip-debug \
-  --enable-bulk-memory \
-  --enable-nontrapping-float-to-int \
-  --enable-sign-ext \
-  --enable-mutable-globals \
-  --enable-multivalue \
-  --enable-reference-types \
-  target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm \
-  -o artifacts/arkhe-verify.wasm
-```
-
-Verifique se `artifacts/arkhe-verify.wasm` não excede `380000` bytes (`wc -c < artifacts/arkhe-verify.wasm`).
-
-4. **Build do carregador nativo de admissão fixado**
-
-```bash
-cargo build --locked --manifest-path loader/Cargo.toml --bin release
+python3 tools/scripts/check_single_workspace.py --repo-root .
 ```
 
 ## Despachante Unificado de CI do Monorepo (`.github/workflows/monorepo-ci.yml`)
@@ -582,7 +537,7 @@ zizmor --offline .github/workflows
 
 ## Detecção Dinâmica de Crates Cargo Afetados (`cargo-affected-changes`)
 
-Os workflows `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) e `.github/workflows/build-verify-wasm.yml` (jobs `changes` e `build-verify-wasm-gate`) utilizam a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
+O workflow `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) utiliza a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
 
 Antes de enviar alterações, execute o detector localmente na raiz do repositório para conferir quais crates são monitorados e se o diff atual aciona o workflow:
 
@@ -593,14 +548,6 @@ python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
   --extra-path 'arkhe-ui/**' \
   --extra-path 'toolchain-manifest.json' \
   --extra-path '.github/workflows/arkhe-ui-ci.yml' \
-  --base-ref origin/main \
-  --head-ref HEAD
-
-python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
-  --manifest verification/arkhe-proof-release/Cargo.toml \
-  --manifest verification/arkhe-proof-release/loader/Cargo.toml \
-  --extra-path 'verification/arkhe-proof-release/**' \
-  --extra-path '.github/workflows/build-verify-wasm.yml' \
   --base-ref origin/main \
   --head-ref HEAD
 ```
@@ -640,5 +587,6 @@ Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter 
 
 ```bash
 python3 tools/scripts/check_agievm_seams_parity.py
+python3 tools/scripts/check_lean_bridge_verdict_parity.py
 ```
 <!-- END: guardrail-ci-parity -->

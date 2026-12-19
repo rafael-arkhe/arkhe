@@ -484,6 +484,26 @@ mod tests {
         assert_eq!(Tau::Derivado.to_string(), "DERIVADO");
         assert_eq!(Tau::Hipotese.to_string(), "HIPÓTESE");
         assert_eq!(Tau::NaoEncontrado.to_string(), "NÃO ENCONTRADO");
+        assert_eq!(
+            serde_json::to_string(&Tau::Confirmado).unwrap(),
+            "\"CONFIRMADO\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Tau::Reportado).unwrap(),
+            "\"REPORTADO\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Tau::Derivado).unwrap(),
+            "\"DERIVADO\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Tau::Hipotese).unwrap(),
+            "\"HIPÓTESE\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Tau::NaoEncontrado).unwrap(),
+            "\"NÃO ENCONTRADO\""
+        );
         assert!(Tau::Confirmado.requires_evidence());
         assert!(Tau::Reportado.requires_evidence());
         assert!(!Tau::Derivado.requires_evidence());
@@ -572,7 +592,9 @@ mod tests {
         assert_eq!(claim, back);
 
         // JSON forjado com Tau::Confirmado sem evidência deve ser rejeitado.
-        let forged = r#"{"proposition":"forjado","tau":"Confirmado","evidence":[]}"#;
+        let forged = r#"{"proposition":"forjado","tau":"CONFIRMADO","evidence":[]}"#;
         assert!(serde_json::from_str::<LabeledClaim>(forged).is_err());
+        let forged_legacy = r#"{"proposition":"forjado","tau":"Confirmado","evidence":[]}"#;
+        assert!(serde_json::from_str::<LabeledClaim>(forged_legacy).is_err());
     }
 }

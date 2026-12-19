@@ -144,7 +144,8 @@ export function TauBadge({
     <span
       className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[tau]}`}
     >
-      {tauPrefix} {tauLabel}
+      <span className="sr-only">Status epistêmico tau: </span>
+      <span aria-hidden="true">{tauPrefix}</span> {tauLabel}
       {children ? <span className="text-ck-text-2">· {children}</span> : null}
     </span>
   );
@@ -191,7 +192,7 @@ export function TriadGauge({
           role="img"
           aria-label={catalog.cockpit.triad.gaugeAriaLabel(title, state.label, tauLabel)}
         >
-          <circle cx="42" cy="42" r={r} fill="none" className="stroke-ck-border" strokeWidth="8" />
+          <circle cx="42" cy="42" r={r} fill="none" className="stroke-ck-track" strokeWidth="8" />
           <circle
             cx="42"
             cy="42"
@@ -248,15 +249,17 @@ export function LayerStack({
           {row.authority ? (
             <Lock size={14} className="text-ck-muted" role="img" aria-label={authorityAriaLabel} />
           ) : null}
-          {row.blockedBy ? (
-            <span className="font-ck-mono text-ck-meta text-ck-refuted">
-              {copy?.formatBlockedBy
-                ? copy.formatBlockedBy(row.blockedBy)
-                : catalog.cockpit.layers.blockedBy(row.blockedBy)}
-            </span>
-          ) : (
-            <TauBadge tau={row.tau} copy={copy} />
-          )}
+          <span role="status" aria-live="polite">
+            {row.blockedBy ? (
+              <span className="font-ck-mono text-ck-meta text-ck-refuted">
+                {copy?.formatBlockedBy
+                  ? copy.formatBlockedBy(row.blockedBy)
+                  : catalog.cockpit.layers.blockedBy(row.blockedBy)}
+              </span>
+            ) : (
+              <TauBadge tau={row.tau} copy={copy} />
+            )}
+          </span>
         </li>
       ))}
     </ol>
@@ -312,9 +315,13 @@ export function ProofStepTree({
               <glyph.Icon size={16} className={`mt-0.5 ${glyph.className}`} aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-2">
-                  <span className={`font-ck-mono text-ck-label ${glyph.className}`}>
+                  <span
+                    className={`font-ck-mono text-ck-label ${glyph.className}`}
+                    aria-hidden="true"
+                  >
                     {glyph.text}
                   </span>
+                  <span className="sr-only">{catalog.cockpit.proof.stepStatuses[status]}: </span>
                   <span className="text-ck-body">{step.title}</span>
                   {step.optional ? (
                     <span className="font-ck-mono text-ck-meta text-ck-muted">{optionalBadge}</span>
@@ -374,16 +381,18 @@ export function FailClosedGate({
         )}
         {label}
       </button>
-      {reasonText ? (
-        <code id={reasonId} className="font-ck-mono text-ck-label text-ck-refuted">
-          {reasonText}
-        </code>
-      ) : (
-        <span className="inline-flex items-center gap-1 font-ck-mono text-ck-meta text-ck-muted">
-          <HelpCircle size={12} aria-hidden="true" />
-          {evidencePresent}
-        </span>
-      )}
+      <div role="status" aria-live="polite">
+        {reasonText ? (
+          <code id={reasonId} className="font-ck-mono text-ck-label text-ck-refuted">
+            {reasonText}
+          </code>
+        ) : (
+          <span className="inline-flex items-center gap-1 font-ck-mono text-ck-meta text-ck-muted">
+            <HelpCircle size={12} aria-hidden="true" />
+            {evidencePresent}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

@@ -39,6 +39,8 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
+const DEFAULT_MAX_TOOL_CONCURRENCY: usize = 4;
+
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
 /// evaluation feedback persistence, and prompt-injection screening.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +72,7 @@ impl Default for AgiConfig {
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
             max_safety_concurrency: 4,
-            max_tool_concurrency: 4,
+            max_tool_concurrency: DEFAULT_MAX_TOOL_CONCURRENCY,
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
         }
@@ -304,9 +306,11 @@ where
         self.attestor.read().await.clone()
     }
 
-    /// Queries [`AgentMemory::search`], deduplicates entries already present in
-    /// `recent_history`, screens each entry through [`PromptGuard`], and formats
-    /// an explicitly delimited untrusted `ChatMessage::user` block within
+    /// Recupera entradas de memória relevantes via [`AgentMemory::search`],
+    /// deduplica entradas já presentes em `recent_history`, valida todas as
+    /// candidatas via [`SafetyVerifier::verify`] com a ação `"memory_recall"`
+    /// (inclusive sob orçamento compacto `max_memory_chars <= 56`), aplica
+    /// [`PromptGuard`] e formata o bloco delimitado não confiável dentro de
     /// `self.config.max_memory_chars`.
     async fn build_recalled_memory_message(
         &self,
@@ -340,19 +344,58 @@ where
         let wrapper_chars = outer_wrapper_chars + header.chars().count();
         let max_chars = self.config.max_memory_chars;
 
+        let mut seen = HashSet::new();
+        let mut candidates: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
+
+        for entry in entries {
+            if is_evaluation_memory_entry(&entry) {
+                continue;
+            }
+            let value = entry.value.trim();
+            if value.is_empty()
+                || is_duplicate_of_history(value, &history_contents)
+                || !seen.insert(value.to_string())
+            {
+                continue;
+            }
+            candidates.push(entry);
+        }
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        let checks: Vec<(&str, &str)> = candidates
+            .iter()
+            .map(|entry| ("memory_recall", entry.value.trim()))
+            .collect();
+        let verdicts = self.safety.verify_batch(&checks).await;
+
+        let mut approved_candidates: Vec<MemoryEntry> = Vec::with_capacity(candidates.len());
+        for (idx, entry) in candidates.into_iter().enumerate() {
+            let verdict = verdicts.get(idx).cloned().unwrap_or_else(|| {
+                SafetyVerdict::Rejected(
+                    "verificador de segurança em lote não retornou veredito".to_string(),
+                )
+            });
+            if let SafetyVerdict::Rejected(reason) = verdict {
+                warn!(
+                    key = %entry.key,
+                    reason = %reason,
+                    "Entrada de memória recuperada rejeitada pelo verificador de segurança"
+                );
+                continue;
+            }
+            approved_candidates.push(entry);
+        }
+
+        if approved_candidates.is_empty() {
+            return None;
+        }
+
         if max_chars <= wrapper_chars {
-            let mut seen = HashSet::new();
-            for entry in entries {
-                if is_evaluation_memory_entry(&entry) {
-                    continue;
-                }
+            for entry in approved_candidates {
                 let value = entry.value.trim();
-                if value.is_empty()
-                    || is_duplicate_of_history(value, &history_contents)
-                    || !seen.insert(value.to_string())
-                {
-                    continue;
-                }
                 let sanitized = match self.prompt_guard.screen(value) {
                     ScreenOutcome::Allowed { sanitized, .. } => sanitized,
                     ScreenOutcome::Rejected { result } => {
@@ -377,69 +420,8 @@ where
         let mut body = String::new();
         let mut used_body_chars = 0usize;
         let mut added_any = false;
-        let mut seen = HashSet::new();
-        let mut candidates: Vec<MemoryEntry> = Vec::with_capacity(entries.len());
 
-        for entry in entries {
-            if is_evaluation_memory_entry(&entry) {
-                continue;
-            }
-            let value = entry.value.trim();
-            if value.is_empty()
-                || is_duplicate_of_history(value, &history_contents)
-                || !seen.insert(value.to_string())
-            {
-                continue;
-            }
-            candidates.push(entry);
-        }
-
-        let safety_semaphore = Arc::new(Semaphore::new(self.config.max_safety_concurrency.max(1)));
-        let mut safety_join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
-        for (idx, entry) in candidates.iter().enumerate() {
-            let safety = Arc::clone(&self.safety);
-            let sem = Arc::clone(&safety_semaphore);
-            let value = entry.value.trim().to_string();
-            safety_join_set.spawn(async move {
-                let Ok(_permit) = sem.acquire_owned().await else {
-                    return (
-                        idx,
-                        SafetyVerdict::Rejected(
-                            "semáforo de verificação de segurança encerrado".to_string(),
-                        ),
-                    );
-                };
-                let verdict = safety.verify("memory_recall", &value).await;
-                (idx, verdict)
-            });
-        }
-
-        let mut verdicts: Vec<SafetyVerdict> = (0..candidates.len())
-            .map(|_| SafetyVerdict::Rejected("verificação de segurança não concluída".to_string()))
-            .collect();
-        while let Some(joined) = safety_join_set.join_next().await {
-            match joined {
-                Ok((idx, verdict)) => {
-                    verdicts[idx] = verdict;
-                }
-                Err(join_err) => {
-                    warn!(
-                        error = %join_err,
-                        "Tarefa de verificação de memória recuperada falhou; descartando entrada (fail-closed)"
-                    );
-                }
-            }
-        }
-
-        for (entry, verdict) in candidates.into_iter().zip(verdicts) {
-            if let SafetyVerdict::Rejected(reason) = verdict {
-                warn!(
-                    key = %entry.key,
-                    reason = %reason,
-                    "Entrada de memória recuperada rejeitada pelo verificador de segurança"
-                );
-                continue;
-            }
+        for entry in approved_candidates {
             let value = entry.value.trim();
 
             let sanitized = match self.prompt_guard.screen(value) {
@@ -570,56 +552,31 @@ where
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
 
-            let tool_count = response.tool_calls.len();
-            let safety_semaphore =
-                Arc::new(Semaphore::new(self.config.max_safety_concurrency.max(1)));
-            let mut safety_join_set: JoinSet<(usize, SafetyVerdict)> = JoinSet::new();
-            for (idx, call) in response.tool_calls.iter().enumerate() {
-                let safety = Arc::clone(&self.safety);
-                let sem = Arc::clone(&safety_semaphore);
-                let tool_payload = format!("{}:{}", call.name, call.arguments);
-                safety_join_set.spawn(async move {
-                    let Ok(_permit) = sem.acquire_owned().await else {
-                        return (
-                            idx,
-                            SafetyVerdict::Rejected(
-                                "semáforo de verificação de segurança encerrado".to_string(),
-                            ),
-                        );
-                    };
-                    let verdict = safety.verify("tool_execution", &tool_payload).await;
-                    (idx, verdict)
-                });
-            }
-
-            let mut tool_verdicts: Vec<SafetyVerdict> = (0..tool_count)
-                .map(|_| {
-                    SafetyVerdict::Rejected("verificação de segurança não concluída".to_string())
-                })
+            let tool_payloads: Vec<String> = response
+                .tool_calls
+                .iter()
+                .map(|call| format!("{}:{}", call.name, call.arguments))
                 .collect();
-            while let Some(joined) = safety_join_set.join_next().await {
-                match joined {
-                    Ok((idx, verdict)) => {
-                        tool_verdicts[idx] = verdict;
-                    }
-                    Err(join_err) => {
-                        warn!(
-                            session = %session_id,
-                            error = %join_err,
-                            "Tarefa de verificação de ferramenta falhou; rejeitando chamada (fail-closed)"
-                        );
-                    }
-                }
-            }
+            let tool_checks: Vec<(&str, &str)> = tool_payloads
+                .iter()
+                .map(|payload| ("tool_execution", payload.as_str()))
+                .collect();
+            let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
 
             type ToolOutcome = (String, String, bool, chrono::DateTime<chrono::Utc>);
-            let mut ordered_outcomes: Vec<Option<ToolOutcome>> = vec![None; tool_count];
-            let tool_semaphore = Arc::new(Semaphore::new(self.config.max_tool_concurrency.max(1)));
+            let mut ordered_outcomes: Vec<Option<ToolOutcome>> =
+                vec![None; response.tool_calls.len()];
+            let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
+            let tool_semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
             let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
-            for (idx, (call, verdict)) in response.tool_calls.iter().zip(tool_verdicts).enumerate()
-            {
-                match verdict {
+            for (idx, call) in response.tool_calls.iter().enumerate() {
+                let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
+                    SafetyVerdict::Rejected(
+                        "verificador de segurança em lote não retornou veredito".to_string(),
+                    )
+                });
+                match tool_verdict {
                     SafetyVerdict::Rejected(reason) => {
                         warn!(
                             session = %session_id,
@@ -631,6 +588,30 @@ where
                             format!("[tool:{} failed] safety rejected: {}", call.name, reason);
                         ordered_outcomes[idx] =
                             Some((note.clone(), note, false, chrono::Utc::now()));
+                    }
+                    SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
+                        let outcome = match self.tools.execute(call).await {
+                            Ok(result) => {
+                                let (screened, allowed) =
+                                    self.prompt_guard.screen_tool_output(&call.name, &result);
+                                if allowed {
+                                    (
+                                        screened.clone(),
+                                        format!("[tool:{}] {}", call.name, screened),
+                                        true,
+                                        chrono::Utc::now(),
+                                    )
+                                } else {
+                                    (screened.clone(), screened, false, chrono::Utc::now())
+                                }
+                            }
+                            Err(err) => {
+                                warn!(tool = %call.name, error = %err, "Tool execution failed");
+                                let note = format!("[tool:{} failed] {}", call.name, err);
+                                (note.clone(), note, false, chrono::Utc::now())
+                            }
+                        };
+                        ordered_outcomes[idx] = Some(outcome);
                     }
                     SafetyVerdict::Allowed => {
                         let Ok(permit) = Arc::clone(&tool_semaphore).acquire_owned().await else {

@@ -852,7 +852,6 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
     mocks.invoke.mockRejectedValue(
       `[${ARKHE_GGUF_PATH_NOT_APPROVED}] identificador de modelo não aprovado ou revogado nesta sessão`,
     );
-
     const verifyDigestSpy = vi.fn(() =>
       JSON.stringify({
         ...RELATORIO_LIGADO_VALIDO,
@@ -890,6 +889,9 @@ describe('verifyModelAttestation (browser WASM fallback)', () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(verifyDigestSpy).toHaveBeenCalledTimes(1);
     expect(resultado.kind).toBe('verified');
+    if (resultado.kind === 'verified') {
+      expect(resultado.report.ok).toBe(true);
+    }
   });
 
   it('devolve `unavailable` sem chamar `invoke` quando handle é null e context é omitido mesmo com isTauri() === true', async () => {

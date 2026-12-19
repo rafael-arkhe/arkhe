@@ -19,7 +19,7 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -387,7 +387,7 @@ class Updater:
     def diff(self, proposals: dict[str, dict[str, ParameterSpec]]) -> str:
         """Gera relatório diff entre banco atual e propostas."""
         lines = ["# Relatório de Atualização — Litho Verifier", ""]
-        lines.append(f"Gerado em: {datetime.now(timezone.utc).isoformat()}")
+        lines.append(f"Gerado em: {datetime.now(UTC).isoformat()}")
         lines.append("")
 
         for equip_name, proposed_params in proposals.items():
@@ -447,7 +447,7 @@ class Updater:
         db = {}
         for equip_name, spec in self.current_db.items():
             db[equip_name] = spec.to_dict()
-            db[equip_name]["metadata"]["last_verified"] = datetime.now(timezone.utc).isoformat()
+            db[equip_name]["metadata"]["last_verified"] = datetime.now(UTC).isoformat()
             db[equip_name]["metadata"]["auto_updated"] = True
 
         for equip_name, params in proposals.items():
@@ -462,7 +462,7 @@ class Updater:
     def generate_changelog(self, output_path: Path) -> None:
         """Gera CHANGELOG.md com as mudanças propostas."""
         lines = ["# Changelog — Litho Verifier Equipment DB", ""]
-        lines.append(f"## [{datetime.now(timezone.utc).strftime('%Y-%m-%d')}]")
+        lines.append(f"## [{datetime.now(UTC).strftime('%Y-%m-%d')}]")
         lines.append("")
         for equip, param, old, new in self.proposed_changes:
             if old is None:

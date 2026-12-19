@@ -1,11 +1,11 @@
 import { LocaleProvider } from '@arkhe/ui';
-import { act, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, useRef, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   isTauri: vi.fn(() => false),
-  listen: vi.fn(),
+  listen: vi.fn(async () => () => {}),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -21,8 +21,15 @@ import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { ARKHE_GGUF_PATH_NOT_APPROVED } from './gguf-adapter';
-import { DEMO_GGUF_DIGEST_HEX, DEMO_GGUF_FILENAME } from './gguf-demo-fixture';
+import {
+  DEMO_GGUF_ATTESTATION_JSON,
+  DEMO_GGUF_DIGEST_HEX,
+  DEMO_GGUF_FILENAME,
+  DEMO_GGUF_TRUST_ROOT_JSON,
+} from './gguf-demo-fixture';
+import * as ggufExport from './gguf-export';
 import { TrustRootProvider } from './TrustRootProvider';
+import { useGgufSessionState } from './useGgufSessionState';
 import type { VerifyApi } from './verify-adapter';
 
 function makeSessionModel(
@@ -69,6 +76,91 @@ function getStatValue(container: HTMLElement, label: string): string | null {
   return match?.querySelector('.gguf-stat-card__value')?.textContent?.trim() ?? null;
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+function makeVerifiedReport(digestHex = DEMO_GGUF_DIGEST_HEX) {
+  return {
+    ok: true,
+    header: {
+      ok: true,
+      magic_ok: true,
+      available_bytes: 374,
+      version: 3,
+      tensor_count: 1,
+      metadata_kv_count: 1,
+      error: null,
+    },
+    model_digest_hex: digestHex,
+    declared_payload_digest_hex: digestHex,
+    link: {
+      ok: true,
+      expected_hex: digestHex,
+      computed_hex: digestHex,
+      error: null,
+    },
+    payload_is_model: true,
+    binding_mode: 'full_payload' as const,
+    attestation: {
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    },
+    error: null,
+  };
+}
+
+function StatefulWorkbenchHarness({
+  initialModels = [],
+  defaultTrustRootJson = DEMO_GGUF_TRUST_ROOT_JSON,
+  verifyApi = null,
+  isNativeAvailable = false,
+  onRegisterTrustRootSetter,
+}: {
+  initialModels?: GgufSessionModel[];
+  defaultTrustRootJson?: string;
+  verifyApi?: VerifyApi | null;
+  isNativeAvailable?: boolean;
+  onRegisterTrustRootSetter?: (setter: (next: string) => void) => void;
+}) {
+  const session = useGgufSessionState();
+  const [trustRootJson, setTrustRootJson] = useState(defaultTrustRootJson);
+  const seededRef = useRef(false);
+  onRegisterTrustRootSetter?.(setTrustRootJson);
+  if (!seededRef.current && session.models.length === 0 && initialModels.length > 0) {
+    seededRef.current = true;
+    for (const model of initialModels) {
+      session.addOrUpdateModel(model);
+    }
+  }
+  return (
+    <LocaleProvider>
+      <GgufWorkbenchView
+        models={session.models}
+        selectedModelId={session.selectedModelId}
+        onAddOrUpdateModel={session.addOrUpdateModel}
+        onSelectModel={session.selectModel}
+        onRemoveModel={session.removeModel}
+        onClearModels={session.clearModels}
+        defaultTrustRootJson={trustRootJson}
+        verifyApi={verifyApi}
+        isNativeAvailable={isNativeAvailable}
+      />
+    </LocaleProvider>
+  );
+}
+
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 6; i += 1) {
     await act(async () => {
@@ -107,6 +199,14 @@ function StatefulWorkbench({ verifyApi }: { verifyApi: VerifyApi }) {
 }
 
 describe('GgufWorkbenchView locale formatting', () => {
+  beforeEach(() => {
+    tauriMocks.invoke.mockReset();
+    tauriMocks.isTauri.mockReset();
+    tauriMocks.isTauri.mockReturnValue(false);
+    tauriMocks.listen.mockReset();
+    tauriMocks.listen.mockResolvedValue(() => {});
+  });
+
   afterEach(() => {
     cleanupAll();
     tauriMocks.invoke.mockReset();
@@ -263,5 +363,197 @@ describe('GgufWorkbenchView locale formatting', () => {
 
     expect(verifyGgufAttestationDigest).toHaveBeenCalledTimes(2);
     expect(tauriMocks.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('GgufWorkbenchView demo attestation in Tauri & stale export guard', () => {
+  beforeEach(() => {
+    tauriMocks.invoke.mockReset();
+    tauriMocks.isTauri.mockReset();
+    tauriMocks.isTauri.mockReturnValue(false);
+    tauriMocks.listen.mockReset();
+    tauriMocks.listen.mockResolvedValue(() => {});
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('verifica modelo demo em memória via WASM mesmo em modo Tauri sem chamar invoke(verify_model_attestation)', async () => {
+    tauriMocks.isTauri.mockReturnValue(true);
+
+    const inspectGgufStream = vi.fn().mockResolvedValue({
+      bytes: 374,
+      digest_hex: DEMO_GGUF_DIGEST_HEX,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 374,
+        version: 3,
+        tensor_count: 1,
+        metadata_kv_count: 1,
+        error: null,
+      },
+      metadata_entries: [
+        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+      ],
+      metadata_truncated: false,
+      metadata_error: null,
+    });
+    const verifyGgufAttestationDigest = vi.fn().mockResolvedValue(makeVerifiedReport());
+    const verifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      validateTrustRoot: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      inspectGgufStream,
+      verifyGgufAttestationDigest,
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(
+      <StatefulWorkbenchHarness verifyApi={verifyApi} isNativeAvailable={true} />,
+    );
+
+    const loadDemoBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-load-sample-gguf"]',
+    );
+    expect(loadDemoBtn).not.toBeNull();
+    click(loadDemoBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-active-model-name"]') !== null,
+    );
+
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      DEMO_GGUF_FILENAME,
+    );
+    expect(tauriMocks.invoke).not.toHaveBeenCalled();
+    expect(verifyGgufAttestationDigest).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="gguf-attestation-error"]')).toBeNull();
+
+    // Também garante que re-verificação manual do modelo demo em modo Tauri continua usando WASM (handle === null)
+    const attestationTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-tab-attestation"]',
+    );
+    expect(attestationTab).not.toBeNull();
+    click(attestationTab as HTMLElement);
+
+    const verifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-gguf-attestation"]',
+    );
+    expect(verifyBtn).not.toBeNull();
+    click(verifyBtn as HTMLElement);
+
+    await waitForCondition(() => verifyGgufAttestationDigest.mock.calls.length === 2);
+    expect(tauriMocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('desabilita e sinaliza exportações JSON/CSV/SARIF quando selectedIsStale é true e reabilita após reverificação', async () => {
+    const downloadJsonSpy = vi
+      .spyOn(ggufExport, 'downloadGgufJson')
+      .mockImplementation(() => ({ filename: 'mock.json', content: '{}' }));
+    const downloadCsvSpy = vi
+      .spyOn(ggufExport, 'downloadGgufCsv')
+      .mockImplementation(() => ({ filename: 'mock.csv', content: '' }));
+    const downloadSarifSpy = vi
+      .spyOn(ggufExport, 'downloadGgufSarif')
+      .mockImplementation(() => ({ filename: 'mock.sarif.json', content: '{}' }));
+
+    const verifyGgufAttestationDigest = vi
+      .fn()
+      .mockResolvedValue(makeVerifiedReport('a'.repeat(64)));
+    const verifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      validateTrustRoot: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      verifyGgufAttestationDigest,
+      dispose: vi.fn(),
+    };
+
+    const initialModel: GgufSessionModel = {
+      ...makeSessionModel(10, 2),
+      attestationReport: makeVerifiedReport('a'.repeat(64)),
+      attestationJson: DEMO_GGUF_ATTESTATION_JSON,
+      verifiedSnapshot: {
+        attestationJson: DEMO_GGUF_ATTESTATION_JSON,
+        trustRootJson: DEMO_GGUF_TRUST_ROOT_JSON,
+      },
+    };
+
+    let setTrustRoot!: (next: string) => void;
+    const { container } = render(
+      <StatefulWorkbenchHarness
+        initialModels={[initialModel]}
+        defaultTrustRootJson={DEMO_GGUF_TRUST_ROOT_JSON}
+        verifyApi={verifyApi}
+        isNativeAvailable={false}
+        onRegisterTrustRootSetter={(setter) => {
+          setTrustRoot = setter;
+        }}
+      />,
+    );
+
+    const jsonBtn = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-export-gguf-json"]');
+    const csvBtn = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-export-gguf-csv"]');
+    const sarifBtn = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-export-gguf-sarif"]');
+
+    // Estado atual (não obsoleto): botões habilitados e sem aviso
+    expect(jsonBtn()?.disabled).toBe(false);
+    expect(csvBtn()?.disabled).toBe(false);
+    expect(sarifBtn()?.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="gguf-export-stale-hint"]')).toBeNull();
+
+    // Alterar trust root ativo torna o veredito obsoleto (selectedIsStale === true)
+    await act(async () => {
+      setTrustRoot('["ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]');
+    });
+
+    const staleHint = container.querySelector('[data-testid="gguf-export-stale-hint"]');
+    expect(staleHint).not.toBeNull();
+    expect(staleHint?.textContent).toContain(PT_BR.app.ggufWorkbench.exportStaleHint);
+
+    expect(jsonBtn()?.disabled).toBe(true);
+    expect(csvBtn()?.disabled).toBe(true);
+    expect(sarifBtn()?.disabled).toBe(true);
+    expect(jsonBtn()?.getAttribute('aria-describedby')).toBe(staleHint?.id);
+    expect(csvBtn()?.getAttribute('aria-describedby')).toBe(staleHint?.id);
+    expect(sarifBtn()?.getAttribute('aria-describedby')).toBe(staleHint?.id);
+
+    // Cliques nos botões bloqueados não disparam nenhum download
+    click(jsonBtn() as HTMLElement);
+    click(csvBtn() as HTMLElement);
+    click(sarifBtn() as HTMLElement);
+    expect(downloadJsonSpy).not.toHaveBeenCalled();
+    expect(downloadCsvSpy).not.toHaveBeenCalled();
+    expect(downloadSarifSpy).not.toHaveBeenCalled();
+
+    // Reverificar na aba de atestação limpa o estado stale e reabilita exportações
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLElement);
+    const reverifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reverify-gguf-attestation"]',
+    );
+    expect(reverifyBtn).not.toBeNull();
+    click(reverifyBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-export-stale-hint"]') === null,
+    );
+
+    expect(jsonBtn()?.disabled).toBe(false);
+    expect(csvBtn()?.disabled).toBe(false);
+    expect(sarifBtn()?.disabled).toBe(false);
+
+    click(jsonBtn() as HTMLElement);
+    click(csvBtn() as HTMLElement);
+    click(sarifBtn() as HTMLElement);
+    expect(downloadJsonSpy).toHaveBeenCalledTimes(1);
+    expect(downloadCsvSpy).toHaveBeenCalledTimes(1);
+    expect(downloadSarifSpy).toHaveBeenCalledTimes(1);
   });
 });

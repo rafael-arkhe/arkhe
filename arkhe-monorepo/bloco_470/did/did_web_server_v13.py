@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import dns.rdatatype
@@ -244,8 +244,8 @@ class DIDWebManager:
             "authentication": [f"{did}#key-1"],
             "assertionMethod": [f"{did}#key-1"],
             "service": services or [],
-            "created": datetime.now(timezone.utc).isoformat(),
-            "updated": datetime.now(timezone.utc).isoformat(),
+            "created": datetime.now(UTC).isoformat(),
+            "updated": datetime.now(UTC).isoformat(),
         }
 
     @staticmethod

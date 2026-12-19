@@ -315,6 +315,7 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
         ("kernel_contraction_factor", 0.9000001, "precisão de 6 casas decimais"),
         ("kernel_max_safety_drop", 0.0, "kernel_max_safety_drop"),
         ("kernel_max_safety_drop", 0.15, "envelope de 1/4 da margem de segurança"),
+        ("kernel_max_safety_drop", 0.050001, "envelope de 1/4 da margem de segurança"),
         ("kernel_max_safety_drop", 0.31, "kernel_max_safety_drop"),
         ("kernel_max_safety_drop", 0.0500001, "precisão de 6 casas decimais"),
         ("kernel_max_utility_drop", 0.0, "kernel_max_utility_drop"),

@@ -29,7 +29,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, IntEnum
 from functools import wraps
 from typing import Any
@@ -253,7 +253,7 @@ class AgentFieldBridge:
                 "prompt": prompt,
                 "result": result_text,
                 "model": model_id,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
         latency = (time.time() - start) * 1000
@@ -290,7 +290,7 @@ class AgentFieldBridge:
 
         self.call_history.append(
             {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "job_id": job_id,
                 "model": model_id,
                 "seal": job_result.seal,
@@ -391,7 +391,7 @@ class AgentFieldBridge:
         if value is not None:
             self.memory_cache[key] = {
                 "value": value,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "scope": "shared",
             }
         entry = self.memory_cache.get(key)

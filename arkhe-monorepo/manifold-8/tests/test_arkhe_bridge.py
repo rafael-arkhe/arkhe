@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -61,7 +61,7 @@ class TestArkheBridge:
     def test_roquo_job_submission(self):
         payload = {
             "test_data": [1, 2, 3, 4, 5],
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         result = self.bridge.submit_job_to_roquo(
             payload, priority=ArkhePriority.HIGH, timeout_seconds=60
@@ -72,7 +72,7 @@ class TestArkheBridge:
     def test_glass5d_write_read(self):
         test_data = {
             "message": "Hello Arkhe",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "test_id": "integration_test_001",
         }
         write_result = self.bridge.write_to_glass5d(
@@ -123,7 +123,7 @@ class TestArkheBridge:
         result = self.bridge.process_engram(
             raw_data=payload,
             signal=np.array([statement.emotional_charge] * 100),
-            dataset_name=f"verbal_engram_{datetime.now(timezone.utc).strftime('%Y%m%d')}",
+            dataset_name=f"verbal_engram_{datetime.now(UTC).strftime('%Y%m%d')}",
             validate_topology=True,
             wait_for_roquo=False,
         )
