@@ -902,6 +902,42 @@ export async function installPrebuiltWasm(options = {}) {
   }
 }
 
+function buildLocalCargoEnv(baseEnv = process.env) {
+  const { RUSTFLAGS: rustflags, ...restEnv } = baseEnv;
+  const flags = [];
+
+  if (restEnv.CARGO_ENCODED_RUSTFLAGS) {
+    flags.push(...restEnv.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean));
+  } else if (rustflags) {
+    flags.push(...rustflags.trim().split(/\s+/).filter(Boolean));
+  }
+
+  const cargoHome = restEnv.CARGO_HOME?.trim() || path.join(os.homedir(), '.cargo');
+  const cargoRegistrySrc = path.join(cargoHome, 'registry', 'src');
+
+  flags.push(`--remap-path-prefix=${cargoHome}=/h`);
+  flags.push(`--remap-path-prefix=${cargoRegistrySrc}=/c`);
+
+  if (existsSync(cargoRegistrySrc)) {
+    try {
+      for (const entry of readdirSync(cargoRegistrySrc, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          flags.push(`--remap-path-prefix=${path.join(cargoRegistrySrc, entry.name)}=/c`);
+        }
+      }
+    } catch {
+      // Ignore unreadable registry directory and fall back to base prefix remapping.
+    }
+  }
+
+  flags.push(`--remap-path-prefix=${REPO_ROOT}=.`);
+
+  return {
+    ...restEnv,
+    CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'),
+  };
+}
+
 function buildLocalWasm(manifest, { force }) {
   if (!existsSync(WORKSPACE_CARGO_TOML_PATH) || !existsSync(CRATE_DIR)) {
     fail(
@@ -939,7 +975,7 @@ function buildLocalWasm(manifest, { force }) {
       '-p',
       CRATE_NAME,
     ],
-    { cwd: REPO_ROOT },
+    { cwd: REPO_ROOT, env: buildLocalCargoEnv() },
   );
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
