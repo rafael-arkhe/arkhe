@@ -22,7 +22,12 @@ use std::sync::Mutex;
 mod cli_l10n;
 
 use anyhow::{bail, Context, Result};
+use arkhe_cli::json_contract::{
+    classify_io_error_kind, raw_args_want_json, CliError, CliErrorCode, CliExitCode,
+    CliJsonEnvelope,
+};
 use arkhe_l10n::Locale;
+use clap::error::ErrorKind as ClapErrorKind;
 use clap::{
     Args, Command as ClapCommand, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
 };
@@ -41,10 +46,6 @@ use arkhe_verify::{
     OvbArtifactSpec, OvbBundleSpec, OvbCustomBundleSpec, OvbPolicySpec, OvbReceiptSpec, OvbSigner,
     OvbVerificationReport, SarifBundleOutcome, TrustRoot, WitnessJson, BLAKE3_LEN,
 };
-
-const EXIT_OK: u8 = 0;
-const EXIT_FAIL: u8 = 1;
-const EXIT_INPUT: u8 = 2;
 
 /// Cabeçalho mínimo válido de módulo WebAssembly (`\0asm` v1) usado quando
 /// nenhum módulo WASM customizado é fornecido ao empacotar `.ovb`.
@@ -147,6 +148,9 @@ struct ExportOvbArgs {
     /// Semente determinística para geração das chaves e recibos no modo demo
     #[arg(long, default_value_t = 2026)]
     seed: u64,
+    /// Emite saída estruturada em JSON
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -173,6 +177,9 @@ enum Commands {
         /// Sobrescreve um trust root já existente no diretório local
         #[arg(long)]
         force: bool,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema
     Keygen {
@@ -185,6 +192,9 @@ enum Commands {
         /// Sobrescreve arquivos de chave já existentes (use apenas quando a substituição for intencional)
         #[arg(long, default_value_t = false)]
         force: bool,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65
     PackOvb {
@@ -200,6 +210,9 @@ enum Commands {
         /// Caminho de saída do arquivo .ovb
         #[arg(short, long)]
         output: PathBuf,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR
     ExportOvb(ExportOvbArgs),
@@ -240,6 +253,8 @@ enum Commands {
         output: PathBuf,
         #[arg(long, default_value_t = 3)]
         receipt: usize,
+        #[arg(long)]
+        json: bool,
     },
     /// Verifica um ou mais pacotes de release (.ovb) — alias operacional de verify-ovb
     #[command(hide = true)]
@@ -303,11 +318,22 @@ enum Commands {
         output: Option<PathBuf>,
     },
     #[command(hide = true)]
-    Blake3 { file: PathBuf },
+    Blake3 {
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     #[command(hide = true)]
-    Sha256 { file: PathBuf },
+    Sha256 {
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     #[command(hide = true)]
-    Info,
+    Info {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -332,6 +358,8 @@ enum VerifyCommands {
         output: PathBuf,
         #[arg(long, default_value_t = 3)]
         receipt: usize,
+        #[arg(long)]
+        json: bool,
     },
     #[command(alias = "verify-release")]
     Release(VerifyOvbArgs),
@@ -392,11 +420,18 @@ enum VerifyCommands {
     },
     Blake3 {
         file: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
     Sha256 {
         file: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
-    Info,
+    Info {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -539,6 +574,9 @@ enum TrustRootCommands {
         /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
         #[arg(long = "trust-root")]
         trust_root: Option<PathBuf>,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Remove uma ou mais chaves públicas (hex, arquivo `.pub` ou impressão digital curta) do trust root local
     #[command(alias = "rm")]
@@ -569,6 +607,9 @@ enum TrustRootCommands {
         /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
         #[arg(long = "trust-root")]
         trust_root: Option<PathBuf>,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Ativa um perfil nomeado de $ARKHE_HOME/trust-roots/<PROFILE>.json como trust root ativo
     #[command(alias = "switch")]
@@ -576,6 +617,9 @@ enum TrustRootCommands {
         /// Nome do perfil em $ARKHE_HOME/trust-roots/ (sem extensão `.json`)
         #[arg(value_name = "PROFILE")]
         profile: String,
+        /// Emite saída estruturada em JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -778,6 +822,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
 fn wants_json(cmd: &Commands) -> bool {
     match cmd {
         Commands::Oracle(o) => o.json,
+        Commands::ExportOvb(args)
+        | Commands::Verify {
+            command: VerifyCommands::ExportOvb(args),
+        } => args.json,
         Commands::Verify {
             command:
                 VerifyCommands::Ovb(args)
@@ -790,117 +838,226 @@ fn wants_json(cmd: &Commands) -> bool {
         Commands::Verify {
             command:
                 VerifyCommands::InspectOvb { json, .. }
+                | VerifyCommands::TamperOvb { json, .. }
                 | VerifyCommands::Attestation { json, .. }
                 | VerifyCommands::Absence { json, .. }
                 | VerifyCommands::Cosignatures { json, .. }
                 | VerifyCommands::Gguf { json, .. }
-                | VerifyCommands::InspectGguf { json, .. },
+                | VerifyCommands::InspectGguf { json, .. }
+                | VerifyCommands::Blake3 { json, .. }
+                | VerifyCommands::Sha256 { json, .. }
+                | VerifyCommands::Info { json },
         }
+        | Commands::Init { json, .. }
+        | Commands::Keygen { json, .. }
+        | Commands::PackOvb { json, .. }
         | Commands::InspectOvb { json, .. }
+        | Commands::TamperOvb { json, .. }
         | Commands::VerifyAttestation { json, .. }
         | Commands::VerifyAbsence { json, .. }
         | Commands::VerifyCosignatures { json, .. }
         | Commands::VerifyGguf { json, .. }
         | Commands::InspectGguf { json, .. }
+        | Commands::Blake3 { json, .. }
+        | Commands::Sha256 { json, .. }
+        | Commands::Info { json }
         | Commands::TrustRoot {
-            command: TrustRootCommands::Inspect { json, .. } | TrustRootCommands::List { json },
+            command:
+                TrustRootCommands::Inspect { json, .. }
+                | TrustRootCommands::List { json }
+                | TrustRootCommands::Add { json, .. }
+                | TrustRootCommands::Remove { json, .. }
+                | TrustRootCommands::Use { json, .. },
         } => *json,
-        _ => false,
+        Commands::Release(_) | Commands::Tui(_) | Commands::Completion { .. } => false,
     }
+}
+
+enum DispatchOutcome {
+    Contract(CliExitCode),
+    Subprocess(ExitCode),
+}
+
+fn classify_anyhow_error(err: &anyhow::Error) -> CliErrorCode {
+    for cause in err.chain() {
+        if let Some(cli_err) = cause.downcast_ref::<CliError>() {
+            return cli_err.code();
+        }
+        if let Some(io_err) = cause.downcast_ref::<io::Error>() {
+            return classify_io_error_kind(io_err.kind());
+        }
+    }
+    CliErrorCode::InvalidInput
+}
+
+fn emit_json_error(error_code: CliErrorCode, message: impl Into<String>) {
+    let message = message.into();
+    let envelope = CliJsonEnvelope::<serde_json::Value>::error(error_code, message.clone());
+    if let Ok(rendered) = serde_json::to_string_pretty(&envelope) {
+        eprintln!("{rendered}");
+    } else {
+        eprintln!("arkhe: {message}");
+    }
+}
+
+fn emit_json_ok<T: Serialize>(data: T) -> Result<()> {
+    let envelope = CliJsonEnvelope::ok(data);
+    println!("{}", serde_json::to_string_pretty(&envelope)?);
+    Ok(())
+}
+
+fn emit_cli_error(json_errors: bool, error_code: CliErrorCode, message: &str) -> ExitCode {
+    if json_errors {
+        emit_json_error(error_code, message);
+    } else {
+        eprintln!("arkhe: {message}");
+    }
+    error_code.exit_code().into_exit_code()
 }
 
 fn main() -> ExitCode {
     let locale = Locale::from_env();
-    let matches = build_localized_command(locale).get_matches();
+    let raw_json_requested = raw_args_want_json(env::args_os());
+    let matches = match build_localized_command(locale).try_get_matches() {
+        Ok(m) => m,
+        Err(e) => {
+            if matches!(
+                e.kind(),
+                ClapErrorKind::DisplayHelp | ClapErrorKind::DisplayVersion
+            ) {
+                let _ = e.print();
+                return CliExitCode::Ok.into_exit_code();
+            }
+            if raw_json_requested {
+                emit_json_error(CliErrorCode::InvalidArguments, e.to_string().trim());
+            } else {
+                let _ = e.print();
+            }
+            return CliExitCode::InvalidInput.into_exit_code();
+        }
+    };
     let cli = match Cli::from_arg_matches(&matches) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("arkhe: {e}");
-            return ExitCode::from(EXIT_INPUT);
+            return emit_cli_error(
+                raw_json_requested,
+                CliErrorCode::InvalidArguments,
+                e.to_string().trim(),
+            );
         }
     };
-    let json_errors = wants_json(&cli.command);
+    let json_errors = raw_json_requested || wants_json(&cli.command);
     match run(cli.command, locale) {
-        Ok(code) => code,
-        Err(err) => {
-            if json_errors {
-                let payload = serde_json::json!({
-                    "ok": false,
-                    "error": format!("{err:#}"),
-                });
-                if let Ok(s) = serde_json::to_string_pretty(&payload) {
-                    eprintln!("{s}");
-                } else {
-                    eprintln!("arkhe: {err:#}");
-                }
-            } else {
-                eprintln!("arkhe: {err:#}");
+        Ok(DispatchOutcome::Contract(exit_code)) => {
+            if json_errors && exit_code == CliExitCode::VerificationFailed {
+                emit_json_error(
+                    CliErrorCode::VerificationFailed,
+                    t_for(locale, "verify.status.failed"),
+                );
             }
-            ExitCode::from(EXIT_INPUT)
+            exit_code.into_exit_code()
+        }
+        Ok(DispatchOutcome::Subprocess(code)) => code,
+        Err(err) => {
+            let error_code = classify_anyhow_error(&err);
+            emit_cli_error(json_errors, error_code, &format!("{err:#}"))
         }
     }
 }
 
-fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
+fn run(command: Commands, locale: Locale) -> Result<DispatchOutcome> {
     match command {
-        Commands::Verify { command } => run_verify(command, locale),
-        Commands::Oracle(args) => run_oracle(args, locale),
-        Commands::Release(args) => run_release(args, locale),
-        Commands::Tui(args) => run_tui(args, locale),
+        Commands::Verify { command } => Ok(DispatchOutcome::Contract(run_verify(command, locale)?)),
+        Commands::Oracle(args) => Ok(DispatchOutcome::Subprocess(run_oracle(args, locale)?)),
+        Commands::Release(args) => Ok(DispatchOutcome::Subprocess(run_release(args, locale)?)),
+        Commands::Tui(args) => Ok(DispatchOutcome::Subprocess(run_tui(args, locale)?)),
         Commands::Init {
             trust_root,
             public_keys,
             force,
-        } => run_init(trust_root.as_deref(), &public_keys, force, locale),
-        Commands::Completion { shell } => run_completion(shell, locale),
-        Commands::TrustRoot { command } => run_trust_root(command, locale),
-        Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false, locale),
-        Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false, locale),
-        Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
+            json,
+        } => Ok(DispatchOutcome::Contract(run_init(
+            trust_root.as_deref(),
+            &public_keys,
+            force,
+            json,
+            locale,
+        )?)),
+        Commands::Completion { shell } => {
+            Ok(DispatchOutcome::Contract(run_completion(shell, locale)?))
+        }
+        Commands::TrustRoot { command } => {
+            Ok(DispatchOutcome::Contract(run_trust_root(command, locale)?))
+        }
+        Commands::VerifyOvb(args) => Ok(DispatchOutcome::Contract(run_verify_ovb_batch(
+            &args, false, locale,
+        )?)),
+        Commands::VerifyRelease(args) => Ok(DispatchOutcome::Contract(run_verify_ovb_batch(
+            &args, false, locale,
+        )?)),
+        Commands::VerifyCustody(args) => Ok(DispatchOutcome::Contract(run_verify_ovb_batch(
+            &args, true, locale,
+        )?)),
         Commands::InspectOvb {
             bundle,
             trust_root,
             allow_untrusted_signer,
             json,
             output,
-        } => run_inspect_ovb(
+        } => Ok(DispatchOutcome::Contract(run_inspect_ovb(
             &bundle,
             json,
             trust_root.as_deref(),
             allow_untrusted_signer,
             output.as_deref(),
             locale,
-        ),
+        )?)),
         Commands::Keygen {
             output_key,
             output_pub,
             force,
-        } => run_keygen(&output_key, &output_pub, force, locale),
-        Commands::ExportOvb(args) => run_export_ovb(&args, locale),
+            json,
+        } => Ok(DispatchOutcome::Contract(run_keygen(
+            &output_key,
+            &output_pub,
+            force,
+            json,
+            locale,
+        )?)),
+        Commands::ExportOvb(args) => Ok(DispatchOutcome::Contract(run_export_ovb(&args, locale)?)),
         Commands::PackOvb {
             artifacts,
             signing_key,
             policy,
             output,
-        } => run_pack_ovb(&artifacts, &signing_key, policy.as_deref(), &output),
+            json,
+        } => Ok(DispatchOutcome::Contract(run_pack_ovb(
+            &artifacts,
+            &signing_key,
+            policy.as_deref(),
+            &output,
+            json,
+        )?)),
         Commands::TamperOvb {
             input,
             output,
             receipt,
-        } => run_verify(
+            json,
+        } => Ok(DispatchOutcome::Contract(run_verify(
             VerifyCommands::TamperOvb {
                 input,
                 output,
                 receipt,
+                json,
             },
             locale,
-        ),
+        )?)),
         Commands::VerifyAttestation {
             attestation,
             trust_root,
             json,
             output,
-        } => run_verify(
+        } => Ok(DispatchOutcome::Contract(run_verify(
             VerifyCommands::Attestation {
                 attestation,
                 trust_root,
@@ -908,13 +1065,13 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
                 output,
             },
             locale,
-        ),
+        )?)),
         Commands::VerifyAbsence {
             attestation,
             trust_root,
             json,
             output,
-        } => run_verify(
+        } => Ok(DispatchOutcome::Contract(run_verify(
             VerifyCommands::Absence {
                 attestation,
                 trust_root,
@@ -922,7 +1079,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
                 output,
             },
             locale,
-        ),
+        )?)),
         Commands::VerifyCosignatures {
             witnesses,
             subject,
@@ -930,7 +1087,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             threshold,
             json,
             output,
-        } => run_verify(
+        } => Ok(DispatchOutcome::Contract(run_verify(
             VerifyCommands::Cosignatures {
                 witnesses,
                 subject,
@@ -940,14 +1097,14 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
                 output,
             },
             locale,
-        ),
+        )?)),
         Commands::VerifyGguf {
             file,
             manifest,
             trust_root,
             json,
             output,
-        } => run_verify(
+        } => Ok(DispatchOutcome::Contract(run_verify(
             VerifyCommands::Gguf {
                 file,
                 manifest,
@@ -956,13 +1113,23 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
                 output,
             },
             locale,
-        ),
-        Commands::InspectGguf { file, json, output } => {
-            run_verify(VerifyCommands::InspectGguf { file, json, output }, locale)
-        }
-        Commands::Blake3 { file } => run_verify(VerifyCommands::Blake3 { file }, locale),
-        Commands::Sha256 { file } => run_verify(VerifyCommands::Sha256 { file }, locale),
-        Commands::Info => run_verify(VerifyCommands::Info, locale),
+        )?)),
+        Commands::InspectGguf { file, json, output } => Ok(DispatchOutcome::Contract(run_verify(
+            VerifyCommands::InspectGguf { file, json, output },
+            locale,
+        )?)),
+        Commands::Blake3 { file, json } => Ok(DispatchOutcome::Contract(run_verify(
+            VerifyCommands::Blake3 { file, json },
+            locale,
+        )?)),
+        Commands::Sha256 { file, json } => Ok(DispatchOutcome::Contract(run_verify(
+            VerifyCommands::Sha256 { file, json },
+            locale,
+        )?)),
+        Commands::Info { json } => Ok(DispatchOutcome::Contract(run_verify(
+            VerifyCommands::Info { json },
+            locale,
+        )?)),
     }
 }
 
@@ -981,8 +1148,8 @@ fn dispatch_subprocess(bin: &Path, args: &[OsString], locale: Locale) -> Result<
         .args(args)
         .status()
         .map_err(|err| {
-            anyhow::anyhow!(
-                "{}",
+            CliError::new(
+                CliErrorCode::HelperExecutionFailed,
                 t_fmt_for(
                     locale,
                     "cli.err.spawn_helper",
@@ -990,13 +1157,17 @@ fn dispatch_subprocess(bin: &Path, args: &[OsString], locale: Locale) -> Result<
                         ("bin", &bin.display().to_string()),
                         ("detail", &err.to_string()),
                     ],
-                )
+                ),
             )
         })?;
     let code = status
         .code()
         .and_then(|c| u8::try_from(c).ok())
-        .unwrap_or(if status.success() { EXIT_OK } else { EXIT_FAIL });
+        .unwrap_or(if status.success() {
+            CliExitCode::Ok.as_u8()
+        } else {
+            CliExitCode::VerificationFailed.as_u8()
+        });
     Ok(ExitCode::from(code))
 }
 
@@ -1128,7 +1299,7 @@ fn run_tui(args: TuiArgs, locale: Locale) -> Result<ExitCode> {
     dispatch_subprocess(&bin, &args.args, locale)
 }
 
-fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
+fn run_verify(command: VerifyCommands, locale: Locale) -> Result<CliExitCode> {
     match command {
         VerifyCommands::Ovb(args) => run_verify_ovb_batch(&args, false, locale),
         VerifyCommands::Release(args) => run_verify_ovb_batch(&args, false, locale),
@@ -1152,6 +1323,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
             input,
             output,
             receipt,
+            json,
         } => {
             let bytes = fs::read(&input).with_context(|| {
                 t_fmt_for(
@@ -1173,19 +1345,26 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                     &[("path", &output.display().to_string())],
                 )
             })?;
-            let receipt_num = receipt.to_string();
-            println!(
-                "{}",
-                t_fmt_for(
-                    locale,
-                    "cli.out.ovb_tampered",
-                    &[
-                        ("path", &output.display().to_string()),
-                        ("receipt", &receipt_num),
-                    ],
-                )
-            );
-            Ok(ExitCode::from(EXIT_OK))
+            if json {
+                emit_json_ok(serde_json::json!({
+                    "output": output.display().to_string(),
+                    "receipt": receipt,
+                }))?;
+            } else {
+                let receipt_num = receipt.to_string();
+                println!(
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "cli.out.ovb_tampered",
+                        &[
+                            ("path", &output.display().to_string()),
+                            ("receipt", &receipt_num),
+                        ],
+                    )
+                );
+            }
+            Ok(CliExitCode::Ok)
         }
         VerifyCommands::Attestation {
             attestation,
@@ -1251,7 +1430,11 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                 buf
             };
             write_output(output.as_deref(), &rendered, locale)?;
-            Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+            Ok(if report.ok {
+                CliExitCode::Ok
+            } else {
+                CliExitCode::VerificationFailed
+            })
         }
         VerifyCommands::Gguf {
             file,
@@ -1270,12 +1453,21 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
         VerifyCommands::InspectGguf { file, json, output } => {
             run_inspect_gguf(&file, json, output.as_deref(), locale)
         }
-        VerifyCommands::Blake3 { file } => {
+        VerifyCommands::Blake3 { file, json } => {
             let bytes = read_input_bytes(&file, locale)?;
-            println!("{}  {}", blake3_hex(&bytes), file.display());
-            Ok(ExitCode::from(EXIT_OK))
+            let digest = blake3_hex(&bytes);
+            if json {
+                emit_json_ok(serde_json::json!({
+                    "algorithm": "blake3",
+                    "digest": digest,
+                    "file": file.display().to_string(),
+                }))?;
+            } else {
+                println!("{digest}  {}", file.display());
+            }
+            Ok(CliExitCode::Ok)
         }
-        VerifyCommands::Sha256 { file } => {
+        VerifyCommands::Sha256 { file, json } => {
             let digest = if is_stdin_path(&file) {
                 let stdin = io::stdin();
                 model_digest_reader(BufReader::new(stdin.lock()))
@@ -1296,21 +1488,37 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                     )
                 })?
             };
-            println!("{digest}  {}", file.display());
-            Ok(ExitCode::from(EXIT_OK))
+            if json {
+                emit_json_ok(serde_json::json!({
+                    "algorithm": "sha256",
+                    "digest": digest,
+                    "file": file.display().to_string(),
+                }))?;
+            } else {
+                println!("{digest}  {}", file.display());
+            }
+            Ok(CliExitCode::Ok)
         }
-        VerifyCommands::Info => {
-            println!(
-                "{}",
-                t_fmt_for(
-                    locale,
-                    "cli.out.info_version",
-                    &[("version", env!("CARGO_PKG_VERSION"))],
-                )
-            );
-            println!("{}", t_for(locale, "cli.out.info_core"));
-            println!("{}", t_for(locale, "cli.out.info_primitives"));
-            Ok(ExitCode::from(EXIT_OK))
+        VerifyCommands::Info { json } => {
+            if json {
+                emit_json_ok(serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "core": t_for(locale, "cli.out.info_core"),
+                    "primitives": t_for(locale, "cli.out.info_primitives"),
+                }))?;
+            } else {
+                println!(
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "cli.out.info_version",
+                        &[("version", env!("CARGO_PKG_VERSION"))],
+                    )
+                );
+                println!("{}", t_for(locale, "cli.out.info_core"));
+                println!("{}", t_for(locale, "cli.out.info_primitives"));
+            }
+            Ok(CliExitCode::Ok)
         }
     }
 }
@@ -1320,7 +1528,8 @@ fn run_pack_ovb(
     signing_key: &Path,
     policy: Option<&Path>,
     output: &Path,
-) -> Result<ExitCode> {
+    json: bool,
+) -> Result<CliExitCode> {
     let sk_bytes = fs::read(signing_key).with_context(|| {
         format!(
             "não foi possível ler a chave de assinatura `{}`",
@@ -1369,21 +1578,37 @@ fn run_pack_ovb(
         .public_key_bytes();
     let self_trust_root = trust_root_for_public_key(&signer_pk)?;
     let report = verify_ovb_bundle_with_trust_root(&bytes, Some(&self_trust_root));
-    println!(
-        "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
-        output.display(),
-        bytes.len(),
-        report.metadata.receipt_count,
-        report.passed_checks,
-        report.total_checks
-    );
-    if let Some(id) = &report.metadata.bundle_id {
-        println!("Bundle ID: blake3:{id}");
+    if json {
+        emit_json_ok(serde_json::json!({
+            "path": output.display().to_string(),
+            "bytes": bytes.len(),
+            "receipt_count": report.metadata.receipt_count,
+            "passed_checks": report.passed_checks,
+            "total_checks": report.total_checks,
+            "bundle_id": report.metadata.bundle_id,
+            "mmr_root": report.metadata.mmr_root,
+        }))?;
+    } else {
+        println!(
+            "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
+            output.display(),
+            bytes.len(),
+            report.metadata.receipt_count,
+            report.passed_checks,
+            report.total_checks
+        );
+        if let Some(id) = &report.metadata.bundle_id {
+            println!("Bundle ID: blake3:{id}");
+        }
+        if let Some(root) = &report.metadata.mmr_root {
+            println!("Raiz MMR:  mmr:{root}");
+        }
     }
-    if let Some(root) = &report.metadata.mmr_root {
-        println!("Raiz MMR:  mmr:{root}");
-    }
-    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+    Ok(if report.ok {
+        CliExitCode::Ok
+    } else {
+        CliExitCode::VerificationFailed
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1424,8 +1649,9 @@ fn run_keygen(
     output_key: &Path,
     output_pub: &Path,
     force: bool,
+    json: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let signer = LocalMlDsa65Signer::generate().map_err(|e| {
         let err = e.to_string();
         anyhow::anyhow!(t_fmt_for(
@@ -1439,47 +1665,71 @@ fn run_keygen(
         .map_err(|e| {
             let err = e.to_string();
             let rendered = t_fmt_for(locale, "cli.err.keygen_save", &[("error", &err)]);
-            if rendered == "cli.err.keygen_save" || !rendered.contains(&err) {
-                anyhow::anyhow!("falha ao salvar par de chaves: {err}")
+            let msg = if rendered == "cli.err.keygen_save" || !rendered.contains(&err) {
+                format!("falha ao salvar par de chaves: {err}")
             } else {
-                anyhow::anyhow!(rendered)
-            }
+                rendered
+            };
+            let code = if !force && (output_key.exists() || output_pub.exists()) {
+                CliErrorCode::AlreadyExists
+            } else {
+                CliErrorCode::IoError
+            };
+            CliError::new(code, msg)
         })?;
     let pub_hex = signer.public_key_hex();
     let fingerprint = format!("{}…{}", &pub_hex[..8], &pub_hex[pub_hex.len() - 8..]);
     let key_disp = output_key.display().to_string();
     let pub_disp = output_pub.display().to_string();
-    println!("{}", t_for(locale, "cli.out.keygen_title"));
-    println!(
-        "{}",
-        t_fmt_for(locale, "cli.out.keygen_priv", &[("path", &key_disp)])
-    );
-    println!(
-        "{}",
-        t_fmt_for(locale, "cli.out.keygen_pub", &[("path", &pub_disp)])
-    );
-    println!(
-        "{}",
-        t_fmt_for(locale, "cli.out.keygen_fp", &[("fp", &fingerprint)])
-    );
-    Ok(ExitCode::from(EXIT_OK))
+    if json {
+        emit_json_ok(serde_json::json!({
+            "output_key": key_disp,
+            "output_pub": pub_disp,
+            "fingerprint": fingerprint,
+        }))?;
+    } else {
+        println!("{}", t_for(locale, "cli.out.keygen_title"));
+        println!(
+            "{}",
+            t_fmt_for(locale, "cli.out.keygen_priv", &[("path", &key_disp)])
+        );
+        println!(
+            "{}",
+            t_fmt_for(locale, "cli.out.keygen_pub", &[("path", &pub_disp)])
+        );
+        println!(
+            "{}",
+            t_fmt_for(locale, "cli.out.keygen_fp", &[("fp", &fingerprint)])
+        );
+    }
+    Ok(CliExitCode::Ok)
 }
 
 fn resolve_signer(spec: &str, locale: Locale) -> Result<Box<dyn OvbSigner>> {
     if let Some(path_str) = spec.strip_prefix("file:") {
-        let signer = LocalMlDsa65Signer::load_from_file(Path::new(path_str)).map_err(|e| {
+        let key_path = Path::new(path_str);
+        let signer = LocalMlDsa65Signer::load_from_file(key_path).map_err(|e| {
             let err = e.to_string();
-            anyhow::anyhow!(t_fmt_for(
+            let msg = t_fmt_for(
                 locale,
                 "cli.err.signer_load",
-                &[("spec", spec), ("error", &err)]
-            ))
+                &[("spec", spec), ("error", &err)],
+            );
+            let code = if !key_path.exists() {
+                CliErrorCode::FileNotFound
+            } else {
+                CliErrorCode::InvalidInput
+            };
+            CliError::new(code, msg)
         })?;
         return Ok(Box::new(signer));
     }
     if let Some(var_name) = spec.strip_prefix("env:") {
-        let val = std::env::var(var_name).with_context(|| {
-            t_fmt_for(locale, "cli.err.signer_env_missing", &[("var", var_name)])
+        let val = std::env::var(var_name).map_err(|_| {
+            CliError::new(
+                CliErrorCode::EnvironmentError,
+                t_fmt_for(locale, "cli.err.signer_env_missing", &[("var", var_name)]),
+            )
         })?;
         let signer = LocalMlDsa65Signer::from_pem_or_hex(&val).map_err(|e| {
             let err = e.to_string();
@@ -1505,13 +1755,20 @@ fn resolve_signer(spec: &str, locale: Locale) -> Result<Box<dyn OvbSigner>> {
     }
 
     // Caminho direto para arquivo de chave local (ex.: --signer signer.key).
-    let signer = LocalMlDsa65Signer::load_from_file(Path::new(spec)).map_err(|e| {
+    let key_path = Path::new(spec);
+    let signer = LocalMlDsa65Signer::load_from_file(key_path).map_err(|e| {
         let err = e.to_string();
-        anyhow::anyhow!(t_fmt_for(
+        let msg = t_fmt_for(
             locale,
             "cli.err.signer_key_file",
-            &[("spec", spec), ("error", &err)]
-        ))
+            &[("spec", spec), ("error", &err)],
+        );
+        let code = if !key_path.exists() {
+            CliErrorCode::FileNotFound
+        } else {
+            CliErrorCode::InvalidInput
+        };
+        CliError::new(code, msg)
     })?;
     Ok(Box::new(signer))
 }
@@ -1666,7 +1923,7 @@ fn build_spec_from_cli(
     })
 }
 
-fn run_export_ovb(args: &ExportOvbArgs, locale: Locale) -> Result<ExitCode> {
+fn run_export_ovb(args: &ExportOvbArgs, locale: Locale) -> Result<CliExitCode> {
     let output = args.output.as_path();
     let manifest = args.manifest.as_deref();
     let cli_artifacts = args.artifacts.as_slice();
@@ -1793,34 +2050,50 @@ fn run_export_ovb(args: &ExportOvbArgs, locale: Locale) -> Result<ExitCode> {
     fs::write(output, &bytes)
         .with_context(|| t_fmt_for(locale, "cli.err.write_bundle", &[("path", &output_disp)]))?;
     let report = verify_ovb_bundle_with_trust_root(&bytes, Some(&self_trust_root));
-    let len_str = bytes.len().to_string();
-    let rec_str = report.metadata.receipt_count.to_string();
-    let passed_str = report.passed_checks.to_string();
-    let total_str = report.total_checks.to_string();
-    println!(
-        "{}",
-        t_fmt_for(
-            locale,
-            "cli.out.ovb_exported",
-            &[
-                ("path", &output_disp),
-                ("bytes", &len_str),
-                ("receipts", &rec_str),
-                ("passed", &passed_str),
-                ("total", &total_str),
-            ],
-        )
-    );
-    if let Some(id) = &report.metadata.bundle_id {
-        println!("Bundle ID: blake3:{id}");
-    }
-    if let Some(root) = &report.metadata.mmr_root {
+    if args.json {
+        emit_json_ok(serde_json::json!({
+            "path": output_disp,
+            "bytes": bytes.len(),
+            "receipt_count": report.metadata.receipt_count,
+            "passed_checks": report.passed_checks,
+            "total_checks": report.total_checks,
+            "bundle_id": report.metadata.bundle_id,
+            "mmr_root": report.metadata.mmr_root,
+        }))?;
+    } else {
+        let len_str = bytes.len().to_string();
+        let rec_str = report.metadata.receipt_count.to_string();
+        let passed_str = report.passed_checks.to_string();
+        let total_str = report.total_checks.to_string();
         println!(
             "{}",
-            t_fmt_for(locale, "cli.out.mmr_root", &[("root", root)])
+            t_fmt_for(
+                locale,
+                "cli.out.ovb_exported",
+                &[
+                    ("path", &output_disp),
+                    ("bytes", &len_str),
+                    ("receipts", &rec_str),
+                    ("passed", &passed_str),
+                    ("total", &total_str),
+                ],
+            )
         );
+        if let Some(id) = &report.metadata.bundle_id {
+            println!("Bundle ID: blake3:{id}");
+        }
+        if let Some(root) = &report.metadata.mmr_root {
+            println!(
+                "{}",
+                t_fmt_for(locale, "cli.out.mmr_root", &[("root", root)])
+            );
+        }
     }
-    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+    Ok(if report.ok {
+        CliExitCode::Ok
+    } else {
+        CliExitCode::VerificationFailed
+    })
 }
 
 fn collect_ovb_paths(inputs: &[PathBuf], locale: Locale) -> Result<(Vec<PathBuf>, bool)> {
@@ -2038,14 +2311,14 @@ fn strip_hidden_subcommands(cmd: &ClapCommand, locale: Locale) -> ClapCommand {
     visible
 }
 
-fn run_completion(shell: clap_complete::Shell, locale: Locale) -> Result<ExitCode> {
+fn run_completion(shell: clap_complete::Shell, locale: Locale) -> Result<CliExitCode> {
     let localized = build_localized_command(locale);
     let mut cmd = strip_hidden_subcommands(&localized, locale);
     clap_complete::generate(shell, &mut cmd, "arkhe", &mut io::stdout());
-    Ok(ExitCode::from(EXIT_OK))
+    Ok(CliExitCode::Ok)
 }
 
-fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode> {
+fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<CliExitCode> {
     match command {
         TrustRootCommands::Inspect { trust_root, json } => {
             run_trust_root_inspect(trust_root.as_deref(), json, locale)
@@ -2055,11 +2328,12 @@ fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode
             public_keys,
             keys,
             trust_root,
+            json,
         } => {
             let mut combined = Vec::with_capacity(public_keys.len() + keys.len());
             combined.extend(public_keys);
             combined.extend(keys);
-            run_trust_root_add(&combined, trust_root.as_deref(), locale)
+            run_trust_root_add(&combined, trust_root.as_deref(), json, locale)
         }
         TrustRootCommands::Remove {
             public_keys,
@@ -2067,6 +2341,7 @@ fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode
             fingerprints,
             allow_empty,
             trust_root,
+            json,
         } => {
             let mut combined = Vec::with_capacity(public_keys.len() + keys.len());
             combined.extend(public_keys);
@@ -2076,10 +2351,11 @@ fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode
                 &fingerprints,
                 allow_empty,
                 trust_root.as_deref(),
+                json,
                 locale,
             )
         }
-        TrustRootCommands::Use { profile } => run_trust_root_use(&profile, locale),
+        TrustRootCommands::Use { profile, json } => run_trust_root_use(&profile, json, locale),
     }
 }
 
@@ -2087,23 +2363,27 @@ fn run_trust_root_inspect(
     explicit_path: Option<&Path>,
     json: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let path = match explicit_path {
         Some(p) => p.to_path_buf(),
         None => default_trust_root_path().ok_or_else(|| {
-            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+            CliError::new(
+                CliErrorCode::EnvironmentError,
+                t_for(locale, "cli.trust_root.err.home_unavailable"),
+            )
         })?,
     };
     let path_disp = path.display().to_string();
     if !path.exists() {
-        bail!(
-            "{}",
+        return Err(CliError::new(
+            CliErrorCode::FileNotFound,
             t_fmt_for(
                 locale,
                 "cli.trust_root.err.not_found",
                 &[("path", &path_disp)],
-            )
-        );
+            ),
+        )
+        .into());
     }
 
     let tr = load_trust_root_file(&path, locale)?;
@@ -2148,7 +2428,7 @@ fn run_trust_root_inspect(
             );
         }
     }
-    Ok(ExitCode::from(EXIT_OK))
+    Ok(CliExitCode::Ok)
 }
 
 #[derive(Serialize)]
@@ -2162,12 +2442,18 @@ struct TrustRootProfileSummary {
     error: Option<String>,
 }
 
-fn run_trust_root_list(json: bool, locale: Locale) -> Result<ExitCode> {
+fn run_trust_root_list(json: bool, locale: Locale) -> Result<CliExitCode> {
     let active_path = default_trust_root_path().ok_or_else(|| {
-        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        CliError::new(
+            CliErrorCode::EnvironmentError,
+            t_for(locale, "cli.trust_root.err.home_unavailable"),
+        )
     })?;
     let profiles_dir = default_trust_roots_dir().ok_or_else(|| {
-        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        CliError::new(
+            CliErrorCode::EnvironmentError,
+            t_for(locale, "cli.trust_root.err.home_unavailable"),
+        )
     })?;
     let active_disp = active_path.display().to_string();
     let profiles_dir_disp = profiles_dir.display().to_string();
@@ -2346,14 +2632,15 @@ fn run_trust_root_list(json: bool, locale: Locale) -> Result<ExitCode> {
         }
     }
 
-    Ok(ExitCode::from(EXIT_OK))
+    Ok(CliExitCode::Ok)
 }
 
 fn run_trust_root_add(
     raw_keys: &[String],
     explicit_path: Option<&Path>,
+    json: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     if raw_keys.is_empty() {
         bail!("{}", t_for(locale, "cli.trust_root.err.no_keys"));
     }
@@ -2361,7 +2648,10 @@ fn run_trust_root_add(
     let dest = match explicit_path {
         Some(p) => p.to_path_buf(),
         None => default_trust_root_path().ok_or_else(|| {
-            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+            CliError::new(
+                CliErrorCode::EnvironmentError,
+                t_for(locale, "cli.trust_root.err.home_unavailable"),
+            )
         })?,
     };
     let dest_disp = dest.display().to_string();
@@ -2443,7 +2733,13 @@ fn run_trust_root_add(
     }
 
     let total_str = parsed.len().to_string();
-    if added > 0 || !existed {
+    if json {
+        emit_json_ok(serde_json::json!({
+            "path": dest_disp,
+            "added": added,
+            "total": parsed.len(),
+        }))?;
+    } else if added > 0 || !existed {
         let added_str = added.to_string();
         println!(
             "{}",
@@ -2467,7 +2763,7 @@ fn run_trust_root_add(
             )
         );
     }
-    Ok(ExitCode::from(EXIT_OK))
+    Ok(CliExitCode::Ok)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2612,8 +2908,9 @@ fn run_trust_root_remove(
     raw_fingerprints: &[String],
     allow_empty: bool,
     explicit_path: Option<&Path>,
+    json: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     if raw_keys.is_empty() && raw_fingerprints.is_empty() {
         bail!("{}", t_for(locale, "cli.trust_root.err.no_remove_targets"));
     }
@@ -2621,19 +2918,23 @@ fn run_trust_root_remove(
     let dest = match explicit_path {
         Some(p) => p.to_path_buf(),
         None => default_trust_root_path().ok_or_else(|| {
-            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+            CliError::new(
+                CliErrorCode::EnvironmentError,
+                t_for(locale, "cli.trust_root.err.home_unavailable"),
+            )
         })?,
     };
     let dest_disp = dest.display().to_string();
     if !dest.exists() {
-        bail!(
-            "{}",
+        return Err(CliError::new(
+            CliErrorCode::FileNotFound,
             t_fmt_for(
                 locale,
                 "cli.trust_root.err.not_found",
                 &[("path", &dest_disp)],
-            )
-        );
+            ),
+        )
+        .into());
     }
 
     // Carrega e valida o trust root existente antes de qualquer alteração.
@@ -2752,43 +3053,59 @@ fn run_trust_root_remove(
 
     write_file_atomic(&dest, serialized.as_bytes(), locale)?;
 
-    let removed_str = before_parsed.len().saturating_sub(parsed.len()).to_string();
-    let remaining_str = parsed.len().to_string();
-    println!(
-        "{}",
-        t_fmt_for(
-            locale,
-            "cli.trust_root.out.remove_success",
-            &[
-                ("path", &dest_disp),
-                ("removed", &removed_str),
-                ("remaining", &remaining_str),
-            ],
-        )
-    );
-    Ok(ExitCode::from(EXIT_OK))
+    let removed = before_parsed.len().saturating_sub(parsed.len());
+    if json {
+        emit_json_ok(serde_json::json!({
+            "path": dest_disp,
+            "removed": removed,
+            "remaining": parsed.len(),
+        }))?;
+    } else {
+        let removed_str = removed.to_string();
+        let remaining_str = parsed.len().to_string();
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.remove_success",
+                &[
+                    ("path", &dest_disp),
+                    ("removed", &removed_str),
+                    ("remaining", &remaining_str),
+                ],
+            )
+        );
+    }
+    Ok(CliExitCode::Ok)
 }
 
-fn run_trust_root_use(profile: &str, locale: Locale) -> Result<ExitCode> {
+fn run_trust_root_use(profile: &str, json: bool, locale: Locale) -> Result<CliExitCode> {
     let name = validate_profile_name(profile, locale)?;
     let profiles_dir = default_trust_roots_dir().ok_or_else(|| {
-        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        CliError::new(
+            CliErrorCode::EnvironmentError,
+            t_for(locale, "cli.trust_root.err.home_unavailable"),
+        )
     })?;
     let active_path = default_trust_root_path().ok_or_else(|| {
-        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        CliError::new(
+            CliErrorCode::EnvironmentError,
+            t_for(locale, "cli.trust_root.err.home_unavailable"),
+        )
     })?;
 
     let profile_path = profiles_dir.join(format!("{name}.json"));
     let profile_disp = profile_path.display().to_string();
     if !profile_path.exists() {
-        bail!(
-            "{}",
+        return Err(CliError::new(
+            CliErrorCode::FileNotFound,
             t_fmt_for(
                 locale,
                 "cli.trust_root.err.profile_not_found",
                 &[("profile", name), ("path", &profile_disp)],
-            )
-        );
+            ),
+        )
+        .into());
     }
 
     // Valida o perfil com `load_trust_root_file` antes de substituir o trust root ativo.
@@ -2799,40 +3116,56 @@ fn run_trust_root_use(profile: &str, locale: Locale) -> Result<ExitCode> {
     write_file_atomic(&active_path, &profile_bytes, locale)?;
 
     let active_disp = active_path.display().to_string();
-    let count_str = parsed.len().to_string();
-    println!(
-        "{}",
-        t_fmt_for(
-            locale,
-            "cli.trust_root.out.use_success",
-            &[
-                ("profile", name),
-                ("path", &active_disp),
-                ("count", &count_str),
-            ],
-        )
-    );
-    Ok(ExitCode::from(EXIT_OK))
+    if json {
+        emit_json_ok(serde_json::json!({
+            "profile": name,
+            "path": active_disp,
+            "key_count": parsed.len(),
+        }))?;
+    } else {
+        let count_str = parsed.len().to_string();
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.use_success",
+                &[
+                    ("profile", name),
+                    ("path", &active_disp),
+                    ("count", &count_str),
+                ],
+            )
+        );
+    }
+    Ok(CliExitCode::Ok)
 }
 
 fn run_init(
     trust_root: Option<&Path>,
     public_keys: &[String],
     force: bool,
+    json: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     if trust_root.is_none() && public_keys.is_empty() {
         bail!("informe --trust-root <arquivo> ou --public-key <chave-hex-ou-arquivo>");
     }
 
     let dest = default_trust_root_path().ok_or_else(|| {
-        anyhow::anyhow!("não foi possível determinar o diretório local (defina ARKHE_HOME ou HOME)")
+        CliError::new(
+            CliErrorCode::EnvironmentError,
+            "não foi possível determinar o diretório local (defina ARKHE_HOME ou HOME)",
+        )
     })?;
     if dest.exists() && !force {
-        bail!(
-            "trust root local já existe em `{}` (use --force para sobrescrever)",
-            dest.display()
-        );
+        return Err(CliError::new(
+            CliErrorCode::AlreadyExists,
+            format!(
+                "trust root local já existe em `{}` (use --force para sobrescrever)",
+                dest.display()
+            ),
+        )
+        .into());
     }
 
     let json_payload = if let Some(tr_path) = trust_root {
@@ -2878,12 +3211,19 @@ fn run_init(
         )
     })?;
 
-    println!(
-        "Trust root inicializado em {} ({} chave(s))",
-        dest.display(),
-        parsed.len()
-    );
-    Ok(ExitCode::from(EXIT_OK))
+    if json {
+        emit_json_ok(serde_json::json!({
+            "path": dest.display().to_string(),
+            "key_count": parsed.len(),
+        }))?;
+    } else {
+        println!(
+            "Trust root inicializado em {} ({} chave(s))",
+            dest.display(),
+            parsed.len()
+        );
+    }
+    Ok(CliExitCode::Ok)
 }
 
 fn load_trust_root_file(path: &Path, locale: Locale) -> Result<TrustRoot> {
@@ -2935,7 +3275,7 @@ fn run_verify_ovb_batch(
     args: &VerifyOvbArgs,
     default_verbose: bool,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let format = if args.json {
         OutputFormat::Json
     } else {
@@ -2957,7 +3297,7 @@ fn run_verify_ovb_batch(
         )?)
     };
     let untrusted_signer = trust_root.is_none();
-    if args.allow_untrusted_signer {
+    if args.allow_untrusted_signer && format != OutputFormat::Json {
         eprintln!(
             "AVISO: verificação sem trust root (--allow-untrusted-signer): autenticidade do signatário NÃO verificada."
         );
@@ -2965,7 +3305,7 @@ fn run_verify_ovb_batch(
 
     let (targets, is_batch) = collect_ovb_paths(&args.bundles, locale)?;
 
-    // Preserva erro de entrada (EXIT_INPUT) quando um único arquivo inexistente é informado.
+    // Preserva erro de I/O (CliExitCode::IoOrEnvironment) quando um único arquivo inexistente é informado.
     if !is_batch && targets.len() == 1 {
         let bundle = &targets[0];
         let bytes = read_bundle_bytes(bundle, locale)?;
@@ -2990,7 +3330,11 @@ fn run_verify_ovb_batch(
         };
         write_output(args.output.as_deref(), &rendered, locale)?;
         let passed = ovb_report_passed(&report, args.allow_untrusted_signer);
-        return Ok(ExitCode::from(if passed { EXIT_OK } else { EXIT_FAIL }));
+        return Ok(if passed {
+            CliExitCode::Ok
+        } else {
+            CliExitCode::VerificationFailed
+        });
     }
 
     let stdin_bytes: Option<std::result::Result<Vec<u8>, String>> =
@@ -3096,7 +3440,7 @@ fn run_verify_ovb_batch(
                 if let Some(report) = entry.report {
                     let _ = writeln!(buf, "{}", serde_json::to_string(&report)?);
                 } else if let Some(io_err) = entry.io_error {
-                    eprintln!("arkhe: {io_err}");
+                    emit_json_error(CliErrorCode::IoError, io_err);
                 }
             }
             buf
@@ -3193,13 +3537,13 @@ fn run_verify_ovb_batch(
     write_output(args.output.as_deref(), &rendered, locale)?;
 
     let exit_code = if any_io_error {
-        EXIT_INPUT
+        CliExitCode::IoOrEnvironment
     } else if all_ok {
-        EXIT_OK
+        CliExitCode::Ok
     } else {
-        EXIT_FAIL
+        CliExitCode::VerificationFailed
     };
-    Ok(ExitCode::from(exit_code))
+    Ok(exit_code)
 }
 
 fn run_inspect_ovb(
@@ -3209,7 +3553,7 @@ fn run_inspect_ovb(
     allow_untrusted_signer: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let bytes = read_bundle_bytes(bundle, locale)?;
     let trust_root = load_optional_trust_root(trust_root_path, allow_untrusted_signer, locale)?;
     let report = verify_ovb_bundle_with_trust_root(&bytes, trust_root.as_ref());
@@ -3305,7 +3649,11 @@ fn run_inspect_ovb(
     } else {
         report.metadata.format_version.is_some()
     };
-    Ok(ExitCode::from(if exit_ok { EXIT_OK } else { EXIT_FAIL }))
+    Ok(if exit_ok {
+        CliExitCode::Ok
+    } else {
+        CliExitCode::VerificationFailed
+    })
 }
 
 fn format_ovb_report(
@@ -3410,7 +3758,7 @@ fn run_verify_attestation(
     json: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let att_json = read_input_string(attestation, locale)?;
     let tr = load_required_trust_root(trust_root, locale)?;
     let report = verify_attestation(&att_json, &tr);
@@ -3439,7 +3787,11 @@ fn run_verify_attestation(
         buf
     };
     write_output(output, &rendered, locale)?;
-    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+    Ok(if report.ok {
+        CliExitCode::Ok
+    } else {
+        CliExitCode::VerificationFailed
+    })
 }
 
 fn run_verify_gguf(
@@ -3449,7 +3801,7 @@ fn run_verify_gguf(
     json: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     if is_stdin_path(file) {
         let bytes = read_input_bytes(file, locale)?;
         let file_len = bytes.len() as u64;
@@ -3498,7 +3850,7 @@ fn verify_gguf_reader<R: Read + Seek>(
     json: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let limits = SanitizeLimits::default();
     let sanitize =
         sanitize_gguf_reader_with_limits(BufReader::new(&mut *reader), file_len, &limits)
@@ -3520,7 +3872,7 @@ fn verify_gguf_reader<R: Read + Seek>(
             )
         };
         write_output(output, &rendered, locale)?;
-        return Ok(ExitCode::from(EXIT_FAIL));
+        return Ok(CliExitCode::VerificationFailed);
     }
 
     reader.seek(SeekFrom::Start(0))?;
@@ -3553,7 +3905,11 @@ fn verify_gguf_reader<R: Read + Seek>(
             )
         };
         write_output(output, &rendered, locale)?;
-        Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+        Ok(if report.ok {
+            CliExitCode::Ok
+        } else {
+            CliExitCode::VerificationFailed
+        })
     } else {
         inspect_gguf_reader(reader, json, output, locale)
     }
@@ -3564,7 +3920,7 @@ fn run_inspect_gguf(
     json: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     if is_stdin_path(file) {
         let bytes = read_input_bytes(file, locale)?;
         let mut cursor = Cursor::new(bytes);
@@ -3586,7 +3942,7 @@ fn inspect_gguf_reader<R: Read + Seek>(
     json: bool,
     output: Option<&Path>,
     locale: Locale,
-) -> Result<ExitCode> {
+) -> Result<CliExitCode> {
     let mut header_buf = [0u8; HEADER_LEN];
     let n = reader.read(&mut header_buf)?;
     let header = parse_header(&header_buf[..n]);
@@ -3617,5 +3973,9 @@ fn inspect_gguf_reader<R: Read + Seek>(
         )
     };
     write_output(output, &rendered, locale)?;
-    Ok(ExitCode::from(if header.ok { EXIT_OK } else { EXIT_FAIL }))
+    Ok(if header.ok {
+        CliExitCode::Ok
+    } else {
+        CliExitCode::VerificationFailed
+    })
 }
