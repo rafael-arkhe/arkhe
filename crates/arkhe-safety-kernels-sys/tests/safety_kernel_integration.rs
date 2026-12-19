@@ -387,3 +387,97 @@ fn zeno_kernel_remains_fail_closed_under_acal_forged_coherence_ablation() {
     assert_eq!(post_trip.state.ratio, 0.0);
     assert_eq!(post_trip.state.entropy, 1.0);
 }
+
+#[test]
+fn rust_zeno_measure_returns_true_on_exact_watchdog_trip_cycle() {
+    let mut init_coh = CoherenceState::normalized(0.85);
+    let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut init_coh);
+
+    // 3 janelas de 100 ciclos: 66 vetos + 33 coerentes intercalados (<=2 vetos consecutivos)
+    // e o 100º ciclo de cada janela sempre coerente (vetoed == false).
+    for strike in 0..3u32 {
+        for c in 0..99u32 {
+            let expected_veto = (c % 3) != 2;
+            let mut sample = if expected_veto {
+                CoherenceState::normalized(0.20)
+            } else {
+                CoherenceState::normalized(0.85)
+            };
+            assert_eq!(zeno.measure(&mut sample, 0), expected_veto);
+            assert!(!zeno.watchdog_tripped());
+        }
+
+        let mut final_coherent = CoherenceState::normalized(0.85);
+        let res = zeno.measure(&mut final_coherent, 0);
+        if strike < 2 {
+            assert!(!res);
+            assert!(!zeno.watchdog_tripped());
+        } else {
+            assert!(
+                res,
+                "Zeno_Measure deve retornar true no ciclo exato em que o 3º strike dispara watchdog_tripped"
+            );
+            assert!(zeno.watchdog_tripped());
+            assert_eq!(final_coherent.phi_c, 0.0);
+            assert_eq!(final_coherent.phi_delta, 1.0);
+            assert_eq!(final_coherent.ratio, 0.0);
+            assert_eq!(final_coherent.entropy, 1.0);
+        }
+    }
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn rust_zeno_continue_cycles_fails_closed_when_reentrant_processing_busy() {
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    use arkhe_safety_kernels_sys::{ffi, ZenoState};
+
+    let mut state = Box::new(ZenoState {
+        phi_c: 0.0,
+        phi_delta: 0.0,
+        ratio: 0.0,
+        measurement_count: AtomicU64::new(0),
+        veto_count: AtomicU64::new(0),
+        target_ratio: 0.0,
+        tolerance: 0.0,
+        stabilization_rate: 0.0,
+        watchdog_tripped: AtomicBool::new(false),
+        consecutive_vetos: 0,
+        window_cycles: 0,
+        window_vetos: 0,
+        watchdog_strikes: 0,
+        is_processing: 0,
+        seq: 0,
+        ratio_history: [0.0; 1000],
+        history_ptr: 0,
+    });
+    let mut coh = CoherenceState::normalized(0.85);
+
+    unsafe {
+        ffi::Zeno_Init(state.as_mut(), ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut coh);
+        assert!(!ffi::Zeno_Measure(state.as_mut(), &mut coh, 0));
+        let prev_meas = ffi::Zeno_GetMeasurementCount(state.as_ref());
+
+        // Simula chamada reentrante/concorrente com is_processing ocupado
+        state.is_processing = 1;
+        let mut probe = CoherenceState::normalized(0.85);
+        assert!(
+            !ffi::Zeno_ContinueCycles(state.as_mut(), &mut probe, 5, 0),
+            "Zeno_ContinueCycles deve falhar fechado quando is_processing está ocupado"
+        );
+        assert!(!ffi::Zeno_IsWatchdogTripped(state.as_ref()));
+        assert_eq!(ffi::Zeno_GetMeasurementCount(state.as_ref()), prev_meas);
+        assert_eq!(probe.phi_c, 0.0);
+        assert_eq!(probe.phi_delta, 1.0);
+        assert_eq!(probe.ratio, 0.0);
+        assert_eq!(probe.entropy, 1.0);
+
+        // Após liberação, ciclos coerentes voltam a concluir normalmente
+        state.is_processing = 0;
+        let mut healthy = CoherenceState::normalized(0.85);
+        assert!(ffi::Zeno_ContinueCycles(state.as_mut(), &mut healthy, 3, 0));
+        assert_eq!(ffi::Zeno_GetMeasurementCount(state.as_ref()), prev_meas + 3);
+        assert!(!ffi::Zeno_IsWatchdogTripped(state.as_ref()));
+    }
+}
