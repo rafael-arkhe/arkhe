@@ -56,6 +56,52 @@ fn test_tau_five_labels_and_typestate_transitions() {
     assert_eq!(derived.tau(), Tau::Derivado);
     assert_eq!(hypothesis.tau(), Tau::Hipotese);
     assert_eq!(not_found.tau(), Tau::NaoEncontrado);
+
+    // Paridade canônica de rótulos τ com arkhe-cognition-bridge e arkhe-metacognition.
+    assert_eq!(Tau::Confirmado.as_str(), "CONFIRMADO");
+    assert_eq!(Tau::Reportado.as_str(), "REPORTADO");
+    assert_eq!(Tau::Derivado.as_str(), "DERIVADO");
+    assert_eq!(Tau::Hipotese.as_str(), "HIPÓTESE");
+    assert_eq!(Tau::NaoEncontrado.as_str(), "NÃO ENCONTRADO");
+
+    assert_eq!(
+        serde_json::to_string(&Tau::Confirmado).unwrap(),
+        "\"CONFIRMADO\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Tau::Reportado).unwrap(),
+        "\"REPORTADO\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Tau::Derivado).unwrap(),
+        "\"DERIVADO\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Tau::Hipotese).unwrap(),
+        "\"HIPÓTESE\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Tau::NaoEncontrado).unwrap(),
+        "\"NÃO ENCONTRADO\""
+    );
+
+    // Compatibilidade de desserialização com aliases ASCII legados.
+    assert_eq!(
+        serde_json::from_str::<Tau>("\"HIPOTESE\"").unwrap(),
+        Tau::Hipotese
+    );
+    assert_eq!(
+        serde_json::from_str::<Tau>("\"NAO_ENCONTRADO\"").unwrap(),
+        Tau::NaoEncontrado
+    );
+    assert_eq!(
+        serde_json::from_str::<Tau>("\"HIPÓTESE\"").unwrap(),
+        Tau::Hipotese
+    );
+    assert_eq!(
+        serde_json::from_str::<Tau>("\"NÃO ENCONTRADO\"").unwrap(),
+        Tau::NaoEncontrado
+    );
 }
 
 #[test]
