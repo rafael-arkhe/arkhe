@@ -10,7 +10,6 @@ import {
   TabList,
   TabPanel,
   Tabs,
-  type Tau,
   TauBadge,
   useLiveAnnouncer,
 } from '@arkhe/ui';
@@ -38,10 +37,11 @@ import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
   buildExportFilename,
+  buildVerifiableDiagnosticBundle,
   downloadTextFile,
-  formatCliOvbJson,
   formatOvbSarif,
   formatReceiptsCsv,
+  resolveOvbTau,
   shortenReceiptDigest,
 } from './ovb-export';
 import { formatOvbVerdict } from './ovb-verdict';
@@ -152,22 +152,6 @@ function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchSt
   const computed = report?.metadata?.computedMmrRoot ?? null;
   if (!declared || !computed) return 'unavailable';
   return declared === computed ? 'matched' : 'mismatch';
-}
-
-function resolveOvbTau(
-  report: OvbVerificationReport,
-  isTampered: boolean,
-): { tau: Tau; degraded: boolean } {
-  if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
-    return { tau: 'CONFIRMADO', degraded: false };
-  }
-  if (report.verdictKind === 'untrusted_signer' && !isTampered) {
-    return { tau: 'REPORTADO', degraded: false };
-  }
-  if (report.verdictKind === 'policy_violation' && !isTampered) {
-    return { tau: 'HIPÓTESE', degraded: true };
-  }
-  return { tau: 'NÃO ENCONTRADO', degraded: true };
 }
 
 export function OvbAuditConsole({
@@ -313,20 +297,33 @@ export function OvbAuditConsole({
     });
   }, [receipts, receiptSearch, receiptStatusFilter]);
 
-  const rawJson = useMemo(
-    () => (report ? formatCliOvbJson(report, catalog) : ''),
-    [report, catalog],
+  const ovbTau = useMemo(
+    () => (report ? resolveOvbTau(report, isTampered) : null),
+    [report, isTampered],
   );
 
-  const onExportJson = useCallback(() => {
-    if (!report) return;
+  const diagnosticBundleJson = useMemo(() => {
+    if (!report) return '';
+    return JSON.stringify(
+      buildVerifiableDiagnosticBundle({
+        report,
+        isTampered,
+        catalog,
+      }),
+      null,
+      2,
+    );
+  }, [report, isTampered, catalog]);
+
+  const onExportDiagnosticBundle = useCallback(() => {
+    if (!report || !diagnosticBundleJson) return;
     downloadTextFile(
       buildExportFilename(bundleName, 'report', 'json'),
-      rawJson,
+      diagnosticBundleJson,
       'application/json;charset=utf-8',
     );
-    announce(catalog.app.ovb.exportJsonButton, 'polite');
-  }, [report, bundleName, rawJson, announce, catalog]);
+    copyToClipboard('diagnostic-bundle', diagnosticBundleJson, 'Exportar Diagnóstico Verificável');
+  }, [report, bundleName, diagnosticBundleJson, copyToClipboard]);
 
   const onExportCsv = useCallback(() => {
     if (!report) return;
@@ -365,7 +362,6 @@ export function OvbAuditConsole({
           ) : report ? (
             (() => {
               const formattedVerdict = formatOvbVerdict(report, catalog);
-              const ovbTau = resolveOvbTau(report, isTampered);
               return (
                 <>
                   <span
@@ -385,11 +381,13 @@ export function OvbAuditConsole({
                     )}
                     <span>{formattedVerdict.label}</span>
                   </span>
-                  <TauBadge
-                    tau={ovbTau.tau}
-                    degraded={ovbTau.degraded}
-                    data-testid="ovb-tau-badge"
-                  />
+                  {ovbTau && (
+                    <TauBadge
+                      tau={ovbTau.tau}
+                      degraded={ovbTau.degraded}
+                      data-testid="ovb-tau-badge"
+                    />
+                  )}
                 </>
               );
             })()
@@ -475,11 +473,20 @@ export function OvbAuditConsole({
             type="button"
             className="ovb-btn ovb-btn--primary ovb-btn--compact"
             data-testid="btn-export-json"
+            data-exported={copiedKey === 'diagnostic-bundle' ? 'true' : 'false'}
             disabled={!report}
-            onClick={onExportJson}
+            onClick={onExportDiagnosticBundle}
           >
-            <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>{catalog.app.ovb.exportJsonButton}</span>
+            {copiedKey === 'diagnostic-bundle' ? (
+              <Check size={14} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>
+              {copiedKey === 'diagnostic-bundle'
+                ? 'Diagnóstico exportado e copiado'
+                : 'Exportar Diagnóstico Verificável'}
+            </span>
           </button>
         </div>
       </div>
@@ -955,7 +962,9 @@ export function OvbAuditConsole({
                 className="ovb-btn ovb-btn--secondary ovb-btn--compact"
                 data-testid="btn-copy-raw-json"
                 disabled={!report}
-                onClick={() => copyToClipboard('raw-json', rawJson, catalog.app.ovb.tabRawJson)}
+                onClick={() =>
+                  copyToClipboard('raw-json', diagnosticBundleJson, catalog.app.ovb.tabRawJson)
+                }
               >
                 {copiedKey === 'raw-json' ? (
                   <Check size={14} strokeWidth={2} aria-hidden="true" />
@@ -974,7 +983,7 @@ export function OvbAuditConsole({
                 className="ovb-btn ovb-btn--primary ovb-btn--compact"
                 data-testid="btn-download-raw-json"
                 disabled={!report}
-                onClick={onExportJson}
+                onClick={onExportDiagnosticBundle}
               >
                 <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>{catalog.app.ovb.downloadJsonButton}</span>
@@ -991,7 +1000,7 @@ export function OvbAuditConsole({
                 className="ovb-json-pre"
                 ariaLabel={catalog.app.ovb.rawJsonTitle}
               >
-                <code data-testid="ovb-raw-json-code">{rawJson}</code>
+                <code data-testid="ovb-raw-json-code">{diagnosticBundleJson}</code>
               </ScrollableRegion>
             )}
           </div>

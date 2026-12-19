@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import axe from 'axe-core';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,11 @@ import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { OVB_DIAGNOSTIC_DOCS_URLS } from './docs-links';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import {
+  canonicalizeJson,
+  VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+  type VerifiableDiagnosticBundle,
+} from './ovb-export';
 import type { OvbVerificationReport } from './verify-protocol';
 
 const FULL_BUNDLE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -423,13 +429,17 @@ describe('Tabbed OVB Audit Console', () => {
       () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
     );
 
-    // Raw JSON tab
+    // Raw JSON tab (VerifiableDiagnosticBundle)
     click(container.querySelector('[data-testid="tab-raw-json"]') as HTMLElement);
     const rawCode = container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
-    const parsed = JSON.parse(rawCode) as Record<string, unknown>;
-    expect(parsed.passed_phases).toBe(10);
-    expect(parsed.total_checks).toBe(44);
-    expect((parsed.metadata as Record<string, unknown>).computed_mmr_root).toBe(FULL_MMR_ROOT);
+    const parsed = JSON.parse(rawCode) as VerifiableDiagnosticBundle;
+    expect(parsed.schema_version).toBe(VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION);
+    expect(parsed.epistemic_state.tau).toBe('CONFIRMADO');
+    expect(parsed.epistemic_state.degraded).toBe(false);
+    expect(parsed.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(parsed.ovb_payload.passed_phases).toBe(10);
+    expect(parsed.ovb_payload.total_checks).toBe(44);
+    expect(parsed.ovb_payload.metadata.computed_mmr_root).toBe(FULL_MMR_ROOT);
 
     // Export JSON + Export CSV + Export SARIF + Print summary from verdict bar
     click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
@@ -571,5 +581,71 @@ describe('Tabbed OVB Audit Console', () => {
       container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
     ).toBe('');
     expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(4);
+  });
+
+  it('exports_verifiable_diagnostic_bundle_with_tau_and_digest', async () => {
+    let exportedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      exportedBlob = blob;
+      return 'blob:diagnostic-bundle';
+    });
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const degradedReport = buildReport(0);
+    const { container } = render(
+      <OvbAuditConsole
+        report={degradedReport}
+        bundleName="degraded-tampered.ovb"
+        verifying={false}
+        tamperedReceiptIndex={0}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const exportBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-export-json"]');
+    expect(exportBtn).not.toBeNull();
+    expect(exportBtn?.textContent).toContain('Exportar Diagnóstico Verificável');
+    expect(exportBtn?.getAttribute('data-exported')).toBe('false');
+
+    click(exportBtn as HTMLElement);
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:diagnostic-bundle');
+    expect(exportBtn?.getAttribute('data-exported')).toBe('true');
+    expect(exportBtn?.textContent).toContain('Diagnóstico exportado e copiado');
+
+    const exportedText = await (exportedBlob as unknown as Blob).text();
+    expect(writeText).toHaveBeenCalledWith(exportedText);
+
+    const bundle = JSON.parse(exportedText) as VerifiableDiagnosticBundle;
+    expect(bundle.schema_version).toBe(VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION);
+    expect(Number.isNaN(Date.parse(bundle.generated_at))).toBe(false);
+    expect(bundle.epistemic_state.tau).toBe('NÃO ENCONTRADO');
+    expect(bundle.epistemic_state.degraded).toBe(true);
+    expect(bundle.epistemic_state.reason).toBe('Tampering detected');
+    expect(bundle.ovb_payload.ok).toBe(false);
+    expect(bundle.ovb_payload.verdict_kind).toBe('integrity_violation');
+    expect(bundle.ovb_payload.receipts).toHaveLength(4);
+    expect(bundle.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+
+    const { bundle_digest, ...unsignedBundle } = bundle;
+    const expectedSha256 = createHash('sha256')
+      .update(canonicalizeJson(unsignedBundle), 'utf8')
+      .digest('hex');
+    expect(bundle_digest).toBe(expectedSha256);
   });
 });
