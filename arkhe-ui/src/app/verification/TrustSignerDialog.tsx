@@ -6,21 +6,7 @@ import type { MessageCatalog } from '../../i18n/types';
 import { appendSignerKeyToTrustRootJson, shortSignerFingerprint } from '../trust-root-merge';
 import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
-  );
-}
+import { useModalFocusTrap } from './shared-ui';
 
 export interface TrustSignerDialogProps {
   open: boolean;
@@ -68,7 +54,6 @@ export function TrustSignerDialog({
 
   const modalRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const activeRunRef = useRef(0);
 
   const titleId = useId();
@@ -92,54 +77,14 @@ export function TrustSignerDialog({
     activeRunRef.current += 1;
     setSubmitting(false);
     onClose();
-    const prev = previousFocusRef.current;
-    previousFocusRef.current = null;
-    if (prev?.isConnected) {
-      prev.focus();
-    }
   }, [onClose]);
 
-  // Focus trap and Escape dismissal while open.
-  useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeBtnRef.current?.focus();
-
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        handleClose();
-        return;
-      }
-      if (event.key !== 'Tab' || !modalRef.current) return;
-      const focusables = getFocusableElements(modalRef.current);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) return;
-      if (event.shiftKey) {
-        if (
-          document.activeElement === first ||
-          !modalRef.current.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (
-        document.activeElement === last ||
-        !modalRef.current.contains(document.activeElement)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, handleClose]);
+  useModalFocusTrap({
+    open,
+    containerRef: modalRef,
+    initialFocusRef: closeBtnRef,
+    onClose: handleClose,
+  });
 
   if (!open) return null;
 

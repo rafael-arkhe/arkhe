@@ -35,6 +35,7 @@ import {
   TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
   validateTrustRootManaged,
 } from './trust-root-validation-cache';
+import { useModalFocusTrap } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
@@ -55,15 +56,6 @@ type EditorMode =
 type EditorErrorState =
   | { kind: 'message'; message: string }
   | { kind: 'diagnostic'; rawError: string | null };
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
 
 function parseFallbackKeyFingerprints(json: string): string[] {
   try {
@@ -115,7 +107,6 @@ export function TrustRootDrawer({
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const invokerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   const [inspectedPresetId, setInspectedPresetId] = useState<string | null>(null);
@@ -136,15 +127,19 @@ export function TrustRootDrawer({
     [catalog.app.desktop.trustRootUi],
   );
 
-  // Capture invoking focus element when opening, and restore focus safely when closing.
+  useModalFocusTrap({
+    open,
+    containerRef: drawerRef,
+    initialFocusRef: closeBtnRef,
+    fallbackFocusRef,
+    onClose,
+  });
+
+  // Initialize inspected preset on open and reset transient editor state on close.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
-      const activeEl =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      invokerRef.current = activeEl && activeEl !== document.body ? activeEl : null;
       setInspectedPresetId(activeProfile.readonly ? activeProfile.id : null);
-      closeBtnRef.current?.focus();
       return;
     }
 
@@ -155,61 +150,8 @@ export function TrustRootDrawer({
       setEditorError(null);
       setImportError(null);
       setRenamingId(null);
-
-      const target = invokerRef.current;
-      invokerRef.current = null;
-      if (target?.isConnected) {
-        target.focus();
-      } else if (fallbackFocusRef?.current?.isConnected) {
-        fallbackFocusRef.current.focus();
-      }
     }
-  }, [open, fallbackFocusRef, activeProfile.id, activeProfile.readonly]);
-
-  // Escape-to-close and Tab keyboard focus trap while open.
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-
-      if (event.key === 'Tab') {
-        const container = drawerRef.current;
-        if (!container) return;
-        const focusables = Array.from(
-          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-
-        if (focusables.length === 0) {
-          event.preventDefault();
-          return;
-        }
-
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const current = document.activeElement;
-
-        if (event.shiftKey) {
-          if (current === first || !container.contains(current)) {
-            event.preventDefault();
-            last.focus();
-          }
-        } else if (current === last || !container.contains(current)) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, onClose]);
+  }, [open, activeProfile.id, activeProfile.readonly]);
 
   // Validate editor JSON live via local WASM (debounced, deduplicated, and abortable).
   useEffect(() => {
