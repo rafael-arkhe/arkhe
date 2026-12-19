@@ -10,6 +10,31 @@ import {
 } from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
+export type TrustRootStatusLiveRegionProps =
+  | {
+      readonly role: 'status';
+      readonly 'aria-live': 'polite';
+      readonly 'aria-atomic': 'true';
+    }
+  | {
+      readonly role: 'alert';
+      readonly 'aria-live': 'assertive';
+      readonly 'aria-atomic': 'true';
+    };
+
+/**
+ * Mapeamento semântico de live regions (WCAG 2.2 SC 4.1.3) para transições do
+ * badge de validação do trust root.
+ */
+export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
+  Record<TrustRootValidationState['status'], TrustRootStatusLiveRegionProps>
+> = {
+  loading: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+  valid: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+  unverified: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+  invalid: { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' },
+};
+
 export interface ActiveTrustRootStripProps {
   verifyApi?: VerifyApi | null;
   wasmLoading?: boolean;
@@ -140,36 +165,33 @@ export function ActiveTrustRootStrip({
   const validationState =
     trustRootContext !== null ? trustRootContext.activeValidation : standaloneValidation;
 
-  const statusBadge =
-    validationState.status === 'valid' ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {catalog.trustRoots.summaryBar.validKeys(validationState.keyCount)}
-      </span>
-    ) : validationState.status === 'invalid' ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--error"
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {catalog.trustRoots.summaryBar.invalidProfile}
-      </span>
-    ) : validationState.status === 'loading' ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--pending"
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {catalog.trustRoots.summaryBar.validating}
-      </span>
-    ) : (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--warning"
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {catalog.trustRoots.summaryBar.unverified}
-      </span>
-    );
+  const statusBadgeLiveRegion = TRUST_ROOT_STATUS_LIVE_REGION[validationState.status];
+  const statusBadgeClassName =
+    validationState.status === 'valid'
+      ? 'ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums'
+      : validationState.status === 'invalid'
+        ? 'ovb-pill ovb-pill--compact ovb-pill--error'
+        : validationState.status === 'loading'
+          ? 'ovb-pill ovb-pill--compact ovb-pill--pending'
+          : 'ovb-pill ovb-pill--compact ovb-pill--warning';
+  const statusBadgeText =
+    validationState.status === 'valid'
+      ? catalog.trustRoots.summaryBar.validKeys(validationState.keyCount)
+      : validationState.status === 'invalid'
+        ? catalog.trustRoots.summaryBar.invalidProfile
+        : validationState.status === 'loading'
+          ? catalog.trustRoots.summaryBar.validating
+          : catalog.trustRoots.summaryBar.unverified;
+
+  const statusBadge = (
+    <span
+      className={statusBadgeClassName}
+      data-testid={`${testIdPrefix}-status`}
+      {...statusBadgeLiveRegion}
+    >
+      {statusBadgeText}
+    </span>
+  );
 
   const isSessionProfile = Boolean(
     trustRootContext?.sessionProfiles.some(
