@@ -1069,6 +1069,7 @@ def render_rust_abi_module(abi: dict[str, object]) -> str:
         "\n"
         "/// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.\n"
         "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
+        '#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]\n'
         "pub enum AgiVerdictCode {\n"
         f"{enum_variants}\n"
         "    /// Código de retorno desconhecido.\n"
