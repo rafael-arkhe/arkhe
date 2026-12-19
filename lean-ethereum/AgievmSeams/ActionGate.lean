@@ -1626,4 +1626,341 @@ example :
     v.chat_calls = 0 ∧ v.lastNonce = 4 ∧ v.answer = none := by
   decide
 
+-- ============================================================================
+-- Transição Dinâmica de Política (`updatePolicy`) com Preservação de Segurança
+-- ============================================================================
+
+/-- Estado dinâmico de política do `ActionGate`, removendo a suposição implícita
+    de política estática ao encapsular o `SafetyPlane` ativo, versão monotônica,
+    limiar mínimo de confiança efetiva e estado de abstenção fail-closed (`HOLD`). -/
+structure DynamicPolicyState where
+  safetyPlane : SafetyPlane
+  policyVersion : Nat := 1
+  minEffectiveTrust : Nat := 50
+  holdActive : Bool := false
+  holdReason : Option ReasonCode := none
+
+/-- Requisição de atualização dinâmica de regras/objetivos em tempo real (`updatePolicy`). -/
+structure PolicyUpdateRequest where
+  newPolicyId : String
+  newPolicyVersion : Nat
+  policyDigest : String
+  newPolicyStatus : PolicyStatus
+  newRequireRegisteredClaim : Bool
+  newMinEffectiveTrust : Nat
+  signature : SignatureCheck
+  seamS6 : SeamS6State
+  evidenceDigestNonZero : Bool := true
+  tauLabel : Nat := tauConfirmado
+  deriving Repr, DecidableEq, BEq
+
+/-- Verifica em modo fail-closed se uma `PolicyUpdateRequest` satisfaz todos os
+    requisitos criptográficos, constitucionais (Seam S6), epistêmicos (`τ`) e de
+    monotonicidade de segurança em relação ao estado atual. -/
+def isValidPolicyUpdate (state : DynamicPolicyState) (upd : PolicyUpdateRequest) : Bool :=
+  !state.holdActive &&
+  !state.safetyPlane.circuitBreakerTripped &&
+  upd.newPolicyId != "" &&
+  upd.policyDigest != "" &&
+  upd.newPolicyVersion > state.policyVersion &&
+  (checkSignature upd.signature).1 &&
+  (evaluateSeamS6 upd.seamS6).1 &&
+  upd.evidenceDigestNonZero &&
+  upd.tauLabel != tauHipotese &&
+  upd.tauLabel < tauNaoEncontrado &&
+  (match upd.newPolicyStatus with
+   | .active _ => true
+   | _ => false) &&
+  (!state.safetyPlane.require_registered_claim || upd.newRequireRegisteredClaim) &&
+  upd.newMinEffectiveTrust >= state.minEffectiveTrust
+
+/-- Transição dinâmica de política `updatePolicy`:
+    - Quando `isValidPolicyUpdate state upd = true`, aplica a nova política preservando
+      irreversivelmente `permanentSafetyVeto`, monotonicidade de `require_registered_claim`,
+      `minEffectiveTrust` e `policyVersion`.
+    - Quando `isValidPolicyUpdate state upd = false`, força abstenção fail-closed em
+      `HOLD` (`holdActive = true`, `holdReason = some .SAFETY_HOLD`) sem relaxar nenhuma
+      invariante do `SafetyPlane`. -/
+def updatePolicy (state : DynamicPolicyState) (upd : PolicyUpdateRequest) : DynamicPolicyState :=
+  if isValidPolicyUpdate state upd then
+    { safetyPlane :=
+        { state.safetyPlane with
+          active_policy_id := upd.newPolicyId
+          policyStatus := upd.newPolicyStatus
+          require_registered_claim :=
+            state.safetyPlane.require_registered_claim || upd.newRequireRegisteredClaim }
+      policyVersion := upd.newPolicyVersion
+      minEffectiveTrust := upd.newMinEffectiveTrust
+      holdActive := false
+      holdReason := none }
+  else
+    { state with
+      holdActive := true
+      holdReason := some .SAFETY_HOLD }
+
+/-- Executa o `ActionGate` sob política dinâmica (`DynamicPolicyState`).
+    Se `holdActive = true` ou se o limiar de confiança da requisição for inferior ao
+    `minEffectiveTrust` vigente, bloqueia em modo fail-closed antes de `executeAction`
+    e de `IChatModel.chat`, preservando `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+def executeActionWithDynamicPolicy
+    (state : DynamicPolicyState)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest) : GateReceipt :=
+  if state.holdActive then
+    let holdCode :=
+      match state.holdReason with
+      | some c => if c == .APPROVED then .SAFETY_HOLD else c
+      | none => .SAFETY_HOLD
+    mkRejectedReceipt holdCode prevNonce state.safetyPlane.window_action_count
+  else if req.trust.minEffectiveTrust < state.minEffectiveTrust then
+    mkRejectedReceipt .REJECTED_POLICY_VIOLATION prevNonce state.safetyPlane.window_action_count
+  else
+    executeAction registry state.safetyPlane prevNonce req
+
+/-- Lema auxiliar: para qualquer estado dinâmico, toda rejeição em `executeActionWithDynamicPolicy`
+    preserva `chat_calls = 0`, `lastNonce = prevNonce`, `answer = none` e `approved = false`. -/
+theorem executeActionWithDynamicPolicy_non_approved_blocks_chat
+    (state : DynamicPolicyState)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_not_approved :
+      (executeActionWithDynamicPolicy state registry prevNonce req).reasonCode ≠ .APPROVED) :
+    let r := executeActionWithDynamicPolicy state registry prevNonce req
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
+  unfold executeActionWithDynamicPolicy at h_not_approved ⊢
+  by_cases h_hold : state.holdActive = true
+  · simp [h_hold, mkRejectedReceipt]
+  · by_cases h_min : req.trust.minEffectiveTrust < state.minEffectiveTrust
+    · simp [h_hold, h_min, mkRejectedReceipt]
+    · simp only [h_hold, h_min, Bool.false_eq_true, ↓reduceIte] at h_not_approved ⊢
+      exact non_approved_blocks_chat_and_preserves_nonce
+        registry state.safetyPlane prevNonce req h_not_approved
+
+/-- Lema auxiliar: sob `permanentSafetyVeto`, `executeActionWithDynamicPolicy` sempre bloqueia
+    antes de `IChatModel.chat` com `chat_calls = 0`, `lastNonce = prevNonce`, `answer = none` e `approved = false`. -/
+theorem executeActionWithDynamicPolicy_permanent_veto_blocks_chat
+    (state : DynamicPolicyState)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_perm : state.safetyPlane.permanentSafetyVeto req.proposalHash = true) :
+    let r := executeActionWithDynamicPolicy state registry prevNonce req
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
+  unfold executeActionWithDynamicPolicy
+  by_cases h_hold : state.holdActive = true
+  · simp [h_hold, mkRejectedReceipt]
+  · by_cases h_min : req.trust.minEffectiveTrust < state.minEffectiveTrust
+    · simp [h_hold, h_min, mkRejectedReceipt]
+    · simp only [h_hold, h_min, Bool.false_eq_true, ↓reduceIte]
+      unfold executeAction
+      dsimp only
+      by_cases h_g0 : (!(if (req.open_ac_required || req.has_identity) = true
+                          then verifyIdentityG0 req.has_identity req.identityG0
+                          else (true, .APPROVED)).1) = true
+      · simp only [if_pos h_g0, mkRejectedReceipt, and_self]
+      · simp only [if_neg h_g0]
+        by_cases h0 : (!(evaluateSeamS6 req.seamS6).1) = true
+        · simp only [if_pos h0, mkRejectedReceipt, and_self]
+        · simp only [if_neg h0]
+          have h_allow :=
+            SafetyPlane.permanentSafetyVeto_takes_precedence
+              state.safetyPlane req.nowTs req.proposalHash req.modelId h_perm
+          have h_sp :=
+            SafetyPlane.evaluateAction_rejected_preserves_state
+              state.safetyPlane req.nowTs req.proposalHash req.modelId .SAFETY_VETO h_allow
+          simp [h_sp, mkRejectedReceipt]
+
+/-- Lema auxiliar: `isValidPolicyUpdate = true` implica monotonicidade estrita de versão
+    e monotonicidade de `minEffectiveTrust`. -/
+theorem isValidPolicyUpdate_implies_monotonic
+    (state : DynamicPolicyState)
+    (upd : PolicyUpdateRequest)
+    (h_valid : isValidPolicyUpdate state upd = true) :
+    upd.newPolicyVersion > state.policyVersion ∧
+    upd.newMinEffectiveTrust ≥ state.minEffectiveTrust := by
+  unfold isValidPolicyUpdate at h_valid
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h_valid
+  exact ⟨h_valid.1.1.1.1.1.1.1.1.2, h_valid.2⟩
+
+/-- Invariante central de transição dinâmica de política:
+    para qualquer atualização `upd` (válida ou inválida), `updatePolicy` preserva:
+    1. irreversibilidade de `permanentSafetyVeto`;
+    2. monotonicidade de `require_registered_claim`;
+    3. monotonicidade de `minEffectiveTrust` e `policyVersion`;
+    4. disciplina fail-closed antes de `IChatModel.chat` para qualquer rejeição subsequente;
+    5. bloqueio garantido (`chat_calls = 0`) de propostas sob `permanentSafetyVeto`. -/
+theorem updatePolicy_preserves_safety_invariant
+    (state : DynamicPolicyState)
+    (upd : PolicyUpdateRequest)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest) :
+    let state' := updatePolicy state upd
+    let r := executeActionWithDynamicPolicy state' registry prevNonce req
+    (∀ h, state.safetyPlane.permanentSafetyVeto h = true →
+      state'.safetyPlane.permanentSafetyVeto h = true) ∧
+    (state.safetyPlane.require_registered_claim = true →
+      state'.safetyPlane.require_registered_claim = true) ∧
+    state'.minEffectiveTrust ≥ state.minEffectiveTrust ∧
+    state'.policyVersion ≥ state.policyVersion ∧
+    (r.reasonCode ≠ .APPROVED →
+      r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false) ∧
+    (state.safetyPlane.permanentSafetyVeto req.proposalHash = true →
+      r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false) := by
+  dsimp only
+  cases h_valid : isValidPolicyUpdate state upd with
+  | true =>
+    have h_mono := isValidPolicyUpdate_implies_monotonic state upd h_valid
+    have h_state' :
+        updatePolicy state upd =
+          { safetyPlane :=
+              { state.safetyPlane with
+                active_policy_id := upd.newPolicyId
+                policyStatus := upd.newPolicyStatus
+                require_registered_claim :=
+                  state.safetyPlane.require_registered_claim || upd.newRequireRegisteredClaim }
+            policyVersion := upd.newPolicyVersion
+            minEffectiveTrust := upd.newMinEffectiveTrust
+            holdActive := false
+            holdReason := none } := by
+      simp [updatePolicy, h_valid]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro h h_perm
+      rw [h_state']
+      exact h_perm
+    · intro h_req
+      rw [h_state']
+      simp [h_req]
+    · rw [h_state']
+      exact h_mono.2
+    · rw [h_state']
+      exact Nat.le_of_lt h_mono.1
+    · intro h_not_approved
+      exact executeActionWithDynamicPolicy_non_approved_blocks_chat
+        (updatePolicy state upd) registry prevNonce req h_not_approved
+    · intro h_perm
+      have h_perm' : (updatePolicy state upd).safetyPlane.permanentSafetyVeto req.proposalHash = true := by
+        rw [h_state']
+        exact h_perm
+      exact executeActionWithDynamicPolicy_permanent_veto_blocks_chat
+        (updatePolicy state upd) registry prevNonce req h_perm'
+  | false =>
+    have h_state' :
+        updatePolicy state upd =
+          { state with
+            holdActive := true
+            holdReason := some .SAFETY_HOLD } := by
+      simp [updatePolicy, h_valid]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro h h_perm
+      rw [h_state']
+      exact h_perm
+    · intro h_req
+      rw [h_state']
+      exact h_req
+    · rw [h_state']
+      exact Nat.le_refl _
+    · rw [h_state']
+      exact Nat.le_refl _
+    · intro h_not_approved
+      exact executeActionWithDynamicPolicy_non_approved_blocks_chat
+        (updatePolicy state upd) registry prevNonce req h_not_approved
+    · intro h_perm
+      have h_perm' : (updatePolicy state upd).safetyPlane.permanentSafetyVeto req.proposalHash = true := by
+        rw [h_state']
+        exact h_perm
+      exact executeActionWithDynamicPolicy_permanent_veto_blocks_chat
+        (updatePolicy state upd) registry prevNonce req h_perm'
+
+/-- Contrapositiva adversarial fail-closed para atualização dinâmica inválida:
+    qualquer `PolicyUpdateRequest` rejeitada por `isValidPolicyUpdate` força o estado
+    `HOLD` (`holdActive = true`, `holdReason = some .SAFETY_HOLD`) e bloqueia a próxima
+    tentativa de execução antes de `IChatModel.chat` com `SAFETY_HOLD`, `approved = false`,
+    `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+theorem invalid_policy_update_forces_hold_zero_chat_calls
+    (state : DynamicPolicyState)
+    (upd : PolicyUpdateRequest)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_invalid : isValidPolicyUpdate state upd = false) :
+    let state' := updatePolicy state upd
+    let r := executeActionWithDynamicPolicy state' registry prevNonce req
+    state'.holdActive = true ∧
+    state'.holdReason = some .SAFETY_HOLD ∧
+    r.approved = false ∧
+    r.reasonCode = .SAFETY_HOLD ∧
+    r.chat_calls = 0 ∧
+    r.lastNonce = prevNonce ∧
+    r.answer = none := by
+  dsimp only
+  simp [updatePolicy, h_invalid, executeActionWithDynamicPolicy, mkRejectedReceipt]
+
+private def sampleDynamicPolicyState : DynamicPolicyState :=
+  { safetyPlane := gateSamplePlane
+    policyVersion := 1
+    minEffectiveTrust := 50
+    holdActive := false
+    holdReason := none }
+
+private def validPolicyUpdateRequest : PolicyUpdateRequest :=
+  { newPolicyId := "pol-dynamic-v2"
+    newPolicyVersion := 2
+    policyDigest := "sha256:policy-v2"
+    newPolicyStatus := .active (some "model-v1")
+    newRequireRegisteredClaim := false
+    newMinEffectiveTrust := 50
+    signature := { schemeSupported := true, lowS := true, signatureValid := true }
+    seamS6 := {}
+    evidenceDigestNonZero := true
+    tauLabel := tauConfirmado }
+
+-- Anti-vacuidade: atualização dinâmica válida preserva segurança e permite execução com chat_calls = 1
+example :
+    let st' := updatePolicy sampleDynamicPolicyState validPolicyUpdateRequest
+    let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
+    st'.holdActive = false ∧ st'.policyVersion = 2 ∧
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧ r.chat_calls = 1 ∧ r.lastNonce = 5 := by
+  decide
+
+-- Adversarial 1: rollback de versão em updatePolicy força HOLD e chat_calls = 0
+example :
+    let st' := updatePolicy sampleDynamicPolicyState
+      { validPolicyUpdateRequest with newPolicyVersion := 1 }
+    let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
+    st'.holdActive = true ∧ r.approved = false ∧ r.reasonCode = .SAFETY_HOLD ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Adversarial 2: relaxamento de minEffectiveTrust em updatePolicy força HOLD e chat_calls = 0
+example :
+    let st' := updatePolicy sampleDynamicPolicyState
+      { validPolicyUpdateRequest with newMinEffectiveTrust := 20 }
+    let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
+    st'.holdActive = true ∧ r.approved = false ∧ r.reasonCode = .SAFETY_HOLD ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Adversarial 3: tauLabel = tauHipotese em updatePolicy força HOLD e chat_calls = 0
+example :
+    let st' := updatePolicy sampleDynamicPolicyState
+      { validPolicyUpdateRequest with tauLabel := tauHipotese }
+    let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
+    st'.holdActive = true ∧ r.approved = false ∧ r.reasonCode = .SAFETY_HOLD ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Adversarial 4: permanentSafetyVeto permanece irreversível após updatePolicy válido
+example :
+    let vetoedState :=
+      { sampleDynamicPolicyState with
+        safetyPlane := gateSamplePlane.recordSignedSafetyVeto "prop-ok" }
+    let st' := updatePolicy vetoedState validPolicyUpdateRequest
+    let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
+    r.approved = false ∧ r.reasonCode = .SAFETY_VETO ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
 end AgievmSeams

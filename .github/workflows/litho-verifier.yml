@@ -159,12 +159,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt httpx
 
+      - name: Run API auth and regression tests
+        run: pytest -v test_litho_api.py tests/test_litho_api_auth.py
+
       - name: Start API and verify health endpoints
         timeout-minutes: 2
+        env:
+          LITHO_API_TOKEN: ci-litho-healthcheck-token
         run: |
           python litho_api.py &
           API_PID=$!
           trap 'kill "$API_PID" 2>/dev/null || true' EXIT
           sleep 3
-          curl -sf http://localhost:8000/health
-          curl -sf http://localhost:8000/equipment
+          curl -sf http://127.0.0.1:8000/health
+          unauth_status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/equipment)"
+          test "$unauth_status" -eq 401
+          curl -sf -H "Authorization: Bearer ${LITHO_API_TOKEN}" http://127.0.0.1:8000/equipment
