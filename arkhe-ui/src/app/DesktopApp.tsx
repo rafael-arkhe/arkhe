@@ -2,6 +2,7 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
@@ -43,13 +44,24 @@ export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'updates';
 
+export interface DesktopAppProps {
+  /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */
+  preregSummary?: PreregSummaryCardProps | null;
+}
+
 interface DesktopAppShellProps {
   wasm: WasmState;
   onRetryWasm: () => void;
   onRestartVerifier: () => void;
+  preregSummary?: PreregSummaryCardProps | null;
 }
 
-function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShellProps) {
+function DesktopAppShell({
+  wasm,
+  onRetryWasm,
+  onRestartVerifier,
+  preregSummary,
+}: DesktopAppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
@@ -141,29 +153,13 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
           <h1 className="ovb-header__title">{headerCopy.title}</h1>
           <p className="ovb-header__subtitle">{headerCopy.subtitle}</p>
         </div>
-        <div className="ovb-header__badges" role="status" aria-live="polite">
-          <span
-            className={`ovb-pill ${
-              wasm.kind === 'ready'
-                ? 'ovb-pill--verified'
-                : wasm.kind === 'failed'
-                  ? 'ovb-pill--error'
-                  : 'ovb-pill--pending'
-            }`}
-            data-testid="wasm-status-badge"
-          >
-            <span className="ovb-pill__dot" aria-hidden="true" />
-            {wasm.kind === 'ready'
-              ? catalog.app.ovb.wasmReady
-              : wasm.kind === 'failed'
-                ? catalog.app.ovb.wasmFailed
-                : wasm.kind === 'recovering'
-                  ? catalog.app.ovb.wasmRecovering
-                  : catalog.app.ovb.wasmLoading}
-          </span>
-          <span className="ovb-pill ovb-pill--brand">{catalog.app.desktop.versionLabel}</span>
-        </div>
       </div>
+      <PreregSummaryCard
+        preregDigest={preregSummary?.preregDigest ?? null}
+        protocolVersion={preregSummary?.protocolVersion ?? null}
+        refutationCriteria={preregSummary?.refutationCriteria ?? []}
+        signedBy={preregSummary?.signedBy ?? null}
+      />
     </section>
   );
 
@@ -265,14 +261,19 @@ function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShe
   );
 }
 
-export function DesktopApp() {
+export function DesktopApp({ preregSummary }: DesktopAppProps = {}) {
   const existingTrustRoots = useOptionalTrustRoots();
   const existingVerificationSession = useOptionalVerificationSession();
   const existingUpdatesSession = useOptionalUpdatesSession();
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   let content = (
-    <DesktopAppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
+    <DesktopAppShell
+      wasm={wasm}
+      onRetryWasm={onRetryWasm}
+      onRestartVerifier={onRestartVerifier}
+      preregSummary={preregSummary}
+    />
   );
   if (existingUpdatesSession === null) {
     content = <UpdatesSessionProvider>{content}</UpdatesSessionProvider>;

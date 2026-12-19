@@ -66,6 +66,11 @@ SOL_STRUCT_FIELD_RE = re.compile(
     re.MULTILINE,
 )
 SOL_NON_DECISION_PREFIXES = ("PROOF_SCHEME_", "SCHEME_")
+SOL_EVALUATE_ACTION_RE = re.compile(
+    r"\bsafetyPlane\s*\)\s*\.evaluateAction\s*\(|\bsafetyPlane\.evaluateAction\s*\("
+)
+SOL_CHAT_CALL_RE = re.compile(r"\.chat\s*(?:\{[^}]*\}\s*)?\(")
+SOL_INTERNAL_CALL_RE = re.compile(r"\b(_[A-Za-z0-9_]+)\s*\(")
 
 DEFAULT_G0_REASON_CODES = (
     "REJECTED_MISSING_IDENTITY_PROOF",
@@ -249,6 +254,36 @@ def parse_replay_signature(replay_path: Path) -> tuple[str, list[str]]:
     return match.group(1), imports
 
 
+def _find_action_gate_safety_plane_pos(ag_clean: str, preflight_fn: str) -> int:
+    """Retorna a posição da chamada `safetyPlane.evaluateAction` direta ou delegada via `_evaluateSafetyPlane`."""
+    direct = SOL_EVALUATE_ACTION_RE.search(preflight_fn)
+    if direct is not None:
+        return direct.start()
+    helper_call = re.search(r"\b_evaluateSafetyPlane\s*\(", preflight_fn)
+    if helper_call is not None:
+        helper_fn = _extract_solidity_function_block(ag_clean, "_evaluateSafetyPlane")
+        if helper_fn is not None and SOL_EVALUATE_ACTION_RE.search(helper_fn) is not None:
+            return helper_call.start()
+    return -1
+
+
+def _find_action_gate_chat_pos(ag_clean: str, preflight_fn: str) -> int:
+    """Retorna a posição da chamada `IChatModel(...).chat(...)` direta ou delegada a um helper interno."""
+    direct = SOL_CHAT_CALL_RE.search(preflight_fn)
+    if direct is not None:
+        return direct.start()
+    for match in SOL_INTERNAL_CALL_RE.finditer(preflight_fn):
+        helper_name = match.group(1)
+        helper_fn = _extract_solidity_function_block(ag_clean, helper_name)
+        if (
+            helper_fn is not None
+            and "IChatModel" in helper_fn
+            and SOL_CHAT_CALL_RE.search(helper_fn) is not None
+        ):
+            return match.start()
+    return -1
+
+
 def check_live_arkhe_chain_parity(
     arkhe_chain_dir: Path,
     seams: dict[str, object],
@@ -322,9 +357,19 @@ def check_live_arkhe_chain_parity(
         if is_allowed_fn is None:
             errors.append(f"{sp_sol}: função `isActionAllowed` não encontrada")
         else:
-            claim_pos = is_allowed_fn.find("requireRegisteredClaim")
-            claim_code_pos = is_allowed_fn.find("REJECTED_UNREGISTERED_CLAIM")
-            allowed_models_pos = is_allowed_fn.find("allowedModels[modelId]")
+            effective_is_allowed = is_allowed_fn
+            if "requireRegisteredClaim" not in effective_is_allowed and re.search(
+                r"\b_isActionAllowed\s*\(", is_allowed_fn
+            ):
+                delegated_is_allowed = _extract_solidity_function_block(
+                    sp_clean, "_isActionAllowed"
+                )
+                if delegated_is_allowed is not None:
+                    effective_is_allowed = delegated_is_allowed
+
+            claim_pos = effective_is_allowed.find("requireRegisteredClaim")
+            claim_code_pos = effective_is_allowed.find("REJECTED_UNREGISTERED_CLAIM")
+            allowed_models_pos = effective_is_allowed.find("allowedModels[modelId]")
             if claim_pos == -1 or claim_code_pos == -1:
                 errors.append(
                     f"{sp_sol}: `isActionAllowed` deve impor `requireRegisteredClaim` com `REJECTED_UNREGISTERED_CLAIM`"
@@ -350,9 +395,9 @@ def check_live_arkhe_chain_parity(
             errors.append(f"{ag_sol}: função `_preflightAndExecute` não encontrada")
         else:
             g0_pos = preflight_fn.find("_verifyIdentityG0")
-            eval_pos = preflight_fn.find("safetyPlane.evaluateAction")
+            eval_pos = _find_action_gate_safety_plane_pos(ag_clean, preflight_fn)
             consume_pos = preflight_fn.find("_consumeIdentityG0")
-            chat_pos = preflight_fn.find(".chat(")
+            chat_pos = _find_action_gate_chat_pos(ag_clean, preflight_fn)
             if g0_pos == -1:
                 errors.append(f"{ag_sol}: `_preflightAndExecute` não invoca `_verifyIdentityG0`")
             elif eval_pos == -1 or g0_pos > eval_pos:
@@ -361,10 +406,15 @@ def check_live_arkhe_chain_parity(
                 )
             if consume_pos == -1:
                 errors.append(f"{ag_sol}: `_preflightAndExecute` não invoca `_consumeIdentityG0`")
-            elif chat_pos == -1 or consume_pos > chat_pos:
-                errors.append(
-                    f"{ag_sol}: `_consumeIdentityG0` deve preceder `.chat(` em `_preflightAndExecute`"
-                )
+            else:
+                if eval_pos != -1 and eval_pos > consume_pos:
+                    errors.append(
+                        f"{ag_sol}: `safetyPlane.evaluateAction` deve preceder `_consumeIdentityG0` em `_preflightAndExecute`"
+                    )
+                if chat_pos == -1 or consume_pos > chat_pos:
+                    errors.append(
+                        f"{ag_sol}: `_consumeIdentityG0` deve preceder `.chat(` em `_preflightAndExecute`"
+                    )
 
         verify_trust_fn = _extract_solidity_function_block(ag_clean, "_verifyAttestedTrust")
         if (
@@ -980,6 +1030,77 @@ def check_parity(
                 if token not in prereg_mut_thm:
                     errors.append(
                         f"{action_gate_path}: teorema `post_prereg_threshold_mutation_blocks_evaluation` "
+                        f"deve referenciar `{token}`"
+                    )
+
+        # Verificações de paridade da transição dinâmica de política (`updatePolicy`).
+        policy_upd_struct_block = _extract_top_level_block(
+            ag_clean, r"^structure\s+PolicyUpdateRequest\b"
+        )
+        if policy_upd_struct_block is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `PolicyUpdateRequest` ausente "
+                "(requerida para a transição dinâmica `updatePolicy`)"
+            )
+        else:
+            for req_field in (
+                "newPolicyId",
+                "newPolicyVersion",
+                "policyDigest",
+                "signature",
+                "seamS6",
+            ):
+                if not re.search(rf"\b{req_field}\b", policy_upd_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure PolicyUpdateRequest`"
+                    )
+
+        update_policy_block = _extract_top_level_block(ag_clean, r"^def\s+updatePolicy\b")
+        if update_policy_block is None:
+            errors.append(f"{action_gate_path}: definição `def updatePolicy` não encontrada")
+        elif "isValidPolicyUpdate" not in update_policy_block:
+            errors.append(
+                f"{action_gate_path}: `def updatePolicy` deve validar via `isValidPolicyUpdate`"
+            )
+
+        update_preserves_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+updatePolicy_preserves_safety_invariant\b"
+        )
+        if update_preserves_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `updatePolicy_preserves_safety_invariant` não encontrado"
+            )
+        else:
+            for token in (
+                "updatePolicy",
+                "permanentSafetyVeto",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in update_preserves_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `updatePolicy_preserves_safety_invariant` "
+                        f"deve referenciar `{token}`"
+                    )
+
+        invalid_update_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+invalid_policy_update_forces_hold_zero_chat_calls\b"
+        )
+        if invalid_update_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `invalid_policy_update_forces_hold_zero_chat_calls` não encontrado"
+            )
+        else:
+            for token in (
+                "updatePolicy",
+                "holdActive = true",
+                ".SAFETY_HOLD",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in invalid_update_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `invalid_policy_update_forces_hold_zero_chat_calls` "
                         f"deve referenciar `{token}`"
                     )
 

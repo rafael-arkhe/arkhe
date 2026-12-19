@@ -51,6 +51,31 @@ THEOREM_HEADER_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 VACUOUS_TRUE_TAIL_RE = re.compile(r"(?::|→|->|,)\s*True\s*$")
+CONTRADICTORY_WITNESS_PREFIX_RE = re.compile(r"^:\s*(?:\(\s*)*False\s*(?:→|->)")
+
+REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
+    "lean-llm-agi/Boundary.lean": (
+        "boundary_system_nonvacuous_witness",
+        "boundary_step_contraction_unsatisfiable_counterexample",
+    ),
+    "lean-llm-agi/AcalTau.lean": (
+        "acal_claim_valid_witness",
+        "acal_in_memory_confirmado_counterexample",
+        "acal_insufficient_seeds_counterexample",
+    ),
+}
+
+REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
+    "lean-llm-agi/Boundary.lean": (
+        "Boundary.boundary_system_nonvacuous_witness",
+        "Boundary.boundary_step_contraction_unsatisfiable_counterexample",
+    ),
+    "lean-llm-agi/AcalTau.lean": (
+        "Arkhe.AcalTau.acal_claim_valid_witness",
+        "Arkhe.AcalTau.acal_in_memory_confirmado_counterexample",
+        "Arkhe.AcalTau.acal_insufficient_seeds_counterexample",
+    ),
+}
 
 
 def strip_lean_comments_and_strings(src: str) -> str:
@@ -129,8 +154,56 @@ def _display_path(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str]:
+    """Verify mandatory anti-vacuity witnesses and executable counterexamples exist.
+
+    Each required witness must be declared as a closed ``theorem`` or ``lemma``
+    (no binder hypotheses before ``:`` and no leading ``False →`` implication),
+    preventing silent removal or vacuous proofs from contradictory hypotheses.
+    """
+    failures: list[str] = []
+    for path in files:
+        rel = _display_path(path, root)
+        required = REQUIRED_ANTI_VACUITY_WITNESSES.get(rel)
+        if not required:
+            continue
+
+        raw = path.read_text(encoding="utf-8")
+        cleaned = strip_lean_comments_and_strings(raw)
+
+        declared: dict[str, tuple[int, str]] = {}
+        for m in THEOREM_HEADER_RE.finditer(cleaned):
+            name = m.group(1)
+            sig = " ".join(m.group(2).split())
+            lineno = cleaned[: m.start()].count("\n") + 1
+            declared[name] = (lineno, sig)
+            short_name = name.rsplit(".", 1)[-1]
+            declared.setdefault(short_name, (lineno, sig))
+
+        for witness in required:
+            if witness not in declared:
+                failures.append(
+                    f"{rel}: missing required anti-vacuity witness/counterexample "
+                    f"theorem '{witness}'"
+                )
+                continue
+            lineno, sig = declared[witness]
+            if not sig.startswith(":"):
+                failures.append(
+                    f"{rel}:{lineno}: required anti-vacuity witness '{witness}' must be "
+                    "a closed theorem without binder hypotheses"
+                )
+            elif CONTRADICTORY_WITNESS_PREFIX_RE.match(sig):
+                failures.append(
+                    f"{rel}:{lineno}: required anti-vacuity witness '{witness}' cannot "
+                    "assume contradictory 'False' hypothesis"
+                )
+
+    return failures
+
+
 def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
-    """Scan ``files`` for forbidden keywords and vacuous ``: True`` theorems."""
+    """Scan ``files`` for forbidden keywords, vacuous ``: True`` theorems, and required witnesses."""
     failures: list[str] = []
     for path in files:
         rel = _display_path(path, root)
@@ -149,6 +222,7 @@ def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
                 lineno = cleaned[: m.start()].count("\n") + 1
                 failures.append(f"{rel}:{lineno}: vacuous ': True' theorem '{name}' is forbidden")
 
+    failures.extend(scan_files_for_required_witnesses(files, root))
     return failures
 
 
@@ -157,7 +231,9 @@ def _module_name_for_file(pkg_dir: Path, lean_file: Path) -> str:
     return ".".join(rel.with_suffix("").parts)
 
 
-def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], str]:
+def audit_kernel_axioms(
+    pkg_dir: Path, files: list[Path], root: Path = ROOT
+) -> tuple[list[str], str]:
     """Audit all built declarations in ``pkg_dir`` via kernel environment inspection.
 
     Reuses prebuilt ``.olean`` artifacts from ``lake build`` via
@@ -219,6 +295,11 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
     import_lines = ["import Lean"] + [f"import {mod}" for mod in modules]
     mod_array = ", ".join(f"`{mod}" for mod in modules)
     allowed_array = ", ".join(f"`{ax}" for ax in sorted(ALLOWED_AXIOMS))
+    required_kernel_witnesses: list[str] = []
+    for lean_file in files:
+        rel = _display_path(lean_file, root)
+        required_kernel_witnesses.extend(REQUIRED_KERNEL_WITNESSES.get(rel, ()))
+    required_witness_array = ", ".join(f"`{w}" for w in required_kernel_witnesses)
 
     lean_script = "\n".join(
         import_lines
@@ -229,6 +310,7 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
             "  let env ← getEnv",
             f"  let mods : Array Name := #[{mod_array}]",
             f"  let allowed : Array Name := #[{allowed_array}]",
+            f"  let requiredWitnesses : Array Name := #[{required_witness_array}]",
             "  let mut auditedMods : Nat := 0",
             "  let mut decls : Array (Name × Name) := #[]",
             "  for mod in mods do",
@@ -247,6 +329,11 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
             "            if !name.isInternal && !name.isInternalDetail then",
             "              decls := decls.push (mod, name)",
             "          | _ => pure ()",
+            "  for req in requiredWitnesses do",
+            "    match env.find? req with",
+            "    | some (.thmInfo _) => pure ()",
+            "    | _ =>",
+            '      IO.println s!"MISSING_WITNESS {req}"',
             "  let mut usedAxioms : Array Name := #[]",
             "  for (mod, name) in decls do",
             "    let axioms ← collectAxioms name",
@@ -285,6 +372,11 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
     for line in proc.stdout.splitlines():
         if line.startswith("MISSING_MODULE "):
             errors.append(f"Module not found in Lean environment: {line.split(' ', 1)[1]}")
+        elif line.startswith("MISSING_WITNESS "):
+            errors.append(
+                f"Required anti-vacuity witness theorem missing in Lean kernel environment: "
+                f"{line.split(' ', 1)[1]}"
+            )
         elif line.startswith("CUSTOM_AXIOM "):
             _, mod, name = line.split(" ", 2)
             errors.append(f"{mod}: custom axiom declared in kernel environment: {name}")
@@ -426,7 +518,7 @@ def main() -> int:
         )
         return 1
 
-    kernel_errors, summary = audit_kernel_axioms(pkg_dir, target_files)
+    kernel_errors, summary = audit_kernel_axioms(pkg_dir, target_files, root=root)
     if kernel_errors:
         print("ERROR: Lean kernel axiom audit failed:", file=sys.stderr)
         for err in kernel_errors:

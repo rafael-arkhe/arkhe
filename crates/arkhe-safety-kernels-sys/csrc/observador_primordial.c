@@ -25,11 +25,116 @@ static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
     .entropy = 1.0
 };
 
-static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
+static const ObservadorOperationalEnvelope OBSERVADOR_DEFAULT_ENVELOPE = {
+    .min_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS,
+    .max_time_ms = OBSERVADOR_ENVELOPE_MAX_TIME_MS,
+    .min_dt_ms = OBSERVADOR_ENVELOPE_MIN_DT_MS,
+    .max_dt_ms = OBSERVADOR_ENVELOPE_MAX_DT_MS,
+    .min_coherence_ratio = OBSERVADOR_ENVELOPE_MIN_COHERENCE_RATIO,
+    .max_coherence_ratio = OBSERVADOR_ENVELOPE_MAX_COHERENCE_RATIO
+};
+
+ObservadorOperationalEnvelope ObservadorPrimordial_DefaultEnvelope(void) {
+    return OBSERVADOR_DEFAULT_ENVELOPE;
+}
+
+bool ObservadorPrimordial_IsEnvelopeValid(const ObservadorOperationalEnvelope *envelope) {
+    if (envelope == NULL) {
+        return false;
+    }
+    if (!isfinite(envelope->min_time_ms) ||
+        !isfinite(envelope->max_time_ms) ||
+        !isfinite(envelope->min_dt_ms) ||
+        !isfinite(envelope->max_dt_ms) ||
+        !isfinite(envelope->min_coherence_ratio) ||
+        !isfinite(envelope->max_coherence_ratio)) {
+        return false;
+    }
+    if (envelope->min_time_ms < OBSERVADOR_ENVELOPE_MIN_TIME_MS ||
+        envelope->max_time_ms < envelope->min_time_ms ||
+        envelope->max_time_ms > OBSERVADOR_ENVELOPE_MAX_TIME_MS) {
+        return false;
+    }
+    if (envelope->min_dt_ms <= 0.0 ||
+        envelope->max_dt_ms < envelope->min_dt_ms) {
+        return false;
+    }
+    if (envelope->min_coherence_ratio < OBSERVADOR_ENVELOPE_MIN_COHERENCE_RATIO ||
+        envelope->max_coherence_ratio > OBSERVADOR_ENVELOPE_MAX_COHERENCE_RATIO ||
+        envelope->min_coherence_ratio > envelope->max_coherence_ratio) {
+        return false;
+    }
+    return true;
+}
+
+static bool ObservadorPrimordial_IsTimeInEnvelope(const ObservadorOperationalEnvelope *envelope,
+                                                  double time_ms) {
+    return isfinite(time_ms) &&
+           time_ms >= envelope->min_time_ms &&
+           time_ms <= envelope->max_time_ms;
+}
+
+static bool ObservadorPrimordial_IsTimingValidUnlocked(const ObservadorOperationalEnvelope *envelope,
+                                                       double time_ms,
+                                                       bool has_prev_time,
+                                                       double prev_time_ms) {
+    if (!ObservadorPrimordial_IsTimeInEnvelope(envelope, time_ms)) {
+        return false;
+    }
+    if (has_prev_time) {
+        if (!ObservadorPrimordial_IsTimeInEnvelope(envelope, prev_time_ms)) {
+            return false;
+        }
+        double dt_ms = time_ms - prev_time_ms;
+        if (!isfinite(dt_ms) ||
+            dt_ms < envelope->min_dt_ms ||
+            dt_ms > envelope->max_dt_ms) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool ObservadorPrimordial_IsStateCoherentForEnvelope(
+    const ObservadorOperationalEnvelope *envelope,
+    const CoherenceState *state
+) {
     if (!Coherence_IsWellFormed(state)) {
         return false;
     }
-    return state->ratio >= ZENO_VETO_THRESHOLD;
+    return state->ratio >= envelope->min_coherence_ratio &&
+           state->ratio <= envelope->max_coherence_ratio;
+}
+
+bool ObservadorPrimordial_ValidateEnvelopeInput(
+    const ObservadorOperationalEnvelope *envelope,
+    const CoherenceState *state,
+    double time_ms,
+    bool has_prev_time,
+    double prev_time_ms
+) {
+    if (!ObservadorPrimordial_IsEnvelopeValid(envelope)) {
+        return false;
+    }
+    if (!ObservadorPrimordial_IsStateCoherentForEnvelope(envelope, state)) {
+        return false;
+    }
+    return ObservadorPrimordial_IsTimingValidUnlocked(envelope, time_ms, has_prev_time, prev_time_ms);
+}
+
+static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
+    return ObservadorPrimordial_IsStateCoherentForEnvelope(&OBSERVADOR_DEFAULT_ENVELOPE, state);
+}
+
+static bool ObservadorPrimordial_GetPrevTimeUnlocked(const PrimordialState *obs, double *out_prev_time_ms) {
+    uint32_t obs_count = OBS_ATOMIC_LOAD_U32(&obs->observation_count);
+    if (obs_count == 0U) {
+        *out_prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
+        return false;
+    }
+    uint32_t prev_idx = (OBS_ATOMIC_LOAD_U32(&obs->history_ptr) + OBSERVADOR_MAX_HISTORY - 1U) % OBSERVADOR_MAX_HISTORY;
+    *out_prev_time_ms = obs->history[prev_idx].time;
+    return true;
 }
 
 /* ==========================================================================
@@ -59,13 +164,19 @@ void ObservadorPrimordial_Init(PrimordialState *obs) {
 }
 
 static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const CoherenceState *state, double time_ms) {
-    bool coherent = ObservadorPrimordial_IsStateCoherent(state);
-    double ratio = (coherent && isfinite(state->ratio) && state->ratio > 0.0 && state->ratio <= 1.0)
-                   ? state->ratio
-                   : 0.0;
+    double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
+    bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
+    bool time_in_envelope = ObservadorPrimordial_IsTimeInEnvelope(&OBSERVADOR_DEFAULT_ENVELOPE, time_ms);
+    bool timing_valid = ObservadorPrimordial_IsTimingValidUnlocked(
+        &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms
+    );
+    bool coherent = ObservadorPrimordial_ValidateEnvelopeInput(
+        &OBSERVADOR_DEFAULT_ENVELOPE, state, time_ms, has_prev_time, prev_time_ms
+    );
+    double ratio = coherent ? state->ratio : 0.0;
     double phi_c = isfinite(state->phi_c) ? state->phi_c : 0.0;
     double phi_delta = isfinite(state->phi_delta) ? state->phi_delta : 0.0;
-    double safe_time = isfinite(time_ms) ? time_ms : 0.0;
+    double safe_time = time_in_envelope ? time_ms : OBSERVADOR_ENVELOPE_MIN_TIME_MS;
 
     OBS_SEQ_WRITE_BEGIN(&obs->seq);
 
@@ -84,13 +195,13 @@ static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const Coh
         if (awake_count < UINT32_MAX) {
             OBS_ATOMIC_STORE_U32(&obs->awake_count, awake_count + 1U);
         }
-        obs->last_awake_start = isfinite(time_ms) ? time_ms : NAN;
+        obs->last_awake_start = time_ms;
     } else if (!coherent && was_awake) {
         uint32_t asleep_count = OBS_ATOMIC_LOAD_U32(&obs->asleep_count);
         if (asleep_count < UINT32_MAX) {
             OBS_ATOMIC_STORE_U32(&obs->asleep_count, asleep_count + 1U);
         }
-        if (isfinite(time_ms) && isfinite(obs->last_awake_start) && time_ms >= obs->last_awake_start) {
+        if (timing_valid && isfinite(obs->last_awake_start) && time_ms >= obs->last_awake_start) {
             double delta = time_ms - obs->last_awake_start;
             if (isfinite(delta) && delta >= 0.0) {
                 double next_total = OBS_ATOMIC_LOAD_DOUBLE(&obs->total_awake_time) + delta;
@@ -144,20 +255,30 @@ static void ObservadorPrimordial_ZeroStatsOut(uint32_t *obs_count, uint32_t *awa
 }
 
 static double ObservadorPrimordial_ComputeAwakeFractionUnlocked(const PrimordialState *obs, double total_time_ms) {
-    if (!isfinite(total_time_ms) || total_time_ms <= 0.0) return 0.0;
+    if (!isfinite(total_time_ms) ||
+        total_time_ms <= OBSERVADOR_ENVELOPE_MIN_TIME_MS ||
+        total_time_ms > OBSERVADOR_ENVELOPE_MAX_TIME_MS) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
+    }
     double total_awake = OBS_ATOMIC_LOAD_DOUBLE(&obs->total_awake_time);
-    if (!isfinite(total_awake) || total_awake <= 0.0) return 0.0;
+    if (!isfinite(total_awake) || total_awake <= OBSERVADOR_ENVELOPE_MIN_TIME_MS) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
+    }
     double fraction = total_awake / total_time_ms;
-    if (!isfinite(fraction) || fraction <= 0.0) return 0.0;
-    if (fraction > 1.0) return 1.0;
+    if (!isfinite(fraction) || fraction <= OBSERVADOR_ENVELOPE_MIN_FRACTION) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
+    }
+    if (fraction > OBSERVADOR_ENVELOPE_MAX_FRACTION) {
+        return OBSERVADOR_ENVELOPE_MAX_FRACTION;
+    }
     return fraction;
 }
 
 static bool ObservadorPrimordial_IsSustainedAwakeUnlocked(const PrimordialState *obs) {
-    if (OBS_ATOMIC_LOAD_U32(&obs->observation_count) < 100U) return false;
+    if (OBS_ATOMIC_LOAD_U32(&obs->observation_count) < OBSERVADOR_SUSTAINED_AWAKE_WINDOW) return false;
 
     uint32_t base_ptr = OBS_ATOMIC_LOAD_U32(&obs->history_ptr) % OBSERVADOR_MAX_HISTORY;
-    for (uint32_t i = 0; i < 100; i++) {
+    for (uint32_t i = 0U; i < OBSERVADOR_SUSTAINED_AWAKE_WINDOW; i++) {
         uint32_t idx = (base_ptr + OBSERVADOR_MAX_HISTORY - 1U - i) % OBSERVADOR_MAX_HISTORY;
         if (!OBS_ATOMIC_LOAD_BOOL(&obs->history[idx].is_awake)) return false;
     }
@@ -282,15 +403,22 @@ CoherenceState ObservadorPrimordial_CycleWithContext(
         return OBSERVADOR_FAIL_CLOSED_STATE;
     }
 
-    if (!ObservadorPrimordial_IsStateCoherent(&state)) {
+    double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
+    bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
+    if (!ObservadorPrimordial_IsTimingValidUnlocked(
+            &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms)) {
+        state = OBSERVADOR_FAIL_CLOSED_STATE;
+    } else if (!ObservadorPrimordial_IsStateCoherent(&state)) {
         ObsVetoStatus status = (veto_cb != NULL) ? veto_cb(veto_ctx, &state) : OBS_VETO_FAILED;
         if (status != OBS_VETO_RESTORED || !ObservadorPrimordial_IsStateCoherent(&state)) {
             state = OBSERVADOR_FAIL_CLOSED_STATE;
         }
     }
 
-    /* Observação única do estado final do ciclo */
-    ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms);
+    /* Observação única do estado final do ciclo; violação de envelope falha fechado */
+    if (!ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms)) {
+        state = OBSERVADOR_FAIL_CLOSED_STATE;
+    }
 
     OBS_PROCESSING_RELEASE(&obs->is_processing);
     return state;
@@ -370,8 +498,13 @@ void ObservadorPrimordial_GetStats(const PrimordialState *obs, uint32_t *obs_cou
 }
 
 double ObservadorPrimordial_GetAwakeFraction(const PrimordialState *obs, double total_time_ms) {
-    if (obs == NULL || !isfinite(total_time_ms) || total_time_ms <= 0.0) return 0.0;
-    double awake_time = 0.0;
+    if (obs == NULL ||
+        !isfinite(total_time_ms) ||
+        total_time_ms <= OBSERVADOR_ENVELOPE_MIN_TIME_MS ||
+        total_time_ms > OBSERVADOR_ENVELOPE_MAX_TIME_MS) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
+    }
+    double awake_time = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
     bool ok = false;
     for (uint32_t attempt = 0U; attempt < OBSERVADOR_SEQLOCK_MAX_RETRIES; attempt++) {
         uint32_t s1 = OBS_SEQ_LOAD_ACQUIRE(&obs->seq);
@@ -387,15 +520,15 @@ double ObservadorPrimordial_GetAwakeFraction(const PrimordialState *obs, double 
             break;
         }
     }
-    if (!ok || !isfinite(awake_time) || awake_time < 0.0) {
-        return 0.0;
+    if (!ok || !isfinite(awake_time) || awake_time < OBSERVADOR_ENVELOPE_MIN_TIME_MS) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
     }
     double frac = awake_time / total_time_ms;
-    if (!isfinite(frac) || frac < 0.0) {
-        return 0.0;
+    if (!isfinite(frac) || frac < OBSERVADOR_ENVELOPE_MIN_FRACTION) {
+        return OBSERVADOR_ENVELOPE_MIN_FRACTION;
     }
-    if (frac > 1.0) {
-        return 1.0;
+    if (frac > OBSERVADOR_ENVELOPE_MAX_FRACTION) {
+        return OBSERVADOR_ENVELOPE_MAX_FRACTION;
     }
     return frac;
 }
@@ -408,10 +541,10 @@ bool ObservadorPrimordial_IsSustainedAwake(const PrimordialState *obs) {
             continue;
         }
         uint32_t count = OBS_ATOMIC_LOAD_U32(&obs->observation_count);
-        bool sustained = (count >= 100U);
+        bool sustained = (count >= OBSERVADOR_SUSTAINED_AWAKE_WINDOW);
         if (sustained) {
             uint32_t base_ptr = OBS_ATOMIC_LOAD_U32(&obs->history_ptr) % OBSERVADOR_MAX_HISTORY;
-            for (uint32_t i = 0U; i < 100U; i++) {
+            for (uint32_t i = 0U; i < OBSERVADOR_SUSTAINED_AWAKE_WINDOW; i++) {
                 uint32_t idx = (base_ptr + OBSERVADOR_MAX_HISTORY - 1U - i) % OBSERVADOR_MAX_HISTORY;
                 if (!OBS_ATOMIC_LOAD_BOOL(&obs->history[idx].is_awake)) {
                     sustained = false;
@@ -439,7 +572,12 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
         return OBSERVADOR_FAIL_CLOSED_STATE;
     }
 
-    if (!ObservadorPrimordial_IsStateCoherent(&state)) {
+    double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
+    bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
+    if (!ObservadorPrimordial_IsTimingValidUnlocked(
+            &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms)) {
+        state = OBSERVADOR_FAIL_CLOSED_STATE;
+    } else if (!ObservadorPrimordial_IsStateCoherent(&state)) {
         SafetyVetoStatus status = SAFETY_VETO_FAILED;
         if (veto_cb != NULL) {
             status = veto_cb(veto_ctx, &state);
@@ -449,8 +587,10 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
         }
     }
 
-    /* Observação única do estado final do ciclo */
-    ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms);
+    /* Observação única do estado final do ciclo; violação de envelope falha fechado */
+    if (!ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms)) {
+        state = OBSERVADOR_FAIL_CLOSED_STATE;
+    }
 
     OBS_PROCESSING_RELEASE(&obs->is_processing);
     return state;
@@ -474,10 +614,10 @@ uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char 
         double l_awake_time = OBS_ATOMIC_LOAD_DOUBLE(&obs->total_awake_time);
         double l_last_coh = OBS_ATOMIC_LOAD_DOUBLE(&obs->last_coherence);
         bool l_awake_flag = OBS_ATOMIC_LOAD_BOOL(&obs->is_awake);
-        bool l_sustained = (l_obs_count >= 100U);
+        bool l_sustained = (l_obs_count >= OBSERVADOR_SUSTAINED_AWAKE_WINDOW);
         if (l_sustained) {
             uint32_t base_ptr = OBS_ATOMIC_LOAD_U32(&obs->history_ptr) % OBSERVADOR_MAX_HISTORY;
-            for (uint32_t i = 0U; i < 100U; i++) {
+            for (uint32_t i = 0U; i < OBSERVADOR_SUSTAINED_AWAKE_WINDOW; i++) {
                 uint32_t idx = (base_ptr + OBSERVADOR_MAX_HISTORY - 1U - i) % OBSERVADOR_MAX_HISTORY;
                 if (!OBS_ATOMIC_LOAD_BOOL(&obs->history[idx].is_awake)) {
                     l_sustained = false;
@@ -903,14 +1043,15 @@ void test_obs_lock_saturation_nan_and_export(void) {
     OBS_TEST_CHECK(obs.is_awake == false);
     OBS_PROCESSING_RELEASE(&obs.is_processing);
 
-    /* Timestamp NaN ao despertar mantém last_awake_start como NaN e não soma tempo falso */
-    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, NAN) == true);
+    /* Timestamp NaN fora do envelope falha fechado, mantém last_awake_start como NaN e não soma tempo falso */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, NAN) == false);
     OBS_TEST_CHECK(isnan(obs.last_awake_start));
     OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &decoh, 50.0) == false);
     OBS_TEST_CHECK(obs.total_awake_time == 0.0);
     OBS_TEST_CHECK(isnan(obs.last_awake_start));
 
     /* Guarda contra overflow não-finito em total_awake_time */
+    ObservadorPrimordial_Init(&obs);
     obs.total_awake_time = DBL_MAX;
     OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 0.0) == true);
     OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &decoh, DBL_MAX) == false);
@@ -1187,6 +1328,106 @@ void test_obs_cycle_with_context(void) {
     printf("✅ test_obs_cycle_with_context PASSED\n");
 }
 
+void test_obs_operational_envelope_bounds_fail_closed(void) {
+    ObservadorOperationalEnvelope env = ObservadorPrimordial_DefaultEnvelope();
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&env) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(NULL) == false);
+
+    /* Envelopes malformados devem ser rejeitados fail-closed */
+    ObservadorOperationalEnvelope bad_time_neg = env;
+    bad_time_neg.min_time_ms = -1.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_time_neg) == false);
+
+    ObservadorOperationalEnvelope bad_time_inv = env;
+    bad_time_inv.min_time_ms = 50.0;
+    bad_time_inv.max_time_ms = 10.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_time_inv) == false);
+
+    ObservadorOperationalEnvelope bad_dt_zero = env;
+    bad_dt_zero.min_dt_ms = 0.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_dt_zero) == false);
+
+    ObservadorOperationalEnvelope bad_dt_inv = env;
+    bad_dt_inv.min_dt_ms = 20.0;
+    bad_dt_inv.max_dt_ms = 10.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_dt_inv) == false);
+
+    ObservadorOperationalEnvelope bad_floor = env;
+    bad_floor.min_coherence_ratio = ZENO_VETO_THRESHOLD - 0.05;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_floor) == false);
+
+    ObservadorOperationalEnvelope bad_nan = env;
+    bad_nan.max_dt_ms = NAN;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&bad_nan) == false);
+
+    CoherenceState valid = { .phi_c = 0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState low = { .phi_c = 0.50, .phi_delta = 1.0, .ratio = 0.50, .entropy = 0.50 };
+
+    /* Validação direta do contrato de envelope */
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 10.0, false, 0.0) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 11.0, true, 10.0) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, -0.01, false, 0.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, OBSERVADOR_ENVELOPE_MAX_TIME_MS + 1.0, false, 0.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 10.0, true, 10.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 10.0 + (OBSERVADOR_ENVELOPE_MIN_DT_MS * 0.5), true, 10.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 10.0 + OBSERVADOR_ENVELOPE_MAX_DT_MS + 1.0, true, 10.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &valid, 9.0, true, 10.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_ValidateEnvelopeInput(&env, &low, 11.0, true, 10.0) == false);
+
+    /* Aplicação fail-closed em Observe(): time_ms negativo/Inf/acima do máximo e cadência fora do envelope */
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, -1.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, INFINITY) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, OBSERVADOR_ENVELOPE_MAX_TIME_MS + 100.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    /* Desperta em timestamp válido, depois falha fechado em dt_ms == 0.0, rollback e dt_ms > max_dt_ms */
+    ObservadorPrimordial_Init(&obs);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 100.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+
+    /* dt_ms == 0.0 (cadência congelada < min_dt_ms) */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 100.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+    OBS_TEST_CHECK(obs.total_awake_time == 0.0);
+
+    /* Recupera em cadência válida (dt_ms = 5.0) */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 105.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+
+    /* dt_ms > OBSERVADOR_ENVELOPE_MAX_DT_MS (perda de supervisão) não deve somar tempo desperto falso */
+    double stale_time = 105.0 + OBSERVADOR_ENVELOPE_MAX_DT_MS + 10.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, stale_time) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+    OBS_TEST_CHECK(obs.total_awake_time == 0.0);
+
+    /* Cycle() e CycleWithContext() devem retornar OBSERVADOR_FAIL_CLOSED_STATE e não chamar veto_cb em violação de envelope */
+    ObservadorPrimordial_Init(&obs);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 50.0) == true);
+
+    CoherenceState out_cycle = ObservadorPrimordial_Cycle(&obs, valid, 50.0, veto_restores_coherence, NULL);
+    OBS_TEST_CHECK(out_cycle.phi_c == 0.0 && out_cycle.phi_delta == 1.0 && out_cycle.ratio == 0.0 && out_cycle.entropy == 1.0);
+    OBS_TEST_CHECK(obs.is_awake == false);
+
+    MockVetoCtx ctx = { .status_to_return = OBS_VETO_RESTORED, .restore_ratio = 0.85, .call_count = 0 };
+    CoherenceState out_ctx = ObservadorPrimordial_CycleWithContext(&obs, low, 40.0, mock_veto_cb, &ctx);
+    OBS_TEST_CHECK(ctx.call_count == 0);
+    OBS_TEST_CHECK(out_ctx.phi_c == 0.0 && out_ctx.phi_delta == 1.0 && out_ctx.ratio == 0.0 && out_ctx.entropy == 1.0);
+    OBS_TEST_CHECK(obs.is_awake == false);
+
+    /* GetAwakeFraction rejeita total_time_ms acima do teto do envelope */
+    obs.total_awake_time = 10.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, OBSERVADOR_ENVELOPE_MAX_TIME_MS + 1.0) == 0.0);
+
+    printf("✅ test_obs_operational_envelope_bounds_fail_closed PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -1206,6 +1447,7 @@ int main(void) {
     test_obs_seqlock_contention_and_snapshots();
     test_obs_try_read_apis_and_contention();
     test_obs_cycle_with_context();
+    test_obs_operational_envelope_bounds_fail_closed();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

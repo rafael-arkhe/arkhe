@@ -192,6 +192,9 @@ def _run_render_output(script_js: str, report: dict) -> dict:
 class TestLithoApiDomXss(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._prev_api_token = os.environ.get("LITHO_API_TOKEN")
+        cls.api_token = f"test-litho-token-{uuid.uuid4().hex}"
+        os.environ["LITHO_API_TOKEN"] = cls.api_token
         cls.port = _find_free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         config = uvicorn.Config(
@@ -218,6 +221,10 @@ class TestLithoApiDomXss(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.should_exit = True
         cls.thread.join(timeout=5)
+        if cls._prev_api_token is None:
+            os.environ.pop("LITHO_API_TOKEN", None)
+        else:
+            os.environ["LITHO_API_TOKEN"] = cls._prev_api_token
 
     def _get_root(self):
         with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
@@ -228,7 +235,10 @@ class TestLithoApiDomXss(unittest.TestCase):
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_token}",
+            },
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -253,7 +263,10 @@ class TestLithoApiDomXss(unittest.TestCase):
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=body,
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Authorization": f"Bearer {self.api_token}",
+            },
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -376,6 +389,9 @@ class TestLithoApiDomXss(unittest.TestCase):
 class TestLithoApiLimitsAndCleanup(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._prev_api_token = os.environ.get("LITHO_API_TOKEN")
+        cls.api_token = f"test-litho-token-{uuid.uuid4().hex}"
+        os.environ["LITHO_API_TOKEN"] = cls.api_token
         cls.port = _find_free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         config = uvicorn.Config(
@@ -402,13 +418,20 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.should_exit = True
         cls.thread.join(timeout=5)
+        if cls._prev_api_token is None:
+            os.environ.pop("LITHO_API_TOKEN", None)
+        else:
+            os.environ["LITHO_API_TOKEN"] = cls._prev_api_token
 
     def _post_json_raw(self, path: str, payload: dict) -> tuple[int, str]:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_token}",
+            },
             method="POST",
         )
         try:
@@ -449,7 +472,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=body,
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Authorization": f"Bearer {self.api_token}",
+            },
             method="POST",
         )
         try:
