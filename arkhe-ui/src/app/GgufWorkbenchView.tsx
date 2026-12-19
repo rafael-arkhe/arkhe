@@ -234,6 +234,7 @@ export function GgufWorkbenchView({
   const workbenchRef = useRef<HTMLElement | null>(null);
   const searchInputId = useId();
   const attestationInputId = useId();
+  const streamProgressLabelId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -817,7 +818,7 @@ export function GgufWorkbenchView({
             data-testid="gguf-stream-progress"
           >
             <div className="gguf-stream-progress__row">
-              <span className="gguf-stream-progress__label">
+              <span id={streamProgressLabelId} className="gguf-stream-progress__label">
                 {wb.streamingProgressLabel(
                   formatModelBytes(streamProgress.bytesProcessed),
                   formatModelBytes(streamProgress.totalBytes),
@@ -838,6 +839,7 @@ export function GgufWorkbenchView({
             <div
               className="gguf-stream-progress__track"
               role="progressbar"
+              aria-labelledby={streamProgressLabelId}
               aria-valuenow={streamProgress.percent}
               aria-valuemin={0}
               aria-valuemax={100}
