@@ -255,7 +255,7 @@ pub fn evaluate_proposal<C: Clock, B: HumanBoundary>(
     let tau = proposal.epistemic.claim.tau();
     let evidence_count =
         u32::try_from(proposal.epistemic.claim.evidence().len()).unwrap_or(u32::MAX);
-    let impact_level = proposal.epistemic.scope.max_impact;
+    let impact_level = proposal.epistemic.scope.max_impact();
 
     let build_eval =
         |decision: GateDecision,
@@ -594,10 +594,10 @@ pub fn sign_decision_receipt(
         evidence_count: evaluation.evidence_count,
         impact_level: evaluation.impact_level,
         operator_id: evaluation.operator.as_str().to_owned(),
-        imputation_point_id: evaluation.imputation.point_id.clone(),
-        consent_action: evaluation.scope.action.clone(),
-        consent_resource: evaluation.scope.resource.clone(),
-        consent_expires_at: evaluation.scope.expires_at,
+        imputation_point_id: evaluation.imputation.point_id().to_owned(),
+        consent_action: evaluation.scope.action().to_owned(),
+        consent_resource: evaluation.scope.resource().to_owned(),
+        consent_expires_at: evaluation.scope.expires_at(),
         boundary_outcome: evaluation.boundary_outcome,
         audit_seq: evaluation.audit_seq,
     };

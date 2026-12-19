@@ -8,11 +8,11 @@
 pub mod authority;
 
 pub use authority::{
-    AUTHORITY_TOKEN_DOMAIN, AuthorityError, AuthorityToken, DEFAULT_REVOCATION_TABLE_PATH,
-    GraduatedResponse, GraduatedStage, LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION,
-    LiveRevocationTable, PROVISIONAL_PERMISSION_DOMAIN, ProvisionalPermissionState,
-    ProvisionalPermissionToken, REVOCATION_TABLE_PATH_ENV, SharedMemoryRevocationBus,
-    StageTransitionReceipt,
+    AuthorityError, AuthorityToken, GraduatedResponse, GraduatedStage, LiveRevocationTable,
+    ProvisionalPermissionState, ProvisionalPermissionToken, SharedMemoryRevocationBus,
+    StageTransitionReceipt, AUTHORITY_TOKEN_DOMAIN, DEFAULT_REVOCATION_TABLE_MAX_AGE_SECS,
+    DEFAULT_REVOCATION_TABLE_PATH, LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION,
+    PROVISIONAL_PERMISSION_DOMAIN, REVOCATION_TABLE_PATH_ENV,
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -67,7 +67,9 @@ pub enum SafetyLeaseError {
     FutureIssued,
     #[error("block height replay detected: provided={provided}, last_seen={last_seen}")]
     BlockHeightReplay { provided: u64, last_seen: u64 },
-    #[error("epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}")]
+    #[error(
+        "epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}"
+    )]
     EpochReplay {
         height: u64,
         provided: u64,
@@ -588,11 +590,9 @@ mod tests {
 
         // Nominal v2 lease passes
         let nominal = sample_lease(&sk, false, None);
-        assert!(
-            nominal
-                .canonical_signing_bytes()
-                .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0")
-        );
+        assert!(nominal
+            .canonical_signing_bytes()
+            .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0"));
         assert!(verifier.verify_lease_at(&nominal, now, mono).is_ok());
 
         // Stripping local_estop_revoked from a signed revoked lease MUST fail signature verification

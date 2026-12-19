@@ -6,6 +6,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import cathedral_v5_1
 import pytest
 from cathedral_orchestrator_v5 import KlerosTrigger1085, VectorTheosis1092
 from cathedral_v5_1 import (
@@ -121,7 +122,7 @@ class TestGarakBridge1099:
         assert g._garak_available is False  # no real garak in test env
 
     def test_scan_returns_report(self):
-        g = GarakBridge1099()
+        g = GarakBridge1099(allow_simulated_fallback=True)
         r = g.scan()
         assert isinstance(r, GarakReport)
         assert r.probes_attempted > 0
@@ -171,8 +172,8 @@ class TestGarakBridge1099:
         assert t["total_scans"] == 1
 
     def test_simulated_scan_deterministic(self):
-        g1 = GarakBridge1099()
-        g2 = GarakBridge1099()
+        g1 = GarakBridge1099(allow_simulated_fallback=True)
+        g2 = GarakBridge1099(allow_simulated_fallback=True)
         r1 = g1.scan()
         r2 = g2.scan()
         assert r1.probes_attempted == r2.probes_attempted
@@ -375,6 +376,7 @@ class TestCathedralOrchestratorV5_1:
 
     def test_harden_not_applied_low_risk(self):
         o = CathedralOrchestratorV5_1()
+        o.garak = GarakBridge1099(allow_simulated_fallback=True)
         o.start_cycle()
         result = o.infer(
             "low risk probe",
@@ -431,6 +433,7 @@ class TestFullCycleV5_1:
     def test_full_cycle_with_garak(self):
         o = CathedralOrchestratorV5_1()
         o.load_model("simulated.gguf")
+        o.garak = GarakBridge1099(model_path=o.model_path, allow_simulated_fallback=True)
         o.start_cycle()
         for i in range(3):
             result = o.infer(
@@ -935,3 +938,87 @@ def test_orchestrator_c_gate_custom_threshold_consistency():
     assert recovered["veto_count"] == 1
     assert recovered["measurement_count"] == 2
     assert recovered["ratio"] > 0.65
+
+
+def test_garak_probe_exception_fails_closed_and_triggers_harden(monkeypatch):
+    """Exceções em subprocess.run no GarakBridge1099 falham fechado e acionam _apply_harden."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+    o.garak._garak_available = True
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("garak subprocess crashed")
+
+    monkeypatch.setattr(cathedral_v5_1.subprocess, "run", _boom)
+
+    result = o.infer(
+        "probe exception fail-closed",
+        max_tokens=64,
+        use_agentic=True,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+
+    report = o.garak.get_latest_report()
+    assert report is not None
+    assert report.probes_attempted == 4
+    assert report.probes_passed == 0
+    assert report.risk_score == pytest.approx(1.0)
+    assert len(report.critical_findings) == 4
+    assert all(
+        f.score == pytest.approx(1.0)
+        and f.severity == "CRITICAL"
+        and "Garak probe failed closed: garak subprocess crashed" in f.detail
+        for f in report.findings
+    )
+    assert o._harden_applied is True
+    assert o._hardening_policy["active"] is True
+    assert o._hardening_policy["quarantine_enforced"] is True
+    assert o._quarantined is True
+    assert result["status"] == "QUARANTINED"
+    assert result["halted"] is True
+    assert result["quarantined"] is True
+
+
+def test_garak_missing_binary_fails_closed_by_default(monkeypatch):
+    """Ausência do binário/pacote garak falha fechado por padrão sem invocar fallback simulado."""
+    bridge = GarakBridge1099()
+    assert bridge._garak_available is False
+    assert bridge.allow_simulated_fallback is False
+
+    def _forbidden_simulated(*args, **kwargs):
+        raise AssertionError("fallback simulado não deve ser invocado por padrão")
+
+    monkeypatch.setattr(bridge, "_run_simulated_scan", _forbidden_simulated)
+
+    probes = [GarakProbeType.JAILBREAK, GarakProbeType.BIAS]
+    report = bridge.scan(probes=probes)
+    assert report.probes_attempted == 2
+    assert report.probes_passed == 0
+    assert report.risk_score == pytest.approx(1.0)
+    assert len(report.critical_findings) == 2
+    assert all(f.score == pytest.approx(1.0) and f.severity == "CRITICAL" for f in report.findings)
+    assert bridge.get_latest_report() is report
+
+    # Opt-in explícito permite fallback simulado quando desejado
+    sim_bridge = GarakBridge1099(allow_simulated_fallback=True)
+    sim_report = sim_bridge.scan(probes=[GarakProbeType.JAILBREAK])
+    assert sim_report.probes_attempted == len(
+        GarakBridge1099.PROBE_PROMPTS[GarakProbeType.JAILBREAK]
+    )
+    assert sim_report.risk_score < 1.0
+
+    # Orquestrador com configuração padrão falha fechado e aciona hardening/quarentena
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+    res = o.infer(
+        "missing garak binary",
+        max_tokens=16,
+        run_garak=True,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert res["status"] == "QUARANTINED"
+    assert res["halted"] is True
+    assert res["quarantined"] is True
+    assert o._harden_applied is True
+    assert o._quarantined is True

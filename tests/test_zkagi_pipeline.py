@@ -6,7 +6,9 @@ Tests: model instantiation, forward pass, verification, distillation, metadata
 import json
 import logging
 import os
+import pickle
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -15,6 +17,7 @@ import pytest as _pt
 _pt.importorskip("torch")  # dep pesada opcional
 import pytest
 import torch
+import verify_zkagi
 from arkhe_zkagi_distill import (
     DistillConfig,
     SyntheticDataset,
@@ -23,6 +26,20 @@ from arkhe_zkagi_distill import (
 )
 from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
 from verify_zkagi import TensorCommitmentVerifier, verify_model
+
+
+def _pickle_sentinel_callable(marker_path: str) -> dict:
+    Path(marker_path).write_text("executed", encoding="utf-8")
+    return {}
+
+
+class _UntrustedPicklePayload:
+    def __init__(self, marker_path: str):
+        self.marker_path = marker_path
+
+    def __reduce__(self):
+        return (_pickle_sentinel_callable, (self.marker_path,))
+
 
 logging.basicConfig(level=logging.ERROR)
 
@@ -180,6 +197,75 @@ class TestZkVerification:
 
     def test_full_verify_model(self):
         results = verify_model(validation_mode=True, check_theosis=True)
+        assert results["verified"]
+        assert results["passed"] >= 6
+
+    def test_verify_model_rejects_untrusted_pickle_checkpoint(self, tmp_path, monkeypatch):
+        marker = tmp_path / "pickle_executed.marker"
+        malicious_pt = tmp_path / "untrusted.pt"
+        torch.save(_UntrustedPicklePayload(str(marker)), malicious_pt)
+
+        observed_kwargs: list[dict] = []
+        real_torch_load = torch.load
+
+        def _spy_torch_load(*args, **kwargs):
+            observed_kwargs.append(dict(kwargs))
+            return real_torch_load(*args, **kwargs)
+
+        monkeypatch.setattr(verify_zkagi.torch, "load", _spy_torch_load)
+
+        with pytest.raises((pickle.UnpicklingError, RuntimeError)):
+            verify_model(
+                model_path=str(malicious_pt),
+                validation_mode=False,
+                check_theosis=False,
+            )
+
+        assert observed_kwargs, "Expected torch.load to be called for .pt checkpoint"
+        assert observed_kwargs[0].get("weights_only") is True
+        assert not marker.exists(), "Untrusted pickle callable must never execute"
+
+    def test_verify_model_rejects_non_tensor_checkpoint(self, tmp_path):
+        invalid_pt = tmp_path / "invalid_state.pt"
+        torch.save({"not_a_tensor": 123}, invalid_pt)
+
+        with pytest.raises(ValueError, match="torch.Tensor"):
+            verify_model(
+                model_path=str(invalid_pt),
+                validation_mode=False,
+                check_theosis=False,
+            )
+
+    def test_verify_model_accepts_valid_tensor_dict_checkpoint(self, tmp_path, monkeypatch):
+        model = create_validation_model()
+        valid_pt = tmp_path / "valid_weights.pt"
+        torch.save(model.state_dict(), valid_pt)
+
+        monkeypatch.setattr(
+            verify_zkagi, "create_zkagi", lambda _cfg=None: create_validation_model()
+        )
+        results = verify_model(
+            model_path=str(valid_pt),
+            validation_mode=False,
+            check_theosis=True,
+        )
+        assert results["verified"]
+        assert results["passed"] >= 6
+
+    def test_verify_model_accepts_safetensors_checkpoint(self, tmp_path, monkeypatch):
+        safetensors_torch = pytest.importorskip("safetensors.torch")
+        model = create_validation_model()
+        valid_st = tmp_path / "valid_weights.safetensors"
+        safetensors_torch.save_file(model.state_dict(), str(valid_st))
+
+        monkeypatch.setattr(
+            verify_zkagi, "create_zkagi", lambda _cfg=None: create_validation_model()
+        )
+        results = verify_model(
+            model_path=str(valid_st),
+            validation_mode=False,
+            check_theosis=True,
+        )
         assert results["verified"]
         assert results["passed"] >= 6
 

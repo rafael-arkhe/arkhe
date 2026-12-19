@@ -25,13 +25,13 @@ pub enum Tau {
     #[serde(rename = "DERIVADO", alias = "Derivado")]
     Derivado,
     /// Conjectura ou limiar ainda não falsificado nem confirmado.
-    #[serde(rename = "HIPÓTESE", alias = "Hipotese", alias = "HIPOTESE")]
+    #[serde(rename = "HIPÓTESE", alias = "HIPOTESE", alias = "Hipotese")]
     Hipotese,
     /// Busca realizada sem substrato ou evidência localizada no escopo consultado.
     #[serde(
         rename = "NÃO ENCONTRADO",
-        alias = "NaoEncontrado",
-        alias = "NAO_ENCONTRADO"
+        alias = "NAO_ENCONTRADO",
+        alias = "NaoEncontrado"
     )]
     NaoEncontrado,
 }

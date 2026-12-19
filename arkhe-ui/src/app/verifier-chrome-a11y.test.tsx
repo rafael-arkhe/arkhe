@@ -25,6 +25,7 @@ import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import * as ggufAdapter from './gguf-adapter';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
@@ -54,6 +55,7 @@ function readCssWithImports(filePath: string, seen = new Set<string>()): string 
 
 const TOKENS_CSS = readCssWithImports(resolve(SRC_ROOT, 'tokens/arkhe-tokens.css'));
 const VERIFIER_CSS = readFileSync(resolve(SRC_ROOT, 'app/verifier.css'), 'utf8');
+const DESKTOP_CSS = readFileSync(resolve(SRC_ROOT, 'app/desktop.css'), 'utf8');
 
 const SCOPED_MODULES = [
   {
@@ -263,23 +265,42 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       },
     );
 
-    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link and disclosure trigger', () => {
+    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link, disclosure trigger, and GGUF sidebar clear button', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const desktopBlocks = parseCssBlocks(DESKTOP_CSS);
       const linkBlock = verifierBlocks.find((b) => b.selector === '.ovb-diag-code--link');
       const triggerBlock = verifierBlocks.find(
         (b) => b.selector === '.ovb-diag-disclosure__trigger',
       );
+      const verifierClearBtn = verifierBlocks.find(
+        (b) => b.selector === '.gguf-sidebar__clear-btn',
+      );
+      const desktopClearBtn = desktopBlocks.find((b) => b.selector === '.gguf-sidebar__clear-btn');
 
       expect(linkBlock?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(linkBlock?.body).toMatch(/min-width:\s*1\.5rem/);
       expect(triggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
+      expect(verifierClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
+      expect(verifierClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
+      expect(desktopClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
+      expect(desktopClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
     });
 
-    it('forbids opacity dimming on stale cards and removes bespoke trust-root/reverify button classes from verifier.css', () => {
+    it('forbids opacity dimming on stale/overridden cards in verifier.css and desktop.css and removes bespoke trust-root/reverify button classes from verifier.css', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const desktopBlocks = parseCssBlocks(DESKTOP_CSS);
       const staleCardBlock = verifierBlocks.find((b) => b.selector === '.app-result-card--stale');
       const staleGgufBodyBlock = verifierBlocks.find(
+        (b) => b.selector === '.gguf-verdict-card__body--stale',
+      );
+      const desktopOverriddenStripBlock = desktopBlocks.find(
+        (b) => b.selector === '.ovb-trust-root-strip--overridden',
+      );
+      const desktopStaleCardBlock = desktopBlocks.find(
+        (b) => b.selector === '.gguf-verdict-card--stale',
+      );
+      const desktopStaleGgufBodyBlock = desktopBlocks.find(
         (b) => b.selector === '.gguf-verdict-card__body--stale',
       );
 
@@ -294,6 +315,20 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(staleGgufBodyBlock?.body).not.toMatch(/\bopacity\s*:/);
       expect(staleGgufBodyBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
       expect(staleGgufBodyBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
+
+      expect(desktopOverriddenStripBlock).toBeDefined();
+      expect(desktopOverriddenStripBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(desktopOverriddenStripBlock?.body).toMatch(/var\(\s*--border-stale\s*\)/);
+      expect(desktopOverriddenStripBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
+
+      expect(desktopStaleCardBlock).toBeDefined();
+      expect(desktopStaleCardBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(desktopStaleCardBlock?.body).toMatch(/var\(\s*--border-stale\s*\)/);
+      expect(desktopStaleCardBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
+
+      expect(desktopStaleGgufBodyBlock).toBeDefined();
+      expect(desktopStaleGgufBodyBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(desktopStaleGgufBodyBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
 
       expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__secondary-btn\b/);
       expect(VERIFIER_CSS).not.toMatch(/\.gguf-verdict-card__reverify-btn\b/);
@@ -902,6 +937,60 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
 
       const ggufAxe = await axe.run(ggufContainer);
       expect(ggufAxe.violations).toEqual([]);
+    });
+
+    it('exposes an accessible name on the GGUF streaming progressbar and passes axe with zero violations', async () => {
+      applyTheme(theme);
+
+      let resolveStream!: (value: ggufAdapter.InspectionResult) => void;
+      const pendingStream = new Promise<ggufAdapter.InspectionResult>((resolve) => {
+        resolveStream = resolve;
+      });
+      const inspectSpy = vi
+        .spyOn(ggufAdapter, 'inspectGgufFile')
+        .mockReturnValueOnce(pendingStream);
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <GgufWorkbenchView
+                models={[]}
+                selectedModelId={null}
+                onAddOrUpdateModel={vi.fn()}
+                onSelectModel={vi.fn()}
+                defaultTrustRootJson="[]"
+                isNativeAvailable={false}
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const loadSampleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-load-sample-gguf-sidebar"]',
+      );
+      expect(loadSampleBtn).not.toBeNull();
+      if (loadSampleBtn) click(loadSampleBtn);
+
+      const progressbar = container.querySelector<HTMLDivElement>(
+        '[data-testid="gguf-stream-progress"] [role="progressbar"]',
+      );
+      expect(progressbar).not.toBeNull();
+      const labelledBy = progressbar?.getAttribute('aria-labelledby');
+      expect(labelledBy).toBeTruthy();
+      const labelEl = labelledBy ? container.querySelector(`[id="${labelledBy}"]`) : null;
+      expect(labelEl).not.toBeNull();
+      expect(labelEl?.textContent?.trim().length).toBeGreaterThan(0);
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+
+      await act(async () => {
+        resolveStream({ kind: 'cancelled' });
+        await pendingStream;
+      });
+      inspectSpy.mockRestore();
     });
   });
 });
