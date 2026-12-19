@@ -870,6 +870,17 @@ export interface MessageCatalog {
       readonly overviewPath: string;
       readonly overviewUnknownArchitecture: string;
       readonly overviewHeaderErrorTitle: string;
+      readonly quantizationSummaryTitle: string;
+      readonly quantizationDominantLabel: string;
+      readonly quantizationParametersLabel: string;
+      readonly quantizationWeightsMemoryLabel: string;
+      readonly quantizationContextLengthLabel: string;
+      readonly quantizationBreakdownLabel: string;
+      readonly quantizationUnknown: string;
+      readonly quantizationWeightsOnlyNote: string;
+      readonly quantizationPartialPrefixNotice: string;
+      readonly quantizationPartialTensorsNotice: (inspected: number, declared: number) => string;
+      readonly quantizationTensorCountLabel: (count: number) => string;
       readonly metadataSearchPlaceholder: string;
       readonly metadataSearchAriaLabel: string;
       readonly metadataCountSummary: (shown: number, total: number) => string;

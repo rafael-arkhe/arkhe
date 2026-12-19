@@ -53,18 +53,22 @@ import {
   type GgufAttestationReport,
   type GgufBindingMode,
   type GgufHeaderReport,
+  type GgufInspectionScope,
   type GgufMetadataEntry,
   type GgufSha256Report,
   type GgufStreamProgress,
+  type GgufTensorInfo,
   VerifyWorkerError,
 } from './verify-protocol';
 
 export type {
   GgufAttestationReport,
   GgufHeaderReport,
+  GgufInspectionScope,
   GgufMetadataEntry,
   GgufSha256Report,
   GgufStreamProgress,
+  GgufTensorInfo,
 };
 
 /** Alias de compatibilidade para `GgufSha256Report`. */
@@ -132,6 +136,10 @@ export interface ModelInspection {
   metadata_truncated?: boolean;
   /** Erro de leitura do bloco de metadados, quando houver. */
   metadata_error?: string | null;
+  /** Escopo de leitura quando originado de inspeção de prefixo. */
+  inspection_scope?: GgufInspectionScope;
+  /** Descritores de tensores extraídos quando disponíveis. */
+  tensors?: GgufTensorInfo[];
 }
 
 /**
