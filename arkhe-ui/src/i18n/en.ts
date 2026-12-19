@@ -1191,6 +1191,29 @@ export const EN: MessageCatalog = {
       exportSarifButton: 'Export SARIF',
       exportPrintButton: 'Print',
       exportStaleHint: 'Re-verify before exporting JSON, CSV, or SARIF.',
+      replicationPanelTitle: 'Independent replication comparison',
+      replicationPanelDescription:
+        'Import a third-party JSON replication bundle (manifestHash, seed, modelSha256, and metrics) to compare against this local run.',
+      replicationVerifyButton: 'Verify Independent Replication',
+      replicationClearButton: 'Clear bundle',
+      replicationVerdictReplicated:
+        'Replication confirmed — hashes, seed, and metrics are within tolerance.',
+      replicationVerdictDrift:
+        'Degradation detected — hash, seed, or metric divergence exceeds tolerance.',
+      replicationVerdictInvalid: 'Invalid replication bundle — unable to audit replication.',
+      replicationDegradationWarningTitle: 'Explicit degradation warning',
+      replicationDiffTableAriaLabel:
+        'Side-by-side comparison table between local run and external replication bundle',
+      replicationColumnField: 'Field / Metric',
+      replicationColumnLocal: 'Local run',
+      replicationColumnExternal: 'External bundle',
+      replicationColumnDelta: 'Delta (tolerance)',
+      replicationColumnStatus: 'Status',
+      replicationStatusMatched: 'Matched',
+      replicationStatusDivergent: 'Divergent',
+      replicationStatusWithinTolerance: 'Within tolerance',
+      replicationStatusDrift: 'Drift',
+      replicationSourceLabel: (source: string) => `External bundle: ${source}`,
     },
   },
   intake: {

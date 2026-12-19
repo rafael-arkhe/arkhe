@@ -74,6 +74,15 @@ import {
 import { downloadGgufCsv, downloadGgufJson, downloadGgufSarif } from './gguf-export';
 import { summarizeGgufQuantization } from './gguf-prefix-parser';
 import { parseIntakeFiles } from './intake-parser';
+import {
+  buildLocalReplicationRun,
+  compareReplicationBundle,
+  DEFAULT_REPLICATION_METRIC_TOLERANCE,
+  parseReplicationBundle,
+  type ReplicationBundleInput,
+  type ReplicationDiffProps,
+  type ReplicationDiffVerdict,
+} from './replication-diff';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
   getCachedTrustRootValidation,
@@ -323,6 +332,305 @@ function typeBadgeTone(valueType: string): string {
   return 'gguf-type-badge--int';
 }
 
+function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler o arquivo JSON.'));
+    reader.readAsText(file);
+  });
+}
+
+function formatMetricNumber(value: number | null, locale: SupportedLocale): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  if (Number.isInteger(value)) {
+    return value.toLocaleString(locale);
+  }
+  return value.toLocaleString(locale, { maximumFractionDigits: 6 });
+}
+
+interface LocalOverviewStats {
+  readonly architecture: string;
+  readonly fileSize: string;
+  readonly formatVersion: string;
+  readonly tensors: string;
+  readonly kvCount: string;
+  readonly bindingMode: string;
+}
+
+function ReplicationDiffPanel({
+  localRun,
+  bundle,
+  verdict,
+  defaultTolerance = DEFAULT_REPLICATION_METRIC_TOLERANCE,
+  onImportBundle,
+  onClearBundle,
+  localStats,
+  locale,
+}: ReplicationDiffProps & {
+  readonly localStats: LocalOverviewStats;
+  readonly locale: SupportedLocale;
+}) {
+  const { catalog } = useLocale();
+  const wb = catalog.app.ggufWorkbench;
+  const replicationFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleReplicationFileChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      void readFileAsText(file).then(
+        (rawJson) => {
+          onImportBundle(rawJson, file.name);
+        },
+        () => {
+          onImportBundle('', file.name);
+        },
+      );
+    },
+    [onImportBundle],
+  );
+
+  const verdictSummary =
+    verdict === null
+      ? null
+      : verdict.status === 'REPLICATED'
+        ? wb.replicationVerdictReplicated
+        : verdict.status === 'DRIFT_DETECTED'
+          ? wb.replicationVerdictDrift
+          : wb.replicationVerdictInvalid;
+
+  const verdictBadgeStatus =
+    verdict === null
+      ? 'pending'
+      : verdict.status === 'REPLICATED'
+        ? 'verified'
+        : verdict.status === 'DRIFT_DETECTED'
+          ? 'pending'
+          : 'error';
+
+  return (
+    <section
+      className="gguf-replication-panel"
+      data-testid="gguf-replication-panel"
+      aria-label={wb.replicationPanelTitle}
+    >
+      <div className="gguf-replication-panel__header">
+        <div className="gguf-replication-panel__intro">
+          <h3 className="gguf-replication-panel__title">{wb.replicationPanelTitle}</h3>
+          <p className="gguf-replication-panel__desc">{wb.replicationPanelDescription}</p>
+        </div>
+        <div className="gguf-replication-panel__actions">
+          <input
+            ref={replicationFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="gguf-replication-file-input"
+            onChange={handleReplicationFileChange}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="btn-verify-independent-replication"
+            onClick={() => replicationFileInputRef.current?.click()}
+          >
+            <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>{wb.replicationVerifyButton}</span>
+          </Button>
+          {verdict !== null && onClearBundle && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="btn-clear-replication-diff"
+              onClick={onClearBundle}
+            >
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{wb.replicationClearButton}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <dl className="gguf-overview-grid" data-testid="gguf-local-metrics-grid">
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewArchitecture}</dt>
+          <dd className="gguf-stat-card__value">{localStats.architecture}</dd>
+        </div>
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewFileSize}</dt>
+          <dd className="gguf-stat-card__value">{localStats.fileSize}</dd>
+        </div>
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewFormatVersion}</dt>
+          <dd className="gguf-stat-card__value">{localStats.formatVersion}</dd>
+        </div>
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewTensors}</dt>
+          <dd className="gguf-stat-card__value">{localStats.tensors}</dd>
+        </div>
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewKvCount}</dt>
+          <dd className="gguf-stat-card__value">{localStats.kvCount}</dd>
+        </div>
+        <div className="gguf-stat-card">
+          <dt className="gguf-stat-card__label">{wb.overviewBindingMode}</dt>
+          <dd className="gguf-stat-card__value">{localStats.bindingMode}</dd>
+        </div>
+      </dl>
+
+      {verdict !== null && (
+        <div
+          className={`gguf-replication-verdict${
+            verdict.status === 'REPLICATED'
+              ? ' gguf-replication-verdict--ok'
+              : ' gguf-replication-verdict--degraded'
+          }`}
+          data-testid="gguf-replication-verdict"
+          data-verdict={verdict.status}
+          data-local-manifest={localRun.manifestHash}
+          data-external-manifest={bundle?.manifestHash ?? ''}
+        >
+          <div className="gguf-replication-verdict__header">
+            <div className="gguf-replication-verdict__badges">
+              <StatusBadge
+                status={verdictBadgeStatus}
+                data-testid="gguf-replication-verdict-status"
+              >
+                {verdict.status}
+              </StatusBadge>
+              <TauBadge
+                tau={verdict.tau}
+                degraded={verdict.degraded}
+                data-testid="gguf-replication-tau-badge"
+              />
+            </div>
+            {verdict.sourceLabel && (
+              <span
+                className="gguf-replication-verdict__source"
+                data-testid="gguf-replication-source"
+              >
+                {wb.replicationSourceLabel(verdict.sourceLabel)}
+              </span>
+            )}
+          </div>
+
+          <p className="gguf-replication-verdict__summary">{verdictSummary}</p>
+
+          {verdict.degraded && verdict.reasons.length > 0 && (
+            <div
+              className="ovb-error-banner"
+              role="alert"
+              data-testid="gguf-replication-degradation-warning"
+            >
+              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+              <div className="ovb-error-banner__body">
+                <p className="ovb-error-banner__summary">{wb.replicationDegradationWarningTitle}</p>
+                <ul className="gguf-replication-reasons">
+                  {verdict.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {(verdict.integrityChecks.length > 0 || verdict.metricDeltas.length > 0) && (
+            <ScrollableRegion
+              as="div"
+              className="gguf-table-wrap"
+              ariaLabel={wb.replicationDiffTableAriaLabel}
+            >
+              <table
+                className="gguf-kv-table gguf-replication-table"
+                data-testid="gguf-replication-diff-table"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">{wb.replicationColumnField}</th>
+                    <th scope="col">{wb.replicationColumnLocal}</th>
+                    <th scope="col">{wb.replicationColumnExternal}</th>
+                    <th scope="col">{wb.replicationColumnDelta}</th>
+                    <th scope="col">{wb.replicationColumnStatus}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {verdict.integrityChecks.map((check) => (
+                    <tr
+                      key={check.field}
+                      data-testid={`gguf-replication-check-${check.field}`}
+                      data-matched={check.matched ? 'true' : 'false'}
+                    >
+                      <td className="gguf-kv-table__key">
+                        <code>{check.field}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>{check.localValue}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>{check.externalValue}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>—</code>
+                      </td>
+                      <td>
+                        <Badge status={check.matched ? 'verified' : 'error'}>
+                          {check.matched
+                            ? wb.replicationStatusMatched
+                            : wb.replicationStatusDivergent}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                  {verdict.metricDeltas.map((metric) => (
+                    <tr
+                      key={`metric:${metric.key}`}
+                      data-testid={`gguf-replication-metric-${metric.key}`}
+                      data-within-tolerance={metric.withinTolerance ? 'true' : 'false'}
+                    >
+                      <td className="gguf-kv-table__key">
+                        <code>{metric.key}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>{formatMetricNumber(metric.localValue, locale)}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>{formatMetricNumber(metric.externalValue, locale)}</code>
+                      </td>
+                      <td className="gguf-kv-table__value">
+                        <code>
+                          {metric.delta === null
+                            ? '—'
+                            : `${metric.delta >= 0 ? '+' : ''}${formatMetricNumber(metric.delta, locale)} (± ${formatMetricNumber(metric.tolerance ?? defaultTolerance, locale)})`}
+                        </code>
+                      </td>
+                      <td>
+                        <Badge status={metric.withinTolerance ? 'verified' : 'error'}>
+                          {metric.withinTolerance
+                            ? wb.replicationStatusWithinTolerance
+                            : wb.replicationStatusDrift}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollableRegion>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function GgufWorkbenchView({
   models,
   selectedModelId,
@@ -353,6 +661,11 @@ export function GgufWorkbenchView({
   const [metadataQuery, setMetadataQuery] = useState('');
   const [verifyingAttestation, setVerifyingAttestation] = useState(false);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
+  const [replicationInput, setReplicationInput] = useState<{
+    modelId: string;
+    rawJson: string;
+    sourceName?: string;
+  } | null>(null);
 
   const mountedRef = useRef(true);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -924,6 +1237,66 @@ export function GgufWorkbenchView({
           : undefined,
       )
     : null;
+
+  const localReplicationRun = useMemo(
+    () => (selectedModel ? buildLocalReplicationRun(selectedModel.inspection) : null),
+    [selectedModel],
+  );
+
+  const activeReplication = useMemo<{
+    bundle: ReplicationBundleInput | null;
+    verdict: ReplicationDiffVerdict | null;
+  }>(() => {
+    if (
+      !selectedModel ||
+      !localReplicationRun ||
+      !replicationInput ||
+      replicationInput.modelId !== selectedModel.id
+    ) {
+      return { bundle: null, verdict: null };
+    }
+    const parsed = parseReplicationBundle(replicationInput.rawJson, replicationInput.sourceName);
+    const verdict = compareReplicationBundle(
+      localReplicationRun,
+      parsed.ok ? parsed.bundle : replicationInput.rawJson,
+      {
+        defaultTolerance: DEFAULT_REPLICATION_METRIC_TOLERANCE,
+        sourceName: replicationInput.sourceName,
+      },
+    );
+    return {
+      bundle: parsed.ok ? parsed.bundle : null,
+      verdict,
+    };
+  }, [localReplicationRun, replicationInput, selectedModel]);
+
+  const handleImportReplicationBundle = useCallback(
+    (rawJson: string, sourceName?: string) => {
+      if (!selectedModel || !localReplicationRun) return;
+      setReplicationInput({
+        modelId: selectedModel.id,
+        rawJson,
+        sourceName,
+      });
+      const verdict = compareReplicationBundle(localReplicationRun, rawJson, {
+        defaultTolerance: DEFAULT_REPLICATION_METRIC_TOLERANCE,
+        sourceName,
+      });
+      announce(
+        verdict.status === 'REPLICATED'
+          ? wb.replicationVerdictReplicated
+          : verdict.status === 'DRIFT_DETECTED'
+            ? wb.replicationVerdictDrift
+            : wb.replicationVerdictInvalid,
+        'polite',
+      );
+    },
+    [announce, localReplicationRun, selectedModel, wb],
+  );
+
+  const handleClearReplicationBundle = useCallback(() => {
+    setReplicationInput(null);
+  }, []);
 
   const attestationStages = useMemo(
     () =>
@@ -1538,56 +1911,38 @@ export function GgufWorkbenchView({
                     </section>
                   )}
 
-                  <dl className="gguf-overview-grid">
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewArchitecture}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {selectedArch ?? wb.overviewUnknownArchitecture}
-                      </dd>
-                    </div>
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewFileSize}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {formatModelBytes(selectedModel.inspection.bytes)}
-                      </dd>
-                    </div>
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewFormatVersion}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {selectedModel.inspection.header.version !== null
-                          ? `v${selectedModel.inspection.header.version}`
-                          : '—'}
-                      </dd>
-                    </div>
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewTensors}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {formatLocaleCount(
+                  {localReplicationRun !== null && (
+                    <ReplicationDiffPanel
+                      localRun={localReplicationRun}
+                      bundle={activeReplication.bundle}
+                      verdict={activeReplication.verdict}
+                      defaultTolerance={DEFAULT_REPLICATION_METRIC_TOLERANCE}
+                      onImportBundle={handleImportReplicationBundle}
+                      onClearBundle={handleClearReplicationBundle}
+                      locale={locale}
+                      localStats={{
+                        architecture: selectedArch ?? wb.overviewUnknownArchitecture,
+                        fileSize: formatModelBytes(selectedModel.inspection.bytes),
+                        formatVersion:
+                          selectedModel.inspection.header.version !== null
+                            ? `v${selectedModel.inspection.header.version}`
+                            : '—',
+                        tensors: formatLocaleCount(
                           selectedModel.inspection.header.tensor_count,
                           '—',
                           locale,
-                        )}
-                      </dd>
-                    </div>
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewKvCount}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {formatLocaleCount(
+                        ),
+                        kvCount: formatLocaleCount(
                           selectedModel.inspection.header.metadata_kv_count,
                           '—',
                           locale,
-                        )}
-                      </dd>
-                    </div>
-                    <div className="gguf-stat-card">
-                      <dt className="gguf-stat-card__label">{wb.overviewBindingMode}</dt>
-                      <dd className="gguf-stat-card__value">
-                        {selectedIsStreamingSize
+                        ),
+                        bindingMode: selectedIsStreamingSize
                           ? wb.attestationPayloadStreamingValue
-                          : wb.attestationPayloadFullValue}
-                      </dd>
-                    </div>
-                  </dl>
+                          : wb.attestationPayloadFullValue,
+                      }}
+                    />
+                  )}
                 </div>
               </TabPanel>
 

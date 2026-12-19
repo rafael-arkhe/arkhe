@@ -4532,6 +4532,110 @@
   overflow-wrap: anywhere;
 }
 
+.gguf-replication-panel {
+  padding: 1rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background-color: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.gguf-replication-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.gguf-replication-panel__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 42rem;
+}
+
+.gguf-replication-panel__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gguf-replication-panel__desc {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.gguf-replication-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gguf-replication-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background-color: var(--panel);
+}
+
+.gguf-replication-verdict--ok {
+  border-color: var(--status-verified-fg);
+}
+
+.gguf-replication-verdict--degraded {
+  border-color: var(--status-error-fg);
+}
+
+.gguf-replication-verdict__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.gguf-replication-verdict__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gguf-replication-verdict__source {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.gguf-replication-verdict__summary {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.gguf-replication-reasons {
+  margin: 0.25rem 0 0;
+  padding-left: 1.125rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.gguf-replication-table code {
+  overflow-wrap: anywhere;
+}
+
 .gguf-metadata {
   display: flex;
   flex-direction: column;
