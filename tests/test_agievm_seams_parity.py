@@ -517,6 +517,50 @@ class TestAgievmSeamsParity(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("SHA-256", proc.stderr)
 
+    def test_lean_prereg_immutability_theorem_checked(self) -> None:
+        """Falha se o teorema `preregistered_protocol_immutability` for deletado ou contiver `sorry`."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            original = ag_path.read_text(encoding="utf-8")
+
+            # 1. Deletar o teorema deve falhar o portão de paridade.
+            deleted = original.replace(
+                "theorem preregistered_protocol_immutability",
+                "theorem preregistered_protocol_immutability_removed",
+            )
+            self.assertNotEqual(deleted, original)
+            ag_path.write_text(deleted, encoding="utf-8")
+            proc_deleted = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_deleted.returncode, 0)
+            self.assertIn("preregistered_protocol_immutability", proc_deleted.stderr)
+
+            # 2. Injetar `sorry` na prova do teorema deve falhar o portão de paridade.
+            with_sorry = original.replace(
+                "  unfold evaluateAgainstPreregisteredProtocol at h_approved ⊢",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original)
+            ag_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_sorry.returncode, 0)
+            self.assertIn("sorry", proc_sorry.stderr)
+
+            # 3. Remover `structure PreregisteredProtocol` também deve falhar.
+            no_struct = original.replace(
+                "structure PreregisteredProtocol where",
+                "structure PreregisteredProtocolRemoved where",
+            )
+            self.assertNotEqual(no_struct, original)
+            ag_path.write_text(no_struct, encoding="utf-8")
+            proc_struct = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_struct.returncode, 0)
+            self.assertIn("PreregisteredProtocol", proc_struct.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

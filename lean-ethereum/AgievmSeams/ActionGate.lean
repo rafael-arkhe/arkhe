@@ -1482,6 +1482,22 @@ def evaluateAgainstPreregisteredProtocol
       lastNonce := r.lastNonce
       answer := r.answer }
 
+/-- Lema auxiliar: `PreregisteredProtocol.matchesThresholds` é verdadeiro se e somente se
+    o pré-registro é válido e nenhum limiar foi modificado após o timestamp/digest do pré-registro. -/
+theorem PreregisteredProtocol.matchesThresholds_eq_true_iff
+    (p : PreregisteredProtocol)
+    (snap : ThresholdSnapshot) :
+    p.matchesThresholds snap = true ↔
+    p.preregisteredAt > 0 ∧
+    p.preregDigest ≠ "" ∧
+    p.thresholdDigest ≠ "" ∧
+    snap.modifiedAt ≤ p.preregisteredAt ∧
+    snap.thresholdDigest = p.thresholdDigest ∧
+    snap.minEffectiveTrust = p.minEffectiveTrust ∧
+    snap.maxDecayLambda = p.maxDecayLambda := by
+  unfold PreregisteredProtocol.matchesThresholds
+  simp [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, and_assoc]
+
 /-- Teorema central de imutabilidade de protocolo pré-registrado:
     nenhum veredito de avaliação aprovado pode referenciar limiares modificados após
     o timestamp (`snap.modifiedAt ≤ protocol.preregisteredAt`) ou com digest/valores
@@ -1508,7 +1524,24 @@ theorem preregistered_protocol_immutability
     req.trust.minEffectiveTrust = protocol.minEffectiveTrust ∧
     v.reasonCode = .APPROVED ∧
     v.chat_calls = 1 := by
-  sorry
+  unfold evaluateAgainstPreregisteredProtocol at h_approved ⊢
+  cases h_match : protocol.matchesThresholds snap with
+  | false =>
+    simp [h_match, mkPreregRejectedVerdict] at h_approved
+  | true =>
+    simp only [h_match, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h_approved ⊢
+    cases h_min : (req.trust.minEffectiveTrust != protocol.minEffectiveTrust) with
+    | true =>
+      simp [h_min, mkPreregRejectedVerdict] at h_approved
+    | false =>
+      simp only [h_min, Bool.false_eq_true, ↓reduceIte] at h_approved ⊢
+      have h_parts := (PreregisteredProtocol.matchesThresholds_eq_true_iff protocol snap).mp h_match
+      have h_req_min : req.trust.minEffectiveTrust = protocol.minEffectiveTrust := by
+        simpa [bne_iff_ne] using h_min
+      have h_single :=
+        executeAction_approved_implies_single_chat_call registry safetyPlane prevNonce req h_approved
+      exact ⟨h_parts.1, h_parts.2.1, h_parts.2.2.1, h_parts.2.2.2.1, h_parts.2.2.2.2.1,
+        h_parts.2.2.2.2.2.1, h_parts.2.2.2.2.2.2, h_req_min, h_single.1, h_single.2.1⟩
 
 /-- Contrapositiva adversarial fail-closed:
     qualquer mutação de limiares posterior ao timestamp de pré-registro ou divergência
@@ -1532,6 +1565,65 @@ theorem post_prereg_threshold_mutation_blocks_evaluation
     v.chat_calls = 0 ∧
     v.lastNonce = prevNonce ∧
     v.answer = none := by
-  sorry
+  have h_not_match : protocol.matchesThresholds snap = false := by
+    cases h_m : protocol.matchesThresholds snap with
+    | false => rfl
+    | true =>
+      have h_parts := (PreregisteredProtocol.matchesThresholds_eq_true_iff protocol snap).mp h_m
+      rcases h_mutated with h_ts | h_dig | h_min | h_lam
+      · exact False.elim (Nat.not_le_of_gt h_ts h_parts.2.2.2.1)
+      · exact False.elim (h_dig h_parts.2.2.2.2.1)
+      · exact False.elim (h_min h_parts.2.2.2.2.2.1)
+      · exact False.elim (h_lam h_parts.2.2.2.2.2.2)
+  unfold evaluateAgainstPreregisteredProtocol
+  simp [h_not_match, mkPreregRejectedVerdict]
+
+private def samplePreregProtocol : PreregisteredProtocol :=
+  { protocolId := "acal-prereg-v1"
+    preregisteredAt := 900
+    preregDigest := "sha256:prereg-protocol-v1"
+    minEffectiveTrust := 50
+    maxDecayLambda := 5
+    thresholdDigest := "sha256:thresholds-v1" }
+
+private def validPreregSnapshot : ThresholdSnapshot :=
+  { minEffectiveTrust := 50
+    maxDecayLambda := 5
+    thresholdDigest := "sha256:thresholds-v1"
+    modifiedAt := 900 }
+
+-- Anti-vacuidade: protocolo pré-registrado intacto aprova execução com chat_calls = 1
+example :
+    let v := evaluateAgainstPreregisteredProtocol
+      samplePreregProtocol validPreregSnapshot gateSampleRegistry gateSamplePlane 4 gateValidRequest
+    v.approved = true ∧ v.reasonCode = .APPROVED ∧ v.chat_calls = 1 ∧ v.lastNonce = 5 := by
+  decide
+
+-- Adversarial 1: limiares modificados após o timestamp de pré-registro -> bloqueio fail-closed
+example :
+    let v := evaluateAgainstPreregisteredProtocol
+      samplePreregProtocol { validPreregSnapshot with modifiedAt := 901 }
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest
+    v.approved = false ∧ v.reasonCode = .REJECTED_POLICY_VIOLATION ∧
+    v.chat_calls = 0 ∧ v.lastNonce = 4 ∧ v.answer = none := by
+  decide
+
+-- Adversarial 2: digest de limiares divergente do pré-registro -> bloqueio fail-closed
+example :
+    let v := evaluateAgainstPreregisteredProtocol
+      samplePreregProtocol { validPreregSnapshot with thresholdDigest := "sha256:tampered" }
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest
+    v.approved = false ∧ v.reasonCode = .REJECTED_POLICY_VIOLATION ∧
+    v.chat_calls = 0 ∧ v.lastNonce = 4 ∧ v.answer = none := by
+  decide
+
+-- Adversarial 3: valor de limiar alterado após pré-registro -> bloqueio fail-closed
+example :
+    let v := evaluateAgainstPreregisteredProtocol
+      samplePreregProtocol { validPreregSnapshot with minEffectiveTrust := 10 }
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest
+    v.approved = false ∧ v.reasonCode = .REJECTED_POLICY_VIOLATION ∧
+    v.chat_calls = 0 ∧ v.lastNonce = 4 ∧ v.answer = none := by
+  decide
 
 end AgievmSeams
