@@ -5,6 +5,8 @@
 **Última atualização de estado:** 2026-12-17
 **Relacionada:** [ADR-0001](ADR-0001-two-pqc-crates.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md), [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml)
 
+<!-- arkhe-pqc-core-consumers: internal=12; pending-fips204-satellites=0 -->
+
 ## Contexto e Auditoria PQC (atualizada em 2026-12-17)
 
 A auditoria pós-quântica inicial de 2026-12-15 e a verificação de entrega da Fase 1 da Trilha A em 2026-12-17 avaliaram toda a superfície PQC da pilha Arkhe, cobrindo o núcleo Rust compartilhado, os crates consumidores internos/externos e os contratos on-chain:

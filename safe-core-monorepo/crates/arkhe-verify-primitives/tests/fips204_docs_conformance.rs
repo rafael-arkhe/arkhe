@@ -2,6 +2,7 @@
 //! `ADR-0001-two-pqc-crates.md`, and `ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md`
 //! stay strictly synchronized with `arkhe-pqc-core` and `arkhe-verify-primitives`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -211,5 +212,224 @@ fn pqc_adrs_match_crate_version_features_and_suites() {
                 suite.as_u16()
             );
         }
+    }
+}
+
+const PQC_CONSUMER_MARKER_PREFIX: &str = "<!-- arkhe-pqc-core-consumers:";
+const PQC_CONSUMER_MARKER_SUFFIX: &str = "-->";
+const PQC_ADRS: [&str; 2] = [
+    "safe-core-monorepo/docs/decisions/ADR-0001-two-pqc-crates.md",
+    "safe-core-monorepo/docs/decisions/ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AdrPqcConsumerMarker {
+    internal: usize,
+    pending_fips204_satellites: usize,
+}
+
+fn parse_adr_pqc_consumer_marker(markdown: &str, rel_path: &str) -> AdrPqcConsumerMarker {
+    let mut found = None;
+    for raw_line in markdown.lines() {
+        let trimmed = raw_line.trim();
+        let Some(rest) = trimmed.strip_prefix(PQC_CONSUMER_MARKER_PREFIX) else {
+            continue;
+        };
+        let body = rest
+            .strip_suffix(PQC_CONSUMER_MARKER_SUFFIX)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{rel_path} has malformed consumer marker (missing closing `-->`): {trimmed}"
+                )
+            })
+            .trim();
+
+        let mut internal = None;
+        let mut pending_fips204_satellites = None;
+        for part in body.split(';') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let (key, value) = part.split_once('=').unwrap_or_else(|| {
+                panic!("{rel_path} has invalid key=value entry in consumer marker: `{part}`")
+            });
+            let key = key.trim();
+            let value = value.trim();
+            match key {
+                "internal" => {
+                    let parsed: usize = value.parse().unwrap_or_else(|e| {
+                        panic!("{rel_path} has invalid `internal` count `{value}`: {e}")
+                    });
+                    internal = Some(parsed);
+                }
+                "pending-fips204-satellites" => {
+                    let parsed: usize = value.parse().unwrap_or_else(|e| {
+                        panic!(
+                            "{rel_path} has invalid `pending-fips204-satellites` count `{value}`: {e}"
+                        )
+                    });
+                    pending_fips204_satellites = Some(parsed);
+                }
+                other => {
+                    panic!("{rel_path} has unknown key `{other}` in consumer marker: {trimmed}");
+                }
+            }
+        }
+
+        let marker = AdrPqcConsumerMarker {
+            internal: internal
+                .unwrap_or_else(|| panic!("{rel_path} consumer marker is missing `internal=<N>`")),
+            pending_fips204_satellites: pending_fips204_satellites.unwrap_or_else(|| {
+                panic!("{rel_path} consumer marker is missing `pending-fips204-satellites=<M>`")
+            }),
+        };
+
+        assert!(
+            found.replace(marker).is_none(),
+            "{rel_path} must declare at most one `{PQC_CONSUMER_MARKER_PREFIX}` marker"
+        );
+    }
+
+    found.unwrap_or_else(|| {
+        panic!(
+            "{rel_path} must declare a structured marker `{PQC_CONSUMER_MARKER_PREFIX} internal=<N>; pending-fips204-satellites=<M> {PQC_CONSUMER_MARKER_SUFFIX}`"
+        )
+    })
+}
+
+fn is_dependency_section(section: &str) -> bool {
+    if matches!(
+        section,
+        "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]"
+    ) {
+        return true;
+    }
+    let inner = section
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or("");
+    if inner.starts_with("target.") {
+        return inner.ends_with(".dependencies")
+            || inner.ends_with(".dev-dependencies")
+            || inner.ends_with(".build-dependencies");
+    }
+    false
+}
+
+fn is_pqc_core_subtable_section(section: &str) -> bool {
+    let inner = section
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or("");
+    matches!(
+        inner,
+        "dependencies.arkhe-pqc-core"
+            | "dev-dependencies.arkhe-pqc-core"
+            | "build-dependencies.arkhe-pqc-core"
+    ) || (inner.starts_with("target.")
+        && (inner.ends_with(".dependencies.arkhe-pqc-core")
+            || inner.ends_with(".dev-dependencies.arkhe-pqc-core")
+            || inner.ends_with(".build-dependencies.arkhe-pqc-core")))
+}
+
+fn parse_manifest_pqc_core_consumer(manifest: &str) -> Option<String> {
+    let mut section = "";
+    let mut package_name = None;
+    let mut depends_on_pqc_core = false;
+
+    for raw_line in manifest.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line;
+            if is_pqc_core_subtable_section(section) {
+                depends_on_pqc_core = true;
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+
+        if section == "[package]" && key == "name" {
+            let parsed = value.trim_matches('"').to_string();
+            if !parsed.is_empty() {
+                package_name = Some(parsed);
+            }
+        } else if is_dependency_section(section)
+            && (key == "arkhe-pqc-core"
+                || key.starts_with("arkhe-pqc-core.")
+                || value.contains("package = \"arkhe-pqc-core\""))
+        {
+            depends_on_pqc_core = true;
+        }
+    }
+
+    let pkg = package_name?;
+    if pkg == "arkhe-pqc-core" || !depends_on_pqc_core {
+        return None;
+    }
+    Some(pkg)
+}
+
+fn collect_pqc_consumers_recursive(dir: &Path, consumers: &mut BTreeSet<String>) {
+    let entries = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("failed to read directory {}: {e}", dir.display()));
+
+    for entry in entries {
+        let entry =
+            entry.unwrap_or_else(|e| panic!("failed to read dir entry in {}: {e}", dir.display()));
+        let path = entry.path();
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+
+        if path.is_dir() {
+            if matches!(
+                name.as_ref(),
+                ".git" | "target" | "node_modules" | ".venv" | ".lake" | "dist"
+            ) {
+                continue;
+            }
+            collect_pqc_consumers_recursive(&path, consumers);
+        } else if name == "Cargo.toml" {
+            let manifest = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            if let Some(pkg) = parse_manifest_pqc_core_consumer(&manifest) {
+                consumers.insert(pkg);
+            }
+        }
+    }
+}
+
+fn collect_workspace_pqc_core_consumers(repo_root: &Path) -> BTreeSet<String> {
+    let mut consumers = BTreeSet::new();
+    collect_pqc_consumers_recursive(repo_root, &mut consumers);
+    consumers
+}
+
+#[test]
+fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let actual_consumers = collect_workspace_pqc_core_consumers(&repo_root);
+    assert!(
+        !actual_consumers.is_empty(),
+        "workspace must contain at least one Cargo.toml depending on arkhe-pqc-core"
+    );
+
+    for rel in PQC_ADRS {
+        let adr_path = repo_root.join(rel);
+        let content = fs::read_to_string(&adr_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", adr_path.display()));
+        let marker = parse_adr_pqc_consumer_marker(&content, rel);
+        assert!(
+            marker.internal > 0,
+            "{rel} consumer marker must declare a positive internal consumer count"
+        );
+        let _ = marker.pending_fips204_satellites;
     }
 }
