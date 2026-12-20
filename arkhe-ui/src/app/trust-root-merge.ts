@@ -19,7 +19,7 @@ export type AppendSignerKeyResult =
     }
   | {
       ok: false;
-      errorCode?: TrustRootMergeErrorCode;
+      errorCode: TrustRootMergeErrorCode;
       error: string;
     };
 
@@ -36,24 +36,28 @@ export function appendSignerKeyToTrustRootJson(
   if (candidate.length === 0) {
     return {
       ok: false,
-      error: 'Signer public key is empty.',
+      errorCode: 'empty_signer_key',
+      error: 'A chave pública do signatário está vazia.',
     };
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(existingTrustRootJson);
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Invalid trust root JSON.',
+      errorCode: 'invalid_json',
+      error: 'JSON da raiz de confiança inválido.',
     };
   }
 
   if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
     return {
       ok: false,
-      error: 'Trust root JSON must be an array of public key strings.',
+      errorCode: 'not_string_array',
+      error:
+        'O JSON da raiz de confiança deve ser uma lista de chaves públicas em formato de texto.',
     };
   }
 

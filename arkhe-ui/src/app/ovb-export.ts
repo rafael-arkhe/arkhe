@@ -371,7 +371,7 @@ export function resolveOvbTau(
       tau: 'REPORTADO',
       degraded: false,
       reason:
-        'Assinatura válida, mas a chave do signatário não está autorizada na trust root ativa.',
+        'Assinatura válida, mas a chave do signatário não está autorizada na raiz de confiança ativa.',
     };
   }
   if (report.verdictKind === 'policy_violation' && !isTampered) {
