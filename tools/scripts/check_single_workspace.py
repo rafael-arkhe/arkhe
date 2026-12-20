@@ -11,8 +11,9 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 WORKSPACE_HEADER_RE = re.compile(r"^\s*\[workspace(?:\]|\.)", re.MULTILINE)
 
