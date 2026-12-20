@@ -13,7 +13,11 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+use tokio::sync::Semaphore;
 use tonic::{Request, Response, Status};
+
+/// Limite padrão de escritas de auditoria concorrentes em voo via `spawn_blocking`.
+pub const DEFAULT_MAX_IN_FLIGHT_AUDITS: usize = 64;
 
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
 #[derive(Debug)]
@@ -249,7 +253,9 @@ pub struct L10QuarantineState {
     pub(crate) signing_key: SigningKey,
     pub(crate) trusted_quarantine_keys: Vec<VerifyingKey>,
     pub(crate) active_order: RwLock<Option<NetworkQuarantineOrder>>,
-    pub(crate) audit_writer: Option<Mutex<NdjsonCorrelatedAuditWriter>>,
+    pub(crate) audit_writer: Option<Arc<Mutex<NdjsonCorrelatedAuditWriter>>>,
+    pub(crate) max_in_flight_audits: usize,
+    pub(crate) audit_semaphore: Arc<Semaphore>,
 }
 
 impl L10QuarantineState {
@@ -273,6 +279,8 @@ impl L10QuarantineState {
             trusted_quarantine_keys,
             active_order: RwLock::new(None),
             audit_writer: None,
+            max_in_flight_audits: DEFAULT_MAX_IN_FLIGHT_AUDITS,
+            audit_semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_IN_FLIGHT_AUDITS)),
         })
     }
 
@@ -284,8 +292,24 @@ impl L10QuarantineState {
             self.region_id.clone(),
             self.signing_key.clone(),
         )?;
-        self.audit_writer = Some(Mutex::new(writer));
+        self.audit_writer = Some(Arc::new(Mutex::new(writer)));
         Ok(self)
+    }
+
+    /// Configura o limite máximo de escritas de auditoria concorrentes em voo (fail-closed para `0`).
+    pub fn with_max_in_flight_audits(mut self, max_in_flight: usize) -> Result<Self, String> {
+        if max_in_flight == 0 {
+            return Err("FAIL_CLOSED: max_in_flight_audits must be >= 1".into());
+        }
+        self.max_in_flight_audits = max_in_flight;
+        self.audit_semaphore = Arc::new(Semaphore::new(max_in_flight));
+        Ok(self)
+    }
+
+    /// Retorna o limite máximo configurado de escritas de auditoria concorrentes em voo.
+    #[must_use]
+    pub fn max_in_flight_audits(&self) -> usize {
+        self.max_in_flight_audits
     }
 
     /// Carrega configuração L10 a partir de variáveis de ambiente (`ARKHE_TRUSTED_QUARANTINE_KEYS_HEX`,
@@ -343,6 +367,16 @@ impl L10QuarantineState {
             .unwrap_or_else(|| "default".to_string());
 
         let mut state = Self::new(node_id, region_id, signing_key, trusted)?;
+        if let Some(max_raw) = std::env::var("ARKHE_MAX_IN_FLIGHT_AUDITS")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            let parsed = max_raw.parse::<usize>().map_err(|e| {
+                format!("FAIL_CLOSED: invalid ARKHE_MAX_IN_FLIGHT_AUDITS '{max_raw}': {e}")
+            })?;
+            state = state.with_max_in_flight_audits(parsed)?;
+        }
         if let Some(path) = audit_path_raw {
             state = state.with_audit_path(PathBuf::from(path))?;
         }
@@ -410,25 +444,105 @@ impl L10QuarantineState {
         Ok(ack)
     }
 
-    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
+    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada de forma assíncrona,
+    /// despachando a escrita durável de auditoria fora das threads worker do Tokio.
     #[allow(clippy::result_large_err)]
-    pub fn check_not_quarantined(&self, service_name: &str) -> Result<(), Status> {
+    pub async fn apply_order_async(
+        &self,
+        order: NetworkQuarantineOrder,
+    ) -> Result<QuarantineAck, Status> {
+        ensure_protocol_version(&order.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let (order_digest, _signer) =
+            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
+                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        let order_id = order.order_id.clone();
+        let reason = order.reason.clone();
+        {
+            let mut guard = self
+                .active_order
+                .write()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            *guard = Some(order);
+        }
+
+        self.emit_audit_record_async(
+            "federation_quarantine",
+            "quarantine_applied",
+            &order_id,
+            order_digest.to_vec(),
+            &reason,
+        )
+        .await?;
+
+        let mut ack = QuarantineAck {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            hub_id: self.node_id.clone(),
+            region_id: self.region_id.clone(),
+            order_id,
+            quarantine_active: true,
+            acked_at_unix: Utc::now().timestamp(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        sign_quarantine_ack(&mut ack, &self.signing_key);
+        Ok(ack)
+    }
+
+    /// Clona apenas os metadados mínimos da ordem de quarentena ativa e solta o `RwLockReadGuard`.
+    #[allow(clippy::result_large_err)]
+    fn active_quarantine_metadata(&self) -> Result<Option<(String, String, Vec<u8>)>, Status> {
         let guard = self
             .active_order
             .read()
             .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-        if let Some(order) = guard.as_ref() {
+        Ok(guard.as_ref().map(|order| {
+            (
+                order.order_id.clone(),
+                order.reason.clone(),
+                order.canonical_digest.clone(),
+            )
+        }))
+    }
+
+    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
+    #[allow(clippy::result_large_err)]
+    pub fn check_not_quarantined(&self, service_name: &str) -> Result<(), Status> {
+        if let Some((order_id, reason, canonical_digest)) = self.active_quarantine_metadata()? {
             let detail = format!(
-                "FAIL_CLOSED: NETWORK_QUARANTINED: service={} order_id={} reason={}",
-                service_name, order.order_id, order.reason
+                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={order_id} reason={reason}"
             );
             let _ = self.emit_audit_record(
                 service_name,
                 "rejected_quarantined",
-                &order.order_id,
-                order.canonical_digest.clone(),
+                &order_id,
+                canonical_digest,
                 &detail,
             );
+            return Err(Status::failed_precondition(detail));
+        }
+        Ok(())
+    }
+
+    /// Versão assíncrona de [`Self::check_not_quarantined`] que libera o `RwLockReadGuard`
+    /// antes de despachar o registro de auditoria fora das threads worker do Tokio.
+    #[allow(clippy::result_large_err)]
+    pub async fn check_not_quarantined_async(&self, service_name: &str) -> Result<(), Status> {
+        if let Some((order_id, reason, canonical_digest)) = self.active_quarantine_metadata()? {
+            let detail = format!(
+                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={order_id} reason={reason}"
+            );
+            let _ = self
+                .emit_audit_record_async(
+                    service_name,
+                    "rejected_quarantined",
+                    &order_id,
+                    canonical_digest,
+                    &detail,
+                )
+                .await;
             return Err(Status::failed_precondition(detail));
         }
         Ok(())
@@ -454,6 +568,58 @@ impl L10QuarantineState {
             .append_event(service_name, event_kind, trace_id, subject_digest, detail)
             .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))?;
         Ok(())
+    }
+
+    /// Emite um `CorrelatedAuditRecord` durável fora das threads worker do Tokio via
+    /// `tokio::task::spawn_blocking`, limitado por [`Self::max_in_flight_audits`].
+    #[allow(clippy::result_large_err)]
+    pub async fn emit_audit_record_async(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+    ) -> Result<(), Status> {
+        let Some(writer_lock) = self.audit_writer.as_ref().map(Arc::clone) else {
+            return Ok(());
+        };
+        let permit = Arc::clone(&self.audit_semaphore)
+            .acquire_owned()
+            .await
+            .map_err(|_| {
+                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit semaphore closed")
+            })?;
+
+        let service_name = service_name.to_string();
+        let event_kind = event_kind.to_string();
+        let trace_id = trace_id.to_string();
+        let detail = detail.to_string();
+
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut writer = writer_lock.lock().map_err(|_| {
+                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer lock poisoned")
+            })?;
+            writer
+                .append_event(
+                    &service_name,
+                    &event_kind,
+                    &trace_id,
+                    subject_digest,
+                    &detail,
+                )
+                .map_err(|err| {
+                    Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}"))
+                })?;
+            Ok(())
+        })
+        .await
+        .map_err(|err| {
+            Status::internal(format!(
+                "FAIL_CLOSED: AUDIT_SINK_FAILED: blocking audit task failed: {err}"
+            ))
+        })?
     }
 }
 
