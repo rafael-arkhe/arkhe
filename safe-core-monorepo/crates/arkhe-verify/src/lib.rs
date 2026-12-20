@@ -110,8 +110,6 @@ pub use arkhe_verify_primitives::{
 };
 pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata, EvaluationType};
 pub use error::RekorError;
-#[allow(deprecated)]
-pub use facade::verify_ovb_bundle;
 pub use facade::{
     attestation_subject, build_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
     verify_attestation, verify_blake3, verify_consistency, verify_inclusion, verify_ml_dsa_65,
