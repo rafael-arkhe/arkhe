@@ -10,7 +10,7 @@ export const cardVariants = cva('rounded-panel border', {
       surface: 'border-border-default bg-surface text-fg',
       interactive: [
         'border-border-control bg-panel text-fg',
-        'transition-colors hover:border-border-control-strong hover:bg-control',
+        'arkhe-tactile hover:border-border-control-strong hover:bg-control',
         // Cartão clicável tem de mostrar foco — senão é inalcançável por teclado.
         'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring',
       ],
@@ -40,6 +40,7 @@ export function Card({ className, variant, padding, stale = false, ...props }: C
     <div
       data-slot="card"
       data-variant={variant ?? 'panel'}
+      data-motion-policy={variant === 'interactive' ? 'calibrated' : undefined}
       data-stale={stale ? 'true' : undefined}
       className={cn(cardVariants({ variant, padding, stale }), className)}
       {...props}

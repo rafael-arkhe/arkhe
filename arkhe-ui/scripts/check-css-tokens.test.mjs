@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   extractCssImports,
@@ -102,5 +104,30 @@ describe('check-css-tokens static validation', () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('passes --slop-gate in default ratchet mode on current tree and fails --slop-gate --strict when tell_score > 25', () => {
+    const scriptPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      'check-css-tokens.mjs',
+    );
+    const ratchetOut = execFileSync(process.execPath, [scriptPath, '--slop-gate'], {
+      encoding: 'utf8',
+    });
+    assert.match(ratchetOut, /\[slop:gate\] modo=ratchet status=PASS/);
+
+    let strictExitCode = 0;
+    let strictStderr = '';
+    try {
+      execFileSync(process.execPath, [scriptPath, '--slop-gate', '--strict'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      strictExitCode = err.status ?? 1;
+      strictStderr = String(err.stderr ?? '');
+    }
+    assert.equal(strictExitCode, 1);
+    assert.match(strictStderr, /limiar strict \(25\)/);
   });
 });
