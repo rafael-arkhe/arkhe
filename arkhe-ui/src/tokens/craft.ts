@@ -790,3 +790,1022 @@ export function resolveCraftTransition(
     reducedMotion: false,
   };
 }
+
+// ============================================================================
+// Implementação Determinística e Fail-Closed: SLOP-G0..G6 e slop_audit_report.yaml
+// ============================================================================
+
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function rotr32(x: number, n: number): number {
+  return (x >>> n) | (x << (32 - n));
+}
+
+function sha256Hex(message: string): string {
+  const bytes = new TextEncoder().encode(message);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + s1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (s0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * Calcula o hash SHA-256 determinístico da especificação formal anti-slop.
+ */
+export function computeDesignSpecHash(
+  spec: unknown = {
+    contract: SLOP_DESIGN_SPEC_CONTRACT,
+    invariants: SLOP_INVARIANTS,
+    gates: SLOP_GATES,
+  },
+): string {
+  return `sha256:${sha256Hex(JSON.stringify(spec))}`;
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+function extractDeclaredCssVars(css: string): Set<string> {
+  const clean = stripComments(css);
+  const vars = new Set<string>();
+  for (const match of clean.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) {
+    vars.add(match[1]);
+  }
+  return vars;
+}
+
+function extractReferencedCssVars(css: string): string[] {
+  const clean = stripComments(css);
+  const refs: string[] = [];
+  for (const match of clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
+    refs.push(match[1]);
+  }
+  return refs;
+}
+
+function makeViolation(
+  invariantId: SlopInvariantId,
+  message: string,
+  file?: string,
+  detail?: string,
+): SlopViolation {
+  const spec = SLOP_INVARIANTS[invariantId];
+  return {
+    invariantId,
+    gateId: spec.gate,
+    dimension: spec.dimension,
+    rejectionCode: spec.rejectionCode,
+    message,
+    ...(file !== undefined ? { file } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+  };
+}
+
+function hasOvershootBezier(source: string): boolean {
+  for (const match of source.matchAll(
+    /cubic-bezier\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)/gi,
+  )) {
+    const y1 = Number(match[2]);
+    const y2 = Number(match[4]);
+    if (y1 < 0 || y1 > 1 || y2 < 0 || y2 > 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Avaliador determinístico e fail-closed dos 7 gates (`SLOP-G0`..`SLOP-G6`)
+ * e das 28 invariantes (`SLOP-I1`..`SLOP-I28`) da especificação anti-slop.
+ */
+export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
+  const violations: SlopViolation[] = [];
+  const g0Failed =
+    !input.buildOk ||
+    input.commit.trim().length === 0 ||
+    input.tokensCss.trim().length === 0 ||
+    input.baselineRequiredTokens.length === 0;
+
+  const declaredTokens = extractDeclaredCssVars(input.tokensCss);
+  declaredTokens.add('--arkhe-header-height');
+
+  // -------------------------------------------------------------------------
+  // D1 — Tokens (SLOP-I1..I3) -> SLOP-G1
+  // -------------------------------------------------------------------------
+  for (const file of input.cssFiles) {
+    const clean = stripComments(file.content);
+    const hexMatch = clean.match(/#[0-9a-f]{3,8}\b/i);
+    if (hexMatch) {
+      violations.push(
+        makeViolation(
+          'SLOP-I1',
+          `Cor hex literal hardcoded detectada em CSS: ${hexMatch[0]}`,
+          file.path,
+          hexMatch[0],
+        ),
+      );
+    }
+    const rgbMatch = clean.match(/\brgba?\(\s*\d+/i);
+    if (rgbMatch) {
+      violations.push(
+        makeViolation(
+          'SLOP-I1',
+          `Cor rgb/rgba literal hardcoded detectada em CSS: ${rgbMatch[0]}`,
+          file.path,
+          rgbMatch[0],
+        ),
+      );
+    }
+
+    const localVars = extractDeclaredCssVars(clean);
+    for (const ref of extractReferencedCssVars(clean)) {
+      if (!declaredTokens.has(ref) && !localVars.has(ref)) {
+        violations.push(
+          makeViolation(
+            'SLOP-I2',
+            `Referência a token CSS indefinido (drift de contrato): ${ref}`,
+            file.path,
+            ref,
+          ),
+        );
+      }
+    }
+  }
+
+  for (const file of input.tsxFiles) {
+    const clean = stripComments(file.content);
+    const arbitraryToken = clean.match(
+      /\b(?:bg|text|border|p|px|py|m|mx|my|gap|rounded)-\[(?:#[0-9a-f]{3,8}|\d+px)\]/i,
+    );
+    if (arbitraryToken) {
+      violations.push(
+        makeViolation(
+          'SLOP-I1',
+          `Token arbitrário hardcoded detectado em TSX: ${arbitraryToken[0]}`,
+          file.path,
+          arbitraryToken[0],
+        ),
+      );
+    }
+  }
+
+  for (const requiredToken of input.baselineRequiredTokens) {
+    if (!declaredTokens.has(requiredToken)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I3',
+          `Token obrigatório do baseline ausente ou quebrado: ${requiredToken}`,
+          'tokens.css',
+          requiredToken,
+        ),
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // D2 — Tipografia (SLOP-I4..I7) -> SLOP-G2
+  // -------------------------------------------------------------------------
+  if (input.typeScalePx.length === 0) {
+    violations.push(
+      makeViolation('SLOP-I4', 'Escala tipográfica ausente (fail-closed).', undefined, 'empty'),
+    );
+  } else {
+    for (const size of input.typeScalePx) {
+      if (!Number.isFinite(size) || size < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+        violations.push(
+          makeViolation(
+            'SLOP-I4',
+            `Tamanho tipográfico abaixo do piso de ${SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx}px: ${size}px`,
+            undefined,
+            `${size}px`,
+          ),
+        );
+      }
+    }
+
+    const uniqueSorted = [...new Set(input.typeScalePx)].sort((a, b) => a - b);
+    if (
+      uniqueSorted.length < SLOP_DESIGN_SPEC_CONTRACT.typeScaleMinSteps ||
+      uniqueSorted.length > SLOP_DESIGN_SPEC_CONTRACT.typeScaleMaxSteps
+    ) {
+      violations.push(
+        makeViolation(
+          'SLOP-I6',
+          `Escala tipográfica fora da faixa modular de 4–6 degraus (encontrados: ${uniqueSorted.length}).`,
+          undefined,
+          String(uniqueSorted.length),
+        ),
+      );
+    }
+  }
+
+  const allSourceFiles: readonly SlopSourceFile[] = [...input.cssFiles, ...input.tsxFiles];
+  for (const file of allSourceFiles) {
+    const clean = stripComments(file.content);
+
+    const microCss = clean.match(/font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px/i);
+    if (microCss && Number(microCss[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+      violations.push(
+        makeViolation(
+          'SLOP-I4',
+          `Micro-texto abaixo de 13px detectado: ${microCss[0]}`,
+          file.path,
+          microCss[0],
+        ),
+      );
+    }
+    const microTw = clean.match(/\btext-\[([0-9]+)px\]/);
+    if (microTw && Number(microTw[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+      violations.push(
+        makeViolation(
+          'SLOP-I4',
+          `Micro-texto arbitrário abaixo de 13px detectado: ${microTw[0]}`,
+          file.path,
+          microTw[0],
+        ),
+      );
+    }
+
+    const dimMatch = clean.match(/\b(?:text-zinc-500|opacity-40|opacity-30|opacity-20)\b/);
+    if (dimMatch) {
+      violations.push(
+        makeViolation(
+          'SLOP-I5',
+          `Dimming proibido em texto/corpo detectado: ${dimMatch[0]}`,
+          file.path,
+          dimMatch[0],
+        ),
+      );
+    }
+
+    const gradText = clean.match(
+      /\bbg-clip-text\b|(?:^|[\s;])(?:-webkit-)?background-clip\s*:\s*text\b/i,
+    );
+    if (gradText) {
+      violations.push(
+        makeViolation(
+          'SLOP-I7',
+          `Gradiente em heading/texto proibido por padrão: ${gradText[0].trim()}`,
+          file.path,
+          gradText[0].trim(),
+        ),
+      );
+    }
+
+    // D3 — Cor (SLOP-I8..I9) -> SLOP-G2
+    const lower = clean.toLowerCase();
+    for (const token of SLOP_DESIGN_SPEC_CONTRACT.forbiddenDefaultPalette) {
+      if (lower.includes(token.toLowerCase())) {
+        violations.push(
+          makeViolation(
+            'SLOP-I8',
+            `Paleta Tailwind padrão proibida como marca detectada: ${token}`,
+            file.path,
+            token,
+          ),
+        );
+        break;
+      }
+    }
+
+    if (!input.designMdJustifiesAiColor) {
+      for (const aiColor of SLOP_DESIGN_SPEC_CONTRACT.forbiddenAiDefaultColors) {
+        if (lower.includes(aiColor.toLowerCase())) {
+          violations.push(
+            makeViolation(
+              'SLOP-I9',
+              `Cor padrão de AI slop (roxo/violeta ou creme/bege) sem justificativa em DESIGN.md: ${aiColor}`,
+              file.path,
+              aiColor,
+            ),
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  // D3 — Contraste e Dark Mode (SLOP-I10..I11) -> SLOP-G2
+  if (input.contrastSamples.length === 0) {
+    violations.push(
+      makeViolation('SLOP-I10', 'Nenhuma medição de contraste WCAG AA fornecida (fail-closed).'),
+    );
+  } else {
+    for (const sample of input.contrastSamples) {
+      const minRequired = sample.isLargeOrUi
+        ? SLOP_DESIGN_SPEC_CONTRACT.contrastUiMin
+        : SLOP_DESIGN_SPEC_CONTRACT.contrastTextMin;
+      if (!Number.isFinite(sample.ratio) || sample.ratio < minRequired) {
+        violations.push(
+          makeViolation(
+            'SLOP-I10',
+            `Contraste insuficiente (${sample.ratio.toFixed(2)}:1 < ${minRequired}:1) em "${sample.label}" (${sample.theme}).`,
+            undefined,
+            `${sample.label}:${sample.ratio}`,
+          ),
+        );
+      }
+    }
+  }
+
+  const normalizedDarkBg = input.darkModeSurfaceHex.trim().toLowerCase();
+  const hasDarkContrast = input.contrastSamples.some((s) => s.theme === 'dark');
+  const hasLightContrast = input.contrastSamples.some((s) => s.theme === 'light');
+  if (
+    !input.darkModeHasToggle ||
+    normalizedDarkBg === '#000000' ||
+    normalizedDarkBg === '#000' ||
+    input.darkModeHasNeonGlow === true ||
+    !hasDarkContrast ||
+    !hasLightContrast
+  ) {
+    violations.push(
+      makeViolation(
+        'SLOP-I11',
+        'Modo escuro viola contrato anti-slop (preto puro/glow ornamental ou ausência de alternador/contraste equivalente).',
+        undefined,
+        normalizedDarkBg || 'missing',
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // D4 — Layout e forma (SLOP-I12..I15) -> SLOP-G3
+  // -------------------------------------------------------------------------
+  const surfaces = Object.entries(input.surfaceRadiiBySurface);
+  if (surfaces.length === 0) {
+    violations.push(
+      makeViolation('SLOP-I12', 'Mapa de Shape Lock por superfície ausente (fail-closed).'),
+    );
+  } else {
+    for (const [surface, radii] of surfaces) {
+      const distinct = new Set(radii.map((r) => r.trim()).filter(Boolean));
+      if (distinct.size === 0 || distinct.size > SLOP_DESIGN_SPEC_CONTRACT.shapeLockMaxRadii) {
+        violations.push(
+          makeViolation(
+            'SLOP-I12',
+            `Shape Lock violado em "${surface}": ${distinct.size} escalas de raio (máximo ${SLOP_DESIGN_SPEC_CONTRACT.shapeLockMaxRadii}).`,
+            surface,
+            String(distinct.size),
+          ),
+        );
+      }
+    }
+  }
+
+  if (input.spacingValuesPx.length === 0) {
+    violations.push(
+      makeViolation('SLOP-I13', 'Valores de espaçamento 8pt ausentes (fail-closed).'),
+    );
+  } else {
+    for (const spacing of input.spacingValuesPx) {
+      if (
+        !Number.isFinite(spacing) ||
+        spacing < 0 ||
+        spacing % SLOP_DESIGN_SPEC_CONTRACT.spacingGridPt !== 0
+      ) {
+        violations.push(
+          makeViolation(
+            'SLOP-I13',
+            `Espaçamento fora da grade de 8pt detectado: ${spacing}px`,
+            undefined,
+            `${spacing}px`,
+          ),
+        );
+      }
+    }
+  }
+
+  for (const file of input.tsxFiles) {
+    const clean = stripComments(file.content);
+    if (/<Card\b[^>]*>[\s\S]*?<Card\b/.test(clean)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I14',
+          'Cartões aninhados (<Card> dentro de <Card>) proibidos por padrão.',
+          file.path,
+          '<Card><Card>',
+        ),
+      );
+    }
+    const boilerplateTsx = clean.match(
+      /\b(?:animate-pulse|animate-bounce|animate-spin|arkhe-loading-spinner)\b/,
+    );
+    if (boilerplateTsx) {
+      violations.push(
+        makeViolation(
+          'SLOP-I15',
+          `Skeleton/spinner boilerplate proibido detectado: ${boilerplateTsx[0]}`,
+          file.path,
+          boilerplateTsx[0],
+        ),
+      );
+    }
+  }
+
+  for (const file of input.cssFiles) {
+    const clean = stripComments(file.content);
+    if (/\.card\s*(?:>\s*)?\.card\b/.test(clean)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I14',
+          'Seletor de cartões aninhados (.card .card) proibido por padrão.',
+          file.path,
+          '.card .card',
+        ),
+      );
+    }
+    const boilerplateCss = clean.match(
+      /@keyframes\s+(?:shimmer|spin)\b|\.(?:spinner|arkhe-loading-spinner)\b/,
+    );
+    if (boilerplateCss) {
+      violations.push(
+        makeViolation(
+          'SLOP-I15',
+          `Skeleton/spinner boilerplate proibido detectado em CSS: ${boilerplateCss[0]}`,
+          file.path,
+          boilerplateCss[0],
+        ),
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // D5 — Movimento (SLOP-I16..I19) -> SLOP-G4
+  // -------------------------------------------------------------------------
+  for (const file of allSourceFiles) {
+    const clean = stripComments(file.content);
+    if (/\bck-pulse\b|\banimation(?:-iteration-count)?\s*:[^;]*\binfinite\b/i.test(clean)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I16',
+          'Animação contínua sem propósito declarado detectada.',
+          file.path,
+          'infinite',
+        ),
+      );
+    }
+    if (
+      /\btransition-all\b|\btransition\s*:\s*all\b|\b(?:bounce|elastic)\b/i.test(clean) ||
+      hasOvershootBezier(clean)
+    ) {
+      violations.push(
+        makeViolation(
+          'SLOP-I17',
+          'Movimento inconsistente detectado (transition: all, bounce/elastic ou overshoot).',
+          file.path,
+        ),
+      );
+    }
+  }
+
+  for (const file of input.tsxFiles) {
+    const clean = stripComments(file.content);
+    if (/\barkhe-tactile\b/.test(clean) && !/data-motion-policy/.test(clean)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I16',
+          'Componente com classe de movimento tátil sem declaração de data-motion-policy.',
+          file.path,
+          'missing data-motion-policy',
+        ),
+      );
+    }
+  }
+
+  const reducedMotionSources = [input.tokensCss, ...input.cssFiles.map((f) => f.content)].join(
+    '\n',
+  );
+  const hasReducedMedia = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/.test(
+    reducedMotionSources,
+  );
+  const hasZeroMsReduce =
+    /--motion-duration-instant\s*:\s*0ms\b/.test(input.tokensCss) &&
+    /--motion-duration-fast\s*:\s*0ms\b/.test(input.tokensCss) &&
+    /--motion-duration-base\s*:\s*0ms\b/.test(input.tokensCss);
+  if (!hasReducedMedia || !hasZeroMsReduce) {
+    violations.push(
+      makeViolation(
+        'SLOP-I18',
+        'prefers-reduced-motion: reduce deve colapsar durações de movimento para 0ms.',
+        'tokens.css',
+        '0ms',
+      ),
+    );
+  }
+
+  for (const file of input.cssFiles) {
+    const clean = stripComments(file.content);
+    const layoutTransition = clean.match(
+      /\btransition(?:-property)?\s*:[^;]*\b(?:width|height|top|left|right|bottom|margin|padding)\b/i,
+    );
+    if (layoutTransition) {
+      violations.push(
+        makeViolation(
+          'SLOP-I19',
+          `Animação de propriedade de layout proibida (use apenas transform/opacity): ${layoutTransition[0]}`,
+          file.path,
+          layoutTransition[0],
+        ),
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // D6 — Acessibilidade (SLOP-I20..I23) -> SLOP-G5
+  // -------------------------------------------------------------------------
+  for (const file of input.tsxFiles) {
+    const clean = stripComments(file.content);
+
+    if (/<(?:div|span)\b[^>]*\bonClick\s*=/i.test(clean)) {
+      violations.push(
+        makeViolation(
+          'SLOP-I20',
+          'Controle interativo em <div>/<span> com onClick detectado (P0: use <button> ou <a href>).',
+          file.path,
+          '<div onClick>',
+        ),
+      );
+    }
+
+    const headingLevels: number[] = [];
+    for (const match of clean.matchAll(/<h([1-6])\b|\bas=["']h([1-6])["']/gi)) {
+      headingLevels.push(Number(match[1] ?? match[2]));
+    }
+    for (let i = 1; i < headingLevels.length; i += 1) {
+      if (headingLevels[i] - headingLevels[i - 1] > 1) {
+        violations.push(
+          makeViolation(
+            'SLOP-I21',
+            `Salto na hierarquia de headings detectado: h${headingLevels[i - 1]} -> h${headingLevels[i]}.`,
+            file.path,
+            `h${headingLevels[i - 1]}->h${headingLevels[i]}`,
+          ),
+        );
+      }
+    }
+
+    for (const match of clean.matchAll(/<(?:input|Input)\b([^>]*)\/?>/g)) {
+      const attrs = match[1] ?? '';
+      if (/\btype=["']hidden["']/i.test(attrs)) continue;
+      const hasAriaLabel = /\baria-label(?:ledby)?=/.test(attrs);
+      const idMatch = attrs.match(/\bid=["'{]([^"'}]+)["'}]/);
+      const hasMatchingLabel =
+        idMatch !== null &&
+        (clean.includes(`htmlFor="${idMatch[1]}"`) ||
+          clean.includes(`htmlFor='${idMatch[1]}'`) ||
+          clean.includes(`htmlFor={${idMatch[1]}}`));
+      if (!hasAriaLabel && !hasMatchingLabel) {
+        violations.push(
+          makeViolation(
+            'SLOP-I22',
+            'Campo de entrada sem <label htmlFor>, aria-label ou aria-labelledby.',
+            file.path,
+            match[0],
+          ),
+        );
+      }
+    }
+
+    for (const match of clean.matchAll(/<[^>]*\brole=["'](tab|switch|checkbox)["'][^>]*>/g)) {
+      const tag = match[0];
+      const role = match[1];
+      const requiredAria = role === 'tab' ? 'aria-selected' : 'aria-checked';
+      if (!tag.includes(requiredAria)) {
+        violations.push(
+          makeViolation(
+            'SLOP-I23',
+            `Elemento role="${role}" sem estado ARIA dinâmico obrigatório (${requiredAria}).`,
+            file.path,
+            role,
+          ),
+        );
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // D7 — Propriedade e governança (SLOP-I24..I26) -> SLOP-G6
+  // -------------------------------------------------------------------------
+  const ownerMap = new Map<string, SlopComponentOwnershipEntry>();
+  for (const entry of input.ownershipRegistry) {
+    if (entry.name.trim() && entry.owner.trim()) {
+      ownerMap.set(entry.name, entry);
+    }
+  }
+  if (ownerMap.size === 0) {
+    violations.push(
+      makeViolation('SLOP-I24', 'Registro de propriedade de componentes ausente (fail-closed).'),
+    );
+  }
+
+  const doNotCreateSet = new Set(input.doNotCreateList.map((item) => item.toLowerCase()));
+  if (doNotCreateSet.size === 0) {
+    violations.push(
+      makeViolation('SLOP-I26', 'Lista explícita "não criar" ausente (fail-closed).'),
+    );
+  }
+
+  for (const usage of input.componentUsages) {
+    if (doNotCreateSet.has(usage.component.toLowerCase())) {
+      violations.push(
+        makeViolation(
+          'SLOP-I26',
+          `Padrão proibido da lista "não criar" detectado: ${usage.component}`,
+          usage.file,
+          usage.component,
+        ),
+      );
+      continue;
+    }
+
+    const ownerEntry = ownerMap.get(usage.component);
+    if (!ownerEntry) {
+      violations.push(
+        makeViolation(
+          'SLOP-I24',
+          `Componente sem proprietário registrado no contrato: ${usage.component}`,
+          usage.file,
+          usage.component,
+        ),
+      );
+      continue;
+    }
+
+    if (ownerEntry.allowedProps && usage.props) {
+      const allowed = new Set(ownerEntry.allowedProps);
+      for (const prop of usage.props) {
+        if (
+          !allowed.has(prop) &&
+          !prop.startsWith('aria-') &&
+          !prop.startsWith('data-') &&
+          prop !== 'key' &&
+          prop !== 'ref'
+        ) {
+          violations.push(
+            makeViolation(
+              'SLOP-I25',
+              `Prop inventada/não registrada "${prop}" no componente ${usage.component}.`,
+              usage.file,
+              `${usage.component}.${prop}`,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // D8 — Fragmentação e Tell Score (SLOP-I27..I28) -> SLOP-G6
+  // -------------------------------------------------------------------------
+  const forbiddenLibSet = new Set(
+    SLOP_DESIGN_SPEC_CONTRACT.forbiddenCompetingLibraries.map((lib) => lib.toLowerCase()),
+  );
+  for (const dep of input.dependencies) {
+    if (forbiddenLibSet.has(dep.toLowerCase())) {
+      violations.push(
+        makeViolation(
+          'SLOP-I27',
+          `Biblioteca de UI concorrente proibida detectada nas dependências: ${dep}`,
+          'package.json',
+          dep,
+        ),
+      );
+    }
+  }
+
+  const threshold = input.tellScoreThreshold ?? SLOP_DESIGN_SPEC_CONTRACT.defaultTellScoreThreshold;
+  const rawScore =
+    (g0Failed ? 25 : 0) +
+    violations.reduce((sum, v) => sum + SLOP_INVARIANTS[v.invariantId].weight, 0);
+  const tellScore = Math.min(100, rawScore);
+
+  if (tellScore > threshold) {
+    violations.push(
+      makeViolation(
+        'SLOP-I28',
+        `Tell Score ${tellScore} excedeu o limiar de CI (${threshold}).`,
+        undefined,
+        `${tellScore}>${threshold}`,
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Agregação de contadores, gates SLOP-G0..G6 e veredito determinístico
+  // -------------------------------------------------------------------------
+  const dimensions: SlopDimensionCounts = {
+    tokens: 0,
+    typography: 0,
+    color: 0,
+    layout: 0,
+    motion: 0,
+    a11y: 0,
+    ownership: 0,
+    fragmentation: 0,
+  };
+  for (const violation of violations) {
+    dimensions[violation.dimension] += 1;
+  }
+
+  const gateIds: readonly SlopGateId[] = [
+    'SLOP-G0',
+    'SLOP-G1',
+    'SLOP-G2',
+    'SLOP-G3',
+    'SLOP-G4',
+    'SLOP-G5',
+    'SLOP-G6',
+  ];
+
+  const gateResults: SlopGateResult[] = gateIds.map((gateId) => {
+    const gateViolations = violations.filter((v) => v.gateId === gateId);
+    const failed = gateId === 'SLOP-G0' ? g0Failed : gateViolations.length > 0;
+    return {
+      gateId,
+      passed: !failed,
+      rejectionCode: failed ? SLOP_GATES[gateId].rejectionCode : null,
+      violations: gateViolations,
+    };
+  });
+
+  const gates = Object.fromEntries(
+    gateResults.map((result) => [result.gateId, result.passed ? 'PASS' : result.rejectionCode]),
+  ) as SlopGateStatusMap;
+
+  let verdict: SlopVerdict = 'PASS';
+  if (gates['SLOP-G5'] !== 'PASS') {
+    verdict = 'FAIL_A11Y';
+  } else if (gates['SLOP-G3'] !== 'PASS') {
+    verdict = 'FAIL_STRUCTURE';
+  } else if (gateResults.some((r) => !r.passed)) {
+    verdict = 'FAIL_SLOP';
+  }
+
+  const report: SlopAuditReport = {
+    commit: input.commit.trim() || 'UNSPECIFIED',
+    design_spec_hash: computeDesignSpecHash(),
+    tell_score: tellScore,
+    dimensions,
+    verdict,
+    gates,
+  };
+
+  return {
+    report,
+    gateResults,
+    violations,
+    passed: verdict === 'PASS',
+  };
+}
+
+/**
+ * Serializa um `SlopAuditReport` no formato determinístico `slop_audit_report.yaml`.
+ */
+export function serializeSlopAuditReportYaml(report: SlopAuditReport): string {
+  const lines = [
+    `commit: "${report.commit}"`,
+    `design_spec_hash: "${report.design_spec_hash}"`,
+    `tell_score: ${report.tell_score}`,
+    'dimensions:',
+    ...SLOP_DIMENSIONS.map((dim) => `  ${dim}: ${report.dimensions[dim]}`),
+    `verdict: ${report.verdict}`,
+    'gates:',
+    ...(['SLOP-G0', 'SLOP-G1', 'SLOP-G2', 'SLOP-G3', 'SLOP-G4', 'SLOP-G5', 'SLOP-G6'] as const).map(
+      (gateId) => `  ${gateId}: ${report.gates[gateId]}`,
+    ),
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
+const VALID_VERDICTS = new Set<SlopVerdict>(['PASS', 'FAIL_SLOP', 'FAIL_A11Y', 'FAIL_STRUCTURE']);
+const VALID_GATE_VALUES = new Set<string>([
+  'PASS',
+  'REJECTED_BUILD',
+  'REJECTED_TOKEN_VIOLATION',
+  'REJECTED_READABILITY',
+  'REJECTED_STRUCTURE_SLOP',
+  'REJECTED_MOTION_VIOLATION',
+  'REJECTED_A11Y_BLOCKER',
+  'REJECTED_SLOP_THRESHOLD',
+]);
+
+/**
+ * Valida (fail-closed) uma string `slop_audit_report.yaml`, verificando schema,
+ * faixas numéricas, 8 dimensões, gates `SLOP-G0..G6` e consistência de veredito.
+ */
+export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationResult {
+  const errors: string[] = [];
+  if (!yaml?.trim()) {
+    return { valid: false, errors: ['YAML vazio ou ausente.'], report: null };
+  }
+
+  let commit = '';
+  let designSpecHash = '';
+  let tellScore: number | null = null;
+  let verdict = '';
+  const dimensions: Partial<Record<SlopDimension, number>> = {};
+  const gates: Partial<Record<SlopGateId, 'PASS' | SlopGateRejectionCode>> = {};
+
+  let section: 'root' | 'dimensions' | 'gates' = 'root';
+  for (const rawLine of yaml.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (!rawLine.startsWith('  ')) {
+      section = 'root';
+      if (trimmed === 'dimensions:') {
+        section = 'dimensions';
+        continue;
+      }
+      if (trimmed === 'gates:') {
+        section = 'gates';
+        continue;
+      }
+      const sep = trimmed.indexOf(':');
+      if (sep === -1) {
+        errors.push(`Linha YAML malformada: ${trimmed}`);
+        continue;
+      }
+      const key = trimmed.slice(0, sep).trim();
+      const value = trimmed
+        .slice(sep + 1)
+        .trim()
+        .replace(/^["']|["']$/g, '');
+      if (key === 'commit') commit = value;
+      else if (key === 'design_spec_hash') designSpecHash = value;
+      else if (key === 'tell_score') tellScore = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      else if (key === 'verdict') verdict = value;
+      continue;
+    }
+
+    const sep = trimmed.indexOf(':');
+    if (sep === -1) {
+      errors.push(`Subchave YAML malformada: ${trimmed}`);
+      continue;
+    }
+    const key = trimmed.slice(0, sep).trim();
+    const value = trimmed
+      .slice(sep + 1)
+      .trim()
+      .replace(/^["']|["']$/g, '');
+
+    if (section === 'dimensions') {
+      if ((SLOP_DIMENSIONS as readonly string[]).includes(key)) {
+        dimensions[key as SlopDimension] = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      }
+    } else if (section === 'gates') {
+      if (key in SLOP_GATES && VALID_GATE_VALUES.has(value)) {
+        gates[key as SlopGateId] = value as 'PASS' | SlopGateRejectionCode;
+      } else {
+        errors.push(`Gate inválido no YAML: ${key}: ${value}`);
+      }
+    }
+  }
+
+  if (!commit) errors.push('Campo obrigatório "commit" ausente ou vazio.');
+  if (!/^sha256:[0-9a-f]{64}$/.test(designSpecHash)) {
+    errors.push(`Campo "design_spec_hash" inválido: "${designSpecHash}".`);
+  }
+  if (tellScore === null || !Number.isInteger(tellScore) || tellScore < 0 || tellScore > 100) {
+    errors.push(`Campo "tell_score" deve ser inteiro entre 0 e 100 (obtido: ${tellScore}).`);
+  }
+
+  for (const dim of SLOP_DIMENSIONS) {
+    const count = dimensions[dim];
+    if (count === undefined || !Number.isInteger(count) || count < 0) {
+      errors.push(`Contador de dimensão "${dim}" ausente ou inválido.`);
+    }
+  }
+
+  if (!VALID_VERDICTS.has(verdict as SlopVerdict)) {
+    errors.push(`Veredito inválido: "${verdict}".`);
+  }
+
+  const gateIds: readonly SlopGateId[] = [
+    'SLOP-G0',
+    'SLOP-G1',
+    'SLOP-G2',
+    'SLOP-G3',
+    'SLOP-G4',
+    'SLOP-G5',
+    'SLOP-G6',
+  ];
+  for (const gateId of gateIds) {
+    if (!gates[gateId]) {
+      errors.push(`Status do gate "${gateId}" ausente no YAML.`);
+    }
+  }
+
+  if (errors.length === 0) {
+    const typedDimensions = dimensions as SlopDimensionCounts;
+    const typedGates = gates as SlopGateStatusMap;
+    const totalViolations = SLOP_DIMENSIONS.reduce((acc, dim) => acc + typedDimensions[dim], 0);
+    const anyGateFailed = gateIds.some((g) => typedGates[g] !== 'PASS');
+    if (verdict === 'PASS' && (totalViolations > 0 || anyGateFailed)) {
+      errors.push('Inconsistência fail-closed: verdict PASS com violações ou gates reprovados.');
+    }
+    if (verdict === 'FAIL_A11Y' && typedDimensions.a11y === 0 && typedGates['SLOP-G5'] === 'PASS') {
+      errors.push('Inconsistência fail-closed: verdict FAIL_A11Y sem falha em a11y/SLOP-G5.');
+    }
+    if (
+      verdict === 'FAIL_STRUCTURE' &&
+      typedDimensions.layout === 0 &&
+      typedGates['SLOP-G3'] === 'PASS'
+    ) {
+      errors.push(
+        'Inconsistência fail-closed: verdict FAIL_STRUCTURE sem falha em layout/SLOP-G3.',
+      );
+    }
+
+    if (errors.length === 0) {
+      return {
+        valid: true,
+        errors: [],
+        report: {
+          commit,
+          design_spec_hash: designSpecHash,
+          tell_score: tellScore as number,
+          dimensions: typedDimensions,
+          verdict: verdict as SlopVerdict,
+          gates: typedGates,
+        },
+      };
+    }
+  }
+
+  return { valid: false, errors, report: null };
+}

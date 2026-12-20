@@ -120,14 +120,14 @@
   }
 }
 
-/* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3). Fora de @layer para prevalecer sobre utilitários sem !important. */
+/* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3 / SLOP-I18). Fora de @layer para prevalecer sobre utilitários sem !important. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms;
+    animation-duration: 0ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
+    transition-duration: 0ms;
     scroll-behavior: auto;
   }
 }

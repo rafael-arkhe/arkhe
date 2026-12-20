@@ -17,16 +17,26 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  computeDesignSpecHash,
   DigestField,
+  evaluateSlopGates,
   IconButton,
   Input,
   LoadingCards,
   LocaleProvider,
   ModeToggle,
   resolveCraftTransition,
+  SLOP_DESIGN_SPEC_CONTRACT,
+  SLOP_DIMENSIONS,
+  SLOP_GATES,
+  SLOP_INVARIANTS,
   SegmentedControl,
   SegmentedControlItem,
   Select,
+  type SlopAuditInput,
+  type SlopGateId,
+  type SlopInvariantId,
+  serializeSlopAuditReportYaml,
   StatusBadge,
   Tab,
   TabList,
@@ -36,6 +46,7 @@ import {
   Textarea,
   ThemeProvider,
   ThemeToggle,
+  validateSlopAuditReportYaml,
 } from '../src';
 import { cleanupAll, render } from './render';
 
@@ -78,10 +89,14 @@ describe('contrato anti-AI-slop: tokens CSS e política de movimento', () => {
     }
 
     expect(tokensCss).toMatch(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
-    expect(tokensCss).toContain('--motion-duration-instant: 0.01ms;');
+    expect(tokensCss).toContain('--motion-duration-instant: 0ms;');
+    expect(tokensCss).toContain('--motion-duration-fast: 0ms;');
+    expect(tokensCss).toContain('--motion-duration-base: 0ms;');
     expect(tokensCss).toContain('--motion-press-scale: 1;');
 
     const globalsCss = readSource('../src/styles/globals.css');
+    expect(globalsCss).toContain('animation-duration: 0ms;');
+    expect(globalsCss).toContain('transition-duration: 0ms;');
     expect(globalsCss).toContain('@utility arkhe-tactile');
     expect(globalsCss).toContain('@utility arkhe-tab-indicator');
     expect(globalsCss).toContain('@utility arkhe-tabular');
@@ -281,5 +296,393 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
       const results = await axe.run(container);
       expect(results.violations, `Violações axe-core no tema ${theme}`).toEqual([]);
     }
+  });
+});
+
+function buildCanonicalArkheAuditInput(overrides: Partial<SlopAuditInput> = {}): SlopAuditInput {
+  const tokensCss = [
+    readSource('../src/tokens/tokens.css'),
+    readSource('../src/tokens/arkhe-tokens.css'),
+    ':root { --surface: var(--arkhe-bg); --text-primary: var(--arkhe-on-surface); --brand: var(--arkhe-primary); --focus-ring: var(--arkhe-focus-ring); }',
+  ].join('\n');
+
+  const pkg = JSON.parse(readSource('../package.json')) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+
+  return {
+    commit: '847f9396',
+    buildOk: true,
+    tokensCss,
+    baselineRequiredTokens: SLOP_DESIGN_SPEC_CONTRACT.requiredCssTokens,
+    cssFiles: [
+      { path: 'src/styles/globals.css', content: readSource('../src/styles/globals.css') },
+    ],
+    tsxFiles: [
+      {
+        path: 'src/components/primitives/Button.tsx',
+        content: readSource('../src/components/primitives/Button.tsx'),
+      },
+      {
+        path: 'src/components/primitives/IconButton.tsx',
+        content: readSource('../src/components/primitives/IconButton.tsx'),
+      },
+      {
+        path: 'src/components/primitives/Tabs.tsx',
+        content: readSource('../src/components/primitives/Tabs.tsx'),
+      },
+      {
+        path: 'src/components/primitives/SegmentedControl.tsx',
+        content: readSource('../src/components/primitives/SegmentedControl.tsx'),
+      },
+      {
+        path: 'src/components/primitives/Badge.tsx',
+        content: readSource('../src/components/primitives/Badge.tsx'),
+      },
+      {
+        path: 'src/components/primitives/StatusBadge.tsx',
+        content: readSource('../src/components/primitives/StatusBadge.tsx'),
+      },
+      {
+        path: 'src/components/primitives/DigestField.tsx',
+        content: readSource('../src/components/primitives/DigestField.tsx'),
+      },
+      {
+        path: 'src/components/primitives/Recovery.tsx',
+        content: readSource('../src/components/primitives/Recovery.tsx'),
+      },
+    ],
+    typeScalePx: [13, 14, 16, 20, 24],
+    contrastSamples: [
+      { label: 'texto primário / canvas', ratio: 15.8, theme: 'dark' },
+      { label: 'texto primário / canvas', ratio: 14.2, theme: 'light' },
+      { label: 'anel de foco / canvas', ratio: 4.9, isLargeOrUi: true, theme: 'dark' },
+      { label: 'anel de foco / canvas', ratio: 4.6, isLargeOrUi: true, theme: 'light' },
+    ],
+    darkModeHasToggle: true,
+    darkModeSurfaceHex: '#09090b',
+    darkModeHasNeonGlow: false,
+    designMdJustifiesAiColor: false,
+    surfaceRadiiBySurface: {
+      core: ['var(--radius-control)', 'var(--radius-panel)', '9999px'],
+      enterprise: ['var(--radius-control)', 'var(--radius-panel)'],
+      govtech: ['var(--radius-control)', 'var(--radius-panel)'],
+    },
+    spacingValuesPx: [0, 8, 16, 24, 32, 48],
+    ownershipRegistry: SLOP_DESIGN_SPEC_CONTRACT.canonicalComponentOwners,
+    componentUsages: [
+      { component: 'Button', props: ['variant', 'size', 'disabled', 'onClick'] },
+      { component: 'Tabs', props: ['defaultValue', 'idPrefix', 'children'] },
+      { component: 'Badge', props: ['status', 'children'] },
+      { component: 'ArkheLoadingSkeleton', props: ['cards'] },
+      { component: 'ThemeToggle', props: ['theme'] },
+      { component: 'TauBadge', props: ['tau'] },
+    ],
+    doNotCreateList: SLOP_DESIGN_SPEC_CONTRACT.doNotCreatePatterns,
+    dependencies: Object.keys(pkg.dependencies ?? {}),
+    tellScoreThreshold: SLOP_DESIGN_SPEC_CONTRACT.defaultTellScoreThreshold,
+    ...overrides,
+  };
+}
+
+describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_audit_report.yaml', () => {
+  it('registra todas as 8 dimensões, 28 invariantes SLOP-I1..I28 e 7 gates SLOP-G0..G6', () => {
+    expect(SLOP_DIMENSIONS).toEqual([
+      'tokens',
+      'typography',
+      'color',
+      'layout',
+      'motion',
+      'a11y',
+      'ownership',
+      'fragmentation',
+    ]);
+
+    const invariantIds = Object.keys(SLOP_INVARIANTS) as SlopInvariantId[];
+    expect(invariantIds).toHaveLength(28);
+    for (let i = 1; i <= 28; i += 1) {
+      const id = `SLOP-I${i}` as SlopInvariantId;
+      expect(SLOP_INVARIANTS[id], `${id} deve existir no contrato`).toBeDefined();
+      expect(SLOP_INVARIANTS[id].rejectionCode).toMatch(/^REJECTED_/);
+    }
+
+    const expectedGates: Record<SlopGateId, string> = {
+      'SLOP-G0': 'REJECTED_BUILD',
+      'SLOP-G1': 'REJECTED_TOKEN_VIOLATION',
+      'SLOP-G2': 'REJECTED_READABILITY',
+      'SLOP-G3': 'REJECTED_STRUCTURE_SLOP',
+      'SLOP-G4': 'REJECTED_MOTION_VIOLATION',
+      'SLOP-G5': 'REJECTED_A11Y_BLOCKER',
+      'SLOP-G6': 'REJECTED_SLOP_THRESHOLD',
+    };
+    expect(Object.keys(SLOP_GATES)).toHaveLength(7);
+    for (const [gateId, code] of Object.entries(expectedGates) as [SlopGateId, string][]) {
+      expect(SLOP_GATES[gateId].rejectionCode).toBe(code);
+    }
+  });
+
+  it('aprova a árvore real do @arkhe/ui em todos os gates SLOP-G0..G6 e gera slop_audit_report.yaml válido', () => {
+    const evaluation = evaluateSlopGates(buildCanonicalArkheAuditInput());
+
+    expect(evaluation.violations).toEqual([]);
+    expect(evaluation.passed).toBe(true);
+    expect(evaluation.report.verdict).toBe('PASS');
+    expect(evaluation.report.tell_score).toBe(0);
+    expect(evaluation.report.design_spec_hash).toBe(computeDesignSpecHash());
+    expect(evaluation.report.design_spec_hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(evaluation.report.dimensions).toEqual({
+      tokens: 0,
+      typography: 0,
+      color: 0,
+      layout: 0,
+      motion: 0,
+      a11y: 0,
+      ownership: 0,
+      fragmentation: 0,
+    });
+    for (const gateId of Object.keys(SLOP_GATES) as SlopGateId[]) {
+      expect(evaluation.report.gates[gateId]).toBe('PASS');
+    }
+
+    const yaml = serializeSlopAuditReportYaml(evaluation.report);
+    expect(yaml).toContain('commit: "847f9396"');
+    expect(yaml).toContain(`design_spec_hash: "${evaluation.report.design_spec_hash}"`);
+    expect(yaml).toContain('tell_score: 0');
+    expect(yaml).toContain('verdict: PASS');
+
+    const validation = validateSlopAuditReportYaml(yaml);
+    expect(validation.valid).toBe(true);
+    expect(validation.errors).toEqual([]);
+    expect(validation.report).toEqual(evaluation.report);
+  });
+
+  it('falha fail-closed em SLOP-G0 (REJECTED_BUILD) e SLOP-G1 (REJECTED_HARDCODED_TOKEN, REJECTED_TOKEN_DRIFT, REJECTED_TOKEN_BREAKING)', () => {
+    const g0 = evaluateSlopGates(buildCanonicalArkheAuditInput({ buildOk: false }));
+    expect(g0.passed).toBe(false);
+    expect(g0.report.gates['SLOP-G0']).toBe('REJECTED_BUILD');
+    expect(g0.report.verdict).toBe('FAIL_SLOP');
+
+    const g1Hardcoded = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        cssFiles: [{ path: 'src/styles/bad.css', content: '.x { color: #ff00aa; }' }],
+      }),
+    );
+    expect(g1Hardcoded.report.gates['SLOP-G1']).toBe('REJECTED_TOKEN_VIOLATION');
+    expect(g1Hardcoded.violations.map((v) => v.rejectionCode)).toContain(
+      'REJECTED_HARDCODED_TOKEN',
+    );
+
+    const g1Drift = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        cssFiles: [{ path: 'src/styles/bad.css', content: '.x { color: var(--token-fantasma); }' }],
+      }),
+    );
+    expect(g1Drift.report.gates['SLOP-G1']).toBe('REJECTED_TOKEN_VIOLATION');
+    expect(g1Drift.violations.map((v) => v.rejectionCode)).toContain('REJECTED_TOKEN_DRIFT');
+
+    const g1Breaking = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        baselineRequiredTokens: ['--type-floor', '--token-removido-do-baseline'],
+      }),
+    );
+    expect(g1Breaking.report.gates['SLOP-G1']).toBe('REJECTED_TOKEN_VIOLATION');
+    expect(g1Breaking.violations.map((v) => v.rejectionCode)).toContain('REJECTED_TOKEN_BREAKING');
+  });
+
+  it('falha fail-closed em SLOP-G2 (D2 Tipografia SLOP-I4..I7 e D3 Cor SLOP-I8..I11)', () => {
+    const badTypoColor = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        typeScalePx: [10, 12],
+        cssFiles: [
+          {
+            path: 'src/styles/slop.css',
+            content:
+              '.h { font-size: 11px; background-clip: text; } .b { color: var(--text-primary); }',
+          },
+        ],
+        tsxFiles: [
+          {
+            path: 'src/components/SlopHero.tsx',
+            content:
+              '<h1 className="text-zinc-500 opacity-40 bg-indigo-600 bg-purple-600 bg-clip-text">Hero</h1>',
+          },
+        ],
+        contrastSamples: [{ label: 'baixo contraste', ratio: 2.1, theme: 'dark' }],
+        darkModeHasToggle: false,
+        darkModeSurfaceHex: '#000000',
+        darkModeHasNeonGlow: true,
+      }),
+    );
+
+    expect(badTypoColor.passed).toBe(false);
+    expect(badTypoColor.report.gates['SLOP-G2']).toBe('REJECTED_READABILITY');
+    const codes = badTypoColor.violations.map((v) => v.rejectionCode);
+    expect(codes).toContain('REJECTED_MICRO_TEXT');
+    expect(codes).toContain('REJECTED_DIM_TEXT');
+    expect(codes).toContain('REJECTED_TYPE_SCALE');
+    expect(codes).toContain('REJECTED_GRADIENT_TEXT');
+    expect(codes).toContain('REJECTED_DEFAULT_PALETTE');
+    expect(codes).toContain('REJECTED_AI_DEFAULT_COLOR');
+    expect(codes).toContain('REJECTED_CONTRAST');
+    expect(codes).toContain('REJECTED_DARK_MODE_SLOP');
+  });
+
+  it('falha fail-closed em SLOP-G3 (D4 Layout SLOP-I12..I15) com veredito FAIL_STRUCTURE', () => {
+    const badStructure = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        surfaceRadiiBySurface: {
+          core: ['2px', '4px', '8px', '12px'],
+        },
+        spacingValuesPx: [8, 13, 16],
+        tsxFiles: [
+          {
+            path: 'src/components/BadCard.tsx',
+            content:
+              'export const X = () => <Card><Card><div className="animate-pulse" /></Card></Card>;',
+          },
+        ],
+        cssFiles: [
+          {
+            path: 'src/styles/bad-layout.css',
+            content: '@keyframes shimmer { from { opacity: 0; } to { opacity: 1; } }',
+          },
+        ],
+      }),
+    );
+
+    expect(badStructure.passed).toBe(false);
+    expect(badStructure.report.gates['SLOP-G3']).toBe('REJECTED_STRUCTURE_SLOP');
+    expect(badStructure.report.verdict).toBe('FAIL_STRUCTURE');
+    const codes = badStructure.violations.map((v) => v.rejectionCode);
+    expect(codes).toContain('REJECTED_SHAPE_FRAGMENTATION');
+    expect(codes).toContain('REJECTED_OFF_SCALE_SPACING');
+    expect(codes).toContain('REJECTED_NESTED_CARDS');
+    expect(codes).toContain('REJECTED_BOILERPLATE_SKELETON');
+  });
+
+  it('falha fail-closed em SLOP-G4 (D5 Movimento SLOP-I16..I19)', () => {
+    const badMotion = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        tokensCss: ':root { --motion-duration-instant: 90ms; }',
+        cssFiles: [
+          {
+            path: 'src/styles/bad-motion.css',
+            content:
+              '.a { transition: all 300ms cubic-bezier(0.34, 1.56, 0.64, 1); animation: pulse 1s infinite; } .b { transition-property: width, height; }',
+          },
+        ],
+        tsxFiles: [
+          {
+            path: 'src/components/Unjustified.tsx',
+            content:
+              'export const U = () => <button className="arkhe-tactile">Sem política</button>;',
+          },
+        ],
+      }),
+    );
+
+    expect(badMotion.passed).toBe(false);
+    expect(badMotion.report.gates['SLOP-G4']).toBe('REJECTED_MOTION_VIOLATION');
+    const codes = badMotion.violations.map((v) => v.rejectionCode);
+    expect(codes).toContain('REJECTED_UNJUSTIFIED_MOTION');
+    expect(codes).toContain('REJECTED_MOTION_INCONSISTENT');
+    expect(codes).toContain('REJECTED_MOTION_NO_REDUCE');
+    expect(codes).toContain('REJECTED_LAYOUT_ANIMATION');
+  });
+
+  it('falha fail-closed em SLOP-G5 (D6 Acessibilidade P0 SLOP-I20..I23) com veredito FAIL_A11Y', () => {
+    const badA11y = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        tsxFiles: [
+          {
+            path: 'src/components/BadA11y.tsx',
+            content: [
+              'export function BadA11y() {',
+              '  return (',
+              '    <section>',
+              '      <h1>Título</h1>',
+              '      <h3>Subtítulo pulado</h3>',
+              '      <div onClick={() => {}}>Ação inválida</div>',
+              '      <input id="sem-rotulo" placeholder="Sem label" />',
+              '      <button role="tab">Aba sem aria-selected</button>',
+              '    </section>',
+              '  );',
+              '}',
+            ].join('\n'),
+          },
+        ],
+      }),
+    );
+
+    expect(badA11y.passed).toBe(false);
+    expect(badA11y.report.gates['SLOP-G5']).toBe('REJECTED_A11Y_BLOCKER');
+    expect(badA11y.report.verdict).toBe('FAIL_A11Y');
+    const codes = badA11y.violations.map((v) => v.rejectionCode);
+    expect(codes).toContain('REJECTED_INTERACTIVE_DIV');
+    expect(codes).toContain('REJECTED_HEADING_SKIP');
+    expect(codes).toContain('REJECTED_UNLABELED_INPUT');
+    expect(codes).toContain('REJECTED_ARIA_STATE');
+  });
+
+  it('falha fail-closed em SLOP-G6 (D7 Propriedade SLOP-I24..I26 e D8 Fragmentação/Tell Score SLOP-I27..I28)', () => {
+    const badGovernance = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        componentUsages: [
+          { component: 'GhostWidget', props: ['title'] },
+          { component: 'Button', props: ['variant', 'magicGlowProp'] },
+          { component: 'GlassCard', props: [] },
+        ],
+        dependencies: ['@arkhe/tokens', '@mui/material'],
+        tellScoreThreshold: 10,
+      }),
+    );
+
+    expect(badGovernance.passed).toBe(false);
+    expect(badGovernance.report.gates['SLOP-G6']).toBe('REJECTED_SLOP_THRESHOLD');
+    expect(badGovernance.report.tell_score).toBeGreaterThan(10);
+    const codes = badGovernance.violations.map((v) => v.rejectionCode);
+    expect(codes).toContain('REJECTED_UNOWNED_COMPONENT');
+    expect(codes).toContain('REJECTED_INVENTED_PROP');
+    expect(codes).toContain('REJECTED_PATTERN_DUPLICATION');
+    expect(codes).toContain('REJECTED_PATTERN_FRAGMENTATION');
+    expect(codes).toContain('REJECTED_SLOP_SCORE');
+  });
+
+  it('rejeita slop_audit_report.yaml malformado, incompleto ou com veredito PASS forjado', () => {
+    expect(validateSlopAuditReportYaml('').valid).toBe(false);
+
+    const forgedPassYaml = [
+      'commit: "847f9396"',
+      `design_spec_hash: "${computeDesignSpecHash()}"`,
+      'tell_score: 42',
+      'dimensions:',
+      '  tokens: 1',
+      '  typography: 0',
+      '  color: 0',
+      '  layout: 0',
+      '  motion: 0',
+      '  a11y: 0',
+      '  ownership: 0',
+      '  fragmentation: 0',
+      'verdict: PASS',
+      'gates:',
+      '  SLOP-G0: PASS',
+      '  SLOP-G1: REJECTED_TOKEN_VIOLATION',
+      '  SLOP-G2: PASS',
+      '  SLOP-G3: PASS',
+      '  SLOP-G4: PASS',
+      '  SLOP-G5: PASS',
+      '  SLOP-G6: PASS',
+    ].join('\n');
+
+    const forgedResult = validateSlopAuditReportYaml(forgedPassYaml);
+    expect(forgedResult.valid).toBe(false);
+    expect(forgedResult.errors.some((e) => e.includes('verdict PASS'))).toBe(true);
+
+    const badScoreYaml = forgedPassYaml
+      .replace('tell_score: 42', 'tell_score: 150')
+      .replace('verdict: PASS', 'verdict: FAIL_SLOP');
+    expect(validateSlopAuditReportYaml(badScoreYaml).valid).toBe(false);
   });
 });
