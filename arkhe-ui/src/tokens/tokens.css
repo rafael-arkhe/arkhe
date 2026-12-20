@@ -34,6 +34,10 @@
   --shadow: var(--arkhe-shadow-card);
 
   /* Craft calibrado: movimento contido e hierarquia de elevação sem glows ornamentais */
+  --type-floor: 0.8125rem;
+  --space-unit: 0.5rem;
+  --shape-lock-max-radii: 3;
+
   --motion-duration-instant: 90ms;
   --motion-duration-fast: 140ms;
   --motion-duration-base: 180ms;
@@ -48,9 +52,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --motion-duration-instant: 0.01ms;
-    --motion-duration-fast: 0.01ms;
-    --motion-duration-base: 0.01ms;
+    --motion-duration-instant: 0ms;
+    --motion-duration-fast: 0ms;
+    --motion-duration-base: 0ms;
     --motion-press-scale: 1;
   }
 }
