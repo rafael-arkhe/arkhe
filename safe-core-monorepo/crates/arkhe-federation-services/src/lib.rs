@@ -17,7 +17,8 @@ pub use cognition::CognitionGrpcService;
 pub use config::ServiceRuntimeConfig;
 pub use evidence_anchor::EvidenceAnchorGrpcService;
 pub use quarantine::{
-    FederationQuarantineGrpcService, L10QuarantineState, NdjsonCorrelatedAuditWriter,
+    AuditWriterQueueConfig, FederationQuarantineGrpcService, L10QuarantineState,
+    NdjsonCorrelatedAuditWriter, AUDIT_SINK_OVERLOADED_CODE, DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
 };
 pub use runtime_adapter::ArkheRuntimeFederationAdapter;
 pub use verifier::{FormalVerificationGrpcService, LeanVerifierBackend};

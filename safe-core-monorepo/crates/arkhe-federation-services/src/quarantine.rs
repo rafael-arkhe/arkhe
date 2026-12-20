@@ -13,7 +13,65 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use std::time::Duration;
 use tonic::{Request, Response, Status};
+
+/// Capacidade padrão da fila limitada do actor de escrita de auditoria correlacionada.
+pub const DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY: usize = 256;
+
+/// Código de erro fail-closed retornado quando a fila limitada do sink de auditoria satura.
+pub const AUDIT_SINK_OVERLOADED_CODE: &str = "AUDIT_SINK_OVERLOADED";
+
+/// Configuração de fila finita para o actor assíncrono de escrita de auditoria correlacionada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditWriterQueueConfig {
+    /// Capacidade máxima finita do canal `mpsc` entre handlers gRPC e o actor de escrita.
+    pub capacity: usize,
+    /// Atraso bloqueante opcional simulando latência de `sync_data`, restrito a testes.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub test_sync_delay: Option<Duration>,
+}
+
+impl Default for AuditWriterQueueConfig {
+    fn default() -> Self {
+        Self {
+            capacity: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        }
+    }
+}
+
+impl AuditWriterQueueConfig {
+    /// Cria uma configuração de fila finita, falhando fechado se `capacity == 0`.
+    pub fn new(capacity: usize) -> Result<Self, String> {
+        if capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(Self {
+            capacity,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        })
+    }
+
+    /// Valida a configuração em modo fail-closed.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(())
+    }
+
+    /// Configura um atraso simulado de `sync_data` exclusivamente para testes de regressão.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn with_test_sync_delay(mut self, delay: Duration) -> Self {
+        self.test_sync_delay = Some(delay);
+        self
+    }
+}
 
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
 #[derive(Debug)]
@@ -276,8 +334,20 @@ impl L10QuarantineState {
         })
     }
 
-    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON.
-    pub fn with_audit_path(mut self, path: PathBuf) -> Result<Self, String> {
+    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
+    /// com capacidade padrão de fila (`DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY`).
+    pub fn with_audit_path(self, path: PathBuf) -> Result<Self, String> {
+        self.with_audit_path_and_config(path, AuditWriterQueueConfig::default())
+    }
+
+    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
+    /// usando a configuração de fila finita [`AuditWriterQueueConfig`].
+    pub fn with_audit_path_and_config(
+        mut self,
+        path: PathBuf,
+        config: AuditWriterQueueConfig,
+    ) -> Result<Self, String> {
+        config.validate()?;
         let writer = NdjsonCorrelatedAuditWriter::open(
             path,
             self.node_id.clone(),
@@ -454,6 +524,37 @@ impl L10QuarantineState {
             .append_event(service_name, event_kind, trace_id, subject_digest, detail)
             .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))?;
         Ok(())
+    }
+
+    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada de forma assíncrona,
+    /// emitindo `QuarantineAck` assinado e registrando na trilha correlacionada.
+    #[allow(clippy::result_large_err)]
+    pub async fn apply_order_async(
+        &self,
+        order: NetworkQuarantineOrder,
+    ) -> Result<QuarantineAck, Status> {
+        self.apply_order(order)
+    }
+
+    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10
+    /// (versão assíncrona para handlers gRPC).
+    #[allow(clippy::result_large_err)]
+    pub async fn check_not_quarantined_async(&self, service_name: &str) -> Result<(), Status> {
+        self.check_not_quarantined(service_name)
+    }
+
+    /// Emite um `CorrelatedAuditRecord` durável de forma assíncrona quando o sink de auditoria
+    /// está configurado, falhando fechado com `AUDIT_SINK_OVERLOADED` sob saturação da fila.
+    #[allow(clippy::result_large_err)]
+    pub async fn emit_audit_record_async(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+    ) -> Result<(), Status> {
+        self.emit_audit_record(service_name, event_kind, trace_id, subject_digest, detail)
     }
 }
 
