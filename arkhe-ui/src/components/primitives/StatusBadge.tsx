@@ -25,7 +25,7 @@ export const statusBadgeVariants = cva(
   [
     'inline-flex max-w-full items-center gap-1.5',
     'rounded-control border px-2 py-0.5',
-    'font-mono text-[0.625rem] font-bold tracking-[0.1em] uppercase',
+    'font-mono text-[0.625rem] font-bold tracking-[0.1em] uppercase arkhe-tabular',
     'whitespace-normal break-words',
   ],
   {

@@ -121,7 +121,7 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
-            q.check_not_quarantined("evidence_anchor")?;
+            q.check_not_quarantined_async("evidence_anchor").await?;
         }
         let req = request.into_inner();
 
@@ -209,13 +209,14 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
         sign_anchor_response(&mut response, &self.signing_key);
 
         if let Some(q) = &self.quarantine_state {
-            q.emit_audit_record(
+            q.emit_audit_record_async(
                 "evidence_anchor",
                 "receipt_anchored",
                 &receipt.receipt_id,
                 rcpt_digest.to_vec(),
                 &format!("sequence_index={}", anchored.record.index),
-            )?;
+            )
+            .await?;
         }
 
         tracing::info!(
