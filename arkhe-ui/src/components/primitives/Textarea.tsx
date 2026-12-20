@@ -7,7 +7,8 @@ export const textareaVariants = cva(
   [
     'w-full rounded-control border bg-control text-fg',
     'placeholder:text-fg-subtle',
-    'resize-y transition-colors',
+    'resize-y transition-colors duration-[var(--motion-duration-instant)] ease-[var(--motion-ease-standard)]',
+    'hover:border-border-control-strong',
     'focus-ring',
     // Estado inválido: a cor reforça, mas `aria-invalid` é que o comunica.
     'aria-invalid:border-danger aria-invalid:outline-danger',

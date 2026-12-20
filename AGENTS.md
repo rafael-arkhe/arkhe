@@ -78,7 +78,7 @@ cargo nextest run --workspace --profile ci --partition hash:1/4 --no-fail-fast
 # Alternativa padrão via cargo test:
 cargo test --workspace --no-fail-fast
 # Crates criptográficos auditados (também cobertos por arkhe-crypto-tests.yml):
-cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-btc-crypto
 ```
 
 Nota: `packages/arkhe-ia-dtn` e `packages/arkhe-core` permanecem excluídos de `arkhe-monorepo/Cargo.toml` e não entram nos testes de workspace.
@@ -315,10 +315,10 @@ cd arkhe-monorepo
 cargo test -p arkhe-vss
 cargo test -p arkhe-pacts
 cargo test -p arkhe-stark
-cargo test -p arkhe-crypto
-cargo test -p arkhe-crypto --features bip322
-cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto --all-targets -- -D warnings
-cargo clippy -p arkhe-crypto --all-targets --features bip322 -- -D warnings
+cargo test -p arkhe-btc-crypto
+cargo test -p arkhe-btc-crypto --features bip322
+cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-btc-crypto --all-targets -- -D warnings
+cargo clippy -p arkhe-btc-crypto --all-targets --features bip322 -- -D warnings
 ```
 
 ### 3. Namespace de Auditoria (`audit-namespace`)

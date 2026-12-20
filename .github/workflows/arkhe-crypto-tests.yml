@@ -54,14 +54,14 @@ jobs:
       - name: Cargo — testes STARK PQ
         run: cargo test -p arkhe-stark
 
-      - name: 'Cargo — testes arkhe-crypto (stub + dkg + hash + doctest)'
-        run: cargo test -p arkhe-crypto
+      - name: 'Cargo — testes arkhe-btc-crypto (stub + dkg + hash + doctest)'
+        run: cargo test -p arkhe-btc-crypto
 
-      - name: 'Cargo — testes arkhe-crypto (--features bip322)'
-        run: cargo test -p arkhe-crypto --features bip322
+      - name: 'Cargo — testes arkhe-btc-crypto (--features bip322)'
+        run: cargo test -p arkhe-btc-crypto --features bip322
 
       - name: Cargo — clippy all-targets (D warnings) nos quatro crates
-        run: cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto --all-targets -- -D warnings
+        run: cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-btc-crypto --all-targets -- -D warnings
 
-      - name: Cargo — clippy arkhe-crypto (--features bip322, D warnings)
-        run: cargo clippy -p arkhe-crypto --all-targets --features bip322 -- -D warnings
+      - name: Cargo — clippy arkhe-btc-crypto (--features bip322, D warnings)
+        run: cargo clippy -p arkhe-btc-crypto --all-targets --features bip322 -- -D warnings

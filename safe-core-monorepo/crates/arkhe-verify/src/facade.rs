@@ -46,8 +46,8 @@ use arkhe_verify_wasm::{
 };
 
 use crate::report::{
-    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
-    SignatureReport,
+    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, ReplicationBindingInput,
+    ReplicationBindingReport, SetReport, Sha256Report, SignatureReport,
 };
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
@@ -404,19 +404,129 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// **sem validar o signatário contra um trust root**.
+const FORMAL_COMMIT_HASH_HEX_LEN: usize = 40;
+const LEAN_ARTIFACT_SHA256_HEX_LEN: usize = 64;
+
+fn normalize_fixed_hex(label: &str, value: &str, expected_len: usize) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("{label} ausente ou vazio"));
+    }
+    if value.len() != expected_len || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{label} malformado: esperado hex de {expected_len} caracteres"
+        ));
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+/// Valida de forma *fail-closed* o vínculo entre o `formal_commit_hash` (hex de
+/// 40 caracteres não vazio, correspondência exata) e o `lean_artifact_sha256`
+/// (SHA-256 hex de 64 caracteres, além dos bytes do artefato quando fornecidos)
+/// de um pacote de replicação independente.
 ///
-/// # Aviso de segurança (descontinuada)
-///
-/// Prefira sempre [`verify_ovb_bundle_with_trust_root`] com um [`TrustRoot`]
-/// não vazio para autenticar o signatário ML-DSA-65.
-#[deprecated(
-    note = "use verify_ovb_bundle_with_trust_root with a non-empty TrustRoot; unanchored verification does not authenticate the signer"
-)]
+/// Nenhuma entrada malformada causa `panic`: qualquer divergência ou campo
+/// ausente/inválido produz um [`ReplicationBindingReport`] com `ok: false` e
+/// mensagem explícita em `error`.
 #[must_use]
-pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
-    arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
+pub fn verify_replication_bundle(input: &ReplicationBindingInput) -> ReplicationBindingReport {
+    let mut errors = Vec::new();
+
+    let expected_commit = normalize_fixed_hex(
+        "expected_formal_commit_hash",
+        &input.expected_formal_commit_hash,
+        FORMAL_COMMIT_HASH_HEX_LEN,
+    );
+    let bundle_commit = normalize_fixed_hex(
+        "formal_commit_hash",
+        &input.bundle_formal_commit_hash,
+        FORMAL_COMMIT_HASH_HEX_LEN,
+    );
+
+    let formal_commit_matched = match (&expected_commit, &bundle_commit) {
+        (Ok(expected), Ok(actual)) => {
+            if expected == actual {
+                true
+            } else {
+                errors.push(format!(
+                    "formal_commit_hash diverge do manifesto esperado (esperado {expected}, obtido {actual})"
+                ));
+                false
+            }
+        }
+        _ => {
+            if let Err(err) = &expected_commit {
+                errors.push(err.clone());
+            }
+            if let Err(err) = &bundle_commit {
+                errors.push(err.clone());
+            }
+            false
+        }
+    };
+
+    let computed_digest = input.lean_artifact_bytes.as_deref().map(sha256_bytes);
+    let computed_lean_artifact_sha256 = computed_digest.as_ref().map(|digest| encode_hex(digest));
+
+    let expected_lean = normalize_fixed_hex(
+        "expected_lean_artifact_sha256",
+        &input.expected_lean_artifact_sha256,
+        LEAN_ARTIFACT_SHA256_HEX_LEN,
+    );
+    let bundle_lean = normalize_fixed_hex(
+        "lean_artifact_sha256",
+        &input.bundle_lean_artifact_sha256,
+        LEAN_ARTIFACT_SHA256_HEX_LEN,
+    );
+
+    let lean_artifact_matched = match (&expected_lean, &bundle_lean) {
+        (Ok(expected), Ok(actual)) => {
+            let mut matched = true;
+            if expected != actual {
+                errors.push(format!(
+                    "lean_artifact_sha256 diverge do manifesto esperado (esperado {expected}, obtido {actual})"
+                ));
+                matched = false;
+            }
+            if let Some(digest) = computed_digest.as_ref() {
+                if verify_sha256_digest(digest, expected).is_err() {
+                    let computed = encode_hex(digest);
+                    errors.push(format!(
+                        "bytes do artefato Lean divergem de lean_artifact_sha256 esperado (esperado {expected}, calculado {computed})"
+                    ));
+                    matched = false;
+                }
+            }
+            matched
+        }
+        _ => {
+            if let Err(err) = &expected_lean {
+                errors.push(err.clone());
+            }
+            if let Err(err) = &bundle_lean {
+                errors.push(err.clone());
+            }
+            false
+        }
+    };
+
+    let ok = formal_commit_matched && lean_artifact_matched && errors.is_empty();
+    let error = if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join("; "))
+    };
+
+    ReplicationBindingReport {
+        ok,
+        formal_commit_matched,
+        lean_artifact_matched,
+        expected_formal_commit_hash: input.expected_formal_commit_hash.clone(),
+        bundle_formal_commit_hash: input.bundle_formal_commit_hash.clone(),
+        expected_lean_artifact_sha256: input.expected_lean_artifact_sha256.clone(),
+        bundle_lean_artifact_sha256: input.bundle_lean_artifact_sha256.clone(),
+        computed_lean_artifact_sha256,
+        error,
+    }
 }
 
 /// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave

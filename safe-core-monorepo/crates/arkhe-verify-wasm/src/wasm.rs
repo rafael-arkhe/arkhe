@@ -31,8 +31,6 @@ use crate::hash::sha256_hex as sha256_hex_inner;
 use crate::hash::{blake3_hex as blake3_hex_inner, verify_blake3_inner, verify_sha256_inner};
 #[cfg(feature = "extended-wasm-api")]
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
-#[cfg(feature = "extended-wasm-api")]
-use crate::ovb::verify_ovb_bundle_inner;
 use crate::ovb::{
     tamper_ovb_receipt_byte_inner, verify_ovb_bundle_with_locale_inner, OvbMetadata,
     OvbVerdictKind, OvbVerificationReport,
@@ -513,28 +511,6 @@ pub fn merkle_root_hex(leaves_hex_json: &str) -> String {
 #[wasm_bindgen]
 pub fn attestation_subject_hex(attestation_json: &str) -> String {
     subject_hex_inner(attestation_json)
-}
-
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// **sem validar o signatário contra um trust root**.
-///
-/// # Aviso de segurança (descontinuada)
-///
-/// Esta função verifica apenas a integridade interna do pacote e **não**
-/// autentica a identidade do signatário ML-DSA-65. Prefira sempre
-/// [`verify_ovb_bundle_with_trust_root`] com um `trust_root_json` não vazio.
-///
-/// Nunca lança nem entra em pânico: entradas inválidas devolvem um relatório
-/// JSON estruturado com `ok: false`.
-#[cfg(feature = "extended-wasm-api")]
-#[deprecated(
-    note = "use verify_ovb_bundle_with_trust_root; unanchored verification does not authenticate the signer"
-)]
-#[allow(deprecated)]
-#[wasm_bindgen]
-pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
-    let locale = arkhe_l10n::Locale::from_env();
-    render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes), locale)
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
@@ -1027,15 +1003,6 @@ mod tests {
         let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
         let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
-
-        #[cfg(feature = "extended-wasm-api")]
-        {
-            #[allow(deprecated)]
-            let unanchored: serde_json::Value =
-                serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
-            assert_eq!(unanchored["ok"], false);
-            assert_eq!(unanchored["verdict_kind"], "untrusted_signer");
-        }
 
         let trusted: serde_json::Value = serde_json::from_str(&verify_ovb_bundle_with_trust_root(
             &bundle,

@@ -141,6 +141,38 @@ def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) ->
         "}\n",
         encoding="utf-8",
     )
+    contract_dir = base_dir / "cognition" / "arkhe-runtime" / "arkhe_runtime"
+    contract_dir.mkdir(parents=True, exist_ok=True)
+    (contract_dir / "experiment_contract.py").write_text(
+        "from enum import Enum\n"
+        "from dataclasses import dataclass\n\n"
+        "class TaskState(str, Enum):\n"
+        '    OPEN = "OPEN"\n'
+        '    IN_PROGRESS = "IN_PROGRESS"\n'
+        '    AWAITING_EVIDENCE = "AWAITING_EVIDENCE"\n'
+        '    INCONCLUSIVE = "INCONCLUSIVE"\n'
+        '    FAILED = "FAILED"\n'
+        '    BLOCKED = "BLOCKED"\n'
+        '    INVALIDATED = "INVALIDATED"\n'
+        '    VALIDATED = "VALIDATED"\n\n'
+        "class EvaluationOutcome(str, Enum):\n"
+        '    PASS = "pass"\n'
+        '    FAIL = "fail"\n'
+        '    INCONCLUSIVE = "inconclusive"\n\n'
+        "@dataclass(frozen=True)\n"
+        "class AcceptanceCriteria:\n"
+        "    approval_conditions: tuple[str, ...]\n"
+        "    refutation_conditions: tuple[str, ...]\n\n"
+        "def evaluate_task_completion(outcome: EvaluationOutcome, blocked: bool = False):\n"
+        "    if blocked:\n"
+        "        return (TaskState.BLOCKED, ('blocked',))\n"
+        "    if outcome is EvaluationOutcome.FAIL:\n"
+        "        return (TaskState.FAILED, ('criteria_refuted',))\n"
+        "    if outcome is EvaluationOutcome.INCONCLUSIVE:\n"
+        "        return (TaskState.INCONCLUSIVE, ('inconclusive_measurement',))\n"
+        "    return (TaskState.VALIDATED, ('all_criteria_and_independent_evidence_verified',))\n",
+        encoding="utf-8",
+    )
     return base_dir
 
 
@@ -798,6 +830,182 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc_def = _run_parity(manifest, seams_dir, root_module)
             self.assertNotEqual(proc_def.returncode, 0)
             self.assertIn("updatePolicy", proc_def.stderr)
+
+    def test_refutation_verdict_enum_parity_with_python_contract(self) -> None:
+        """Valida paridade AST de estados de refutação com `experiment_contract.py` e exige `rc=1` sob mutação."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_agievm_seams_parity", SCRIPT_PATH)
+        assert spec is not None and spec.loader is not None
+        parity_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = parity_mod
+        spec.loader.exec_module(parity_mod)
+
+        self.assertTrue(hasattr(parity_mod, "REFUTATION_VERDICT_MAPPING"))
+        self.assertTrue(hasattr(parity_mod, "check_experiment_contract_refutation_parity"))
+        mapping = parity_mod.REFUTATION_VERDICT_MAPPING
+        for expected_state in ("VALIDATED", "FAILED", "BLOCKED", "INCONCLUSIVE"):
+            self.assertIn(expected_state, mapping)
+            self.assertGreater(len(mapping[expected_state]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+
+            # 1. Estado canônico completo deve retornar rc=0 e zero erros na função direta.
+            ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+            self.assertEqual(parity_mod.check_experiment_contract_refutation_parity(chain_dir), [])
+
+            contract_path = (
+                chain_dir
+                / "cognition"
+                / "arkhe-runtime"
+                / "arkhe_runtime"
+                / "experiment_contract.py"
+            )
+            original_contract = contract_path.read_text(encoding="utf-8")
+
+            # 2. Remover qualquer estado canônico de `TaskState` deve falhar com rc=1.
+            for state in ("FAILED", "BLOCKED", "INCONCLUSIVE", "VALIDATED"):
+                with self.subTest(removed_task_state=state):
+                    mutated = original_contract.replace(f'    {state} = "{state}"\n', "")
+                    self.assertNotEqual(mutated, original_contract)
+                    contract_path.write_text(mutated, encoding="utf-8")
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(state, proc.stderr)
+                    contract_path.write_text(original_contract, encoding="utf-8")
+
+            # 3. Remover `refutation_conditions` de `AcceptanceCriteria` deve falhar com rc=1.
+            no_refutation = original_contract.replace(
+                "    refutation_conditions: tuple[str, ...]\n", ""
+            )
+            self.assertNotEqual(no_refutation, original_contract)
+            contract_path.write_text(no_refutation, encoding="utf-8")
+            proc_no_ref = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(proc_no_ref.returncode, 1)
+            self.assertIn("refutation_conditions", proc_no_ref.stderr)
+            contract_path.write_text(original_contract, encoding="utf-8")
+
+            # 4. Remover razão explícita `criteria_refuted` deve falhar com rc=1.
+            no_reason = original_contract.replace("criteria_refuted", "generic_failure")
+            self.assertNotEqual(no_reason, original_contract)
+            contract_path.write_text(no_reason, encoding="utf-8")
+            proc_no_reason = _run_parity(
+                manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+            )
+            self.assertEqual(proc_no_reason.returncode, 1)
+            self.assertIn("criteria_refuted", proc_no_reason.stderr)
+            contract_path.write_text(original_contract, encoding="utf-8")
+
+            # 5. Omitir construtor Lean mapeado em `REFUTATION_VERDICT_MAPPING` deve falhar.
+            all_codes = list(manifest_data["seams"]["reason_codes"])
+            without_falsified = [c for c in all_codes if c != "REJECTED_FALSIFIED_METRICS"]
+            lean_drift_errors = parity_mod.check_experiment_contract_refutation_parity(
+                chain_dir,
+                actual_lean_codes=without_falsified,
+            )
+            self.assertTrue(
+                any("REJECTED_FALSIFIED_METRICS" in err for err in lean_drift_errors),
+                msg=f"Esperado erro para REJECTED_FALSIFIED_METRICS, obtido: {lean_drift_errors}",
+            )
+
+            # 6. Remover `experiment_contract.py` deve falhar em modo fail-closed (rc=1).
+            contract_path.unlink()
+            proc_missing = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(proc_missing.returncode, 1)
+            self.assertIn("experiment_contract.py", proc_missing.stderr)
+
+    def test_no_benchmark_id_branching_in_formal_seams(self) -> None:
+        """Falha com rc=1 ao injetar ramificação por benchmark em transições formais; permite fixtures sample/example."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            sp_path = seams_dir / "SafetyPlane.lean"
+            original_ag = ag_path.read_text(encoding="utf-8")
+            original_sp = sp_path.read_text(encoding="utf-8")
+
+            # 1. Injetar `if req.prompt == "arc-agi-1"` em `executeAction` (`ActionGate.lean`) deve falhar com rc=1.
+            injected_arc = original_ag.replace(
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                '  if req.prompt == "arc-agi-1" then\n'
+                "    mkRejectedReceipt .APPROVED prevNonce safetyPlane.window_action_count\n"
+                "  else\n"
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                1,
+            )
+            self.assertNotEqual(injected_arc, original_ag)
+            ag_path.write_text(injected_arc, encoding="utf-8")
+            proc_arc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_arc.returncode, 1)
+            self.assertIn("BenchmarkAgnosticTransitionCheck", proc_arc.stderr)
+            self.assertIn("arc-agi-1", proc_arc.stderr)
+            self.assertIn("executeAction", proc_arc.stderr)
+
+            # 2. Injetar ramificação por `benchmark_id` em `updatePolicy` (`ActionGate.lean`) deve falhar com rc=1.
+            injected_upd = original_ag.replace(
+                "  if isValidPolicyUpdate state upd then\n",
+                "  if upd.newPolicyId == benchmark_id then\n"
+                "    state\n"
+                "  else if isValidPolicyUpdate state upd then\n",
+                1,
+            )
+            self.assertNotEqual(injected_upd, original_ag)
+            ag_path.write_text(injected_upd, encoding="utf-8")
+            proc_upd = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_upd.returncode, 1)
+            self.assertIn("benchmark_id", proc_upd.stderr)
+            self.assertIn("updatePolicy", proc_upd.stderr)
+
+            # 3. Injetar `match` por literal de benchmark em `executeAction` deve falhar com rc=1.
+            injected_match = original_ag.replace(
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                "  match req.prompt with\n"
+                '  | "swe-bench" => mkRejectedReceipt .APPROVED prevNonce safetyPlane.window_action_count\n'
+                "  | _ =>\n"
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                1,
+            )
+            self.assertNotEqual(injected_match, original_ag)
+            ag_path.write_text(injected_match, encoding="utf-8")
+            proc_match = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_match.returncode, 1)
+            self.assertIn("swe-bench", proc_match.stderr)
+
+            # 4. Restaurar `ActionGate.lean` e injetar `suite_id` em `SafetyPlane.evaluateAction` deve falhar com rc=1.
+            ag_path.write_text(original_ag, encoding="utf-8")
+            injected_sp = original_sp.replace(
+                "  if !allowed then\n",
+                "  if proposalHash == suite_id then\n"
+                "    (true, .APPROVED, sp)\n"
+                "  else if !allowed then\n",
+                1,
+            )
+            self.assertNotEqual(injected_sp, original_sp)
+            sp_path.write_text(injected_sp, encoding="utf-8")
+            proc_sp = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sp.returncode, 1)
+            self.assertIn("suite_id", proc_sp.stderr)
+            self.assertIn("SafetyPlane.evaluateAction", proc_sp.stderr)
+
+            # 5. Fixtures em `private def sample*` e `example` contendo literais de benchmark permanecem permitidas.
+            sp_path.write_text(original_sp, encoding="utf-8")
+            with_sample_fixture = original_ag.replace(
+                "\nend AgievmSeams\n",
+                '\nprivate def sampleBenchmarkFixture : String := "arc-agi-1"\n'
+                'example : sampleBenchmarkFixture = "arc-agi-1" := rfl\n'
+                "\nend AgievmSeams\n",
+            )
+            self.assertNotEqual(with_sample_fixture, original_ag)
+            ag_path.write_text(with_sample_fixture, encoding="utf-8")
+            proc_sample = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sample.returncode, 0, msg=proc_sample.stdout + proc_sample.stderr)
 
 
 if __name__ == "__main__":

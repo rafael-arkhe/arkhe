@@ -326,6 +326,18 @@ describe('DesktopApp offline replication bundle verifier', () => {
     expect(seedsInput).not.toBeNull();
     expect(verifyBtn).not.toBeNull();
 
+    for (const hashInputSelector of [
+      '#replication-expected-model-hash',
+      '#replication-expected-harness-hash',
+      '#replication-expected-seeds-hash',
+    ]) {
+      const hashInput = container.querySelector<HTMLInputElement>(hashInputSelector);
+      expect(hashInput).not.toBeNull();
+      expect(hashInput?.classList.contains('border-border-control')).toBe(true);
+      expect(hashInput?.classList.contains('focus-ring')).toBe(true);
+      expect(hashInput?.classList.contains('h-9')).toBe(true);
+    }
+
     setFieldValue(modelInput as HTMLInputElement, MODEL_HASH);
     setFieldValue(harnessInput as HTMLInputElement, HARNESS_HASH);
     setFieldValue(seedsInput as HTMLInputElement, SEEDS_HASH);
@@ -350,16 +362,19 @@ describe('DesktopApp offline replication bundle verifier', () => {
       () => container.querySelector('[data-testid="offline-replication-result"]') !== null,
     );
 
+    const validResultEl = container.querySelector('[data-testid="offline-replication-result"]');
     expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent).toBe(
       'CONFIRMADO',
     );
-    expect(
-      container
-        .querySelector('[data-testid="offline-replication-result"]')
-        ?.getAttribute('data-promotion-blocked'),
-    ).toBe('false');
+    expect(validResultEl?.getAttribute('data-promotion-blocked')).toBe('false');
+    expect(validResultEl?.getAttribute('role')).toBe('status');
+    expect(validResultEl?.getAttribute('aria-live')).toBe('polite');
+    expect(validResultEl?.getAttribute('aria-atomic')).toBe('true');
     expect(container.querySelector('[data-testid="replication-mismatch-summary"]')).toBeNull();
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
 
     // 2. Divergência no hash do harness -> BLOQUEADO indicando exatamente o harness
     const divergentHarnessBundle = JSON.stringify({
@@ -382,11 +397,13 @@ describe('DesktopApp offline replication bundle verifier', () => {
         'BLOQUEADO',
     );
 
+    const invalidResultEl = container.querySelector('[data-testid="offline-replication-result"]');
+    expect(invalidResultEl?.getAttribute('data-promotion-blocked')).toBe('true');
+    expect(invalidResultEl?.getAttribute('role')).toBeNull();
+    expect(invalidResultEl?.getAttribute('aria-live')).toBeNull();
     expect(
-      container
-        .querySelector('[data-testid="offline-replication-result"]')
-        ?.getAttribute('data-promotion-blocked'),
-    ).toBe('true');
+      container.querySelector('[data-testid="replication-mismatch-summary"]')?.getAttribute('role'),
+    ).toBe('alert');
     expect(
       container
         .querySelector('[data-testid="replication-check-model"]')

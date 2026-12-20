@@ -78,6 +78,28 @@ function LazyTabsHarness({ onSecondMount }: { onSecondMount: () => void }) {
   );
 }
 
+function DefaultTabsHarness() {
+  const [value, setValue] = useState<'one' | 'two'>('one');
+  return (
+    <Tabs value={value} onValueChange={setValue} idPrefix="default-mounted">
+      <TabList aria-label="Abas padrão">
+        <Tab value="one" data-testid="default-tab-one">
+          Primeira
+        </Tab>
+        <Tab value="two" data-testid="default-tab-two">
+          Segunda
+        </Tab>
+      </TabList>
+      <TabPanel value="one" data-testid="default-panel-one">
+        Conteúdo 1
+      </TabPanel>
+      <TabPanel value="two" data-testid="default-panel-two">
+        Conteúdo 2
+      </TabPanel>
+    </Tabs>
+  );
+}
+
 afterEach(() => {
   cleanupAll();
 });
@@ -223,6 +245,28 @@ describe('Tabs primitive', () => {
     click(tabTwo as HTMLElement);
     expect(secondPanelMounts).toBe(1);
     expect(panelTwo?.querySelector<HTMLInputElement>('input')?.value).toBe('editado');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'aria-required-children'],
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
+  it('defaults keepMounted to true so inactive panels stay hidden in the DOM for valid aria-controls', async () => {
+    const { container } = render(<DefaultTabsHarness />);
+    const tabTwo = container.querySelector<HTMLButtonElement>('[data-testid="default-tab-two"]');
+    const panelOne = container.querySelector<HTMLDivElement>('[data-testid="default-panel-one"]');
+    const panelTwo = container.querySelector<HTMLDivElement>('[data-testid="default-panel-two"]');
+
+    expect(panelOne).not.toBeNull();
+    expect(panelTwo).not.toBeNull();
+    expect(panelOne?.hidden).toBe(false);
+    expect(panelTwo?.hidden).toBe(true);
+    expect(tabTwo?.getAttribute('aria-controls')).toBe('default-mounted-panel-two');
+    expect(panelTwo?.id).toBe('default-mounted-panel-two');
 
     const results = await axe.run(container, {
       runOnly: {

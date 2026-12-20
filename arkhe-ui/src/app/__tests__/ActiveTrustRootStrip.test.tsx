@@ -159,17 +159,32 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     expect(tooltip?.textContent).toContain(
       'Triagem de contratos: piso de 78,5% vs. humano competente — ATENÇÃO: jagged frontier conhecido (quedas abruptas em cláusulas ambíguas)',
     );
-    expect(trigger?.getAttribute('title')).toBe(tooltip?.textContent);
+    expect(trigger?.hasAttribute('title')).toBe(false);
+
+    const wrapper = trigger?.closest<HTMLElement>('.ovb-trust-root-strip__parity');
+    expect(wrapper).not.toBeNull();
 
     // Acessibilidade por teclado: Escape dispensa o tooltip visual (WCAG 2.2 SC 1.4.13)
     act(() => {
       trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(
-      trigger
-        ?.closest('.ovb-trust-root-strip__parity')
-        ?.classList.contains('ovb-trust-root-strip__parity--dismissed'),
-    ).toBe(true);
+    expect(wrapper?.classList.contains('ovb-trust-root-strip__parity--dismissed')).toBe(true);
+
+    // Mover o ponteiro do botão para o tooltip (ainda dentro do wrapper) mantém o estado consistente;
+    // sair do wrapper reabilita o tooltip no próximo hover.
+    act(() => {
+      trigger?.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: tooltip ?? null }),
+      );
+    });
+    expect(wrapper?.classList.contains('ovb-trust-root-strip__parity--dismissed')).toBe(true);
+
+    act(() => {
+      wrapper?.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }),
+      );
+    });
+    expect(wrapper?.classList.contains('ovb-trust-root-strip__parity--dismissed')).toBe(false);
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
@@ -182,8 +197,15 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     );
     expect(missingTrigger?.getAttribute('data-parity-status')).toBe('unverified');
     expect(missingTrigger?.textContent).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('não inferir paridade nominal');
+    expect(missingTrigger?.hasAttribute('title')).toBe(false);
+    const missingTooltipId = missingTrigger?.getAttribute('aria-describedby');
+    expect(missingTooltipId).toBeTruthy();
+    const missingTooltip = missingContainer.querySelector<HTMLElement>(
+      `#${CSS.escape(missingTooltipId as string)}`,
+    );
+    expect(missingTooltip?.getAttribute('role')).toBe('tooltip');
+    expect(missingTooltip?.textContent).toContain('NÃO VERIFICADO');
+    expect(missingTooltip?.textContent).toContain('não inferir paridade nominal');
 
     const missingAxe = await axe.run(missingContainer);
     expect(missingAxe.violations).toEqual([]);

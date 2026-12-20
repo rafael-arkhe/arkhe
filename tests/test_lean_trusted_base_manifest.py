@@ -1,0 +1,206 @@
+"""Tests for the verified Lean trusted base and axiom manifest."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import audit_lean_soundness  # noqa: E402
+
+AUDIT_SCRIPT = SCRIPTS_DIR / "audit_lean_soundness.py"
+TRUSTED_BASE_MANIFEST = SCRIPTS_DIR / "lean_trusted_base_manifest.json"
+LEAN_MATRIX_WORKFLOW = ROOT / ".github" / "workflows" / "lean-matrix.yml"
+
+
+def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False)
+
+
+def _stage_workspace_copy(tmp_path: Path) -> tuple[Path, Path]:
+    """Copy minimal trusted-base inputs (manifest, toolchains, lake-manifests) into tmp_path."""
+    for pkg in ("lean-llm-agi", "lean-ethereum"):
+        dst_pkg = tmp_path / pkg
+        dst_pkg.mkdir(parents=True, exist_ok=True)
+        for filename in ("lean-toolchain", "lake-manifest.json"):
+            shutil.copy2(ROOT / pkg / filename, dst_pkg / filename)
+
+    manifest_dst = tmp_path / "tools" / "scripts" / "lean_trusted_base_manifest.json"
+    manifest_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(TRUSTED_BASE_MANIFEST, manifest_dst)
+    return tmp_path, manifest_dst
+
+
+class TestTrustedBaseManifest:
+    """Consumer tests enforcing trusted base manifest integrity and CI wiring."""
+
+    def test_uncatalogued_axiom_or_toolchain_drift_fails_ci(self, tmp_path: Path) -> None:
+        # 1. Current repository HEAD must pass with rc=0.
+        head_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--trusted-base-manifest",
+                str(TRUSTED_BASE_MANIFEST),
+            ]
+        )
+        assert head_proc.returncode == 0, head_proc.stdout + head_proc.stderr
+        assert "OK: Trusted base manifest verified" in head_proc.stdout
+        assert "lean-ethereum" in head_proc.stdout
+        assert "lean-llm-agi" in head_proc.stdout
+
+        # 2. CI workflow must invoke audit_lean_soundness.py directly with --trusted-base-manifest.
+        workflow_text = LEAN_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+        assert "--trusted-base-manifest" in workflow_text
+        assert "tools/scripts/lean_trusted_base_manifest.json" in workflow_text
+
+        # 3. Toolchain drift in lean-llm-agi/lean-toolchain must fail with rc=1.
+        ws_tc, manifest_tc = _stage_workspace_copy(tmp_path / "toolchain_drift")
+        (ws_tc / "lean-llm-agi" / "lean-toolchain").write_text(
+            "leanprover/lean4:v4.99.0\n", encoding="utf-8"
+        )
+        tc_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(ws_tc),
+                "--trusted-base-manifest",
+                str(manifest_tc),
+            ]
+        )
+        assert tc_proc.returncode == 1
+        assert "lean-toolchain drift" in tc_proc.stderr
+        assert "lean-toolchain SHA-256 drift" in tc_proc.stderr
+
+        # 4. Digest drift in lean-ethereum/lake-manifest.json must fail with rc=1.
+        ws_lm, manifest_lm = _stage_workspace_copy(tmp_path / "lake_manifest_drift")
+        lm_file = ws_lm / "lean-ethereum" / "lake-manifest.json"
+        lm_file.write_text(lm_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        lm_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(ws_lm),
+                "--trusted-base-manifest",
+                str(manifest_lm),
+            ]
+        )
+        assert lm_proc.returncode == 1
+        assert "lake-manifest.json SHA-256 drift" in lm_proc.stderr
+
+        # 5. Uncatalogued axiom added to a package's allowed_axioms must fail with rc=1.
+        ws_ax, manifest_ax = _stage_workspace_copy(tmp_path / "uncatalogued_axiom")
+        data = json.loads(manifest_ax.read_text(encoding="utf-8"))
+        mutated = copy.deepcopy(data)
+        mutated["packages"]["lean-llm-agi"]["allowed_axioms"].append("CustomUnsafeAxiom")
+        manifest_ax.write_text(json.dumps(mutated, indent=2), encoding="utf-8")
+        ax_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(ws_ax),
+                "--trusted-base-manifest",
+                str(manifest_ax),
+            ]
+        )
+        assert ax_proc.returncode == 1
+        assert "uncatalogued axiom(s)" in ax_proc.stderr
+        assert "CustomUnsafeAxiom" in ax_proc.stderr
+
+        # 6. Top-level allowed_axioms diverging from package entries must fail with rc=1.
+        ws_top, manifest_top = _stage_workspace_copy(tmp_path / "top_axiom_drift")
+        top_mutated = copy.deepcopy(data)
+        top_mutated["allowed_axioms"].append("ExtraAxiom")
+        manifest_top.write_text(json.dumps(top_mutated, indent=2), encoding="utf-8")
+        top_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(ws_top),
+                "--trusted-base-manifest",
+                str(manifest_top),
+            ]
+        )
+        assert top_proc.returncode == 1
+        assert "diverges from top-level allowed_axioms" in top_proc.stderr
+
+        # 7. Known unsound kernel axiom (sorryAx) is rejected even if added everywhere.
+        ws_unsound, manifest_unsound = _stage_workspace_copy(tmp_path / "unsound_axiom")
+        unsound_mutated = copy.deepcopy(data)
+        unsound_mutated["allowed_axioms"].append("sorryAx")
+        for entry in unsound_mutated["packages"].values():
+            entry["allowed_axioms"].append("sorryAx")
+        manifest_unsound.write_text(json.dumps(unsound_mutated, indent=2), encoding="utf-8")
+        unsound_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(ws_unsound),
+                "--trusted-base-manifest",
+                str(manifest_unsound),
+            ]
+        )
+        assert unsound_proc.returncode == 1
+        assert "unsound kernel axiom 'sorryAx' is forbidden" in unsound_proc.stderr
+
+    def test_no_duplicate_hardcoded_allowed_axioms_in_audit_script(self) -> None:
+        assert not hasattr(audit_lean_soundness, "ALLOWED_AXIOMS")
+        loaded = audit_lean_soundness.load_allowed_axioms_from_manifest(TRUSTED_BASE_MANIFEST)
+        assert loaded == frozenset({"propext", "Classical.choice", "Quot.sound"})
+
+    def test_empty_residual_assumptions_rejected(self, tmp_path: Path) -> None:
+        ws, manifest_path = _stage_workspace_copy(tmp_path / "empty_residual")
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["packages"]["lean-ethereum"]["residual_assumptions"] = []
+        manifest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+        errors, _, _ = audit_lean_soundness.validate_trusted_base_manifest(manifest_path, root=ws)
+        assert any("residual_assumptions" in err for err in errors)
+
+    def test_kernel_audit_uses_manifest_allowed_axioms(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "pkg"
+        olean_dir = pkg / ".lake" / "build" / "lib" / "lean"
+        olean_dir.mkdir(parents=True)
+        lean_file = pkg / "Main.lean"
+        lean_file.write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+        (olean_dir / "Main.olean").write_bytes(b"fake-olean")
+
+        captured_input: list[str] = []
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            captured_input.append(str(kwargs.get("input", "")))
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout=(
+                    "DISALLOWED_AXIOM Main Main.ok [UncataloguedAxiom]\n"
+                    "SUMMARY modules=1 declarations=1 axioms=[propext, UncataloguedAxiom]\n"
+                ),
+                stderr="",
+            )
+
+        with mock.patch.object(audit_lean_soundness.subprocess, "run", side_effect=fake_run):
+            errors, _ = audit_lean_soundness.audit_kernel_axioms(
+                pkg,
+                [lean_file],
+                root=tmp_path,
+                allowed_axioms=frozenset({"propext", "Classical.choice", "Quot.sound"}),
+            )
+
+        assert captured_input
+        assert "`Classical.choice, `Quot.sound, `propext" in captured_input[0]
+        assert any("UncataloguedAxiom" in err for err in errors)
