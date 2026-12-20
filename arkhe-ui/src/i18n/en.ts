@@ -695,6 +695,9 @@ export const EN: MessageCatalog = {
         activeSessionNotice:
           'This updates the temporary session profile in memory only and will not be saved to browser storage.',
         validationFailedFallback: 'The updated trust root failed validation and was not saved.',
+        emptySignerKeyError: 'Signer public key is empty.',
+        invalidTrustRootJsonError: 'Invalid trust root JSON.',
+        trustRootMustBeArrayError: 'Trust root JSON must be an array of public key strings.',
         cancelButton: 'Cancel',
         confirmButton: 'Authorize signer and re-verify',
         confirmingButton: 'Validating…',

@@ -8,6 +8,8 @@
  *   via `wasm.api.validateTrustRoot` (`TrustRoot::parse`) before persisting.
  */
 
+export type TrustRootMergeErrorCode = 'empty_signer_key' | 'invalid_json' | 'not_string_array';
+
 export type AppendSignerKeyResult =
   | {
       ok: true;
@@ -17,6 +19,7 @@ export type AppendSignerKeyResult =
     }
   | {
       ok: false;
+      errorCode?: TrustRootMergeErrorCode;
       error: string;
     };
 
