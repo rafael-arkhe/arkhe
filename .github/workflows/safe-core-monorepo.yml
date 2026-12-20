@@ -8,6 +8,10 @@ on:
     branches: [main, develop]
     paths:
       - 'safe-core-monorepo/**'
+      - 'arkhe-monorepo/packages/arkhe-epistemic/**'
+      - 'arkhe-monorepo/packages/arkhe-field-stability/**'
+      - 'arkhe-monorepo/packages/arkhe-lean-bridge/**'
+      - 'arkhe-monorepo/packages/arkhe-orchestrator-gate/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'kernel/**'
@@ -18,6 +22,10 @@ on:
     branches: [main]
     paths:
       - 'safe-core-monorepo/**'
+      - 'arkhe-monorepo/packages/arkhe-epistemic/**'
+      - 'arkhe-monorepo/packages/arkhe-field-stability/**'
+      - 'arkhe-monorepo/packages/arkhe-lean-bridge/**'
+      - 'arkhe-monorepo/packages/arkhe-orchestrator-gate/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'kernel/**'
