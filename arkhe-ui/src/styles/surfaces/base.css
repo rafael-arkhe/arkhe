@@ -35,8 +35,9 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #7c3aed;
+  outline: 3px solid var(--arkhe-focus-ring);
   outline-offset: 3px;
+  box-shadow: 0 0 0 2px var(--arkhe-focus-halo);
 }
 h1,
 h2,
@@ -143,7 +144,7 @@ input[type="checkbox"] {
 .button.secondary {
   background: white;
   color: #334155;
-  border-color: #e2e8f0;
+  border-color: var(--arkhe-outline);
 }
 .button.secondary:hover {
   background: #f1f5f9;
@@ -1811,8 +1812,9 @@ button:disabled {
 }
 .global-search:focus-within,
 .filter:focus-within {
-  outline: 3px solid #7c3aed;
+  outline: 3px solid var(--arkhe-focus-ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--arkhe-focus-halo);
 }
 .user-avatar {
   background: #e8eefc;
@@ -1977,7 +1979,7 @@ button:disabled {
 .notice {
   border: 1px solid #d9e5fc;
   border-left: 3px solid #7095e9;
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
   line-height: 1.8;
   border-radius: 9px;
 }
@@ -2598,7 +2600,7 @@ tbody tr:hover {
 }
 .prompt-suggestions button:hover {
   border-color: #9fb8e9;
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
 }
 .chat form {
   margin-top: auto;
