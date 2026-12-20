@@ -9,7 +9,7 @@ use arkhe_federation_proto::{
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::{json, Value};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,6 +23,7 @@ pub const DEFAULT_MAX_IN_FLIGHT_AUDITS: usize = 64;
 #[derive(Debug)]
 pub struct NdjsonCorrelatedAuditWriter {
     pub(crate) path: PathBuf,
+    pub(crate) file: File,
     pub(crate) hub_id: String,
     pub(crate) region_id: String,
     pub(crate) signing_key: SigningKey,
@@ -48,7 +49,7 @@ impl NdjsonCorrelatedAuditWriter {
                 })?;
             }
         }
-        OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&path)
@@ -73,6 +74,7 @@ impl NdjsonCorrelatedAuditWriter {
 
         Ok(Self {
             path,
+            file,
             hub_id,
             region_id,
             signing_key,
@@ -137,23 +139,13 @@ impl NdjsonCorrelatedAuditWriter {
             .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
         serialized.push('\n');
 
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|e| {
-                format!(
-                    "FAIL_CLOSED: failed to open correlated audit log '{}': {e}",
-                    self.path.display()
-                )
-            })?;
-        file.write_all(serialized.as_bytes()).map_err(|e| {
+        self.file.write_all(serialized.as_bytes()).map_err(|e| {
             format!(
                 "FAIL_CLOSED: failed to write correlated audit log '{}': {e}",
                 self.path.display()
             )
         })?;
-        file.sync_data().map_err(|e| {
+        self.file.sync_data().map_err(|e| {
             format!(
                 "FAIL_CLOSED: failed to fsync correlated audit log '{}': {e}",
                 self.path.display()
@@ -664,7 +656,7 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
     ) -> Result<Response<QuarantineAck>, Status> {
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         let order = request.into_inner();
-        let ack = self.state.apply_order(order)?;
+        let ack = self.state.apply_order_async(order).await?;
         tracing::warn!(
             event = "federation_quarantine.applied",
             peer = %peer_id,
@@ -672,5 +664,127 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
             order_id = %ack.order_id,
         );
         Ok(Response::new(ack))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_federation_proto::{sign_quarantine_order, verify_correlated_audit_record};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn with_max_in_flight_audits_rejects_zero_fail_closed() {
+        let node_key = SigningKey::from_bytes(&[51u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[52u8; 32]);
+        let state = L10QuarantineState::new(
+            "node-1".into(),
+            "us-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap();
+        assert_eq!(state.max_in_flight_audits(), DEFAULT_MAX_IN_FLIGHT_AUDITS);
+        let err = state.with_max_in_flight_audits(0).unwrap_err();
+        assert!(err.contains("FAIL_CLOSED:"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_not_quarantined_async_drops_rwlock_and_offloads_fsync_without_stalling() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkhe-quarantine-unit-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let audit_path = tmp_dir.join("audit.ndjson");
+
+        let node_key = SigningKey::from_bytes(&[61u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[62u8; 32]);
+        let state = Arc::new(
+            L10QuarantineState::new(
+                "node-unit".into(),
+                "us-east-1".into(),
+                node_key.clone(),
+                vec![hub_key.verifying_key()],
+            )
+            .unwrap()
+            .with_max_in_flight_audits(2)
+            .unwrap()
+            .with_audit_path(audit_path.clone())
+            .unwrap(),
+        );
+
+        let mut order = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-unit-1".into(),
+            issuer_hub_id: "hub-unit".into(),
+            region_id: "us-east-1".into(),
+            reason: "unit_test_quarantine".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: 1_700_003_600,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut order, &hub_key);
+        state.apply_order_async(order).await.unwrap();
+
+        // Bloqueia o Mutex do escritor em uma thread OS externa para simular fsync lento.
+        let writer_lock = Arc::clone(state.audit_writer.as_ref().unwrap());
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let release = Arc::new(AtomicBool::new(false));
+        let release_bg = Arc::clone(&release);
+        let holder = std::thread::spawn(move || {
+            let _guard = writer_lock.lock().unwrap();
+            locked_tx.send(()).unwrap();
+            while !release_bg.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        locked_rx.recv().unwrap();
+
+        let state_for_task = Arc::clone(&state);
+        let check_handle = tokio::spawn(async move {
+            state_for_task
+                .check_not_quarantined_async("cognition")
+                .await
+        });
+
+        // Avança o runtime single-thread: a tarefa deve entrar em spawn_blocking sem travar o worker.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Prova que o RwLockReadGuard foi solto antes do await do fsync: try_write() precisa ter sucesso.
+        assert!(
+            state.active_order.try_write().is_ok(),
+            "RwLockReadGuard must be released before awaiting audit fsync"
+        );
+
+        // Prova que o único worker Tokio permanece responsivo enquanto o fsync está bloqueado.
+        let worker_responsive = tokio::time::timeout(Duration::from_millis(100), async {
+            tokio::task::yield_now().await;
+            true
+        })
+        .await
+        .expect("single-threaded Tokio worker must not stall while audit writer is blocked");
+        assert!(worker_responsive);
+
+        release.store(true, Ordering::Release);
+        holder.join().unwrap();
+
+        let err = check_handle.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("NETWORK_QUARANTINED"));
+
+        let records = read_correlated_audit_log(&audit_path).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].stage, "quarantine_applied");
+        assert_eq!(records[1].stage, "rejected_quarantined");
+        for rec in &records {
+            verify_correlated_audit_record(rec, &node_key.verifying_key()).unwrap();
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
