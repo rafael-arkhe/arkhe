@@ -35,6 +35,10 @@ use crate::ovb::{
     tamper_ovb_receipt_byte_inner, verify_ovb_bundle_with_locale_inner, OvbMetadata,
     OvbVerdictKind, OvbVerificationReport,
 };
+pub use crate::pqc::{
+    FormalToolchainError, FormalToolchainManifest, FormalToolchainReceipt,
+    FORMAL_TOOLCHAIN_MANIFEST_DOMAIN,
+};
 #[cfg(feature = "extended-wasm-api")]
 use crate::quorum::verify_witness_quorum_inner;
 #[cfg(feature = "extended-wasm-api")]
@@ -771,6 +775,58 @@ pub fn verify_c2pa_claim_signature(envelope_json: &str, trust_roots_json: &str) 
 #[wasm_bindgen]
 pub fn verify_policy_request(request_json: &str, trusted_context_json: &str) -> i32 {
     crate::policy::evaluate_policy_bytes(request_json.as_bytes(), trusted_context_json.as_bytes())
+}
+
+/// Calcula o digest canônico determinístico (BLAKE3 em hex, 64 caracteres) de um
+/// [`FormalToolchainManifest`] serializado em JSON.
+///
+/// Devolve a string vazia em caso de entrada malformada ou campos obrigatórios
+/// ausentes/inválidos (fail-closed, sem lançar exceções).
+#[cfg(feature = "extended-wasm-api")]
+#[wasm_bindgen]
+pub fn formal_toolchain_canonical_digest(manifest_json: &str) -> String {
+    let Ok(manifest) = serde_json::from_str::<FormalToolchainManifest>(manifest_json) else {
+        return String::new();
+    };
+    manifest.canonical_digest_hex().unwrap_or_default()
+}
+
+/// Valida em modo fail-closed um [`FormalToolchainManifest`] JSON contra o manifesto
+/// esperado (`lean_toolchain`, `lean_toolchain_sha256`, `lake_manifest_sha256` e
+/// `canonical_digest`).
+#[cfg(feature = "extended-wasm-api")]
+#[wasm_bindgen]
+pub fn verify_formal_toolchain_manifest(manifest_json: &str, expected_manifest_json: &str) -> bool {
+    let Ok(manifest) = serde_json::from_str::<FormalToolchainManifest>(manifest_json) else {
+        return false;
+    };
+    let Ok(expected) = serde_json::from_str::<FormalToolchainManifest>(expected_manifest_json)
+    else {
+        return false;
+    };
+    manifest.verify_against(&expected).is_ok()
+}
+
+/// Verifica em modo fail-closed um [`FormalToolchainReceipt`] JSON contra o manifesto
+/// formal esperado e o `trust_root_json` autorizado (ML-DSA-65 / FIPS 204).
+#[cfg(feature = "extended-wasm-api")]
+#[wasm_bindgen]
+pub fn verify_formal_toolchain_receipt(
+    receipt_json: &str,
+    expected_manifest_json: &str,
+    trust_root_json: &str,
+) -> bool {
+    let Ok(receipt) = serde_json::from_str::<FormalToolchainReceipt>(receipt_json) else {
+        return false;
+    };
+    let Ok(expected) = serde_json::from_str::<FormalToolchainManifest>(expected_manifest_json)
+    else {
+        return false;
+    };
+    let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
+        return false;
+    };
+    crate::pqc::verify_mldsa65_formal_toolchain_receipt(&receipt, &expected, &trust_root).is_ok()
 }
 
 #[cfg(test)]

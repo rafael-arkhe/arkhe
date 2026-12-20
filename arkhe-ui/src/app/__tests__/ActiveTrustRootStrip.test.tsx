@@ -146,30 +146,65 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     expect(trigger?.textContent).toContain('78,5%');
     expect(trigger?.textContent).toContain('jagged frontier');
 
-    const tooltipId = trigger?.getAttribute('aria-describedby');
-    expect(tooltipId).toBeTruthy();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger?.hasAttribute('title')).toBe(false);
+    expect(trigger?.getAttribute('aria-describedby')).toBeNull();
 
-    const tooltip = container.querySelector<HTMLElement>(`#${CSS.escape(tooltipId as string)}`);
-    expect(tooltip).not.toBeNull();
-    expect(tooltip?.getAttribute('role')).toBe('tooltip');
-    expect(tooltip?.textContent).toContain('Resumo de paridade humana por domínio:');
-    expect(tooltip?.textContent).toContain(
+    const controlsId = trigger?.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+
+    const popover = container.querySelector<HTMLElement>(`#${CSS.escape(controlsId as string)}`);
+    expect(popover).not.toBeNull();
+    expect(popover?.getAttribute('role')).toBeNull();
+    expect(popover?.hidden).toBe(true);
+    expect(popover?.textContent).toContain('Resumo de paridade humana por domínio:');
+    expect(popover?.textContent).toContain(
       'Verificação criptográfica: piso de 96% vs. humano competente',
     );
-    expect(tooltip?.textContent).toContain(
+    expect(popover?.textContent).toContain(
       'Triagem de contratos: piso de 78,5% vs. humano competente — ATENÇÃO: jagged frontier conhecido (quedas abruptas em cláusulas ambíguas)',
     );
-    expect(trigger?.getAttribute('title')).toBe(tooltip?.textContent);
 
-    // Acessibilidade por teclado: Escape dispensa o tooltip visual (WCAG 2.2 SC 1.4.13)
+    // Clique alterna o disclosure (WCAG 2.2 SC 2.1.1 / SC 1.4.13)
+    act(() => {
+      trigger?.click();
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(popover?.hidden).toBe(false);
+
+    const openAxeResults = await axe.run(container);
+    expect(openAxeResults.violations).toEqual([]);
+
+    // Escape fecha o popover aberto
     act(() => {
       trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(
-      trigger
-        ?.closest('.ovb-trust-root-strip__parity')
-        ?.classList.contains('ovb-trust-root-strip__parity--dismissed'),
-    ).toBe(true);
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(popover?.hidden).toBe(true);
+
+    // Teclado: Enter abre e Space fecha o disclosure
+    act(() => {
+      trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(popover?.hidden).toBe(false);
+
+    act(() => {
+      trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(popover?.hidden).toBe(true);
+
+    // Clique fora fecha o popover aberto
+    act(() => {
+      trigger?.click();
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(popover?.hidden).toBe(true);
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
@@ -182,8 +217,17 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     );
     expect(missingTrigger?.getAttribute('data-parity-status')).toBe('unverified');
     expect(missingTrigger?.textContent).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('não inferir paridade nominal');
+    expect(missingTrigger?.hasAttribute('title')).toBe(false);
+    expect(missingTrigger?.getAttribute('aria-expanded')).toBe('false');
+
+    const missingControlsId = missingTrigger?.getAttribute('aria-controls');
+    expect(missingControlsId).toBeTruthy();
+    const missingPopover = missingContainer.querySelector<HTMLElement>(
+      `#${CSS.escape(missingControlsId as string)}`,
+    );
+    expect(missingPopover?.hidden).toBe(true);
+    expect(missingPopover?.textContent).toContain('NÃO VERIFICADO');
+    expect(missingPopover?.textContent).toContain('não inferir paridade nominal');
 
     const missingAxe = await axe.run(missingContainer);
     expect(missingAxe.violations).toEqual([]);
@@ -211,12 +255,12 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     expect(invalidTrigger?.textContent).toContain('NÃO VERIFICADO');
     expect(invalidTrigger?.textContent).toContain('jagged frontier');
 
-    const tooltipId = invalidTrigger?.getAttribute('aria-describedby');
-    const tooltip = invalidContainer.querySelector<HTMLElement>(
-      `#${CSS.escape(tooltipId as string)}`,
+    const controlsId = invalidTrigger?.getAttribute('aria-controls');
+    const popover = invalidContainer.querySelector<HTMLElement>(
+      `#${CSS.escape(controlsId as string)}`,
     );
-    expect(tooltip?.textContent).toContain('Auditoria de código: NÃO VERIFICADO');
-    expect(tooltip?.textContent).toContain('ATENÇÃO: jagged frontier conhecido');
+    expect(popover?.textContent).toContain('Auditoria de código: NÃO VERIFICADO');
+    expect(popover?.textContent).toContain('ATENÇÃO: jagged frontier conhecido');
   });
 });
 

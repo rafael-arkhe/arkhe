@@ -1,6 +1,6 @@
 //! Segurança PQ de hash (preimage n/2, collision n/3) — 3 casos.
 
-use arkhe_crypto::HashSecurity;
+use arkhe_btc_crypto::HashSecurity;
 
 #[test]
 fn pq_bits_preimage_256_epsilon() {

@@ -451,6 +451,7 @@ pub struct L10QuarantineState {
     pub(crate) trusted_quarantine_keys: Vec<VerifyingKey>,
     pub(crate) active_order: RwLock<Option<NetworkQuarantineOrder>>,
     pub(crate) audit_writer: Option<AsyncAuditWriterHandle>,
+    pub(crate) max_in_flight_audits: usize,
 }
 
 impl L10QuarantineState {
@@ -474,13 +475,15 @@ impl L10QuarantineState {
             trusted_quarantine_keys,
             active_order: RwLock::new(None),
             audit_writer: None,
+            max_in_flight_audits: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
         })
     }
 
     /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
-    /// com capacidade padrão de fila (`DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY`).
+    /// usando a capacidade configurada em [`Self::max_in_flight_audits`].
     pub fn with_audit_path(self, path: PathBuf) -> Result<Self, String> {
-        self.with_audit_path_and_config(path, AuditWriterQueueConfig::default())
+        let config = AuditWriterQueueConfig::new(self.max_in_flight_audits)?;
+        self.with_audit_path_and_config(path, config)
     }
 
     /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
@@ -497,8 +500,24 @@ impl L10QuarantineState {
             self.region_id.clone(),
             self.signing_key.clone(),
         )?;
+        self.max_in_flight_audits = config.capacity;
         self.audit_writer = Some(AsyncAuditWriterHandle::spawn(writer, config)?);
         Ok(self)
+    }
+
+    /// Configura o limite máximo de escritas de auditoria concorrentes em voo (fail-closed para `0`).
+    pub fn with_max_in_flight_audits(mut self, max_in_flight: usize) -> Result<Self, String> {
+        if max_in_flight == 0 {
+            return Err("FAIL_CLOSED: max_in_flight_audits must be >= 1".into());
+        }
+        self.max_in_flight_audits = max_in_flight;
+        Ok(self)
+    }
+
+    /// Retorna o limite máximo configurado de escritas de auditoria concorrentes em voo.
+    #[must_use]
+    pub fn max_in_flight_audits(&self) -> usize {
+        self.max_in_flight_audits
     }
 
     /// Carrega configuração L10 a partir de variáveis de ambiente (`ARKHE_TRUSTED_QUARANTINE_KEYS_HEX`,
@@ -556,6 +575,16 @@ impl L10QuarantineState {
             .unwrap_or_else(|| "default".to_string());
 
         let mut state = Self::new(node_id, region_id, signing_key, trusted)?;
+        if let Some(max_raw) = std::env::var("ARKHE_MAX_IN_FLIGHT_AUDITS")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            let parsed = max_raw.parse::<usize>().map_err(|e| {
+                format!("FAIL_CLOSED: invalid ARKHE_MAX_IN_FLIGHT_AUDITS '{max_raw}': {e}")
+            })?;
+            state = state.with_max_in_flight_audits(parsed)?;
+        }
         if let Some(path) = audit_path_raw {
             state = state.with_audit_path(PathBuf::from(path))?;
         }
@@ -635,8 +664,8 @@ impl L10QuarantineState {
             .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
         Ok(guard.as_ref().map(|order| {
             let detail = format!(
-                "FAIL_CLOSED: NETWORK_QUARANTINED: service={} order_id={} reason={}",
-                service_name, order.order_id, order.reason
+                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={} reason={}",
+                order.order_id, order.reason
             );
             (
                 order.order_id.clone(),
@@ -817,5 +846,114 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
             order_id = %ack.order_id,
         );
         Ok(Response::new(ack))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_federation_proto::{sign_quarantine_order, verify_correlated_audit_record};
+    use std::time::Duration;
+
+    #[test]
+    fn with_max_in_flight_audits_rejects_zero_fail_closed() {
+        let node_key = SigningKey::from_bytes(&[51u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[52u8; 32]);
+        let state = L10QuarantineState::new(
+            "node-1".into(),
+            "us-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap();
+        assert_eq!(
+            state.max_in_flight_audits(),
+            DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY
+        );
+        let err = state.with_max_in_flight_audits(0).unwrap_err();
+        assert!(err.contains("FAIL_CLOSED:"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_not_quarantined_async_drops_rwlock_and_offloads_fsync_without_stalling() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkhe-quarantine-unit-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let audit_path = tmp_dir.join("audit.ndjson");
+
+        let node_key = SigningKey::from_bytes(&[61u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[62u8; 32]);
+        let queue_cfg = AuditWriterQueueConfig::new(2)
+            .unwrap()
+            .with_test_sync_delay(Duration::from_millis(120));
+        let state = Arc::new(
+            L10QuarantineState::new(
+                "node-unit".into(),
+                "us-east-1".into(),
+                node_key.clone(),
+                vec![hub_key.verifying_key()],
+            )
+            .unwrap()
+            .with_audit_path_and_config(audit_path.clone(), queue_cfg)
+            .unwrap(),
+        );
+        assert_eq!(state.max_in_flight_audits(), 2);
+
+        let mut order = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-unit-1".into(),
+            issuer_hub_id: "hub-unit".into(),
+            region_id: "us-east-1".into(),
+            reason: "unit_test_quarantine".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: 1_700_003_600,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut order, &hub_key);
+        state.apply_order_async(order).await.unwrap();
+
+        let state_for_task = Arc::clone(&state);
+        let check_handle = tokio::spawn(async move {
+            state_for_task
+                .check_not_quarantined_async("cognition")
+                .await
+        });
+
+        // Avança o runtime single-thread: a tarefa despacha a escrita para o actor sem travar o worker.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Prova que o RwLockReadGuard foi solto antes do await do fsync: try_write() precisa ter sucesso.
+        assert!(
+            state.active_order.try_write().is_ok(),
+            "RwLockReadGuard must be released before awaiting audit fsync"
+        );
+
+        // Prova que o único worker Tokio permanece responsivo enquanto o fsync está em execução.
+        let worker_responsive = tokio::time::timeout(Duration::from_millis(50), async {
+            tokio::task::yield_now().await;
+            true
+        })
+        .await
+        .expect("single-threaded Tokio worker must not stall while audit writer is busy");
+        assert!(worker_responsive);
+
+        let err = check_handle.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("NETWORK_QUARANTINED"));
+
+        let records = read_correlated_audit_log(&audit_path).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].stage, "quarantine_applied");
+        assert_eq!(records[1].stage, "rejected_quarantined");
+        for rec in &records {
+            verify_correlated_audit_record(rec, &node_key.verifying_key()).unwrap();
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

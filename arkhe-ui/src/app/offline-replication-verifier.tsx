@@ -2,8 +2,8 @@
  * Contrato e verificador offline fail-closed para pacotes de replicação
  * independente de terceiros no `DesktopApp`.
  */
-import { Badge, Button, Textarea } from '@arkhe/ui';
-import { useCallback, useState } from 'react';
+import { Badge, Button, Input, Textarea } from '@arkhe/ui';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { WasmState } from './verification/shared-ui';
 import type { VerifyApi } from './verify-adapter';
@@ -303,8 +303,70 @@ export function OfflineReplicationVerifier({
   const [expectedSeedsHash, setExpectedSeedsHash] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<OfflineReplicationVerificationResult | null>(null);
+  const [staleNotice, setStaleNotice] = useState(false);
+  const verificationSeqRef = useRef(0);
+  const hasVerifiedOrPendingRef = useRef(false);
+  const prevTrustRootRef = useRef(trustRootJson);
+
+  const invalidateResult = useCallback(() => {
+    verificationSeqRef.current += 1;
+    setResult(null);
+    setVerifying(false);
+    if (hasVerifiedOrPendingRef.current) {
+      setStaleNotice(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (prevTrustRootRef.current !== trustRootJson) {
+      prevTrustRootRef.current = trustRootJson;
+      invalidateResult();
+    }
+  }, [trustRootJson, invalidateResult]);
+
+  useEffect(
+    () => () => {
+      verificationSeqRef.current += 1;
+    },
+    [],
+  );
+
+  const handleBundleJsonChange = useCallback(
+    (value: string) => {
+      setBundleJson(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedModelHashChange = useCallback(
+    (value: string) => {
+      setExpectedModelHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedHarnessHashChange = useCallback(
+    (value: string) => {
+      setExpectedHarnessHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedSeedsHashChange = useCallback(
+    (value: string) => {
+      setExpectedSeedsHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
 
   const handleVerify = useCallback(async () => {
+    const seq = ++verificationSeqRef.current;
+    hasVerifiedOrPendingRef.current = true;
+    setStaleNotice(false);
     setVerifying(true);
     try {
       const verifyApi = wasm.kind === 'ready' ? wasm.api : null;
@@ -318,6 +380,9 @@ export function OfflineReplicationVerifier({
         trustRootJson,
         verifyApi,
       );
+      if (seq !== verificationSeqRef.current) {
+        return;
+      }
       setResult(nextResult);
       onVerificationComplete?.(nextResult);
       onAnnounceResult?.(
@@ -326,7 +391,9 @@ export function OfflineReplicationVerifier({
           : (nextResult.error ?? 'Pacote de replicação BLOQUEADO offline; promoção bloqueada.'),
       );
     } finally {
-      setVerifying(false);
+      if (seq === verificationSeqRef.current) {
+        setVerifying(false);
+      }
     }
   }, [
     bundleJson,
@@ -360,55 +427,63 @@ export function OfflineReplicationVerifier({
         </Badge>
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-bundle-json">Pacote de replicação independente (JSON)</label>
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-bundle-json">
+          Pacote de replicação independente (JSON)
+        </label>
         <Textarea
           id="replication-bundle-json"
           data-testid="replication-bundle-json"
           value={bundleJson}
-          onChange={(event) => setBundleJson(event.target.value)}
+          onChange={(event) => handleBundleJsonChange(event.target.value)}
           rows={6}
           placeholder='{"modelHash":"...","harnessHash":"...","seedsHash":"...","attestation":{...}}'
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-model-hash">Hash SHA-256 esperado do modelo</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-model-hash">
+          Hash SHA-256 esperado do modelo
+        </label>
+        <Input
           id="replication-expected-model-hash"
           data-testid="replication-expected-model-hash"
           type="text"
           value={expectedModelHash}
-          onChange={(event) => setExpectedModelHash(event.target.value)}
+          onChange={(event) => handleExpectedModelHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-harness-hash">Hash SHA-256 esperado do harness</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-harness-hash">
+          Hash SHA-256 esperado do harness
+        </label>
+        <Input
           id="replication-expected-harness-hash"
           data-testid="replication-expected-harness-hash"
           type="text"
           value={expectedHarnessHash}
-          onChange={(event) => setExpectedHarnessHash(event.target.value)}
+          onChange={(event) => handleExpectedHarnessHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-seeds-hash">Hash SHA-256 esperado das seeds</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-seeds-hash">
+          Hash SHA-256 esperado das seeds
+        </label>
+        <Input
           id="replication-expected-seeds-hash"
           data-testid="replication-expected-seeds-hash"
           type="text"
           value={expectedSeedsHash}
-          onChange={(event) => setExpectedSeedsHash(event.target.value)}
+          onChange={(event) => handleExpectedSeedsHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
 
-      <div className="app-chamber__actions">
+      <div className="app-form__actions">
         <Button
           type="button"
           data-testid="btn-verify-replication-bundle"
@@ -421,12 +496,27 @@ export function OfflineReplicationVerifier({
         </Button>
       </div>
 
+      {staleNotice && result === null && (
+        <p
+          className="ovb-card__subtitle"
+          role="status"
+          aria-live="polite"
+          data-testid="offline-replication-stale-notice"
+        >
+          Entradas alteradas após a última verificação. Execute uma nova verificação offline para
+          emitir um veredito atualizado.
+        </p>
+      )}
+
       {result !== null && (
         <div
           className="ovb-card"
           data-testid="offline-replication-result"
           data-tau={result.tau}
           data-promotion-blocked={String(result.promotionBlocked)}
+          role={result.valid ? 'status' : undefined}
+          aria-live={result.valid ? 'polite' : undefined}
+          aria-atomic={result.valid ? 'true' : undefined}
         >
           <div className="ovb-header__row">
             <Badge

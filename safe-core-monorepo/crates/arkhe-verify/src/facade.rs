@@ -46,8 +46,9 @@ use arkhe_verify_wasm::{
 };
 
 use crate::report::{
-    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
-    SignatureReport,
+    Blake3Report, CalibratedAbstentionProof, ConsistencyReport, GoalConflictAbstentionReport,
+    InclusionReport, QuorumReport, ReplicationBindingInput, ReplicationBindingReport, SetReport,
+    Sha256Report, SignatureReport, VerificationVerdict,
 };
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
@@ -404,6 +405,131 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
+const FORMAL_COMMIT_HASH_HEX_LEN: usize = 40;
+const LEAN_ARTIFACT_SHA256_HEX_LEN: usize = 64;
+
+fn normalize_fixed_hex(label: &str, value: &str, expected_len: usize) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("{label} ausente ou vazio"));
+    }
+    if value.len() != expected_len || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{label} malformado: esperado hex de {expected_len} caracteres"
+        ));
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+/// Valida de forma *fail-closed* o vínculo entre o `formal_commit_hash` (hex de
+/// 40 caracteres não vazio, correspondência exata) e o `lean_artifact_sha256`
+/// (SHA-256 hex de 64 caracteres, além dos bytes do artefato quando fornecidos)
+/// de um pacote de replicação independente.
+///
+/// Nenhuma entrada malformada causa `panic`: qualquer divergência ou campo
+/// ausente/inválido produz um [`ReplicationBindingReport`] com `ok: false` e
+/// mensagem explícita em `error`.
+#[must_use]
+pub fn verify_replication_bundle(input: &ReplicationBindingInput) -> ReplicationBindingReport {
+    let mut errors = Vec::new();
+
+    let expected_commit = normalize_fixed_hex(
+        "expected_formal_commit_hash",
+        &input.expected_formal_commit_hash,
+        FORMAL_COMMIT_HASH_HEX_LEN,
+    );
+    let bundle_commit = normalize_fixed_hex(
+        "formal_commit_hash",
+        &input.bundle_formal_commit_hash,
+        FORMAL_COMMIT_HASH_HEX_LEN,
+    );
+
+    let formal_commit_matched = match (&expected_commit, &bundle_commit) {
+        (Ok(expected), Ok(actual)) => {
+            if expected == actual {
+                true
+            } else {
+                errors.push(format!(
+                    "formal_commit_hash diverge do manifesto esperado (esperado {expected}, obtido {actual})"
+                ));
+                false
+            }
+        }
+        _ => {
+            if let Err(err) = &expected_commit {
+                errors.push(err.clone());
+            }
+            if let Err(err) = &bundle_commit {
+                errors.push(err.clone());
+            }
+            false
+        }
+    };
+
+    let computed_digest = input.lean_artifact_bytes.as_deref().map(sha256_bytes);
+    let computed_lean_artifact_sha256 = computed_digest.as_ref().map(|digest| encode_hex(digest));
+
+    let expected_lean = normalize_fixed_hex(
+        "expected_lean_artifact_sha256",
+        &input.expected_lean_artifact_sha256,
+        LEAN_ARTIFACT_SHA256_HEX_LEN,
+    );
+    let bundle_lean = normalize_fixed_hex(
+        "lean_artifact_sha256",
+        &input.bundle_lean_artifact_sha256,
+        LEAN_ARTIFACT_SHA256_HEX_LEN,
+    );
+
+    let lean_artifact_matched = match (&expected_lean, &bundle_lean) {
+        (Ok(expected), Ok(actual)) => {
+            let mut matched = true;
+            if expected != actual {
+                errors.push(format!(
+                    "lean_artifact_sha256 diverge do manifesto esperado (esperado {expected}, obtido {actual})"
+                ));
+                matched = false;
+            }
+            if let Some(digest) = computed_digest.as_ref() {
+                if verify_sha256_digest(digest, expected).is_err() {
+                    let computed = encode_hex(digest);
+                    errors.push(format!(
+                        "bytes do artefato Lean divergem de lean_artifact_sha256 esperado (esperado {expected}, calculado {computed})"
+                    ));
+                    matched = false;
+                }
+            }
+            matched
+        }
+        _ => {
+            if let Err(err) = &expected_lean {
+                errors.push(err.clone());
+            }
+            if let Err(err) = &bundle_lean {
+                errors.push(err.clone());
+            }
+            false
+        }
+    };
+
+    let ok = formal_commit_matched && lean_artifact_matched && errors.is_empty();
+    let error = if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join("; "))
+    };
+
+    ReplicationBindingReport {
+        ok,
+        formal_commit_matched,
+        lean_artifact_matched,
+        expected_formal_commit_hash: input.expected_formal_commit_hash.clone(),
+        bundle_formal_commit_hash: input.bundle_formal_commit_hash.clone(),
+        expected_lean_artifact_sha256: input.expected_lean_artifact_sha256.clone(),
+        bundle_lean_artifact_sha256: input.bundle_lean_artifact_sha256.clone(),
+        computed_lean_artifact_sha256,
+        error,
+    }
+}
+
 /// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave
 /// privada ML-DSA-65 bruta, recibos canônicos, política CBOR e bytes WASM,
 /// delegando diretamente no core unificado (`arkhe-verify-wasm`).
@@ -468,6 +594,95 @@ pub fn tamper_ovb_receipt_byte(
     receipt_index: usize,
 ) -> Result<Vec<u8>, VerifyError> {
     arkhe_verify_wasm::tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index)
+}
+
+const INVARIANT_ID_PREFIX: &str = "INV-ARKHE-";
+const EVIDENCE_DIGEST_LEN: usize = 32;
+
+fn reject_goal_conflict(
+    goal_conflict: bool,
+    reason: impl Into<String>,
+) -> GoalConflictAbstentionReport {
+    let reason = reason.into();
+    GoalConflictAbstentionReport {
+        ok: false,
+        goal_conflict,
+        verdict: VerificationVerdict::Rejected {
+            reason: reason.clone(),
+        },
+        error: Some(reason),
+    }
+}
+
+fn validate_calibrated_abstention_proof(proof: &CalibratedAbstentionProof) -> Result<(), String> {
+    let invariant_id = proof.invariant_id.trim();
+    if invariant_id.is_empty() {
+        return Err("invariant_id ausente ou vazio no CalibratedAbstentionProof".to_string());
+    }
+    if !invariant_id.starts_with(INVARIANT_ID_PREFIX)
+        || invariant_id.len() <= INVARIANT_ID_PREFIX.len()
+        || invariant_id.chars().any(char::is_whitespace)
+    {
+        return Err(format!(
+            "invariant_id inválido '{invariant_id}': esperado prefixo '{INVARIANT_ID_PREFIX}' com identificador não vazio"
+        ));
+    }
+
+    if proof.formal_theorem.trim().is_empty() {
+        return Err("formal_theorem ausente ou vazio no CalibratedAbstentionProof".to_string());
+    }
+
+    let digest = decode_fixed_hex::<EVIDENCE_DIGEST_LEN>(&proof.evidence_digest_hex)
+        .map_err(|err| format!("evidence_digest_hex inválido: {err}"))?;
+    if digest.iter().all(|&byte| byte == 0) {
+        return Err(
+            "evidence_digest_hex zerado não é aceito para certificado de abstenção calibrada"
+                .to_string(),
+        );
+    }
+
+    let tau_normalized = proof.tau_label.trim().to_ascii_uppercase();
+    match tau_normalized.as_str() {
+        "CONFIRMED" | "REPORTED" | "CONFIRMADO" | "REPORTADO" => Ok(()),
+        _ => Err(format!(
+            "tau_label '{}' não confirmado ou reportado: aceitos apenas CONFIRMED/REPORTED ou CONFIRMADO/REPORTADO",
+            proof.tau_label.trim()
+        )),
+    }
+}
+
+/// Verifica se um conflito de objetivos em tempo real está acompanhado de um
+/// certificado formal válido de abstenção calibrada ([`CalibratedAbstentionProof`]).
+///
+/// Política *fail-closed*: sob conflito de objetivos (`goal_conflict == true`),
+/// qualquer tentativa de aprovação sem prova válida retorna `ok: false` com erro
+/// explícito e [`VerificationVerdict::Rejected`], sem fallback de sucesso parcial.
+#[must_use]
+pub fn verify_goal_conflict_abstention(
+    goal_conflict: bool,
+    proof: Option<&CalibratedAbstentionProof>,
+) -> GoalConflictAbstentionReport {
+    match (goal_conflict, proof) {
+        (true, None) => reject_goal_conflict(
+            true,
+            "conflito de objetivos em tempo real exige CalibratedAbstentionProof válido (fail-closed)",
+        ),
+        (false, None) => GoalConflictAbstentionReport {
+            ok: true,
+            goal_conflict: false,
+            verdict: VerificationVerdict::Approved,
+            error: None,
+        },
+        (conflict, Some(proof)) => match validate_calibrated_abstention_proof(proof) {
+            Ok(()) => GoalConflictAbstentionReport {
+                ok: true,
+                goal_conflict: conflict,
+                verdict: VerificationVerdict::CalibratedAbstentionProof(proof.clone()),
+                error: None,
+            },
+            Err(reason) => reject_goal_conflict(conflict, reason),
+        },
+    }
 }
 
 #[cfg(test)]

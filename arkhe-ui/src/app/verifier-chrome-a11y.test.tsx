@@ -265,12 +265,15 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       },
     );
 
-    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link, disclosure trigger, and GGUF sidebar clear button', () => {
+    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link, disclosure triggers, and GGUF sidebar clear button', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
       const desktopBlocks = parseCssBlocks(DESKTOP_CSS);
       const linkBlock = verifierBlocks.find((b) => b.selector === '.ovb-diag-code--link');
       const triggerBlock = verifierBlocks.find(
         (b) => b.selector === '.ovb-diag-disclosure__trigger',
+      );
+      const parityTriggerBlock = verifierBlocks.find(
+        (b) => b.selector === '.ovb-trust-root-strip__parity-trigger',
       );
       const verifierClearBtn = verifierBlocks.find(
         (b) => b.selector === '.gguf-sidebar__clear-btn',
@@ -281,10 +284,32 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(linkBlock?.body).toMatch(/min-width:\s*1\.5rem/);
       expect(triggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
+      expect(parityTriggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
+      expect(parityTriggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
+      expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__parity--dismissed\b/);
+      expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__parity[^,{]*:hover/);
       expect(verifierClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(verifierClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
       expect(desktopClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(desktopClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
+    });
+
+    it('styles .app-chamber__field input with --border-control, min-height >= 1.5rem, and :focus-visible in verifier.css (WCAG 2.2 SC 1.4.11 & SC 2.5.8)', () => {
+      const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const inputBlock = verifierBlocks.find((b) => b.selector === '.app-chamber__field input');
+      const focusBlock = verifierBlocks.find(
+        (b) => b.selector === '.app-chamber__field input:focus-visible',
+      );
+
+      expect(inputBlock).toBeDefined();
+      expect(inputBlock?.body).toMatch(/border:\s*1px\s+solid\s+var\(\s*--border-control\s*\)/);
+
+      const minHeightMatch = /min-height:\s*([0-9]+(?:\.[0-9]+)?)rem/.exec(inputBlock?.body ?? '');
+      expect(minHeightMatch).not.toBeNull();
+      expect(Number(minHeightMatch?.[1])).toBeGreaterThanOrEqual(1.5);
+
+      expect(focusBlock).toBeDefined();
+      expect(focusBlock?.body).toMatch(/outline:\s*2px\s+solid\s+var\(\s*--focus-ring\s*\)/);
     });
 
     it('forbids opacity dimming on stale/overridden cards in verifier.css and desktop.css and removes bespoke trust-root/reverify button classes from verifier.css', () => {

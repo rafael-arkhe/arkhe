@@ -22,7 +22,9 @@ Valida:
    (`consumeIdentityG0`) estritamente antes de `IChatModel.chat`, semântica high-s, Seam S6
    e teoremas fail-closed de precedência M1/G0/claim.
 8. Quando `--arkhe-chain-dir` é fornecido, valida zero drift diretamente contra os contratos
-   Solidity ao vivo (`ReasonCodes.sol`, `IChatModel.sol`, `SafetyPlane.sol`, `ActionGate.sol`).
+   Solidity ao vivo (`ReasonCodes.sol`, `IChatModel.sol`, `SafetyPlane.sol`, `ActionGate.sol`)
+   e contra os estados de refutação/veredito (`TaskState`, `EvaluationOutcome`,
+   `AcceptanceCriteria.refutation_conditions`) de `experiment_contract.py`.
 9. Valida estruturalmente (`BenchmarkAgnosticTransitionCheck` / `check_benchmark_agnostic_transitions`)
    que definições `def`/`match`/`if` fora de `private def sample*` e `example` não ramificam
    por identificadores ou literais de benchmark.
@@ -31,6 +33,7 @@ Valida:
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -100,6 +103,30 @@ OBSOLETE_ACTION_GATE_CITATIONS = (
 SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
+
+EXPERIMENT_CONTRACT_REL_PATH = Path("cognition/arkhe-runtime/arkhe_runtime/experiment_contract.py")
+REFUTATION_VERDICT_MAPPING: dict[str, tuple[str, ...]] = {
+    "VALIDATED": ("APPROVED",),
+    "FAILED": (
+        "G_FAIL",
+        "REJECTED_FALSIFIED_METRICS",
+        "REJECTED_ABLATION_NOT_SIGNIFICANT",
+        "REJECTED_POLICY_VIOLATION",
+    ),
+    "BLOCKED": (
+        "SAFETY_VETO",
+        "SAFETY_HOLD",
+        "WARDEN_HOLD",
+        "REJECTED_SAFETY_PLANE",
+        "REJECTED_INSUFFICIENT_EVIDENCE",
+        "REJECTED_MISSING_ABLATION_EVIDENCE",
+    ),
+    "INCONCLUSIVE": (
+        "REJECTED_INDETERMINATE",
+        "REJECTED_LOW_TRUST",
+        "REJECTED_INSUFFICIENT_TRUST",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -427,6 +454,164 @@ def _find_action_gate_chat_pos(ag_clean: str, preflight_fn: str) -> int:
     return -1
 
 
+def _extract_str_enum_members(class_node: ast.ClassDef) -> dict[str, str]:
+    """Extrai membros `{NOME: valor_str}` de uma classe `Enum` Python via AST."""
+    members: dict[str, str] = {}
+    for stmt in class_node.body:
+        if isinstance(stmt, ast.Assign):
+            if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        members[target.id] = stmt.value.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str)
+        ):
+            members[stmt.target.id] = stmt.value.value
+    return members
+
+
+def parse_experiment_contract_refutation_states(contract_path: Path) -> dict[str, object]:
+    """Extrai via AST `TaskState`, `EvaluationOutcome`, `AcceptanceCriteria` e vereditos de `experiment_contract.py`."""
+    source = contract_path.read_text(encoding="utf-8")
+    try:
+        tree = ast.parse(source, filename=str(contract_path))
+    except SyntaxError as exc:
+        raise ValueError(f"{contract_path}: erro de sintaxe Python ao analisar AST: {exc}") from exc
+
+    task_states: dict[str, str] | None = None
+    evaluation_outcomes: dict[str, str] | None = None
+    acceptance_criteria_fields: set[str] | None = None
+    verdict_states_used: set[str] | None = None
+    refutation_reasons_used: set[str] = set()
+
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            if node.name == "TaskState":
+                task_states = _extract_str_enum_members(node)
+            elif node.name == "EvaluationOutcome":
+                evaluation_outcomes = _extract_str_enum_members(node)
+            elif node.name == "AcceptanceCriteria":
+                acceptance_criteria_fields = {
+                    stmt.target.id
+                    for stmt in node.body
+                    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+                }
+        elif isinstance(node, ast.FunctionDef) and node.name == "evaluate_task_completion":
+            verdict_states_used = set()
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "TaskState"
+                ):
+                    verdict_states_used.add(sub.attr)
+                elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                    refutation_reasons_used.add(sub.value)
+
+    if not task_states:
+        raise ValueError(f"{contract_path}: enum `TaskState` ausente ou sem membros")
+    if not evaluation_outcomes:
+        raise ValueError(f"{contract_path}: enum `EvaluationOutcome` ausente ou sem membros")
+    if acceptance_criteria_fields is None:
+        raise ValueError(f"{contract_path}: classe `AcceptanceCriteria` não encontrada")
+    if verdict_states_used is None:
+        raise ValueError(f"{contract_path}: função `evaluate_task_completion` não encontrada")
+
+    return {
+        "task_states": task_states,
+        "evaluation_outcomes": evaluation_outcomes,
+        "acceptance_criteria_fields": acceptance_criteria_fields,
+        "verdict_states_used": verdict_states_used,
+        "refutation_reasons_used": refutation_reasons_used,
+    }
+
+
+def check_experiment_contract_refutation_parity(
+    arkhe_chain_dir: Path,
+    actual_lean_codes: list[str] | None = None,
+) -> list[str]:
+    """Valida a paridade dos estados de refutação entre `AgievmSeams` e `experiment_contract.py`."""
+    errors: list[str] = []
+    chain_dir = Path(arkhe_chain_dir)
+    contract_path = chain_dir / EXPERIMENT_CONTRACT_REL_PATH
+    if not contract_path.is_file():
+        return [f"contrato Python de experimento ausente em --arkhe-chain-dir: {contract_path}"]
+
+    try:
+        extracted = parse_experiment_contract_refutation_states(contract_path)
+    except ValueError as exc:
+        return [str(exc)]
+
+    if actual_lean_codes is not None:
+        lean_code_set = set(actual_lean_codes)
+    else:
+        default_rc_lean = (
+            Path(__file__).resolve().parents[2]
+            / "lean-ethereum"
+            / "AgievmSeams"
+            / "ReasonCodes.lean"
+        )
+        try:
+            lean_code_set = set(parse_reason_code_constructors(default_rc_lean))
+        except (OSError, ValueError) as exc:
+            return [str(exc)]
+
+    task_states = extracted["task_states"]
+    evaluation_outcomes = extracted["evaluation_outcomes"]
+    acceptance_criteria_fields = extracted["acceptance_criteria_fields"]
+    verdict_states_used = extracted["verdict_states_used"]
+    refutation_reasons_used = extracted["refutation_reasons_used"]
+    assert isinstance(task_states, dict)
+    assert isinstance(evaluation_outcomes, dict)
+    assert isinstance(acceptance_criteria_fields, set)
+    assert isinstance(verdict_states_used, set)
+    assert isinstance(refutation_reasons_used, set)
+
+    for task_state, mapped_lean_codes in REFUTATION_VERDICT_MAPPING.items():
+        if task_state not in task_states:
+            errors.append(
+                f"{contract_path}: estado canônico de refutação/veredito ausente em `TaskState`: {task_state}"
+            )
+        elif task_states[task_state] != task_state:
+            errors.append(
+                f"{contract_path}: valor de `TaskState.{task_state}` diverge do nome canônico "
+                f"(atual={task_states[task_state]!r})"
+            )
+
+        if task_state not in verdict_states_used:
+            errors.append(
+                f"{contract_path}: `evaluate_task_completion` não referencia `TaskState.{task_state}`"
+            )
+
+        for lean_code in mapped_lean_codes:
+            if lean_code not in lean_code_set:
+                errors.append(
+                    f"AgievmSeams/ReasonCodes.lean: construtor `{lean_code}` mapeado para "
+                    f"`TaskState.{task_state}` ausente"
+                )
+
+    if "refutation_conditions" not in acceptance_criteria_fields:
+        errors.append(
+            f"{contract_path}: campo obrigatório `refutation_conditions` ausente em `AcceptanceCriteria`"
+        )
+
+    for outcome in ("PASS", "FAIL", "INCONCLUSIVE"):
+        if outcome not in evaluation_outcomes:
+            errors.append(
+                f"{contract_path}: desfecho canônico ausente em `EvaluationOutcome`: {outcome}"
+            )
+
+    if "criteria_refuted" not in refutation_reasons_used:
+        errors.append(
+            f"{contract_path}: `evaluate_task_completion` não emite razão de refutação `criteria_refuted`"
+        )
+
+    return errors
+
+
 def check_live_arkhe_chain_parity(
     arkhe_chain_dir: Path,
     seams: dict[str, object],
@@ -605,6 +790,13 @@ def check_live_arkhe_chain_parity(
                         f"{action_gate_lean_path}: `ActionGate.sol:_verifyAttestedTrust` impõe `tauLabel`, "
                         "mas `def checkTrust` não verifica `tauLabel` fail-closed"
                     )
+
+    errors.extend(
+        check_experiment_contract_refutation_parity(
+            arkhe_chain_dir,
+            actual_lean_codes=actual_lean_codes,
+        )
+    )
 
     return errors
 

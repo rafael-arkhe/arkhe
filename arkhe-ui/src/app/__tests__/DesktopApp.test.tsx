@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../../test/render';
 import {
   type OfflineReplicationBundle,
+  OfflineReplicationVerifier,
   verifyOfflineReplicationBundle,
 } from '../offline-replication-verifier';
 import type { PreregSummaryCardProps } from '../PreregSummaryCard';
+import { TrustRootProvider, useTrustRoots } from '../TrustRootProvider';
 import type {
   AttestationReport,
   OvbVerificationReport,
@@ -120,6 +122,25 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Pro
     });
   }
   throw new Error('Tempo limite excedido aguardando condição no DesktopApp.');
+}
+
+function TrustRootSwitcher() {
+  const { createSessionProfile } = useTrustRoots();
+  return (
+    <button
+      type="button"
+      data-testid="test-switch-trust-root"
+      onClick={() => {
+        createSessionProfile(
+          'Raiz alternativa de auditoria',
+          JSON.stringify(['aa'.repeat(32)]),
+          true,
+        );
+      }}
+    >
+      Trocar raiz de confiança
+    </button>
+  );
 }
 
 describe('DesktopApp preregistration summary card', () => {
@@ -326,6 +347,18 @@ describe('DesktopApp offline replication bundle verifier', () => {
     expect(seedsInput).not.toBeNull();
     expect(verifyBtn).not.toBeNull();
 
+    for (const hashInputSelector of [
+      '#replication-expected-model-hash',
+      '#replication-expected-harness-hash',
+      '#replication-expected-seeds-hash',
+    ]) {
+      const hashInput = container.querySelector<HTMLInputElement>(hashInputSelector);
+      expect(hashInput).not.toBeNull();
+      expect(hashInput?.classList.contains('border-border-control')).toBe(true);
+      expect(hashInput?.classList.contains('focus-ring')).toBe(true);
+      expect(hashInput?.classList.contains('h-9')).toBe(true);
+    }
+
     setFieldValue(modelInput as HTMLInputElement, MODEL_HASH);
     setFieldValue(harnessInput as HTMLInputElement, HARNESS_HASH);
     setFieldValue(seedsInput as HTMLInputElement, SEEDS_HASH);
@@ -350,16 +383,19 @@ describe('DesktopApp offline replication bundle verifier', () => {
       () => container.querySelector('[data-testid="offline-replication-result"]') !== null,
     );
 
+    const validResultEl = container.querySelector('[data-testid="offline-replication-result"]');
     expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent).toBe(
       'CONFIRMADO',
     );
-    expect(
-      container
-        .querySelector('[data-testid="offline-replication-result"]')
-        ?.getAttribute('data-promotion-blocked'),
-    ).toBe('false');
+    expect(validResultEl?.getAttribute('data-promotion-blocked')).toBe('false');
+    expect(validResultEl?.getAttribute('role')).toBe('status');
+    expect(validResultEl?.getAttribute('aria-live')).toBe('polite');
+    expect(validResultEl?.getAttribute('aria-atomic')).toBe('true');
     expect(container.querySelector('[data-testid="replication-mismatch-summary"]')).toBeNull();
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
 
     // 2. Divergência no hash do harness -> BLOQUEADO indicando exatamente o harness
     const divergentHarnessBundle = JSON.stringify({
@@ -382,11 +418,13 @@ describe('DesktopApp offline replication bundle verifier', () => {
         'BLOQUEADO',
     );
 
+    const invalidResultEl = container.querySelector('[data-testid="offline-replication-result"]');
+    expect(invalidResultEl?.getAttribute('data-promotion-blocked')).toBe('true');
+    expect(invalidResultEl?.getAttribute('role')).toBeNull();
+    expect(invalidResultEl?.getAttribute('aria-live')).toBeNull();
     expect(
-      container
-        .querySelector('[data-testid="offline-replication-result"]')
-        ?.getAttribute('data-promotion-blocked'),
-    ).toBe('true');
+      container.querySelector('[data-testid="replication-mismatch-summary"]')?.getAttribute('role'),
+    ).toBe('alert');
     expect(
       container
         .querySelector('[data-testid="replication-check-model"]')
@@ -432,6 +470,231 @@ describe('DesktopApp offline replication bundle verifier', () => {
 
     // Garantia estritamente offline: nenhuma chamada de rede disparada
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('invalidates_stale_confirmation_when_replication_inputs_change', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <TrustRootSwitcher />
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="nav-tab-legacy-json"]') !== null,
+    );
+
+    click(container.querySelector('[data-testid="nav-tab-legacy-json"]') as HTMLElement);
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="offline-replication-verifier"]')
+          ?.textContent?.includes('Verificação local pronta') === true,
+    );
+
+    const bundleTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="replication-bundle-json"]',
+    ) as HTMLTextAreaElement;
+    const modelInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="replication-expected-model-hash"]',
+    ) as HTMLInputElement;
+    const harnessInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="replication-expected-harness-hash"]',
+    ) as HTMLInputElement;
+    const seedsInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="replication-expected-seeds-hash"]',
+    ) as HTMLInputElement;
+    const verifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-replication-bundle"]',
+    ) as HTMLButtonElement;
+    const switchTrustRootBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="test-switch-trust-root"]',
+    ) as HTMLButtonElement;
+
+    const validBundleJson = JSON.stringify({
+      bundleId: 'rep-third-party-invalidation',
+      modelHash: MODEL_HASH,
+      harnessHash: HARNESS_HASH,
+      seedsHash: SEEDS_HASH,
+      attestation: {
+        payload_sha256_hex: MODEL_HASH,
+        signature_hex: 'cd'.repeat(64),
+        signer_public_key_hex: 'ef'.repeat(32),
+      },
+    } satisfies OfflineReplicationBundle);
+
+    const verifyConfirmed = async () => {
+      setFieldValue(modelInput, MODEL_HASH);
+      setFieldValue(harnessInput, HARNESS_HASH);
+      setFieldValue(seedsInput, SEEDS_HASH);
+      setFieldValue(bundleTextarea, validBundleJson);
+      click(verifyBtn);
+      await waitForCondition(
+        () =>
+          container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent ===
+          'CONFIRMADO',
+      );
+      expect(
+        container.querySelector('[data-testid="offline-replication-stale-notice"]'),
+      ).toBeNull();
+    };
+
+    const expectInvalidated = () => {
+      expect(container.querySelector('[data-testid="offline-replication-result"]')).toBeNull();
+      const notice = container.querySelector('[data-testid="offline-replication-stale-notice"]');
+      expect(notice).not.toBeNull();
+      expect(notice?.textContent?.toLowerCase()).toContain('nova verificação');
+    };
+
+    // (a) Verificação válida gera CONFIRMADO
+    await verifyConfirmed();
+
+    // (b) Edição de cada campo limpa o veredito no mesmo render e exibe aviso
+    setFieldValue(bundleTextarea, `${validBundleJson} `);
+    expectInvalidated();
+
+    await verifyConfirmed();
+    setFieldValue(modelInput, `${MODEL_HASH.slice(0, -1)}0`);
+    expectInvalidated();
+
+    await verifyConfirmed();
+    setFieldValue(harnessInput, `${HARNESS_HASH.slice(0, -1)}0`);
+    expectInvalidated();
+
+    await verifyConfirmed();
+    setFieldValue(seedsInput, `${SEEDS_HASH.slice(0, -1)}0`);
+    expectInvalidated();
+
+    // (b) Troca de trustRootJson também limpa o veredito anterior
+    await verifyConfirmed();
+    click(switchTrustRootBtn);
+    expectInvalidated();
+
+    // (c) Resposta atrasada de verifyAttestation iniciada antes de edição é descartada
+    let resolveDelayedDesktop!: (report: AttestationReport) => void;
+    mocks.verifyAttestation.mockImplementationOnce(
+      () =>
+        new Promise<AttestationReport>((resolve) => {
+          resolveDelayedDesktop = resolve;
+        }),
+    );
+
+    setFieldValue(modelInput, MODEL_HASH);
+    setFieldValue(harnessInput, HARNESS_HASH);
+    setFieldValue(seedsInput, SEEDS_HASH);
+    setFieldValue(bundleTextarea, validBundleJson);
+    click(verifyBtn);
+    await flushMicrotasks();
+
+    // Edição concorrente antes da resolução da promise atrasada
+    setFieldValue(bundleTextarea, `${validBundleJson} `);
+    expectInvalidated();
+
+    await act(async () => {
+      resolveDelayedDesktop({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="offline-replication-result"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="offline-replication-stale-notice"]'),
+    ).not.toBeNull();
+
+    // Garantia adicional sobre callbacks onAnnounceResult e onVerificationComplete
+    cleanupAll();
+    let resolveDelayedDirect!: (report: AttestationReport) => void;
+    const onAnnounceResult = vi.fn();
+    const onVerificationComplete = vi.fn();
+    const directVerifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(
+        () =>
+          new Promise<AttestationReport>((resolve) => {
+            resolveDelayedDirect = resolve;
+          }),
+      ),
+      validateTrustRoot: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const direct = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <OfflineReplicationVerifier
+            wasm={{ kind: 'ready', api: directVerifyApi }}
+            trustRootJson="[]"
+            onAnnounceResult={onAnnounceResult}
+            onVerificationComplete={onVerificationComplete}
+          />
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    setFieldValue(
+      direct.container.querySelector<HTMLInputElement>(
+        '[data-testid="replication-expected-model-hash"]',
+      ) as HTMLInputElement,
+      MODEL_HASH,
+    );
+    setFieldValue(
+      direct.container.querySelector<HTMLInputElement>(
+        '[data-testid="replication-expected-harness-hash"]',
+      ) as HTMLInputElement,
+      HARNESS_HASH,
+    );
+    setFieldValue(
+      direct.container.querySelector<HTMLInputElement>(
+        '[data-testid="replication-expected-seeds-hash"]',
+      ) as HTMLInputElement,
+      SEEDS_HASH,
+    );
+    const directBundle = direct.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="replication-bundle-json"]',
+    ) as HTMLTextAreaElement;
+    setFieldValue(directBundle, validBundleJson);
+
+    click(
+      direct.container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-verify-replication-bundle"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    // Edita antes de a verificação assíncrona resolver
+    setFieldValue(directBundle, `${validBundleJson} `);
+
+    await act(async () => {
+      resolveDelayedDirect({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(direct.container.querySelector('[data-testid="offline-replication-result"]')).toBeNull();
+    expect(onAnnounceResult).not.toHaveBeenCalled();
+    expect(onVerificationComplete).not.toHaveBeenCalled();
   });
 
   it('retorna contrato OfflineReplicationVerificationResult fail-closed quando assinatura é rejeitada pelo wasm.api', async () => {

@@ -7,6 +7,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <string.h>
@@ -91,12 +92,11 @@ static void MemHarness_Reconstruct(CoherenceState *coh, double target_ratio) {
     }
 }
 
-static const CoherenceState ZENO_FAIL_CLOSED_STATE = {
-    .phi_c = 0.0,
-    .phi_delta = 1.0,
-    .ratio = 0.0,
-    .entropy = 1.0
-};
+/* Asserções de layout fixo em tempo de compilação (compatíveis com C99 e C11) */
+typedef char zeno_static_assert_slot_size[(sizeof(RtFrameSlot) == 64U) ? 1 : -1];
+typedef char zeno_static_assert_slot_crc_off[(offsetof(RtFrameSlot, checksum) == 52U) ? 1 : -1];
+typedef char zeno_static_assert_shm_slots_off[(offsetof(RtFrameShm, slots) == 128U) ? 1 : -1];
+typedef char zeno_static_assert_shm_size[(sizeof(RtFrameShm) == 1152U) ? 1 : -1];
 
 /**
  * @brief Inicializa o mecanismo Zeno (O1: requer ponteiro de estado)
@@ -291,7 +291,7 @@ static ZenoMeasureOutcome Zeno_MeasureUnlocked(ZenoState *zeno, CoherenceState *
     SAFETY_ATOMIC_STORE_U32(&zeno->watchdog_strikes, strikes);
     if (tripped) {
         SAFETY_ATOMIC_STORE_BOOL(&zeno->watchdog_tripped, true);
-        *coh = ZENO_FAIL_CLOSED_STATE;
+        Coherence_FailClosedZero(coh);
     } else if (vetoed && !window_reconstructed) {
         MemHarness_Reconstruct(coh, target_ratio);
     }
@@ -458,14 +458,14 @@ bool Zeno_ContinueCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cy
         return false;
     }
     if (SAFETY_ATOMIC_LOAD_BOOL(&zeno->watchdog_tripped)) {
-        *coh = ZENO_FAIL_CLOSED_STATE;
+        Coherence_FailClosedZero(coh);
         return false;
     }
     double target_ratio = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->target_ratio);
     double tolerance = SAFETY_ATOMIC_LOAD_DOUBLE(&zeno->tolerance);
     if (!isfinite(target_ratio) || target_ratio <= 0.0 || target_ratio > 1.0 ||
         !isfinite(tolerance) || tolerance < 0.0 || tolerance >= target_ratio) {
-        *coh = ZENO_FAIL_CLOSED_STATE;
+        Coherence_FailClosedZero(coh);
         return false;
     }
 
@@ -667,6 +667,317 @@ ObsVetoStatus Zeno_VetoBridge(void *ctx, CoherenceState *state) {
         return OBS_VETO_FAILED;
     }
     return OBS_VETO_RESTORED;
+}
+
+/* ==========================================================================
+ * INTEGRAÇÃO HIL 1 kHz — RING-BUFFER SHM RtFrameShm (FAIL-CLOSED)
+ * ========================================================================== */
+
+#define ZENO_FNV1A_OFFSET_BASIS 2166136261U
+#define ZENO_FNV1A_PRIME        16777619U
+
+static bool RtFrameShm_IsHeaderValid(const RtFrameShm *shm) {
+    if (shm == NULL) {
+        return false;
+    }
+    if (shm->magic != ZENO_HIL_PROTOCOL_MAGIC ||
+        shm->version != ZENO_HIL_PROTOCOL_VERSION ||
+        shm->capacity != ZENO_HIL_RING_CAPACITY) {
+        return false;
+    }
+    if (shm->cycle_budget_us == 0U ||
+        (uint64_t)shm->cycle_budget_us > ZENO_HIL_CYCLE_BUDGET_US) {
+        return false;
+    }
+    if (shm->max_torque_diff_mnm < 0 ||
+        shm->max_torque_diff_mnm > ZENO_HIL_MAX_TORQUE_ABS_MNM) {
+        return false;
+    }
+    return true;
+}
+
+static ZenoHilCycleResult RtFrameShm_LatchFailClosed(RtFrameShm *shm,
+                                                     CoherenceState *coh,
+                                                     uint32_t faults,
+                                                     uint64_t seq,
+                                                     uint64_t dt_us) {
+    Coherence_FailClosedZero(coh);
+    if (shm != NULL) {
+        SAFETY_ATOMIC_STORE_BOOL(&shm->deenergized, true);
+        SAFETY_ATOMIC_STORE_U32(&shm->verdict, (uint32_t)ZENO_HIL_VERDICT_DEENERGIZE);
+        SAFETY_ATOMIC_STORE_U32(&shm->fault_flags, faults);
+        uint64_t vetoed = SAFETY_ATOMIC_LOAD_U64(&shm->vetoed_frames);
+        if (vetoed < UINT64_MAX) {
+            SAFETY_ATOMIC_STORE_U64(&shm->vetoed_frames, vetoed + 1ULL);
+        }
+    }
+    ZenoHilCycleResult res = {
+        .verdict = ZENO_HIL_VERDICT_DEENERGIZE,
+        .fault_flags = faults,
+        .seq = seq,
+        .dt_us = dt_us,
+        .deenergized = true
+    };
+    return res;
+}
+
+uint32_t RtFrameSlot_ComputeChecksum(const RtFrameSlot *slot) {
+    if (slot == NULL) {
+        return 0U;
+    }
+    const uint8_t *bytes = (const uint8_t *)slot;
+    size_t payload_len = offsetof(RtFrameSlot, checksum);
+    uint32_t hash = ZENO_FNV1A_OFFSET_BASIS;
+    for (size_t i = 0U; i < payload_len; i++) {
+        hash ^= (uint32_t)bytes[i];
+        hash *= ZENO_FNV1A_PRIME;
+    }
+    return hash;
+}
+
+bool RtFrameShm_Init(RtFrameShm *shm,
+                     uint32_t cycle_budget_us,
+                     int32_t max_torque_diff_mnm,
+                     uint32_t max_missed_heartbeats) {
+    if (shm == NULL) {
+        return false;
+    }
+    if (cycle_budget_us == 0U || (uint64_t)cycle_budget_us > ZENO_HIL_CYCLE_BUDGET_US) {
+        return false;
+    }
+    if (max_torque_diff_mnm < 0 || max_torque_diff_mnm > ZENO_HIL_MAX_TORQUE_ABS_MNM) {
+        return false;
+    }
+
+    memset(shm, 0, sizeof(RtFrameShm));
+    shm->magic = ZENO_HIL_PROTOCOL_MAGIC;
+    shm->version = ZENO_HIL_PROTOCOL_VERSION;
+    shm->capacity = ZENO_HIL_RING_CAPACITY;
+    shm->cycle_budget_us = cycle_budget_us;
+    shm->max_torque_diff_mnm = max_torque_diff_mnm;
+    shm->max_missed_heartbeats = max_missed_heartbeats;
+
+    SAFETY_ATOMIC_INIT(&shm->head, 0U);
+    SAFETY_ATOMIC_INIT(&shm->tail, 0U);
+    SAFETY_ATOMIC_INIT(&shm->verdict, (uint32_t)ZENO_HIL_VERDICT_DEENERGIZE);
+    SAFETY_ATOMIC_INIT(&shm->fault_flags, ZENO_HIL_FAULT_NONE);
+    SAFETY_ATOMIC_INIT(&shm->last_seq, 0ULL);
+    SAFETY_ATOMIC_INIT(&shm->last_timestamp_us, 0ULL);
+    SAFETY_ATOMIC_INIT(&shm->last_heartbeat, 0U);
+    SAFETY_ATOMIC_INIT(&shm->missed_heartbeats, 0U);
+    SAFETY_ATOMIC_INIT(&shm->processed_frames, 0ULL);
+    SAFETY_ATOMIC_INIT(&shm->vetoed_frames, 0ULL);
+    SAFETY_ATOMIC_INIT(&shm->deenergized, false);
+    return true;
+}
+
+bool RtFrameShm_Publish(RtFrameShm *shm, const RtFrameSlot *frame) {
+    if (!RtFrameShm_IsHeaderValid(shm) || frame == NULL) {
+        return false;
+    }
+    uint32_t head = SAFETY_ATOMIC_LOAD_U32(&shm->head);
+    uint32_t tail = SAFETY_ATOMIC_LOAD_U32_ACQUIRE(&shm->tail);
+    uint32_t used = head - tail;
+    if (used >= ZENO_HIL_RING_CAPACITY) {
+        return false;
+    }
+    uint32_t idx = head & (ZENO_HIL_RING_CAPACITY - 1U);
+    shm->slots[idx] = *frame;
+    SAFETY_ATOMIC_STORE_U32_RELEASE(&shm->head, head + 1U);
+    return true;
+}
+
+ZenoHilCycleResult Zeno_ProcessHilCycle(ZenoState *zeno,
+                                        CoherenceState *coh,
+                                        RtFrameShm *shm,
+                                        uint64_t now_us) {
+    if (zeno == NULL || coh == NULL || shm == NULL) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_INVALID_PTR, 0ULL, 0ULL);
+    }
+    if (!RtFrameShm_IsHeaderValid(shm)) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_BAD_HEADER, 0ULL, 0ULL);
+    }
+
+    uint64_t last_seq = SAFETY_ATOMIC_LOAD_U64(&shm->last_seq);
+    uint64_t last_ts = SAFETY_ATOMIC_LOAD_U64(&shm->last_timestamp_us);
+
+    /* Trava persistente fail-closed: após desenergização ou watchdog Z5, nunca reenergiza */
+    if (SAFETY_ATOMIC_LOAD_BOOL(&shm->deenergized)) {
+        uint32_t prev_faults = SAFETY_ATOMIC_LOAD_U32(&shm->fault_flags);
+        if (prev_faults == ZENO_HIL_FAULT_NONE) {
+            prev_faults = ZENO_HIL_FAULT_ZENO_VETO;
+        }
+        return RtFrameShm_LatchFailClosed(shm, coh, prev_faults, last_seq, 0ULL);
+    }
+    if (Zeno_IsWatchdogTripped(zeno)) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_ZENO_VETO, last_seq, 0ULL);
+    }
+
+    /* Validação dos ponteiros do ring-buffer SPSC */
+    uint32_t head = SAFETY_ATOMIC_LOAD_U32_ACQUIRE(&shm->head);
+    uint32_t tail = SAFETY_ATOMIC_LOAD_U32(&shm->tail);
+    uint32_t pending = head - tail;
+    if (pending > ZENO_HIL_RING_CAPACITY) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_RING_CORRUPT, last_seq, 0ULL);
+    }
+    if (pending == 0U) {
+        uint32_t empty_faults = ZENO_HIL_FAULT_EMPTY_RING;
+        uint64_t elapsed = 0ULL;
+        if (last_seq > 0ULL) {
+            if (now_us < last_ts) {
+                empty_faults |= ZENO_HIL_FAULT_NON_MONOTONIC;
+            } else {
+                elapsed = now_us - last_ts;
+                if (elapsed > (uint64_t)shm->cycle_budget_us) {
+                    empty_faults |= ZENO_HIL_FAULT_BUDGET_EXCEEDED;
+                }
+            }
+        }
+        return RtFrameShm_LatchFailClosed(shm, coh, empty_faults, last_seq, elapsed);
+    }
+
+    /* Consome o próximo slot sem alocação dinâmica */
+    uint32_t slot_idx = tail & (ZENO_HIL_RING_CAPACITY - 1U);
+    RtFrameSlot frame = shm->slots[slot_idx];
+    SAFETY_ATOMIC_STORE_U32_RELEASE(&shm->tail, tail + 1U);
+
+    uint64_t processed = SAFETY_ATOMIC_LOAD_U64(&shm->processed_frames);
+    if (processed < UINT64_MAX) {
+        SAFETY_ATOMIC_STORE_U64(&shm->processed_frames, processed + 1ULL);
+    }
+
+    uint32_t faults = ZENO_HIL_FAULT_NONE;
+
+    /* 1. Integridade do frame (checksum FNV-1a 32-bit e campos reservados zerados) */
+    uint32_t expected_crc = RtFrameSlot_ComputeChecksum(&frame);
+    if (frame.checksum != expected_crc || frame.flags != 0U || frame.reserved != 0ULL) {
+        faults |= ZENO_HIL_FAULT_CHECKSUM_MISMATCH;
+    }
+
+    /* 2. Sequência estritamente monotônica sem lacunas (1, 2, 3, ...) */
+    if (last_seq == UINT64_MAX || frame.seq == 0ULL || frame.seq != last_seq + 1ULL) {
+        faults |= ZENO_HIL_FAULT_NON_MONOTONIC;
+    }
+
+    /* 3. Relógio monotônico e orçamento estrito de 1 kHz (<= cycle_budget_us <= 1000 us) */
+    uint64_t transport_delay_us = 0ULL;
+    uint64_t cadence_dt_us = 0ULL;
+    if (now_us < frame.timestamp_us) {
+        faults |= ZENO_HIL_FAULT_NON_MONOTONIC;
+    } else {
+        transport_delay_us = now_us - frame.timestamp_us;
+        if (transport_delay_us > (uint64_t)shm->cycle_budget_us) {
+            faults |= ZENO_HIL_FAULT_BUDGET_EXCEEDED;
+        }
+    }
+    if (last_seq > 0ULL) {
+        if (frame.timestamp_us <= last_ts) {
+            faults |= ZENO_HIL_FAULT_NON_MONOTONIC;
+        } else {
+            cadence_dt_us = frame.timestamp_us - last_ts;
+            if (cadence_dt_us > (uint64_t)shm->cycle_budget_us) {
+                faults |= ZENO_HIL_FAULT_BUDGET_EXCEEDED;
+            }
+        }
+    }
+    uint64_t effective_dt_us = (cadence_dt_us > transport_delay_us)
+        ? cadence_dt_us
+        : transport_delay_us;
+
+    /* 4. Consistência de torque dual-channel e limites físicos (sem overflow assinado) */
+    int64_t ch_a = (int64_t)frame.torque_ch_a_mnm;
+    int64_t ch_b = (int64_t)frame.torque_ch_b_mnm;
+    int64_t diff = (ch_a >= ch_b) ? (ch_a - ch_b) : (ch_b - ch_a);
+    int64_t abs_a = (ch_a >= 0) ? ch_a : -ch_a;
+    int64_t abs_b = (ch_b >= 0) ? ch_b : -ch_b;
+    if (diff > (int64_t)shm->max_torque_diff_mnm ||
+        abs_a > (int64_t)ZENO_HIL_MAX_TORQUE_ABS_MNM ||
+        abs_b > (int64_t)ZENO_HIL_MAX_TORQUE_ABS_MNM) {
+        faults |= ZENO_HIL_FAULT_CHANNEL_DIVERGE;
+    }
+
+    /* 5. Estado do freio mecânico */
+    if (frame.brake_state != (uint32_t)ZENO_BRAKE_RELEASED &&
+        frame.brake_state != (uint32_t)ZENO_BRAKE_ENGAGED_SAFE) {
+        faults |= ZENO_HIL_FAULT_BRAKE_FAULT;
+    } else if (frame.brake_state == (uint32_t)ZENO_BRAKE_ENGAGED_SAFE &&
+               (ch_a != 0 || ch_b != 0)) {
+        faults |= ZENO_HIL_FAULT_BRAKE_FAULT;
+    }
+
+    /* 6. Liveness de heartbeat monotônico */
+    uint32_t last_hb = SAFETY_ATOMIC_LOAD_U32(&shm->last_heartbeat);
+    uint32_t missed_hb = SAFETY_ATOMIC_LOAD_U32(&shm->missed_heartbeats);
+    if (last_seq == 0ULL) {
+        if (frame.heartbeat == 0U) {
+            faults |= ZENO_HIL_FAULT_HEARTBEAT_LOST;
+        }
+        missed_hb = 0U;
+    } else if (frame.heartbeat < last_hb) {
+        faults |= ZENO_HIL_FAULT_HEARTBEAT_LOST;
+    } else if (frame.heartbeat == last_hb) {
+        if (missed_hb < UINT32_MAX) {
+            missed_hb++;
+        }
+        if (missed_hb > shm->max_missed_heartbeats) {
+            faults |= ZENO_HIL_FAULT_HEARTBEAT_LOST;
+        }
+    } else {
+        missed_hb = 0U;
+    }
+
+    if (faults != ZENO_HIL_FAULT_NONE) {
+        return RtFrameShm_LatchFailClosed(shm, coh, faults, frame.seq, effective_dt_us);
+    }
+
+    /* 7. Avaliação de coerência no kernel Zeno (amostra no instante atual, dt=0) */
+    if (!isfinite(frame.coherence_phi_c) ||
+        !isfinite(frame.coherence_phi_delta) ||
+        frame.coherence_phi_delta <= 0.0 ||
+        frame.coherence_phi_c < 0.0 ||
+        frame.coherence_phi_c > frame.coherence_phi_delta) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_ZENO_VETO, frame.seq, effective_dt_us);
+    }
+    double frame_ratio = frame.coherence_phi_c / frame.coherence_phi_delta;
+    if (!isfinite(frame_ratio) || frame_ratio < 0.0 || frame_ratio > 1.0) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_ZENO_VETO, frame.seq, effective_dt_us);
+    }
+    CoherenceState frame_coh = {
+        .phi_c = frame.coherence_phi_c,
+        .phi_delta = frame.coherence_phi_delta,
+        .ratio = frame_ratio,
+        .entropy = 1.0 - frame_ratio
+    };
+
+    ZenoMeasureOutcome outcome = Zeno_MeasureDetailed(zeno, &frame_coh, 0U);
+    if (outcome == ZENO_MEASURE_CONTENDED) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_CONTENDED, frame.seq, effective_dt_us);
+    }
+    if (outcome != ZENO_MEASURE_OK || Zeno_IsWatchdogTripped(zeno)) {
+        return RtFrameShm_LatchFailClosed(shm, coh, ZENO_HIL_FAULT_ZENO_VETO, frame.seq, effective_dt_us);
+    }
+
+    /* Ciclo aprovado: persiste progresso monotônico e emite veredito */
+    SAFETY_ATOMIC_STORE_U64(&shm->last_seq, frame.seq);
+    SAFETY_ATOMIC_STORE_U64(&shm->last_timestamp_us, frame.timestamp_us);
+    SAFETY_ATOMIC_STORE_U32(&shm->last_heartbeat, frame.heartbeat);
+    SAFETY_ATOMIC_STORE_U32(&shm->missed_heartbeats, missed_hb);
+    SAFETY_ATOMIC_STORE_U32(&shm->fault_flags, ZENO_HIL_FAULT_NONE);
+    *coh = frame_coh;
+
+    ZenoHilVerdict final_verdict = (frame.brake_state == (uint32_t)ZENO_BRAKE_ENGAGED_SAFE)
+        ? ZENO_HIL_VERDICT_DEENERGIZE
+        : ZENO_HIL_VERDICT_ALLOW;
+    SAFETY_ATOMIC_STORE_U32(&shm->verdict, (uint32_t)final_verdict);
+
+    ZenoHilCycleResult ok_res = {
+        .verdict = final_verdict,
+        .fault_flags = ZENO_HIL_FAULT_NONE,
+        .seq = frame.seq,
+        .dt_us = effective_dt_us,
+        .deenergized = false
+    };
+    return ok_res;
 }
 
 /* ==========================================================================
@@ -1506,6 +1817,82 @@ void test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention(void) {
     printf("✅ test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention PASSED\n");
 }
 
+static RtFrameSlot make_valid_hil_frame(uint64_t seq,
+                                        uint64_t timestamp_us,
+                                        int32_t torque_a,
+                                        int32_t torque_b,
+                                        uint32_t brake_state,
+                                        uint32_t heartbeat,
+                                        double phi_c) {
+    RtFrameSlot slot;
+    memset(&slot, 0, sizeof(slot));
+    slot.seq = seq;
+    slot.timestamp_us = timestamp_us;
+    slot.torque_ch_a_mnm = torque_a;
+    slot.torque_ch_b_mnm = torque_b;
+    slot.brake_state = brake_state;
+    slot.heartbeat = heartbeat;
+    slot.coherence_phi_c = phi_c;
+    slot.coherence_phi_delta = 1.0;
+    slot.flags = 0U;
+    slot.reserved = 0ULL;
+    slot.checksum = RtFrameSlot_ComputeChecksum(&slot);
+    return slot;
+}
+
+void test_zeno_hil_shm_1khz_nominal_and_faults(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+    RtFrameShm shm;
+
+    /* Inicialização rejeita orçamento > 1000 us e parâmetros inválidos */
+    assert(RtFrameShm_Init(NULL, 1000U, 250, 0U) == false);
+    assert(RtFrameShm_Init(&shm, 0U, 250, 0U) == false);
+    assert(RtFrameShm_Init(&shm, 1001U, 250, 0U) == false);
+    assert(RtFrameShm_Init(&shm, 1000U, -1, 0U) == false);
+    assert(RtFrameShm_Init(&shm, 1000U, 250, 0U) == true);
+    assert(SAFETY_ATOMIC_LOAD_U32(&shm.verdict) == (uint32_t)ZENO_HIL_VERDICT_DEENERGIZE);
+
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+
+    /* Ciclo nominal 1 kHz (32 frames cobrindo 2 voltas completas no ring-buffer de 16 slots) */
+    uint64_t ts = 10000ULL;
+    for (uint64_t seq = 1ULL; seq <= 32ULL; seq++) {
+        RtFrameSlot f = make_valid_hil_frame(
+            seq, ts, 12000, 12050, (uint32_t)ZENO_BRAKE_RELEASED, (uint32_t)seq, 0.80);
+        assert(RtFrameShm_Publish(&shm, &f) == true);
+        ZenoHilCycleResult res = Zeno_ProcessHilCycle(&zeno, &coh, &shm, ts + 250ULL);
+        assert(res.verdict == ZENO_HIL_VERDICT_ALLOW);
+        assert(res.fault_flags == ZENO_HIL_FAULT_NONE);
+        assert(res.deenergized == false);
+        assert(res.seq == seq);
+        assert(res.dt_us <= ZENO_HIL_CYCLE_BUDGET_US);
+        ts += 1000ULL;
+    }
+    assert(SAFETY_ATOMIC_LOAD_U64(&shm.processed_frames) == 32ULL);
+    assert(SAFETY_ATOMIC_LOAD_U64(&shm.vetoed_frames) == 0ULL);
+
+    /* Violação de orçamento 1 kHz (atraso 1001 us) dispara desenergização fail-closed e trava latch */
+    RtFrameSlot late = make_valid_hil_frame(
+        33ULL, ts + 1ULL, 12000, 12000, (uint32_t)ZENO_BRAKE_RELEASED, 33U, 0.80);
+    assert(RtFrameShm_Publish(&shm, &late) == true);
+    ZenoHilCycleResult late_res = Zeno_ProcessHilCycle(&zeno, &coh, &shm, ts + 100ULL);
+    assert(late_res.verdict == ZENO_HIL_VERDICT_DEENERGIZE);
+    assert((late_res.fault_flags & ZENO_HIL_FAULT_BUDGET_EXCEEDED) != 0U);
+    assert(late_res.deenergized == true);
+    assert(coh.ratio == 0.0 && coh.entropy == 1.0);
+
+    /* Frame válido subsequente permanece desenergizado (latch persistente fail-closed) */
+    RtFrameSlot after = make_valid_hil_frame(
+        34ULL, ts + 500ULL, 12000, 12000, (uint32_t)ZENO_BRAKE_RELEASED, 34U, 0.85);
+    assert(RtFrameShm_Publish(&shm, &after) == true);
+    ZenoHilCycleResult latched = Zeno_ProcessHilCycle(&zeno, &coh, &shm, ts + 600ULL);
+    assert(latched.verdict == ZENO_HIL_VERDICT_DEENERGIZE);
+    assert(latched.deenergized == true);
+
+    printf("✅ test_zeno_hil_shm_1khz_nominal_and_faults PASSED\n");
+}
+
 int main(void) {
     printf("=== ZENO VETO UNIT TESTS ===\n");
     test_zeno_init();
@@ -1534,6 +1921,7 @@ int main(void) {
     test_measure_returns_true_on_exact_watchdog_trip_cycle();
     test_continue_cycles_fails_closed_when_reentrant_processing_busy();
     test_zeno_evaluate_veto_and_bridge_fail_closed_under_contention();
+    test_zeno_hil_shm_1khz_nominal_and_faults();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

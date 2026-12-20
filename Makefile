@@ -85,10 +85,14 @@ test-safety: $(SAFETY_LIB) $(SAFETY_SHARED_LIB) safety-check-headers
 		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
 		arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
 		$(SAFETY_LIB) -o /tmp/test_bridge $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) \
+		crates/arkhe-safety-kernels-sys/tests/aae6_1khz_budget.c \
+		$(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_aae6_1khz_budget $(LDLIBS)
 	/tmp/test_zeno
 	/tmp/test_obs
 	/tmp/test_metatron
 	/tmp/test_bridge
+	/tmp/test_aae6_1khz_budget
 
 test-safety-tsan:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
@@ -103,4 +107,4 @@ test-safety-tsan:
 	/tmp/test_session_tsan
 
 clean-safety:
-	rm -f $(SAFETY_LIB) $(SAFETY_SHARED_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_obs_tsan /tmp/test_zeno_tsan /tmp/test_session_tsan
+	rm -f $(SAFETY_LIB) $(SAFETY_SHARED_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_aae6_1khz_budget /tmp/test_obs_tsan /tmp/test_zeno_tsan /tmp/test_session_tsan

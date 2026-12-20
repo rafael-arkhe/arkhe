@@ -143,7 +143,7 @@
 
 .ent-button.secondary {
   background: var(--arkhe-surface-lowest);
-  border-color: var(--arkhe-outline-variant);
+  border-color: var(--arkhe-outline);
   color: var(--arkhe-on-surface);
 }
 
@@ -688,7 +688,7 @@
 
 .ent-choice.selected {
   border-color: var(--arkhe-primary-container);
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
 }
 
 .ent-choice input {
@@ -828,7 +828,7 @@
 }
 
 .ent-info {
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
   border-left: 3px solid var(--arkhe-primary-container);
   border-radius: 6px;
   padding: 14px 16px;
@@ -888,7 +888,7 @@
   align-items: center;
   gap: 14px;
   padding: 18px;
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
   border: 1px solid var(--arkhe-primary-fixed-dim);
   border-radius: 8px;
   margin-bottom: 18px;
@@ -1091,6 +1091,6 @@
   }
   .ent-panel {
     break-inside: avoid;
-    border-color: #cbd5e1;
+    border-color: var(--arkhe-outline);
   }
 }

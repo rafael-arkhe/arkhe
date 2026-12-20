@@ -213,7 +213,7 @@
 }
 
 .gov-secondary {
-  border: 1px solid var(--arkhe-outline-variant);
+  border: 1px solid var(--arkhe-outline);
   background: var(--arkhe-surface-lowest);
   color: var(--arkhe-on-surface);
 }
@@ -554,7 +554,7 @@
   place-items: center;
   padding: 7px;
   background: var(--arkhe-surface-lowest);
-  border: 1px solid var(--arkhe-outline-variant);
+  border: 1px solid var(--arkhe-outline);
   border-radius: var(--radius-sm);
   color: var(--arkhe-on-surface-variant);
   cursor: pointer;
@@ -616,6 +616,7 @@
 .gov-filters > label:focus-within {
   outline: 3px solid var(--arkhe-focus-ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--arkhe-focus-halo);
 }
 
 .gov-filters input {
@@ -727,7 +728,7 @@
 
 .gov-note {
   padding: 14px 16px;
-  background: #f0f5ff;
+  background: var(--arkhe-accent-tint);
   border: 1px solid var(--arkhe-primary-fixed);
   border-radius: var(--radius-md);
   font-size: 13px;
@@ -1334,7 +1335,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border: 1px solid var(--arkhe-outline-variant);
+  border: 1px solid var(--arkhe-outline);
   border-radius: var(--radius-sm);
   background: var(--arkhe-surface-lowest);
   color: var(--arkhe-on-surface);
