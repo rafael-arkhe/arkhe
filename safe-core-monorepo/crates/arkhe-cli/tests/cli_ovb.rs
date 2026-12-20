@@ -500,7 +500,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
         ])
         .output()
         .expect("run missing verify-ovb pt-BR");
-    assert_eq!(err_pt.status.code(), Some(2));
+    assert_eq!(err_pt.status.code(), Some(3));
     let pt_stderr = String::from_utf8_lossy(&err_pt.stderr);
     assert!(
         pt_stderr.contains("não foi possível ler o pacote"),
@@ -516,7 +516,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
         ])
         .output()
         .expect("run missing verify-ovb en-US");
-    assert_eq!(err_en.status.code(), Some(2));
+    assert_eq!(err_en.status.code(), Some(3));
     let en_stderr = String::from_utf8_lossy(&err_en.stderr);
     assert!(
         en_stderr.contains("could not read bundle"),

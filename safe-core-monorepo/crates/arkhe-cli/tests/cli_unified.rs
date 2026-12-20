@@ -237,11 +237,14 @@ fn missing_oracle_helper_returns_structured_json_error_when_json_flag_set() {
         .env("ARKHE_LANG", "en-US")
         .output()
         .expect("run arkhe oracle with missing helper");
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(3));
     let parsed: serde_json::Value =
         serde_json::from_slice(&out.stderr).expect("parse structured json error");
+    assert_eq!(parsed["schema_version"], "arkhe.cli.v1");
     assert_eq!(parsed["ok"], false);
-    assert!(parsed["error"]
+    assert_eq!(parsed["exit_code"], 3);
+    assert_eq!(parsed["error_code"], "HELPER_EXECUTION_FAILED");
+    assert!(parsed["message"]
         .as_str()
         .unwrap_or("")
         .contains("could not execute"));
@@ -788,14 +791,14 @@ fn trust_root_inspect_list_and_add_manage_local_keys_and_profiles() {
     let dir = tempfile::tempdir().expect("tempdir");
     let arkhe_home = dir.path().join("arkhe-home-missing");
 
-    // 1. Missing $ARKHE_HOME / trusted_root.json: inspect fails with clear localized message
+    // 1. Missing $ARKHE_HOME / trusted_root.json: inspect fails with clear localized message (exit 3)
     let inspect_missing_pt = Command::new(arkhe_bin())
         .args(["trust-root", "inspect"])
         .env("ARKHE_HOME", &arkhe_home)
         .env("ARKHE_LANG", "pt-BR")
         .output()
         .expect("run trust-root inspect (missing, pt-BR)");
-    assert_eq!(inspect_missing_pt.status.code(), Some(2));
+    assert_eq!(inspect_missing_pt.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&inspect_missing_pt.stderr)
         .contains("nenhum trust root encontrado"));
 
@@ -805,11 +808,14 @@ fn trust_root_inspect_list_and_add_manage_local_keys_and_profiles() {
         .env("ARKHE_LANG", "en-US")
         .output()
         .expect("run trust-root inspect --json (missing)");
-    assert_eq!(inspect_missing_json.status.code(), Some(2));
+    assert_eq!(inspect_missing_json.status.code(), Some(3));
     let missing_err_json: serde_json::Value =
         serde_json::from_slice(&inspect_missing_json.stderr).expect("parse missing inspect json");
+    assert_eq!(missing_err_json["schema_version"], "arkhe.cli.v1");
     assert_eq!(missing_err_json["ok"], false);
-    assert!(missing_err_json["error"]
+    assert_eq!(missing_err_json["exit_code"], 3);
+    assert_eq!(missing_err_json["error_code"], "FILE_NOT_FOUND");
+    assert!(missing_err_json["message"]
         .as_str()
         .unwrap_or("")
         .contains("no trust root found"));
@@ -1243,7 +1249,7 @@ fn trust_root_remove_and_use_rotate_keys_and_switch_profiles() {
         .env("ARKHE_LANG", "en-US")
         .output()
         .expect("run trust-root use missing");
-    assert_eq!(use_missing.status.code(), Some(2));
+    assert_eq!(use_missing.status.code(), Some(3));
     assert!(
         String::from_utf8_lossy(&use_missing.stderr).contains("profile `nonexistent` not found")
     );
@@ -1439,4 +1445,246 @@ fn test_keygen_allows_overwrite_with_force() {
         let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "overwritten private key must keep mode 0600");
     }
+}
+
+#[test]
+fn cli_json_errors_return_stable_error_code_and_exit_code() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let arkhe_home = dir.path().join("arkhe-home");
+    let key_path = dir.path().join("signer.key");
+    let pub_path = dir.path().join("signer.pub");
+    let artifact_path = dir.path().join("artifact.bin");
+    let valid_ovb = dir.path().join("valid.ovb");
+    let tampered_ovb = dir.path().join("tampered.ovb");
+    let packed_ovb = dir.path().join("packed.ovb");
+    let trust_root_path = dir.path().join("trust_root.json");
+
+    fs::write(&artifact_path, b"arkhe-json-contract-test-payload").expect("write artifact");
+
+    // 1. Argumento inválido com `--json` -> exit 2 + CliJsonEnvelope válido (INVALID_ARGUMENTS)
+    let invalid_flag = Command::new(arkhe_bin())
+        .args(["verify", "ovb", "--flag-inexistente", "--json"])
+        .output()
+        .expect("run verify ovb with unknown flag and --json");
+    assert_eq!(invalid_flag.status.code(), Some(2));
+    let invalid_flag_json: serde_json::Value = serde_json::from_slice(&invalid_flag.stderr)
+        .expect("invalid flag with --json must emit valid JSON on stderr");
+    assert_eq!(invalid_flag_json["schema_version"], "arkhe.cli.v1");
+    assert_eq!(invalid_flag_json["ok"], false);
+    assert_eq!(invalid_flag_json["exit_code"], 2);
+    assert_eq!(invalid_flag_json["error_code"], "INVALID_ARGUMENTS");
+    assert!(
+        !invalid_flag_json["message"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty(),
+        "message must be non-empty"
+    );
+
+    let missing_required = Command::new(arkhe_bin())
+        .args(["keygen", "--json"])
+        .output()
+        .expect("run keygen missing required args with --json");
+    assert_eq!(missing_required.status.code(), Some(2));
+    let missing_req_json: serde_json::Value = serde_json::from_slice(&missing_required.stderr)
+        .expect("missing required arg with --json must emit valid JSON on stderr");
+    assert_eq!(missing_req_json["schema_version"], "arkhe.cli.v1");
+    assert_eq!(missing_req_json["ok"], false);
+    assert_eq!(missing_req_json["exit_code"], 2);
+    assert_eq!(missing_req_json["error_code"], "INVALID_ARGUMENTS");
+
+    // 2. Suporte a `--json` em subcomandos críticos (`keygen`, `init`, `export-ovb`, `pack-ovb`,
+    //    `tamper-ovb`, `verify blake3`, `verify sha256`, `verify info`, `trust-root add/remove`)
+    let keygen_out = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run keygen --json");
+    assert_eq!(keygen_out.status.code(), Some(0));
+    let keygen_json: serde_json::Value =
+        serde_json::from_slice(&keygen_out.stdout).expect("parse keygen --json");
+    assert_eq!(keygen_json["schema_version"], "arkhe.cli.v1");
+    assert_eq!(keygen_json["ok"], true);
+    assert_eq!(keygen_json["exit_code"], 0);
+    assert!(keygen_json["data"]["fingerprint"].is_string());
+
+    let init_out = Command::new(arkhe_bin())
+        .args(["init", "--public-key", pub_path.to_str().unwrap(), "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run init --json");
+    assert_eq!(init_out.status.code(), Some(0));
+    let init_json: serde_json::Value =
+        serde_json::from_slice(&init_out.stdout).expect("parse init --json");
+    assert_eq!(init_json["ok"], true);
+    assert_eq!(init_json["exit_code"], 0);
+    assert_eq!(init_json["data"]["key_count"], 1);
+
+    let pub_hex = fs::read_to_string(&pub_path)
+        .expect("read pub")
+        .trim()
+        .to_string();
+    fs::write(&trust_root_path, format!("[\"{pub_hex}\"]")).expect("write trust root");
+
+    let export_out = Command::new(arkhe_bin())
+        .args([
+            "export-ovb",
+            "--artifact",
+            artifact_path.to_str().unwrap(),
+            "--signer",
+            &format!("file:{}", key_path.display()),
+            "--output",
+            valid_ovb.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run export-ovb --json");
+    assert_eq!(
+        export_out.status.code(),
+        Some(0),
+        "export-ovb --json failed: {}",
+        String::from_utf8_lossy(&export_out.stderr)
+    );
+    let export_json: serde_json::Value =
+        serde_json::from_slice(&export_out.stdout).expect("parse export-ovb --json");
+    assert_eq!(export_json["ok"], true);
+    assert_eq!(export_json["exit_code"], 0);
+    assert!(export_json["data"]["bundle_id"].is_string());
+
+    let raw_key_path = dir.path().join("raw-signing.key");
+    let raw_sk = arkhe_verify_wasm::pqc::deterministic_mldsa65_secret_key_bytes(2026);
+    fs::write(&raw_key_path, raw_sk).expect("write raw signing key");
+
+    let pack_out = Command::new(arkhe_bin())
+        .args([
+            "pack-ovb",
+            "--artifact",
+            artifact_path.to_str().unwrap(),
+            "--signing-key",
+            raw_key_path.to_str().unwrap(),
+            "--output",
+            packed_ovb.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run pack-ovb --json");
+    assert_eq!(
+        pack_out.status.code(),
+        Some(0),
+        "pack-ovb --json failed: {}",
+        String::from_utf8_lossy(&pack_out.stderr)
+    );
+    let pack_json: serde_json::Value =
+        serde_json::from_slice(&pack_out.stdout).expect("parse pack-ovb --json");
+    assert_eq!(pack_json["ok"], true);
+    assert_eq!(pack_json["exit_code"], 0);
+
+    let tamper_out = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "tamper-ovb",
+            valid_ovb.to_str().unwrap(),
+            "--output",
+            tampered_ovb.to_str().unwrap(),
+            "--receipt",
+            "1",
+            "--json",
+        ])
+        .output()
+        .expect("run tamper-ovb --json");
+    assert_eq!(tamper_out.status.code(), Some(0));
+    let tamper_json: serde_json::Value =
+        serde_json::from_slice(&tamper_out.stdout).expect("parse tamper-ovb --json");
+    assert_eq!(tamper_json["ok"], true);
+    assert_eq!(tamper_json["data"]["receipt"], 1);
+
+    for hash_cmd in ["blake3", "sha256"] {
+        let out = Command::new(arkhe_bin())
+            .args([
+                "verify",
+                hash_cmd,
+                artifact_path.to_str().unwrap(),
+                "--json",
+            ])
+            .output()
+            .expect("run hash --json");
+        assert_eq!(out.status.code(), Some(0));
+        let val: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("parse hash --json");
+        assert_eq!(val["ok"], true);
+        assert_eq!(val["data"]["algorithm"], hash_cmd);
+        assert_eq!(val["data"]["digest"].as_str().unwrap_or("").len(), 64);
+    }
+
+    let info_out = Command::new(arkhe_bin())
+        .args(["verify", "info", "--json"])
+        .output()
+        .expect("run verify info --json");
+    assert_eq!(info_out.status.code(), Some(0));
+    let info_json: serde_json::Value =
+        serde_json::from_slice(&info_out.stdout).expect("parse verify info --json");
+    assert_eq!(info_json["ok"], true);
+    assert!(info_json["data"]["version"].is_string());
+
+    // 3. Falha de verificação com `--json` -> exit 1 + error_code VERIFICATION_FAILED
+    let verify_fail = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            tampered_ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run verify ovb on tampered bundle with --json");
+    assert_eq!(verify_fail.status.code(), Some(1));
+    let report_json: serde_json::Value =
+        serde_json::from_slice(&verify_fail.stdout).expect("parse failed verification stdout");
+    assert_eq!(report_json["ok"], false);
+    let fail_env: serde_json::Value = serde_json::from_slice(&verify_fail.stderr)
+        .expect("parse failed verification stderr envelope");
+    assert_eq!(fail_env["schema_version"], "arkhe.cli.v1");
+    assert_eq!(fail_env["ok"], false);
+    assert_eq!(fail_env["exit_code"], 1);
+    assert_eq!(fail_env["error_code"], "VERIFICATION_FAILED");
+
+    // 4. Arquivo inexistente com `--json` -> exit 3 + error_code FILE_NOT_FOUND
+    let missing_file = dir.path().join("nao-existe.ovb");
+    let verify_missing = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            missing_file.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run verify ovb on missing file with --json");
+    assert_eq!(verify_missing.status.code(), Some(3));
+    let missing_env: serde_json::Value =
+        serde_json::from_slice(&verify_missing.stderr).expect("parse missing file stderr envelope");
+    assert_eq!(missing_env["schema_version"], "arkhe.cli.v1");
+    assert_eq!(missing_env["ok"], false);
+    assert_eq!(missing_env["exit_code"], 3);
+    assert_eq!(missing_env["error_code"], "FILE_NOT_FOUND");
+
+    let blake3_missing = Command::new(arkhe_bin())
+        .args(["verify", "blake3", missing_file.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run verify blake3 on missing file with --json");
+    assert_eq!(blake3_missing.status.code(), Some(3));
+    let blake3_env: serde_json::Value = serde_json::from_slice(&blake3_missing.stderr)
+        .expect("parse blake3 missing file stderr envelope");
+    assert_eq!(blake3_env["schema_version"], "arkhe.cli.v1");
+    assert_eq!(blake3_env["ok"], false);
+    assert_eq!(blake3_env["exit_code"], 3);
+    assert_eq!(blake3_env["error_code"], "FILE_NOT_FOUND");
 }

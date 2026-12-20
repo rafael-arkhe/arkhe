@@ -309,7 +309,7 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
     assert_eq!(first["ok"], true);
     assert_eq!(second["ok"], false);
 
-    // 4. Um pacote ausente -> exit 2
+    // 4. Um pacote ausente -> exit 3 (erro de I/O)
     let missing = Command::new(arkhe_bin())
         .args([
             "verify-ovb",
@@ -320,7 +320,7 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
         ])
         .output()
         .expect("verify-ovb missing");
-    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(missing.status.code(), Some(3));
 
     // 5. verify-release e verify-custody também aceitam múltiplos pacotes sequencialmente
     for subcmd in ["verify-release", "verify-custody"] {
