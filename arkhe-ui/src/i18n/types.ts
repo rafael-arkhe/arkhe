@@ -1036,6 +1036,8 @@ export interface MessageCatalog {
       readonly savePermanentlyButton: string;
       readonly switchBackButton: string;
       readonly sessionScopeNote: string;
+      readonly exploratoryVerdictOrigin: string;
+      readonly signedPreregVerdictOrigin: string;
     };
     readonly drawer: {
       readonly title: string;

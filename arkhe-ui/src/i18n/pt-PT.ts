@@ -1315,6 +1315,8 @@ export const PT_PT: MessageCatalog = {
       savePermanentlyButton: 'Guardar permanentemente',
       switchBackButton: 'Voltar ao anterior',
       sessionScopeNote: 'Activo em todos os separadores de verificação da aplicação nesta sessão.',
+      exploratoryVerdictOrigin: 'Exploratório / Não Assinado',
+      signedPreregVerdictOrigin: 'Pré-registado Assinado',
     },
     drawer: {
       title: 'Perfis de Raiz de Confiança',

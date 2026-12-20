@@ -1287,6 +1287,8 @@ export const EN: MessageCatalog = {
       savePermanentlyButton: 'Save permanently',
       switchBackButton: 'Switch back',
       sessionScopeNote: 'Active across desktop verification tabs for this session.',
+      exploratoryVerdictOrigin: 'Exploratory / Unsigned',
+      signedPreregVerdictOrigin: 'Signed Pre-registered',
     },
     drawer: {
       title: 'Trust Root Profiles',
