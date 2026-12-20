@@ -236,6 +236,7 @@ pub struct PrimordialState {
     pub was_awake: bool,
     pub is_processing: u8,
     pub seq: u32,
+    pub envelope: ObservadorOperationalEnvelope,
     pub history: [ObservadorHistoryEntry; OBSERVADOR_MAX_HISTORY],
     pub history_ptr: u32,
 }
@@ -323,6 +324,10 @@ pub mod ffi {
             prev_time_ms: f64,
         ) -> bool;
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
+        pub fn ObservadorPrimordial_InitWithEnvelope(
+            obs: *mut PrimordialState,
+            envelope: *const ObservadorOperationalEnvelope,
+        ) -> bool;
         pub fn ObservadorPrimordial_Observe(
             obs: *mut PrimordialState,
             state: *const CoherenceState,
@@ -492,6 +497,7 @@ impl SafetyKernelSession {
                 was_awake: false,
                 is_processing: 0,
                 seq: 0,
+                envelope: ObservadorOperationalEnvelope::canonical_default(),
                 history: [ObservadorHistoryEntry {
                     time: 0.0,
                     phi_c: 0.0,
@@ -596,6 +602,7 @@ impl PrimordialObserver {
             was_awake: false,
             is_processing: 0,
             seq: 0,
+            envelope: ObservadorOperationalEnvelope::canonical_default(),
             history: [ObservadorHistoryEntry {
                 time: 0.0,
                 phi_c: 0.0,
@@ -757,7 +764,7 @@ mod tests {
     fn c_struct_sizes_match_abi() {
         assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
-        assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
+        assert_eq!(std::mem::size_of::<PrimordialState>(), 41064);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
         assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
             ffi::SafetyKernelSession_Size()
