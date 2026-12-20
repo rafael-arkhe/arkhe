@@ -179,7 +179,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb">
+        <TabPanel value="ovb" keepMounted={false}>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -188,7 +188,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
-        <TabPanel value="gguf">
+        <TabPanel value="gguf" keepMounted={false}>
           <Suspense fallback={tabLoadingFallback}>
             <GgufWorkbenchView
               models={ggufSession.models}
@@ -205,7 +205,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="legacy-json">
+        <TabPanel value="legacy-json" keepMounted={false}>
           <Suspense fallback={tabLoadingFallback}>
             <LegacyAttestationPanel
               wasm={wasm}
