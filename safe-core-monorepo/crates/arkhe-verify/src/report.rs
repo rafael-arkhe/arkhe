@@ -15,7 +15,7 @@
 //! [`crate::RekorError`], para o que **impede** a verificação de acontecer
 //! (rede, resposta, formato).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// O veredito de `verify_blake3`: o digest calculado e o declarado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -123,6 +123,53 @@ pub struct QuorumReport {
     /// O limiar pedido pelo chamador.
     pub required: u32,
     /// A causa da falha, ou `None` se passou.
+    pub error: Option<String>,
+}
+
+/// Entrada para verificação do vínculo formal (`formal_commit_hash` e artefato
+/// Lean) de um pacote de replicação independente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicationBindingInput {
+    /// Hash hexadecimal de 40 caracteres do commit formal esperado pelo manifesto.
+    pub expected_formal_commit_hash: String,
+    /// Hash hexadecimal de 40 caracteres do commit formal declarado no pacote ou recibo.
+    pub bundle_formal_commit_hash: String,
+    /// Digest SHA-256 hexadecimal (64 caracteres) esperado para o artefato Lean.
+    pub expected_lean_artifact_sha256: String,
+    /// Digest SHA-256 hexadecimal (64 caracteres) declarado no pacote para o artefato Lean.
+    pub bundle_lean_artifact_sha256: String,
+    /// Bytes opcionais do artefato Lean; quando fornecidos, seu SHA-256 é recalculado
+    /// via `arkhe-verify-wasm` e deve coincidir com os digests esperado e declarado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lean_artifact_bytes: Option<Vec<u8>>,
+}
+
+/// O veredito de `verify_replication_bundle`: vínculo entre `formal_commit_hash`
+/// e o digest SHA-256 do artefato Lean em um pacote de replicação independente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicationBindingReport {
+    /// `true` somente quando `formal_commit_hash` e `lean_artifact_sha256` são
+    /// válidos (não vazios, formato hex exato) e coincidem com o manifesto esperado
+    /// (incluindo o digest recalculado de `lean_artifact_bytes`, se fornecido).
+    pub ok: bool,
+    /// `true` se o `formal_commit_hash` do pacote é hex de 40 caracteres e coincide
+    /// exatamente com o esperado.
+    pub formal_commit_matched: bool,
+    /// `true` se o `lean_artifact_sha256` do pacote (e os bytes, quando presentes)
+    /// é SHA-256 hex de 64 caracteres e coincide com o esperado.
+    pub lean_artifact_matched: bool,
+    /// Commit formal esperado pelo manifesto, como veio.
+    pub expected_formal_commit_hash: String,
+    /// Commit formal declarado no pacote, como veio.
+    pub bundle_formal_commit_hash: String,
+    /// SHA-256 do artefato Lean esperado pelo manifesto, como veio.
+    pub expected_lean_artifact_sha256: String,
+    /// SHA-256 do artefato Lean declarado no pacote, como veio.
+    pub bundle_lean_artifact_sha256: String,
+    /// SHA-256 calculado a partir de `lean_artifact_bytes`, quando fornecidos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computed_lean_artifact_sha256: Option<String>,
+    /// A causa explícita da falha, ou `None` se passou.
     pub error: Option<String>,
 }
 
