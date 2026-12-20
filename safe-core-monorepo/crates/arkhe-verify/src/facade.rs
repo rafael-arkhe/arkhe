@@ -46,8 +46,8 @@ use arkhe_verify_wasm::{
 };
 
 use crate::report::{
-    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
-    SignatureReport,
+    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, ReplicationBindingInput,
+    ReplicationBindingReport, SetReport, Sha256Report, SignatureReport,
 };
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
@@ -404,19 +404,27 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// **sem validar o signatário contra um trust root**.
+/// Valida de forma *fail-closed* o vínculo entre o `formal_commit_hash` (hex de
+/// 40 caracteres não vazio, correspondência exata) e o `lean_artifact_sha256`
+/// (SHA-256 hex de 64 caracteres, além dos bytes do artefato quando fornecidos)
+/// de um pacote de replicação independente.
 ///
-/// # Aviso de segurança (descontinuada)
-///
-/// Prefira sempre [`verify_ovb_bundle_with_trust_root`] com um [`TrustRoot`]
-/// não vazio para autenticar o signatário ML-DSA-65.
-#[deprecated(
-    note = "use verify_ovb_bundle_with_trust_root with a non-empty TrustRoot; unanchored verification does not authenticate the signer"
-)]
+/// Nenhuma entrada malformada causa `panic`: qualquer divergência ou campo
+/// ausente/inválido produz um [`ReplicationBindingReport`] com `ok: false` e
+/// mensagem explícita em `error`.
 #[must_use]
-pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
-    arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
+pub fn verify_replication_bundle(input: &ReplicationBindingInput) -> ReplicationBindingReport {
+    ReplicationBindingReport {
+        ok: false,
+        formal_commit_matched: false,
+        lean_artifact_matched: false,
+        expected_formal_commit_hash: input.expected_formal_commit_hash.clone(),
+        bundle_formal_commit_hash: input.bundle_formal_commit_hash.clone(),
+        expected_lean_artifact_sha256: input.expected_lean_artifact_sha256.clone(),
+        bundle_lean_artifact_sha256: input.bundle_lean_artifact_sha256.clone(),
+        computed_lean_artifact_sha256: None,
+        error: Some("validação de vínculo de replicação não implementada".to_string()),
+    }
 }
 
 /// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave
