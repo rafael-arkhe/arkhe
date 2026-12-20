@@ -6,7 +6,8 @@ import { cn } from '../../lib/cn';
 export const selectVariants = cva(
   [
     'rounded-control border bg-control text-fg font-medium',
-    'transition-colors',
+    'transition-colors duration-[var(--motion-duration-instant)] ease-[var(--motion-ease-standard)]',
+    'hover:border-border-control-strong',
     'focus-ring',
     'aria-invalid:border-danger aria-invalid:outline-danger',
     'disabled:cursor-not-allowed disabled:opacity-50',

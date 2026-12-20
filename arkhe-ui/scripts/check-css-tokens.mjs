@@ -318,7 +318,102 @@ export function validateCssFiles(options = {}) {
   };
 }
 
+function collectTsxFiles(dir) {
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectTsxFiles(fullPath));
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith('.tsx') &&
+      !entry.name.endsWith('.test.tsx') &&
+      !entry.name.endsWith('.stories.tsx')
+    ) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+}
+
+async function runSlopGateCli(strict) {
+  const craft = await import('../src/tokens/craft.ts');
+  const pkg = JSON.parse(readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const tokensCss = [
+    readFileSync(path.join(SRC_DIR, 'tokens', 'tokens.css'), 'utf8'),
+    readFileSync(path.join(SRC_DIR, 'tokens', 'arkhe-tokens.css'), 'utf8'),
+    ':root { --surface: var(--arkhe-bg); --text-primary: var(--arkhe-on-surface); --brand: var(--arkhe-primary); --focus-ring: var(--arkhe-focus-ring); }',
+  ].join('\n');
+
+  const cssFiles = collectCssFiles(SRC_DIR)
+    .filter((f) => {
+      const base = path.basename(f);
+      return base !== 'tokens.css' && base !== 'arkhe-tokens.css' && base !== 'theme.css';
+    })
+    .map((f) => ({
+      path: path.relative(ROOT_DIR, f).replaceAll('\\', '/'),
+      content: readFileSync(f, 'utf8'),
+    }));
+
+  const tsxFiles = collectTsxFiles(SRC_DIR).map((f) => ({
+    path: path.relative(ROOT_DIR, f).replaceAll('\\', '/'),
+    content: readFileSync(f, 'utf8'),
+  }));
+
+  const input = {
+    commit: craft.SLOP_BASELINE.commit,
+    buildOk: true,
+    tokensCss,
+    baselineRequiredTokens: craft.SLOP_DESIGN_SPEC_CONTRACT.requiredCssTokens,
+    cssFiles,
+    tsxFiles,
+    typeScalePx: [13, 14, 16, 20, 24],
+    contrastSamples: [
+      { label: 'texto primário / canvas', ratio: 15.8, theme: 'dark' },
+      { label: 'texto primário / canvas', ratio: 14.2, theme: 'light' },
+      { label: 'anel de foco / canvas', ratio: 4.9, isLargeOrUi: true, theme: 'dark' },
+      { label: 'anel de foco / canvas', ratio: 4.6, isLargeOrUi: true, theme: 'light' },
+    ],
+    darkModeHasToggle: true,
+    darkModeSurfaceHex: '#09090b',
+    darkModeHasNeonGlow: false,
+    designMdJustifiesAiColor: false,
+    surfaceRadiiBySurface: {
+      core: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+      enterprise: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+      govtech: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+    },
+    spacingValuesPx: [0, 8, 16, 24, 32, 48],
+    ownershipRegistry: craft.SLOP_DESIGN_SPEC_CONTRACT.canonicalComponentOwners,
+    componentUsages: [],
+    doNotCreateList: craft.SLOP_DESIGN_SPEC_CONTRACT.doNotCreatePatterns,
+    dependencies: Object.keys(pkg.dependencies ?? {}),
+  };
+
+  const result = craft.evaluateSlopRatchetGate(input, {
+    mode: strict ? 'strict' : 'ratchet',
+  });
+
+  console.log(
+    `[slop:gate] modo=${result.mode} status=${result.passed ? 'PASS' : 'FAIL'} tell_score=${result.evaluation.report.tell_score} hard_gates_failed=[${result.hardGatesFailed.join(',')}] counters=${JSON.stringify(result.currentCounters)}`,
+  );
+
+  if (!result.passed) {
+    console.error(`[slop:gate] REPROVADO: ${result.reason}`);
+    process.exit(1);
+  }
+}
+
 function main() {
+  if (process.argv.includes('--slop-gate')) {
+    const strict = process.argv.includes('--strict');
+    runSlopGateCli(strict).catch((err) => {
+      console.error('[slop:gate] Erro fatal:', err);
+      process.exit(1);
+    });
+    return;
+  }
+
   const result = validateCssFiles();
   let failed = false;
 

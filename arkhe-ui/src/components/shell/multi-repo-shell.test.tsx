@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -857,5 +859,118 @@ describe('framework-agnostic Custom Elements', () => {
 
     container.remove();
     secondContainer.remove();
+  });
+
+  it('renders all Custom Elements without assigning ShadowRoot.innerHTML (Trusted Types fail-closed)', () => {
+    registerArkheElements();
+    document.documentElement.setAttribute('data-theme', 'dark');
+
+    const originalDescriptor = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'innerHTML');
+    Object.defineProperty(ShadowRoot.prototype, 'innerHTML', {
+      configurable: true,
+      get() {
+        return originalDescriptor?.get?.call(this) ?? '';
+      },
+      set() {
+        throw new TypeError(
+          "TrustedHTML assignment required: ShadowRoot.innerHTML is forbidden under require-trusted-types-for 'script'",
+        );
+      },
+    });
+
+    const container = document.createElement('div');
+    try {
+      const badge = document.createElement('arkhe-status-badge');
+      badge.setAttribute('status', 'verified');
+      badge.textContent = 'Verificado';
+
+      const bar = document.createElement('arkhe-shell-bar');
+      bar.setAttribute('title', 'Arkhe Preflight');
+      bar.setAttribute('subtitle', 'Verificador');
+
+      const toggle = document.createElement('arkhe-theme-toggle');
+
+      container.append(bar, badge, toggle);
+      document.body.appendChild(container);
+
+      expect(badge.shadowRoot?.querySelector('style')?.textContent).toContain(
+        '--status-verified-bg',
+      );
+      expect(badge.shadowRoot?.querySelector('slot')).not.toBeNull();
+      badge.setAttribute('status', 'error');
+      expect(badge.shadowRoot?.querySelector('style')?.textContent).toContain('--status-error-bg');
+
+      expect(bar.shadowRoot?.querySelector('.title')?.textContent).toBe('Arkhe Preflight');
+      expect(bar.shadowRoot?.querySelector('.subtitle')?.textContent).toBe('Verificador');
+      expect(bar.shadowRoot?.querySelector('slot')).not.toBeNull();
+      bar.setAttribute('title', 'Arkhe Core');
+      expect(bar.shadowRoot?.querySelector('.title')?.textContent).toBe('Arkhe Core');
+
+      const btn = toggle.shadowRoot?.querySelector('button');
+      expect(btn).not.toBeNull();
+      expect(btn?.textContent).toBe('Tema claro');
+      btn?.click();
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    } finally {
+      container.remove();
+      if (originalDescriptor) {
+        Object.defineProperty(ShadowRoot.prototype, 'innerHTML', originalDescriptor);
+      } else {
+        delete (ShadowRoot.prototype as { innerHTML?: unknown }).innerHTML;
+      }
+    }
+  });
+});
+
+describe('arkhe-ui strict CSP and inline-script hygiene', () => {
+  it('removes inline scripts from index.html and enforces strict CSP in index.html and vite.config.app.ts', () => {
+    const uiRoot = resolve(import.meta.dirname, '../../..');
+    const indexHtml = readFileSync(resolve(uiRoot, 'index.html'), 'utf8');
+    const viteConfigApp = readFileSync(resolve(uiRoot, 'vite.config.app.ts'), 'utf8');
+
+    // No inline <script> blocks in index.html
+    const scriptMatches = Array.from(indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi));
+    expect(scriptMatches.length).toBeGreaterThanOrEqual(2);
+    for (const [, attrs, body] of scriptMatches) {
+      expect(attrs, 'every <script> tag in index.html must use an external src').toMatch(
+        /\bsrc=["'][^"']+["']/i,
+      );
+      expect(body.trim(), 'index.html must not contain inline script bodies').toBe('');
+    }
+    expect(indexHtml).toContain('src="/bootstrap-theme.js"');
+    expect(existsSync(resolve(uiRoot, 'public/bootstrap-theme.js'))).toBe(true);
+
+    // Strict CSP meta tag in index.html
+    const cspMetaMatch = indexHtml.match(
+      /<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]+)"[^>]*>/i,
+    );
+    expect(
+      cspMetaMatch,
+      'index.html must declare a Content-Security-Policy meta tag',
+    ).not.toBeNull();
+    const metaCsp = cspMetaMatch?.[1] ?? '';
+    expect(metaCsp).toContain("default-src 'self'");
+    expect(metaCsp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(metaCsp).toContain("script-src-attr 'none'");
+    expect(metaCsp).toContain("worker-src 'self'");
+    expect(metaCsp).toContain("object-src 'none'");
+    expect(metaCsp).toContain("base-uri 'none'");
+    expect(metaCsp).toContain("form-action 'none'");
+    const scriptSrcDirective = metaCsp
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('script-src '));
+    expect(scriptSrcDirective).not.toContain("'unsafe-inline'");
+
+    // Strict security headers in vite.config.app.ts (server & preview)
+    expect(viteConfigApp).toContain('Content-Security-Policy');
+    expect(viteConfigApp).toContain("script-src-attr 'none'");
+    expect(viteConfigApp).toContain("object-src 'none'");
+    expect(viteConfigApp).toContain("base-uri 'none'");
+    expect(viteConfigApp).toContain("worker-src 'self'");
+    expect(viteConfigApp).toContain("frame-ancestors 'none'");
+    expect(viteConfigApp).toContain('X-Content-Type-Options');
+    expect(viteConfigApp).toContain('nosniff');
+    expect(viteConfigApp).toMatch(/preview\s*:\s*\{/);
   });
 });

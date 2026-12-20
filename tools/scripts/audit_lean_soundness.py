@@ -23,12 +23,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -42,7 +44,10 @@ from verify_lake_module_coverage import (  # noqa: E402
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
+DEFAULT_TRUSTED_BASE_MANIFEST = _SCRIPT_DIR / "lean_trusted_base_manifest.json"
+TRUSTED_BASE_SCHEMA_VERSION = 1
+UNSOUND_KERNEL_AXIOMS = frozenset({"sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"})
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(axiom|sorry|admit)\b")
 THEOREM_HEADER_RE = re.compile(
@@ -63,6 +68,19 @@ REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
         "acal_in_memory_confirmado_counterexample",
         "acal_insufficient_seeds_counterexample",
     ),
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "envelope_valid_commit_witness",
+        "envelope_latency_breach_witness",
+        "envelope_timeout_breach_witness",
+        "envelope_quorum_ratio_breach_witness",
+    ),
+}
+
+REQUIRED_THEOREMS: dict[str, tuple[str, ...]] = {
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "envelope_breach_forces_reconciliation_required",
+        "timeout_breach_cannot_commit",
+    ),
 }
 
 REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
@@ -74,6 +92,14 @@ REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
         "Arkhe.AcalTau.acal_claim_valid_witness",
         "Arkhe.AcalTau.acal_in_memory_confirmado_counterexample",
         "Arkhe.AcalTau.acal_insufficient_seeds_counterexample",
+    ),
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "Arkhe.DistributedCommit.envelope_valid_commit_witness",
+        "Arkhe.DistributedCommit.envelope_latency_breach_witness",
+        "Arkhe.DistributedCommit.envelope_timeout_breach_witness",
+        "Arkhe.DistributedCommit.envelope_quorum_ratio_breach_witness",
+        "Arkhe.DistributedCommit.envelope_breach_forces_reconciliation_required",
+        "Arkhe.DistributedCommit.timeout_breach_cannot_commit",
     ),
 }
 
@@ -164,8 +190,9 @@ def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str
     failures: list[str] = []
     for path in files:
         rel = _display_path(path, root)
-        required = REQUIRED_ANTI_VACUITY_WITNESSES.get(rel)
-        if not required:
+        required = REQUIRED_ANTI_VACUITY_WITNESSES.get(rel, ())
+        required_theorems = REQUIRED_THEOREMS.get(rel, ())
+        if not required and not required_theorems:
             continue
 
         raw = path.read_text(encoding="utf-8")
@@ -199,6 +226,10 @@ def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str
                     "assume contradictory 'False' hypothesis"
                 )
 
+        for thm in required_theorems:
+            if thm not in declared:
+                failures.append(f"{rel}: missing required soundness theorem '{thm}'")
+
     return failures
 
 
@@ -231,8 +262,242 @@ def _module_name_for_file(pkg_dir: Path, lean_file: Path) -> str:
     return ".".join(rel.with_suffix("").parts)
 
 
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _validate_axiom_list(raw: Any, label: str) -> tuple[list[str], frozenset[str]]:
+    errors: list[str] = []
+    if not isinstance(raw, list) or not raw:
+        return [f"{label}: must be a non-empty list of Lean kernel axiom names"], frozenset()
+
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or item != item.strip():
+            errors.append(f"{label}: invalid axiom entry {item!r}")
+            continue
+        if item in seen:
+            errors.append(f"{label}: duplicate axiom entry '{item}'")
+            continue
+        if item in UNSOUND_KERNEL_AXIOMS:
+            errors.append(f"{label}: unsound kernel axiom '{item}' is forbidden")
+            continue
+        seen.add(item)
+
+    return errors, frozenset(seen)
+
+
+def load_trusted_base_manifest(manifest_path: Path) -> dict[str, Any]:
+    """Load and parse a Lean trusted base manifest JSON file."""
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{manifest_path}: trusted base manifest root must be a JSON object")
+    return data
+
+
+def load_allowed_axioms_from_manifest(
+    manifest_path: Path = DEFAULT_TRUSTED_BASE_MANIFEST,
+    package_rel: str | None = None,
+) -> frozenset[str]:
+    """Load the closed set of allowed Lean kernel axioms from the canonical manifest."""
+    data = load_trusted_base_manifest(manifest_path)
+    errors, top_allowed = _validate_axiom_list(
+        data.get("allowed_axioms"), f"{manifest_path}: allowed_axioms"
+    )
+    if errors:
+        raise ValueError("; ".join(errors))
+
+    if package_rel is not None:
+        packages = data.get("packages")
+        if isinstance(packages, dict) and package_rel in packages:
+            pkg_entry = packages[package_rel]
+            if isinstance(pkg_entry, dict) and "allowed_axioms" in pkg_entry:
+                pkg_errors, pkg_allowed = _validate_axiom_list(
+                    pkg_entry.get("allowed_axioms"),
+                    f"{manifest_path}: packages.{package_rel}.allowed_axioms",
+                )
+                if pkg_errors:
+                    raise ValueError("; ".join(pkg_errors))
+                uncatalogued = sorted(pkg_allowed - top_allowed)
+                if uncatalogued:
+                    raise ValueError(
+                        f"{manifest_path}: packages.{package_rel}.allowed_axioms contains "
+                        f"uncatalogued axiom(s): {', '.join(uncatalogued)}"
+                    )
+                return pkg_allowed
+
+    return top_allowed
+
+
+def validate_trusted_base_manifest(
+    manifest_path: Path,
+    root: Path = ROOT,
+    target_package: str | None = None,
+) -> tuple[list[str], frozenset[str], list[str]]:
+    """Validate trusted base manifest schema, axiom closure, and file digests.
+
+    Returns ``(errors, resolved_allowed_axioms, verified_packages)``.
+    """
+    if not manifest_path.exists():
+        return [f"Trusted base manifest does not exist: {manifest_path}"], frozenset(), []
+
+    try:
+        data = load_trusted_base_manifest(manifest_path)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        return [f"Failed to parse trusted base manifest {manifest_path}: {exc}"], frozenset(), []
+
+    errors: list[str] = []
+    manifest_label = _display_path(manifest_path, root)
+
+    if data.get("schema_version") != TRUSTED_BASE_SCHEMA_VERSION:
+        errors.append(
+            f"{manifest_label}: unsupported schema_version {data.get('schema_version')!r} "
+            f"(expected {TRUSTED_BASE_SCHEMA_VERSION})"
+        )
+
+    top_ax_errors, top_allowed = _validate_axiom_list(
+        data.get("allowed_axioms"), f"{manifest_label}: allowed_axioms"
+    )
+    errors.extend(top_ax_errors)
+
+    packages = data.get("packages")
+    if not isinstance(packages, dict) or not packages:
+        errors.append(f"{manifest_label}: 'packages' must be a non-empty object")
+        return errors, top_allowed, []
+
+    pkg_allowed_map: dict[str, frozenset[str]] = {}
+    for pkg_name, entry in sorted(packages.items()):
+        prefix = f"{manifest_label}: packages.{pkg_name}"
+        if not isinstance(entry, dict):
+            errors.append(f"{prefix}: entry must be a JSON object")
+            continue
+
+        lean_kernel = entry.get("lean_kernel")
+        if not isinstance(lean_kernel, str) or not lean_kernel.strip():
+            errors.append(f"{prefix}.lean_kernel: must be a non-empty string")
+
+        pkg_ax_errors, pkg_allowed = _validate_axiom_list(
+            entry.get("allowed_axioms"), f"{prefix}.allowed_axioms"
+        )
+        errors.extend(pkg_ax_errors)
+        if not pkg_ax_errors and not top_ax_errors:
+            uncatalogued = sorted(pkg_allowed - top_allowed)
+            if uncatalogued:
+                errors.append(
+                    f"{prefix}.allowed_axioms: uncatalogued axiom(s) not permitted by "
+                    f"top-level allowed_axioms: {', '.join(uncatalogued)}"
+                )
+            missing_from_pkg = sorted(top_allowed - pkg_allowed)
+            if missing_from_pkg:
+                errors.append(
+                    f"{prefix}.allowed_axioms: diverges from top-level allowed_axioms "
+                    f"(missing: {', '.join(missing_from_pkg)})"
+                )
+        pkg_allowed_map[pkg_name] = pkg_allowed
+
+        residual = entry.get("residual_assumptions")
+        if (
+            not isinstance(residual, list)
+            or not residual
+            or any(not isinstance(r, str) or not r.strip() for r in residual)
+        ):
+            errors.append(
+                f"{prefix}.residual_assumptions: must be a non-empty list of non-empty strings"
+            )
+
+        tc_spec = entry.get("lean_toolchain")
+        if not isinstance(tc_spec, dict):
+            errors.append(f"{prefix}.lean_toolchain: must be a JSON object")
+        else:
+            tc_path_str = tc_spec.get("path")
+            tc_expected = tc_spec.get("expected")
+            tc_sha256 = tc_spec.get("sha256")
+            if not isinstance(tc_path_str, str) or not tc_path_str.strip():
+                errors.append(f"{prefix}.lean_toolchain.path: must be a non-empty string")
+            if not isinstance(tc_expected, str) or not tc_expected.strip():
+                errors.append(f"{prefix}.lean_toolchain.expected: must be a non-empty string")
+            elif isinstance(lean_kernel, str) and lean_kernel.strip() != tc_expected.strip():
+                errors.append(
+                    f"{prefix}: lean_kernel '{lean_kernel}' does not match "
+                    f"lean_toolchain.expected '{tc_expected}'"
+                )
+            if not isinstance(tc_sha256, str) or not SHA256_HEX_RE.match(tc_sha256):
+                errors.append(f"{prefix}.lean_toolchain.sha256: must be a 64-char hex SHA-256")
+
+        lm_spec = entry.get("lake_manifest")
+        if not isinstance(lm_spec, dict):
+            errors.append(f"{prefix}.lake_manifest: must be a JSON object")
+        else:
+            lm_path_str = lm_spec.get("path")
+            lm_sha256 = lm_spec.get("sha256")
+            if not isinstance(lm_path_str, str) or not lm_path_str.strip():
+                errors.append(f"{prefix}.lake_manifest.path: must be a non-empty string")
+            if not isinstance(lm_sha256, str) or not SHA256_HEX_RE.match(lm_sha256):
+                errors.append(f"{prefix}.lake_manifest.sha256: must be a 64-char hex SHA-256")
+
+    if target_package is not None and target_package in packages:
+        packages_to_verify = [target_package]
+        resolved_allowed = pkg_allowed_map.get(target_package, top_allowed)
+    else:
+        packages_to_verify = sorted(packages.keys())
+        resolved_allowed = top_allowed
+
+    verified_packages: list[str] = []
+    for pkg_name in packages_to_verify:
+        entry = packages[pkg_name]
+        if not isinstance(entry, dict):
+            continue
+        prefix = f"{manifest_label}: packages.{pkg_name}"
+
+        tc_spec = entry.get("lean_toolchain")
+        if isinstance(tc_spec, dict):
+            tc_path_str = tc_spec.get("path")
+            tc_expected = tc_spec.get("expected")
+            tc_sha256 = tc_spec.get("sha256")
+            if isinstance(tc_path_str, str) and tc_path_str.strip():
+                tc_file = (root / tc_path_str).resolve()
+                if not tc_file.exists():
+                    errors.append(f"{prefix}: missing lean-toolchain file '{tc_path_str}'")
+                else:
+                    actual_tc = tc_file.read_text(encoding="utf-8").strip()
+                    if isinstance(tc_expected, str) and actual_tc != tc_expected.strip():
+                        errors.append(
+                            f"{prefix}: lean-toolchain drift in '{tc_path_str}' "
+                            f"(expected '{tc_expected.strip()}', got '{actual_tc}')"
+                        )
+                    actual_tc_sha = _sha256_file(tc_file)
+                    if isinstance(tc_sha256, str) and actual_tc_sha != tc_sha256:
+                        errors.append(
+                            f"{prefix}: lean-toolchain SHA-256 drift in '{tc_path_str}' "
+                            f"(expected {tc_sha256}, got {actual_tc_sha})"
+                        )
+
+        lm_spec = entry.get("lake_manifest")
+        if isinstance(lm_spec, dict):
+            lm_path_str = lm_spec.get("path")
+            lm_sha256 = lm_spec.get("sha256")
+            if isinstance(lm_path_str, str) and lm_path_str.strip():
+                lm_file = (root / lm_path_str).resolve()
+                if not lm_file.exists():
+                    errors.append(f"{prefix}: missing lake-manifest.json file '{lm_path_str}'")
+                else:
+                    actual_lm_sha = _sha256_file(lm_file)
+                    if isinstance(lm_sha256, str) and actual_lm_sha != lm_sha256:
+                        errors.append(
+                            f"{prefix}: lake-manifest.json SHA-256 drift in '{lm_path_str}' "
+                            f"(expected {lm_sha256}, got {actual_lm_sha})"
+                        )
+
+        verified_packages.append(pkg_name)
+
+    return errors, resolved_allowed, verified_packages
+
+
 def audit_kernel_axioms(
-    pkg_dir: Path, files: list[Path], root: Path = ROOT
+    pkg_dir: Path,
+    files: list[Path],
+    root: Path = ROOT,
+    allowed_axioms: frozenset[str] | None = None,
 ) -> tuple[list[str], str]:
     """Audit all built declarations in ``pkg_dir`` via kernel environment inspection.
 
@@ -292,9 +557,19 @@ def audit_kernel_axioms(
             for mod, rel in missing_oleans
         ], ""
 
+    resolved_allowed = allowed_axioms
+    if resolved_allowed is None:
+        try:
+            resolved_allowed = load_allowed_axioms_from_manifest(
+                DEFAULT_TRUSTED_BASE_MANIFEST,
+                package_rel=_display_path(pkg_root, root),
+            )
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            return [f"Failed to load allowed axioms from trusted base manifest: {exc}"], ""
+
     import_lines = ["import Lean"] + [f"import {mod}" for mod in modules]
     mod_array = ", ".join(f"`{mod}" for mod in modules)
-    allowed_array = ", ".join(f"`{ax}" for ax in sorted(ALLOWED_AXIOMS))
+    allowed_array = ", ".join(f"`{ax}" for ax in sorted(resolved_allowed))
     required_kernel_witnesses: list[str] = []
     for lean_file in files:
         rel = _display_path(lean_file, root)
@@ -442,6 +717,15 @@ def main() -> int:
         help="Explicit list of .lean files to scan.",
     )
     parser.add_argument(
+        "--trusted-base-manifest",
+        type=Path,
+        default=None,
+        help=(
+            "Path to lean_trusted_base_manifest.json to verify toolchain/lake-manifest "
+            "digests, residual assumptions, and allowed kernel axioms."
+        ),
+    )
+    parser.add_argument(
         "--keywords-only",
         action="store_true",
         help="Run only keyword and vacuous ': True' scans (skip Lean kernel axiom audit).",
@@ -451,6 +735,7 @@ def main() -> int:
 
     target_files: list[Path] = []
     pkg_dir: Path | None = None
+    resolved_allowed_axioms: frozenset[str] | None = None
 
     if args.package is not None:
         pkg_dir = (
@@ -460,6 +745,31 @@ def main() -> int:
             print(f"::error::Lake package directory does not exist: {pkg_dir}", file=sys.stderr)
             return 1
         target_files.extend(discover_package_lean_files(pkg_dir))
+
+    if args.trusted_base_manifest is not None:
+        tb_manifest_path = (
+            args.trusted_base_manifest
+            if args.trusted_base_manifest.is_absolute()
+            else root / args.trusted_base_manifest
+        ).resolve()
+        target_pkg_rel = _display_path(pkg_dir, root) if pkg_dir is not None else None
+        tb_errors, resolved_allowed_axioms, verified_pkgs = validate_trusted_base_manifest(
+            tb_manifest_path,
+            root=root,
+            target_package=target_pkg_rel,
+        )
+        if tb_errors:
+            print("ERROR: Lean trusted base manifest validation failed:", file=sys.stderr)
+            for err in tb_errors:
+                print(f"::error::{err}", file=sys.stderr)
+            return 1
+        print(
+            f"OK: Trusted base manifest verified ({len(verified_pkgs)} package(s): "
+            f"{', '.join(verified_pkgs)}; allowed axioms: "
+            f"{', '.join(sorted(resolved_allowed_axioms))})."
+        )
+        if args.package is None and args.manifest is None and args.files is None:
+            return 0
 
     if args.manifest is not None:
         manifest_path = (
@@ -518,7 +828,12 @@ def main() -> int:
         )
         return 1
 
-    kernel_errors, summary = audit_kernel_axioms(pkg_dir, target_files, root=root)
+    kernel_errors, summary = audit_kernel_axioms(
+        pkg_dir,
+        target_files,
+        root=root,
+        allowed_axioms=resolved_allowed_axioms,
+    )
     if kernel_errors:
         print("ERROR: Lean kernel axiom audit failed:", file=sys.stderr)
         for err in kernel_errors:
