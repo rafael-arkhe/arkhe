@@ -485,6 +485,61 @@ pub fn tamper_ovb_receipt_byte(
     arkhe_verify_wasm::tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index)
 }
 
+const INVARIANT_ID_PREFIX: &str = "INV-ARKHE-";
+const EVIDENCE_DIGEST_LEN: usize = 32;
+
+fn reject_goal_conflict(
+    goal_conflict: bool,
+    reason: impl Into<String>,
+) -> GoalConflictAbstentionReport {
+    let reason = reason.into();
+    GoalConflictAbstentionReport {
+        ok: false,
+        goal_conflict,
+        verdict: VerificationVerdict::Rejected {
+            reason: reason.clone(),
+        },
+        error: Some(reason),
+    }
+}
+
+fn validate_calibrated_abstention_proof(proof: &CalibratedAbstentionProof) -> Result<(), String> {
+    let invariant_id = proof.invariant_id.trim();
+    if invariant_id.is_empty() {
+        return Err("invariant_id ausente ou vazio no CalibratedAbstentionProof".to_string());
+    }
+    if !invariant_id.starts_with(INVARIANT_ID_PREFIX)
+        || invariant_id.len() <= INVARIANT_ID_PREFIX.len()
+        || invariant_id.chars().any(char::is_whitespace)
+    {
+        return Err(format!(
+            "invariant_id inválido '{invariant_id}': esperado prefixo '{INVARIANT_ID_PREFIX}' com identificador não vazio"
+        ));
+    }
+
+    if proof.formal_theorem.trim().is_empty() {
+        return Err("formal_theorem ausente ou vazio no CalibratedAbstentionProof".to_string());
+    }
+
+    let digest = decode_fixed_hex::<EVIDENCE_DIGEST_LEN>(&proof.evidence_digest_hex)
+        .map_err(|err| format!("evidence_digest_hex inválido: {err}"))?;
+    if digest.iter().all(|&byte| byte == 0) {
+        return Err(
+            "evidence_digest_hex zerado não é aceito para certificado de abstenção calibrada"
+                .to_string(),
+        );
+    }
+
+    let tau_normalized = proof.tau_label.trim().to_ascii_uppercase();
+    match tau_normalized.as_str() {
+        "CONFIRMED" | "REPORTED" | "CONFIRMADO" | "REPORTADO" => Ok(()),
+        _ => Err(format!(
+            "tau_label '{}' não confirmado ou reportado: aceitos apenas CONFIRMED/REPORTED ou CONFIRMADO/REPORTADO",
+            proof.tau_label.trim()
+        )),
+    }
+}
+
 /// Verifica se um conflito de objetivos em tempo real está acompanhado de um
 /// certificado formal válido de abstenção calibrada ([`CalibratedAbstentionProof`]).
 ///
@@ -496,16 +551,26 @@ pub fn verify_goal_conflict_abstention(
     goal_conflict: bool,
     proof: Option<&CalibratedAbstentionProof>,
 ) -> GoalConflictAbstentionReport {
-    let _ = proof;
-    let reason =
-        "validação de abstenção calibrada pendente de implementação (fail-closed)".to_string();
-    GoalConflictAbstentionReport {
-        ok: false,
-        goal_conflict,
-        verdict: VerificationVerdict::Rejected {
-            reason: reason.clone(),
+    match (goal_conflict, proof) {
+        (true, None) => reject_goal_conflict(
+            true,
+            "conflito de objetivos em tempo real exige CalibratedAbstentionProof válido (fail-closed)",
+        ),
+        (false, None) => GoalConflictAbstentionReport {
+            ok: true,
+            goal_conflict: false,
+            verdict: VerificationVerdict::Approved,
+            error: None,
         },
-        error: Some(reason),
+        (conflict, Some(proof)) => match validate_calibrated_abstention_proof(proof) {
+            Ok(()) => GoalConflictAbstentionReport {
+                ok: true,
+                goal_conflict: conflict,
+                verdict: VerificationVerdict::CalibratedAbstentionProof(proof.clone()),
+                error: None,
+            },
+            Err(reason) => reject_goal_conflict(conflict, reason),
+        },
     }
 }
 
