@@ -187,7 +187,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
 
   it('aplica arkhe-tactile e arkhe-tabular nos controles, badges e digests', () => {
     const { container } = render(
-      <LocaleProvider initialLocale="pt-BR">
+      <LocaleProvider defaultLocale="pt-BR">
         <div>
           <Button variant="secondary">Executar 42</Button>
           <IconButton aria-label="Atualizar estado" variant="secondary" size="sm">
@@ -263,7 +263,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
       cleanupAll();
       document.documentElement.setAttribute('data-theme', theme);
       const { container } = render(
-        <LocaleProvider initialLocale="pt-BR">
+        <LocaleProvider defaultLocale="pt-BR">
           <ThemeProvider defaultTheme={theme}>
             <main aria-label={`Painel de verificação (${theme})`}>
               <Card variant="panel">
@@ -275,7 +275,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
                 </CardHeader>
                 <CardContent>
                   <div className="flex flex-wrap items-center gap-2">
-                    <TauBadge tau="DERIVED" />
+                    <TauBadge tau="DERIVADO" />
                     <StatusBadge status="verified">VERIFICADO</StatusBadge>
                     <Badge status="pending">142 ms</Badge>
                   </div>
