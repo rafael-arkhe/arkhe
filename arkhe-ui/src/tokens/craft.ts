@@ -215,10 +215,69 @@ export interface SlopGateResult {
 
 export type SlopGateStatusMap = Record<SlopGateId, 'PASS' | SlopGateRejectionCode>;
 
+export type SlopGateMode = 'ratchet' | 'strict';
+
+export interface SlopBaselineCounters {
+  readonly hardcoded: number;
+  readonly distinct_uncontracted_hex: number;
+  readonly micro_text: number;
+  readonly off_scale_spacing: number;
+  readonly radius_scales_max: number;
+}
+
+export interface SlopBaseline {
+  readonly commit: string;
+  readonly timestamp: string;
+  readonly counters: SlopBaselineCounters;
+  readonly hard_gates_failed: readonly SlopGateId[];
+  readonly score_gates_failed: readonly SlopGateId[];
+}
+
+export interface TellScoreFormula {
+  readonly weights: Readonly<Record<string, number>>;
+  readonly computation: string;
+  readonly total: number;
+  readonly tell_score: number;
+  readonly note: string;
+}
+
+export interface SlopRatchetGateInput {
+  readonly mode?: SlopGateMode;
+  readonly baseline?: SlopBaseline;
+  readonly counters: SlopBaselineCounters;
+  readonly hard_gates_failed: readonly SlopGateId[];
+  readonly score_gates_failed?: readonly SlopGateId[];
+  readonly tell_score: number;
+  readonly strictTellScoreThreshold?: number;
+}
+
+export interface SlopRatchetRegression {
+  readonly kind: 'counter' | 'hard_gate' | 'strict_score' | 'strict_hard_gate';
+  readonly metric: string;
+  readonly baseline: number | string;
+  readonly current: number | string;
+  readonly message: string;
+}
+
+export interface SlopRatchetGateResult {
+  readonly mode: SlopGateMode;
+  readonly passed: boolean;
+  readonly tell_score: number;
+  readonly baseline: SlopBaseline;
+  readonly counters: SlopBaselineCounters;
+  readonly hard_gates_failed: readonly SlopGateId[];
+  readonly score_gates_failed: readonly SlopGateId[];
+  readonly regressions: readonly SlopRatchetRegression[];
+  readonly improvements: readonly string[];
+}
+
 export interface SlopAuditReport {
   readonly commit: string;
   readonly design_spec_hash: string;
   readonly tell_score: number;
+  readonly tell_score_formula: TellScoreFormula;
+  readonly type_scale_ok: boolean;
+  readonly type_scale_failure_reason: string | null;
   readonly dimensions: SlopDimensionCounts;
   readonly verdict: SlopVerdict;
   readonly gates: SlopGateStatusMap;
@@ -567,6 +626,26 @@ export const SLOP_GATES: Readonly<Record<SlopGateId, SlopGateSpec>> = {
   },
 } as const;
 
+export const SLOP_STRICT_TELL_SCORE_THRESHOLD = 25;
+
+/**
+ * Baseline congelado da árvore real de `arkhe-ui` para o modo `ratchet`.
+ * Qualquer incremento acima destes contadores ou regressão de hard gate falha o CI.
+ */
+export const SLOP_BASELINE: SlopBaseline = {
+  commit: '26c11f0a',
+  timestamp: '2026-12-20T22:15:00Z',
+  counters: {
+    hardcoded: 314,
+    distinct_uncontracted_hex: 149,
+    micro_text: 183,
+    off_scale_spacing: 643,
+    radius_scales_max: 6,
+  },
+  hard_gates_failed: [],
+  score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G3', 'SLOP-G6'],
+} as const;
+
 export const SLOP_DESIGN_SPEC_CONTRACT = {
   version: '1.0.0',
   minFontSizePx: 13,
@@ -582,6 +661,9 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
     '--type-floor',
     '--space-unit',
     '--shape-lock-max-radii',
+    '--radius-sm',
+    '--radius-md',
+    '--radius-lg',
     '--motion-duration-instant',
     '--motion-duration-fast',
     '--motion-duration-base',
@@ -1619,6 +1701,19 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     commit: input.commit.trim() || 'UNSPECIFIED',
     design_spec_hash: computeDesignSpecHash(),
     tell_score: tellScore,
+    tell_score_formula: {
+      weights: {},
+      computation: `min(100, ${rawScore}) = ${tellScore}`,
+      total: rawScore,
+      tell_score: tellScore,
+      note: 'Normalizado em [0, 100] com teto em 100.',
+    },
+    type_scale_ok: !violations.some(
+      (v) => v.invariantId === 'SLOP-I4' || v.invariantId === 'SLOP-I6',
+    ),
+    type_scale_failure_reason:
+      violations.find((v) => v.invariantId === 'SLOP-I4' || v.invariantId === 'SLOP-I6')?.message ??
+      null,
     dimensions,
     verdict,
     gates,
@@ -1629,6 +1724,94 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     gateResults,
     violations,
     passed: verdict === 'PASS',
+  };
+}
+
+const BASELINE_COUNTER_KEYS: readonly (keyof SlopBaselineCounters)[] = [
+  'hardcoded',
+  'distinct_uncontracted_hex',
+  'micro_text',
+  'off_scale_spacing',
+  'radius_scales_max',
+];
+
+/**
+ * Avalia o gate de ratchet anti-slop contra o baseline congelado (`SLOP_BASELINE`).
+ *
+ * - Modo `ratchet` (padrão): falha apenas se houver violação líquida nova
+ *   (`current > baseline`) em qualquer contador ou regressão de hard gate.
+ * - Modo `strict` (branches de release): falha se `tell_score > 25` ou se
+ *   qualquer hard gate falhar.
+ */
+export function evaluateSlopRatchetGate(input: SlopRatchetGateInput): SlopRatchetGateResult {
+  const mode: SlopGateMode = input.mode ?? 'ratchet';
+  const baseline = input.baseline ?? SLOP_BASELINE;
+  const strictThreshold = input.strictTellScoreThreshold ?? SLOP_STRICT_TELL_SCORE_THRESHOLD;
+  const scoreGatesFailed = input.score_gates_failed ?? [];
+  const regressions: SlopRatchetRegression[] = [];
+  const improvements: string[] = [];
+
+  for (const key of BASELINE_COUNTER_KEYS) {
+    const baseVal = baseline.counters[key];
+    const currVal = input.counters[key];
+    if (currVal < baseVal) {
+      improvements.push(`${key}: ${baseVal} → ${currVal}`);
+    }
+    if (mode === 'ratchet' && currVal > baseVal) {
+      regressions.push({
+        kind: 'counter',
+        metric: key,
+        baseline: baseVal,
+        current: currVal,
+        message: `Regressão líquida em "${key}": atual ${currVal} > baseline ${baseVal} (+${currVal - baseVal}).`,
+      });
+    }
+  }
+
+  const baselineHardGates = new Set(baseline.hard_gates_failed);
+  if (mode === 'ratchet') {
+    for (const gateId of input.hard_gates_failed) {
+      if (!baselineHardGates.has(gateId)) {
+        regressions.push({
+          kind: 'hard_gate',
+          metric: gateId,
+          baseline: 'PASS',
+          current: 'FAIL',
+          message: `Regressão de hard gate "${gateId}" fora do baseline congelado.`,
+        });
+      }
+    }
+  } else {
+    for (const gateId of input.hard_gates_failed) {
+      regressions.push({
+        kind: 'strict_hard_gate',
+        metric: gateId,
+        baseline: 'PASS',
+        current: 'FAIL',
+        message: `Hard gate "${gateId}" reprovado em modo strict.`,
+      });
+    }
+    if (input.tell_score > strictThreshold) {
+      regressions.push({
+        kind: 'strict_score',
+        metric: 'tell_score',
+        baseline: strictThreshold,
+        current: input.tell_score,
+        message: `Tell Score ${input.tell_score} excede o limiar strict (${strictThreshold}).`,
+      });
+    }
+  }
+
+  return {
+    mode,
+    passed: regressions.length === 0,
+    tell_score: input.tell_score,
+    baseline,
+    counters: input.counters,
+    hard_gates_failed: input.hard_gates_failed,
+    score_gates_failed: scoreGatesFailed,
+    regressions,
+    improvements,
   };
 }
 
@@ -1799,6 +1982,15 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
           commit,
           design_spec_hash: designSpecHash,
           tell_score: tellScore as number,
+          tell_score_formula: {
+            weights: {},
+            computation: `min(100, ${tellScore as number}) = ${tellScore as number}`,
+            total: tellScore as number,
+            tell_score: tellScore as number,
+            note: 'Normalizado em [0, 100] com teto em 100.',
+          },
+          type_scale_ok: true,
+          type_scale_failure_reason: null,
           dimensions: typedDimensions,
           verdict: verdict as SlopVerdict,
           gates: typedGates,

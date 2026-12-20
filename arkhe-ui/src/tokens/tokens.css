@@ -12,6 +12,9 @@
   --font-sans: var(--arkhe-font-sans);
   --font-display: var(--arkhe-font-display);
   --font-mono: var(--arkhe-font-mono);
+  --radius-sm: var(--arkhe-radius-sm);
+  --radius-md: var(--arkhe-radius-md);
+  --radius-lg: var(--arkhe-radius-lg);
   --radius-control: var(--arkhe-radius-control);
   --radius-panel: var(--arkhe-radius-panel);
 
