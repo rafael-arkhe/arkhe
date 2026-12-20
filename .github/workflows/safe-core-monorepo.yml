@@ -152,7 +152,7 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(f"path+{pathlib.Path(m).resolve().as_uri()}#" + tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
           cargo check --locked "${args[@]}"
@@ -161,7 +161,7 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]; print("\n".join(sorted(f"path+{pathlib.Path(m).resolve().as_uri()}#" + tomllib.loads((pathlib.Path(m) / "Cargo.toml").read_text())["package"]["name"] for m in ws.get("members", []) if m.startswith("safe-core-monorepo/crates/"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
           cargo test --locked "${args[@]}" --no-fail-fast

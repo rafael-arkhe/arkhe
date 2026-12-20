@@ -61,8 +61,11 @@ export class ArkheStatusBadgeElement extends BaseHTMLElement {
     const status: ArkheElementStatus =
       raw === 'verified' || raw === 'partial' || raw === 'error' ? raw : 'pending';
     const tokens = STATUS_VARS[status];
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
       :host {
         display: inline-flex;
         align-items: center;
@@ -77,7 +80,9 @@ export class ArkheStatusBadgeElement extends BaseHTMLElement {
         font-weight: 500;
         line-height: 1.25;
       }
-    </style><slot></slot>`;
+    `;
+    const slotEl = doc.createElement('slot');
+    root.replaceChildren(styleEl, slotEl);
   }
 }
 
@@ -100,8 +105,11 @@ export class ArkheShellBarElement extends BaseHTMLElement {
   private render(): void {
     const title = this.getAttribute('title') ?? 'Arkhe';
     const subtitle = this.getAttribute('subtitle') ?? '';
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
       :host {
         display: block;
         background-color: var(--panel, #18181b);
@@ -136,11 +144,23 @@ export class ArkheShellBarElement extends BaseHTMLElement {
         align-items: center;
         gap: 0.5rem;
       }
-    </style><header class="bar"><div class="brand"><span class="title"></span><span class="subtitle"></span></div><div class="actions"><slot></slot></div></header>`;
-    const titleEl = root.querySelector('.title');
-    const subtitleEl = root.querySelector('.subtitle');
-    if (titleEl) titleEl.textContent = title;
-    if (subtitleEl) subtitleEl.textContent = subtitle;
+    `;
+    const headerEl = doc.createElement('header');
+    headerEl.className = 'bar';
+    const brandEl = doc.createElement('div');
+    brandEl.className = 'brand';
+    const titleEl = doc.createElement('span');
+    titleEl.className = 'title';
+    titleEl.textContent = title;
+    const subtitleEl = doc.createElement('span');
+    subtitleEl.className = 'subtitle';
+    subtitleEl.textContent = subtitle;
+    brandEl.append(titleEl, subtitleEl);
+    const actionsEl = doc.createElement('div');
+    actionsEl.className = 'actions';
+    actionsEl.append(doc.createElement('slot'));
+    headerEl.append(brandEl, actionsEl);
+    root.replaceChildren(styleEl, headerEl);
   }
 }
 
@@ -197,10 +217,13 @@ export class ArkheThemeToggleElement extends BaseHTMLElement {
     if (this.button && this.shadowRoot?.contains(this.button)) {
       return this.button;
     }
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return null;
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
     let btn = root.querySelector('button');
     if (!btn) {
-      root.innerHTML = `<style>
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = `
       button {
         display: inline-flex;
         align-items: center;
@@ -220,8 +243,11 @@ export class ArkheThemeToggleElement extends BaseHTMLElement {
         outline: 2px solid var(--focus-ring, #22d3ee);
         outline-offset: 2px;
       }
-    </style><button type="button">Tema claro</button>`;
-      btn = root.querySelector('button');
+    `;
+      btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Tema claro';
+      root.replaceChildren(styleEl, btn);
     }
     this.button = btn;
     return btn;

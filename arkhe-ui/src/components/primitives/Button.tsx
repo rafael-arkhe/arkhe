@@ -12,7 +12,7 @@ export const buttonVariants = cva(
   [
     'inline-flex shrink-0 items-center justify-center gap-2',
     'rounded-control font-medium whitespace-nowrap',
-    'transition-colors select-none',
+    'arkhe-tactile arkhe-tabular select-none',
     'focus-ring',
     'disabled:pointer-events-none disabled:opacity-50',
   ],
@@ -20,7 +20,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: 'bg-brand text-on-brand hover:bg-brand-strong',
-        secondary: 'border border-border-control bg-control text-fg hover:bg-control-strong',
+        secondary:
+          'border border-border-control bg-control text-fg hover:border-border-control-strong hover:bg-control-strong',
         ghost: 'bg-transparent text-fg-muted hover:bg-control hover:text-fg',
         destructive: 'bg-danger text-on-danger hover:bg-danger-strong',
       },
@@ -48,6 +49,7 @@ export function Button({ className, variant, size, type = 'button', ...props }: 
       data-slot="button"
       data-variant={variant ?? 'primary'}
       data-size={size ?? 'md'}
+      data-motion-policy="calibrated"
       type={type}
       className={cn(buttonVariants({ variant, size }), className)}
       {...props}

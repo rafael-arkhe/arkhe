@@ -284,7 +284,8 @@ async fn spawn_test_kms_mtls_server(
     expected_key_id: String,
     secret_key: Arc<arkhe_pqc_core::MlDsa65PrivateKey>,
 ) -> (SocketAddr, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
 
     let mut ca_reader = std::io::Cursor::new(ca_pem);
     let mut roots = rustls::RootCertStore::empty();
@@ -293,9 +294,12 @@ async fn spawn_test_kms_mtls_server(
             .add(cert.expect("parse ca cert"))
             .expect("add ca root");
     }
-    let client_verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-        .build()
-        .expect("build client verifier");
+    let client_verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        Arc::clone(&provider),
+    )
+    .build()
+    .expect("build client verifier");
 
     let mut cert_reader = std::io::Cursor::new(server_cert_pem);
     let certs: Vec<_> = rustls_pemfile::certs(&mut cert_reader)
@@ -306,7 +310,9 @@ async fn spawn_test_kms_mtls_server(
         .expect("read kms key")
         .expect("missing kms key");
 
-    let tls_cfg = rustls::ServerConfig::builder()
+    let tls_cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("safe default protocol versions")
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(certs, key)
         .expect("build kms tls server config");
