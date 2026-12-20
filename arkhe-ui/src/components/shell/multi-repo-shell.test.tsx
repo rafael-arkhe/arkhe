@@ -346,15 +346,13 @@ describe('cockpit fail-closed rules', () => {
       expect(nameSpan?.className).toContain('text-ck-text-2');
     }
 
-    const authorityIcons = Array.from(
-      container.querySelectorAll('svg[aria-label="Camada com autoridade"]'),
-    );
+    expect(container.querySelectorAll('svg[aria-label="Camada com autoridade"]')).toHaveLength(0);
+    const authorityIcons = Array.from(container.querySelectorAll('li > svg[aria-hidden="true"]'));
     expect(authorityIcons).toHaveLength(2);
-    for (const icon of authorityIcons) {
-      expect(icon.getAttribute('role')).toBe('img');
-      expect(icon.getAttribute('aria-label')).toBe('Camada com autoridade');
-      expect(icon.getAttribute('aria-hidden')).toBeNull();
-    }
+    const authorityLabels = Array.from(container.querySelectorAll('li > span.sr-only')).filter(
+      (el) => el.textContent === 'Camada com autoridade',
+    );
+    expect(authorityLabels).toHaveLength(2);
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
@@ -487,7 +485,12 @@ describe('cockpit fail-closed rules', () => {
     expect(text).not.toContain('Bloqueada por');
     expect(text).not.toContain('evidência presente');
     expect(container.querySelector('ol[aria-label="Layer stack L0 to L9"]')).not.toBeNull();
-    expect(container.querySelectorAll('svg[aria-label="Authority layer"]')).toHaveLength(2);
+    expect(container.querySelectorAll('svg[aria-label="Authority layer"]')).toHaveLength(0);
+    expect(
+      Array.from(container.querySelectorAll('li > span.sr-only')).filter(
+        (el) => el.textContent === 'Authority layer',
+      ),
+    ).toHaveLength(2);
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
@@ -579,10 +582,15 @@ describe('cockpit fail-closed rules', () => {
 
         const layerList = container.querySelector('ol[aria-label]');
         expect(layerList?.getAttribute('aria-label')).toBe(catalog.cockpit.layers.listAriaLabel);
-        const authorityIcons = container.querySelectorAll(
-          `svg[aria-label="${catalog.cockpit.layers.authorityAriaLabel}"]`,
+        expect(
+          container.querySelectorAll(
+            `svg[aria-label="${catalog.cockpit.layers.authorityAriaLabel}"]`,
+          ),
+        ).toHaveLength(0);
+        const authorityLabels = Array.from(container.querySelectorAll('li > span.sr-only')).filter(
+          (el) => el.textContent === catalog.cockpit.layers.authorityAriaLabel,
         );
-        expect(authorityIcons).toHaveLength(2);
+        expect(authorityLabels).toHaveLength(2);
 
         const results = await axe.run(container);
         expect(results.violations).toEqual([]);
@@ -668,6 +676,11 @@ describe('AppLauncher and surface primitives', () => {
 
     const menu = container.querySelector('div[role="menu"][aria-label="Arkhe Ecosystem"]');
     expect(menu).not.toBeNull();
+    const headingEl = menu?.querySelector('.arkhe-launcher-heading[role="presentation"]');
+    expect(headingEl).not.toBeNull();
+    expect(headingEl?.id).toBeTruthy();
+    const groupEl = menu?.querySelector(`div[role="group"][aria-labelledby="${headingEl?.id}"]`);
+    expect(groupEl).not.toBeNull();
     expect(menu?.textContent).toContain('ARKHE ECOSYSTEM');
     expect(menu?.textContent).toContain('Documents and evidence core');
     expect(menu?.textContent).toContain('Public compliance operations');
