@@ -1443,6 +1443,14 @@ def check_locale_format(
 
 JS_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 JS_LINE_COMMENT_RE = re.compile(r"(?m)//[^\n]*$")
+EPISTEMIC_REPORT_EXTENSIONS: frozenset[str] = frozenset({".md", ".json", ".html", ".htm", ".txt"})
+EPISTEMIC_REPORT_PATH_TOKEN_RE = re.compile(
+    r"(?:^|[/_.-])"
+    r"(?:ood|report|reports|relatorio|relatorios|relatório|relatórios"
+    r"|eval|evals|evaluation|evaluations|avaliacao|avaliação|benchmark|benchmarks)"
+    r"(?:[/_.-]|$)",
+    re.IGNORECASE,
+)
 
 
 def _strip_js_comments_preserving_lines(text: str) -> str:
@@ -1457,7 +1465,23 @@ def _compile_epistemic_term_regex(term: str) -> re.Pattern[str]:
     return re.compile(f"{prefix}{re.escape(term)}{suffix}", re.IGNORECASE)
 
 
+def _is_epistemic_report_target(fpath: Path, rel: str) -> bool:
+    """Contrato de escopo para relatórios de recuperação OOD e avaliação sob epistemic-clarity.
+
+    Inclui artefatos de relatório (.md, .json, .html, .htm, .txt) cujo caminho relativo
+    identifique recuperação OOD, avaliação ou benchmark, excluindo documentação em inglês
+    (`docs/en/`) e documentos institucionais padrão (`DEFAULT_EXCLUDED_DOC_NAMES`).
+    """
+    if fpath.suffix.lower() not in EPISTEMIC_REPORT_EXTENSIONS:
+        return False
+    if fpath.name in DEFAULT_EXCLUDED_DOC_NAMES or rel.startswith("docs/en/"):
+        return False
+    return EPISTEMIC_REPORT_PATH_TOKEN_RE.search(rel) is not None
+
+
 def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
+    if _is_epistemic_report_target(fpath, rel):
+        return True
     if not _is_i18n_file(rel):
         return False
     suffix = fpath.suffix.lower()
@@ -1475,16 +1499,27 @@ def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
     return False
 
 
-def _iter_json_string_entries(obj: Any, prefix: str = "") -> list[tuple[str, str, str]]:
+def _iter_json_string_entries(
+    obj: Any,
+    prefix: str = "",
+    parent_key: str = "",
+) -> list[tuple[str, str, str]]:
     entries: list[tuple[str, str, str]] = []
     if isinstance(obj, dict):
         for k, v in obj.items():
             raw_key = str(k)
             full_key = f"{prefix}.{raw_key}" if prefix else raw_key
-            if isinstance(v, dict):
-                entries.extend(_iter_json_string_entries(v, full_key))
+            if isinstance(v, (dict, list)):
+                entries.extend(_iter_json_string_entries(v, full_key, raw_key))
             elif isinstance(v, str):
                 entries.append((full_key, raw_key, v))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            full_key = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
+            if isinstance(item, (dict, list)):
+                entries.extend(_iter_json_string_entries(item, full_key, parent_key))
+            elif isinstance(item, str):
+                entries.append((full_key, parent_key, item))
     return entries
 
 
@@ -1494,7 +1529,7 @@ def check_epistemic_clarity(
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
-    """Bloqueia linguagem antropomórfica enganosa em catálogos e superfícies UI pt-BR."""
+    """Bloqueia linguagem antropomórfica enganosa em catálogos, UI pt-BR e relatórios OOD/avaliação."""
     epistemic_cfg = glossary.get("epistemicClarity") or {}
     forbidden_terms: list[str] = list(epistemic_cfg.get("forbiddenAnthropomorphicUiTerms") or [])
     glossary_files = (
@@ -1546,12 +1581,14 @@ def check_epistemic_clarity(
                 parsed = json.loads(raw)
             except json.JSONDecodeError:
                 continue
-            json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, dict) else []
+            json_entries = (
+                _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
+            )
             for key, raw_key, value in sorted(json_entries, key=lambda item: item[0]):
                 for term, regex in compiled_terms:
                     match = regex.search(value)
                     if match:
-                        line_no = _find_json_key_line(raw, raw_key)
+                        line_no = _find_json_key_line(raw, raw_key) if raw_key else 1
                         files_with_violations.add(rel)
                         findings.append(
                             Finding(
@@ -1568,11 +1605,14 @@ def check_epistemic_clarity(
                         )
             continue
 
-        sanitized = (
-            _strip_html_preserving_lines(raw)
-            if suffix in {".html", ".htm"}
-            else _strip_js_comments_preserving_lines(raw)
-        )
+        if suffix in {".html", ".htm"}:
+            sanitized = _strip_html_preserving_lines(raw)
+        elif suffix == ".md":
+            sanitized = _strip_markdown_preserving_lines(raw)
+        elif suffix == ".txt":
+            sanitized = URL_RE.sub(" ", raw)
+        else:
+            sanitized = _strip_js_comments_preserving_lines(raw)
         for term, regex in compiled_terms:
             match = regex.search(sanitized)
             if match:

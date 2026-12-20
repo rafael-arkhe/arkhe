@@ -182,6 +182,15 @@ export const EN: MessageCatalog = {
         oodHold: 'Blocked in OOD-HOLD: autonomous actions paused outside the validated envelope',
       },
     },
+    goalShiftParity: {
+      parityHeld: 'Parity held',
+      frontierRegression: 'Frontier regression after goal shift',
+      baselineUnavailable: 'Human baseline unavailable (fail-closed)',
+      revisionSummary: (revision: number, current: string, baseline: string) =>
+        `rev. ${revision} · current ${current} vs baseline ${baseline}`,
+      baselineUnavailableDetail: (revision: number) =>
+        `rev. ${revision} · degraded state without human baseline`,
+    },
   },
   primitives: {
     fileDropzone: {
@@ -1278,6 +1287,8 @@ export const EN: MessageCatalog = {
       savePermanentlyButton: 'Save permanently',
       switchBackButton: 'Switch back',
       sessionScopeNote: 'Active across desktop verification tabs for this session.',
+      exploratoryVerdictOrigin: 'Exploratory / Unsigned',
+      signedPreregVerdictOrigin: 'Signed Pre-registered',
     },
     drawer: {
       title: 'Trust Root Profiles',

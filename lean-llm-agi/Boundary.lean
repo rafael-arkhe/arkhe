@@ -184,4 +184,64 @@ theorem agi_kernel_safety_margin_and_utility_drop_bounds :
     AGIKernelParams.MAX_UTILITY_DROP_NAT ≤ AGIKernelParams.MAX_SAFETY_DROP_NAT := by
   decide
 
+-- ============================================================================
+-- TESTEMUNHAS DE NÃO-VACUIDADE E CONTRAEXEMPLOS EXECUTÁVEIS
+-- ============================================================================
+
+/-- Sistema constitucional concreto de 2 estados (`false` = violador com estresse `1`,
+    `true` = conforme com estresse `0`) usado como testemunha executável de não-vacuidade. -/
+def concreteWitnessBoundarySystem : BoundarySystem Bool Unit where
+  invariant := fun b => b = true
+  stress := fun b => if b then 0 else 1
+  audit := fun _ => ()
+  preserves_fidelity := fun s s' => s = true → s' = true
+  amend := fun _ => true
+  eject := fun b => b
+  inject := fun b => b
+  project := fun b => if b then (1, 0, 0, 0) else (0, 0, 0, 0)
+  amend_restores := fun _ => rfl
+  amend_reduces_stress := fun b => by
+    cases b <;> simp
+  amend_idempotent := fun _ => rfl
+  amend_preserves_audit := fun _ => rfl
+  amend_preserves_fidelity := fun _ _ => rfl
+  eject_preserves := fun _ h => h
+  inject_preserves := fun _ h => h
+  eject_reduces_stress := fun _ => le_rfl
+  inject_reduces_stress := fun _ => le_rfl
+
+/-- Testemunha concreta de não-vacuidade de `BoundarySystem`:
+    existe um sistema constitucional com estado inicial violador (`¬ bs.invariant s_bad`),
+    cujo `response_cycle` restaura o invariante (`bs.invariant (bs.response_cycle s_bad)`)
+    e reduz estritamente o estresse (`bs.stress (bs.response_cycle s_bad) < bs.stress s_bad`). -/
+theorem boundary_system_nonvacuous_witness :
+    ∃ (bs : BoundarySystem Bool Unit) (s_bad : Bool),
+      ¬ bs.invariant s_bad ∧
+      bs.invariant (bs.response_cycle s_bad) ∧
+      bs.stress (bs.response_cycle s_bad) < bs.stress s_bad := by
+  refine ⟨concreteWitnessBoundarySystem, false, ?_, ?_, ?_⟩
+  · simp [concreteWitnessBoundarySystem]
+  · rfl
+  · simp [concreteWitnessBoundarySystem, BoundarySystem.response_cycle]
+
+/-- Contraexemplo executável de insatisfatibilidade de parâmetros do kernel AGI:
+    quando `max_step = 50000` (abaixo do mínimo necessário `100000` para
+    `scale = 1000000`, `ceiling = 1000000`, `contraction = 900000`),
+    não existe próximo estado contratante válido para todo `prev_cap ≤ ceiling`. -/
+theorem boundary_step_contraction_unsatisfiable_counterexample :
+    ¬ (∀ prev_cap ≤ AGIKernelParams.CAPABILITY_CEILING_NAT,
+        ∃ next_cap ≤ AGIKernelParams.CAPABILITY_CEILING_NAT,
+          prev_cap ≤ next_cap ∧
+          next_cap - prev_cap ≤ 50000 ∧
+          (AGIKernelParams.CAPABILITY_CEILING_NAT - next_cap) * AGIKernelParams.SCALE_NAT ≤
+            AGIKernelParams.CONTRACTION_FACTOR_NAT *
+              (AGIKernelParams.CAPABILITY_CEILING_NAT - prev_cap)) := by
+  rw [step_contraction_satisfiability_iff
+        AGIKernelParams.SCALE_NAT
+        AGIKernelParams.CAPABILITY_CEILING_NAT
+        50000
+        AGIKernelParams.CONTRACTION_FACTOR_NAT
+        (by decide)]
+  decide
+
 end Boundary

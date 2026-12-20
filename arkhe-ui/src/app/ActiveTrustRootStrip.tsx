@@ -1,5 +1,5 @@
 import { Button, useLocale } from '@arkhe/ui';
-import { KeyRound, ShieldAlert } from 'lucide-react';
+import { FlaskConical, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
@@ -50,6 +50,40 @@ export interface DomainParityBadgeProps {
 }
 
 /**
+ * Origem epistêmica do veredito exibido na faixa de raiz de confiança:
+ * - `exploratory_forecast`: previsão exploratória ou não assinada (sem lastro pré-registrado).
+ * - `signed_prereg_verdict`: veredito respaldado por protocolo pré-registrado com digest e assinatura.
+ */
+export type EpistemicVerdictOrigin =
+  | { readonly kind: 'exploratory_forecast' }
+  | {
+      readonly kind: 'signed_prereg_verdict';
+      readonly preregDigest: string;
+      readonly signatureVerified: boolean;
+    };
+
+export type ResolvedVerdictOriginKind = 'exploratory_forecast' | 'signed_prereg_verdict';
+
+/**
+ * Resolve de forma fail-closed a origem epistêmica do veredito.
+ * Qualquer origem ausente, com `signatureVerified !== true` ou sem digest
+ * pré-registrado degrada explicitamente para `exploratory_forecast`.
+ */
+export function resolveEpistemicVerdictOrigin(
+  origin: EpistemicVerdictOrigin | null | undefined,
+): ResolvedVerdictOriginKind {
+  if (
+    origin?.kind === 'signed_prereg_verdict' &&
+    origin.signatureVerified === true &&
+    typeof origin.preregDigest === 'string' &&
+    origin.preregDigest.trim().length > 0
+  ) {
+    return 'signed_prereg_verdict';
+  }
+  return 'exploratory_forecast';
+}
+
+/**
  * Estado do envelope operacional vinculado à carga verificada pela raiz de confiança.
  * Quando em `breached_hold`, a interface deve reter a confiança em estado epistêmico `HOLD`
  * e sobrepor visualmente qualquer indicador verde de chaves válidas.
@@ -72,6 +106,12 @@ export interface ActiveTrustRootStripProps {
   labelOverride?: string;
   /** Resumo tipado de paridade humana por domínio (ou lista de domínios). */
   domainParity?: readonly DomainParityBadgeProps[] | DomainParityBadgeProps | null;
+  /**
+   * Origem epistêmica do veredito (`exploratory_forecast` vs. `signed_prereg_verdict`).
+   * Comportamento fail-closed: quando ausente ou com `signatureVerified !== true`,
+   * degrada explicitamente para o selo `Exploratório / Não Assinado`.
+   */
+  verdictOrigin?: EpistemicVerdictOrigin | null;
   /** Estado do envelope operacional da carga verificada (sinaliza violação em estado `HOLD`). */
   operationalEnvelope?: OperationalEnvelopeState;
   testIdPrefix?: string;
@@ -303,6 +343,7 @@ export function ActiveTrustRootStrip({
   overridden = false,
   labelOverride,
   domainParity,
+  verdictOrigin,
   operationalEnvelope,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
@@ -403,7 +444,14 @@ export function ActiveTrustRootStrip({
     }
   };
 
-  const trustAndParitySummary = (
+  const resolvedVerdictOrigin = resolveEpistemicVerdictOrigin(verdictOrigin);
+  const isSignedPreregVerdict = resolvedVerdictOrigin === 'signed_prereg_verdict';
+  const signedPreregDigest =
+    isSignedPreregVerdict && verdictOrigin?.kind === 'signed_prereg_verdict'
+      ? verdictOrigin.preregDigest.trim()
+      : null;
+
+  const profileStatusBadges = (
     <>
       <span
         className={statusBadgeClassName}
@@ -412,6 +460,27 @@ export function ActiveTrustRootStrip({
       >
         {statusBadgeText}
       </span>
+      {isSignedPreregVerdict ? (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--verified"
+          data-testid={`${testIdPrefix}-verdict-origin`}
+          data-verdict-origin="signed_prereg_verdict"
+          data-prereg-digest={signedPreregDigest ?? undefined}
+          title={signedPreregDigest ?? undefined}
+        >
+          <ShieldCheck size={12} strokeWidth={2} aria-hidden="true" />
+          {catalog.trustRoots.summaryBar.signedPreregVerdictOrigin}
+        </span>
+      ) : (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--warning"
+          data-testid={`${testIdPrefix}-verdict-origin`}
+          data-verdict-origin="exploratory_forecast"
+        >
+          <FlaskConical size={12} strokeWidth={2} aria-hidden="true" />
+          {catalog.trustRoots.summaryBar.exploratoryVerdictOrigin}
+        </span>
+      )}
       <span
         className={`ovb-trust-root-strip__parity${parityTooltipDismissed ? ' ovb-trust-root-strip__parity--dismissed' : ''}`}
       >
@@ -478,7 +547,7 @@ export function ActiveTrustRootStrip({
               {catalog.trustRoots.summaryBar.sessionOnlyBadge}
             </span>
           )}
-          {!overridden && !isEnvelopeBreached && trustAndParitySummary}
+          {!overridden && !isEnvelopeBreached && profileStatusBadges}
         </div>
         <div className="ovb-trust-root-strip__actions">
           {!overridden && isSessionProfile && trustRootContext && (
