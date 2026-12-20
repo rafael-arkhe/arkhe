@@ -14,10 +14,219 @@ use arkhe_verify_primitives::signature::{
     Fips204Context, FIPS204_CTX_AFIR_V2, FIPS204_CTX_HYBRID_PQC_V1,
 };
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
-use crate::encoding::decode_fixed_hex;
+use crate::encoding::{decode_fixed_hex, TrustRoot};
 use crate::error::VerifyError;
-use crate::hash::blake3_domain;
+use crate::hash::{blake3_domain, BLAKE3_LEN};
+
+/// Separador de domínio canônico para o digest determinístico do [`FormalToolchainManifest`].
+pub const FORMAL_TOOLCHAIN_MANIFEST_DOMAIN: &[u8] = b"arkhe-formal-toolchain-manifest/v1";
+
+/// Erros fail-closed de validação do manifesto da toolchain formal
+/// (`lean-toolchain` + `lake-manifest.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum FormalToolchainError {
+    /// Campo `lean_toolchain` ausente, não-UTF-8 ou vazio após normalização.
+    #[error("campo `lean_toolchain` ausente ou vazio no manifesto da toolchain formal")]
+    MissingLeanToolchain,
+
+    /// Campo `lean_toolchain_sha256` ausente ou vazio.
+    #[error("campo `lean_toolchain_sha256` ausente ou vazio no manifesto da toolchain formal")]
+    MissingLeanToolchainSha256,
+
+    /// Campo `lake_manifest_sha256` ausente ou vazio.
+    #[error("campo `lake_manifest_sha256` ausente ou vazio no manifesto da toolchain formal")]
+    MissingLakeManifestSha256,
+
+    /// Digest hexadecimal malformado (não é hex válido de 32 bytes / 64 caracteres).
+    #[error("digest inválido no campo `{field}`: {detail}")]
+    InvalidDigest {
+        /// Nome do campo com digest inválido.
+        field: &'static str,
+        /// Detalhe do erro de decodificação hexadecimal.
+        detail: String,
+    },
+
+    /// O identificador `lean_toolchain` do manifesto diverge do esperado.
+    #[error("divergência em `lean_toolchain`: esperado `{expected}`, recebido `{actual}`")]
+    LeanToolchainMismatch {
+        /// Identificador esperado.
+        expected: String,
+        /// Identificador recebido.
+        actual: String,
+    },
+
+    /// O digest `lean_toolchain_sha256` do manifesto diverge do esperado.
+    #[error("divergência em `lean_toolchain_sha256`: esperado `{expected}`, recebido `{actual}`")]
+    LeanToolchainDigestMismatch {
+        /// Digest SHA-256 esperado (hex minúsculo).
+        expected: String,
+        /// Digest SHA-256 recebido (hex minúsculo).
+        actual: String,
+    },
+
+    /// O digest `lake_manifest_sha256` do manifesto diverge do esperado.
+    #[error("divergência em `lake_manifest_sha256`: esperado `{expected}`, recebido `{actual}`")]
+    LakeManifestDigestMismatch {
+        /// Digest SHA-256 esperado (hex minúsculo).
+        expected: String,
+        /// Digest SHA-256 recebido (hex minúsculo).
+        actual: String,
+    },
+
+    /// O digest canônico declarado no recibo diverge do digest recalculado.
+    #[error(
+        "divergência no digest canônico da toolchain formal: esperado `{expected}`, recebido `{actual}`"
+    )]
+    CanonicalDigestMismatch {
+        /// Digest canônico esperado (hex minúsculo).
+        expected: String,
+        /// Digest canônico recebido (hex minúsculo).
+        actual: String,
+    },
+
+    /// Falha na verificação criptográfica ML-DSA-65 (FIPS 204) ou chave fora do trust root.
+    #[error("falha na verificação criptográfica ML-DSA-65 do recibo formal: {0}")]
+    InvalidSignature(VerifyError),
+}
+
+impl FormalToolchainError {
+    /// Retorna o código estruturado e estável deste erro de validação.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            FormalToolchainError::MissingLeanToolchain => "FORMAL_TOOLCHAIN_MISSING_LEAN_TOOLCHAIN",
+            FormalToolchainError::MissingLeanToolchainSha256 => {
+                "FORMAL_TOOLCHAIN_MISSING_LEAN_TOOLCHAIN_SHA256"
+            }
+            FormalToolchainError::MissingLakeManifestSha256 => {
+                "FORMAL_TOOLCHAIN_MISSING_LAKE_MANIFEST_SHA256"
+            }
+            FormalToolchainError::InvalidDigest { .. } => "FORMAL_TOOLCHAIN_INVALID_DIGEST",
+            FormalToolchainError::LeanToolchainMismatch { .. } => {
+                "FORMAL_TOOLCHAIN_VERSION_MISMATCH"
+            }
+            FormalToolchainError::LeanToolchainDigestMismatch { .. } => {
+                "FORMAL_TOOLCHAIN_LEAN_DIGEST_MISMATCH"
+            }
+            FormalToolchainError::LakeManifestDigestMismatch { .. } => {
+                "FORMAL_TOOLCHAIN_LAKE_MANIFEST_DIGEST_MISMATCH"
+            }
+            FormalToolchainError::CanonicalDigestMismatch { .. } => {
+                "FORMAL_TOOLCHAIN_CANONICAL_DIGEST_MISMATCH"
+            }
+            FormalToolchainError::InvalidSignature(_) => "FORMAL_TOOLCHAIN_INVALID_SIGNATURE",
+        }
+    }
+}
+
+/// Manifesto determinístico da toolchain formal (`lean-toolchain` + `lake-manifest.json`)
+/// exposto e validado em modo fail-closed pelo verificador `arkhe-verify-wasm` para
+/// replicação independente por terceiros.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormalToolchainManifest {
+    /// Identificador da versão Lean declarada em `lean-toolchain` (ex.: `"leanprover/lean4:v4.32.0"`).
+    pub lean_toolchain: String,
+    /// Digest SHA-256 em hex (64 caracteres) dos bytes canônicos de `lean-toolchain`.
+    pub lean_toolchain_sha256: String,
+    /// Digest SHA-256 em hex (64 caracteres) dos bytes canônicos de `lake-manifest.json`.
+    pub lake_manifest_sha256: String,
+}
+
+impl FormalToolchainManifest {
+    /// Constrói um [`FormalToolchainManifest`] diretamente a partir dos bytes brutos
+    /// de `lean-toolchain` e `lake-manifest.json`, calculando os digests SHA-256.
+    pub fn from_artifacts(
+        _lean_toolchain_bytes: &[u8],
+        _lake_manifest_bytes: &[u8],
+    ) -> Result<Self, FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+
+    /// Valida em modo fail-closed que todos os campos obrigatórios do manifesto estão
+    /// presentes e bem formados (digests SHA-256 de 32 bytes em hex).
+    pub fn validate(&self) -> Result<(), FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+
+    /// Calcula o digest canônico determinístico (BLAKE3, 32 bytes) compatível com
+    /// `wasm32-unknown-unknown` a partir dos campos validados do manifesto.
+    pub fn canonical_digest(&self) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+
+    /// Calcula o digest canônico determinístico em hexadecimal minúsculo (64 caracteres).
+    pub fn canonical_digest_hex(&self) -> Result<String, FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+
+    /// Valida em modo fail-closed que este manifesto confere integralmente com `expected`
+    /// (`lean_toolchain`, `lean_toolchain_sha256`, `lake_manifest_sha256` e `canonical_digest`).
+    pub fn verify_against(
+        &self,
+        _expected: &Self,
+    ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+
+    /// Valida em modo fail-closed este manifesto contra os bytes brutos de
+    /// `lean-toolchain` e `lake-manifest.json`.
+    pub fn verify_against_artifacts(
+        &self,
+        _lean_toolchain_bytes: &[u8],
+        _lake_manifest_bytes: &[u8],
+    ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+}
+
+/// Recibo verificável de assinatura ML-DSA-65 (FIPS 204) vinculado em modo fail-closed
+/// ao manifesto determinístico da toolchain formal ([`FormalToolchainManifest`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormalToolchainReceipt {
+    /// Mensagem (ou digest de prova/artefato) coberta pela assinatura, em hex.
+    pub message_hex: String,
+    /// Manifesto determinístico da toolchain formal (`lean-toolchain` + `lake-manifest.json`).
+    pub formal_toolchain: FormalToolchainManifest,
+    /// Digest canônico declarado (BLAKE3 em hex, 64 caracteres) de `formal_toolchain`.
+    pub toolchain_digest_hex: String,
+    /// Chave pública ML-DSA-65 do signatário (1952 bytes em hex).
+    pub signer_public_key_hex: String,
+    /// Assinatura ML-DSA-65 (FIPS 204, 3309 bytes em hex) sobre o payload canônico vinculado.
+    pub signature_hex: String,
+}
+
+impl FormalToolchainReceipt {
+    /// Verifica em modo fail-closed o manifesto formal contra `expected`, o digest canônico
+    /// declarado, a autorização do signatário em `trust_root` e a assinatura ML-DSA-65 (FIPS 204).
+    pub fn verify(
+        &self,
+        _expected: &FormalToolchainManifest,
+        _trust_root: &TrustRoot,
+    ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
+        todo!("implementado no commit 2")
+    }
+}
+
+/// Constrói o payload canônico com separação de domínio vinculando `message` ao
+/// `canonical_digest()` de `manifest` para assinatura e verificação ML-DSA-65 (FIPS 204).
+pub fn formal_toolchain_signing_payload(
+    _message: &[u8],
+    _manifest: &FormalToolchainManifest,
+) -> Result<Vec<u8>, FormalToolchainError> {
+    todo!("implementado no commit 2")
+}
+
+/// Verifica um [`FormalToolchainReceipt`] contra o manifesto esperado e o `trust_root`
+/// em modo fail-closed.
+pub fn verify_mldsa65_formal_toolchain_receipt(
+    receipt: &FormalToolchainReceipt,
+    expected: &FormalToolchainManifest,
+    trust_root: &TrustRoot,
+) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
+    receipt.verify(expected, trust_root)
+}
 
 /// ML-DSA-65 public key length in bytes (FIPS 204).
 pub const ML_DSA_65_PK_LEN: usize = CORE_ML_DSA_65_PK_LEN;

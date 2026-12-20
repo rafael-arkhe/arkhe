@@ -37,6 +37,10 @@ use crate::ovb::{
     tamper_ovb_receipt_byte_inner, verify_ovb_bundle_with_locale_inner, OvbMetadata,
     OvbVerdictKind, OvbVerificationReport,
 };
+pub use crate::pqc::{
+    FormalToolchainError, FormalToolchainManifest, FormalToolchainReceipt,
+    FORMAL_TOOLCHAIN_MANIFEST_DOMAIN,
+};
 #[cfg(feature = "extended-wasm-api")]
 use crate::quorum::verify_witness_quorum_inner;
 #[cfg(feature = "extended-wasm-api")]
