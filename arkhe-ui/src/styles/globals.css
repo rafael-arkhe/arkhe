@@ -52,6 +52,39 @@
   }
 }
 
+@utility arkhe-tactile {
+  transition-property: color, background-color, border-color, transform;
+  transition-duration: var(--motion-duration-instant);
+  transition-timing-function: var(--motion-ease-standard);
+
+  &:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: scale(var(--motion-press-scale));
+  }
+}
+
+@utility arkhe-tab-indicator {
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: -1px;
+    height: 2px;
+    background-color: var(--brand);
+    transform: scaleX(0);
+    transform-origin: center;
+    transition: transform var(--motion-duration-fast) var(--motion-ease-tactile);
+  }
+
+  &[aria-selected="true"]::after {
+    transform: scaleX(1);
+  }
+}
+
+@utility arkhe-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
 @layer base {
   html {
     color-scheme: dark;
@@ -87,14 +120,14 @@
   }
 }
 
-/* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3). Fora de @layer para prevalecer sobre utilitários sem !important. */
+/* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3 / SLOP-I18). Fora de @layer para prevalecer sobre utilitários sem !important. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms;
+    animation-duration: 0ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
+    transition-duration: 0ms;
     scroll-behavior: auto;
   }
 }

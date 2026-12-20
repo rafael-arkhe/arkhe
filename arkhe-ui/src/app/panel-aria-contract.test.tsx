@@ -425,13 +425,14 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       const tabAttestation = container.querySelector<HTMLButtonElement>(
         '[data-testid="gguf-tab-attestation"]',
       );
-      const panel = container.querySelector<HTMLElement>('[role="tabpanel"]');
+      const activePanel = () =>
+        container.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
 
       expect(tabOverview?.tabIndex).toBe(0);
       expect(tabMetadata?.tabIndex).toBe(-1);
       expect(tabAttestation?.tabIndex).toBe(-1);
-      expect(tabOverview?.getAttribute('aria-controls')).toBe(panel?.id);
-      expect(panel?.getAttribute('aria-labelledby')).toBe(tabOverview?.id);
+      expect(tabOverview?.getAttribute('aria-controls')).toBe(activePanel()?.id);
+      expect(activePanel()?.getAttribute('aria-labelledby')).toBe(tabOverview?.id);
 
       // ArrowRight -> metadata
       tabOverview?.focus();
@@ -439,13 +440,13 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(document.activeElement).toBe(tabMetadata);
       expect(tabMetadata?.tabIndex).toBe(0);
       expect(tabOverview?.tabIndex).toBe(-1);
-      expect(panel?.getAttribute('aria-labelledby')).toBe(tabMetadata?.id);
+      expect(activePanel()?.getAttribute('aria-labelledby')).toBe(tabMetadata?.id);
 
       // End -> attestation
       if (tabMetadata) pressKey(tabMetadata, 'End');
       expect(document.activeElement).toBe(tabAttestation);
       expect(tabAttestation?.tabIndex).toBe(0);
-      expect(panel?.getAttribute('aria-labelledby')).toBe(tabAttestation?.id);
+      expect(activePanel()?.getAttribute('aria-labelledby')).toBe(tabAttestation?.id);
 
       const verdict = container.querySelector('[data-testid="gguf-attestation-verdict"]');
       expect(verdict?.getAttribute('role')).toBe('status');

@@ -2,7 +2,7 @@
  * Contrato e verificador offline fail-closed para pacotes de replicação
  * independente de terceiros no `DesktopApp`.
  */
-import { Badge, Button, Textarea } from '@arkhe/ui';
+import { Badge, Button, Input, Textarea } from '@arkhe/ui';
 import { useCallback, useState } from 'react';
 
 import type { WasmState } from './verification/shared-ui';
@@ -360,8 +360,10 @@ export function OfflineReplicationVerifier({
         </Badge>
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-bundle-json">Pacote de replicação independente (JSON)</label>
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-bundle-json">
+          Pacote de replicação independente (JSON)
+        </label>
         <Textarea
           id="replication-bundle-json"
           data-testid="replication-bundle-json"
@@ -372,9 +374,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-model-hash">Hash SHA-256 esperado do modelo</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-model-hash">
+          Hash SHA-256 esperado do modelo
+        </label>
+        <Input
           id="replication-expected-model-hash"
           data-testid="replication-expected-model-hash"
           type="text"
@@ -384,9 +388,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-harness-hash">Hash SHA-256 esperado do harness</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-harness-hash">
+          Hash SHA-256 esperado do harness
+        </label>
+        <Input
           id="replication-expected-harness-hash"
           data-testid="replication-expected-harness-hash"
           type="text"
@@ -396,9 +402,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-seeds-hash">Hash SHA-256 esperado das seeds</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-seeds-hash">
+          Hash SHA-256 esperado das seeds
+        </label>
+        <Input
           id="replication-expected-seeds-hash"
           data-testid="replication-expected-seeds-hash"
           type="text"
@@ -408,7 +416,7 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__actions">
+      <div className="app-form__actions">
         <Button
           type="button"
           data-testid="btn-verify-replication-bundle"
@@ -429,6 +437,7 @@ export function OfflineReplicationVerifier({
           data-promotion-blocked={String(result.promotionBlocked)}
           role={result.valid ? 'status' : undefined}
           aria-live={result.valid ? 'polite' : undefined}
+          aria-atomic={result.valid ? 'true' : undefined}
         >
           <div className="ovb-header__row">
             <Badge

@@ -7,8 +7,8 @@
 #[cfg(not(feature = "bip322"))]
 #[test]
 fn verify_bip322_returns_feature_disabled() {
-    use arkhe_crypto::bip322::verify_bip322;
-    use arkhe_crypto::error::CryptoError;
+    use arkhe_btc_crypto::bip322::verify_bip322;
+    use arkhe_btc_crypto::error::CryptoError;
     use bitcoin::Network;
 
     let r = verify_bip322("msg", "bc1q...", "sig", "tr(...)", Network::Bitcoin);

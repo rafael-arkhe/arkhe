@@ -18,7 +18,7 @@ export const tabListVariants = cva('inline-flex items-center', {
 export const tabVariants = cva(
   [
     'inline-flex cursor-pointer items-center justify-center font-medium whitespace-nowrap',
-    'text-fg-muted transition-colors select-none',
+    'text-fg-muted arkhe-tactile select-none',
     'focus-ring',
     'hover:text-fg',
     'disabled:pointer-events-none disabled:opacity-50',
@@ -28,10 +28,11 @@ export const tabVariants = cva(
       variant: {
         segmented: [
           'rounded-control border border-transparent px-3 py-1.5 text-sm leading-tight',
-          'aria-selected:border-border-control aria-selected:bg-control aria-selected:font-semibold aria-selected:text-fg',
+          'aria-selected:border-border-control aria-selected:bg-control aria-selected:font-semibold aria-selected:text-fg aria-selected:shadow-surface',
         ],
         underline: [
           'relative border-0 border-b-2 border-transparent bg-transparent py-3 text-sm',
+          'arkhe-tab-indicator',
           'aria-selected:border-brand aria-selected:text-brand',
         ],
       },
@@ -172,11 +173,20 @@ export function TabList({ className, variant, onKeyDown, ref, ...props }: TabLis
       const currentIndex = currentTab ? enabledTabs.indexOf(currentTab) : -1;
       if (currentIndex < 0) return;
 
+      const isRtl =
+        listEl.dir === 'rtl' ||
+        listEl.closest('[dir]')?.getAttribute('dir') === 'rtl' ||
+        (typeof window !== 'undefined' && window.getComputedStyle(listEl).direction === 'rtl');
+
       let nextIndex: number | null = null;
       if (event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % enabledTabs.length;
+        nextIndex = isRtl
+          ? (currentIndex - 1 + enabledTabs.length) % enabledTabs.length
+          : (currentIndex + 1) % enabledTabs.length;
       } else if (event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + enabledTabs.length) % enabledTabs.length;
+        nextIndex = isRtl
+          ? (currentIndex + 1) % enabledTabs.length
+          : (currentIndex - 1 + enabledTabs.length) % enabledTabs.length;
       } else if (event.key === 'Home') {
         nextIndex = 0;
       } else if (event.key === 'End') {
@@ -239,6 +249,8 @@ export function Tab({ value, id, disabled, className, variant, onClick, ...props
       data-slot="tab"
       data-variant={variant ?? 'segmented'}
       data-tab-value={value}
+      data-state={isSelected ? 'active' : 'inactive'}
+      data-motion-policy="calibrated"
       aria-selected={isSelected}
       aria-controls={getPanelId(value)}
       tabIndex={isSelected ? 0 : -1}
@@ -254,8 +266,9 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
   /** Valor da aba que controla este painel. */
   value: string;
   /**
-   * Quando `true`, mantém o painel montado no DOM com atributo `hidden`
-   * enquanto inativo. Quando `false` (padrão), desmonta painéis inativos.
+   * Quando `true` (padrão), mantém o painel montado no DOM com atributo `hidden`
+   * enquanto inativo para preservar a validade de `aria-controls`. Quando `false`,
+   * desmonta painéis inativos.
    */
   keepMounted?: boolean;
   /**
@@ -269,7 +282,7 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
 export function TabPanel({
   value,
   id,
-  keepMounted = false,
+  keepMounted = true,
   mountOnFirstVisit = false,
   children,
   ...props
