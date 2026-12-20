@@ -3,7 +3,7 @@
  * independente de terceiros no `DesktopApp`.
  */
 import { Badge, Button, Input, Textarea } from '@arkhe/ui';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { WasmState } from './verification/shared-ui';
 import type { VerifyApi } from './verify-adapter';
@@ -303,8 +303,70 @@ export function OfflineReplicationVerifier({
   const [expectedSeedsHash, setExpectedSeedsHash] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<OfflineReplicationVerificationResult | null>(null);
+  const [staleNotice, setStaleNotice] = useState(false);
+  const verificationSeqRef = useRef(0);
+  const hasVerifiedOrPendingRef = useRef(false);
+  const prevTrustRootRef = useRef(trustRootJson);
+
+  const invalidateResult = useCallback(() => {
+    verificationSeqRef.current += 1;
+    setResult(null);
+    setVerifying(false);
+    if (hasVerifiedOrPendingRef.current) {
+      setStaleNotice(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (prevTrustRootRef.current !== trustRootJson) {
+      prevTrustRootRef.current = trustRootJson;
+      invalidateResult();
+    }
+  }, [trustRootJson, invalidateResult]);
+
+  useEffect(
+    () => () => {
+      verificationSeqRef.current += 1;
+    },
+    [],
+  );
+
+  const handleBundleJsonChange = useCallback(
+    (value: string) => {
+      setBundleJson(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedModelHashChange = useCallback(
+    (value: string) => {
+      setExpectedModelHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedHarnessHashChange = useCallback(
+    (value: string) => {
+      setExpectedHarnessHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
+
+  const handleExpectedSeedsHashChange = useCallback(
+    (value: string) => {
+      setExpectedSeedsHash(value);
+      invalidateResult();
+    },
+    [invalidateResult],
+  );
 
   const handleVerify = useCallback(async () => {
+    const seq = ++verificationSeqRef.current;
+    hasVerifiedOrPendingRef.current = true;
+    setStaleNotice(false);
     setVerifying(true);
     try {
       const verifyApi = wasm.kind === 'ready' ? wasm.api : null;
@@ -318,6 +380,9 @@ export function OfflineReplicationVerifier({
         trustRootJson,
         verifyApi,
       );
+      if (seq !== verificationSeqRef.current) {
+        return;
+      }
       setResult(nextResult);
       onVerificationComplete?.(nextResult);
       onAnnounceResult?.(
@@ -326,7 +391,9 @@ export function OfflineReplicationVerifier({
           : (nextResult.error ?? 'Pacote de replicação BLOQUEADO offline; promoção bloqueada.'),
       );
     } finally {
-      setVerifying(false);
+      if (seq === verificationSeqRef.current) {
+        setVerifying(false);
+      }
     }
   }, [
     bundleJson,
@@ -368,7 +435,7 @@ export function OfflineReplicationVerifier({
           id="replication-bundle-json"
           data-testid="replication-bundle-json"
           value={bundleJson}
-          onChange={(event) => setBundleJson(event.target.value)}
+          onChange={(event) => handleBundleJsonChange(event.target.value)}
           rows={6}
           placeholder='{"modelHash":"...","harnessHash":"...","seedsHash":"...","attestation":{...}}'
         />
@@ -383,7 +450,7 @@ export function OfflineReplicationVerifier({
           data-testid="replication-expected-model-hash"
           type="text"
           value={expectedModelHash}
-          onChange={(event) => setExpectedModelHash(event.target.value)}
+          onChange={(event) => handleExpectedModelHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
@@ -397,7 +464,7 @@ export function OfflineReplicationVerifier({
           data-testid="replication-expected-harness-hash"
           type="text"
           value={expectedHarnessHash}
-          onChange={(event) => setExpectedHarnessHash(event.target.value)}
+          onChange={(event) => handleExpectedHarnessHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
@@ -411,7 +478,7 @@ export function OfflineReplicationVerifier({
           data-testid="replication-expected-seeds-hash"
           type="text"
           value={expectedSeedsHash}
-          onChange={(event) => setExpectedSeedsHash(event.target.value)}
+          onChange={(event) => handleExpectedSeedsHashChange(event.target.value)}
           placeholder="64 caracteres hexadecimais (SHA-256)"
         />
       </div>
@@ -428,6 +495,18 @@ export function OfflineReplicationVerifier({
           {verifying ? 'Verificando pacote offline…' : 'Verificar pacote de replicação offline'}
         </Button>
       </div>
+
+      {staleNotice && result === null && (
+        <p
+          className="ovb-card__subtitle"
+          role="status"
+          aria-live="polite"
+          data-testid="offline-replication-stale-notice"
+        >
+          Entradas alteradas após a última verificação. Execute uma nova verificação offline para
+          emitir um veredito atualizado.
+        </p>
+      )}
 
       {result !== null && (
         <div
