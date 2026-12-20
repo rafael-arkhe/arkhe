@@ -3762,6 +3762,9 @@
 .ovb-drawer-backdrop {
   position: fixed;
   inset: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   background-color: rgba(12, 14, 21, 0.62);
   backdrop-filter: blur(2px);
 }
