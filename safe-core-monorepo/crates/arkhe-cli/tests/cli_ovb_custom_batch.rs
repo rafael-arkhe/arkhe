@@ -58,7 +58,7 @@ fn cli_export_real_artifacts_verify_and_tamper_end_to_end() {
         String::from_utf8_lossy(&export.stderr)
     );
     let export_stdout = String::from_utf8_lossy(&export.stdout);
-    assert!(export_stdout.contains("Bundle ID: blake3:"));
+    assert!(export_stdout.contains("ID do pacote: blake3:"));
     assert!(export_stdout.contains("Raiz MMR:  mmr:"));
 
     // 2a. Verify custom bundle without --trust-root fails closed (exit 2, missing --trust-root)
