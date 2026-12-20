@@ -236,6 +236,7 @@ pub struct PrimordialState {
     pub was_awake: bool,
     pub is_processing: u8,
     pub seq: u32,
+    pub envelope: ObservadorOperationalEnvelope,
     pub history: [ObservadorHistoryEntry; OBSERVADOR_MAX_HISTORY],
     pub history_ptr: u32,
 }
@@ -323,6 +324,10 @@ pub mod ffi {
             prev_time_ms: f64,
         ) -> bool;
         pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
+        pub fn ObservadorPrimordial_InitWithEnvelope(
+            obs: *mut PrimordialState,
+            envelope: *const ObservadorOperationalEnvelope,
+        ) -> bool;
         pub fn ObservadorPrimordial_Observe(
             obs: *mut PrimordialState,
             state: *const CoherenceState,
@@ -492,6 +497,7 @@ impl SafetyKernelSession {
                 was_awake: false,
                 is_processing: 0,
                 seq: 0,
+                envelope: ObservadorOperationalEnvelope::canonical_default(),
                 history: [ObservadorHistoryEntry {
                     time: 0.0,
                     phi_c: 0.0,
@@ -532,6 +538,26 @@ impl SafetyKernelSession {
             );
         }
         Self { raw }
+    }
+
+    /// Inicializa uma sessão unificada fail-closed com envelope operacional customizado
+    /// para o Observador Primordial. Retorna `Err` se o envelope for inválido.
+    pub fn with_observer_envelope(
+        target_ratio: f64,
+        tolerance: f64,
+        envelope: ObservadorOperationalEnvelope,
+    ) -> Result<Self, &'static str> {
+        if !envelope.is_valid() {
+            return Err("envelope operacional do Observador Primordial inválido");
+        }
+        let mut session = Self::new(target_ratio, tolerance);
+        let ok = unsafe {
+            ffi::ObservadorPrimordial_InitWithEnvelope(&mut session.raw.observer, &envelope)
+        };
+        if !ok {
+            return Err("falha ao inicializar Observador Primordial com envelope customizado");
+        }
+        Ok(session)
     }
 
     /// Executa um passo unificado da sessão protegido por trava única e watchdog persistente.
@@ -596,6 +622,7 @@ impl PrimordialObserver {
             was_awake: false,
             is_processing: 0,
             seq: 0,
+            envelope: ObservadorOperationalEnvelope::canonical_default(),
             history: [ObservadorHistoryEntry {
                 time: 0.0,
                 phi_c: 0.0,
@@ -609,6 +636,40 @@ impl PrimordialObserver {
             ffi::ObservadorPrimordial_Init(state.as_mut());
         }
         Self { state }
+    }
+
+    /// Cria e inicializa uma instância reentrante do Observador Primordial
+    /// com envelope operacional customizado (fail-closed se inválido).
+    pub fn with_envelope(envelope: ObservadorOperationalEnvelope) -> Result<Self, &'static str> {
+        if !envelope.is_valid() {
+            return Err("envelope operacional do Observador Primordial inválido");
+        }
+        let mut state = Box::new(PrimordialState {
+            observation_count: 0,
+            awake_count: 0,
+            asleep_count: 0,
+            total_awake_time: 0.0,
+            last_coherence: 0.0,
+            last_awake_start: f64::NAN,
+            is_awake: false,
+            was_awake: false,
+            is_processing: 0,
+            seq: 0,
+            envelope,
+            history: [ObservadorHistoryEntry {
+                time: 0.0,
+                phi_c: 0.0,
+                phi_delta: 0.0,
+                ratio: 0.0,
+                is_awake: false,
+            }; OBSERVADOR_MAX_HISTORY],
+            history_ptr: 0,
+        });
+        let ok = unsafe { ffi::ObservadorPrimordial_InitWithEnvelope(state.as_mut(), &envelope) };
+        if !ok {
+            return Err("falha ao inicializar Observador Primordial com envelope customizado");
+        }
+        Ok(Self { state })
     }
 
     /// Observa o estado de coerência no instante `time_ms` e retorna `true` se desperto.
@@ -757,7 +818,7 @@ mod tests {
     fn c_struct_sizes_match_abi() {
         assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
-        assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
+        assert_eq!(std::mem::size_of::<PrimordialState>(), 41064);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
         assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
             ffi::SafetyKernelSession_Size()
@@ -837,5 +898,82 @@ mod tests {
         let mut obs = PrimordialObserver::new();
         let _ = obs.observe(&coh, 1.0);
         assert_eq!(obs.stats().observation_count, 1);
+    }
+
+    #[test]
+    fn primordial_observer_enforces_custom_strict_envelope_in_observe_and_cycle() {
+        let mut strict = ObservadorOperationalEnvelope::canonical_default();
+        strict.max_dt_ms = 5.0;
+        strict.min_coherence_ratio = 0.75;
+        assert!(strict.is_valid());
+
+        // Envelopes inválidos são rejeitados fail-closed na inicialização
+        let mut invalid = strict;
+        invalid.min_dt_ms = 0.0;
+        assert!(PrimordialObserver::with_envelope(invalid).is_err());
+        assert!(SafetyKernelSession::with_observer_envelope(
+            ZENO_TARGET_RATIO,
+            ZENO_TOLERANCE,
+            invalid
+        )
+        .is_err());
+
+        let mid = CoherenceState::normalized(0.70);
+        let strong = CoherenceState::normalized(0.80);
+
+        // 1. PrimordialObserver::observe aplica min_coherence_ratio = 0.75 e max_dt_ms = 5.0
+        let mut obs = PrimordialObserver::with_envelope(strict).expect("envelope estrito válido");
+        assert!(!obs.observe(&mid, 10.0));
+        assert!(!obs.is_awake());
+        assert_eq!(obs.stats().last_coherence, 0.0);
+
+        assert!(obs.observe(&strong, 14.0));
+        assert!(obs.is_awake());
+
+        assert!(!obs.observe(&strong, 20.0));
+        assert!(!obs.is_awake());
+        assert_eq!(obs.stats().last_coherence, 0.0);
+
+        // 2. PrimordialObserver::cycle falha fechado para ratio < 0.75 e dt_ms > 5.0
+        let mut obs_cycle =
+            PrimordialObserver::with_envelope(strict).expect("envelope estrito válido");
+        let (out_mid, awake_mid) = obs_cycle.cycle(mid, 10.0);
+        assert!(!awake_mid);
+        assert_eq!(out_mid.ratio, 0.0);
+        assert_eq!(out_mid.entropy, 1.0);
+
+        let (out_ok, awake_ok) = obs_cycle.cycle(strong, 14.0);
+        assert!(awake_ok);
+        assert_eq!(out_ok.ratio, 0.80);
+
+        let (out_stale, awake_stale) = obs_cycle.cycle(strong, 20.0);
+        assert!(!awake_stale);
+        assert_eq!(out_stale.ratio, 0.0);
+        assert_eq!(out_stale.entropy, 1.0);
+
+        // 3. SafetyKernelSession::step aplica o envelope estrito configurado na instância
+        let mut session =
+            SafetyKernelSession::with_observer_envelope(ZENO_TARGET_RATIO, ZENO_TOLERANCE, strict)
+                .expect("sessão com envelope estrito válido");
+
+        let step_mid = session.step(mid, 10.0, 0);
+        assert_eq!(step_mid.status, SafetyStepStatus::VetoFailed);
+        assert!(step_mid.halted);
+        assert!(!step_mid.is_awake);
+        assert_eq!(step_mid.state.ratio, 0.0);
+        assert_eq!(step_mid.state.entropy, 1.0);
+
+        let step_ok = session.step(strong, 14.0, 0);
+        assert_eq!(step_ok.status, SafetyStepStatus::Ok);
+        assert!(!step_ok.halted);
+        assert!(step_ok.is_awake);
+        assert_eq!(step_ok.state.ratio, 0.80);
+
+        let step_stale = session.step(strong, 20.0, 0);
+        assert_eq!(step_stale.status, SafetyStepStatus::VetoFailed);
+        assert!(step_stale.halted);
+        assert!(!step_stale.is_awake);
+        assert_eq!(step_stale.state.ratio, 0.0);
+        assert_eq!(step_stale.state.entropy, 1.0);
     }
 }
