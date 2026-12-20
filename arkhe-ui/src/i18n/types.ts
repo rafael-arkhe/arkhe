@@ -104,6 +104,7 @@ export interface MessageCatalog {
   };
   readonly cockpit: {
     readonly tau: Readonly<Record<AcalTauLabel, string>>;
+    readonly tauSrOnlyPrefix: string;
     readonly tauDegraded: string;
     readonly oodMode: {
       readonly labels: {
@@ -181,6 +182,21 @@ export interface MessageCatalog {
         readonly pending: (detail: string) => string;
         readonly oodHold: string;
       };
+    };
+    readonly ruleShift: {
+      readonly title: string;
+      readonly badge: string;
+      readonly summary: (fromRule: string, toRule: string) => string;
+      readonly holdNotice: string;
+      readonly ariaLabel: string;
+    };
+    readonly abstention: {
+      readonly title: string;
+      readonly badge: string;
+      readonly summary: (reason: string) => string;
+      readonly defaultReason: string;
+      readonly epistemicNotice: string;
+      readonly ariaLabel: string;
     };
     readonly goalShiftParity: {
       readonly parityHeld: string;
@@ -1188,3 +1204,5 @@ export interface MessageCatalog {
     };
   };
 }
+
+export type I18nCatalog = MessageCatalog;

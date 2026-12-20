@@ -8,10 +8,11 @@ import {
   Lock,
   MinusCircle,
   RefreshCw,
+  ShieldAlert,
   XCircle,
 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
-import { type MessageCatalog, useLocale } from '../i18n';
+import { type I18nCatalog, useLocale } from '../i18n';
 import {
   COCKPIT_OOD_OPERATIONAL_MODES,
   type CockpitCopy,
@@ -115,7 +116,7 @@ const TAU_STROKE: Record<Tau, string> = {
 
 function formatProofReason(
   verdict: ProofVerdictResult,
-  cockpitCatalog: MessageCatalog['cockpit'],
+  cockpitCatalog: I18nCatalog['cockpit'],
 ): string | null {
   switch (verdict.reasonCode) {
     case 'step-failed': {
@@ -137,10 +138,7 @@ function formatProofReason(
   }
 }
 
-function formatGateReason(
-  gate: GateState,
-  cockpitCatalog: MessageCatalog['cockpit'],
-): string | null {
+function formatGateReason(gate: GateState, cockpitCatalog: I18nCatalog['cockpit']): string | null {
   const detail = gate.reasonParams?.detail;
   switch (gate.reasonCode) {
     case 'evidence-missing':
@@ -214,7 +212,7 @@ export function TauBadge({
       data-degraded={isNonNominal ? 'true' : undefined}
       className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[effectiveTau]}${isNonNominal ? ' border-dashed' : ''}${className ? ` ${className}` : ''}`}
     >
-      <span className="sr-only">Status epistêmico tau: </span>
+      <span className="sr-only">{catalog.cockpit.tauSrOnlyPrefix} </span>
       <span aria-hidden="true">{tauPrefix}</span> {tauLabel}
       {showModeLabel ? (
         <span className={`font-semibold ${OOD_MODE_BADGE_STYLE[resolvedMode]}`}>· {modeLabel}</span>
@@ -572,9 +570,117 @@ export function ProofStepTree({
   );
 }
 
+export interface RuleShiftAlertState {
+  readonly fromRule: string;
+  readonly toRule: string;
+  readonly tau?: Tau;
+}
+
+export interface RuleShiftAlertProps extends RuleShiftAlertState {
+  readonly active?: boolean;
+  readonly copy?: CockpitCopyOverrides;
+  readonly className?: string;
+  readonly 'data-testid'?: string;
+}
+
+/** Alerta fail-closed para transição de regra em tempo real no cockpit. */
+export function RuleShiftAlert({
+  active = true,
+  fromRule,
+  toRule,
+  tau = 'HIPÓTESE',
+  copy,
+  className,
+  'data-testid': dataTestId = 'cockpit-rule-shift-alert',
+}: RuleShiftAlertProps) {
+  const { catalog } = useLocale();
+  if (!active) return null;
+  const fromLabel = fromRule.trim() || '—';
+  const toLabel = toRule.trim() || '—';
+  return (
+    <section
+      role="alert"
+      aria-live="assertive"
+      aria-label={catalog.cockpit.ruleShift.ariaLabel}
+      data-testid={dataTestId}
+      className={`flex flex-col gap-2 rounded-lg border border-ck-refuted/40 bg-ck-refuted/5 p-3${className ? ` ${className}` : ''}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 font-ck-mono text-ck-label font-semibold text-ck-refuted">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>{catalog.cockpit.ruleShift.badge}</span>
+        </div>
+        <TauBadge tau={tau} degraded copy={copy} />
+      </div>
+      <p className="m-0 font-ck-mono text-ck-label font-semibold text-ck-text">
+        {catalog.cockpit.ruleShift.title}
+      </p>
+      <p className="m-0 text-ck-body text-ck-text-2">
+        {catalog.cockpit.ruleShift.summary(fromLabel, toLabel)}
+      </p>
+      <p className="m-0 font-ck-mono text-ck-meta text-ck-muted">
+        {catalog.cockpit.ruleShift.holdNotice}
+      </p>
+    </section>
+  );
+}
+
+export interface CalibratedAbstentionState {
+  readonly reason?: string | null;
+  readonly tau?: Tau;
+}
+
+export interface CalibratedAbstentionAlertProps extends CalibratedAbstentionState {
+  readonly active?: boolean;
+  readonly copy?: CockpitCopyOverrides;
+  readonly className?: string;
+  readonly 'data-testid'?: string;
+}
+
+/** Alerta observacional de abstenção calibrada sob incerteza fora do envelope. */
+export function CalibratedAbstentionAlert({
+  active = true,
+  reason,
+  tau = 'HIPÓTESE',
+  copy,
+  className,
+  'data-testid': dataTestId = 'cockpit-abstention-alert',
+}: CalibratedAbstentionAlertProps) {
+  const { catalog } = useLocale();
+  if (!active) return null;
+  const resolvedReason = reason?.trim() || catalog.cockpit.abstention.defaultReason;
+  return (
+    <section
+      role="status"
+      aria-live="polite"
+      aria-label={catalog.cockpit.abstention.ariaLabel}
+      data-testid={dataTestId}
+      className={`flex flex-col gap-2 rounded-lg border border-ck-conjecture/40 bg-ck-conjecture/5 p-3${className ? ` ${className}` : ''}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 font-ck-mono text-ck-label font-semibold text-ck-conjecture">
+          <ShieldAlert size={16} aria-hidden="true" />
+          <span>{catalog.cockpit.abstention.badge}</span>
+        </div>
+        <TauBadge tau={tau} copy={copy} />
+      </div>
+      <p className="m-0 font-ck-mono text-ck-label font-semibold text-ck-text">
+        {catalog.cockpit.abstention.title}
+      </p>
+      <p className="m-0 text-ck-body text-ck-text-2">
+        {catalog.cockpit.abstention.summary(resolvedReason)}
+      </p>
+      <p className="m-0 font-ck-mono text-ck-meta text-ck-muted">
+        {catalog.cockpit.abstention.epistemicNotice}
+      </p>
+    </section>
+  );
+}
+
 /**
- * Ação habilitada apenas com evidência `{ ok: true }`. Caso contrário, permanece
- * desabilitada e exibe o motivo tipado. Sem bypass por design.
+ * Ação habilitada apenas com evidência `{ ok: true }` e sem transição de regra
+ * ou abstenção calibrada ativa. Caso contrário, permanece desabilitada e exibe
+ * o motivo tipado. Sem bypass por design.
  */
 export function FailClosedGate({
   label,
@@ -582,17 +688,23 @@ export function FailClosedGate({
   operationalMode,
   onAction,
   copy,
+  ruleShift,
+  abstention,
 }: {
   label: string;
   evidence: Evidence | null | undefined;
   operationalMode?: CockpitOodOperationalMode;
   onAction: () => void;
   copy?: CockpitCopyOverrides;
+  ruleShift?: RuleShiftAlertState | null;
+  abstention?: CalibratedAbstentionState | null;
 }) {
   const { catalog } = useLocale();
   const resolvedMode = resolveCockpitOodOperationalMode(operationalMode);
   const gate = gateState(evidence, { operationalMode: resolvedMode });
   const reasonId = useId();
+  const blockedByFrontier = Boolean(ruleShift || abstention);
+  const effectiveEnabled = gate.enabled && !blockedByFrontier;
   const reasonText =
     gate.reasonCode === 'ood-hold' && copy?.oodHoldGateReason
       ? copy.oodHoldGateReason
@@ -601,38 +713,56 @@ export function FailClosedGate({
           ? copy.formatGateReason(gate.reasonDetail)
           : null
         : formatGateReason(gate, catalog.cockpit);
+  const frontierReason = ruleShift
+    ? catalog.cockpit.ruleShift.title
+    : abstention
+      ? catalog.cockpit.abstention.title
+      : null;
+  const displayedReason = frontierReason ?? reasonText;
   const evidencePresent = copy?.evidencePresentLabel ?? catalog.cockpit.gate.evidencePresent;
   return (
-    <div
-      data-operational-mode={resolvedMode}
-      className={`flex flex-wrap items-center gap-3 rounded-lg border p-3 ${gate.enabled ? 'border-ck-lemma/40 bg-ck-lemma/5' : 'border-ck-refuted/40 bg-ck-refuted/5'}`}
-    >
-      <button
-        type="button"
-        disabled={!gate.enabled}
-        onClick={gate.enabled ? onAction : undefined}
-        aria-describedby={reasonText ? reasonId : undefined}
-        className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-4 font-ck-mono text-ck-label ${gate.enabled ? 'border-ck-lemma bg-ck-lemma/15 text-ck-lemma' : 'border-ck-border bg-ck-canvas text-ck-muted'}`}
+    <div className="flex flex-col gap-3" data-operational-mode={resolvedMode}>
+      <div
+        className={`flex flex-wrap items-center gap-3 rounded-lg border p-3 ${effectiveEnabled ? 'border-ck-lemma/40 bg-ck-lemma/5' : 'border-ck-refuted/40 bg-ck-refuted/5'}`}
       >
-        {gate.enabled ? (
-          <CheckCircle2 size={16} aria-hidden="true" />
-        ) : (
-          <Lock size={16} aria-hidden="true" />
-        )}
-        {label}
-      </button>
-      <div role="status" aria-live="polite">
-        {reasonText ? (
-          <code id={reasonId} className="font-ck-mono text-ck-label text-ck-refuted">
-            {reasonText}
-          </code>
-        ) : (
-          <span className="inline-flex items-center gap-1 font-ck-mono text-ck-meta text-ck-muted">
-            <HelpCircle size={12} aria-hidden="true" />
-            {evidencePresent}
-          </span>
-        )}
+        <button
+          type="button"
+          disabled={!effectiveEnabled}
+          onClick={effectiveEnabled ? onAction : undefined}
+          aria-describedby={displayedReason ? reasonId : undefined}
+          className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-4 font-ck-mono text-ck-label ${effectiveEnabled ? 'border-ck-lemma bg-ck-lemma/15 text-ck-lemma' : 'border-ck-border bg-ck-canvas text-ck-muted'}`}
+        >
+          {effectiveEnabled ? (
+            <CheckCircle2 size={16} aria-hidden="true" />
+          ) : (
+            <Lock size={16} aria-hidden="true" />
+          )}
+          {label}
+        </button>
+        <div role="status" aria-live="polite">
+          {displayedReason ? (
+            <code id={reasonId} className="font-ck-mono text-ck-label text-ck-refuted">
+              {displayedReason}
+            </code>
+          ) : (
+            <span className="inline-flex items-center gap-1 font-ck-mono text-ck-meta text-ck-muted">
+              <HelpCircle size={12} aria-hidden="true" />
+              {evidencePresent}
+            </span>
+          )}
+        </div>
       </div>
+      {ruleShift ? (
+        <RuleShiftAlert
+          fromRule={ruleShift.fromRule}
+          toRule={ruleShift.toRule}
+          tau={ruleShift.tau}
+          copy={copy}
+        />
+      ) : null}
+      {abstention ? (
+        <CalibratedAbstentionAlert reason={abstention.reason} tau={abstention.tau} copy={copy} />
+      ) : null}
     </div>
   );
 }
