@@ -1,6 +1,13 @@
 import { Button, useLocale } from '@arkhe/ui';
 import { FlaskConical, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -350,9 +357,54 @@ export function ActiveTrustRootStrip({
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const parityTooltipId = `${useId()}-domain-parity-tooltip`;
-  const [parityTooltipDismissed, setParityTooltipDismissed] = useState(false);
+  const [parityOpen, setParityOpen] = useState(false);
+  const parityContainerRef = useRef<HTMLSpanElement | null>(null);
+  const parityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileName =
     trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
+
+  useEffect(() => {
+    if (!parityOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        parityContainerRef.current &&
+        event.target instanceof Node &&
+        !parityContainerRef.current.contains(event.target)
+      ) {
+        setParityOpen(false);
+      }
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      if (
+        parityContainerRef.current &&
+        event.target instanceof Node &&
+        !parityContainerRef.current.contains(event.target)
+      ) {
+        setParityOpen(false);
+      }
+    };
+
+    const handleDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setParityOpen(false);
+        parityTriggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [parityOpen]);
 
   const [standaloneValidation, setStandaloneValidation] = useState<TrustRootValidationState>(() =>
     trustRootContext === null
@@ -438,9 +490,18 @@ export function ActiveTrustRootStrip({
           : catalog.trustRoots.summaryBar.unverified;
 
   const paritySummary = resolveDomainParitySummary(domainParity);
-  const handleParityTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+  const handleParityTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'Escape') {
-      setParityTooltipDismissed(true);
+      if (parityOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setParityOpen(false);
+      }
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      setParityOpen((prev) => !prev);
     }
   };
 
@@ -481,28 +542,26 @@ export function ActiveTrustRootStrip({
           {catalog.trustRoots.summaryBar.exploratoryVerdictOrigin}
         </span>
       )}
-      <span
-        className={`ovb-trust-root-strip__parity${parityTooltipDismissed ? ' ovb-trust-root-strip__parity--dismissed' : ''}`}
-      >
+      <span ref={parityContainerRef} className="ovb-trust-root-strip__parity">
         <button
+          ref={parityTriggerRef}
           type="button"
           className={`${paritySummary.badgeClassName} ovb-trust-root-strip__parity-trigger`}
           data-testid={`${testIdPrefix}-domain-parity`}
           data-parity-status={paritySummary.status}
           data-jagged-frontier={paritySummary.hasJaggedFrontier ? 'true' : 'false'}
-          aria-describedby={parityTooltipId}
-          title={paritySummary.tooltipText}
+          aria-expanded={parityOpen}
+          aria-controls={parityTooltipId}
+          onClick={() => setParityOpen((prev) => !prev)}
           onKeyDown={handleParityTriggerKeyDown}
-          onBlur={() => setParityTooltipDismissed(false)}
-          onMouseLeave={() => setParityTooltipDismissed(false)}
         >
           {paritySummary.badgeText}
         </button>
         <span
           id={parityTooltipId}
-          role="tooltip"
           className="ovb-trust-root-strip__parity-tooltip"
           data-testid={`${testIdPrefix}-domain-parity-tooltip`}
+          hidden={!parityOpen}
         >
           {paritySummary.tooltipText}
         </span>
