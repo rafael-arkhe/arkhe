@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=7626a4b6b106ddcd0fe33baebe37dc982e255d30#7626a4b6b106ddcd0fe33baebe37dc982e255d30"
 dependencies = [
  "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
  "async-trait",
@@ -765,11 +765,12 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=ac3b2182ba3613bba5c52fe0fca338b3b6ec38bf#ac3b2182ba3613bba5c52fe0fca338b3b6ec38bf"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=7626a4b6b106ddcd0fe33baebe37dc982e255d30#7626a4b6b106ddcd0fe33baebe37dc982e255d30"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost 0.13.5",
+ "protoc-bin-vendored",
  "rustls 0.23.49",
  "thiserror 2.0.21",
  "tonic 0.12.3",
@@ -1350,7 +1351,7 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=7626a4b6b106ddcd0fe33baebe37dc982e255d30#7626a4b6b106ddcd0fe33baebe37dc982e255d30"
 dependencies = [
  "arkhe-core",
  "base64 0.22.1",
