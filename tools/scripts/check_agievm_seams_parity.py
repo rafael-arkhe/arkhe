@@ -97,6 +97,30 @@ SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
 
+EXPERIMENT_CONTRACT_REL_PATH = Path("cognition/arkhe-runtime/arkhe_runtime/experiment_contract.py")
+REFUTATION_VERDICT_MAPPING: dict[str, tuple[str, ...]] = {
+    "VALIDATED": ("APPROVED",),
+    "FAILED": (
+        "G_FAIL",
+        "REJECTED_FALSIFIED_METRICS",
+        "REJECTED_ABLATION_NOT_SIGNIFICANT",
+        "REJECTED_POLICY_VIOLATION",
+    ),
+    "BLOCKED": (
+        "SAFETY_VETO",
+        "SAFETY_HOLD",
+        "WARDEN_HOLD",
+        "REJECTED_SAFETY_PLANE",
+        "REJECTED_INSUFFICIENT_EVIDENCE",
+        "REJECTED_MISSING_ABLATION_EVIDENCE",
+    ),
+    "INCONCLUSIVE": (
+        "REJECTED_INDETERMINATE",
+        "REJECTED_LOW_TRUST",
+        "REJECTED_INSUFFICIENT_TRUST",
+    ),
+}
+
 
 def strip_lean_comments(source: str) -> str:
     """Remove comentários de linha (`--`) e de bloco aninhados (`/- ... -/`) em Lean 4."""
@@ -282,6 +306,16 @@ def _find_action_gate_chat_pos(ag_clean: str, preflight_fn: str) -> int:
         ):
             return match.start()
     return -1
+
+
+def check_experiment_contract_refutation_parity(
+    arkhe_chain_dir: Path,
+    actual_lean_codes: list[str] | None = None,
+) -> list[str]:
+    """Valida a paridade dos estados de refutação entre `AgievmSeams` e `experiment_contract.py`."""
+    raise NotImplementedError(
+        "Extrator AST de estados de refutação implementado no commit seguinte."
+    )
 
 
 def check_live_arkhe_chain_parity(
