@@ -68,6 +68,19 @@ REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
         "acal_in_memory_confirmado_counterexample",
         "acal_insufficient_seeds_counterexample",
     ),
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "envelope_valid_commit_witness",
+        "envelope_latency_breach_witness",
+        "envelope_timeout_breach_witness",
+        "envelope_quorum_ratio_breach_witness",
+    ),
+}
+
+REQUIRED_THEOREMS: dict[str, tuple[str, ...]] = {
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "envelope_breach_forces_reconciliation_required",
+        "timeout_breach_cannot_commit",
+    ),
 }
 
 REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
@@ -79,6 +92,14 @@ REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
         "Arkhe.AcalTau.acal_claim_valid_witness",
         "Arkhe.AcalTau.acal_in_memory_confirmado_counterexample",
         "Arkhe.AcalTau.acal_insufficient_seeds_counterexample",
+    ),
+    "lean-ethereum/DistributedCommitProtocol.lean": (
+        "Arkhe.DistributedCommit.envelope_valid_commit_witness",
+        "Arkhe.DistributedCommit.envelope_latency_breach_witness",
+        "Arkhe.DistributedCommit.envelope_timeout_breach_witness",
+        "Arkhe.DistributedCommit.envelope_quorum_ratio_breach_witness",
+        "Arkhe.DistributedCommit.envelope_breach_forces_reconciliation_required",
+        "Arkhe.DistributedCommit.timeout_breach_cannot_commit",
     ),
 }
 
@@ -169,8 +190,9 @@ def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str
     failures: list[str] = []
     for path in files:
         rel = _display_path(path, root)
-        required = REQUIRED_ANTI_VACUITY_WITNESSES.get(rel)
-        if not required:
+        required = REQUIRED_ANTI_VACUITY_WITNESSES.get(rel, ())
+        required_theorems = REQUIRED_THEOREMS.get(rel, ())
+        if not required and not required_theorems:
             continue
 
         raw = path.read_text(encoding="utf-8")
@@ -203,6 +225,10 @@ def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str
                     f"{rel}:{lineno}: required anti-vacuity witness '{witness}' cannot "
                     "assume contradictory 'False' hypothesis"
                 )
+
+        for thm in required_theorems:
+            if thm not in declared:
+                failures.append(f"{rel}: missing required soundness theorem '{thm}'")
 
     return failures
 
