@@ -1,6 +1,6 @@
 import { Button, useLocale } from '@arkhe/ui';
 import { FlaskConical, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
 
 import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -34,6 +34,20 @@ export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
   unverified: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
   invalid: { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' },
 };
+
+export interface DomainParityBadgeProps {
+  /** Domínio de tarefa avaliado (ex.: "Verificação criptográfica"). */
+  readonly domain: string;
+  /**
+   * Piso de paridade em percentual (0 a 100) em relação a um humano competente.
+   * Quando ausente, `null`, `NaN` ou fora de [0, 100], degrada fail-closed para `NÃO VERIFICADO`.
+   */
+  readonly parityFloor?: number | null;
+  /** Indica se o domínio possui histórico conhecido de jagged frontier. */
+  readonly jaggedFrontier: boolean;
+  /** Nota opcional em pt-BR detalhando o risco de jagged frontier no domínio. */
+  readonly jaggedFrontierNote?: string;
+}
 
 /**
  * Origem epistêmica do veredito exibido na faixa de raiz de confiança:
@@ -90,6 +104,8 @@ export interface ActiveTrustRootStripProps {
   overridden?: boolean;
   /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
   labelOverride?: string;
+  /** Resumo tipado de paridade humana por domínio (ou lista de domínios). */
+  domainParity?: readonly DomainParityBadgeProps[] | DomainParityBadgeProps | null;
   /**
    * Origem epistêmica do veredito (`exploratory_forecast` vs. `signed_prereg_verdict`).
    * Comportamento fail-closed: quando ausente ou com `signatureVerified !== true`,
@@ -99,6 +115,117 @@ export interface ActiveTrustRootStripProps {
   /** Estado do envelope operacional da carga verificada (sinaliza violação em estado `HOLD`). */
   operationalEnvelope?: OperationalEnvelopeState;
   testIdPrefix?: string;
+}
+
+function isDomainParityList(
+  value: readonly DomainParityBadgeProps[] | DomainParityBadgeProps,
+): value is readonly DomainParityBadgeProps[] {
+  return Array.isArray(value);
+}
+
+function normalizeDomainParityEntries(
+  domainParity: ActiveTrustRootStripProps['domainParity'],
+): readonly DomainParityBadgeProps[] {
+  if (!domainParity) {
+    return [];
+  }
+  return isDomainParityList(domainParity) ? domainParity : [domainParity];
+}
+
+function isValidParityFloor(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function formatParityFloorPtBr(floor: number): string {
+  const formatted = Number.isInteger(floor) ? String(floor) : floor.toFixed(1).replace('.', ',');
+  return `${formatted}%`;
+}
+
+interface ResolvedDomainParitySummary {
+  readonly status: 'verified' | 'jagged-frontier' | 'unverified';
+  readonly hasJaggedFrontier: boolean;
+  readonly badgeClassName: string;
+  readonly badgeText: string;
+  readonly tooltipText: string;
+}
+
+function resolveDomainParitySummary(
+  domainParity: ActiveTrustRootStripProps['domainParity'],
+): ResolvedDomainParitySummary {
+  const entries = normalizeDomainParityEntries(domainParity);
+  if (entries.length === 0) {
+    return {
+      status: 'unverified',
+      hasJaggedFrontier: false,
+      badgeClassName: 'ovb-pill ovb-pill--compact ovb-pill--warning',
+      badgeText: 'Paridade por domínio: NÃO VERIFICADO',
+      tooltipText:
+        'Resumo de paridade humana por domínio: NÃO VERIFICADO — dados de paridade indisponíveis; não inferir paridade nominal.',
+    };
+  }
+
+  let hasInvalidEntry = false;
+  let hasJaggedFrontier = false;
+  let minFloor = Number.POSITIVE_INFINITY;
+  const detailLines: string[] = [];
+
+  for (const entry of entries) {
+    const domainName = entry.domain.trim() || 'Domínio sem identificação';
+    const hasValidDomain = entry.domain.trim().length > 0;
+    const floorValid = isValidParityFloor(entry.parityFloor);
+    const noteSuffix = entry.jaggedFrontierNote?.trim()
+      ? ` (${entry.jaggedFrontierNote.trim()})`
+      : '';
+    const jaggedSuffix = entry.jaggedFrontier
+      ? ` — ATENÇÃO: jagged frontier conhecido${noteSuffix}`
+      : '';
+
+    if (entry.jaggedFrontier) {
+      hasJaggedFrontier = true;
+    }
+
+    if (hasValidDomain && floorValid) {
+      if (entry.parityFloor < minFloor) {
+        minFloor = entry.parityFloor;
+      }
+      detailLines.push(
+        `• ${domainName}: piso de ${formatParityFloorPtBr(entry.parityFloor)} vs. humano competente${jaggedSuffix}`,
+      );
+    } else {
+      hasInvalidEntry = true;
+      detailLines.push(
+        `• ${domainName}: NÃO VERIFICADO (dados de paridade indisponíveis; não inferir paridade nominal)${jaggedSuffix}`,
+      );
+    }
+  }
+
+  const tooltipText = `Resumo de paridade humana por domínio:\n${detailLines.join('\n')}`;
+
+  if (hasInvalidEntry || !Number.isFinite(minFloor)) {
+    return {
+      status: 'unverified',
+      hasJaggedFrontier,
+      badgeClassName: 'ovb-pill ovb-pill--compact ovb-pill--warning',
+      badgeText: hasJaggedFrontier
+        ? 'Paridade por domínio: NÃO VERIFICADO · jagged frontier'
+        : 'Paridade por domínio: NÃO VERIFICADO',
+      tooltipText,
+    };
+  }
+
+  const floorLabel = formatParityFloorPtBr(minFloor);
+  const scopeLabel = entries.length === 1 ? entries[0].domain.trim() : `${entries.length} domínios`;
+  const jaggedLabel = hasJaggedFrontier ? ' · jagged frontier' : '';
+
+  return {
+    status: hasJaggedFrontier ? 'jagged-frontier' : 'verified',
+    hasJaggedFrontier,
+    badgeClassName: hasJaggedFrontier
+      ? 'ovb-pill ovb-pill--compact ovb-pill--warning ovb-tabular-nums'
+      : 'ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums',
+    badgeText: `Paridade (${scopeLabel}): piso ${floorLabel}${jaggedLabel}`,
+    tooltipText,
+  };
 }
 
 function toValidationState(
@@ -215,12 +342,15 @@ export function ActiveTrustRootStrip({
   fallbackTrustRootJson,
   overridden = false,
   labelOverride,
+  domainParity,
   verdictOrigin,
   operationalEnvelope,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
+  const parityTooltipId = `${useId()}-domain-parity-tooltip`;
+  const [parityTooltipDismissed, setParityTooltipDismissed] = useState(false);
   const profileName =
     trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
 
@@ -307,6 +437,13 @@ export function ActiveTrustRootStrip({
           ? catalog.trustRoots.summaryBar.validating
           : catalog.trustRoots.summaryBar.unverified;
 
+  const paritySummary = resolveDomainParitySummary(domainParity);
+  const handleParityTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Escape') {
+      setParityTooltipDismissed(true);
+    }
+  };
+
   const resolvedVerdictOrigin = resolveEpistemicVerdictOrigin(verdictOrigin);
   const isSignedPreregVerdict = resolvedVerdictOrigin === 'signed_prereg_verdict';
   const signedPreregDigest =
@@ -344,6 +481,32 @@ export function ActiveTrustRootStrip({
           {catalog.trustRoots.summaryBar.exploratoryVerdictOrigin}
         </span>
       )}
+      <span
+        className={`ovb-trust-root-strip__parity${parityTooltipDismissed ? ' ovb-trust-root-strip__parity--dismissed' : ''}`}
+      >
+        <button
+          type="button"
+          className={`${paritySummary.badgeClassName} ovb-trust-root-strip__parity-trigger`}
+          data-testid={`${testIdPrefix}-domain-parity`}
+          data-parity-status={paritySummary.status}
+          data-jagged-frontier={paritySummary.hasJaggedFrontier ? 'true' : 'false'}
+          aria-describedby={parityTooltipId}
+          title={paritySummary.tooltipText}
+          onKeyDown={handleParityTriggerKeyDown}
+          onBlur={() => setParityTooltipDismissed(false)}
+          onMouseLeave={() => setParityTooltipDismissed(false)}
+        >
+          {paritySummary.badgeText}
+        </button>
+        <span
+          id={parityTooltipId}
+          role="tooltip"
+          className="ovb-trust-root-strip__parity-tooltip"
+          data-testid={`${testIdPrefix}-domain-parity-tooltip`}
+        >
+          {paritySummary.tooltipText}
+        </span>
+      </span>
     </>
   );
 
