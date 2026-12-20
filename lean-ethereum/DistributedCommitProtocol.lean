@@ -6,11 +6,16 @@ customizados) do protocolo distribuído de quórum `k`-de-`n` sobre relógios l�
 monotônicos (Lamport + relógio vetorial) para a Camada L9 da federação Arkhe.
 
 Propriedades principais provadas:
-1. `commit_soundness`: todo `CommitCertificate` válido garante ao menos `k ≥ 1` votos
-   distintos, aprovados (`verdictCode = 0`) sob `lean4-ffi`, respeitando a ordenação
-   causal estrita `proposal < commit <= receipt`.
+1. `commit_soundness`: todo `CommitCertificate` válido sob `validCommitUnderEnvelope` garante
+   ao menos `k ≥ 1` votos distintos, aprovados (`verdictCode = 0`) sob `lean4-ffi`, respeitando
+   a ordenação causal estrita `proposal < commit <= receipt` dentro do `OperationalEnvelope`.
 2. `commit_completeness`: qualquer conjunto de `k ≥ 1` votos `PrepareVote` válidos com
-   verificadores distintos produz construtivamente um `CommitCertificate` válido.
+   verificadores distintos cujos limites de latência, timeout e razão de quórum respeitem o
+   `OperationalEnvelope` produz construtivamente um `CommitCertificate` válido.
+3. `envelope_breach_forces_reconciliation_required`: qualquer commit estruturalmente válido
+   que viole o `OperationalEnvelope` transita obrigatoriamente para `RECONCILIATION_REQUIRED`.
+4. `timeout_breach_cannot_commit`: qualquer violação de `commitTimeoutTicks` impede o
+   resultado `COMMITTED` em modo fail-closed.
 -/
 
 namespace Arkhe.DistributedCommit
@@ -346,5 +351,267 @@ theorem commit_completeness
     buildCommitClock_ge_votes pr.proposalClock vs,
     clockLe_refl cclock,
     ⟨h_lat, h_timeout, h_timeout, h_n_pos, h_ratio⟩⟩
+
+-- ============================================================================
+-- PROVAS DE ENVELOPE OPERACIONAL E TRANSIÇÃO PARA `RECONCILIATION_REQUIRED`
+-- ============================================================================
+
+private theorem mem_implies_contains_true (x : Nat) :
+    ∀ xs : List Nat, x ∈ xs → xs.contains x = true
+  | [], h => nomatch h
+  | y :: ys, h => by
+    cases h with
+    | head =>
+      simp [List.contains, List.elem]
+    | tail _ hmem =>
+      have ih := mem_implies_contains_true x ys hmem
+      simp only [List.contains, List.elem] at ih ⊢
+      cases hxy : (x == y) with
+      | true => rfl
+      | false => exact ih
+
+private theorem noDupBool_eq_true_implies_NoDup :
+    ∀ xs : List Nat, noDupBool xs = true → NoDup xs
+  | [], _ => trivial
+  | x :: xs, h => by
+    unfold noDupBool at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    rcases h with ⟨hnotmem, htail⟩
+    refine ⟨?_, noDupBool_eq_true_implies_NoDup xs htail⟩
+    intro hmem
+    have hcontains : xs.contains x = true := mem_implies_contains_true x xs hmem
+    rw [hcontains] at hnotmem
+    cases hnotmem
+
+private theorem validVoteBool_eq_true_implies_validVote
+    (pr : ProposalRound) (v : PrepareVote)
+    (h : validVoteBool pr v = true) :
+    validVote pr v := by
+  unfold validVoteBool at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+  exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+
+/-- Equivalência entre o verificador computável `withinEnvelopeBool` e o predicado
+    proposicional `withinOperationalEnvelope`. -/
+theorem withinEnvelopeBool_eq_true_iff
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock) :
+    withinEnvelopeBool env pr cert receiptClock = true ↔
+      withinOperationalEnvelope env pr cert receiptClock := by
+  unfold withinEnvelopeBool withinOperationalEnvelope
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨⟨⟨hlat, hct⟩, hrt⟩, hpos⟩, hratio⟩
+    exact ⟨hlat, hct, hrt, hpos, hratio⟩
+  · rintro ⟨hlat, hct, hrt, hpos, hratio⟩
+    exact ⟨⟨⟨⟨hlat, hct⟩, hrt⟩, hpos⟩, hratio⟩
+
+private theorem withinEnvelopeBool_eq_false_of_not_within
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock)
+    (hbreach : ¬ withinOperationalEnvelope env pr cert receiptClock) :
+    withinEnvelopeBool env pr cert receiptClock = false := by
+  cases h : withinEnvelopeBool env pr cert receiptClock with
+  | false => rfl
+  | true =>
+    exact False.elim (hbreach ((withinEnvelopeBool_eq_true_iff env pr cert receiptClock).mp h))
+
+/--
+Teorema principal de envelope operacional (`envelope_breach_forces_reconciliation_required`):
+Se o núcleo estrutural/causal/quórum do commit é válido (`validCommitCoreBool = true`),
+mas o `OperationalEnvelope` é violado (`¬ withinOperationalEnvelope`), então
+`evaluateCommitWithEnvelope` retorna obrigatoriamente `CommitOutcome.RECONCILIATION_REQUIRED`.
+-/
+theorem envelope_breach_forces_reconciliation_required
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock)
+    (hcore : validCommitCoreBool pr cert receiptClock = true)
+    (hbreach : ¬ withinOperationalEnvelope env pr cert receiptClock) :
+    evaluateCommitWithEnvelope env pr cert receiptClock = .RECONCILIATION_REQUIRED := by
+  unfold evaluateCommitWithEnvelope
+  have henvFalse : withinEnvelopeBool env pr cert receiptClock = false :=
+    withinEnvelopeBool_eq_false_of_not_within env pr cert receiptClock hbreach
+  simp [hcore, henvFalse]
+
+/--
+Teorema fail-closed de timeout (`timeout_breach_cannot_commit`):
+Se a diferença de ticks de Lamport até o commit ou até o recibo excede
+`env.commitTimeoutTicks`, então `evaluateCommitWithEnvelope` nunca pode retornar `COMMITTED`.
+-/
+theorem timeout_breach_cannot_commit
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock)
+    (htimeout :
+      cert.commitClock.lamport.ticks - pr.intentClock.lamport.ticks > env.commitTimeoutTicks ∨
+      receiptClock.lamport.ticks - pr.intentClock.lamport.ticks > env.commitTimeoutTicks) :
+    evaluateCommitWithEnvelope env pr cert receiptClock ≠ .COMMITTED := by
+  have hbreach : ¬ withinOperationalEnvelope env pr cert receiptClock := by
+    intro hwithin
+    rcases hwithin with ⟨_, hct, hrt, _, _⟩
+    cases htimeout with
+    | inl h1 => exact Nat.not_le_of_gt h1 hct
+    | inr h2 => exact Nat.not_le_of_gt h2 hrt
+  have henvFalse : withinEnvelopeBool env pr cert receiptClock = false :=
+    withinEnvelopeBool_eq_false_of_not_within env pr cert receiptClock hbreach
+  unfold evaluateCommitWithEnvelope
+  cases hcore : validCommitCoreBool pr cert receiptClock <;> simp [henvFalse]
+
+/--
+Ponte entre a função executável `evaluateCommitWithEnvelope` e `validCommitUnderEnvelope`:
+se a avaliação retorna `COMMITTED`, o certificado satisfaz integralmente
+`validCommitUnderEnvelope` (e, por corolário, `commit_soundness`).
+-/
+theorem evaluateCommitWithEnvelope_committed_implies_valid
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock)
+    (hcomm : evaluateCommitWithEnvelope env pr cert receiptClock = .COMMITTED) :
+    validCommitUnderEnvelope env pr cert receiptClock := by
+  unfold evaluateCommitWithEnvelope at hcomm
+  cases hcore : validCommitCoreBool pr cert receiptClock with
+  | false =>
+    simp [hcore] at hcomm
+  | true =>
+    cases henv : withinEnvelopeBool env pr cert receiptClock with
+    | false =>
+      simp [hcore, henv] at hcomm
+    | true =>
+      have hwithin : withinOperationalEnvelope env pr cert receiptClock :=
+        (withinEnvelopeBool_eq_true_iff env pr cert receiptClock).mp henv
+      unfold validCommitCoreBool at hcore
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hcore
+      rcases hcore with
+        ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h_ip, h_r⟩, h_id⟩, h_pd⟩, h_k⟩, h_len⟩, h_dup⟩, h_votes⟩, h_pc⟩, h_vc⟩, h_cr⟩
+      refine ⟨h_ip, h_r, h_id, h_pd, h_k, h_len,
+        noDupBool_eq_true_implies_NoDup _ h_dup,
+        ?_, h_pc, ?_, h_cr, hwithin⟩
+      · intro v hv
+        exact validVoteBool_eq_true_implies_validVote pr v (h_votes v hv)
+      · intro v hv
+        exact h_vc v hv
+
+-- ============================================================================
+-- TESTEMUNHAS EXECUTÁVEIS DE ANTI-VACUIDADE (`decide`)
+-- ============================================================================
+
+/-- Envelope operacional canônico para testemunhas executáveis:
+    latência máxima de rodada = 10 ticks, timeout total = 20 ticks, quórum mínimo = 66%. -/
+def witnessEnvelope : OperationalEnvelope :=
+  { maxRoundLatency := 10
+    commitTimeoutTicks := 20
+    minQuorumRatio := 66 }
+
+/-- Rodada de proposta concreta para testemunhas (`intent = 10 < proposal = 15`). -/
+def witnessProposalRound : ProposalRound :=
+  { round := 1
+    intentDigest := 101
+    proposalDigest := 202
+    intentClock := { lamport := { ticks := 10 }, vector := [] }
+    proposalClock := { lamport := { ticks := 15 }, vector := [] } }
+
+/-- Dois votos `PrepareVote` válidos de verificadores distintos (`1` e `2`). -/
+def witnessVotes : List PrepareVote :=
+  [ { round := 1
+      intentDigest := 101
+      proposalDigest := 202
+      verifierId := 1
+      approved := true
+      verdictCode := 0
+      kernelModeFfi := true
+      clock := { lamport := { ticks := 18 }, vector := [] } },
+    { round := 1
+      intentDigest := 101
+      proposalDigest := 202
+      verifierId := 2
+      approved := true
+      verdictCode := 0
+      kernelModeFfi := true
+      clock := { lamport := { ticks := 19 }, vector := [] } } ]
+
+/-- Certificado dentro do envelope (`commit = 20`, latência `5 ≤ 10`, timeout `10 ≤ 20`, 2/3 ≥ 66%). -/
+def witnessValidCert : CommitCertificate :=
+  { round := 1
+    intentDigest := 101
+    proposalDigest := 202
+    threshold := 2
+    totalVerifiers := 3
+    commitClock := { lamport := { ticks := 20 }, vector := [] }
+    votes := witnessVotes }
+
+/-- Certificado com violação de `maxRoundLatency` (`commit = 26`, latência `11 > 10`). -/
+def witnessLatencyBreachCert : CommitCertificate :=
+  { witnessValidCert with
+    commitClock := { lamport := { ticks := 26 }, vector := [] } }
+
+/-- Certificado com violação de `minQuorumRatio` (`2/4 = 50% < 66%`, mantendo `threshold = 2`). -/
+def witnessQuorumRatioBreachCert : CommitCertificate :=
+  { witnessValidCert with
+    totalVerifiers := 4 }
+
+/-- Relógio de recibo dentro do timeout (`21 - 10 = 11 ≤ 20`). -/
+def witnessValidReceiptClock : LogicalClock :=
+  { lamport := { ticks := 21 }, vector := [] }
+
+/-- Relógio de recibo violando `commitTimeoutTicks` (`31 - 10 = 21 > 20`). -/
+def witnessTimeoutReceiptClock : LogicalClock :=
+  { lamport := { ticks := 31 }, vector := [] }
+
+/-- Testemunha executável: caso dentro do `OperationalEnvelope` resulta em `COMMITTED`. -/
+theorem envelope_valid_commit_witness :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessValidCert witnessValidReceiptClock =
+      .COMMITTED := by
+  decide
+
+/-- Testemunha executável: violação de `maxRoundLatency` resulta em `RECONCILIATION_REQUIRED`. -/
+theorem envelope_latency_breach_witness :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessLatencyBreachCert
+      { lamport := { ticks := 26 }, vector := [] } =
+      .RECONCILIATION_REQUIRED := by
+  decide
+
+/-- Testemunha executável: violação de `commitTimeoutTicks` resulta em `RECONCILIATION_REQUIRED`. -/
+theorem envelope_timeout_breach_witness :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessValidCert witnessTimeoutReceiptClock =
+      .RECONCILIATION_REQUIRED := by
+  decide
+
+/-- Testemunha executável: violação de `minQuorumRatio` resulta em `RECONCILIATION_REQUIRED`. -/
+theorem envelope_quorum_ratio_breach_witness :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessQuorumRatioBreachCert witnessValidReceiptClock =
+      .RECONCILIATION_REQUIRED := by
+  decide
+
+example :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessValidCert witnessValidReceiptClock =
+      .COMMITTED := by
+  decide
+
+example :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessLatencyBreachCert
+      { lamport := { ticks := 26 }, vector := [] } =
+      .RECONCILIATION_REQUIRED := by
+  decide
+
+example :
+    evaluateCommitWithEnvelope
+      witnessEnvelope witnessProposalRound witnessValidCert witnessTimeoutReceiptClock =
+      .RECONCILIATION_REQUIRED := by
+  decide
 
 end Arkhe.DistributedCommit
