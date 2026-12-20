@@ -2033,7 +2033,7 @@ button:disabled {
   background: #f3f6fc;
   border-color: #dfe6f3;
   color: #475d8b;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   max-width: 100%;
 }
 .welcome {
@@ -2792,7 +2792,7 @@ tbody tr:hover {
   border: 0;
   background: transparent;
   color: #64748b;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 .login-form form .password-toggle {
   width: 42px;

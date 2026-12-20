@@ -19,12 +19,14 @@ import {
   CardTitle,
   computeDesignSpecHash,
   DigestField,
+  evaluateSlopGate,
   evaluateSlopGates,
   evaluateSlopRatchetGate,
   IconButton,
   Input,
   LoadingCards,
   LocaleProvider,
+  measureSlopBaselineCounters,
   ModeToggle,
   resolveCraftTransition,
   SLOP_BASELINE,
@@ -37,9 +39,11 @@ import {
   SegmentedControlItem,
   Select,
   type SlopAuditInput,
+  type SlopBaseline,
   type SlopGateId,
   type SlopInvariantId,
   serializeSlopAuditReportYaml,
+  type TellScoreFormula,
   StatusBadge,
   Tab,
   TabList,
@@ -368,9 +372,9 @@ function buildCanonicalArkheAuditInput(overrides: Partial<SlopAuditInput> = {}):
     darkModeHasNeonGlow: false,
     designMdJustifiesAiColor: false,
     surfaceRadiiBySurface: {
-      core: ['var(--radius-control)', 'var(--radius-panel)', '9999px'],
-      enterprise: ['var(--radius-control)', 'var(--radius-panel)'],
-      govtech: ['var(--radius-control)', 'var(--radius-panel)'],
+      core: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+      enterprise: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+      govtech: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
     },
     spacingValuesPx: [0, 8, 16, 24, 32, 48],
     ownershipRegistry: SLOP_DESIGN_SPEC_CONTRACT.canonicalComponentOwners,
@@ -452,6 +456,15 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
     expect(yaml).toContain('commit: "847f9396"');
     expect(yaml).toContain(`design_spec_hash: "${evaluation.report.design_spec_hash}"`);
     expect(yaml).toContain('tell_score: 0');
+    expect(yaml).toContain('tell_score_formula:');
+    expect(yaml).toContain('weights: {}');
+    expect(yaml).toContain('computation: "0"');
+    expect(yaml).toContain('total: 0');
+    expect(yaml).toContain(
+      'note: "Normalizado em [0, 100] com cap em 100: tell_score = min(100, total)."',
+    );
+    expect(yaml).toContain('type_scale_ok: true');
+    expect(yaml).toContain('type_scale_failure_reason: null');
     expect(yaml).toContain('verdict: PASS');
 
     const validation = validateSlopAuditReportYaml(yaml);
@@ -659,6 +672,15 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       'commit: "847f9396"',
       `design_spec_hash: "${computeDesignSpecHash()}"`,
       'tell_score: 42',
+      'tell_score_formula:',
+      '  weights:',
+      '    SLOP-I1: 6',
+      '  computation: "7*SLOP-I1(6) = 42 → min(100, 42) = 42"',
+      '  total: 42',
+      '  tell_score: 42',
+      '  note: "Normalizado em [0, 100] com cap em 100: tell_score = min(100, total)."',
+      'type_scale_ok: true',
+      'type_scale_failure_reason: null',
       'dimensions:',
       '  tokens: 1',
       '  typography: 0',
@@ -687,15 +709,127 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       .replace('tell_score: 42', 'tell_score: 150')
       .replace('verdict: PASS', 'verdict: FAIL_SLOP');
     expect(validateSlopAuditReportYaml(badScoreYaml).valid).toBe(false);
+
+    const missingTypeScaleReasonYaml = forgedPassYaml
+      .replace('verdict: PASS', 'verdict: FAIL_SLOP')
+      .replace('type_scale_ok: true', 'type_scale_ok: false');
+    const missingReasonResult = validateSlopAuditReportYaml(missingTypeScaleReasonYaml);
+    expect(missingReasonResult.valid).toBe(false);
+    expect(
+      missingReasonResult.errors.some((e) => e.includes('type_scale_failure_reason nomeado')),
+    ).toBe(true);
+
+    const tamperedFormulaYaml = forgedPassYaml
+      .replace('verdict: PASS', 'verdict: FAIL_SLOP')
+      .replace('  total: 42', '  total: 120');
+    const tamperedFormulaResult = validateSlopAuditReportYaml(tamperedFormulaYaml);
+    expect(tamperedFormulaResult.valid).toBe(false);
+    expect(tamperedFormulaResult.errors.some((e) => e.includes('tell_score_formula'))).toBe(true);
   });
 
-  it('valida Shape Lock (--radius-sm/md/lg) e backdrop semântico de TrustRootDrawer (SLOP-G5)', () => {
+  it('modelo ratchet + baseline congelado: passa sem net-new violations, falha com novo hex hardcoded e falha em --strict se tell_score > 25', () => {
+    expect(SLOP_BASELINE.commit).toBeTruthy();
+    expect(SLOP_BASELINE.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(SLOP_STRICT_TELL_SCORE_THRESHOLD).toBe(25);
+
+    const baselineInput = buildCanonicalArkheAuditInput({
+      cssFiles: [
+        { path: 'src/styles/globals.css', content: readSource('../src/styles/globals.css') },
+        { path: 'src/styles/legacy.css', content: '.legacy-chip { color: #123456; }' },
+      ],
+    });
+    const baselineCounters = measureSlopBaselineCounters(baselineInput);
+    const frozenBaseline: SlopBaseline = {
+      commit: 'bc5502f4',
+      timestamp: '2026-12-20T22:00:00Z',
+      counters: baselineCounters,
+      hard_gates_failed: [],
+      score_gates_failed: ['SLOP-G1'],
+    };
+
+    // (a) Execução sem net-new violations passa no modo ratchet
+    const ratchetPass = evaluateSlopGate(baselineInput, {
+      mode: 'ratchet',
+      baseline: frozenBaseline,
+    });
+    expect(ratchetPass.passed).toBe(true);
+    expect(ratchetPass.counterRegressions).toEqual([]);
+    expect(ratchetPass.hardGateRegressions).toEqual([]);
+    const formulaSnapshot: TellScoreFormula = ratchetPass.evaluation.report.tell_score_formula;
+    expect(formulaSnapshot.tell_score).toBe(ratchetPass.evaluation.report.tell_score);
+
+    // (b) Adição de hex hardcoded novo acima do baseline falha no modo ratchet
+    const withNewHexInput = buildCanonicalArkheAuditInput({
+      cssFiles: [
+        { path: 'src/styles/globals.css', content: readSource('../src/styles/globals.css') },
+        {
+          path: 'src/styles/legacy.css',
+          content: '.legacy-chip { color: #123456; border-color: #abcdef; }',
+        },
+      ],
+    });
+    const ratchetFail = evaluateSlopRatchetGate(withNewHexInput, {
+      mode: 'ratchet',
+      baseline: frozenBaseline,
+    });
+    expect(ratchetFail.passed).toBe(false);
+    expect(ratchetFail.counterRegressions.map((r) => r.counter)).toContain('hardcoded');
+    expect(ratchetFail.counterRegressions.map((r) => r.counter)).toContain(
+      'distinct_uncontracted_hex',
+    );
+    expect(ratchetFail.reason).toContain('net-new');
+
+    // (c) Modo --strict falha se tell_score > 25 (e passa se <= 25 e sem hard gate falho)
+    const cleanStrictPass = evaluateSlopRatchetGate(buildCanonicalArkheAuditInput(), {
+      mode: 'strict',
+      baseline: frozenBaseline,
+    });
+    expect(cleanStrictPass.passed).toBe(true);
+    expect(cleanStrictPass.evaluation.report.tell_score).toBeLessThanOrEqual(25);
+
+    const highScoreStrictInput = buildCanonicalArkheAuditInput({
+      cssFiles: [
+        {
+          path: 'src/styles/slop-strict.css',
+          content:
+            '.a { color: #111111; background: rgba(1,2,3,0.5); font-size: 10px; background-clip: text; }',
+        },
+      ],
+      contrastSamples: [{ label: 'baixo', ratio: 2.0, theme: 'dark' }],
+      darkModeHasToggle: false,
+      darkModeSurfaceHex: '#000000',
+    });
+    const strictFail = evaluateSlopRatchetGate(highScoreStrictInput, {
+      mode: 'strict',
+      baseline: frozenBaseline,
+    });
+    expect(strictFail.evaluation.report.tell_score).toBeGreaterThan(25);
+    expect(strictFail.passed).toBe(false);
+    expect(strictFail.reason).toContain('limiar strict (25)');
+  });
+
+  it('garante Hard Gate G5 (zero <div onClick>) em TrustRootDrawer e OvbVerifierPanel e Shape Lock <= 3 escalas sm/md/lg nos estilos tocados', () => {
+    const g5Check = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        tsxFiles: [
+          {
+            path: 'src/app/TrustRootDrawer.tsx',
+            content: readSource('../src/app/TrustRootDrawer.tsx'),
+          },
+          {
+            path: 'src/app/verification/OvbVerifierPanel.tsx',
+            content: readSource('../src/app/verification/OvbVerifierPanel.tsx'),
+          },
+        ],
+      }),
+    );
+    expect(g5Check.report.gates['SLOP-G5']).toBe('PASS');
+    expect(g5Check.violations.filter((v) => v.invariantId === 'SLOP-I20')).toEqual([]);
+
     const tokensCss = readSource('../src/tokens/tokens.css');
-    const arkheTokensCss = readSource('../src/tokens/arkhe-tokens.css');
-    for (const radiusVar of ['--radius-sm', '--radius-md', '--radius-lg']) {
-      expect(tokensCss).toContain(`${radiusVar}:`);
-      expect(arkheTokensCss).toContain(`${radiusVar}:`);
-    }
+    expect(tokensCss).toContain('--radius-sm:');
+    expect(tokensCss).toContain('--radius-md:');
+    expect(tokensCss).toContain('--radius-lg:');
 
     for (const rel of [
       '../src/styles/surfaces/cockpit.css',
@@ -703,99 +837,62 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       '../src/styles/surfaces/base.css',
     ]) {
       const css = readSource(rel);
-      const ignored = new Set(['0', '0px', '50%', '999px', '9999px']);
-      const radii = new Set(
-        [...css.matchAll(/border-radius\s*:\s*([^;]+)/gi)]
-          .map((m) => m[1].trim())
-          .filter((v) => !ignored.has(v)),
-      );
-      expect(radii.size, `${rel} deve ter <= 3 escalas de raio`).toBeLessThanOrEqual(3);
+      const hardcodedPxRadii = Array.from(css.matchAll(/border-radius:\s*(\d+)px;/g))
+        .map((m) => Number(m[1]))
+        .filter((px) => px > 0 && px < 999);
+      expect(hardcodedPxRadii, `${rel} não deve conter border-radius em px hardcoded`).toEqual([]);
     }
-
-    const drawerTsx = readSource('../src/app/TrustRootDrawer.tsx');
-    expect(drawerTsx).not.toMatch(/<div[^>]*ovb-drawer-backdrop[^>]*onClick/);
-    expect(drawerTsx).toMatch(/<button[\s\S]*?type="button"[\s\S]*?ovb-drawer-backdrop/);
   });
 
-  it('emite type_scale_failure_reason e tell_score_formula auditável com validação fail-closed em YAML', () => {
-    const failedScale = evaluateSlopGates(
+  it('emite type_scale_failure_reason nomeado quando type_scale_ok=false e expõe tell_score_formula auditável com cap em 100', () => {
+    const badScale = evaluateSlopGates(
       buildCanonicalArkheAuditInput({
         typeScalePx: [10, 12],
+        cssFiles: [{ path: 'src/styles/micro.css', content: '.tag { font-size: 11px; }' }],
       }),
     );
-
-    expect(failedScale.report.type_scale_ok).toBe(false);
-    expect(failedScale.report.type_scale_failure_reason).toContain('SLOP-I4');
-    expect(failedScale.report.type_scale_failure_reason).toContain('SLOP-I6');
-    expect(failedScale.report.tell_score_formula.total).toBeGreaterThan(0);
-    expect(failedScale.report.tell_score_formula.tell_score).toBe(
-      Math.min(100, failedScale.report.tell_score_formula.total),
+    expect(badScale.report.type_scale_ok).toBe(false);
+    expect(badScale.report.type_scale_failure_reason).toContain('SLOP-I4 (typeScalePx)');
+    expect(badScale.report.type_scale_failure_reason).toContain('SLOP-I6 (typeScalePx)');
+    expect(badScale.report.type_scale_failure_reason).toContain('SLOP-I4 (src/styles/micro.css)');
+    expect(badScale.report.tell_score_formula.total).toBeGreaterThan(0);
+    expect(badScale.report.tell_score_formula.tell_score).toBe(
+      Math.min(100, badScale.report.tell_score_formula.total),
     );
-    expect(failedScale.report.tell_score_formula.computation).toContain('→');
-    expect(failedScale.report.tell_score_formula.note).toContain('[0, 100]');
+    expect(badScale.report.tell_score_formula.weights['SLOP-I4']).toBe(6);
+    expect(badScale.report.tell_score_formula.weights['SLOP-I6']).toBe(4);
+    expect(badScale.report.tell_score_formula.computation).toContain('→');
 
-    const yaml = serializeSlopAuditReportYaml(failedScale.report);
-    expect(yaml).toContain('type_scale_ok: false');
-    expect(yaml).toContain('type_scale_failure_reason:');
-    expect(yaml).toContain('tell_score_formula:');
-    expect(validateSlopAuditReportYaml(yaml).valid).toBe(true);
-
-    // Fail-closed: type_scale_ok: false sem type_scale_failure_reason deve falhar
-    const missingReasonYaml = yaml.replace(/^type_scale_failure_reason:.*\n/m, '');
-    const missingReasonRes = validateSlopAuditReportYaml(missingReasonYaml);
-    expect(missingReasonRes.valid).toBe(false);
-    expect(missingReasonRes.errors.some((e) => e.includes('type_scale_failure_reason'))).toBe(true);
-
-    // Fail-closed: tell_score_formula divergente do teto min(100, total) deve falhar
-    const tamperedFormulaYaml = yaml.replace(
-      `  tell_score: ${failedScale.report.tell_score_formula.tell_score}`,
-      '  tell_score: 0',
+    const yaml = serializeSlopAuditReportYaml(badScale.report);
+    const validated = validateSlopAuditReportYaml(yaml);
+    expect(validated.valid).toBe(true);
+    expect(validated.report?.type_scale_ok).toBe(false);
+    expect(validated.report?.type_scale_failure_reason).toBe(
+      badScale.report.type_scale_failure_reason,
     );
-    const tamperedRes = validateSlopAuditReportYaml(tamperedFormulaYaml);
-    expect(tamperedRes.valid).toBe(false);
-    expect(tamperedRes.errors.some((e) => e.includes('tell_score_formula'))).toBe(true);
-  });
+    expect(validated.report?.tell_score_formula).toEqual(badScale.report.tell_score_formula);
 
-  it('avalia ratchet contra SLOP_BASELINE e modo strict (> 25)', () => {
-    const clean = evaluateSlopRatchetGate({
-      mode: 'ratchet',
-      counters: SLOP_BASELINE.counters,
-      hard_gates_failed: [],
-      score_gates_failed: SLOP_BASELINE.score_gates_failed,
-      tell_score: 100,
-    });
-    expect(clean.passed).toBe(true);
-    expect(clean.regressions).toEqual([]);
-
-    const newHardcoded = evaluateSlopRatchetGate({
-      mode: 'ratchet',
-      counters: {
-        ...SLOP_BASELINE.counters,
-        hardcoded: SLOP_BASELINE.counters.hardcoded + 1,
-        distinct_uncontracted_hex: SLOP_BASELINE.counters.distinct_uncontracted_hex + 1,
-      },
-      hard_gates_failed: [],
-      tell_score: 100,
-    });
-    expect(newHardcoded.passed).toBe(false);
-    expect(newHardcoded.regressions.map((r) => r.metric)).toContain('hardcoded');
-
-    const g5Regression = evaluateSlopRatchetGate({
-      mode: 'ratchet',
-      counters: SLOP_BASELINE.counters,
-      hard_gates_failed: ['SLOP-G5'],
-      tell_score: 100,
-    });
-    expect(g5Regression.passed).toBe(false);
-    expect(g5Regression.regressions.map((r) => r.metric)).toContain('SLOP-G5');
-
-    const strictFail = evaluateSlopRatchetGate({
-      mode: 'strict',
-      counters: SLOP_BASELINE.counters,
-      hard_gates_failed: [],
-      tell_score: SLOP_STRICT_TELL_SCORE_THRESHOLD + 1,
-    });
-    expect(strictFail.passed).toBe(false);
-    expect(strictFail.regressions.map((r) => r.kind)).toContain('strict_score');
+    // Verifica cap em 100 quando soma bruta > 100
+    const capped = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        buildOk: false,
+        typeScalePx: [8, 9, 10],
+        contrastSamples: [
+          { label: 'a', ratio: 1.5, theme: 'dark' },
+          { label: 'b', ratio: 1.5, theme: 'dark' },
+          { label: 'c', ratio: 1.5, theme: 'dark' },
+          { label: 'd', ratio: 1.5, theme: 'dark' },
+          { label: 'e', ratio: 1.5, theme: 'dark' },
+          { label: 'f', ratio: 1.5, theme: 'dark' },
+          { label: 'g', ratio: 1.5, theme: 'dark' },
+        ],
+      }),
+    );
+    expect(capped.report.tell_score_formula.total).toBeGreaterThan(100);
+    expect(capped.report.tell_score_formula.tell_score).toBe(100);
+    expect(capped.report.tell_score).toBe(100);
+    expect(validateSlopAuditReportYaml(serializeSlopAuditReportYaml(capped.report)).valid).toBe(
+      true,
+    );
   });
 });

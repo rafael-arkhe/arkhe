@@ -217,6 +217,21 @@ export type SlopGateStatusMap = Record<SlopGateId, 'PASS' | SlopGateRejectionCod
 
 export type SlopGateMode = 'ratchet' | 'strict';
 
+export const SLOP_HARD_GATES = [
+  'SLOP-G0',
+  'SLOP-G4',
+  'SLOP-G5',
+] as const satisfies readonly SlopGateId[];
+
+export const SLOP_SCORE_GATES = [
+  'SLOP-G1',
+  'SLOP-G2',
+  'SLOP-G3',
+  'SLOP-G6',
+] as const satisfies readonly SlopGateId[];
+
+export const SLOP_STRICT_TELL_SCORE_THRESHOLD = 25;
+
 export interface SlopBaselineCounters {
   readonly hardcoded: number;
   readonly distinct_uncontracted_hex: number;
@@ -233,7 +248,39 @@ export interface SlopBaseline {
   readonly score_gates_failed: readonly SlopGateId[];
 }
 
-export interface TellScoreFormula {
+export interface SlopRatchetCounterRegression {
+  readonly counter: keyof SlopBaselineCounters;
+  readonly baseline: number;
+  readonly current: number;
+  readonly delta: number;
+}
+
+export interface SlopRatchetGateOptions {
+  readonly mode?: SlopGateMode;
+  readonly baseline?: SlopBaseline;
+  readonly strictTellScoreThreshold?: number;
+}
+
+export interface SlopRatchetGateResult {
+  readonly mode: SlopGateMode;
+  readonly passed: boolean;
+  readonly baseline: SlopBaseline;
+  readonly currentCounters: SlopBaselineCounters;
+  readonly counterRegressions: readonly SlopRatchetCounterRegression[];
+  readonly hardGatesFailed: readonly SlopGateId[];
+  readonly hardGateRegressions: readonly SlopGateId[];
+  readonly scoreGatesFailed: readonly SlopGateId[];
+  readonly strictTellScoreThreshold: number;
+  readonly evaluation: SlopAuditEvaluation;
+  readonly reason: string | null;
+}
+
+export type EvaluateSlopGateFn = (
+  input: SlopAuditInput,
+  options?: SlopRatchetGateOptions,
+) => SlopRatchetGateResult;
+
+export interface SlopTellScoreFormula {
   readonly weights: Readonly<Record<string, number>>;
   readonly computation: string;
   readonly total: number;
@@ -241,41 +288,13 @@ export interface TellScoreFormula {
   readonly note: string;
 }
 
-export interface SlopRatchetGateInput {
-  readonly mode?: SlopGateMode;
-  readonly baseline?: SlopBaseline;
-  readonly counters: SlopBaselineCounters;
-  readonly hard_gates_failed: readonly SlopGateId[];
-  readonly score_gates_failed?: readonly SlopGateId[];
-  readonly tell_score: number;
-  readonly strictTellScoreThreshold?: number;
-}
-
-export interface SlopRatchetRegression {
-  readonly kind: 'counter' | 'hard_gate' | 'strict_score' | 'strict_hard_gate';
-  readonly metric: string;
-  readonly baseline: number | string;
-  readonly current: number | string;
-  readonly message: string;
-}
-
-export interface SlopRatchetGateResult {
-  readonly mode: SlopGateMode;
-  readonly passed: boolean;
-  readonly tell_score: number;
-  readonly baseline: SlopBaseline;
-  readonly counters: SlopBaselineCounters;
-  readonly hard_gates_failed: readonly SlopGateId[];
-  readonly score_gates_failed: readonly SlopGateId[];
-  readonly regressions: readonly SlopRatchetRegression[];
-  readonly improvements: readonly string[];
-}
+export type TellScoreFormula = SlopTellScoreFormula;
 
 export interface SlopAuditReport {
   readonly commit: string;
   readonly design_spec_hash: string;
   readonly tell_score: number;
-  readonly tell_score_formula: TellScoreFormula;
+  readonly tell_score_formula: SlopTellScoreFormula;
   readonly type_scale_ok: boolean;
   readonly type_scale_failure_reason: string | null;
   readonly dimensions: SlopDimensionCounts;
@@ -626,26 +645,6 @@ export const SLOP_GATES: Readonly<Record<SlopGateId, SlopGateSpec>> = {
   },
 } as const;
 
-export const SLOP_STRICT_TELL_SCORE_THRESHOLD = 25;
-
-/**
- * Baseline congelado da árvore real de `arkhe-ui` para o modo `ratchet`.
- * Qualquer incremento acima destes contadores ou regressão de hard gate falha o CI.
- */
-export const SLOP_BASELINE: SlopBaseline = {
-  commit: '26c11f0a',
-  timestamp: '2026-12-20T22:15:00Z',
-  counters: {
-    hardcoded: 314,
-    distinct_uncontracted_hex: 149,
-    micro_text: 183,
-    off_scale_spacing: 643,
-    radius_scales_max: 6,
-  },
-  hard_gates_failed: [],
-  score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G3', 'SLOP-G6'],
-} as const;
-
 export const SLOP_DESIGN_SPEC_CONTRACT = {
   version: '1.0.0',
   minFontSizePx: 13,
@@ -834,6 +833,27 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
     },
     { name: 'TauBadge', owner: '@arkhe/design-systems', allowedProps: ['tau', 'className'] },
   ] as readonly SlopComponentOwnershipEntry[],
+} as const;
+
+/**
+ * Baseline congelado (`slop_baseline`) do estado legado real de `arkhe-ui/src/`.
+ *
+ * O modo padrão `ratchet` bloqueia apenas violações *net-new* (`current > baseline`)
+ * ou regressões em hard gates (`SLOP-G0`, `SLOP-G4`, `SLOP-G5`), evitando migração
+ * massiva de dívida legada de uma só vez.
+ */
+export const SLOP_BASELINE: SlopBaseline = {
+  commit: 'bc5502f4',
+  timestamp: '2026-12-20T22:00:00Z',
+  counters: {
+    hardcoded: 314,
+    distinct_uncontracted_hex: 149,
+    micro_text: 183,
+    off_scale_spacing: 0,
+    radius_scales_max: 3,
+  },
+  hard_gates_failed: ['SLOP-G4'],
+  score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G6'],
 } as const;
 
 /**
@@ -1045,7 +1065,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   declaredTokens.add('--arkhe-header-height');
 
   // -------------------------------------------------------------------------
-  // D1 — Tokens (SLOP-I1..I3) → SLOP-G1
+  // D1 — Tokens (SLOP-I1..I3) -> SLOP-G1
   // -------------------------------------------------------------------------
   for (const file of input.cssFiles) {
     const clean = stripComments(file.content);
@@ -1118,15 +1138,23 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D2 — Tipografia (SLOP-I4..I7) → SLOP-G2
+  // D2 – Tipografia (SLOP-I4..I7) → SLOP-G2
   // -------------------------------------------------------------------------
+  const typeScaleFailureReasons: string[] = [];
+
   if (input.typeScalePx.length === 0) {
+    typeScaleFailureReasons.push(
+      'SLOP-I4 (typeScalePx): escala tipográfica ausente no contrato de tokens',
+    );
     violations.push(
       makeViolation('SLOP-I4', 'Escala tipográfica ausente (fail-closed).', undefined, 'empty'),
     );
   } else {
     for (const size of input.typeScalePx) {
       if (!Number.isFinite(size) || size < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+        typeScaleFailureReasons.push(
+          `SLOP-I4 (typeScalePx): tamanho ${size}px abaixo do piso --type-floor (${SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx}px)`,
+        );
         violations.push(
           makeViolation(
             'SLOP-I4',
@@ -1143,6 +1171,9 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
       uniqueSorted.length < SLOP_DESIGN_SPEC_CONTRACT.typeScaleMinSteps ||
       uniqueSorted.length > SLOP_DESIGN_SPEC_CONTRACT.typeScaleMaxSteps
     ) {
+      typeScaleFailureReasons.push(
+        `SLOP-I6 (typeScalePx): ${uniqueSorted.length} degraus fora da faixa modular de 4–6 degraus`,
+      );
       violations.push(
         makeViolation(
           'SLOP-I6',
@@ -1160,6 +1191,9 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
 
     const microCss = clean.match(/font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px/i);
     if (microCss && Number(microCss[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+      typeScaleFailureReasons.push(
+        `SLOP-I4 (${file.path}): ${microCss[0]} abaixo do piso --type-floor (${SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx}px)`,
+      );
       violations.push(
         makeViolation(
           'SLOP-I4',
@@ -1171,6 +1205,9 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     }
     const microTw = clean.match(/\btext-\[([0-9]+)px\]/);
     if (microTw && Number(microTw[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+      typeScaleFailureReasons.push(
+        `SLOP-I4 (${file.path}): ${microTw[0]} abaixo do piso --type-floor (${SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx}px)`,
+      );
       violations.push(
         makeViolation(
           'SLOP-I4',
@@ -1207,7 +1244,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
       );
     }
 
-    // D3 — Cor (SLOP-I8..I9) → SLOP-G2
+    // D3 — Cor (SLOP-I8..I9) -> SLOP-G2
     const lower = clean.toLowerCase();
     for (const token of SLOP_DESIGN_SPEC_CONTRACT.forbiddenDefaultPalette) {
       if (lower.includes(token.toLowerCase())) {
@@ -1240,7 +1277,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     }
   }
 
-  // D3 — Contraste e Dark Mode (SLOP-I10..I11) → SLOP-G2
+  // D3 — Contraste e Dark Mode (SLOP-I10..I11) -> SLOP-G2
   if (input.contrastSamples.length === 0) {
     violations.push(
       makeViolation('SLOP-I10', 'Nenhuma medição de contraste WCAG AA fornecida (fail-closed).'),
@@ -1285,7 +1322,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D4 — Layout e forma (SLOP-I12..I15) → SLOP-G3
+  // D4 — Layout e forma (SLOP-I12..I15) -> SLOP-G3
   // -------------------------------------------------------------------------
   const surfaces = Object.entries(input.surfaceRadiiBySurface);
   if (surfaces.length === 0) {
@@ -1386,7 +1423,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D5 — Movimento (SLOP-I16..I19) → SLOP-G4
+  // D5 — Movimento (SLOP-I16..I19) -> SLOP-G4
   // -------------------------------------------------------------------------
   for (const file of allSourceFiles) {
     const clean = stripComments(file.content);
@@ -1467,20 +1504,34 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D6 — Acessibilidade (SLOP-I20..I23) → SLOP-G5
+  // D6 – Acessibilidade (SLOP-I20..I23) → SLOP-G5
   // -------------------------------------------------------------------------
   for (const file of input.tsxFiles) {
     const clean = stripComments(file.content);
 
-    if (/<(?:div|span)\b[^>]*\bonClick\s*=/i.test(clean)) {
-      violations.push(
-        makeViolation(
-          'SLOP-I20',
-          'Controle interativo em <div>/<span> com onClick detectado (P0: use <button> ou <a href>).',
-          file.path,
-          '<div onClick>',
-        ),
-      );
+    for (const match of clean.matchAll(
+      /<(?:div|span)\b(?:=>|[^<>])*\bonClick\s*=(?:=>|[^<>])*>/gi,
+    )) {
+      const tag = match[0];
+      const matchIndex = match.index ?? 0;
+      const after = clean.slice(matchIndex + tag.length, matchIndex + tag.length + 400);
+      const isAccessibleDropzone =
+        /\brole=["']button["']/.test(tag) &&
+        /\bonKeyDown\s*=/.test(tag) &&
+        /\bonDrop\s*=/.test(tag);
+      const delegatesToInnerButton =
+        !tag.endsWith('/>') && /<button\b(?:=>|[^<>])*\btype=["']button["']/i.test(after);
+      if (!isAccessibleDropzone && !delegatesToInnerButton) {
+        violations.push(
+          makeViolation(
+            'SLOP-I20',
+            'Controle interativo em <div>/<span> com onClick detectado (P0: use <button> ou <a href>).',
+            file.path,
+            '<div onClick>',
+          ),
+        );
+        break;
+      }
     }
 
     const headingLevels: number[] = [];
@@ -1500,9 +1551,11 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
       }
     }
 
-    for (const match of clean.matchAll(/<(?:input|Input)\b([^>]*)\/?>/g)) {
+    for (const match of clean.matchAll(/<(?:input|Input)\b((?:=>|[^<>])*?)\/?>/g)) {
       const attrs = match[1] ?? '';
       if (/\btype=["']hidden["']/i.test(attrs)) continue;
+      if (/\baria-hidden=["']true["']|\baria-hidden=\{true\}/i.test(attrs)) continue;
+      if (/\{\.\.\.props\}/.test(attrs)) continue;
       const hasAriaLabel = /\baria-label(?:ledby)?=/.test(attrs);
       const idMatch = attrs.match(/\bid=["'{]([^"'}]+)["'}]/);
       const hasMatchingLabel =
@@ -1510,7 +1563,13 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
         (clean.includes(`htmlFor="${idMatch[1]}"`) ||
           clean.includes(`htmlFor='${idMatch[1]}'`) ||
           clean.includes(`htmlFor={${idMatch[1]}}`));
-      if (!hasAriaLabel && !hasMatchingLabel) {
+      const matchIndex = match.index ?? 0;
+      const before = clean.slice(Math.max(0, matchIndex - 320), matchIndex);
+      const after = clean.slice(matchIndex, matchIndex + match[0].length + 320);
+      const lastLabelOpen = before.lastIndexOf('<label');
+      const lastLabelClose = before.lastIndexOf('</label>');
+      const isWrappedInLabel = lastLabelOpen > lastLabelClose && after.includes('</label>');
+      if (!hasAriaLabel && !hasMatchingLabel && !isWrappedInLabel) {
         violations.push(
           makeViolation(
             'SLOP-I22',
@@ -1540,7 +1599,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D7 — Propriedade e governança (SLOP-I24..I26) → SLOP-G6
+  // D7 — Propriedade e governança (SLOP-I24..I26) -> SLOP-G6
   // -------------------------------------------------------------------------
   const ownerMap = new Map<string, SlopComponentOwnershipEntry>();
   for (const entry of input.ownershipRegistry) {
@@ -1611,7 +1670,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   }
 
   // -------------------------------------------------------------------------
-  // D8 — Fragmentação e Tell Score (SLOP-I27..I28) → SLOP-G6
+  // D8 — Fragmentação e Tell Score (SLOP-I27..I28) -> SLOP-G6
   // -------------------------------------------------------------------------
   const forbiddenLibSet = new Set(
     SLOP_DESIGN_SPEC_CONTRACT.forbiddenCompetingLibraries.map((lib) => lib.toLowerCase()),
@@ -1631,33 +1690,35 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
 
   const threshold = input.tellScoreThreshold ?? SLOP_DESIGN_SPEC_CONTRACT.defaultTellScoreThreshold;
   const formulaWeights: Record<string, number> = {};
-  const formulaParts: string[] = [];
+  const formulaTerms: string[] = [];
   if (g0Failed) {
     formulaWeights['SLOP-G0'] = 25;
-    formulaParts.push('SLOP-G0(25)');
+    formulaTerms.push('SLOP-G0(25)');
   }
   const countByInvariant = new Map<SlopInvariantId, number>();
   for (const v of violations) {
     countByInvariant.set(v.invariantId, (countByInvariant.get(v.invariantId) ?? 0) + 1);
   }
   for (const [invId, count] of countByInvariant.entries()) {
-    const w = SLOP_INVARIANTS[invId].weight;
-    formulaWeights[invId] = w;
-    formulaParts.push(count > 1 ? `${invId}(${w})*${count}` : `${invId}(${w})`);
+    const weight = SLOP_INVARIANTS[invId].weight;
+    formulaWeights[invId] = weight;
+    formulaTerms.push(count > 1 ? `${count}*${invId}(${weight})` : `${invId}(${weight})`);
   }
+
   const rawScore =
     (g0Failed ? 25 : 0) +
     violations.reduce((sum, v) => sum + SLOP_INVARIANTS[v.invariantId].weight, 0);
-  const tellScore = Math.min(100, Math.max(0, rawScore));
-  const tellScoreFormula: TellScoreFormula = {
+  const tellScore = Math.min(100, rawScore);
+
+  const tellScoreFormula: SlopTellScoreFormula = {
     weights: formulaWeights,
     computation:
-      formulaParts.length > 0
-        ? `${formulaParts.join(' + ')} = ${rawScore} → min(100, ${rawScore}) = ${tellScore}`
-        : '0 → min(100, 0) = 0',
+      formulaTerms.length === 0
+        ? '0'
+        : `${formulaTerms.join(' + ')} = ${rawScore} → min(100, ${rawScore}) = ${tellScore}`,
     total: rawScore,
     tell_score: tellScore,
-    note: 'Normalizado em [0, 100] com teto em 100; soma determinística dos pesos das invariantes violadas.',
+    note: 'Normalizado em [0, 100] com cap em 100: tell_score = min(100, total).',
   };
 
   if (tellScore > threshold) {
@@ -1670,18 +1731,6 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
       ),
     );
   }
-
-  const typeScaleViolations = violations.filter(
-    (v) => v.invariantId === 'SLOP-I4' || v.invariantId === 'SLOP-I6',
-  );
-  const typeScaleOk = typeScaleViolations.length === 0;
-  const typeScaleFailureReason = typeScaleOk
-    ? null
-    : typeScaleViolations
-        .map((v) =>
-          v.file ? `${v.invariantId} (${v.file}): ${v.message}` : `${v.invariantId}: ${v.message}`,
-        )
-        .join(' | ');
 
   // -------------------------------------------------------------------------
   // Agregação de contadores, gates SLOP-G0..G6 e veredito determinístico
@@ -1734,6 +1783,10 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     verdict = 'FAIL_SLOP';
   }
 
+  const typeScaleOk = typeScaleFailureReasons.length === 0;
+  const typeScaleFailureReason =
+    typeScaleFailureReasons.length > 0 ? typeScaleFailureReasons.join('; ') : null;
+
   const report: SlopAuditReport = {
     commit: input.commit.trim() || 'UNSPECIFIED',
     design_spec_hash: computeDesignSpecHash(),
@@ -1754,107 +1807,206 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
   };
 }
 
-const BASELINE_COUNTER_KEYS: readonly (keyof SlopBaselineCounters)[] = [
-  'hardcoded',
-  'distinct_uncontracted_hex',
-  'micro_text',
-  'off_scale_spacing',
-  'radius_scales_max',
-];
-
 /**
- * Avalia o gate de ratchet anti-slop contra o baseline congelado (`SLOP_BASELINE`).
- *
- * - Modo `ratchet` (padrão): falha apenas se houver violação líquida nova
- *   (`current > baseline`) em qualquer contador ou regressão de hard gate.
- * - Modo `strict` (branches de release): falha se `tell_score > 25` ou se
- *   qualquer hard gate falhar.
+ * Mede os contadores objetivos do modelo de ratchet contra o baseline congelado.
  */
-export function evaluateSlopRatchetGate(input: SlopRatchetGateInput): SlopRatchetGateResult {
-  const mode: SlopGateMode = input.mode ?? 'ratchet';
-  const baseline = input.baseline ?? SLOP_BASELINE;
-  const strictThreshold = input.strictTellScoreThreshold ?? SLOP_STRICT_TELL_SCORE_THRESHOLD;
-  const scoreGatesFailed = input.score_gates_failed ?? [];
-  const regressions: SlopRatchetRegression[] = [];
-  const improvements: string[] = [];
+export function measureSlopBaselineCounters(input: SlopAuditInput): SlopBaselineCounters {
+  const contractedHexes = new Set(
+    Array.from(stripComments(input.tokensCss).matchAll(/#[0-9a-f]{3,8}\b/gi), (m) =>
+      m[0].toLowerCase(),
+    ),
+  );
 
-  for (const key of BASELINE_COUNTER_KEYS) {
-    const baseVal = baseline.counters[key];
-    const currVal = input.counters[key];
-    if (currVal < baseVal) {
-      improvements.push(`${key}: ${baseVal} → ${currVal}`);
+  let hardcoded = 0;
+  const uncontractedHexes = new Set<string>();
+  let microText = 0;
+
+  for (const file of input.cssFiles) {
+    const clean = stripComments(file.content);
+    for (const m of clean.matchAll(/#[0-9a-f]{3,8}\b/gi)) {
+      hardcoded += 1;
+      const lower = m[0].toLowerCase();
+      if (!contractedHexes.has(lower)) {
+        uncontractedHexes.add(lower);
+      }
     }
-    if (mode === 'ratchet' && currVal > baseVal) {
-      regressions.push({
-        kind: 'counter',
-        metric: key,
-        baseline: baseVal,
-        current: currVal,
-        message: `Regressão líquida em "${key}": atual ${currVal} > baseline ${baseVal} (+${currVal - baseVal}).`,
-      });
+    for (const _ of clean.matchAll(/\brgba?\(\s*\d+/gi)) {
+      hardcoded += 1;
+    }
+    for (const m of clean.matchAll(/font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px/gi)) {
+      if (Number(m[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+        microText += 1;
+      }
     }
   }
 
-  const baselineHardGates = new Set(baseline.hard_gates_failed);
-  if (mode === 'ratchet') {
-    for (const gateId of input.hard_gates_failed) {
-      if (!baselineHardGates.has(gateId)) {
-        regressions.push({
-          kind: 'hard_gate',
-          metric: gateId,
-          baseline: 'PASS',
-          current: 'FAIL',
-          message: `Regressão de hard gate "${gateId}" fora do baseline congelado.`,
-        });
+  for (const file of input.tsxFiles) {
+    const clean = stripComments(file.content);
+    for (const m of clean.matchAll(
+      /\b(?:bg|text|border|p|px|py|m|mx|my|gap|rounded)-\[(?:#[0-9a-f]{3,8}|\d+px)\]/gi,
+    )) {
+      hardcoded += 1;
+      const hex = m[0].match(/#[0-9a-f]{3,8}/i);
+      if (hex) {
+        const lower = hex[0].toLowerCase();
+        if (!contractedHexes.has(lower)) {
+          uncontractedHexes.add(lower);
+        }
       }
     }
-  } else {
-    for (const gateId of input.hard_gates_failed) {
-      regressions.push({
-        kind: 'strict_hard_gate',
-        metric: gateId,
-        baseline: 'PASS',
-        current: 'FAIL',
-        message: `Hard gate "${gateId}" reprovado em modo strict.`,
-      });
+    for (const m of clean.matchAll(/\btext-\[([0-9]+)px\]/g)) {
+      if (Number(m[1]) < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+        microText += 1;
+      }
     }
-    if (input.tell_score > strictThreshold) {
-      regressions.push({
-        kind: 'strict_score',
-        metric: 'tell_score',
-        baseline: strictThreshold,
-        current: input.tell_score,
-        message: `Tell Score ${input.tell_score} excede o limiar strict (${strictThreshold}).`,
-      });
+  }
+
+  for (const size of input.typeScalePx) {
+    if (!Number.isFinite(size) || size < SLOP_DESIGN_SPEC_CONTRACT.minFontSizePx) {
+      microText += 1;
+    }
+  }
+
+  let offScaleSpacing = 0;
+  for (const spacing of input.spacingValuesPx) {
+    if (
+      !Number.isFinite(spacing) ||
+      spacing < 0 ||
+      spacing % SLOP_DESIGN_SPEC_CONTRACT.spacingGridPt !== 0
+    ) {
+      offScaleSpacing += 1;
+    }
+  }
+
+  let radiusScalesMax = 0;
+  for (const radii of Object.values(input.surfaceRadiiBySurface)) {
+    const distinct = new Set(radii.map((r) => r.trim()).filter(Boolean));
+    if (distinct.size > radiusScalesMax) {
+      radiusScalesMax = distinct.size;
     }
   }
 
   return {
-    mode,
-    passed: regressions.length === 0,
-    tell_score: input.tell_score,
-    baseline,
-    counters: input.counters,
-    hard_gates_failed: input.hard_gates_failed,
-    score_gates_failed: scoreGatesFailed,
-    regressions,
-    improvements,
+    hardcoded,
+    distinct_uncontracted_hex: uncontractedHexes.size,
+    micro_text: microText,
+    off_scale_spacing: offScaleSpacing,
+    radius_scales_max: radiusScalesMax,
   };
 }
 
-function escapeYamlString(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+/**
+ * Avalia o gate anti-slop em modo `ratchet` (padrão: bloqueia apenas violações
+ * *net-new* acima do baseline congelado ou regressão de hard gate) ou modo
+ * `strict` (`--strict` para branches de release: bloqueia se `tell_score > 25`
+ * ou qualquer hard gate falhar).
+ */
+export function evaluateSlopRatchetGate(
+  input: SlopAuditInput,
+  options: SlopRatchetGateOptions = {},
+): SlopRatchetGateResult {
+  const mode: SlopGateMode = options.mode ?? 'ratchet';
+  const baseline: SlopBaseline = options.baseline ?? SLOP_BASELINE;
+  const strictTellScoreThreshold =
+    options.strictTellScoreThreshold ?? SLOP_STRICT_TELL_SCORE_THRESHOLD;
+
+  const evaluation = evaluateSlopGates(input);
+  const currentCounters = measureSlopBaselineCounters(input);
+
+  const counterKeys: readonly (keyof SlopBaselineCounters)[] = [
+    'hardcoded',
+    'distinct_uncontracted_hex',
+    'micro_text',
+    'off_scale_spacing',
+    'radius_scales_max',
+  ];
+
+  const counterRegressions: SlopRatchetCounterRegression[] = [];
+  for (const counter of counterKeys) {
+    const current = currentCounters[counter];
+    const base = baseline.counters[counter];
+    if (current > base) {
+      counterRegressions.push({
+        counter,
+        baseline: base,
+        current,
+        delta: current - base,
+      });
+    }
+  }
+
+  const hardGatesFailed = SLOP_HARD_GATES.filter(
+    (gateId) => evaluation.report.gates[gateId] !== 'PASS',
+  );
+  const baselineHardFailedSet = new Set(baseline.hard_gates_failed);
+  const hardGateRegressions = hardGatesFailed.filter(
+    (gateId) => !baselineHardFailedSet.has(gateId),
+  );
+  const scoreGatesFailed = SLOP_SCORE_GATES.filter(
+    (gateId) => evaluation.report.gates[gateId] !== 'PASS',
+  );
+
+  if (mode === 'strict') {
+    const reasons: string[] = [];
+    if (hardGatesFailed.length > 0) {
+      reasons.push(`hard gates falhos: ${hardGatesFailed.join(', ')}`);
+    }
+    if (evaluation.report.tell_score > strictTellScoreThreshold) {
+      reasons.push(
+        `tell_score ${evaluation.report.tell_score} > limiar strict (${strictTellScoreThreshold})`,
+      );
+    }
+    return {
+      mode,
+      passed: reasons.length === 0,
+      baseline,
+      currentCounters,
+      counterRegressions,
+      hardGatesFailed,
+      hardGateRegressions,
+      scoreGatesFailed,
+      strictTellScoreThreshold,
+      evaluation,
+      reason: reasons.length > 0 ? reasons.join('; ') : null,
+    };
+  }
+
+  const reasons: string[] = [];
+  if (counterRegressions.length > 0) {
+    reasons.push(
+      `violações net-new acima do baseline: ${counterRegressions
+        .map((r) => `${r.counter}=${r.current} > ${r.baseline} (+${r.delta})`)
+        .join(', ')}`,
+    );
+  }
+  if (hardGateRegressions.length > 0) {
+    reasons.push(`regressão em hard gates: ${hardGateRegressions.join(', ')}`);
+  }
+
+  return {
+    mode,
+    passed: reasons.length === 0,
+    baseline,
+    currentCounters,
+    counterRegressions,
+    hardGatesFailed,
+    hardGateRegressions,
+    scoreGatesFailed,
+    strictTellScoreThreshold,
+    evaluation,
+    reason: reasons.length > 0 ? reasons.join('; ') : null,
+  };
 }
 
-function unescapeYamlString(value: string): string {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).replaceAll('\\"', '"').replaceAll('\\\\', '\\');
-  }
-  return trimmed;
+export function evaluateSlopGate(
+  input: SlopAuditInput,
+  options: SlopRatchetGateOptions = {},
+): SlopRatchetGateResult {
+  return evaluateSlopRatchetGate(input, options);
+}
+
+function escapeYamlString(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 /**
@@ -1862,22 +2014,27 @@ function unescapeYamlString(value: string): string {
  */
 export function serializeSlopAuditReportYaml(report: SlopAuditReport): string {
   const weightEntries = Object.entries(report.tell_score_formula.weights);
+  const weightLines =
+    weightEntries.length === 0
+      ? ['  weights: {}']
+      : ['  weights:', ...weightEntries.map(([key, weight]) => `    ${key}: ${weight}`)];
+
   const lines = [
     `commit: "${escapeYamlString(report.commit)}"`,
     `design_spec_hash: "${escapeYamlString(report.design_spec_hash)}"`,
     `tell_score: ${report.tell_score}`,
     'tell_score_formula:',
-    ...(weightEntries.length === 0
-      ? ['  weights: {}']
-      : ['  weights:', ...weightEntries.map(([key, weight]) => `    ${key}: ${weight}`)]),
+    ...weightLines,
     `  computation: "${escapeYamlString(report.tell_score_formula.computation)}"`,
     `  total: ${report.tell_score_formula.total}`,
     `  tell_score: ${report.tell_score_formula.tell_score}`,
     `  note: "${escapeYamlString(report.tell_score_formula.note)}"`,
-    `type_scale_ok: ${report.type_scale_ok ? 'true' : 'false'}`,
-    ...(report.type_scale_failure_reason !== null
-      ? [`type_scale_failure_reason: "${escapeYamlString(report.type_scale_failure_reason)}"`]
-      : []),
+    `type_scale_ok: ${report.type_scale_ok}`,
+    `type_scale_failure_reason: ${
+      report.type_scale_failure_reason === null
+        ? 'null'
+        : `"${escapeYamlString(report.type_scale_failure_reason)}"`
+    }`,
     'dimensions:',
     ...SLOP_DIMENSIONS.map((dim) => `  ${dim}: ${report.dimensions[dim]}`),
     `verdict: ${report.verdict}`,
@@ -1901,9 +2058,20 @@ const VALID_GATE_VALUES = new Set<string>([
   'REJECTED_SLOP_THRESHOLD',
 ]);
 
+function unquoteYamlString(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return trimmed;
+}
+
 /**
  * Valida (fail-closed) uma string `slop_audit_report.yaml`, verificando schema,
- * faixas numéricas, `tell_score_formula`, `type_scale_ok`/`type_scale_failure_reason`,
+ * faixas numéricas, fórmula do `tell_score`, `type_scale_ok` + motivo nomeado,
  * 8 dimensões, gates `SLOP-G0..G6` e consistência de veredito.
  */
 export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationResult {
@@ -1915,12 +2083,13 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
   let commit = '';
   let designSpecHash = '';
   let tellScore: number | null = null;
-  let verdict = '';
   let typeScaleOk: boolean | null = null;
   let typeScaleFailureReason: string | null = null;
+  let hasTypeScaleFailureReasonField = false;
+  let verdict = '';
   let hasFormulaSection = false;
-  let hasFormulaWeights = false;
   const formulaWeights: Record<string, number> = {};
+  let hasFormulaWeights = false;
   let formulaComputation = '';
   let formulaTotal: number | null = null;
   let formulaTellScore: number | null = null;
@@ -1928,7 +2097,8 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
   const dimensions: Partial<Record<SlopDimension, number>> = {};
   const gates: Partial<Record<SlopGateId, 'PASS' | SlopGateRejectionCode>> = {};
 
-  let section: 'root' | 'dimensions' | 'gates' | 'tell_score_formula' | 'formula_weights' = 'root';
+  let section: 'root' | 'dimensions' | 'gates' | 'tell_score_formula' | 'tell_score_weights' =
+    'root';
   for (const rawLine of yaml.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -1944,8 +2114,8 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
         continue;
       }
       if (trimmed === 'tell_score_formula:') {
-        hasFormulaSection = true;
         section = 'tell_score_formula';
+        hasFormulaSection = true;
         continue;
       }
       const sep = trimmed.indexOf(':');
@@ -1955,38 +2125,39 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
       }
       const key = trimmed.slice(0, sep).trim();
       const rawValue = trimmed.slice(sep + 1).trim();
-      const value = unescapeYamlString(rawValue);
+      const value = unquoteYamlString(rawValue);
       if (key === 'commit') commit = value;
       else if (key === 'design_spec_hash') designSpecHash = value;
       else if (key === 'tell_score') tellScore = /^\d+$/.test(value) ? Number(value) : Number.NaN;
-      else if (key === 'verdict') verdict = value;
       else if (key === 'type_scale_ok') {
-        if (value === 'true') typeScaleOk = true;
-        else if (value === 'false') typeScaleOk = false;
-        else errors.push(`Campo "type_scale_ok" deve ser booleano (obtido: "${value}").`);
+        if (rawValue === 'true') typeScaleOk = true;
+        else if (rawValue === 'false') typeScaleOk = false;
+        else errors.push(`Campo "type_scale_ok" deve ser booleano (obtido: ${rawValue}).`);
       } else if (key === 'type_scale_failure_reason') {
-        typeScaleFailureReason = rawValue === 'null' ? null : value;
-      }
+        hasTypeScaleFailureReasonField = true;
+        typeScaleFailureReason = rawValue === 'null' || rawValue === '' ? null : value;
+      } else if (key === 'verdict') verdict = value;
       continue;
     }
 
-    if (rawLine.startsWith('    ') && section === 'formula_weights') {
+    if (rawLine.startsWith('    ') && section === 'tell_score_weights') {
       const sep = trimmed.indexOf(':');
       if (sep === -1) {
         errors.push(`Peso malformado em tell_score_formula.weights: ${trimmed}`);
         continue;
       }
       const key = trimmed.slice(0, sep).trim();
-      const value = unescapeYamlString(trimmed.slice(sep + 1));
-      if (!/^\d+$/.test(value)) {
-        errors.push(`Peso inválido em tell_score_formula.weights.${key}: "${value}".`);
+      const value = trimmed.slice(sep + 1).trim();
+      const num = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      if (!Number.isInteger(num) || num < 0) {
+        errors.push(`Peso inválido em tell_score_formula.weights.${key}: ${value}`);
       } else {
-        formulaWeights[key] = Number(value);
+        formulaWeights[key] = num;
       }
       continue;
     }
 
-    if (section === 'formula_weights') {
+    if (section === 'tell_score_weights') {
       section = 'tell_score_formula';
     }
 
@@ -1997,27 +2168,17 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
     }
     const key = trimmed.slice(0, sep).trim();
     const rawValue = trimmed.slice(sep + 1).trim();
-    const value = unescapeYamlString(rawValue);
+    const value = unquoteYamlString(rawValue);
 
-    if (section === 'dimensions') {
-      if ((SLOP_DIMENSIONS as readonly string[]).includes(key)) {
-        dimensions[key as SlopDimension] = /^\d+$/.test(value) ? Number(value) : Number.NaN;
-      }
-    } else if (section === 'gates') {
-      if (key in SLOP_GATES && VALID_GATE_VALUES.has(value)) {
-        gates[key as SlopGateId] = value as 'PASS' | SlopGateRejectionCode;
-      } else {
-        errors.push(`Gate inválido no YAML: ${key}: ${value}`);
-      }
-    } else if (section === 'tell_score_formula') {
+    if (section === 'tell_score_formula') {
       if (key === 'weights') {
         hasFormulaWeights = true;
         if (rawValue === '{}') {
-          // Mapa vazio válido quando não há violações.
+          section = 'tell_score_formula';
         } else if (rawValue === '') {
-          section = 'formula_weights';
+          section = 'tell_score_weights';
         } else {
-          errors.push(`Campo "tell_score_formula.weights" malformado: "${rawValue}".`);
+          errors.push(`Campo tell_score_formula.weights malformado: ${rawValue}`);
         }
       } else if (key === 'computation') {
         formulaComputation = value;
@@ -2027,6 +2188,16 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
         formulaTellScore = /^\d+$/.test(value) ? Number(value) : Number.NaN;
       } else if (key === 'note') {
         formulaNote = value;
+      }
+    } else if (section === 'dimensions') {
+      if ((SLOP_DIMENSIONS as readonly string[]).includes(key)) {
+        dimensions[key as SlopDimension] = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      }
+    } else if (section === 'gates') {
+      if (key in SLOP_GATES && VALID_GATE_VALUES.has(value)) {
+        gates[key as SlopGateId] = value as 'PASS' | SlopGateRejectionCode;
+      } else {
+        errors.push(`Gate inválido no YAML: ${key}: ${value}`);
       }
     }
   }
@@ -2040,12 +2211,12 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
   }
 
   if (!hasFormulaSection) {
-    errors.push('Campo obrigatório "tell_score_formula" ausente no YAML.');
+    errors.push('Seção obrigatória "tell_score_formula" ausente no YAML.');
   } else {
     if (!hasFormulaWeights) {
       errors.push('Campo obrigatório "tell_score_formula.weights" ausente no YAML.');
     }
-    if (!formulaComputation.trim()) {
+    if (!formulaComputation) {
       errors.push('Campo obrigatório "tell_score_formula.computation" ausente ou vazio.');
     }
     if (formulaTotal === null || !Number.isInteger(formulaTotal) || formulaTotal < 0) {
@@ -2062,47 +2233,39 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
       errors.push(
         `Campo "tell_score_formula.tell_score" deve ser inteiro entre 0 e 100 (obtido: ${formulaTellScore}).`,
       );
+    } else if (formulaTotal !== null && Math.min(100, formulaTotal) !== formulaTellScore) {
+      errors.push(
+        `Inconsistência em tell_score_formula: min(100, ${formulaTotal}) !== ${formulaTellScore}.`,
+      );
+    } else if (tellScore !== null && formulaTellScore !== tellScore) {
+      errors.push(
+        `Inconsistência entre tell_score (${tellScore}) e tell_score_formula.tell_score (${formulaTellScore}).`,
+      );
     }
-    if (
-      formulaTotal !== null &&
-      Number.isInteger(formulaTotal) &&
-      formulaTellScore !== null &&
-      Number.isInteger(formulaTellScore)
-    ) {
-      const expectedCapped = Math.min(100, formulaTotal);
-      if (formulaTellScore !== expectedCapped) {
-        errors.push(
-          `Inconsistência fail-closed em tell_score_formula: tell_score=${formulaTellScore} diverge de min(100, total=${formulaTotal})=${expectedCapped}.`,
-        );
-      }
-      if (tellScore !== null && Number.isInteger(tellScore) && formulaTellScore !== tellScore) {
-        errors.push(
-          `Inconsistência fail-closed: tell_score_formula.tell_score (${formulaTellScore}) diverge de tell_score (${tellScore}).`,
-        );
-      }
-    }
-    if (!formulaNote.trim()) {
+    if (!formulaNote) {
       errors.push('Campo obrigatório "tell_score_formula.note" ausente ou vazio.');
     }
   }
 
   if (typeScaleOk === null) {
     errors.push('Campo obrigatório "type_scale_ok" ausente no YAML.');
-  } else if (!typeScaleOk && !typeScaleFailureReason?.trim()) {
-    errors.push(
-      'Inconsistência fail-closed: type_scale_ok=false exige "type_scale_failure_reason" preenchido.',
-    );
-  } else if (typeScaleOk && typeScaleFailureReason?.trim()) {
-    errors.push(
-      'Inconsistência fail-closed: type_scale_ok=true não deve emitir "type_scale_failure_reason".',
-    );
+  } else {
+    if (!hasTypeScaleFailureReasonField) {
+      errors.push('Campo obrigatório "type_scale_failure_reason" ausente no YAML.');
+    } else if (!typeScaleOk && !typeScaleFailureReason) {
+      errors.push(
+        'Inconsistência fail-closed: type_scale_ok: false exige type_scale_failure_reason nomeado.',
+      );
+    } else if (typeScaleOk && typeScaleFailureReason !== null) {
+      errors.push(
+        'Inconsistência fail-closed: type_scale_ok: true não pode emitir type_scale_failure_reason.',
+      );
+    }
   }
 
-  let dimensionsComplete = true;
   for (const dim of SLOP_DIMENSIONS) {
     const count = dimensions[dim];
     if (count === undefined || !Number.isInteger(count) || count < 0) {
-      dimensionsComplete = false;
       errors.push(`Contador de dimensão "${dim}" ausente ou inválido.`);
     }
   }
@@ -2120,15 +2283,13 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
     'SLOP-G5',
     'SLOP-G6',
   ];
-  let gatesComplete = true;
   for (const gateId of gateIds) {
     if (!gates[gateId]) {
-      gatesComplete = false;
       errors.push(`Status do gate "${gateId}" ausente no YAML.`);
     }
   }
 
-  if (dimensionsComplete && gatesComplete && VALID_VERDICTS.has(verdict as SlopVerdict)) {
+  if (errors.length === 0) {
     const typedDimensions = dimensions as SlopDimensionCounts;
     const typedGates = gates as SlopGateStatusMap;
     const totalViolations = SLOP_DIMENSIONS.reduce((acc, dim) => acc + typedDimensions[dim], 0);

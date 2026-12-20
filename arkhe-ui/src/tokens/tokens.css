@@ -8,15 +8,15 @@
 @import "@arkhe/tokens/tokens.css";
 
 :root {
-  /* Tipografia e raios expostos sem Tailwind */
+  /* Tipografia e raios expostos sem Tailwind (Shape Lock: <= 3 escalas sm/md/lg) */
   --font-sans: var(--arkhe-font-sans);
   --font-display: var(--arkhe-font-display);
   --font-mono: var(--arkhe-font-mono);
   --radius-sm: var(--arkhe-radius-sm);
   --radius-md: var(--arkhe-radius-md);
   --radius-lg: var(--arkhe-radius-lg);
-  --radius-control: var(--arkhe-radius-control);
-  --radius-panel: var(--arkhe-radius-panel);
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-lg);
 
   /* Estados de dados desatualizados (stale) sem redução de opacidade */
   --surface-stale: var(--surface);
