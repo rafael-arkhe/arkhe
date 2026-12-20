@@ -25,10 +25,11 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from collections import deque
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 
