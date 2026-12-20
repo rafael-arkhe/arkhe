@@ -23,6 +23,9 @@ Valida:
    e teoremas fail-closed de precedência M1/G0/claim.
 8. Quando `--arkhe-chain-dir` é fornecido, valida zero drift diretamente contra os contratos
    Solidity ao vivo (`ReasonCodes.sol`, `IChatModel.sol`, `SafetyPlane.sol`, `ActionGate.sol`).
+9. Valida estruturalmente (`BenchmarkAgnosticTransitionCheck` / `check_benchmark_agnostic_transitions`)
+   que definições `def`/`match`/`if` fora de `private def sample*` e `example` não ramificam
+   por identificadores ou literais de benchmark.
 """
 
 from __future__ import annotations
@@ -171,6 +174,71 @@ class BenchmarkAgnosticTransitionCheck:
 
 
 DEFAULT_BENCHMARK_AGNOSTIC_CHECK = BenchmarkAgnosticTransitionCheck.default()
+
+TOP_LEVEL_DECL_START_RE = re.compile(
+    r"^(private\s+def|def|abbrev|theorem|lemma|structure|inductive|example|end)\b(?:\s+([A-Za-z0-9_.']+))?",
+    re.MULTILINE,
+)
+
+
+def _iter_lean_top_level_declarations(cleaned_source: str) -> list[tuple[str, str, str]]:
+    """Segmenta declarações top-level de um módulo Lean 4 já sem comentários."""
+    matches = list(TOP_LEVEL_DECL_START_RE.finditer(cleaned_source))
+    declarations: list[tuple[str, str, str]] = []
+    for idx, match in enumerate(matches):
+        start = match.start()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned_source)
+        kind = " ".join(match.group(1).split())
+        name = match.group(2) or ""
+        declarations.append((kind, name, cleaned_source[start:end]))
+    return declarations
+
+
+def check_benchmark_agnostic_transitions(
+    lean_files: list[Path],
+    spec: BenchmarkAgnosticTransitionCheck = DEFAULT_BENCHMARK_AGNOSTIC_CHECK,
+) -> list[str]:
+    """Valida estruturalmente que definições `def`/`match`/`if` não ramificam por benchmark.
+
+    Inspeciona todas as definições `def` fora de blocos excluídos (`private def sample*`
+    e `example`), bloqueando referências a identificadores de benchmark (`benchmark_id`,
+    `suite_id`, etc.) ou literais de benchmark hardcoded em transições formais.
+    """
+    errors: list[str] = []
+    for lean_file in lean_files:
+        if not lean_file.is_file():
+            continue
+        cleaned = strip_lean_comments(lean_file.read_text(encoding="utf-8"))
+        for kind, name, block in _iter_lean_top_level_declarations(cleaned):
+            if spec.is_excluded_declaration(block):
+                continue
+            if kind not in ("def", "private def"):
+                continue
+
+            construct = "def"
+            for branch_re in spec.branch_construct_patterns:
+                if branch_re.search(block):
+                    construct = "if" if "if" in branch_re.pattern else "match"
+                    break
+
+            for pattern in spec.forbidden_identifier_patterns:
+                match = pattern.search(block)
+                if match is not None:
+                    errors.append(
+                        f"{lean_file}: definição `{name}` ({construct}) viola "
+                        f"BenchmarkAgnosticTransitionCheck ao referenciar identificador "
+                        f"de benchmark `{match.group(0)}`"
+                    )
+
+            for pattern in spec.forbidden_literal_patterns:
+                match = pattern.search(block)
+                if match is not None:
+                    errors.append(
+                        f"{lean_file}: definição `{name}` ({construct}) viola "
+                        f"BenchmarkAgnosticTransitionCheck ao ramificar/comparar "
+                        f"por literal de benchmark `{match.group(0)}`"
+                    )
+    return errors
 
 
 def strip_lean_comments(source: str) -> str:
@@ -1211,6 +1279,8 @@ def check_parity(
                     f"{lean_file}: citação de linha obsoleta `{citation}` encontrada "
                     "(alinhar ao `contracts/agievm/src/ActionGate.sol` canônico)"
                 )
+
+    errors.extend(check_benchmark_agnostic_transitions(lean_files_to_scan))
 
     if arkhe_chain_dir is not None:
         errors.extend(
