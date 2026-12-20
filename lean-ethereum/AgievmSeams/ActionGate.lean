@@ -2059,6 +2059,92 @@ theorem ood_domain_exit_forces_hold_zero_chat_calls
     r.chat_calls = 0 ∧
     r.lastNonce = prevNonce ∧
     r.answer = none := by
-  sorry
+  have h_rej :=
+    rejected_receipt_zero_chat_calls .SAFETY_HOLD prevNonce state.safetyPlane.window_action_count
+  dsimp only at h_rej ⊢
+  simp only [executeActionInDomainEnvelope, enforceDomainEnvelope, h_ood,
+    Bool.false_eq_true, ↓reduceIte, executeActionWithDynamicPolicy]
+  exact ⟨trivial, trivial, h_rej.2.2.2.1, h_rej.2.2.2.2, h_rej.1, h_rej.2.1, h_rej.2.2.1⟩
+
+private def sampleDomainEnvelope : OperationalDomainEnvelope :=
+  { envelopeDigest := "sha256:domain-envelope-v1"
+    validatedModels := ["model-v1"]
+    validFromTs := 1000
+    validUntilTs := 1050
+    maxPromptBytes := 16
+    minEffectiveTrust := 70
+    maxDecayLambda := 2
+    maxAllowedTauLabel := tauReportado }
+
+-- Anti-vacuidade: entrada in-distribution aprova execução com chat_calls = 1
+example :
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 gateValidRequest
+    InValidatedDistribution sampleDomainEnvelope gateValidRequest = true ∧
+    res.1.holdActive = false ∧
+    res.2.approved = true ∧
+    res.2.reasonCode = .APPROVED ∧
+    res.2.chat_calls = 1 ∧
+    res.2.lastNonce = 5 := by
+  decide
+
+-- Adversarial OOD 1: prompt fora do limite do envelope força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with prompt := "prompt-exceeds-validated-envelope-limit" }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.1.holdReason = some .SAFETY_HOLD ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 2: modelo fora da distribuição validada força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with modelId := "unvalidated-ood-model" }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 3: deriva temporal fora da janela do envelope (mesmo dentro do TTL de heartbeat)
+-- força HOLD e chat_calls = 0, provando bloqueio efetivo do envelope OOD
+example :
+    let oodReq := { gateValidRequest with nowTs := 1055 }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 4: confiança abaixo do piso do envelope (55 < 70, mesmo acima do piso base 50)
+-- força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with trust := { gateValidRequest.trust with effectiveTrust := 55 } }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
 
 end AgievmSeams
