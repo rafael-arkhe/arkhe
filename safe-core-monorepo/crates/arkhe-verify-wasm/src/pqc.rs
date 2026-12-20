@@ -16,9 +16,9 @@ use arkhe_verify_primitives::signature::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::encoding::{decode_fixed_hex, TrustRoot};
+use crate::encoding::{decode_fixed_hex, decode_hex, encode_hex, TrustRoot};
 use crate::error::VerifyError;
-use crate::hash::{blake3_domain, BLAKE3_LEN};
+use crate::hash::{blake3_domain, ct_eq_digest, sha256_hex, BLAKE3_LEN, SHA256_LEN};
 
 /// Separador de domínio canônico para o digest determinístico do [`FormalToolchainManifest`].
 pub const FORMAL_TOOLCHAIN_MANIFEST_DOMAIN: &[u8] = b"arkhe-formal-toolchain-manifest/v1";
@@ -134,50 +134,141 @@ pub struct FormalToolchainManifest {
     pub lake_manifest_sha256: String,
 }
 
+fn decode_manifest_digest(
+    raw: &str,
+    field: &'static str,
+    missing_err: FormalToolchainError,
+) -> Result<[u8; SHA256_LEN], FormalToolchainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(missing_err);
+    }
+    decode_fixed_hex::<SHA256_LEN>(trimmed).map_err(|err| FormalToolchainError::InvalidDigest {
+        field,
+        detail: err.to_string(),
+    })
+}
+
 impl FormalToolchainManifest {
     /// Constrói um [`FormalToolchainManifest`] diretamente a partir dos bytes brutos
     /// de `lean-toolchain` e `lake-manifest.json`, calculando os digests SHA-256.
     pub fn from_artifacts(
-        _lean_toolchain_bytes: &[u8],
-        _lake_manifest_bytes: &[u8],
+        lean_toolchain_bytes: &[u8],
+        lake_manifest_bytes: &[u8],
     ) -> Result<Self, FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let lean_toolchain = std::str::from_utf8(lean_toolchain_bytes)
+            .map_err(|_| FormalToolchainError::MissingLeanToolchain)?
+            .trim()
+            .to_string();
+        if lean_toolchain.is_empty() {
+            return Err(FormalToolchainError::MissingLeanToolchain);
+        }
+        if lake_manifest_bytes.is_empty() {
+            return Err(FormalToolchainError::MissingLakeManifestSha256);
+        }
+
+        Ok(Self {
+            lean_toolchain,
+            lean_toolchain_sha256: sha256_hex(lean_toolchain_bytes),
+            lake_manifest_sha256: sha256_hex(lake_manifest_bytes),
+        })
+    }
+
+    fn validated_parts(
+        &self,
+    ) -> Result<(&str, [u8; SHA256_LEN], [u8; SHA256_LEN]), FormalToolchainError> {
+        let lean_toolchain = self.lean_toolchain.trim();
+        if lean_toolchain.is_empty() {
+            return Err(FormalToolchainError::MissingLeanToolchain);
+        }
+        let lean_sha = decode_manifest_digest(
+            &self.lean_toolchain_sha256,
+            "lean_toolchain_sha256",
+            FormalToolchainError::MissingLeanToolchainSha256,
+        )?;
+        let lake_sha = decode_manifest_digest(
+            &self.lake_manifest_sha256,
+            "lake_manifest_sha256",
+            FormalToolchainError::MissingLakeManifestSha256,
+        )?;
+        Ok((lean_toolchain, lean_sha, lake_sha))
     }
 
     /// Valida em modo fail-closed que todos os campos obrigatórios do manifesto estão
     /// presentes e bem formados (digests SHA-256 de 32 bytes em hex).
     pub fn validate(&self) -> Result<(), FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let _ = self.validated_parts()?;
+        Ok(())
     }
 
     /// Calcula o digest canônico determinístico (BLAKE3, 32 bytes) compatível com
     /// `wasm32-unknown-unknown` a partir dos campos validados do manifesto.
     pub fn canonical_digest(&self) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let (lean_toolchain, lean_sha, lake_sha) = self.validated_parts()?;
+        let lean_bytes = lean_toolchain.as_bytes();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(FORMAL_TOOLCHAIN_MANIFEST_DOMAIN);
+        hasher.update(&(lean_bytes.len() as u64).to_be_bytes());
+        hasher.update(lean_bytes);
+        hasher.update(&lean_sha);
+        hasher.update(&lake_sha);
+        Ok(*hasher.finalize().as_bytes())
     }
 
     /// Calcula o digest canônico determinístico em hexadecimal minúsculo (64 caracteres).
     pub fn canonical_digest_hex(&self) -> Result<String, FormalToolchainError> {
-        todo!("implementado no commit 2")
+        Ok(encode_hex(&self.canonical_digest()?))
     }
 
     /// Valida em modo fail-closed que este manifesto confere integralmente com `expected`
     /// (`lean_toolchain`, `lean_toolchain_sha256`, `lake_manifest_sha256` e `canonical_digest`).
     pub fn verify_against(
         &self,
-        _expected: &Self,
+        expected: &Self,
     ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let (actual_lean, actual_lean_sha, actual_lake_sha) = self.validated_parts()?;
+        let (expected_lean, expected_lean_sha, expected_lake_sha) = expected.validated_parts()?;
+
+        if actual_lean != expected_lean {
+            return Err(FormalToolchainError::LeanToolchainMismatch {
+                expected: expected_lean.to_string(),
+                actual: actual_lean.to_string(),
+            });
+        }
+        if !ct_eq_digest(&actual_lean_sha, &expected_lean_sha) {
+            return Err(FormalToolchainError::LeanToolchainDigestMismatch {
+                expected: encode_hex(&expected_lean_sha),
+                actual: encode_hex(&actual_lean_sha),
+            });
+        }
+        if !ct_eq_digest(&actual_lake_sha, &expected_lake_sha) {
+            return Err(FormalToolchainError::LakeManifestDigestMismatch {
+                expected: encode_hex(&expected_lake_sha),
+                actual: encode_hex(&actual_lake_sha),
+            });
+        }
+
+        let actual_digest = self.canonical_digest()?;
+        let expected_digest = expected.canonical_digest()?;
+        if !ct_eq_digest(&actual_digest, &expected_digest) {
+            return Err(FormalToolchainError::CanonicalDigestMismatch {
+                expected: encode_hex(&expected_digest),
+                actual: encode_hex(&actual_digest),
+            });
+        }
+
+        Ok(actual_digest)
     }
 
     /// Valida em modo fail-closed este manifesto contra os bytes brutos de
     /// `lean-toolchain` e `lake-manifest.json`.
     pub fn verify_against_artifacts(
         &self,
-        _lean_toolchain_bytes: &[u8],
-        _lake_manifest_bytes: &[u8],
+        lean_toolchain_bytes: &[u8],
+        lake_manifest_bytes: &[u8],
     ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let expected = Self::from_artifacts(lean_toolchain_bytes, lake_manifest_bytes)?;
+        self.verify_against(&expected)
     }
 }
 
@@ -202,20 +293,62 @@ impl FormalToolchainReceipt {
     /// declarado, a autorização do signatário em `trust_root` e a assinatura ML-DSA-65 (FIPS 204).
     pub fn verify(
         &self,
-        _expected: &FormalToolchainManifest,
-        _trust_root: &TrustRoot,
+        expected: &FormalToolchainManifest,
+        trust_root: &TrustRoot,
     ) -> Result<[u8; BLAKE3_LEN], FormalToolchainError> {
-        todo!("implementado no commit 2")
+        let computed_digest = self.formal_toolchain.verify_against(expected)?;
+        let declared_digest = decode_fixed_hex::<BLAKE3_LEN>(self.toolchain_digest_hex.trim())
+            .map_err(|err| FormalToolchainError::InvalidDigest {
+                field: "toolchain_digest_hex",
+                detail: err.to_string(),
+            })?;
+
+        if !ct_eq_digest(&computed_digest, &declared_digest) {
+            return Err(FormalToolchainError::CanonicalDigestMismatch {
+                expected: encode_hex(&computed_digest),
+                actual: encode_hex(&declared_digest),
+            });
+        }
+
+        let message =
+            decode_hex(self.message_hex.trim()).map_err(FormalToolchainError::InvalidSignature)?;
+        let pk_bytes = decode_fixed_hex::<ML_DSA_65_PK_LEN>(self.signer_public_key_hex.trim())
+            .map_err(FormalToolchainError::InvalidSignature)?;
+        if !trust_root.contains_ml_dsa_65(&pk_bytes) {
+            return Err(FormalToolchainError::InvalidSignature(
+                VerifyError::UntrustedKey,
+            ));
+        }
+
+        let signature = decode_fixed_hex::<ML_DSA_65_SIG_LEN>(self.signature_hex.trim())
+            .map_err(FormalToolchainError::InvalidSignature)?;
+        let signing_payload = formal_toolchain_signing_payload(&message, &self.formal_toolchain)?;
+        verify_mldsa65_inner_with_context(
+            &signing_payload,
+            &signature,
+            &pk_bytes,
+            AFIR_RECEIPT_CONTEXT,
+        )
+        .map_err(FormalToolchainError::InvalidSignature)?;
+
+        Ok(computed_digest)
     }
 }
 
 /// Constrói o payload canônico com separação de domínio vinculando `message` ao
 /// `canonical_digest()` de `manifest` para assinatura e verificação ML-DSA-65 (FIPS 204).
 pub fn formal_toolchain_signing_payload(
-    _message: &[u8],
-    _manifest: &FormalToolchainManifest,
+    message: &[u8],
+    manifest: &FormalToolchainManifest,
 ) -> Result<Vec<u8>, FormalToolchainError> {
-    todo!("implementado no commit 2")
+    let digest = manifest.canonical_digest()?;
+    let mut payload =
+        Vec::with_capacity(FORMAL_TOOLCHAIN_MANIFEST_DOMAIN.len() + BLAKE3_LEN + 8 + message.len());
+    payload.extend_from_slice(FORMAL_TOOLCHAIN_MANIFEST_DOMAIN);
+    payload.extend_from_slice(&digest);
+    payload.extend_from_slice(&(message.len() as u64).to_be_bytes());
+    payload.extend_from_slice(message);
+    Ok(payload)
 }
 
 /// Verifica um [`FormalToolchainReceipt`] contra o manifesto esperado e o `trust_root`
