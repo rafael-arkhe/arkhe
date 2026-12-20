@@ -109,6 +109,7 @@ impl NdjsonCorrelatedAuditWriter {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            acal_attestation: None,
         };
         let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
 
@@ -234,6 +235,7 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
             canonical_digest: get_hex("canonical_digest_hex")?,
             signer_public_key: get_hex("signer_public_key_hex")?,
             signature: get_hex("signature_hex")?,
+            acal_attestation: None,
         });
     }
     Ok(records)
