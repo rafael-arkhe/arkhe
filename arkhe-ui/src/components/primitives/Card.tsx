@@ -40,6 +40,7 @@ export function Card({ className, variant, padding, stale = false, ...props }: C
     <div
       data-slot="card"
       data-variant={variant ?? 'panel'}
+      data-motion-policy={variant === 'interactive' ? 'calibrated' : undefined}
       data-stale={stale ? 'true' : undefined}
       className={cn(cardVariants({ variant, padding, stale }), className)}
       {...props}

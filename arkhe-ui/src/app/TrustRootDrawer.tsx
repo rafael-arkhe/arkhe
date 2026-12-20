@@ -610,7 +610,12 @@ export function TrustRootDrawer({
 
   return (
     <div className="ovb-drawer-root" data-testid="trust-root-drawer-root">
-      <div className="ovb-drawer-backdrop" aria-hidden="true" onClick={onClose} />
+      <button
+        type="button"
+        className="ovb-drawer-backdrop"
+        aria-label={drawerCopy.closeAriaLabel}
+        onClick={onClose}
+      />
       <div
         ref={drawerRef}
         role="dialog"
