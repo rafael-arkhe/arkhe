@@ -6,24 +6,8 @@ on:
   merge_group:
   push:
     branches: [main, develop]
-    paths:
-      - 'safe-core-monorepo/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'kernel/**'
-      - 'lean-llm-agi/AGIKernel.lean'
-      - 'tools/scripts/check_lean_bridge_verdict_parity.py'
-      - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'safe-core-monorepo/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'kernel/**'
-      - 'lean-llm-agi/AGIKernel.lean'
-      - 'tools/scripts/check_lean_bridge_verdict_parity.py'
-      - '.github/workflows/safe-core-monorepo.yml'
 
 concurrency:
   group: reusable-safe-core-monorepo-${{ github.ref }}
@@ -101,6 +85,8 @@ jobs:
             .github/actions/cargo-affected-changes/**
 
   workspace-test:
+    needs: [changes]
+    if: needs.changes.outputs.affected == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
