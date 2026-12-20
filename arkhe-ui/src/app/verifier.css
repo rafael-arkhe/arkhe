@@ -2443,6 +2443,8 @@
 }
 
 .ovb-trust-root-strip__parity-trigger {
+  min-height: 1.5rem;
+  min-width: 1.5rem;
   cursor: pointer;
   line-height: 1.25;
 }
@@ -2473,6 +2475,15 @@
   transition:
     opacity 120ms ease,
     transform 120ms ease;
+}
+
+.ovb-trust-root-strip__parity-tooltip::before {
+  content: "";
+  position: absolute;
+  top: calc(-0.375rem - 1px);
+  left: 0;
+  right: 0;
+  height: calc(0.375rem + 1px);
 }
 
 .ovb-trust-root-strip__parity:not(.ovb-trust-root-strip__parity--dismissed):hover
