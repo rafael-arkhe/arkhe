@@ -18,7 +18,7 @@
   background: rgb(var(--ck-canvas));
   color: rgb(var(--ck-text));
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 }
 [data-theme="light"] .cockpit {
   --ck-canvas: 248 250 252; /* #f8fafc */

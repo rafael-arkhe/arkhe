@@ -20,16 +20,19 @@ import {
   computeDesignSpecHash,
   DigestField,
   evaluateSlopGates,
+  evaluateSlopRatchetGate,
   IconButton,
   Input,
   LoadingCards,
   LocaleProvider,
   ModeToggle,
   resolveCraftTransition,
+  SLOP_BASELINE,
   SLOP_DESIGN_SPEC_CONTRACT,
   SLOP_DIMENSIONS,
   SLOP_GATES,
   SLOP_INVARIANTS,
+  SLOP_STRICT_TELL_SCORE_THRESHOLD,
   SegmentedControl,
   SegmentedControlItem,
   Select,
@@ -180,7 +183,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
 
   it('aplica arkhe-tactile e arkhe-tabular nos controles, badges e digests', () => {
     const { container } = render(
-      <LocaleProvider initialLocale="pt-BR">
+      <LocaleProvider defaultLocale="pt-BR">
         <div>
           <Button variant="secondary">Executar 42</Button>
           <IconButton aria-label="Atualizar estado" variant="secondary" size="sm">
@@ -256,7 +259,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
       cleanupAll();
       document.documentElement.setAttribute('data-theme', theme);
       const { container } = render(
-        <LocaleProvider initialLocale="pt-BR">
+        <LocaleProvider defaultLocale="pt-BR">
           <ThemeProvider defaultTheme={theme}>
             <main aria-label={`Painel de verificação (${theme})`}>
               <Card variant="panel">
@@ -268,7 +271,7 @@ describe('consumidor @arkhe/ui: micro-interações táteis, RTL, tabular-nums e 
                 </CardHeader>
                 <CardContent>
                   <div className="flex flex-wrap items-center gap-2">
-                    <TauBadge tau="DERIVED" />
+                    <TauBadge tau="DERIVADO" />
                     <StatusBadge status="verified">VERIFICADO</StatusBadge>
                     <Badge status="pending">142 ms</Badge>
                   </div>
@@ -684,5 +687,115 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       .replace('tell_score: 42', 'tell_score: 150')
       .replace('verdict: PASS', 'verdict: FAIL_SLOP');
     expect(validateSlopAuditReportYaml(badScoreYaml).valid).toBe(false);
+  });
+
+  it('valida Shape Lock (--radius-sm/md/lg) e backdrop semântico de TrustRootDrawer (SLOP-G5)', () => {
+    const tokensCss = readSource('../src/tokens/tokens.css');
+    const arkheTokensCss = readSource('../src/tokens/arkhe-tokens.css');
+    for (const radiusVar of ['--radius-sm', '--radius-md', '--radius-lg']) {
+      expect(tokensCss).toContain(`${radiusVar}:`);
+      expect(arkheTokensCss).toContain(`${radiusVar}:`);
+    }
+
+    for (const rel of [
+      '../src/styles/surfaces/cockpit.css',
+      '../src/styles/surfaces/govtech.css',
+      '../src/styles/surfaces/base.css',
+    ]) {
+      const css = readSource(rel);
+      const ignored = new Set(['0', '0px', '50%', '999px', '9999px']);
+      const radii = new Set(
+        [...css.matchAll(/border-radius\s*:\s*([^;]+)/gi)]
+          .map((m) => m[1].trim())
+          .filter((v) => !ignored.has(v)),
+      );
+      expect(radii.size, `${rel} deve ter <= 3 escalas de raio`).toBeLessThanOrEqual(3);
+    }
+
+    const drawerTsx = readSource('../src/app/TrustRootDrawer.tsx');
+    expect(drawerTsx).not.toMatch(/<div[^>]*ovb-drawer-backdrop[^>]*onClick/);
+    expect(drawerTsx).toMatch(/<button[\s\S]*?type="button"[\s\S]*?ovb-drawer-backdrop/);
+  });
+
+  it('emite type_scale_failure_reason e tell_score_formula auditável com validação fail-closed em YAML', () => {
+    const failedScale = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        typeScalePx: [10, 12],
+      }),
+    );
+
+    expect(failedScale.report.type_scale_ok).toBe(false);
+    expect(failedScale.report.type_scale_failure_reason).toContain('SLOP-I4');
+    expect(failedScale.report.type_scale_failure_reason).toContain('SLOP-I6');
+    expect(failedScale.report.tell_score_formula.total).toBeGreaterThan(0);
+    expect(failedScale.report.tell_score_formula.tell_score).toBe(
+      Math.min(100, failedScale.report.tell_score_formula.total),
+    );
+    expect(failedScale.report.tell_score_formula.computation).toContain('→');
+    expect(failedScale.report.tell_score_formula.note).toContain('[0, 100]');
+
+    const yaml = serializeSlopAuditReportYaml(failedScale.report);
+    expect(yaml).toContain('type_scale_ok: false');
+    expect(yaml).toContain('type_scale_failure_reason:');
+    expect(yaml).toContain('tell_score_formula:');
+    expect(validateSlopAuditReportYaml(yaml).valid).toBe(true);
+
+    // Fail-closed: type_scale_ok: false sem type_scale_failure_reason deve falhar
+    const missingReasonYaml = yaml.replace(/^type_scale_failure_reason:.*\n/m, '');
+    const missingReasonRes = validateSlopAuditReportYaml(missingReasonYaml);
+    expect(missingReasonRes.valid).toBe(false);
+    expect(missingReasonRes.errors.some((e) => e.includes('type_scale_failure_reason'))).toBe(true);
+
+    // Fail-closed: tell_score_formula divergente do teto min(100, total) deve falhar
+    const tamperedFormulaYaml = yaml.replace(
+      `  tell_score: ${failedScale.report.tell_score_formula.tell_score}`,
+      '  tell_score: 0',
+    );
+    const tamperedRes = validateSlopAuditReportYaml(tamperedFormulaYaml);
+    expect(tamperedRes.valid).toBe(false);
+    expect(tamperedRes.errors.some((e) => e.includes('tell_score_formula'))).toBe(true);
+  });
+
+  it('avalia ratchet contra SLOP_BASELINE e modo strict (> 25)', () => {
+    const clean = evaluateSlopRatchetGate({
+      mode: 'ratchet',
+      counters: SLOP_BASELINE.counters,
+      hard_gates_failed: [],
+      score_gates_failed: SLOP_BASELINE.score_gates_failed,
+      tell_score: 100,
+    });
+    expect(clean.passed).toBe(true);
+    expect(clean.regressions).toEqual([]);
+
+    const newHardcoded = evaluateSlopRatchetGate({
+      mode: 'ratchet',
+      counters: {
+        ...SLOP_BASELINE.counters,
+        hardcoded: SLOP_BASELINE.counters.hardcoded + 1,
+        distinct_uncontracted_hex: SLOP_BASELINE.counters.distinct_uncontracted_hex + 1,
+      },
+      hard_gates_failed: [],
+      tell_score: 100,
+    });
+    expect(newHardcoded.passed).toBe(false);
+    expect(newHardcoded.regressions.map((r) => r.metric)).toContain('hardcoded');
+
+    const g5Regression = evaluateSlopRatchetGate({
+      mode: 'ratchet',
+      counters: SLOP_BASELINE.counters,
+      hard_gates_failed: ['SLOP-G5'],
+      tell_score: 100,
+    });
+    expect(g5Regression.passed).toBe(false);
+    expect(g5Regression.regressions.map((r) => r.metric)).toContain('SLOP-G5');
+
+    const strictFail = evaluateSlopRatchetGate({
+      mode: 'strict',
+      counters: SLOP_BASELINE.counters,
+      hard_gates_failed: [],
+      tell_score: SLOP_STRICT_TELL_SCORE_THRESHOLD + 1,
+    });
+    expect(strictFail.passed).toBe(false);
+    expect(strictFail.regressions.map((r) => r.kind)).toContain('strict_score');
   });
 });
