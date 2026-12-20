@@ -940,6 +940,7 @@ export const EN: MessageCatalog = {
       receiptActualLabel: 'Actual',
       copyDigestAriaLabel: (label: string) => `Copy ${label}`,
       copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
+      copyErrorAnnouncement: (label: string) => `Could not copy ${label} to clipboard.`,
       revealFullValueAriaLabel: (label: string) => `Reveal full ${label}`,
       hideFullValueAriaLabel: (label: string) => `Hide full ${label}`,
       invalidFileError: 'Select a valid .ovb or .zip file (max 32 MB).',
