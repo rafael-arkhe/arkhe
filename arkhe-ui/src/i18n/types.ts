@@ -182,6 +182,13 @@ export interface MessageCatalog {
         readonly oodHold: string;
       };
     };
+    readonly goalShiftParity: {
+      readonly parityHeld: string;
+      readonly frontierRegression: string;
+      readonly baselineUnavailable: string;
+      readonly revisionSummary: (revision: number, current: string, baseline: string) => string;
+      readonly baselineUnavailableDetail: (revision: number) => string;
+    };
   };
   readonly primitives: {
     readonly fileDropzone: {
@@ -1029,6 +1036,8 @@ export interface MessageCatalog {
       readonly savePermanentlyButton: string;
       readonly switchBackButton: string;
       readonly sessionScopeNote: string;
+      readonly exploratoryVerdictOrigin: string;
+      readonly signedPreregVerdictOrigin: string;
     };
     readonly drawer: {
       readonly title: string;
