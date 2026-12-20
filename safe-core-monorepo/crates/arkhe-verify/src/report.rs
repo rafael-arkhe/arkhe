@@ -126,6 +126,48 @@ pub struct QuorumReport {
     pub error: Option<String>,
 }
 
+/// Certificado formal de abstenção calibrada sob conflito de objetivos em tempo real.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalibratedAbstentionProof {
+    /// Identificador do invariante formal vinculado (prefixo `INV-ARKHE-`).
+    pub invariant_id: String,
+    /// Nome do teorema formal correspondente ao invariante.
+    pub formal_theorem: String,
+    /// Digest criptográfico de 32 bytes da evidência em hexadecimal (prefixo `0x` opcional).
+    pub evidence_digest_hex: String,
+    /// Rótulo epistêmico `tau` que fundamenta a abstenção (`CONFIRMED`/`REPORTED` ou `CONFIRMADO`/`REPORTADO`).
+    pub tau_label: String,
+}
+
+/// Veredito tipado de verificação para decisões sob conflito de objetivos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VerificationVerdict {
+    /// Execução aprovada sem conflito de objetivos pendente.
+    Approved,
+    /// Abstenção calibrada sustentada por certificado formal válido.
+    CalibratedAbstentionProof(CalibratedAbstentionProof),
+    /// Verificação rejeitada de forma *fail-closed* com a causa explícita.
+    Rejected {
+        /// Causa explícita da rejeição.
+        reason: String,
+    },
+}
+
+/// O veredito de `verify_goal_conflict_abstention`: indica se um conflito de
+/// objetivos em tempo real está respaldado por um certificado formal válido de
+/// abstenção calibrada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoalConflictAbstentionReport {
+    /// `true` somente quando a verificação é aceita (sem conflito ou com certificado válido).
+    pub ok: bool,
+    /// Indica se há conflito de objetivos em tempo real na avaliação.
+    pub goal_conflict: bool,
+    /// Veredito tipado resultante da verificação.
+    pub verdict: VerificationVerdict,
+    /// A causa explícita da falha, ou `None` se passou.
+    pub error: Option<String>,
+}
+
 /// Entrada para verificação do vínculo formal (`formal_commit_hash` e artefato
 /// Lean) de um pacote de replicação independente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
