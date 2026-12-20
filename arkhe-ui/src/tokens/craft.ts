@@ -215,10 +215,88 @@ export interface SlopGateResult {
 
 export type SlopGateStatusMap = Record<SlopGateId, 'PASS' | SlopGateRejectionCode>;
 
+export type SlopGateMode = 'ratchet' | 'strict';
+
+export const SLOP_HARD_GATES = [
+  'SLOP-G0',
+  'SLOP-G4',
+  'SLOP-G5',
+] as const satisfies readonly SlopGateId[];
+
+export const SLOP_SCORE_GATES = [
+  'SLOP-G1',
+  'SLOP-G2',
+  'SLOP-G3',
+  'SLOP-G6',
+] as const satisfies readonly SlopGateId[];
+
+export const SLOP_STRICT_TELL_SCORE_THRESHOLD = 25;
+
+export interface SlopBaselineCounters {
+  readonly hardcoded: number;
+  readonly distinct_uncontracted_hex: number;
+  readonly micro_text: number;
+  readonly off_scale_spacing: number;
+  readonly radius_scales_max: number;
+}
+
+export interface SlopBaseline {
+  readonly commit: string;
+  readonly timestamp: string;
+  readonly counters: SlopBaselineCounters;
+  readonly hard_gates_failed: readonly SlopGateId[];
+  readonly score_gates_failed: readonly SlopGateId[];
+}
+
+export interface SlopRatchetCounterRegression {
+  readonly counter: keyof SlopBaselineCounters;
+  readonly baseline: number;
+  readonly current: number;
+  readonly delta: number;
+}
+
+export interface SlopRatchetGateOptions {
+  readonly mode?: SlopGateMode;
+  readonly baseline?: SlopBaseline;
+  readonly strictTellScoreThreshold?: number;
+}
+
+export interface SlopRatchetGateResult {
+  readonly mode: SlopGateMode;
+  readonly passed: boolean;
+  readonly baseline: SlopBaseline;
+  readonly currentCounters: SlopBaselineCounters;
+  readonly counterRegressions: readonly SlopRatchetCounterRegression[];
+  readonly hardGatesFailed: readonly SlopGateId[];
+  readonly hardGateRegressions: readonly SlopGateId[];
+  readonly scoreGatesFailed: readonly SlopGateId[];
+  readonly strictTellScoreThreshold: number;
+  readonly evaluation: SlopAuditEvaluation;
+  readonly reason: string | null;
+}
+
+export type EvaluateSlopGateFn = (
+  input: SlopAuditInput,
+  options?: SlopRatchetGateOptions,
+) => SlopRatchetGateResult;
+
+export interface SlopTellScoreFormula {
+  readonly weights: Readonly<Record<string, number>>;
+  readonly computation: string;
+  readonly total: number;
+  readonly tell_score: number;
+  readonly note: string;
+}
+
+export type TellScoreFormula = SlopTellScoreFormula;
+
 export interface SlopAuditReport {
   readonly commit: string;
   readonly design_spec_hash: string;
   readonly tell_score: number;
+  readonly tell_score_formula?: SlopTellScoreFormula;
+  readonly type_scale_ok?: boolean;
+  readonly type_scale_failure_reason?: string | null;
   readonly dimensions: SlopDimensionCounts;
   readonly verdict: SlopVerdict;
   readonly gates: SlopGateStatusMap;
@@ -582,6 +660,9 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
     '--type-floor',
     '--space-unit',
     '--shape-lock-max-radii',
+    '--radius-sm',
+    '--radius-md',
+    '--radius-lg',
     '--motion-duration-instant',
     '--motion-duration-fast',
     '--motion-duration-base',
@@ -752,6 +833,27 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
     },
     { name: 'TauBadge', owner: '@arkhe/design-systems', allowedProps: ['tau', 'className'] },
   ] as readonly SlopComponentOwnershipEntry[],
+} as const;
+
+/**
+ * Baseline congelado (`slop_baseline`) do estado legado real de `arkhe-ui/src/`.
+ *
+ * O modo padrão `ratchet` bloqueia apenas violações *net-new* (`current > baseline`)
+ * ou regressões em hard gates (`SLOP-G0`, `SLOP-G4`, `SLOP-G5`), evitando migração
+ * massiva de dívida legada de uma só vez.
+ */
+export const SLOP_BASELINE: SlopBaseline = {
+  commit: 'bc5502f4',
+  timestamp: '2026-12-20T22:00:00Z',
+  counters: {
+    hardcoded: 314,
+    distinct_uncontracted_hex: 149,
+    micro_text: 183,
+    off_scale_spacing: 0,
+    radius_scales_max: 3,
+  },
+  hard_gates_failed: ['SLOP-G4'],
+  score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G6'],
 } as const;
 
 /**
