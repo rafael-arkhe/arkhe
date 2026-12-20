@@ -7,45 +7,14 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <title>Arkhe — Verificação de atestações</title>
     <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta
       name="description"
       content="Verificação local de atestações: resumo SHA-256, assinatura Ed25519 contra uma raiz de confiança, inclusão Merkle e quórum de testemunhas, sem enviar dados para servidores externos."
     />
-    <script>
-      (() => {
-        try {
-          const storedLocale = window.localStorage.getItem('arkhe-locale');
-          const resolvedLocale =
-            storedLocale === 'pt-BR' || storedLocale === 'pt-PT' || storedLocale === 'en'
-              ? storedLocale
-              : 'pt-BR';
-          const titles = {
-            'pt-BR': 'Arkhe — Verificação de atestações',
-            'pt-PT': 'Arkhe — Verificação de atestações',
-            en: 'Arkhe — Attestation verification',
-          };
-          document.documentElement.lang = resolvedLocale;
-          document.title = titles[resolvedLocale];
-        } catch {
-          document.documentElement.lang = 'pt-BR';
-        }
-        try {
-          const stored = window.localStorage.getItem('arkhe-theme');
-          const prefersLight =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: light)').matches;
-          const resolved =
-            stored === 'light' || stored === 'dark' ? stored : prefersLight ? 'light' : 'dark';
-          document.documentElement.dataset.theme = resolved;
-        } catch {
-          if (
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: light)').matches
-          ) {
-            document.documentElement.dataset.theme = 'light';
-          }
-        }
-      })();
-    </script>
+    <script src="/bootstrap-theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

@@ -215,18 +215,23 @@ export function ArkheLoadingSkeleton({
   return (
     <section
       className="panel status-page arkhe-status-card arkhe-loading-card"
+      data-loading-mode="structured"
       role="status"
       aria-live="polite"
       aria-busy="true"
     >
-      <span className="spinner arkhe-loading-spinner" aria-hidden="true" />
+      <span className="arkhe-loading-bar" aria-hidden="true" />
       <p className="eyebrow arkhe-status-eyebrow">{eyebrow}</p>
       <h2>{title}</h2>
       <p className="arkhe-status-description">{description}</p>
       {cardCount > 0 ? (
         <div className="skeleton-grid arkhe-loading-grid" aria-hidden="true">
           {tiles.map((tileKey) => (
-            <div key={tileKey} className="skeleton-card arkhe-loading-tile" />
+            <div key={tileKey} className="skeleton-card arkhe-loading-tile">
+              <span className="arkhe-skeleton-line arkhe-skeleton-line--title" />
+              <span className="arkhe-skeleton-line" />
+              <span className="arkhe-skeleton-line arkhe-skeleton-line--short" />
+            </div>
           ))}
         </div>
       ) : null}

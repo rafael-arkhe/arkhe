@@ -41,9 +41,11 @@ on:
       - "tools/scripts/audit_lean_soundness.py"
       - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
+      - "tools/scripts/lean_trusted_base_manifest.json"
       - "lean-ethereum/agievm_manifest.json"
       - "tools/scripts/check_agievm_seams_parity.py"
       - "tests/test_agievm_seams_parity.py"
+      - "tests/test_lean_trusted_base_manifest.py"
       - "tools/scripts/check_assurance_case_graph.py"
       - "tests/test_assurance_case_graph.py"
   pull_request:
@@ -65,9 +67,11 @@ on:
       - "tools/scripts/audit_lean_soundness.py"
       - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
+      - "tools/scripts/lean_trusted_base_manifest.json"
       - "lean-ethereum/agievm_manifest.json"
       - "tools/scripts/check_agievm_seams_parity.py"
       - "tests/test_agievm_seams_parity.py"
+      - "tests/test_lean_trusted_base_manifest.py"
       - "tools/scripts/check_assurance_case_graph.py"
       - "tests/test_assurance_case_graph.py"
   workflow_dispatch:
@@ -135,13 +139,14 @@ jobs:
           matrix_json="$(python3 tools/scripts/check_lean_ci_coverage.py --emit-matrix --package "${TARGET_PACKAGE}")"
           echo "matrix=${matrix_json}" >> "$GITHUB_OUTPUT"
 
-      - name: Audit active standalone Lean files (keyword & vacuous-True gate)
+      - name: Audit active standalone Lean files and trusted base manifest
         run: |
           set -euo pipefail
           python3 tools/scripts/audit_lean_soundness.py \
             --keywords-only \
             --manifest tools/scripts/lean_standalone_manifest.json \
-            --status migrate
+            --status migrate \
+            --trusted-base-manifest tools/scripts/lean_trusted_base_manifest.json
 
       - name: Verify AGI manifest parity (Lean, Python, Rust)
         run: |
@@ -228,7 +233,9 @@ jobs:
       - name: Audit Lean soundness (keywords, vacuous True, kernel axioms)
         run: |
           set -euo pipefail
-          python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" \
+            --package . \
+            --trusted-base-manifest "${GITHUB_WORKSPACE}/tools/scripts/lean_trusted_base_manifest.json"
 
       - name: Verify AGIEVM seams parity against canonical arkhe-chain manifest and DistributedCommitProtocol
         if: matrix.path == 'lean-ethereum'
