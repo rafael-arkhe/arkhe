@@ -83,6 +83,24 @@ structure CommitCertificate where
   votes : List PrepareVote
   deriving Repr, DecidableEq
 
+/-- Envelope operacional para execução válida de uma rodada distribuída de commit.
+    - `maxRoundLatency`: latência máxima permitida entre proposta e commit (em ticks de Lamport).
+    - `commitTimeoutTicks`: tempo limite total entre intenção e commit/recibo (em ticks de Lamport).
+    - `minQuorumRatio`: razão mínima percentual (`0..100`) de disponibilidade de quórum
+      (`votes.length * 100 ≥ totalVerifiers * minQuorumRatio`, com `totalVerifiers > 0`). -/
+structure OperationalEnvelope where
+  maxRoundLatency : Nat
+  commitTimeoutTicks : Nat
+  minQuorumRatio : Nat
+  deriving Repr, DecidableEq
+
+/-- Resultado canônico da avaliação de commit sob envelope operacional. -/
+inductive CommitOutcome where
+  | COMMITTED
+  | RECONCILIATION_REQUIRED
+  | REJECTED
+  deriving Repr, DecidableEq, BEq
+
 /-- Verifica ausência de duplicidade de elementos em uma lista. -/
 def NoDup : List Nat → Prop
   | [] => True
@@ -102,8 +120,27 @@ def validVote (pr : ProposalRound) (v : PrepareVote) : Prop :=
   v.kernelModeFfi = true ∧
   clockLt pr.proposalClock v.clock
 
-/-- Predicado de validade completa de um `CommitCertificate` até o recibo de execução. -/
-def validCommitCertificate
+/-- Pré-condições de envelope operacional para uma rodada de commit:
+    1. Latência da rodada (`commit - proposal`) limitada por `maxRoundLatency`;
+    2. Tempo decorrido até o commit (`commit - intent`) e até o recibo (`receipt - intent`)
+       limitado por `commitTimeoutTicks`;
+    3. Disponibilidade de quórum (`totalVerifiers > 0` e
+       `votes.length * 100 ≥ totalVerifiers * minQuorumRatio`). -/
+def withinOperationalEnvelope
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock) : Prop :=
+  cert.commitClock.lamport.ticks - pr.proposalClock.lamport.ticks ≤ env.maxRoundLatency ∧
+  cert.commitClock.lamport.ticks - pr.intentClock.lamport.ticks ≤ env.commitTimeoutTicks ∧
+  receiptClock.lamport.ticks - pr.intentClock.lamport.ticks ≤ env.commitTimeoutTicks ∧
+  cert.totalVerifiers > 0 ∧
+  cert.votes.length * 100 ≥ cert.totalVerifiers * env.minQuorumRatio
+
+/-- Predicado de validade completa de um `CommitCertificate` sob envelope operacional
+    até o recibo de execução. -/
+def validCommitUnderEnvelope
+    (env : OperationalEnvelope)
     (pr : ProposalRound)
     (cert : CommitCertificate)
     (receiptClock : LogicalClock) : Prop :=
@@ -117,7 +154,75 @@ def validCommitCertificate
   (∀ v, v ∈ cert.votes → validVote pr v) ∧
   clockLt pr.proposalClock cert.commitClock ∧
   (∀ v, v ∈ cert.votes → clockLe v.clock cert.commitClock) ∧
-  clockLe cert.commitClock receiptClock
+  clockLe cert.commitClock receiptClock ∧
+  withinOperationalEnvelope env pr cert receiptClock
+
+/-- Versão computável de verificação de ausência de duplicidade em uma lista de identificadores. -/
+def noDupBool : List Nat → Bool
+  | [] => true
+  | x :: xs => !(xs.contains x) && noDupBool xs
+
+/-- Versão computável de verificação de verificadores distintos. -/
+def distinctVerifiersBool (votes : List PrepareVote) : Bool :=
+  noDupBool (votes.map PrepareVote.verifierId)
+
+/-- Versão computável de validade individual de um `PrepareVote`. -/
+def validVoteBool (pr : ProposalRound) (v : PrepareVote) : Bool :=
+  decide (v.round = pr.round) &&
+  decide (v.intentDigest = pr.intentDigest) &&
+  decide (v.proposalDigest = pr.proposalDigest) &&
+  v.approved &&
+  decide (v.verdictCode = 0) &&
+  v.kernelModeFfi &&
+  decide (pr.proposalClock.lamport.ticks < v.clock.lamport.ticks)
+
+/-- Verificação computável do núcleo estrutural, criptográfico e causal do commit
+    (independente do envelope operacional). -/
+def validCommitCoreBool
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock) : Bool :=
+  decide (pr.intentClock.lamport.ticks < pr.proposalClock.lamport.ticks) &&
+  decide (cert.round = pr.round) &&
+  decide (cert.intentDigest = pr.intentDigest) &&
+  decide (cert.proposalDigest = pr.proposalDigest) &&
+  decide (1 ≤ cert.threshold) &&
+  decide (cert.threshold ≤ cert.votes.length) &&
+  distinctVerifiersBool cert.votes &&
+  cert.votes.all (validVoteBool pr) &&
+  decide (pr.proposalClock.lamport.ticks < cert.commitClock.lamport.ticks) &&
+  cert.votes.all (fun v => decide (v.clock.lamport.ticks ≤ cert.commitClock.lamport.ticks)) &&
+  decide (cert.commitClock.lamport.ticks ≤ receiptClock.lamport.ticks)
+
+/-- Verificação computável do envelope operacional (latência máxima de rodada, timeout e
+    disponibilidade mínima de quórum). -/
+def withinEnvelopeBool
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock) : Bool :=
+  decide (cert.commitClock.lamport.ticks - pr.proposalClock.lamport.ticks ≤ env.maxRoundLatency) &&
+  decide (cert.commitClock.lamport.ticks - pr.intentClock.lamport.ticks ≤ env.commitTimeoutTicks) &&
+  decide (receiptClock.lamport.ticks - pr.intentClock.lamport.ticks ≤ env.commitTimeoutTicks) &&
+  decide (0 < cert.totalVerifiers) &&
+  decide (cert.totalVerifiers * env.minQuorumRatio ≤ cert.votes.length * 100)
+
+/-- Função pura de avaliação do commit distribuído sob `OperationalEnvelope`:
+    - retorna `REJECTED` se a validação estrutural/causal/quórum falhar;
+    - retorna `RECONCILIATION_REQUIRED` se o núcleo do commit for válido, mas o envelope
+      operacional for violado (latência, timeout ou razão de quórum);
+    - retorna `COMMITTED` somente quando núcleo e envelope operacional são satisfeitos. -/
+def evaluateCommitWithEnvelope
+    (env : OperationalEnvelope)
+    (pr : ProposalRound)
+    (cert : CommitCertificate)
+    (receiptClock : LogicalClock) : CommitOutcome :=
+  if !validCommitCoreBool pr cert receiptClock then
+    .REJECTED
+  else if !withinEnvelopeBool env pr cert receiptClock then
+    .RECONCILIATION_REQUIRED
+  else
+    .COMMITTED
 
 /-- Calcula o máximo dos ticks de Lamport entre um piso e uma lista de votos. -/
 def maxVoteTicks (floor : Nat) : List PrepareVote → Nat
@@ -162,19 +267,19 @@ theorem buildCommitClock_ge_votes (proposalClock : LogicalClock) (votes : List P
   exact Nat.le_trans (maxVoteTicks_ge_mem proposalClock.lamport.ticks votes v hv) (Nat.le_succ _)
 
 /--
-Teorema de Correção (`commit_soundness`):
-Se um `CommitCertificate` é válido para a rodada `pr` e relógio de recibo `receiptClock`,
-então:
+Teorema de Correção (`commit_soundness`) preservado como corolário dentro do envelope operacional:
+Se um `CommitCertificate` satisfaz `validCommitUnderEnvelope env pr cert receiptClock`, então:
 1. O quórum tem pelo menos `k ≥ 1` votos distintos de verificadores;
 2. Todo voto participante foi aprovado (`verdictCode = 0`) sob `lean4-ffi`;
 3. A cadeia causal `intent < proposal < commit <= receipt` é estritamente monotônica
    (logo `intent < receipt`).
 -/
 theorem commit_soundness
+    (env : OperationalEnvelope)
     (pr : ProposalRound)
     (cert : CommitCertificate)
     (receiptClock : LogicalClock)
-    (hvalid : validCommitCertificate pr cert receiptClock) :
+    (hvalid : validCommitUnderEnvelope env pr cert receiptClock) :
     (cert.threshold ≥ 1 ∧ cert.votes.length ≥ cert.threshold ∧ distinctVerifiers cert.votes) ∧
     (∀ v, v ∈ cert.votes → v.approved = true ∧ v.verdictCode = 0 ∧ v.kernelModeFfi = true) ∧
     (clockLt pr.intentClock pr.proposalClock ∧
@@ -182,7 +287,7 @@ theorem commit_soundness
       clockLe cert.commitClock receiptClock ∧
       clockLt pr.intentClock receiptClock) := by
   rcases hvalid with
-    ⟨h_ip, _, _, _, h_k, h_len, h_dup, h_votes, h_pc, _, h_cr⟩
+    ⟨h_ip, _, _, _, h_k, h_len, h_dup, h_votes, h_pc, _, h_cr, _⟩
   refine ⟨⟨h_k, h_len, h_dup⟩, ?_, ⟨h_ip, h_pc, h_cr, ?_⟩⟩
   · intro v hv
     rcases h_votes v hv with ⟨_, _, _, happ, hcode, hffi, _⟩
@@ -191,25 +296,28 @@ theorem commit_soundness
 
 /--
 Corolário fail-closed: um conjunto com menos de `threshold` votos nunca forma um
-`CommitCertificate` válido.
+`CommitCertificate` válido sob nenhum envelope operacional.
 -/
 theorem insufficient_quorum_cannot_commit
+    (env : OperationalEnvelope)
     (pr : ProposalRound)
     (cert : CommitCertificate)
     (receiptClock : LogicalClock)
     (hshort : cert.votes.length < cert.threshold) :
-    ¬ validCommitCertificate pr cert receiptClock := by
+    ¬ validCommitUnderEnvelope env pr cert receiptClock := by
   intro hvalid
-  rcases hvalid with ⟨_, _, _, _, _, h_len, _, _, _, _, _⟩
+  rcases hvalid with ⟨_, _, _, _, _, h_len, _, _, _, _, _, _⟩
   exact Nat.not_le_of_gt hshort h_len
 
 /--
 Teorema de Completude (`commit_completeness`):
-Dada uma rodada `pr` com `intent < proposal`, um limiar `k ≥ 1` e uma lista `vs` de pelo
-menos `k` votos `PrepareVote` válidos de verificadores distintos, existe construtivamente
-um `CommitCertificate` que satisfaz `validCommitCertificate pr cert cert.commitClock`.
+Dada uma rodada `pr` com `intent < proposal`, um limiar `k ≥ 1`, uma lista `vs` de pelo
+menos `k` votos `PrepareVote` válidos de verificadores distintos e conformidade do relógio
+construído com o `OperationalEnvelope`, existe construtivamente um `CommitCertificate` que
+satisfaz `validCommitUnderEnvelope env pr cert cert.commitClock`.
 -/
 theorem commit_completeness
+    (env : OperationalEnvelope)
     (pr : ProposalRound)
     (k n : Nat)
     (vs : List PrepareVote)
@@ -217,8 +325,12 @@ theorem commit_completeness
     (h_k : k ≥ 1)
     (h_len : vs.length ≥ k)
     (h_dup : distinctVerifiers vs)
-    (h_votes : ∀ v, v ∈ vs → validVote pr v) :
-    ∃ cert : CommitCertificate, validCommitCertificate pr cert cert.commitClock := by
+    (h_votes : ∀ v, v ∈ vs → validVote pr v)
+    (h_lat : (buildCommitClock pr.proposalClock vs).lamport.ticks - pr.proposalClock.lamport.ticks ≤ env.maxRoundLatency)
+    (h_timeout : (buildCommitClock pr.proposalClock vs).lamport.ticks - pr.intentClock.lamport.ticks ≤ env.commitTimeoutTicks)
+    (h_n_pos : n > 0)
+    (h_ratio : vs.length * 100 ≥ n * env.minQuorumRatio) :
+    ∃ cert : CommitCertificate, validCommitUnderEnvelope env pr cert cert.commitClock := by
   let cclock := buildCommitClock pr.proposalClock vs
   refine ⟨{
     round := pr.round
@@ -232,6 +344,7 @@ theorem commit_completeness
   refine ⟨h_ip, rfl, rfl, rfl, h_k, h_len, h_dup, h_votes,
     buildCommitClock_gt_proposal pr.proposalClock vs,
     buildCommitClock_ge_votes pr.proposalClock vs,
-    clockLe_refl cclock⟩
+    clockLe_refl cclock,
+    ⟨h_lat, h_timeout, h_timeout, h_n_pos, h_ratio⟩⟩
 
 end Arkhe.DistributedCommit
