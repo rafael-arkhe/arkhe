@@ -354,7 +354,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       /\.ovb-trust-root-strip__parity-trigger\s*\{[^}]*min-height:\s*1\.5rem;[^}]*min-width:\s*1\.5rem;/s,
     );
     expect(verifierCss).toMatch(
-      /\.ovb-trust-root-strip__parity-tooltip::before\s*\{[^}]*bottom:\s*100%;[^}]*height:\s*0\.5rem;/s,
+      /\.ovb-trust-root-strip__parity-tooltip::before\s*\{[^}]*top:\s*calc\(-0\.375rem - 1px\);[^}]*height:\s*calc\(0\.375rem \+ 1px\);/s,
     );
 
     const axeResults = await axe.run(verifiedRender.container);

@@ -495,6 +495,9 @@ export function OfflineReplicationVerifier({
           data-tau={result.tau}
           data-epistemic-tau={result.epistemicState.state}
           data-promotion-blocked={String(result.promotionBlocked)}
+          role={result.valid ? 'status' : undefined}
+          aria-live={result.valid ? 'polite' : undefined}
+          aria-atomic={result.valid ? 'true' : undefined}
         >
           <div className="ovb-header__row">
             <div className="ovb-header__badges">

@@ -580,8 +580,10 @@ export function ActiveTrustRootStrip({
           {catalog.trustRoots.summaryBar.exploratoryVerdictOrigin}
         </span>
       )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: contêiner restaura o estado de dispensa por Escape (WCAG 2.2 SC 1.4.13) apenas quando o ponteiro sai do trigger e do tooltip */}
       <span
         className={`ovb-trust-root-strip__parity${parityTooltipDismissed ? ' ovb-trust-root-strip__parity--dismissed' : ''}`}
+        onMouseLeave={() => setParityTooltipDismissed(false)}
       >
         <button
           type="button"
@@ -592,7 +594,6 @@ export function ActiveTrustRootStrip({
           aria-describedby={parityTooltipId}
           onKeyDown={handleParityTriggerKeyDown}
           onBlur={() => setParityTooltipDismissed(false)}
-          onMouseLeave={() => setParityTooltipDismissed(false)}
         >
           {paritySummary.badgeText}
         </button>

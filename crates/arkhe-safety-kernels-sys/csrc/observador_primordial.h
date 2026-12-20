@@ -78,6 +78,7 @@ typedef struct {
     bool was_awake;
     ObsProcessingFlag is_processing;     /* O2: Flag atômica anti-reentrância */
     ObsSeqCounter seq;                   /* Seqlock: par=estável, ímpar=escrita em curso */
+    ObservadorOperationalEnvelope envelope; /* Envelope operacional configurado para esta instância */
 
     struct {
         double time;
@@ -122,9 +123,20 @@ bool ObservadorPrimordial_ValidateEnvelopeInput(
 );
 
 /**
- * @brief Inicializa o observador (O1: requer ponteiro de estado — reentrante).
+ * @brief Inicializa o observador com o envelope operacional padrão canônico (O1: reentrante).
  */
 void ObservadorPrimordial_Init(PrimordialState *obs);
+
+/**
+ * @brief Inicializa o observador com um envelope operacional explícito (fail-closed se inválido).
+ * @param obs Estado local do observador.
+ * @param envelope Envelope operacional a armazenar na instância (NULL ou inválido falha fechado).
+ * @return true se o envelope é válido e foi armazenado; false em caso contrário.
+ */
+bool ObservadorPrimordial_InitWithEnvelope(
+    PrimordialState *obs,
+    const ObservadorOperationalEnvelope *envelope
+);
 
 /**
  * @brief Testemunha o estado de coerência (não o modifica), protegido por trava atômica.

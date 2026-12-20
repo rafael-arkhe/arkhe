@@ -73,13 +73,15 @@ export function ThemeToggle({
             key={id}
             type="button"
             data-testid={`theme-${id}`}
+            data-state={active ? 'active' : 'inactive'}
+            data-motion-policy="calibrated"
             aria-pressed={active}
             onClick={() => handleSelect(id)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+              'inline-flex min-h-6 min-w-6 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium arkhe-tactile',
               'focus-ring',
               active
-                ? 'bg-brand text-on-brand font-semibold'
+                ? 'bg-brand text-on-brand font-semibold shadow-surface'
                 : 'text-fg-muted hover:bg-control hover:text-fg',
             )}
           >

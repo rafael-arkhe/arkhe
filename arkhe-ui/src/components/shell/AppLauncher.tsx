@@ -318,34 +318,39 @@ export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
           aria-label={menuLabel}
           onKeyDown={handleMenuKeyDown}
         >
-          <div className="arkhe-launcher-heading">{heading}</div>
-          {surfaces.map((surface, index) => {
-            const Icon = SURFACE_ICONS[surface.id];
-            const isCurrent = surface.id === current;
-            return (
-              <a
-                key={surface.id}
-                ref={(element) => {
-                  itemRefs.current[index] = element;
-                }}
-                role="menuitem"
-                href={surface.href}
-                tabIndex={index === activeIndex ? 0 : -1}
-                className={`arkhe-launcher-item${isCurrent ? ' active' : ''}`}
-                aria-current={isCurrent ? 'page' : undefined}
-                onFocus={() => setActiveIndex(index)}
-                onClick={() => setOpen(false)}
-              >
-                <span className={`arkhe-launcher-icon ${surface.id}`} aria-hidden="true">
-                  <Icon size={18} />
-                </span>
-                <span className="arkhe-launcher-copy">
-                  <strong>{surface.name}</strong>
-                  <small>{surface.description}</small>
-                </span>
-              </a>
-            );
-          })}
+          <div id={`${menuId}-heading`} className="arkhe-launcher-heading" role="presentation">
+            {heading}
+          </div>
+          {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA menu requires role="group" to group menuitem children */}
+          <div role="group" aria-labelledby={`${menuId}-heading`}>
+            {surfaces.map((surface, index) => {
+              const Icon = SURFACE_ICONS[surface.id];
+              const isCurrent = surface.id === current;
+              return (
+                <a
+                  key={surface.id}
+                  ref={(element) => {
+                    itemRefs.current[index] = element;
+                  }}
+                  role="menuitem"
+                  href={surface.href}
+                  tabIndex={index === activeIndex ? 0 : -1}
+                  className={`arkhe-launcher-item${isCurrent ? ' active' : ''}`}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onFocus={() => setActiveIndex(index)}
+                  onClick={() => setOpen(false)}
+                >
+                  <span className={`arkhe-launcher-icon ${surface.id}`} aria-hidden="true">
+                    <Icon size={18} />
+                  </span>
+                  <span className="arkhe-launcher-copy">
+                    <strong>{surface.name}</strong>
+                    <small>{surface.description}</small>
+                  </span>
+                </a>
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </div>

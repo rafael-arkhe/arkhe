@@ -554,7 +554,10 @@ export function LayerStack({
             {copy?.layerNames?.[row.id] ?? catalog.cockpit.layers.names[row.id]}
           </span>
           {row.authority ? (
-            <Lock size={14} className="text-ck-muted" role="img" aria-label={authorityAriaLabel} />
+            <>
+              <Lock size={14} className="text-ck-muted" aria-hidden="true" />
+              <span className="sr-only">{authorityAriaLabel}</span>
+            </>
           ) : null}
           <span role="status" aria-live="polite">
             {row.blockedBy ? (

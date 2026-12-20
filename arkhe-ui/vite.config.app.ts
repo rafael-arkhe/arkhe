@@ -92,6 +92,14 @@ function preloadWasmPlugin(): Plugin {
  * build` (a biblioteca) antes deste config. Sem isso, o erro é uma pilha de
  * resolução em vez de uma mensagem.
  */
+const STRICT_APP_CSP =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const APP_SECURITY_HEADERS = {
+  'Content-Security-Policy': STRICT_APP_CSP,
+  'X-Content-Type-Options': 'nosniff',
+};
+
 export default defineConfig(({ mode }) => {
   const isDesktop = mode === 'desktop';
 
@@ -121,6 +129,10 @@ export default defineConfig(({ mode }) => {
     server: {
       // Permite servir o pacote local do workspace `@arkhe/verify-wasm` e o `pkg-web`.
       fs: { allow: ['..'] },
+      headers: APP_SECURITY_HEADERS,
+    },
+    preview: {
+      headers: APP_SECURITY_HEADERS,
     },
   };
 });
