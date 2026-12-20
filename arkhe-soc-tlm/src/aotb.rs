@@ -35,7 +35,12 @@ pub struct AotbEncoder {
 
 impl AotbEncoder {
     pub fn new(key: SigningKey, session_id: [u8; 16], proof_hash: [u8; 32]) -> Self {
-        Self { key, session_id, next_sequence: 0, proof_hash }
+        Self {
+            key,
+            session_id,
+            next_sequence: 0,
+            proof_hash,
+        }
     }
 
     pub fn next_frame(
@@ -66,7 +71,11 @@ pub struct AotbVerifier {
 
 impl AotbVerifier {
     pub fn new(key: VerifyingKey, session_id: [u8; 16]) -> Self {
-        Self { key, session_id, next_sequence: 0 }
+        Self {
+            key,
+            session_id,
+            next_sequence: 0,
+        }
     }
 
     /// Soft-sync verification. On success advances the window past the accepted

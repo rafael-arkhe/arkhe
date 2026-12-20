@@ -210,7 +210,10 @@ mod tests {
     // Portable "print this then exit 0" command.
     fn echo(text: &str) -> (String, Vec<String>) {
         if cfg!(windows) {
-            ("cmd".to_string(), vec!["/C".to_string(), format!("echo {text}")])
+            (
+                "cmd".to_string(),
+                vec!["/C".to_string(), format!("echo {text}")],
+            )
         } else {
             (
                 "sh".to_string(),
@@ -224,14 +227,13 @@ mod tests {
         if cfg!(windows) {
             (
                 "ping".to_string(),
-                vec![
-                    "-n".to_string(),
-                    "5".to_string(),
-                    "127.0.0.1".to_string(),
-                ],
+                vec!["-n".to_string(), "5".to_string(), "127.0.0.1".to_string()],
             )
         } else {
-            ("sh".to_string(), vec!["-c".to_string(), "sleep 5".to_string()])
+            (
+                "sh".to_string(),
+                vec!["-c".to_string(), "sleep 5".to_string()],
+            )
         }
     }
 

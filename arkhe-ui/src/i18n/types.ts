@@ -637,6 +637,9 @@ export interface MessageCatalog {
         readonly sessionOnlyNotice: string;
         readonly activeSessionNotice: string;
         readonly validationFailedFallback: string;
+        readonly emptySignerKeyError: string;
+        readonly invalidTrustRootJsonError: string;
+        readonly trustRootMustBeArrayError: string;
         readonly cancelButton: string;
         readonly confirmButton: string;
         readonly confirmingButton: string;

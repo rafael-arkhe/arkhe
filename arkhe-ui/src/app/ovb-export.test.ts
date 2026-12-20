@@ -163,13 +163,15 @@ describe('ovb-export utilities', () => {
     expect(policyState.degraded).toBe(true);
     expect(policyState.reason.length).toBeGreaterThan(0);
 
-    // Untrusted signer maps to REPORTADO non-degraded state
+    // Untrusted signer maps to REPORTADO non-degraded state in pt-BR without anglicism
     const untrustedState = resolveOvbTau(
       { ...SAMPLE_REPORT, ok: false, verdictKind: 'untrusted_signer', error: null },
       false,
     );
     expect(untrustedState.tau).toBe('REPORTADO');
     expect(untrustedState.degraded).toBe(false);
+    expect(untrustedState.reason).toContain('raiz de confiança ativa');
+    expect(untrustedState.reason.toLowerCase()).not.toContain('trust root');
   });
 
   it('exports signer_public_key and signer_key_fingerprint in CLI JSON and SARIF metadata', () => {

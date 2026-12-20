@@ -14,9 +14,9 @@ pub struct IncrementalSVD {
     pub n_rows: usize,
     pub max_rank: usize,
     pub k: usize,
-    pub u: DMatrix<f64>,      // n_rows × max_rank
-    pub s: DVector<f64>,      // max_rank
-    pub vt: DMatrix<f64>,     // max_rank × n_cols
+    pub u: DMatrix<f64>,  // n_rows × max_rank
+    pub s: DVector<f64>,  // max_rank
+    pub vt: DMatrix<f64>, // max_rank × n_cols
     pub n_cols: usize,
     reorth_every: Option<usize>,
     steps_since_reorth: usize,
@@ -88,9 +88,7 @@ impl IncrementalSVD {
             u_aug.set_column(k, &(residual / norm_residual));
         } else if new_k > k {
             // Direção ortogonal arbitrária
-            let mut q = DVector::<f64>::from_fn(self.n_rows, |i, _| {
-                (i as f64 + 1.0) * 0.5773
-            });
+            let mut q = DVector::<f64>::from_fn(self.n_rows, |i, _| (i as f64 + 1.0) * 0.5773);
             q -= &u_k * (u_k.transpose() * &q);
             let qn = q.norm();
             if qn > 1e-12 {
@@ -128,9 +126,7 @@ impl IncrementalSVD {
         } else {
             1e-12
         };
-        let keep: Vec<usize> = (0..self.k)
-            .filter(|&i| self.s[i] > limiar)
-            .collect();
+        let keep: Vec<usize> = (0..self.k).filter(|&i| self.s[i] > limiar).collect();
         if keep.is_empty() {
             // manter pelo menos o primeiro
             let new_u = self.u.column(0).into_owned();
@@ -217,7 +213,11 @@ impl IncrementalSVD {
 
     pub fn get_effective_rank(&self) -> f64 {
         let h = self.get_entropy();
-        if h > 0.0 { 2.0_f64.powf(h) } else { 1.0 }
+        if h > 0.0 {
+            2.0_f64.powf(h)
+        } else {
+            1.0
+        }
     }
 
     pub fn spectral_state(&self) -> SpectralState {

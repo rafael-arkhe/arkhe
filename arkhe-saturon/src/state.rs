@@ -68,10 +68,9 @@ impl SaturonState {
                             h.status.as_str()
                         ));
                     }
-                    None => self.ledger.push(format!(
-                        "result for unknown id {}",
-                        result.hypothesis_id
-                    )),
+                    None => self
+                        .ledger
+                        .push(format!("result for unknown id {}", result.hypothesis_id)),
                 }
                 self.results.push(result);
             }

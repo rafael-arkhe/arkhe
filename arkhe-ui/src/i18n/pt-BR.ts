@@ -702,6 +702,10 @@ export const PT_BR: MessageCatalog = {
           'Esta alteração atualiza o perfil temporário da sessão apenas em memória e não será salva no armazenamento local do navegador.',
         validationFailedFallback:
           'A raiz de confiança atualizada falhou na validação e não foi salva.',
+        emptySignerKeyError: 'A chave pública do signatário está vazia.',
+        invalidTrustRootJsonError: 'JSON da raiz de confiança inválido.',
+        trustRootMustBeArrayError:
+          'O JSON da raiz de confiança deve ser uma lista de chaves públicas em formato de texto.',
         cancelButton: 'Cancelar',
         confirmButton: 'Autorizar signatário e reverificar',
         confirmingButton: 'Validando…',

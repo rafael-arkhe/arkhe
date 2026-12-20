@@ -3,7 +3,11 @@ import { AlertCircle, Info, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
-import { appendSignerKeyToTrustRootJson, shortSignerFingerprint } from '../trust-root-merge';
+import {
+  appendSignerKeyToTrustRootJson,
+  shortSignerFingerprint,
+  type TrustRootMergeErrorCode,
+} from '../trust-root-merge';
 import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
 import { useModalFocusTrap } from './shared-ui';
@@ -101,7 +105,12 @@ export function TrustSignerDialog({
 
     const merged = appendSignerKeyToTrustRootJson(activeProfile.trustRootJson, signerPublicKey);
     if (!merged.ok) {
-      setErrorMessage(merged.error);
+      const localizedMergeError: Record<TrustRootMergeErrorCode, string> = {
+        empty_signer_key: m.emptySignerKeyError,
+        invalid_json: m.invalidTrustRootJsonError,
+        not_string_array: m.trustRootMustBeArrayError,
+      };
+      setErrorMessage(localizedMergeError[merged.errorCode]);
       return;
     }
 

@@ -1,11 +1,11 @@
 use anyhow::bail;
 use axum::{
-    Router,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode, Uri, header},
+    http::{header, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Json, Response},
     routing::{get, post},
+    Router,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -329,12 +329,10 @@ mod tests {
             .unwrap();
         let invoke_res = app.clone().oneshot(invoke_req).await.unwrap();
         assert_eq!(invoke_res.status(), StatusCode::UNAUTHORIZED);
-        assert!(
-            invoke_res
-                .headers()
-                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
-                .is_none()
-        );
+        assert!(invoke_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
 
         let metrics_req = Request::builder()
             .method(Method::GET)
@@ -344,12 +342,10 @@ mod tests {
             .unwrap();
         let metrics_res = app.oneshot(metrics_req).await.unwrap();
         assert_eq!(metrics_res.status(), StatusCode::UNAUTHORIZED);
-        assert!(
-            metrics_res
-                .headers()
-                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
-                .is_none()
-        );
+        assert!(metrics_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
     }
 
     #[tokio::test]
@@ -468,11 +464,9 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let untrusted_res = app.oneshot(untrusted_preflight).await.unwrap();
-        assert!(
-            untrusted_res
-                .headers()
-                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
-                .is_none()
-        );
+        assert!(untrusted_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
     }
 }

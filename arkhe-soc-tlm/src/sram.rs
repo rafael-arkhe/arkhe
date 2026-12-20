@@ -55,7 +55,7 @@ impl DoubleBuffer {
     /// IFS expansion of D into X; `weights[i]` in 0..=100 is the contraction w=weights/100.
     pub fn expand(&mut self, sequence: u64, weights: [u8; DOMAIN_NODES]) {
         self.ready_sequence = None; // busy
-        // index-based: each node reads its ring neighbor (i+1)%N and writes two X slots
+                                    // index-based: each node reads its ring neighbor (i+1)%N and writes two X slots
         #[allow(clippy::needless_range_loop)]
         for i in 0..DOMAIN_NODES {
             let w = f64::from(weights[i]) / 100.0;
@@ -99,7 +99,10 @@ mod tests {
         let mut b = DoubleBuffer::new([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
         b.expand(1, [0; DOMAIN_NODES]); // w=0 -> upper[i] = neighbor
         for i in 0..DOMAIN_NODES {
-            assert_eq!(b.full()[i + DOMAIN_NODES], b.domain()[(i + 1) % DOMAIN_NODES]);
+            assert_eq!(
+                b.full()[i + DOMAIN_NODES],
+                b.domain()[(i + 1) % DOMAIN_NODES]
+            );
         }
     }
 

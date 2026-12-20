@@ -503,6 +503,83 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         expect(tamperBtn?.getAttribute('aria-label')?.startsWith(tamperVisible)).toBe(true);
       },
     );
+
+    it.each([
+      {
+        caseName: 'malformed trust root JSON',
+        trustRootJson: '{invalid',
+        signerPublicKey: 'ab'.repeat(32),
+        expectedMessage: PT_BR.app.ovb.trustSignerModal.invalidTrustRootJsonError,
+      },
+      {
+        caseName: 'empty signer public key',
+        trustRootJson: '[]',
+        signerPublicKey: '   ',
+        expectedMessage: PT_BR.app.ovb.trustSignerModal.emptySignerKeyError,
+      },
+      {
+        caseName: 'non-array trust root JSON',
+        trustRootJson: '{"keys":[]}',
+        signerPublicKey: 'ab'.repeat(32),
+        expectedMessage: PT_BR.app.ovb.trustSignerModal.trustRootMustBeArrayError,
+      },
+    ])(
+      'localizes TrustSignerDialog merge error in pt-BR for $caseName without English literals',
+      ({ trustRootJson, signerPublicKey, expectedMessage }) => {
+        const activeProfile: TrustRootProfile = {
+          id: 'custom-profile',
+          name: 'Perfil personalizado',
+          description: 'Perfil de teste',
+          trustRootJson,
+          readonly: false,
+          scope: 'custom',
+        };
+        const validateTrustRoot = vi.fn();
+
+        const { container } = render(
+          <LocaleProvider defaultLocale="pt-BR">
+            <ThemeProvider>
+              <TrustSignerDialog
+                open
+                signerPublicKey={signerPublicKey}
+                signerKeyFingerprint={'cd'.repeat(32)}
+                activeProfile={activeProfile}
+                storageAvailable
+                catalog={PT_BR}
+                validateTrustRoot={validateTrustRoot}
+                onCreateProfile={vi.fn()}
+                onUpdateProfileJson={vi.fn()}
+                onClose={vi.fn()}
+              />
+            </ThemeProvider>
+          </LocaleProvider>,
+        );
+
+        const oobCheckbox = container.querySelector<HTMLInputElement>(
+          '[data-testid="trust-signer-oob-checkbox"]',
+        );
+        expect(oobCheckbox).not.toBeNull();
+        if (oobCheckbox) click(oobCheckbox);
+
+        const confirmBtn = container.querySelector<HTMLButtonElement>(
+          '[data-testid="btn-trust-signer-confirm"]',
+        );
+        expect(confirmBtn).not.toBeNull();
+        if (confirmBtn) click(confirmBtn);
+
+        const errorBanner = container.querySelector<HTMLDivElement>(
+          '[data-testid="trust-signer-error"]',
+        );
+        expect(errorBanner).not.toBeNull();
+        expect(errorBanner?.getAttribute('role')).toBe('alert');
+        const renderedText = errorBanner?.textContent?.trim() ?? '';
+        expect(renderedText).toBe(expectedMessage);
+        expect(renderedText).not.toContain('Invalid trust root JSON.');
+        expect(renderedText).not.toContain('Signer public key is empty.');
+        expect(renderedText).not.toContain('Trust root JSON must be an array');
+        expect(validateTrustRoot).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe.each<ThemeMode>(['dark', 'light'])('axe-core accessibility in %s theme', (theme) => {

@@ -21,7 +21,11 @@ pub struct PerfCounters {
 
 /// One QPL hop over the ring domain.
 pub fn qpl_forward(domain: &[f64; DOMAIN_NODES]) -> [QplResult; DOMAIN_NODES] {
-    let mut out = [QplResult { node: 0, input: 0.0, output: 0.0 }; DOMAIN_NODES];
+    let mut out = [QplResult {
+        node: 0,
+        input: 0.0,
+        output: 0.0,
+    }; DOMAIN_NODES];
     for i in 0..DOMAIN_NODES {
         let left = domain[(i + DOMAIN_NODES - 1) % DOMAIN_NODES];
         let right = domain[(i + 1) % DOMAIN_NODES];

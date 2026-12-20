@@ -24,7 +24,7 @@ export type TrustRootStatusLiveRegionProps =
 
 /**
  * Mapeamento semântico de live regions (WCAG 2.2 SC 4.1.3) para transições do
- * badge de validação do trust root.
+ * badge de validação da raiz de confiança.
  */
 export const TRUST_ROOT_STATUS_LIVE_REGION: Readonly<
   Record<TrustRootValidationState['status'], TrustRootStatusLiveRegionProps>
