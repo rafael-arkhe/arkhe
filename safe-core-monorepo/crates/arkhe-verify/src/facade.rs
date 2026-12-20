@@ -404,21 +404,6 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// **sem validar o signatário contra um trust root**.
-///
-/// # Aviso de segurança (descontinuada)
-///
-/// Prefira sempre [`verify_ovb_bundle_with_trust_root`] com um [`TrustRoot`]
-/// não vazio para autenticar o signatário ML-DSA-65.
-#[deprecated(
-    note = "use verify_ovb_bundle_with_trust_root with a non-empty TrustRoot; unanchored verification does not authenticate the signer"
-)]
-#[must_use]
-pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
-    arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
-}
-
 /// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave
 /// privada ML-DSA-65 bruta, recibos canônicos, política CBOR e bytes WASM,
 /// delegando diretamente no core unificado (`arkhe-verify-wasm`).
