@@ -4977,3 +4977,52 @@
     display: block;
   }
 }
+
+/* ------------------------------------------- verificador offline de replicação */
+.app-chamber__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.app-chamber__field label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.app-chamber__field input {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-control);
+  background-color: var(--control);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.app-chamber__field input::placeholder {
+  color: var(--text-muted);
+}
+
+.app-chamber__field input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-chamber__field input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.app-chamber__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
