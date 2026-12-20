@@ -259,6 +259,18 @@ def mkRejectedReceipt
     windowActionCount := windowActionCount
     answer := none }
 
+/-- Lema comum de rejeição fail-closed: todo recibo construído por `mkRejectedReceipt`
+    garante `chat_calls = 0`, `lastNonce = prevNonce`, `answer = none`, `approved = false`
+    e `reasonCode = code`. -/
+theorem rejected_receipt_zero_chat_calls
+    (code : ReasonCode)
+    (prevNonce : Nat)
+    (windowActionCount : Nat) :
+    let r := mkRejectedReceipt code prevNonce windowActionCount
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧
+      r.approved = false ∧ r.reasonCode = code := by
+  simp [mkRejectedReceipt]
+
 /-- Pipeline completo fail-closed (`ActionGate._preflightAndExecute`, `ActionGate.sol:L569-L690`):
     0. OpenAC+ G0 (`verifyIdentityG0`, `ActionGate.sol:L580-L587`, estritamente antes de Seam S6 e etapa 1)
     0.5. Seam S6 (enforcement constitucional L7 fail-closed)
@@ -1718,59 +1730,55 @@ def executeActionWithDynamicPolicy
   else
     executeAction registry state.safetyPlane prevNonce req
 
-/-- Lema auxiliar: para qualquer estado dinâmico, toda rejeição em `executeActionWithDynamicPolicy`
-    preserva `chat_calls = 0`, `lastNonce = prevNonce`, `answer = none` e `approved = false`. -/
-theorem executeActionWithDynamicPolicy_non_approved_blocks_chat
+/-- Lema comum consolidado de rejeição fail-closed sob política dinâmica:
+    qualquer rejeição (`reasonCode ≠ .APPROVED`) ou `permanentSafetyVeto` ativo em
+    `executeActionWithDynamicPolicy` preserva `chat_calls = 0`, `lastNonce = prevNonce`,
+    `answer = none` e `approved = false`. -/
+theorem executeActionWithDynamicPolicy_rejected_blocks_chat
     (state : DynamicPolicyState)
     (registry : ModelRegistry)
     (prevNonce : Nat)
     (req : ActionRequest)
-    (h_not_approved :
-      (executeActionWithDynamicPolicy state registry prevNonce req).reasonCode ≠ .APPROVED) :
+    (h_block :
+      (executeActionWithDynamicPolicy state registry prevNonce req).reasonCode ≠ .APPROVED ∨
+      state.safetyPlane.permanentSafetyVeto req.proposalHash = true) :
     let r := executeActionWithDynamicPolicy state registry prevNonce req
     r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
-  unfold executeActionWithDynamicPolicy at h_not_approved ⊢
+  unfold executeActionWithDynamicPolicy at h_block ⊢
   by_cases h_hold : state.holdActive = true
-  · simp [h_hold, mkRejectedReceipt]
+  · simp only [h_hold, ↓reduceIte]
+    have h_rej := rejected_receipt_zero_chat_calls
+      (match state.holdReason with
+       | some c => if c == .APPROVED then .SAFETY_HOLD else c
+       | none => .SAFETY_HOLD)
+      prevNonce state.safetyPlane.window_action_count
+    exact ⟨h_rej.1, h_rej.2.1, h_rej.2.2.1, h_rej.2.2.2.1⟩
   · by_cases h_min : req.trust.minEffectiveTrust < state.minEffectiveTrust
-    · simp [h_hold, h_min, mkRejectedReceipt]
-    · simp only [h_hold, h_min, Bool.false_eq_true, ↓reduceIte] at h_not_approved ⊢
-      exact non_approved_blocks_chat_and_preserves_nonce
-        registry state.safetyPlane prevNonce req h_not_approved
-
-/-- Lema auxiliar: sob `permanentSafetyVeto`, `executeActionWithDynamicPolicy` sempre bloqueia
-    antes de `IChatModel.chat` com `chat_calls = 0`, `lastNonce = prevNonce`, `answer = none` e `approved = false`. -/
-theorem executeActionWithDynamicPolicy_permanent_veto_blocks_chat
-    (state : DynamicPolicyState)
-    (registry : ModelRegistry)
-    (prevNonce : Nat)
-    (req : ActionRequest)
-    (h_perm : state.safetyPlane.permanentSafetyVeto req.proposalHash = true) :
-    let r := executeActionWithDynamicPolicy state registry prevNonce req
-    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
-  unfold executeActionWithDynamicPolicy
-  by_cases h_hold : state.holdActive = true
-  · simp [h_hold, mkRejectedReceipt]
-  · by_cases h_min : req.trust.minEffectiveTrust < state.minEffectiveTrust
-    · simp [h_hold, h_min, mkRejectedReceipt]
     · simp only [h_hold, h_min, Bool.false_eq_true, ↓reduceIte]
-      unfold executeAction
-      dsimp only
-      by_cases h_g0 : (!(if (req.open_ac_required || req.has_identity) = true
-                          then verifyIdentityG0 req.has_identity req.identityG0
-                          else (true, .APPROVED)).1) = true
-      · simp only [if_pos h_g0, mkRejectedReceipt, and_self]
-      · simp only [if_neg h_g0]
-        by_cases h0 : (!(evaluateSeamS6 req.seamS6).1) = true
-        · simp only [if_pos h0, mkRejectedReceipt, and_self]
-        · simp only [if_neg h0]
-          have h_allow :=
-            SafetyPlane.permanentSafetyVeto_takes_precedence
-              state.safetyPlane req.nowTs req.proposalHash req.modelId h_perm
-          have h_sp :=
-            SafetyPlane.evaluateAction_rejected_preserves_state
-              state.safetyPlane req.nowTs req.proposalHash req.modelId .SAFETY_VETO h_allow
-          simp [h_sp, mkRejectedReceipt]
+      have h_rej := rejected_receipt_zero_chat_calls
+        .REJECTED_POLICY_VIOLATION prevNonce state.safetyPlane.window_action_count
+      exact ⟨h_rej.1, h_rej.2.1, h_rej.2.2.1, h_rej.2.2.2.1⟩
+    · simp only [h_hold, h_min, Bool.false_eq_true, ↓reduceIte] at h_block ⊢
+      rcases h_block with h_not_approved | h_perm
+      · exact non_approved_blocks_chat_and_preserves_nonce
+          registry state.safetyPlane prevNonce req h_not_approved
+      · unfold executeAction
+        dsimp only
+        by_cases h_g0 : (!(if (req.open_ac_required || req.has_identity) = true
+                            then verifyIdentityG0 req.has_identity req.identityG0
+                            else (true, .APPROVED)).1) = true
+        · simp only [if_pos h_g0, mkRejectedReceipt, and_self]
+        · simp only [if_neg h_g0]
+          by_cases h0 : (!(evaluateSeamS6 req.seamS6).1) = true
+          · simp only [if_pos h0, mkRejectedReceipt, and_self]
+          · simp only [if_neg h0]
+            have h_allow :=
+              SafetyPlane.permanentSafetyVeto_takes_precedence
+                state.safetyPlane req.nowTs req.proposalHash req.modelId h_perm
+            have h_sp :=
+              SafetyPlane.evaluateAction_rejected_preserves_state
+                state.safetyPlane req.nowTs req.proposalHash req.modelId .SAFETY_VETO h_allow
+            simp [h_sp, mkRejectedReceipt]
 
 /-- Lema auxiliar: `isValidPolicyUpdate = true` implica monotonicidade estrita de versão
     e monotonicidade de `minEffectiveTrust`. -/
@@ -1838,14 +1846,14 @@ theorem updatePolicy_preserves_safety_invariant
     · rw [h_state']
       exact Nat.le_of_lt h_mono.1
     · intro h_not_approved
-      exact executeActionWithDynamicPolicy_non_approved_blocks_chat
-        (updatePolicy state upd) registry prevNonce req h_not_approved
+      exact executeActionWithDynamicPolicy_rejected_blocks_chat
+        (updatePolicy state upd) registry prevNonce req (Or.inl h_not_approved)
     · intro h_perm
       have h_perm' : (updatePolicy state upd).safetyPlane.permanentSafetyVeto req.proposalHash = true := by
         rw [h_state']
         exact h_perm
-      exact executeActionWithDynamicPolicy_permanent_veto_blocks_chat
-        (updatePolicy state upd) registry prevNonce req h_perm'
+      exact executeActionWithDynamicPolicy_rejected_blocks_chat
+        (updatePolicy state upd) registry prevNonce req (Or.inr h_perm')
   | false =>
     have h_state' :
         updatePolicy state upd =
@@ -1865,14 +1873,14 @@ theorem updatePolicy_preserves_safety_invariant
     · rw [h_state']
       exact Nat.le_refl _
     · intro h_not_approved
-      exact executeActionWithDynamicPolicy_non_approved_blocks_chat
-        (updatePolicy state upd) registry prevNonce req h_not_approved
+      exact executeActionWithDynamicPolicy_rejected_blocks_chat
+        (updatePolicy state upd) registry prevNonce req (Or.inl h_not_approved)
     · intro h_perm
       have h_perm' : (updatePolicy state upd).safetyPlane.permanentSafetyVeto req.proposalHash = true := by
         rw [h_state']
         exact h_perm
-      exact executeActionWithDynamicPolicy_permanent_veto_blocks_chat
-        (updatePolicy state upd) registry prevNonce req h_perm'
+      exact executeActionWithDynamicPolicy_rejected_blocks_chat
+        (updatePolicy state upd) registry prevNonce req (Or.inr h_perm')
 
 /-- Contrapositiva adversarial fail-closed para atualização dinâmica inválida:
     qualquer `PolicyUpdateRequest` rejeitada por `isValidPolicyUpdate` força o estado
@@ -1961,6 +1969,182 @@ example :
     let r := executeActionWithDynamicPolicy st' gateSampleRegistry 4 gateValidRequest
     r.approved = false ∧ r.reasonCode = .SAFETY_VETO ∧
     r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- ============================================================================
+-- Transição Fail-Closed OOD -> HOLD (`OperationalDomainEnvelope`)
+-- ============================================================================
+
+/-- Envelope operacional de domínio validado para execução no `ActionGate`.
+    Delimita explicitamente a distribuição validada (digest do envelope, modelos validados,
+    janela temporal, tamanho máximo de prompt, confiança efetiva mínima, limite de decaimento
+    e rótulo epistêmico `τ` máximo permitido). -/
+structure OperationalDomainEnvelope where
+  envelopeDigest : String
+  validatedModels : List ModelId
+  validFromTs : Nat
+  validUntilTs : Nat
+  maxPromptBytes : Nat
+  minEffectiveTrust : Nat
+  maxDecayLambda : Nat
+  maxAllowedTauLabel : Nat := tauDerivado
+  deriving Repr, DecidableEq, BEq
+
+/-- Predicado decidível de pertencimento à distribuição validada (`InValidatedDistribution`).
+    Retorna `true` somente quando a requisição permanece integralmente dentro dos limites
+    operacionais, epistêmicos e temporais do `OperationalDomainEnvelope`. -/
+def InValidatedDistribution
+    (env : OperationalDomainEnvelope)
+    (req : ActionRequest) : Bool :=
+  env.envelopeDigest != "" &&
+  env.validatedModels.contains req.modelId &&
+  env.validFromTs <= req.nowTs &&
+  req.nowTs <= env.validUntilTs &&
+  req.prompt.length > 0 &&
+  req.prompt.length <= env.maxPromptBytes &&
+  req.trust.evidenceDigestNonZero &&
+  req.trust.effectiveTrust >= env.minEffectiveTrust &&
+  req.trust.decayLambda <= env.maxDecayLambda &&
+  req.trust.tauLabel <= env.maxAllowedTauLabel &&
+  req.trust.tauLabel < tauHipotese
+
+/-- Aplica verificação de pertencimento à distribuição validada sobre o `DynamicPolicyState`.
+    Quando `InValidatedDistribution env req = false` (saída de domínio / OOD), força
+    transição fail-closed para `HOLD` (`holdActive = true`, `holdReason = some .SAFETY_HOLD`). -/
+def enforceDomainEnvelope
+    (env : OperationalDomainEnvelope)
+    (state : DynamicPolicyState)
+    (req : ActionRequest) : DynamicPolicyState :=
+  if InValidatedDistribution env req then
+    state
+  else
+    { state with
+      holdActive := true
+      holdReason := some .SAFETY_HOLD }
+
+/-- Executa o `ActionGate` sob envelope de domínio operacional validado (`OperationalDomainEnvelope`).
+    A saída de domínio (`InValidatedDistribution env req = false`) obriga transição fail-closed
+    para `HOLD` antes de `executeAction` e de `IChatModel.chat`, preservando `chat_calls = 0`,
+    `lastNonce = prevNonce` e `answer = none`. -/
+def executeActionInDomainEnvelope
+    (env : OperationalDomainEnvelope)
+    (state : DynamicPolicyState)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest) : DynamicPolicyState × GateReceipt :=
+  let state' := enforceDomainEnvelope env state req
+  let receipt := executeActionWithDynamicPolicy state' registry prevNonce req
+  (state', receipt)
+
+/-- Invariante central fail-closed OOD -> HOLD:
+    toda requisição fora da distribuição validada (`InValidatedDistribution env req = false`)
+    obriga transição do `DynamicPolicyState` para `HOLD` (`holdActive = true`,
+    `holdReason = some .SAFETY_HOLD`) e bloqueia execução antes de `IChatModel.chat` com
+    `approved = false`, `reasonCode = .SAFETY_HOLD`, `chat_calls = 0`, `lastNonce = prevNonce`
+    e `answer = none`. -/
+theorem ood_domain_exit_forces_hold_zero_chat_calls
+    (env : OperationalDomainEnvelope)
+    (state : DynamicPolicyState)
+    (registry : ModelRegistry)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_ood : InValidatedDistribution env req = false) :
+    let res := executeActionInDomainEnvelope env state registry prevNonce req
+    let state' := res.1
+    let r := res.2
+    state'.holdActive = true ∧
+    state'.holdReason = some .SAFETY_HOLD ∧
+    r.approved = false ∧
+    r.reasonCode = .SAFETY_HOLD ∧
+    r.chat_calls = 0 ∧
+    r.lastNonce = prevNonce ∧
+    r.answer = none := by
+  have h_rej :=
+    rejected_receipt_zero_chat_calls .SAFETY_HOLD prevNonce state.safetyPlane.window_action_count
+  dsimp only at h_rej ⊢
+  simp only [executeActionInDomainEnvelope, enforceDomainEnvelope, h_ood,
+    Bool.false_eq_true, ↓reduceIte, executeActionWithDynamicPolicy]
+  exact ⟨trivial, trivial, h_rej.2.2.2.1, h_rej.2.2.2.2, h_rej.1, h_rej.2.1, h_rej.2.2.1⟩
+
+private def sampleDomainEnvelope : OperationalDomainEnvelope :=
+  { envelopeDigest := "sha256:domain-envelope-v1"
+    validatedModels := ["model-v1"]
+    validFromTs := 1000
+    validUntilTs := 1050
+    maxPromptBytes := 16
+    minEffectiveTrust := 70
+    maxDecayLambda := 2
+    maxAllowedTauLabel := tauReportado }
+
+-- Anti-vacuidade: entrada in-distribution aprova execução com chat_calls = 1
+example :
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 gateValidRequest
+    InValidatedDistribution sampleDomainEnvelope gateValidRequest = true ∧
+    res.1.holdActive = false ∧
+    res.2.approved = true ∧
+    res.2.reasonCode = .APPROVED ∧
+    res.2.chat_calls = 1 ∧
+    res.2.lastNonce = 5 := by
+  decide
+
+-- Adversarial OOD 1: prompt fora do limite do envelope força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with prompt := "prompt-exceeds-validated-envelope-limit" }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.1.holdReason = some .SAFETY_HOLD ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 2: modelo fora da distribuição validada força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with modelId := "unvalidated-ood-model" }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 3: deriva temporal fora da janela do envelope (mesmo dentro do TTL de heartbeat)
+-- força HOLD e chat_calls = 0, provando bloqueio efetivo do envelope OOD
+example :
+    let oodReq := { gateValidRequest with nowTs := 1055 }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
+  decide
+
+-- Adversarial OOD 4: confiança abaixo do piso do envelope (55 < 70, mesmo acima do piso base 50)
+-- força HOLD e chat_calls = 0
+example :
+    let oodReq := { gateValidRequest with trust := { gateValidRequest.trust with effectiveTrust := 55 } }
+    let res := executeActionInDomainEnvelope
+      sampleDomainEnvelope sampleDynamicPolicyState gateSampleRegistry 4 oodReq
+    InValidatedDistribution sampleDomainEnvelope oodReq = false ∧
+    res.1.holdActive = true ∧
+    res.2.approved = false ∧
+    res.2.reasonCode = .SAFETY_HOLD ∧
+    res.2.chat_calls = 0 ∧
+    res.2.lastNonce = 4 ∧
+    res.2.answer = none := by
   decide
 
 end AgievmSeams
