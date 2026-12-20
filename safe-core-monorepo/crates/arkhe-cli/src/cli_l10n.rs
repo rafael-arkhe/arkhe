@@ -8,6 +8,9 @@
 use arkhe_l10n::Locale;
 
 pub fn t_for(locale: Locale, key: &str) -> &str {
+    if let Some(val) = lookup_cli_override(locale, key) {
+        return val;
+    }
     if let Some(val) = arkhe_l10n::lookup_generated(locale, key) {
         return val;
     }
@@ -15,6 +18,23 @@ pub fn t_for(locale: Locale, key: &str) -> &str {
         return val;
     }
     arkhe_l10n::t_for(locale, key)
+}
+
+fn lookup_cli_override(locale: Locale, key: &str) -> Option<&'static str> {
+    let (pt_br, pt_pt, en_us) = match key {
+        "cli.out.bundle_id" => (
+            "ID do pacote: blake3:{id}",
+            "ID do pacote: blake3:{id}",
+            "Bundle ID: blake3:{id}",
+        ),
+        _ => return None,
+    };
+
+    Some(match locale {
+        Locale::PtBr => pt_br,
+        Locale::PtPt => pt_pt,
+        Locale::EnUs => en_us,
+    })
 }
 
 pub fn t_fmt_for(locale: Locale, key: &str, args: &[(&str, &str)]) -> String {
@@ -287,6 +307,56 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Perfil `{profile}` ativado em {path} ({count} chave(s))",
             "Perfil `{profile}` ativado em {path} ({count} chave(s))",
             "Activated profile `{profile}` at {path} ({count} key(s))",
+        ),
+        "cli.out.ovb_packed" => (
+            "Pacote .ovb empacotado: {path} ({bytes} bytes, {receipts} recibos, {passed}/{total} passos verificados)",
+            "Pacote .ovb empacotado: {path} ({bytes} bytes, {receipts} recibos, {passed}/{total} passos verificados)",
+            "Packed .ovb bundle: {path} ({bytes} bytes, {receipts} receipts, {passed}/{total} checks passed)",
+        ),
+        "cli.out.file_label" => (
+            "Arquivo:   {path}",
+            "Arquivo:   {path}",
+            "File:      {path}",
+        ),
+        "cli.out.verdict_fail_io" => (
+            "Veredito: FAIL (erro de leitura: {error})",
+            "Veredito: FAIL (erro de leitura: {error})",
+            "Verdict: FAIL (I/O error: {error})",
+        ),
+        "cli.out.batch_summary" => (
+            "Resumo do lote: {status} · {passed}/{total} pacotes aprovados ({failed} falhas)",
+            "Resumo do lote: {status} · {passed}/{total} pacotes aprovados ({failed} falhas)",
+            "Batch summary: {status} · {passed}/{total} bundles passed ({failed} failed)",
+        ),
+        "cli.out.replication.summary_title" => (
+            "Resumo da verificação de replicação",
+            "Resumo da verificação de replicação",
+            "Replication verification summary",
+        ),
+        "cli.out.replication.hashes" => (
+            "Hashes verificados: {passed}/{total} passos ({algorithm})",
+            "Hashes verificados: {passed}/{total} passos ({algorithm})",
+            "Verified hashes: {passed}/{total} checks ({algorithm})",
+        ),
+        "cli.out.replication.seeds" => (
+            "Recibos/seeds verificados: {receipts} (raiz MMR: mmr:{mmr_root})",
+            "Recibos/seeds verificados: {receipts} (raiz MMR: mmr:{mmr_root})",
+            "Verified receipts/seeds: {receipts} (MMR root: mmr:{mmr_root})",
+        ),
+        "cli.out.replication.compute_cost" => (
+            "Custo computacional: {total_checks} passos em {total_phases} fases ({bytes} bytes)",
+            "Custo computacional: {total_checks} passos em {total_phases} fases ({bytes} bytes)",
+            "Computational cost: {total_checks} checks across {total_phases} phases ({bytes} bytes)",
+        ),
+        "cli.verify_replication.about" => (
+            "Verifica pacotes de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo de protocolo e custo)",
+            "Verifica pacotes de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo de protocolo e custo)",
+            "Verify independent replication bundles fail-closed (SHA-256 hashes, seeds, protocol seal, and cost accounting)",
+        ),
+        "cli.verify_replication.examples" => (
+            "Exemplos:\n  arkhe verify-replication ./pacote-replicacao/\n  arkhe verify-replication ./pacote/replication_manifest.json --json\n  arkhe verify replication ./pacote/ --expected-protocol-seal <sha256> --max-cost 50.0",
+            "Exemplos:\n  arkhe verify-replication ./pacote-replicacao/\n  arkhe verify-replication ./pacote/replication_manifest.json --json\n  arkhe verify replication ./pacote/ --expected-protocol-seal <sha256> --max-cost 50.0",
+            "Examples:\n  arkhe verify-replication ./replication-bundle/\n  arkhe verify-replication ./bundle/replication_manifest.json --json\n  arkhe verify replication ./bundle/ --expected-protocol-seal <sha256> --max-cost 50.0",
         ),
         _ => return None,
     };

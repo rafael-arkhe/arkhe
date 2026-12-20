@@ -18,11 +18,37 @@
 #undef SAFETY_KERNEL_CONTRACT_TYPES_ONLY
 
 /* ==========================================================================
- * CONFIGURAÇÃO DO OBSERVADOR
+ * CONFIGURAÇÃO E ENVELOPE OPERACIONAL DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_MAX_HISTORY         1024U  /* Histórico circular */
-#define OBSERVADOR_SEQLOCK_MAX_RETRIES 4U     /* Limite determinístico de tentativas do leitor */
+#define OBSERVADOR_MAX_HISTORY                  1024U            /* Histórico circular */
+#define OBSERVADOR_SEQLOCK_MAX_RETRIES          4U               /* Limite determinístico de tentativas do leitor */
+#define OBSERVADOR_SUSTAINED_AWAKE_WINDOW       100U             /* Janela mínima de observações despertas sustentadas */
+
+#define OBSERVADOR_ENVELOPE_MIN_TIME_MS         0.0              /* Limite inferior inclusivo de time_ms */
+#define OBSERVADOR_ENVELOPE_MAX_TIME_MS         3153600000000.0  /* Limite superior inclusivo de time_ms (100 anos em ms, < 2^53) */
+#define OBSERVADOR_ENVELOPE_MIN_DT_MS           0.001            /* Cadência mínima inclusiva entre amostras (1 us em ms) */
+#define OBSERVADOR_ENVELOPE_MAX_DT_MS           60000.0          /* Cadência máxima inclusiva entre amostras (60 s em ms) */
+#define OBSERVADOR_ENVELOPE_MIN_COHERENCE_RATIO ZENO_VETO_THRESHOLD
+#define OBSERVADOR_ENVELOPE_MAX_COHERENCE_RATIO 1.0
+#define OBSERVADOR_ENVELOPE_MIN_FRACTION        0.0
+#define OBSERVADOR_ENVELOPE_MAX_FRACTION        1.0
+
+/**
+ * @brief Contrato explícito do envelope operacional do Observador Primordial.
+ *
+ * Define a faixa válida de `time_ms`, o intervalo mínimo/máximo de cadência
+ * `dt_ms` entre amostras consecutivas e os limites de razão de coerência.
+ * Qualquer violação de domínio resulta em tratamento fail-closed.
+ */
+typedef struct {
+    double min_time_ms;          /* Limite inferior inclusivo de time_ms (>= 0.0) */
+    double max_time_ms;          /* Limite superior inclusivo de time_ms */
+    double min_dt_ms;            /* Intervalo mínimo inclusivo entre amostras consecutivas (> 0.0) */
+    double max_dt_ms;            /* Intervalo máximo inclusivo entre amostras consecutivas */
+    double min_coherence_ratio;  /* Limiar mínimo inclusivo de coerência (>= ZENO_VETO_THRESHOLD) */
+    double max_coherence_ratio;  /* Limite máximo inclusivo de coerência (<= 1.0) */
+} ObservadorOperationalEnvelope;
 
 /* ==========================================================================
  * CONTRATO V2 DE STATUS DE VETO
@@ -66,6 +92,34 @@ typedef struct {
 /* ==========================================================================
  * FUNÇÕES DO KERNEL (API Estável com Seqlock e Contrato Compartilhado)
  * ========================================================================== */
+
+/**
+ * @brief Retorna o envelope operacional padrão canônico do Observador Primordial.
+ */
+ObservadorOperationalEnvelope ObservadorPrimordial_DefaultEnvelope(void);
+
+/**
+ * @brief Valida se um `ObservadorOperationalEnvelope` é bem-formado e seguro (fail-closed).
+ * @return true se todos os limites são finitos, ordenados e respeitam o piso de coerência Zeno.
+ */
+bool ObservadorPrimordial_IsEnvelopeValid(const ObservadorOperationalEnvelope *envelope);
+
+/**
+ * @brief Valida uma observação (`state`, `time_ms` e cadência `dt_ms`) contra um envelope operacional.
+ * @param envelope Envelope operacional a aplicar (NULL falha fechado).
+ * @param state Estado de coerência observado (NULL ou malformado falha fechado).
+ * @param time_ms Instante atual da observação (ms).
+ * @param has_prev_time true quando já existe observação anterior para validação de cadência `dt_ms`.
+ * @param prev_time_ms Instante da observação anterior (ms), usado quando `has_prev_time == true`.
+ * @return true se a entrada e a cadência respeitam integralmente o envelope; false em caso contrário.
+ */
+bool ObservadorPrimordial_ValidateEnvelopeInput(
+    const ObservadorOperationalEnvelope *envelope,
+    const CoherenceState *state,
+    double time_ms,
+    bool has_prev_time,
+    double prev_time_ms
+);
 
 /**
  * @brief Inicializa o observador (O1: requer ponteiro de estado — reentrante).

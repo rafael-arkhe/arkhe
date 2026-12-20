@@ -473,16 +473,23 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     );
     await flushAsync();
 
-    // Export JSON
+    // Export JSON (VerifiableDiagnosticBundle)
     click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
     expect(downloads[0]).toBe('demo-report.json');
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
     const jsonText = await blobs[0]?.text();
     const parsedJson = JSON.parse(jsonText ?? '{}') as Record<string, unknown>;
-    expect(parsedJson.ok).toBe(false);
-    expect(parsedJson.passed_phases).toBe(6);
-    expect((parsedJson.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
-    expect(parseOvbReport(jsonText ?? '').metadata.computedMmrRoot).toBe(FULL_TAMPERED_MMR_ROOT);
+    const ovbPayload = parsedJson.ovb_payload as Record<string, unknown>;
+    const epistemicState = parsedJson.epistemic_state as Record<string, unknown>;
+    expect(parsedJson.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(epistemicState.tau).toBe('NÃO ENCONTRADO');
+    expect(epistemicState.degraded).toBe(true);
+    expect(ovbPayload.ok).toBe(false);
+    expect(ovbPayload.passed_phases).toBe(6);
+    expect((ovbPayload.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
+    expect(parseOvbReport(JSON.stringify(ovbPayload)).metadata.computedMmrRoot).toBe(
+      FULL_TAMPERED_MMR_ROOT,
+    );
 
     // Export CSV
     click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);

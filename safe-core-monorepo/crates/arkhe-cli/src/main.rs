@@ -22,6 +22,10 @@ use std::sync::Mutex;
 mod cli_l10n;
 
 use anyhow::{bail, Context, Result};
+use arkhe_cli::replication_audit::{
+    render_verdict_text, CanonicalReplicationAuditor, ReplicationAuditor, ReplicationOutputFormat,
+    VerifyReplicationArgs,
+};
 use arkhe_l10n::Locale;
 use clap::{
     Args, Command as ClapCommand, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -214,6 +218,8 @@ enum Commands {
         #[command(subcommand)]
         command: TrustRootCommands,
     },
+    /// Verifica um pacote de replicação independente em modo fail-closed (hashes SHA-256, seeds, selo e custo)
+    VerifyReplication(VerifyReplicationArgs),
 
     // ── Aliases retrocompatíveis de nível superior ──────────────────────────
     /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
@@ -337,6 +343,9 @@ enum VerifyCommands {
     Release(VerifyOvbArgs),
     #[command(alias = "verify-custody")]
     Custody(VerifyOvbArgs),
+    /// Verifica um pacote de replicação independente em modo fail-closed
+    #[command(alias = "verify-replication")]
+    Replication(VerifyReplicationArgs),
     #[command(alias = "verify-attestation")]
     Attestation {
         attestation: PathBuf,
@@ -603,6 +612,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
             .mut_subcommand("custody", |c| {
                 c.about(t_for(locale, "cli.verify.custody.about"))
             })
+            .mut_subcommand("replication", |c| {
+                c.about(t_for(locale, "cli.verify_replication.about"))
+                    .after_help(t_for(locale, "cli.verify_replication.examples"))
+            })
             .mut_subcommand("attestation", |c| {
                 c.about(t_for(locale, "cli.verify.attestation.about"))
             })
@@ -771,6 +784,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
                     })
             })
     });
+    cmd = cmd.mut_subcommand("verify-replication", |sub| {
+        sub.about(t_for(locale, "cli.verify_replication.about"))
+            .after_help(t_for(locale, "cli.verify_replication.examples"))
+    });
 
     cmd
 }
@@ -778,6 +795,10 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
 fn wants_json(cmd: &Commands) -> bool {
     match cmd {
         Commands::Oracle(o) => o.json,
+        Commands::VerifyReplication(args)
+        | Commands::Verify {
+            command: VerifyCommands::Replication(args),
+        } => args.effective_format() == ReplicationOutputFormat::Json,
         Commands::Verify {
             command:
                 VerifyCommands::Ovb(args)
@@ -854,6 +875,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
         } => run_init(trust_root.as_deref(), &public_keys, force, locale),
         Commands::Completion { shell } => run_completion(shell, locale),
         Commands::TrustRoot { command } => run_trust_root(command, locale),
+        Commands::VerifyReplication(args) => run_verify_replication(&args, locale),
         Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
@@ -882,7 +904,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             signing_key,
             policy,
             output,
-        } => run_pack_ovb(&artifacts, &signing_key, policy.as_deref(), &output),
+        } => run_pack_ovb(&artifacts, &signing_key, policy.as_deref(), &output, locale),
         Commands::TamperOvb {
             input,
             output,
@@ -1133,6 +1155,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
         VerifyCommands::Ovb(args) => run_verify_ovb_batch(&args, false, locale),
         VerifyCommands::Release(args) => run_verify_ovb_batch(&args, false, locale),
         VerifyCommands::Custody(args) => run_verify_ovb_batch(&args, true, locale),
+        VerifyCommands::Replication(args) => run_verify_replication(&args, locale),
         VerifyCommands::InspectOvb {
             bundle,
             trust_root,
@@ -1315,11 +1338,22 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
     }
 }
 
+fn run_verify_replication(args: &VerifyReplicationArgs, locale: Locale) -> Result<ExitCode> {
+    let verdict = CanonicalReplicationAuditor.audit(args);
+    let rendered = match args.effective_format() {
+        ReplicationOutputFormat::Json => serde_json::to_string_pretty(&verdict)?,
+        ReplicationOutputFormat::Text => render_verdict_text(&verdict),
+    };
+    write_output(args.output.as_deref(), &rendered, locale)?;
+    Ok(ExitCode::from(verdict.exit_code))
+}
+
 fn run_pack_ovb(
     artifacts: &[PathBuf],
     signing_key: &Path,
     policy: Option<&Path>,
     output: &Path,
+    locale: Locale,
 ) -> Result<ExitCode> {
     let sk_bytes = fs::read(signing_key).with_context(|| {
         format!(
@@ -1369,19 +1403,33 @@ fn run_pack_ovb(
         .public_key_bytes();
     let self_trust_root = trust_root_for_public_key(&signer_pk)?;
     let report = verify_ovb_bundle_with_trust_root(&bytes, Some(&self_trust_root));
+    let output_disp = output.display().to_string();
+    let len_str = bytes.len().to_string();
+    let rec_str = report.metadata.receipt_count.to_string();
+    let passed_str = report.passed_checks.to_string();
+    let total_str = report.total_checks.to_string();
     println!(
-        "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
-        output.display(),
-        bytes.len(),
-        report.metadata.receipt_count,
-        report.passed_checks,
-        report.total_checks
+        "{}",
+        t_fmt_for(
+            locale,
+            "cli.out.ovb_packed",
+            &[
+                ("path", &output_disp),
+                ("bytes", &len_str),
+                ("receipts", &rec_str),
+                ("passed", &passed_str),
+                ("total", &total_str),
+            ],
+        )
     );
     if let Some(id) = &report.metadata.bundle_id {
-        println!("Bundle ID: blake3:{id}");
+        println!("{}", t_fmt_for(locale, "cli.out.bundle_id", &[("id", id)]));
     }
     if let Some(root) = &report.metadata.mmr_root {
-        println!("Raiz MMR:  mmr:{root}");
+        println!(
+            "{}",
+            t_fmt_for(locale, "cli.out.mmr_root", &[("root", root)])
+        );
     }
     Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
 }
@@ -1812,7 +1860,7 @@ fn run_export_ovb(args: &ExportOvbArgs, locale: Locale) -> Result<ExitCode> {
         )
     );
     if let Some(id) = &report.metadata.bundle_id {
-        println!("Bundle ID: blake3:{id}");
+        println!("{}", t_fmt_for(locale, "cli.out.bundle_id", &[("id", id)]));
     }
     if let Some(root) = &report.metadata.mmr_root {
         println!(
@@ -3353,10 +3401,17 @@ fn format_ovb_report(
     let _ = writeln!(buf);
     for phase in &report.phases {
         let mark = if phase.ok { "[PASS]" } else { "[FAIL]" };
+        let phase_key = format!("ovb.phase.{}", phase.key);
+        let localized = t_for(locale, &phase_key);
+        let phase_label = if localized == phase_key {
+            phase.label.as_str()
+        } else {
+            localized
+        };
         let _ = writeln!(
             buf,
-            "  {mark} {:<32} {}/{}",
-            phase.label, phase.passed_checks, phase.total_checks
+            "  {mark} {:<36} {}/{}",
+            phase_label, phase.passed_checks, phase.total_checks
         );
         if let Some(err) = &phase.error {
             let _ = writeln!(
@@ -3379,6 +3434,71 @@ fn format_ovb_report(
             }
         }
     }
+    let _ = writeln!(buf);
+    let (hash_passed, hash_total) = report
+        .phases
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.key.as_str(),
+                "bundle_id" | "file_integrity" | "wasm_digest" | "mmr_consistency"
+            )
+        })
+        .fold((0usize, 0usize), |(passed_acc, total_acc), p| {
+            (passed_acc + p.passed_checks, total_acc + p.total_checks)
+        });
+    let hash_passed_str = hash_passed.to_string();
+    let hash_total_str = hash_total.to_string();
+    let algorithm_str = report.metadata.algorithm.as_deref().unwrap_or("BLAKE3");
+    let receipts_str = report.metadata.receipt_count.to_string();
+    let mmr_root_str = report
+        .metadata
+        .mmr_root
+        .as_deref()
+        .unwrap_or_else(|| t_for(locale, "cli.out.unavailable"));
+    let total_checks_str = report.total_checks.to_string();
+    let total_phases_str = report.total_phases.to_string();
+    let archive_bytes_str = report.metadata.archive_bytes.to_string();
+    let _ = writeln!(
+        buf,
+        "{}",
+        t_for(locale, "cli.out.replication.summary_title")
+    );
+    let _ = writeln!(
+        buf,
+        "  {}",
+        t_fmt_for(
+            locale,
+            "cli.out.replication.hashes",
+            &[
+                ("passed", &hash_passed_str),
+                ("total", &hash_total_str),
+                ("algorithm", algorithm_str),
+            ],
+        )
+    );
+    let _ = writeln!(
+        buf,
+        "  {}",
+        t_fmt_for(
+            locale,
+            "cli.out.replication.seeds",
+            &[("receipts", &receipts_str), ("mmr_root", mmr_root_str)],
+        )
+    );
+    let _ = writeln!(
+        buf,
+        "  {}",
+        t_fmt_for(
+            locale,
+            "cli.out.replication.compute_cost",
+            &[
+                ("total_checks", &total_checks_str),
+                ("total_phases", &total_phases_str),
+                ("bytes", &archive_bytes_str),
+            ],
+        )
+    );
     let _ = writeln!(buf);
     if untrusted_signer {
         let _ = writeln!(

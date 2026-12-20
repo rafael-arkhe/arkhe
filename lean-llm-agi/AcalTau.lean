@@ -194,4 +194,35 @@ theorem acal_claim_requires_min_seeds
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact h
 
+-- ============================================================================
+-- TESTEMUNHAS DE NÃO-VACUIDADE E CONTRAEXEMPLOS EXECUTÁVEIS
+-- ============================================================================
+
+/-- Testemunha concreta de satisfatibilidade de uma reivindicação ACAL válida:
+    existe proveniência `hardwareAttested` com digest não vazio, rótulo `CONFIRMADO`
+    e contagem canônica de seeds (`canonicalBaselineSeeds = 32`) satisfazendo
+    simultaneamente `isValidAcalClaim = true`, `validateTau = true` e `minBaselineSeeds ≤ n`. -/
+theorem acal_claim_valid_witness :
+    ∃ (provenance : AcalProvenance) (tauStatus : TauEpistemicStatus) (seedCount : Nat),
+      isValidAcalClaim provenance tauStatus seedCount = true ∧
+      provenance.validateTau tauStatus = true ∧
+      minBaselineSeeds ≤ seedCount := by
+  refine ⟨.hardwareAttested "sha256:attestation-witness-v2", .confirmado, canonicalBaselineSeeds,
+    ?_, ?_, ?_⟩
+  · decide
+  · decide
+  · decide
+
+/-- Contraexemplo executável: telemetria `inMemorySimulation` marcada como `CONFIRMADO`
+    é rejeitada em modo fail-closed mesmo com a quantidade canônica de seeds (`n = 32`). -/
+theorem acal_in_memory_confirmado_counterexample :
+    isValidAcalClaim .inMemorySimulation .confirmado canonicalBaselineSeeds = false := by
+  decide
+
+/-- Contraexemplo executável: mesmo com proveniência `hardwareAttested` válida e rótulo
+    `CONFIRMADO`, uma execução com `19` seeds (`< minBaselineSeeds = 20`) é rejeitada. -/
+theorem acal_insufficient_seeds_counterexample :
+    isValidAcalClaim (.hardwareAttested "sha256:attestation-witness-v2") .confirmado 19 = false := by
+  decide
+
 end Arkhe.AcalTau

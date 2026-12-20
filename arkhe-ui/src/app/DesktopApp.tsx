@@ -16,9 +16,17 @@ import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 
+export type { OfflineReplicationVerificationResult } from './offline-replication-verifier';
+
 const LegacyAttestationPanel = lazy(() =>
   import('./verification/LegacyAttestationPanel').then((mod) => ({
     default: mod.LegacyAttestationPanel,
+  })),
+);
+
+const OfflineReplicationVerifier = lazy(() =>
+  import('./offline-replication-verifier').then((mod) => ({
+    default: mod.OfflineReplicationVerifier,
   })),
 );
 
@@ -214,6 +222,15 @@ function DesktopAppShell({
                 />
               }
               defaultManualEditorOpen
+              onAnnounceResult={(message) => {
+                if (message) {
+                  announce(message, 'polite');
+                }
+              }}
+            />
+            <OfflineReplicationVerifier
+              wasm={wasm}
+              trustRootJson={activeProfile.trustRootJson}
               onAnnounceResult={(message) => {
                 if (message) {
                   announce(message, 'polite');
