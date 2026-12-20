@@ -426,9 +426,9 @@ def _check_kernel_utility_drop_le_utility_margin(params: dict[str, Decimal]) -> 
 
 
 def _check_kernel_step_contraction_satisfiable(params: dict[str, Decimal]) -> str | None:
-    min_contraction_step = (
-        Decimal("1") - params["kernel_contraction_factor"]
-    ) * params["capability_ceiling"]
+    min_contraction_step = (Decimal("1") - params["kernel_contraction_factor"]) * params[
+        "capability_ceiling"
+    ]
     if min_contraction_step > params["max_step_delta"]:
         return (
             "FAIL_CLOSED: parâmetros do kernel insatisfazíveis no domínio de capacidade: "
