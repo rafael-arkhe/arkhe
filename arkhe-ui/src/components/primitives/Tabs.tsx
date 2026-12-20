@@ -266,8 +266,9 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
   /** Valor da aba que controla este painel. */
   value: string;
   /**
-   * Quando `true`, mantém o painel montado no DOM com atributo `hidden`
-   * enquanto inativo. Quando `false` (padrão), desmonta painéis inativos.
+   * Quando `true` (padrão), mantém o painel montado no DOM com atributo `hidden`
+   * enquanto inativo para preservar a validade de `aria-controls`. Quando `false`,
+   * desmonta painéis inativos.
    */
   keepMounted?: boolean;
   /**
@@ -281,7 +282,7 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
 export function TabPanel({
   value,
   id,
-  keepMounted = false,
+  keepMounted = true,
   mountOnFirstVisit = false,
   children,
   ...props

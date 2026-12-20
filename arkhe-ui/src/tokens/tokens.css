@@ -8,6 +8,12 @@
 @import "@arkhe/tokens/tokens.css";
 
 :root {
+  /* Tint de destaque sensível ao tema (WCAG 2.2 SC 1.4.3) */
+  --palette-tint-blue-dark: #162442;
+  --palette-tint-blue-light: #eff4ff;
+  --accent-tint-bg: var(--palette-tint-blue-dark);
+  --arkhe-accent-tint: var(--accent-tint-bg);
+
   /* Tipografia e raios expostos sem Tailwind (Shape Lock: <= 3 escalas sm/md/lg) */
   --font-sans: var(--arkhe-font-sans);
   --font-display: var(--arkhe-font-display);
@@ -59,5 +65,19 @@
     --motion-duration-fast: 0ms;
     --motion-duration-base: 0ms;
     --motion-press-scale: 1;
+  }
+}
+
+[data-theme="dark"] {
+  --accent-tint-bg: var(--palette-tint-blue-dark);
+}
+
+[data-theme="light"] {
+  --accent-tint-bg: var(--palette-tint-blue-light);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --accent-tint-bg: var(--palette-tint-blue-light);
   }
 }
