@@ -5,6 +5,8 @@ export {
   EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
   EPISTEMIC_TAU_LABELS_PT_BR,
   EPISTEMIC_TAU_STATES,
+  EpistemicTauBadge,
+  type EpistemicTauBadgeProps,
   type EpistemicTauBadgeTone,
   type EpistemicTauDescriptor,
   type EpistemicTauLiveRegionProps,

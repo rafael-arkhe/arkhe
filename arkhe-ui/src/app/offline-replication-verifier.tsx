@@ -2,7 +2,15 @@
  * Contrato e verificador offline fail-closed para pacotes de replicação
  * independente de terceiros no `DesktopApp`.
  */
-import { Badge, Button, Textarea } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  createEpistemicTauRecord,
+  EpistemicTauBadge,
+  type EpistemicTauRecord,
+  Input,
+  Textarea,
+} from '@arkhe/ui';
 import { useCallback, useState } from 'react';
 
 import type { WasmState } from './verification/shared-ui';
@@ -36,6 +44,7 @@ export interface OfflineReplicationVerificationResult {
   seedsHashMatch: boolean;
   signatureStatus: OfflineReplicationSignatureStatus;
   tau: OfflineReplicationTau;
+  epistemicState: EpistemicTauRecord;
   promotionBlocked: boolean;
   mismatchedComponents: readonly OfflineReplicationComponent[];
   error: string | null;
@@ -179,6 +188,7 @@ export async function verifyOfflineReplicationBundle(
   verifyApi: VerifyApi | null,
 ): Promise<OfflineReplicationVerificationResult> {
   if (bundleJson.trim().length === 0) {
+    const error = 'Promoção bloqueada (fail-closed): pacote de replicação JSON vazio.';
     return {
       valid: false,
       modelHashMatch: false,
@@ -186,9 +196,17 @@ export async function verifyOfflineReplicationBundle(
       seedsHashMatch: false,
       signatureStatus: 'missing',
       tau: 'BLOQUEADO',
+      epistemicState: createEpistemicTauRecord({
+        state: 'INDETERMINATE',
+        justificationPtBr: error,
+        provenance: {
+          source: 'offline-replication',
+          cryptographicallyVerified: false,
+        },
+      }),
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
-      error: 'Promoção bloqueada (fail-closed): pacote de replicação JSON vazio.',
+      error,
     };
   }
 
@@ -196,6 +214,7 @@ export async function verifyOfflineReplicationBundle(
   try {
     parsed = JSON.parse(bundleJson);
   } catch {
+    const error = 'Promoção bloqueada (fail-closed): JSON do pacote de replicação inválido.';
     return {
       valid: false,
       modelHashMatch: false,
@@ -203,13 +222,23 @@ export async function verifyOfflineReplicationBundle(
       seedsHashMatch: false,
       signatureStatus: 'missing',
       tau: 'BLOQUEADO',
+      epistemicState: createEpistemicTauRecord({
+        state: 'NAO_DEMONSTRADO',
+        justificationPtBr: error,
+        provenance: {
+          source: 'offline-replication',
+          cryptographicallyVerified: false,
+        },
+      }),
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
-      error: 'Promoção bloqueada (fail-closed): JSON do pacote de replicação inválido.',
+      error,
     };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const error =
+      'Promoção bloqueada (fail-closed): o pacote de replicação deve ser um objeto JSON.';
     return {
       valid: false,
       modelHashMatch: false,
@@ -217,9 +246,17 @@ export async function verifyOfflineReplicationBundle(
       seedsHashMatch: false,
       signatureStatus: 'missing',
       tau: 'BLOQUEADO',
+      epistemicState: createEpistemicTauRecord({
+        state: 'NAO_DEMONSTRADO',
+        justificationPtBr: error,
+        provenance: {
+          source: 'offline-replication',
+          cryptographicallyVerified: false,
+        },
+      }),
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
-      error: 'Promoção bloqueada (fail-closed): o pacote de replicação deve ser um objeto JSON.',
+      error,
     };
   }
 
@@ -268,6 +305,29 @@ export async function verifyOfflineReplicationBundle(
   if (!seedsHashMatch) mismatchedComponents.push('seeds');
 
   const valid = signatureStatus === 'valid' && modelHashMatch && harnessHashMatch && seedsHashMatch;
+  const mismatchError = valid
+    ? null
+    : formatMismatchError(signatureStatus, mismatchedComponents, signatureDetail);
+  const wasmUnavailable = attestationJson !== null && verifyApi === null;
+  const workloadId =
+    typeof record.bundleId === 'string'
+      ? record.bundleId
+      : typeof record.bundle_id === 'string'
+        ? record.bundle_id
+        : null;
+  const receiptDigest = normalizeSha256Hex(readBundleHashField(record, 'modelHash', 'model_hash'));
+  const epistemicState = createEpistemicTauRecord({
+    state: valid ? 'VERIFICADO' : wasmUnavailable ? 'INDETERMINATE' : 'NAO_DEMONSTRADO',
+    justificationPtBr: valid
+      ? 'Pacote de replicação verificado offline: assinatura criptográfica válida e hashes SHA-256 de modelo, harness e seeds confirmados.'
+      : mismatchError,
+    provenance: {
+      source: 'offline-replication',
+      receiptDigest,
+      workloadId,
+      cryptographicallyVerified: valid,
+    },
+  });
 
   return {
     valid,
@@ -276,11 +336,10 @@ export async function verifyOfflineReplicationBundle(
     seedsHashMatch,
     signatureStatus,
     tau: valid ? 'CONFIRMADO' : 'BLOQUEADO',
+    epistemicState,
     promotionBlocked: !valid,
     mismatchedComponents,
-    error: valid
-      ? null
-      : formatMismatchError(signatureStatus, mismatchedComponents, signatureDetail),
+    error: mismatchError,
   };
 }
 
@@ -360,8 +419,10 @@ export function OfflineReplicationVerifier({
         </Badge>
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-bundle-json">Pacote de replicação independente (JSON)</label>
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-bundle-json">
+          Pacote de replicação independente (JSON)
+        </label>
         <Textarea
           id="replication-bundle-json"
           data-testid="replication-bundle-json"
@@ -372,9 +433,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-model-hash">Hash SHA-256 esperado do modelo</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-model-hash">
+          Hash SHA-256 esperado do modelo
+        </label>
+        <Input
           id="replication-expected-model-hash"
           data-testid="replication-expected-model-hash"
           type="text"
@@ -384,9 +447,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-harness-hash">Hash SHA-256 esperado do harness</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-harness-hash">
+          Hash SHA-256 esperado do harness
+        </label>
+        <Input
           id="replication-expected-harness-hash"
           data-testid="replication-expected-harness-hash"
           type="text"
@@ -396,9 +461,11 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__field">
-        <label htmlFor="replication-expected-seeds-hash">Hash SHA-256 esperado das seeds</label>
-        <input
+      <div className="app-form__field">
+        <label className="app-form__label" htmlFor="replication-expected-seeds-hash">
+          Hash SHA-256 esperado das seeds
+        </label>
+        <Input
           id="replication-expected-seeds-hash"
           data-testid="replication-expected-seeds-hash"
           type="text"
@@ -408,7 +475,7 @@ export function OfflineReplicationVerifier({
         />
       </div>
 
-      <div className="app-chamber__actions">
+      <div className="app-form__actions">
         <Button
           type="button"
           data-testid="btn-verify-replication-bundle"
@@ -426,15 +493,22 @@ export function OfflineReplicationVerifier({
           className="ovb-card"
           data-testid="offline-replication-result"
           data-tau={result.tau}
+          data-epistemic-tau={result.epistemicState.state}
           data-promotion-blocked={String(result.promotionBlocked)}
         >
           <div className="ovb-header__row">
-            <Badge
-              status={result.valid ? 'verified' : 'error'}
-              data-testid="replication-tau-verdict"
-            >
-              {result.tau}
-            </Badge>
+            <div className="ovb-header__badges">
+              <Badge
+                status={result.valid ? 'verified' : 'error'}
+                data-testid="replication-tau-verdict"
+              >
+                {result.tau}
+              </Badge>
+              <EpistemicTauBadge
+                record={result.epistemicState}
+                data-testid="replication-epistemic-tau"
+              />
+            </div>
             <span data-testid="replication-promotion-status">
               {result.promotionBlocked ? 'Promoção bloqueada' : 'Promoção liberada'}
             </span>
@@ -462,6 +536,17 @@ export function OfflineReplicationVerifier({
               Seeds: {result.seedsHashMatch ? 'confere' : 'divergente'}
             </li>
           </ul>
+
+          {result.valid && (
+            <p
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              data-testid="replication-verified-summary"
+            >
+              {result.epistemicState.justificationPtBr}
+            </p>
+          )}
 
           {result.error !== null && (
             <p role="alert" data-testid="replication-mismatch-summary">

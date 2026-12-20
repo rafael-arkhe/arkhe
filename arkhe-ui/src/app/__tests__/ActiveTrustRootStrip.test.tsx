@@ -159,7 +159,8 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     expect(tooltip?.textContent).toContain(
       'Triagem de contratos: piso de 78,5% vs. humano competente — ATENÇÃO: jagged frontier conhecido (quedas abruptas em cláusulas ambíguas)',
     );
-    expect(trigger?.getAttribute('title')).toBe(tooltip?.textContent);
+    // Sem atributo `title` duplicado no gatilho quando já existe `role="tooltip"` via `aria-describedby`
+    expect(trigger?.getAttribute('title')).toBeNull();
 
     // Acessibilidade por teclado: Escape dispensa o tooltip visual (WCAG 2.2 SC 1.4.13)
     act(() => {
@@ -182,8 +183,13 @@ describe('ActiveTrustRootStrip — resumo de paridade humana por domínio', () =
     );
     expect(missingTrigger?.getAttribute('data-parity-status')).toBe('unverified');
     expect(missingTrigger?.textContent).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('NÃO VERIFICADO');
-    expect(missingTrigger?.getAttribute('title')).toContain('não inferir paridade nominal');
+    expect(missingTrigger?.getAttribute('title')).toBeNull();
+    const missingTooltipId = missingTrigger?.getAttribute('aria-describedby');
+    const missingTooltip = missingContainer.querySelector<HTMLElement>(
+      `#${CSS.escape(missingTooltipId as string)}`,
+    );
+    expect(missingTooltip?.textContent).toContain('NÃO VERIFICADO');
+    expect(missingTooltip?.textContent).toContain('não inferir paridade nominal');
 
     const missingAxe = await axe.run(missingContainer);
     expect(missingAxe.violations).toEqual([]);
