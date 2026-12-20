@@ -1273,6 +1273,308 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         NetworkQuarantineOrder,
     };
     use arkhe_federation_services::quarantine::read_correlated_audit_log;
+    use arkhe_federation_services::{
+        AuditWriterQueueConfig, FederationQuarantineGrpcService, L10QuarantineState,
+        AUDIT_SINK_OVERLOADED_CODE,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    assert!(
+        AuditWriterQueueConfig::new(0).is_err(),
+        "AuditWriterQueueConfig must fail-closed when capacity == 0"
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "arkhe-l10-async-audit-actor-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let audit_path = tmp_dir.join("cognition_audit_initial.ndjson");
+    let moved_path = tmp_dir.join("cognition_audit_reused_fd.ndjson");
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[50u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[51u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[52u8; 32]);
+
+    let simulated_fsync_delay = Duration::from_millis(120);
+    let queue_cfg = AuditWriterQueueConfig::new(1)
+        .unwrap()
+        .with_test_sync_delay(simulated_fsync_delay);
+
+    let cog_q = Arc::new(
+        L10QuarantineState::new(
+            "cognition-async-node-1".into(),
+            "sa-east-1".into(),
+            cog_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path_and_config(audit_path.clone(), queue_cfg)
+        .unwrap(),
+    );
+
+    // Move the initial file so that any per-RPC `OpenOptions::open(&self.path)` recreates
+    // `audit_path` instead of appending to the already-open FD (`moved_path`).
+    std::fs::rename(&audit_path, &moved_path).unwrap();
+    assert!(!audit_path.exists());
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&cog_q)));
+    let cog_q_svc = FederationQuarantineGrpcService::new(
+        Arc::clone(&cog_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .add_service(FederationQuarantineServiceServer::new(cog_q_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "op-async-audit".into(),
+        intent_type: "plan".into(),
+        prompt: "verify async audit actor offload".into(),
+        ..Default::default()
+    };
+    sign_work_intent(&mut intent, &gateway_key);
+
+    // 1. Offload verification on a single-threaded Tokio runtime:
+    //    a 10ms liveness probe on the same worker must keep ticking during the 120ms fsync.
+    let stop_probe = Arc::new(AtomicBool::new(false));
+    let probe_ticks = Arc::new(AtomicUsize::new(0));
+    let max_gap_ms = Arc::new(AtomicU64::new(0));
+    let probe_handle = {
+        let stop_probe = Arc::clone(&stop_probe);
+        let probe_ticks = Arc::clone(&probe_ticks);
+        let max_gap_ms = Arc::clone(&max_gap_ms);
+        tokio::spawn(async move {
+            let mut last = Instant::now();
+            while !stop_probe.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let gap = last.elapsed().as_millis() as u64;
+                max_gap_ms.fetch_max(gap, Ordering::Relaxed);
+                probe_ticks.fetch_add(1, Ordering::Relaxed);
+                last = Instant::now();
+            }
+        })
+    };
+
+    let mut cog_client = CognitionServiceClient::new(cog_ch.clone());
+    let proposal = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("propose must succeed with async audit actor")
+        .into_inner()
+        .proposal
+        .unwrap();
+    verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+
+    stop_probe.store(true, Ordering::Relaxed);
+    probe_handle.await.unwrap();
+
+    let ticks = probe_ticks.load(Ordering::Relaxed);
+    let max_gap = max_gap_ms.load(Ordering::Relaxed);
+    assert!(
+        ticks >= 5,
+        "Tokio worker was stalled during audit fsync: expected >= 5 liveness ticks, got {ticks}"
+    );
+    assert!(
+        max_gap < 80,
+        "Tokio worker experienced blocking stall during audit fsync: max_gap_ms={max_gap}"
+    );
+
+    // 2. FD reuse verification: original path must NOT have been recreated.
+    assert!(
+        !audit_path.exists(),
+        "audit writer reopened path instead of reusing open File descriptor"
+    );
+    let records_after_first = read_correlated_audit_log(&moved_path).unwrap();
+    assert_eq!(records_after_first.len(), 1);
+    assert_eq!(records_after_first[0].stage, "proposal_emitted");
+
+    // 3. Bounded queue fail-closed backpressure (`AUDIT_SINK_OVERLOADED`):
+    //    with capacity=1 and 120ms fsync delay, 4 concurrent RPCs must trigger overload.
+    let mut overload_handles = Vec::new();
+    for _ in 0..4 {
+        let mut client = CognitionServiceClient::new(cog_ch.clone());
+        let req_intent = intent.clone();
+        overload_handles.push(tokio::spawn(async move {
+            client
+                .propose(ProposeRequest {
+                    protocol_version: PROTOCOL_VERSION.into(),
+                    intent: Some(req_intent),
+                })
+                .await
+        }));
+    }
+    let mut ok_count = 0usize;
+    let mut overloaded_count = 0usize;
+    for handle in overload_handles {
+        match handle.await.unwrap() {
+            Ok(_) => ok_count += 1,
+            Err(status) => {
+                assert_eq!(
+                    status.code(),
+                    tonic::Code::ResourceExhausted,
+                    "expected ResourceExhausted on audit sink overload, got: {status}"
+                );
+                assert!(
+                    status.message().contains(AUDIT_SINK_OVERLOADED_CODE),
+                    "expected {AUDIT_SINK_OVERLOADED_CODE} in error message, got: {}",
+                    status.message()
+                );
+                overloaded_count += 1;
+            }
+        }
+    }
+    assert!(ok_count >= 1, "expected at least one RPC to succeed");
+    assert!(
+        overloaded_count >= 1,
+        "expected bounded queue saturation to fail-closed with {AUDIT_SINK_OVERLOADED_CODE}"
+    );
+
+    // 4. `check_not_quarantined_async` must release `active_order.read()` BEFORE auditing:
+    //    quarantine the node, fire a rejected RPC (which takes 120ms to audit), and concurrently
+    //    apply a second quarantine order (which acquires `active_order.write()`).
+    let mut order_1 = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-async-offload-001".into(),
+        issuer_hub_id: "hub-coord-a".into(),
+        region_id: "sa-east-1".into(),
+        reason: "coherence_breach_1".into(),
+        coherence_score_e6: 940_000,
+        threshold_e6: 850_000,
+        issued_at_unix: 1_700_000_200,
+        expires_at_unix: 1_700_003_800,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut order_1, &hub_key);
+    let ack_1 = FederationQuarantineServiceClient::new(cog_ch.clone())
+        .propagate_quarantine(order_1)
+        .await
+        .expect("first quarantine order must succeed")
+        .into_inner();
+    verify_quarantine_ack(&ack_1, &cog_key.verifying_key()).unwrap();
+
+    let rejected_rpc = {
+        let mut client = CognitionServiceClient::new(cog_ch.clone());
+        let req_intent = intent.clone();
+        tokio::spawn(async move {
+            client
+                .propose(ProposeRequest {
+                    protocol_version: PROTOCOL_VERSION.into(),
+                    intent: Some(req_intent),
+                })
+                .await
+        })
+    };
+
+    // Wait briefly so `rejected_rpc` enters `check_not_quarantined_async` and starts its 120ms audit.
+    tokio::time::sleep(Duration::from_millis(25)).await;
+
+    let mut order_2 = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-async-offload-002".into(),
+        issuer_hub_id: "hub-coord-a".into(),
+        region_id: "sa-east-1".into(),
+        reason: "coherence_breach_2".into(),
+        coherence_score_e6: 960_000,
+        threshold_e6: 850_000,
+        issued_at_unix: 1_700_000_250,
+        expires_at_unix: 1_700_003_850,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut order_2, &hub_key);
+    let second_order_rpc = {
+        let mut q_client = FederationQuarantineServiceClient::new(cog_ch.clone());
+        tokio::spawn(async move { q_client.propagate_quarantine(order_2).await })
+    };
+
+    // `active_order.write()` must succeed before the 120ms audit of `rejected_rpc` finishes.
+    tokio::time::sleep(Duration::from_millis(35)).await;
+    assert_eq!(
+        cog_q.active_order().map(|o| o.order_id),
+        Some("q-async-offload-002".to_string()),
+        "active_order.write() was blocked by RwLockReadGuard held during audit fsync"
+    );
+
+    let rejected_err = rejected_rpc.await.unwrap().unwrap_err();
+    assert_eq!(rejected_err.code(), tonic::Code::FailedPrecondition);
+    assert!(rejected_err
+        .message()
+        .contains("FAIL_CLOSED: NETWORK_QUARANTINED"));
+
+    let ack_2 = second_order_rpc
+        .await
+        .unwrap()
+        .expect("second quarantine order must succeed")
+        .into_inner();
+    verify_quarantine_ack(&ack_2, &cog_key.verifying_key()).unwrap();
+
+    // 5. Final verification: FD reused for all records and hash/signature chain intact on disk.
+    assert!(
+        !audit_path.exists(),
+        "audit writer reopened path instead of reusing open File descriptor"
+    );
+    let all_records = read_correlated_audit_log(&moved_path).unwrap();
+    assert!(
+        all_records.len() >= 4,
+        "expected >= 4 correlated audit records in {}, got {}",
+        moved_path.display(),
+        all_records.len()
+    );
+    let mut expected_prev = vec![0u8; 32];
+    let mut prev_clock = 0u64;
+    for rec in &all_records {
+        assert_eq!(rec.prev_hash, expected_prev);
+        assert!(rec.logical_clock > prev_clock);
+        let digest = verify_correlated_audit_record(rec, &cog_key.verifying_key()).unwrap();
+        expected_prev = digest.to_vec();
+        prev_clock = rec.logical_clock;
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain() {
+    use arkhe_federation_proto::{
+        sign_quarantine_order, verify_correlated_audit_record, verify_quarantine_ack,
+        FederationQuarantineServiceClient, FederationQuarantineServiceServer,
+        NetworkQuarantineOrder,
+    };
+    use arkhe_federation_services::quarantine::read_correlated_audit_log;
     use arkhe_federation_services::{FederationQuarantineGrpcService, L10QuarantineState};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1307,12 +1609,12 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
             vec![hub_key.verifying_key()],
         )
         .unwrap()
-        .with_max_in_flight_audits(4)
+        .with_max_in_flight_audits(32)
         .unwrap()
         .with_audit_path(cog_audit.clone())
         .unwrap(),
     );
-    assert_eq!(cog_q.max_in_flight_audits(), 4);
+    assert_eq!(cog_q.max_in_flight_audits(), 32);
 
     let ver_q = Arc::new(
         L10QuarantineState::new(
@@ -1322,7 +1624,7 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
             vec![hub_key.verifying_key()],
         )
         .unwrap()
-        .with_max_in_flight_audits(4)
+        .with_max_in_flight_audits(32)
         .unwrap()
         .with_audit_path(ver_audit.clone())
         .unwrap(),
@@ -1336,7 +1638,7 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
             vec![hub_key.verifying_key()],
         )
         .unwrap()
-        .with_max_in_flight_audits(4)
+        .with_max_in_flight_audits(32)
         .unwrap()
         .with_audit_path(anc_audit.clone())
         .unwrap(),
@@ -1444,7 +1746,7 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         }
     });
 
-    // Dispara rajada concorrente de RPCs acima do limite max_in_flight_audits (4) para exercitar o Semaphore.
+    // Dispara rajada concorrente de RPCs nos 3 serviços principais.
     const BURST: usize = 12;
     let mut handles = Vec::with_capacity(BURST);
     for idx in 0..BURST {

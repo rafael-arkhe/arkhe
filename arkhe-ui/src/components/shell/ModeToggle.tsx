@@ -47,10 +47,12 @@ export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }
             key={id}
             type="button"
             data-testid={`mode-${id}`}
+            data-state={ativo ? 'active' : 'inactive'}
+            data-motion-policy="calibrated"
             aria-pressed={ativo}
             onClick={() => onModeChange?.(id)}
             className={cn(
-              'inline-flex min-h-8 min-w-6 flex-1 items-center justify-center whitespace-nowrap rounded-t-control px-2 py-1 transition-colors duration-150 lg:flex-none',
+              'inline-flex min-h-8 min-w-6 flex-1 items-center justify-center whitespace-nowrap rounded-t-control px-2 py-1 arkhe-tactile lg:flex-none',
               'focus-ring',
               TEXT.labelXs,
               ativo

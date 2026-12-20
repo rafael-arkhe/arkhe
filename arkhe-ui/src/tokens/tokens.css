@@ -8,12 +8,15 @@
 @import "@arkhe/tokens/tokens.css";
 
 :root {
-  /* Tipografia e raios expostos sem Tailwind */
+  /* Tipografia e raios expostos sem Tailwind (Shape Lock: <= 3 escalas sm/md/lg) */
   --font-sans: var(--arkhe-font-sans);
   --font-display: var(--arkhe-font-display);
   --font-mono: var(--arkhe-font-mono);
-  --radius-control: var(--arkhe-radius-control);
-  --radius-panel: var(--arkhe-radius-panel);
+  --radius-sm: var(--arkhe-radius-sm);
+  --radius-md: var(--arkhe-radius-md);
+  --radius-lg: var(--arkhe-radius-lg);
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-lg);
 
   /* Estados de dados desatualizados (stale) sem redução de opacidade */
   --surface-stale: var(--surface);
@@ -32,4 +35,29 @@
   --color-fail: var(--arkhe-fail);
   --color-inconclusive: var(--arkhe-inconclusive);
   --shadow: var(--arkhe-shadow-card);
+
+  /* Craft calibrado: movimento contido e hierarquia de elevação sem glows ornamentais */
+  --type-floor: 0.8125rem;
+  --space-unit: 0.5rem;
+  --shape-lock-max-radii: 3;
+
+  --motion-duration-instant: 90ms;
+  --motion-duration-fast: 140ms;
+  --motion-duration-base: 180ms;
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-tactile: cubic-bezier(0.25, 1, 0.5, 1);
+  --motion-press-scale: 0.985;
+
+  --elevation-flat: none;
+  --elevation-surface: var(--arkhe-shadow-sm);
+  --elevation-raised: var(--arkhe-shadow-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-instant: 0ms;
+    --motion-duration-fast: 0ms;
+    --motion-duration-base: 0ms;
+    --motion-press-scale: 1;
+  }
 }

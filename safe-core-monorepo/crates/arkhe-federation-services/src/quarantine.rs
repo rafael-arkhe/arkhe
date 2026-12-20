@@ -12,12 +12,67 @@ use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
-use tokio::sync::Semaphore;
+use std::sync::{Arc, RwLock};
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use std::time::Duration;
+use tokio::sync::mpsc::error::TrySendError;
 use tonic::{Request, Response, Status};
 
-/// Limite padrão de escritas de auditoria concorrentes em voo via `spawn_blocking`.
-pub const DEFAULT_MAX_IN_FLIGHT_AUDITS: usize = 64;
+/// Capacidade padrão da fila limitada do actor de escrita de auditoria correlacionada.
+pub const DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY: usize = 256;
+
+/// Código de erro fail-closed retornado quando a fila limitada do sink de auditoria satura.
+pub const AUDIT_SINK_OVERLOADED_CODE: &str = "AUDIT_SINK_OVERLOADED";
+
+/// Configuração de fila finita para o actor assíncrono de escrita de auditoria correlacionada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditWriterQueueConfig {
+    /// Capacidade máxima finita do canal `mpsc` entre handlers gRPC e o actor de escrita.
+    pub capacity: usize,
+    /// Atraso bloqueante opcional simulando latência de `sync_data`, restrito a testes.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub test_sync_delay: Option<Duration>,
+}
+
+impl Default for AuditWriterQueueConfig {
+    fn default() -> Self {
+        Self {
+            capacity: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        }
+    }
+}
+
+impl AuditWriterQueueConfig {
+    /// Cria uma configuração de fila finita, falhando fechado se `capacity == 0`.
+    pub fn new(capacity: usize) -> Result<Self, String> {
+        if capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(Self {
+            capacity,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        })
+    }
+
+    /// Valida a configuração em modo fail-closed.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(())
+    }
+
+    /// Configura um atraso simulado de `sync_data` exclusivamente para testes de regressão.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn with_test_sync_delay(mut self, delay: Duration) -> Self {
+        self.test_sync_delay = Some(delay);
+        self
+    }
+}
 
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
 #[derive(Debug)]
@@ -29,10 +84,13 @@ pub struct NdjsonCorrelatedAuditWriter {
     pub(crate) signing_key: SigningKey,
     pub(crate) sequence: u64,
     pub(crate) prev_hash: Vec<u8>,
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub(crate) test_sync_delay: Option<Duration>,
 }
 
 impl NdjsonCorrelatedAuditWriter {
-    /// Abre ou cria o arquivo NDJSON de auditoria correlacionada, retomando `logical_clock` e `prev_hash`.
+    /// Abre ou cria o arquivo NDJSON de auditoria correlacionada, retomando `logical_clock` e `prev_hash`
+    /// e mantendo o descritor `File` aberto para reutilização entre registros.
     pub fn open(
         path: PathBuf,
         hub_id: String,
@@ -80,6 +138,8 @@ impl NdjsonCorrelatedAuditWriter {
             signing_key,
             sequence,
             prev_hash,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
         })
     }
 
@@ -151,6 +211,10 @@ impl NdjsonCorrelatedAuditWriter {
                 self.path.display()
             )
         })?;
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        if let Some(delay) = self.test_sync_delay {
+            std::thread::sleep(delay);
+        }
 
         self.sequence = next_clock;
         self.prev_hash = digest.to_vec();
@@ -237,6 +301,147 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
     Ok(records)
 }
 
+enum AuditWriteReply {
+    Async(tokio::sync::oneshot::Sender<Result<(), String>>),
+    Sync(std::sync::mpsc::SyncSender<Result<(), String>>),
+}
+
+impl AuditWriteReply {
+    fn send(self, result: Result<(), String>) {
+        match self {
+            Self::Async(tx) => {
+                let _ = tx.send(result);
+            }
+            Self::Sync(tx) => {
+                let _ = tx.send(result);
+            }
+        }
+    }
+}
+
+struct AuditWriteCommand {
+    service_name: String,
+    event_kind: String,
+    trace_id: String,
+    subject_digest: Vec<u8>,
+    detail: String,
+    reply: AuditWriteReply,
+}
+
+/// Handle clonável para o actor dedicado de escrita de auditoria em thread OS isolada.
+#[derive(Debug)]
+pub(crate) struct AsyncAuditWriterHandle {
+    sender: tokio::sync::mpsc::Sender<AuditWriteCommand>,
+    capacity: usize,
+}
+
+impl AsyncAuditWriterHandle {
+    fn spawn(
+        #[allow(unused_mut)] mut writer: NdjsonCorrelatedAuditWriter,
+        config: AuditWriterQueueConfig,
+    ) -> Result<Self, String> {
+        config.validate()?;
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        {
+            writer.test_sync_delay = config.test_sync_delay;
+        }
+        let (sender, mut receiver) =
+            tokio::sync::mpsc::channel::<AuditWriteCommand>(config.capacity);
+        std::thread::Builder::new()
+            .name("arkhe-audit-writer".to_string())
+            .spawn(move || {
+                let mut writer = writer;
+                while let Some(cmd) = receiver.blocking_recv() {
+                    let result = writer
+                        .append_event(
+                            &cmd.service_name,
+                            &cmd.event_kind,
+                            &cmd.trace_id,
+                            cmd.subject_digest,
+                            &cmd.detail,
+                        )
+                        .map(|_| ());
+                    cmd.reply.send(result);
+                }
+            })
+            .map_err(|e| format!("FAIL_CLOSED: failed to spawn audit writer actor thread: {e}"))?;
+
+        Ok(Self {
+            sender,
+            capacity: config.capacity,
+        })
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn map_try_send_error(&self, err: TrySendError<AuditWriteCommand>) -> Status {
+        match err {
+            TrySendError::Full(_) => Status::resource_exhausted(format!(
+                "FAIL_CLOSED: {AUDIT_SINK_OVERLOADED_CODE}: bounded audit writer queue (capacity={}) is full",
+                self.capacity
+            )),
+            TrySendError::Closed(_) => {
+                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor channel closed")
+            }
+        }
+    }
+
+    #[allow(clippy::result_large_err)]
+    async fn emit_async(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+    ) -> Result<(), Status> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let cmd = AuditWriteCommand {
+            service_name: service_name.to_string(),
+            event_kind: event_kind.to_string(),
+            trace_id: trace_id.to_string(),
+            subject_digest,
+            detail: detail.to_string(),
+            reply: AuditWriteReply::Async(reply_tx),
+        };
+        self.sender
+            .try_send(cmd)
+            .map_err(|err| self.map_try_send_error(err))?;
+        let write_result = reply_rx.await.map_err(|_| {
+            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor terminated")
+        })?;
+        write_result
+            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn emit_sync(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+    ) -> Result<(), Status> {
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        let cmd = AuditWriteCommand {
+            service_name: service_name.to_string(),
+            event_kind: event_kind.to_string(),
+            trace_id: trace_id.to_string(),
+            subject_digest,
+            detail: detail.to_string(),
+            reply: AuditWriteReply::Sync(reply_tx),
+        };
+        self.sender
+            .try_send(cmd)
+            .map_err(|err| self.map_try_send_error(err))?;
+        let write_result = reply_rx.recv().map_err(|_| {
+            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor terminated")
+        })?;
+        write_result
+            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))
+    }
+}
+
 /// Estado compartilhado de quarentena L10 e auditoria correlacionada para os serviços gRPC da federação.
 #[derive(Debug)]
 pub struct L10QuarantineState {
@@ -245,9 +450,8 @@ pub struct L10QuarantineState {
     pub(crate) signing_key: SigningKey,
     pub(crate) trusted_quarantine_keys: Vec<VerifyingKey>,
     pub(crate) active_order: RwLock<Option<NetworkQuarantineOrder>>,
-    pub(crate) audit_writer: Option<Arc<Mutex<NdjsonCorrelatedAuditWriter>>>,
+    pub(crate) audit_writer: Option<AsyncAuditWriterHandle>,
     pub(crate) max_in_flight_audits: usize,
-    pub(crate) audit_semaphore: Arc<Semaphore>,
 }
 
 impl L10QuarantineState {
@@ -271,20 +475,33 @@ impl L10QuarantineState {
             trusted_quarantine_keys,
             active_order: RwLock::new(None),
             audit_writer: None,
-            max_in_flight_audits: DEFAULT_MAX_IN_FLIGHT_AUDITS,
-            audit_semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_IN_FLIGHT_AUDITS)),
+            max_in_flight_audits: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
         })
     }
 
-    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON.
-    pub fn with_audit_path(mut self, path: PathBuf) -> Result<Self, String> {
+    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
+    /// usando a capacidade configurada em [`Self::max_in_flight_audits`].
+    pub fn with_audit_path(self, path: PathBuf) -> Result<Self, String> {
+        let config = AuditWriterQueueConfig::new(self.max_in_flight_audits)?;
+        self.with_audit_path_and_config(path, config)
+    }
+
+    /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
+    /// usando a configuração de fila finita [`AuditWriterQueueConfig`].
+    pub fn with_audit_path_and_config(
+        mut self,
+        path: PathBuf,
+        config: AuditWriterQueueConfig,
+    ) -> Result<Self, String> {
+        config.validate()?;
         let writer = NdjsonCorrelatedAuditWriter::open(
             path,
             self.node_id.clone(),
             self.region_id.clone(),
             self.signing_key.clone(),
         )?;
-        self.audit_writer = Some(Arc::new(Mutex::new(writer)));
+        self.max_in_flight_audits = config.capacity;
+        self.audit_writer = Some(AsyncAuditWriterHandle::spawn(writer, config)?);
         Ok(self)
     }
 
@@ -294,7 +511,6 @@ impl L10QuarantineState {
             return Err("FAIL_CLOSED: max_in_flight_audits must be >= 1".into());
         }
         self.max_in_flight_audits = max_in_flight;
-        self.audit_semaphore = Arc::new(Semaphore::new(max_in_flight));
         Ok(self)
     }
 
@@ -436,8 +652,65 @@ impl L10QuarantineState {
         Ok(ack)
     }
 
+    /// Extrai metadados da ordem ativa de quarentena e solta imediatamente o `RwLockReadGuard`.
+    #[allow(clippy::result_large_err)]
+    fn read_quarantined_audit_info(
+        &self,
+        service_name: &str,
+    ) -> Result<Option<(String, Vec<u8>, String)>, Status> {
+        let guard = self
+            .active_order
+            .read()
+            .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+        Ok(guard.as_ref().map(|order| {
+            let detail = format!(
+                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={} reason={}",
+                order.order_id, order.reason
+            );
+            (
+                order.order_id.clone(),
+                order.canonical_digest.clone(),
+                detail,
+            )
+        }))
+    }
+
+    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
+    #[allow(clippy::result_large_err)]
+    pub fn check_not_quarantined(&self, service_name: &str) -> Result<(), Status> {
+        if let Some((order_id, canonical_digest, detail)) =
+            self.read_quarantined_audit_info(service_name)?
+        {
+            let _ = self.emit_audit_record(
+                service_name,
+                "rejected_quarantined",
+                &order_id,
+                canonical_digest,
+                &detail,
+            );
+            return Err(Status::failed_precondition(detail));
+        }
+        Ok(())
+    }
+
+    /// Emite um `CorrelatedAuditRecord` durável quando o sink de auditoria está configurado.
+    #[allow(clippy::result_large_err)]
+    pub fn emit_audit_record(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+    ) -> Result<(), Status> {
+        let Some(writer) = &self.audit_writer else {
+            return Ok(());
+        };
+        writer.emit_sync(service_name, event_kind, trace_id, subject_digest, detail)
+    }
+
     /// Verifica e aplica uma `NetworkQuarantineOrder` assinada de forma assíncrona,
-    /// despachando a escrita durável de auditoria fora das threads worker do Tokio.
+    /// emitindo `QuarantineAck` assinado e registrando na trilha correlacionada.
     #[allow(clippy::result_large_err)]
     pub async fn apply_order_async(
         &self,
@@ -483,49 +756,13 @@ impl L10QuarantineState {
         Ok(ack)
     }
 
-    /// Clona apenas os metadados mínimos da ordem de quarentena ativa e solta o `RwLockReadGuard`.
-    #[allow(clippy::result_large_err)]
-    fn active_quarantine_metadata(&self) -> Result<Option<(String, String, Vec<u8>)>, Status> {
-        let guard = self
-            .active_order
-            .read()
-            .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-        Ok(guard.as_ref().map(|order| {
-            (
-                order.order_id.clone(),
-                order.reason.clone(),
-                order.canonical_digest.clone(),
-            )
-        }))
-    }
-
-    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
-    #[allow(clippy::result_large_err)]
-    pub fn check_not_quarantined(&self, service_name: &str) -> Result<(), Status> {
-        if let Some((order_id, reason, canonical_digest)) = self.active_quarantine_metadata()? {
-            let detail = format!(
-                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={order_id} reason={reason}"
-            );
-            let _ = self.emit_audit_record(
-                service_name,
-                "rejected_quarantined",
-                &order_id,
-                canonical_digest,
-                &detail,
-            );
-            return Err(Status::failed_precondition(detail));
-        }
-        Ok(())
-    }
-
-    /// Versão assíncrona de [`Self::check_not_quarantined`] que libera o `RwLockReadGuard`
-    /// antes de despachar o registro de auditoria fora das threads worker do Tokio.
+    /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10
+    /// (versão assíncrona para handlers gRPC), soltando `active_order.read()` antes de auditar.
     #[allow(clippy::result_large_err)]
     pub async fn check_not_quarantined_async(&self, service_name: &str) -> Result<(), Status> {
-        if let Some((order_id, reason, canonical_digest)) = self.active_quarantine_metadata()? {
-            let detail = format!(
-                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={order_id} reason={reason}"
-            );
+        if let Some((order_id, canonical_digest, detail)) =
+            self.read_quarantined_audit_info(service_name)?
+        {
             let _ = self
                 .emit_audit_record_async(
                     service_name,
@@ -540,30 +777,8 @@ impl L10QuarantineState {
         Ok(())
     }
 
-    /// Emite um `CorrelatedAuditRecord` durável quando o sink de auditoria está configurado.
-    #[allow(clippy::result_large_err)]
-    pub fn emit_audit_record(
-        &self,
-        service_name: &str,
-        event_kind: &str,
-        trace_id: &str,
-        subject_digest: Vec<u8>,
-        detail: &str,
-    ) -> Result<(), Status> {
-        let Some(writer_lock) = &self.audit_writer else {
-            return Ok(());
-        };
-        let mut writer = writer_lock.lock().map_err(|_| {
-            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer lock poisoned")
-        })?;
-        writer
-            .append_event(service_name, event_kind, trace_id, subject_digest, detail)
-            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))?;
-        Ok(())
-    }
-
-    /// Emite um `CorrelatedAuditRecord` durável fora das threads worker do Tokio via
-    /// `tokio::task::spawn_blocking`, limitado por [`Self::max_in_flight_audits`].
+    /// Emite um `CorrelatedAuditRecord` durável de forma assíncrona quando o sink de auditoria
+    /// está configurado, falhando fechado com `AUDIT_SINK_OVERLOADED` sob saturação da fila.
     #[allow(clippy::result_large_err)]
     pub async fn emit_audit_record_async(
         &self,
@@ -573,45 +788,12 @@ impl L10QuarantineState {
         subject_digest: Vec<u8>,
         detail: &str,
     ) -> Result<(), Status> {
-        let Some(writer_lock) = self.audit_writer.as_ref().map(Arc::clone) else {
+        let Some(writer) = &self.audit_writer else {
             return Ok(());
         };
-        let permit = Arc::clone(&self.audit_semaphore)
-            .acquire_owned()
+        writer
+            .emit_async(service_name, event_kind, trace_id, subject_digest, detail)
             .await
-            .map_err(|_| {
-                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit semaphore closed")
-            })?;
-
-        let service_name = service_name.to_string();
-        let event_kind = event_kind.to_string();
-        let trace_id = trace_id.to_string();
-        let detail = detail.to_string();
-
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let mut writer = writer_lock.lock().map_err(|_| {
-                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer lock poisoned")
-            })?;
-            writer
-                .append_event(
-                    &service_name,
-                    &event_kind,
-                    &trace_id,
-                    subject_digest,
-                    &detail,
-                )
-                .map_err(|err| {
-                    Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}"))
-                })?;
-            Ok(())
-        })
-        .await
-        .map_err(|err| {
-            Status::internal(format!(
-                "FAIL_CLOSED: AUDIT_SINK_FAILED: blocking audit task failed: {err}"
-            ))
-        })?
     }
 }
 
@@ -671,7 +853,6 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
 mod tests {
     use super::*;
     use arkhe_federation_proto::{sign_quarantine_order, verify_correlated_audit_record};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     #[test]
@@ -685,7 +866,10 @@ mod tests {
             vec![hub_key.verifying_key()],
         )
         .unwrap();
-        assert_eq!(state.max_in_flight_audits(), DEFAULT_MAX_IN_FLIGHT_AUDITS);
+        assert_eq!(
+            state.max_in_flight_audits(),
+            DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY
+        );
         let err = state.with_max_in_flight_audits(0).unwrap_err();
         assert!(err.contains("FAIL_CLOSED:"));
     }
@@ -702,6 +886,9 @@ mod tests {
 
         let node_key = SigningKey::from_bytes(&[61u8; 32]);
         let hub_key = SigningKey::from_bytes(&[62u8; 32]);
+        let queue_cfg = AuditWriterQueueConfig::new(2)
+            .unwrap()
+            .with_test_sync_delay(Duration::from_millis(120));
         let state = Arc::new(
             L10QuarantineState::new(
                 "node-unit".into(),
@@ -710,11 +897,10 @@ mod tests {
                 vec![hub_key.verifying_key()],
             )
             .unwrap()
-            .with_max_in_flight_audits(2)
-            .unwrap()
-            .with_audit_path(audit_path.clone())
+            .with_audit_path_and_config(audit_path.clone(), queue_cfg)
             .unwrap(),
         );
+        assert_eq!(state.max_in_flight_audits(), 2);
 
         let mut order = NetworkQuarantineOrder {
             protocol_version: PROTOCOL_VERSION.into(),
@@ -731,20 +917,6 @@ mod tests {
         sign_quarantine_order(&mut order, &hub_key);
         state.apply_order_async(order).await.unwrap();
 
-        // Bloqueia o Mutex do escritor em uma thread OS externa para simular fsync lento.
-        let writer_lock = Arc::clone(state.audit_writer.as_ref().unwrap());
-        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
-        let release = Arc::new(AtomicBool::new(false));
-        let release_bg = Arc::clone(&release);
-        let holder = std::thread::spawn(move || {
-            let _guard = writer_lock.lock().unwrap();
-            locked_tx.send(()).unwrap();
-            while !release_bg.load(Ordering::Acquire) {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        });
-        locked_rx.recv().unwrap();
-
         let state_for_task = Arc::clone(&state);
         let check_handle = tokio::spawn(async move {
             state_for_task
@@ -752,7 +924,7 @@ mod tests {
                 .await
         });
 
-        // Avança o runtime single-thread: a tarefa deve entrar em spawn_blocking sem travar o worker.
+        // Avança o runtime single-thread: a tarefa despacha a escrita para o actor sem travar o worker.
         tokio::time::sleep(Duration::from_millis(20)).await;
 
         // Prova que o RwLockReadGuard foi solto antes do await do fsync: try_write() precisa ter sucesso.
@@ -761,17 +933,14 @@ mod tests {
             "RwLockReadGuard must be released before awaiting audit fsync"
         );
 
-        // Prova que o único worker Tokio permanece responsivo enquanto o fsync está bloqueado.
-        let worker_responsive = tokio::time::timeout(Duration::from_millis(100), async {
+        // Prova que o único worker Tokio permanece responsivo enquanto o fsync está em execução.
+        let worker_responsive = tokio::time::timeout(Duration::from_millis(50), async {
             tokio::task::yield_now().await;
             true
         })
         .await
-        .expect("single-threaded Tokio worker must not stall while audit writer is blocked");
+        .expect("single-threaded Tokio worker must not stall while audit writer is busy");
         assert!(worker_responsive);
-
-        release.store(true, Ordering::Release);
-        holder.join().unwrap();
 
         let err = check_handle.await.unwrap().unwrap_err();
         assert_eq!(err.code(), tonic::Code::FailedPrecondition);

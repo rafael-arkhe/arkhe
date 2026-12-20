@@ -11,11 +11,11 @@ export const segmentedControlItemVariants = cva(
   [
     'inline-flex cursor-pointer items-center justify-center rounded-control border border-transparent',
     'px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap text-fg-muted',
-    'transition-colors select-none',
+    'arkhe-tactile arkhe-tabular select-none',
     'focus-ring',
     'hover:text-fg',
     'disabled:pointer-events-none disabled:opacity-50',
-    'aria-pressed:border-border-control aria-pressed:bg-control aria-pressed:text-fg',
+    'aria-pressed:border-border-control aria-pressed:bg-control aria-pressed:text-fg aria-pressed:shadow-surface',
   ],
   {
     variants: {
@@ -70,6 +70,7 @@ export function SegmentedControlItem({
       data-slot="segmented-control-item"
       data-state={active ? 'active' : 'inactive'}
       data-size={size ?? 'sm'}
+      data-motion-policy="calibrated"
       type={type}
       aria-pressed={isPressed}
       className={cn(segmentedControlItemVariants({ size }), className)}
