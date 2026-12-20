@@ -1,4 +1,4 @@
-//! Tipos de erro unificados do crate `arkhe-crypto`.
+//! Tipos de erro unificados do crate `arkhe-btc-crypto`.
 
 use thiserror::Error;
 

@@ -1,6 +1,6 @@
 //! Deteção de falha DKG (Feldman VSS) — convenção de limiar de reconstrução.
 
-use arkhe_crypto::is_dkg_failed;
+use arkhe_btc_crypto::is_dkg_failed;
 
 // Signature: is_dkg_failed(disq, n, t)
 // Convention: reconstruction threshold. Failure iff

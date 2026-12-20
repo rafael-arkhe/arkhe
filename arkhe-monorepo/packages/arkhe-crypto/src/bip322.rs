@@ -38,11 +38,11 @@
 //! feature configurations:
 //!
 //! ```no_run
-//! use arkhe_crypto::bip322::verify_bip322;
+//! use arkhe_btc_crypto::bip322::verify_bip322;
 //! use bitcoin::Network;
 //!
 //! let _f: fn(&str, &str, &str, &str, Network)
-//!     -> arkhe_crypto::Result<bool> = verify_bip322;
+//!     -> arkhe_btc_crypto::Result<bool> = verify_bip322;
 //! ```
 
 use crate::error::{CryptoError, Result};
