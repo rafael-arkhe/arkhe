@@ -679,7 +679,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
-            q.check_not_quarantined("verifier")?;
+            q.check_not_quarantined_async("verifier").await?;
         }
         let req = request.into_inner();
 
@@ -736,13 +736,14 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
         if let Some(q) = &self.quarantine_state {
-            q.emit_audit_record(
+            q.emit_audit_record_async(
                 "verifier",
                 "verdict_emitted",
                 &hex::encode(intent_digest),
                 intent_digest.to_vec(),
                 &format!("verdict_id={} approved={}", verdict.verdict_id, approved),
-            )?;
+            )
+            .await?;
         }
 
         tracing::info!(
@@ -769,7 +770,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
-            q.check_not_quarantined("verifier")?;
+            q.check_not_quarantined_async("verifier").await?;
         }
         let req = request.into_inner();
 
@@ -871,7 +872,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
-            q.check_not_quarantined("verifier")?;
+            q.check_not_quarantined_async("verifier").await?;
         }
         let req = request.into_inner();
 
@@ -989,13 +990,14 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
         if let Some(q) = &self.quarantine_state {
-            q.emit_audit_record(
+            q.emit_audit_record_async(
                 "verifier",
                 "verdict_committed",
                 &hex::encode(intent_digest),
                 intent_digest.to_vec(),
                 &format!("verdict_id={} round={}", verdict.verdict_id, cert.round),
-            )?;
+            )
+            .await?;
         }
 
         tracing::info!(

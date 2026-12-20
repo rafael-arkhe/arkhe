@@ -7,7 +7,7 @@ import { VerdictBadge, type VerdictKind } from './SurfacePrimitives';
 export const badgeVariants = cva(
   [
     'inline-flex max-w-full items-center gap-1.5 rounded-full border',
-    'px-2 py-0.5 text-left text-xs font-medium whitespace-normal break-words',
+    'px-2 py-0.5 text-left text-xs font-medium whitespace-normal break-words arkhe-tabular',
   ],
   {
     variants: {

@@ -184,7 +184,10 @@ export function DigestField({
         data-mismatch={mismatch ? 'true' : undefined}
       >
         <code
-          className={cn('gguf-digest-bar__value', mismatch && 'ovb-mono-code--danger')}
+          className={cn(
+            'gguf-digest-bar__value arkhe-tabular',
+            mismatch && 'ovb-mono-code--danger',
+          )}
           data-testid={valueTestId}
           title={normalizedValue ? clipboardPayload : undefined}
         >
@@ -234,7 +237,7 @@ export function DigestField({
       : cn('ovb-meta-list__value-row arkhe-digest-field arkhe-digest-field--stacked', className);
 
   const valueClassName = cn(
-    'ovb-mono-code',
+    'ovb-mono-code arkhe-tabular',
     mismatch && 'ovb-mono-code--danger',
     showFull ? 'ovb-mono-code--expanded' : 'ovb-mono-code--truncate',
   );

@@ -105,7 +105,7 @@ impl CognitionService for CognitionGrpcService {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
-            q.check_not_quarantined("cognition")?;
+            q.check_not_quarantined_async("cognition").await?;
         }
         let req = request.into_inner();
 
@@ -188,13 +188,14 @@ impl CognitionService for CognitionGrpcService {
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
 
         if let Some(q) = &self.quarantine_state {
-            q.emit_audit_record(
+            q.emit_audit_record_async(
                 "cognition",
                 "proposal_emitted",
                 &hex::encode(intent_digest),
                 intent_digest.to_vec(),
                 &format!("proposal_id={}", proposal.proposal_id),
-            )?;
+            )
+            .await?;
         }
 
         tracing::info!(

@@ -23,6 +23,9 @@ Valida:
    e teoremas fail-closed de precedência M1/G0/claim.
 8. Quando `--arkhe-chain-dir` é fornecido, valida zero drift diretamente contra os contratos
    Solidity ao vivo (`ReasonCodes.sol`, `IChatModel.sol`, `SafetyPlane.sol`, `ActionGate.sol`).
+9. Valida estruturalmente (`BenchmarkAgnosticTransitionCheck` / `check_benchmark_agnostic_transitions`)
+   que definições `def`/`match`/`if` fora de `private def sample*` e `example` não ramificam
+   por identificadores ou literais de benchmark.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import hashlib
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 INDUCTIVE_REASON_CODE_RE = re.compile(
@@ -96,6 +100,145 @@ OBSOLETE_ACTION_GATE_CITATIONS = (
 SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
+
+
+@dataclass(frozen=True)
+class BenchmarkAgnosticTransitionCheck:
+    """Contrato estrutural para garantir transições formais agnósticas a benchmarks.
+
+    Define os padrões proibidos em definições de transição (`def`/`match`/`if`) e o
+    escopo de exclusão explícito para fixtures de exemplo (`private def sample*` e `example`).
+    """
+
+    forbidden_identifier_patterns: tuple[re.Pattern[str], ...]
+    forbidden_literal_patterns: tuple[re.Pattern[str], ...]
+    branch_construct_patterns: tuple[re.Pattern[str], ...]
+    excluded_declaration_patterns: tuple[re.Pattern[str], ...]
+
+    @classmethod
+    def default(cls) -> BenchmarkAgnosticTransitionCheck:
+        """Retorna a especificação padrão para os módulos formais `AgievmSeams`."""
+        return cls(
+            forbidden_identifier_patterns=(
+                re.compile(r"\bbenchmark_id\b"),
+                re.compile(r"\bbenchmarkId\b"),
+                re.compile(r"\bsuite_id\b"),
+                re.compile(r"\bsuiteId\b"),
+                re.compile(r"\bbenchmark_name\b"),
+                re.compile(r"\bbenchmarkName\b"),
+                re.compile(r"\bbenchmark_suite\b"),
+                re.compile(r"\bbenchmarkSuite\b"),
+                re.compile(r"\beval_benchmark\b"),
+                re.compile(r"\bevalBenchmark\b"),
+                re.compile(r"\btask_benchmark\b"),
+                re.compile(r"\btaskBenchmark\b"),
+            ),
+            forbidden_literal_patterns=(
+                re.compile(
+                    r'"[^"]*\b(?:'
+                    r"arc[-_]agi(?:[-_][0-9]+)?|"
+                    r"swe[-_]bench(?:[-_a-z0-9]*)?|"
+                    r"mmlu(?:[-_a-z0-9]*)?|"
+                    r"gsm8k|"
+                    r"human[-_]?eval|"
+                    r"gpqa|"
+                    r"big[-_]?bench|"
+                    r"hellaswag|"
+                    r"livebench|"
+                    r"cognition[-_]bench|"
+                    r"osworld|"
+                    r"webarena|"
+                    r"tau[-_]bench|"
+                    r"math[-_]500|"
+                    r"gaia"
+                    r')\b[^"]*"',
+                    re.IGNORECASE,
+                ),
+            ),
+            branch_construct_patterns=(
+                re.compile(r"\bif\b.*?\bthen\b", re.DOTALL),
+                re.compile(r"\bmatch\b.*?\bwith\b", re.DOTALL),
+            ),
+            excluded_declaration_patterns=(
+                re.compile(r"^private\s+def\s+sample[A-Za-z0-9_]*\b"),
+                re.compile(r"^example\b"),
+            ),
+        )
+
+    def is_excluded_declaration(self, declaration_block: str) -> bool:
+        """Retorna `True` se a declaração pertencer ao escopo excluído de fixtures de exemplo."""
+        header = declaration_block.lstrip()
+        return any(
+            pattern.search(header) is not None for pattern in self.excluded_declaration_patterns
+        )
+
+
+DEFAULT_BENCHMARK_AGNOSTIC_CHECK = BenchmarkAgnosticTransitionCheck.default()
+
+TOP_LEVEL_DECL_START_RE = re.compile(
+    r"^(private\s+def|def|abbrev|theorem|lemma|structure|inductive|example|end)\b(?:\s+([A-Za-z0-9_.']+))?",
+    re.MULTILINE,
+)
+
+
+def _iter_lean_top_level_declarations(cleaned_source: str) -> list[tuple[str, str, str]]:
+    """Segmenta declarações top-level de um módulo Lean 4 já sem comentários."""
+    matches = list(TOP_LEVEL_DECL_START_RE.finditer(cleaned_source))
+    declarations: list[tuple[str, str, str]] = []
+    for idx, match in enumerate(matches):
+        start = match.start()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned_source)
+        kind = " ".join(match.group(1).split())
+        name = match.group(2) or ""
+        declarations.append((kind, name, cleaned_source[start:end]))
+    return declarations
+
+
+def check_benchmark_agnostic_transitions(
+    lean_files: list[Path],
+    spec: BenchmarkAgnosticTransitionCheck = DEFAULT_BENCHMARK_AGNOSTIC_CHECK,
+) -> list[str]:
+    """Valida estruturalmente que definições `def`/`match`/`if` não ramificam por benchmark.
+
+    Inspeciona todas as definições `def` fora de blocos excluídos (`private def sample*`
+    e `example`), bloqueando referências a identificadores de benchmark (`benchmark_id`,
+    `suite_id`, etc.) ou literais de benchmark hardcoded em transições formais.
+    """
+    errors: list[str] = []
+    for lean_file in lean_files:
+        if not lean_file.is_file():
+            continue
+        cleaned = strip_lean_comments(lean_file.read_text(encoding="utf-8"))
+        for kind, name, block in _iter_lean_top_level_declarations(cleaned):
+            if spec.is_excluded_declaration(block):
+                continue
+            if kind not in ("def", "private def"):
+                continue
+
+            construct = "def"
+            for branch_re in spec.branch_construct_patterns:
+                if branch_re.search(block):
+                    construct = "if" if "if" in branch_re.pattern else "match"
+                    break
+
+            for pattern in spec.forbidden_identifier_patterns:
+                match = pattern.search(block)
+                if match is not None:
+                    errors.append(
+                        f"{lean_file}: definição `{name}` ({construct}) viola "
+                        f"BenchmarkAgnosticTransitionCheck ao referenciar identificador "
+                        f"de benchmark `{match.group(0)}`"
+                    )
+
+            for pattern in spec.forbidden_literal_patterns:
+                match = pattern.search(block)
+                if match is not None:
+                    errors.append(
+                        f"{lean_file}: definição `{name}` ({construct}) viola "
+                        f"BenchmarkAgnosticTransitionCheck ao ramificar/comparar "
+                        f"por literal de benchmark `{match.group(0)}`"
+                    )
+    return errors
 
 
 def strip_lean_comments(source: str) -> str:
@@ -1207,6 +1350,8 @@ def check_parity(
                     f"{lean_file}: citação de linha obsoleta `{citation}` encontrada "
                     "(alinhar ao `contracts/agievm/src/ActionGate.sol` canônico)"
                 )
+
+    errors.extend(check_benchmark_agnostic_transitions(lean_files_to_scan))
 
     if arkhe_chain_dir is not None:
         errors.extend(

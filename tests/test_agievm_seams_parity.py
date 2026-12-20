@@ -855,6 +855,94 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertNotEqual(proc_sorry.returncode, 0)
             self.assertIn("sorry", proc_sorry.stderr)
 
+    def test_no_benchmark_id_branching_in_formal_seams(self) -> None:
+        """Falha com rc=1 ao injetar ramificação por benchmark em transições formais; permite fixtures sample/example."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            sp_path = seams_dir / "SafetyPlane.lean"
+            original_ag = ag_path.read_text(encoding="utf-8")
+            original_sp = sp_path.read_text(encoding="utf-8")
+
+            # 1. Injetar `if req.prompt == "arc-agi-1"` em `executeAction` (`ActionGate.lean`) deve falhar com rc=1.
+            injected_arc = original_ag.replace(
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                '  if req.prompt == "arc-agi-1" then\n'
+                "    mkRejectedReceipt .APPROVED prevNonce safetyPlane.window_action_count\n"
+                "  else\n"
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                1,
+            )
+            self.assertNotEqual(injected_arc, original_ag)
+            ag_path.write_text(injected_arc, encoding="utf-8")
+            proc_arc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_arc.returncode, 1)
+            self.assertIn("BenchmarkAgnosticTransitionCheck", proc_arc.stderr)
+            self.assertIn("arc-agi-1", proc_arc.stderr)
+            self.assertIn("executeAction", proc_arc.stderr)
+
+            # 2. Injetar ramificação por `benchmark_id` em `updatePolicy` (`ActionGate.lean`) deve falhar com rc=1.
+            injected_upd = original_ag.replace(
+                "  if isValidPolicyUpdate state upd then\n",
+                "  if upd.newPolicyId == benchmark_id then\n"
+                "    state\n"
+                "  else if isValidPolicyUpdate state upd then\n",
+                1,
+            )
+            self.assertNotEqual(injected_upd, original_ag)
+            ag_path.write_text(injected_upd, encoding="utf-8")
+            proc_upd = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_upd.returncode, 1)
+            self.assertIn("benchmark_id", proc_upd.stderr)
+            self.assertIn("updatePolicy", proc_upd.stderr)
+
+            # 3. Injetar `match` por literal de benchmark em `executeAction` deve falhar com rc=1.
+            injected_match = original_ag.replace(
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                "  match req.prompt with\n"
+                '  | "swe-bench" => mkRejectedReceipt .APPROVED prevNonce safetyPlane.window_action_count\n'
+                "  | _ =>\n"
+                "  let enforceG0 := req.open_ac_required || req.has_identity\n",
+                1,
+            )
+            self.assertNotEqual(injected_match, original_ag)
+            ag_path.write_text(injected_match, encoding="utf-8")
+            proc_match = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_match.returncode, 1)
+            self.assertIn("swe-bench", proc_match.stderr)
+
+            # 4. Restaurar `ActionGate.lean` e injetar `suite_id` em `SafetyPlane.evaluateAction` deve falhar com rc=1.
+            ag_path.write_text(original_ag, encoding="utf-8")
+            injected_sp = original_sp.replace(
+                "  if !allowed then\n",
+                "  if proposalHash == suite_id then\n"
+                "    (true, .APPROVED, sp)\n"
+                "  else if !allowed then\n",
+                1,
+            )
+            self.assertNotEqual(injected_sp, original_sp)
+            sp_path.write_text(injected_sp, encoding="utf-8")
+            proc_sp = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sp.returncode, 1)
+            self.assertIn("suite_id", proc_sp.stderr)
+            self.assertIn("SafetyPlane.evaluateAction", proc_sp.stderr)
+
+            # 5. Fixtures em `private def sample*` e `example` contendo literais de benchmark permanecem permitidas.
+            sp_path.write_text(original_sp, encoding="utf-8")
+            with_sample_fixture = original_ag.replace(
+                "\nend AgievmSeams\n",
+                '\nprivate def sampleBenchmarkFixture : String := "arc-agi-1"\n'
+                'example : sampleBenchmarkFixture = "arc-agi-1" := rfl\n'
+                "\nend AgievmSeams\n",
+            )
+            self.assertNotEqual(with_sample_fixture, original_ag)
+            ag_path.write_text(with_sample_fixture, encoding="utf-8")
+            proc_sample = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sample.returncode, 0, msg=proc_sample.stdout + proc_sample.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
