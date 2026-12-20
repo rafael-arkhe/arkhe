@@ -33,6 +33,73 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect affected crates and paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve Cargo dependency graph and extra paths
+        id: detect
+        uses: rafael-arkhe/arkhe/.github/actions/cargo-affected-changes@0f65e1f467c0dc206b97f27cfe8e9db6af6b9013
+        with:
+          manifests: |
+            safe-core-monorepo/crates/arkhe-agent-vm/Cargo.toml
+            safe-core-monorepo/crates/arkhe-agi/Cargo.toml
+            safe-core-monorepo/crates/arkhe-agi-daemon/Cargo.toml
+            safe-core-monorepo/crates/arkhe-agi-lean-bridge/Cargo.toml
+            safe-core-monorepo/crates/arkhe-blossom/Cargo.toml
+            safe-core-monorepo/crates/arkhe-bom/Cargo.toml
+            safe-core-monorepo/crates/arkhe-cli/Cargo.toml
+            safe-core-monorepo/crates/arkhe-crypto-pqc/Cargo.toml
+            safe-core-monorepo/crates/arkhe-event-bus/Cargo.toml
+            safe-core-monorepo/crates/arkhe-evidence/Cargo.toml
+            safe-core-monorepo/crates/arkhe-evidence-client/Cargo.toml
+            safe-core-monorepo/crates/arkhe-evidence-service/Cargo.toml
+            safe-core-monorepo/crates/arkhe-evidence-verify/Cargo.toml
+            safe-core-monorepo/crates/arkhe-federation-services/Cargo.toml
+            safe-core-monorepo/crates/arkhe-geometric-verifier/Cargo.toml
+            safe-core-monorepo/crates/arkhe-hallucination/Cargo.toml
+            safe-core-monorepo/crates/arkhe-health-check/Cargo.toml
+            safe-core-monorepo/crates/arkhe-identity/Cargo.toml
+            safe-core-monorepo/crates/arkhe-inference/Cargo.toml
+            safe-core-monorepo/crates/arkhe-lean-spec-derive/Cargo.toml
+            safe-core-monorepo/crates/arkhe-mcp/Cargo.toml
+            safe-core-monorepo/crates/arkhe-mmr/Cargo.toml
+            safe-core-monorepo/crates/arkhe-network/Cargo.toml
+            safe-core-monorepo/crates/arkhe-nostr-anchor/Cargo.toml
+            safe-core-monorepo/crates/arkhe-orcid/Cargo.toml
+            safe-core-monorepo/crates/arkhe-pqc-core/Cargo.toml
+            safe-core-monorepo/crates/arkhe-prompt-detector/Cargo.toml
+            safe-core-monorepo/crates/arkhe-rate-limit/Cargo.toml
+            safe-core-monorepo/crates/arkhe-reasoning/Cargo.toml
+            safe-core-monorepo/crates/arkhe-reflector-agent/Cargo.toml
+            safe-core-monorepo/crates/arkhe-rsi/Cargo.toml
+            safe-core-monorepo/crates/arkhe-rsi-core/Cargo.toml
+            safe-core-monorepo/crates/arkhe-safe-core/Cargo.toml
+            safe-core-monorepo/crates/arkhe-safety-lease-core/Cargo.toml
+            safe-core-monorepo/crates/arkhe-safety-lease-py/Cargo.toml
+            safe-core-monorepo/crates/arkhe-session-evaluator/Cargo.toml
+            safe-core-monorepo/crates/arkhe-storage/Cargo.toml
+            safe-core-monorepo/crates/arkhe-tee/Cargo.toml
+            safe-core-monorepo/crates/arkhe-verify/Cargo.toml
+            safe-core-monorepo/crates/arkhe-verify-primitives/Cargo.toml
+            safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml
+            safe-core-monorepo/crates/arkhe-web3-security/Cargo.toml
+          extra-paths: |
+            safe-core-monorepo/**
+            lean-llm-agi/AGIKernel.lean
+            tools/scripts/check_lean_bridge_verdict_parity.py
+            .github/workflows/safe-core-monorepo.yml
+            .github/actions/cargo-affected-changes/**
+
   workspace-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
