@@ -122,8 +122,11 @@ bool ObservadorPrimordial_ValidateEnvelopeInput(
     return ObservadorPrimordial_IsTimingValidUnlocked(envelope, time_ms, has_prev_time, prev_time_ms);
 }
 
-static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
-    return ObservadorPrimordial_IsStateCoherentForEnvelope(&OBSERVADOR_DEFAULT_ENVELOPE, state);
+static bool ObservadorPrimordial_IsStateCoherent(const PrimordialState *obs, const CoherenceState *state) {
+    if (obs == NULL || !ObservadorPrimordial_IsEnvelopeValid(&obs->envelope)) {
+        return false;
+    }
+    return ObservadorPrimordial_IsStateCoherentForEnvelope(&obs->envelope, state);
 }
 
 static bool ObservadorPrimordial_GetPrevTimeUnlocked(const PrimordialState *obs, double *out_prev_time_ms) {
@@ -142,11 +145,16 @@ static bool ObservadorPrimordial_GetPrevTimeUnlocked(const PrimordialState *obs,
  * ========================================================================== */
 
 /**
- * @brief Inicializa o observador (O1: requer ponteiro de estado — reentrante)
+ * @brief Inicializa o observador com um envelope operacional explícito (fail-closed se inválido).
  * @param obs Estado local do observador
+ * @param envelope Envelope operacional a armazenar na instância
+ * @return true se o envelope é válido e foi armazenado; false em caso contrário
  */
-void ObservadorPrimordial_Init(PrimordialState *obs) {
-    if (obs == NULL) return;
+bool ObservadorPrimordial_InitWithEnvelope(
+    PrimordialState *obs,
+    const ObservadorOperationalEnvelope *envelope
+) {
+    if (obs == NULL) return false;
     memset(obs, 0, sizeof(PrimordialState));
     obs->last_awake_start = NAN;
     OBS_ATOMIC_INIT(&obs->observation_count, 0U);
@@ -161,17 +169,33 @@ void ObservadorPrimordial_Init(PrimordialState *obs) {
     }
     OBS_SEQ_INIT(&obs->seq);
     OBS_PROCESSING_RELEASE(&obs->is_processing);
+
+    if (!ObservadorPrimordial_IsEnvelopeValid(envelope)) {
+        return false;
+    }
+    obs->envelope = *envelope;
+    return true;
+}
+
+/**
+ * @brief Inicializa o observador com o envelope operacional padrão canônico (O1: reentrante)
+ * @param obs Estado local do observador
+ */
+void ObservadorPrimordial_Init(PrimordialState *obs) {
+    (void)ObservadorPrimordial_InitWithEnvelope(obs, &OBSERVADOR_DEFAULT_ENVELOPE);
 }
 
 static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const CoherenceState *state, double time_ms) {
+    const ObservadorOperationalEnvelope *env = &obs->envelope;
+    bool envelope_valid = ObservadorPrimordial_IsEnvelopeValid(env);
     double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
     bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
-    bool time_in_envelope = ObservadorPrimordial_IsTimeInEnvelope(&OBSERVADOR_DEFAULT_ENVELOPE, time_ms);
-    bool timing_valid = ObservadorPrimordial_IsTimingValidUnlocked(
-        &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms
+    bool time_in_envelope = envelope_valid && ObservadorPrimordial_IsTimeInEnvelope(env, time_ms);
+    bool timing_valid = envelope_valid && ObservadorPrimordial_IsTimingValidUnlocked(
+        env, time_ms, has_prev_time, prev_time_ms
     );
-    bool coherent = ObservadorPrimordial_ValidateEnvelopeInput(
-        &OBSERVADOR_DEFAULT_ENVELOPE, state, time_ms, has_prev_time, prev_time_ms
+    bool coherent = envelope_valid && ObservadorPrimordial_ValidateEnvelopeInput(
+        env, state, time_ms, has_prev_time, prev_time_ms
     );
     double ratio = coherent ? state->ratio : 0.0;
     double phi_c = isfinite(state->phi_c) ? state->phi_c : 0.0;
@@ -403,14 +427,16 @@ CoherenceState ObservadorPrimordial_CycleWithContext(
         return OBSERVADOR_FAIL_CLOSED_STATE;
     }
 
+    const ObservadorOperationalEnvelope *env = &obs->envelope;
     double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
     bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
-    if (!ObservadorPrimordial_IsTimingValidUnlocked(
-            &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms)) {
+    if (!ObservadorPrimordial_IsEnvelopeValid(env) ||
+        !ObservadorPrimordial_IsTimingValidUnlocked(
+            env, time_ms, has_prev_time, prev_time_ms)) {
         state = OBSERVADOR_FAIL_CLOSED_STATE;
-    } else if (!ObservadorPrimordial_IsStateCoherent(&state)) {
+    } else if (!ObservadorPrimordial_IsStateCoherent(obs, &state)) {
         ObsVetoStatus status = (veto_cb != NULL) ? veto_cb(veto_ctx, &state) : OBS_VETO_FAILED;
-        if (status != OBS_VETO_RESTORED || !ObservadorPrimordial_IsStateCoherent(&state)) {
+        if (status != OBS_VETO_RESTORED || !ObservadorPrimordial_IsStateCoherent(obs, &state)) {
             state = OBSERVADOR_FAIL_CLOSED_STATE;
         }
     }
@@ -572,17 +598,19 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
         return OBSERVADOR_FAIL_CLOSED_STATE;
     }
 
+    const ObservadorOperationalEnvelope *env = &obs->envelope;
     double prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
     bool has_prev_time = ObservadorPrimordial_GetPrevTimeUnlocked(obs, &prev_time_ms);
-    if (!ObservadorPrimordial_IsTimingValidUnlocked(
-            &OBSERVADOR_DEFAULT_ENVELOPE, time_ms, has_prev_time, prev_time_ms)) {
+    if (!ObservadorPrimordial_IsEnvelopeValid(env) ||
+        !ObservadorPrimordial_IsTimingValidUnlocked(
+            env, time_ms, has_prev_time, prev_time_ms)) {
         state = OBSERVADOR_FAIL_CLOSED_STATE;
-    } else if (!ObservadorPrimordial_IsStateCoherent(&state)) {
+    } else if (!ObservadorPrimordial_IsStateCoherent(obs, &state)) {
         SafetyVetoStatus status = SAFETY_VETO_FAILED;
         if (veto_cb != NULL) {
             status = veto_cb(veto_ctx, &state);
         }
-        if (status != SAFETY_VETO_RECOVERED || !ObservadorPrimordial_IsStateCoherent(&state)) {
+        if (status != SAFETY_VETO_RECOVERED || !ObservadorPrimordial_IsStateCoherent(obs, &state)) {
             state = OBSERVADOR_FAIL_CLOSED_STATE;
         }
     }
@@ -944,11 +972,11 @@ void test_obs_strict_coherence_oob_and_truncation(void) {
     CoherenceState zero_den  = { .phi_c = 0.80, .phi_delta = 0.0, .ratio = 0.80, .entropy = 0.20 };
     CoherenceState over_one  = { .phi_c = 1.50, .phi_delta = 1.0, .ratio = 1.50, .entropy = 0.0 };
 
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&nan_phi_c) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&nan_phi_d) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&nan_ent) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&zero_den) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&over_one) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &nan_phi_c) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &nan_phi_d) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &nan_ent) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &zero_den) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &over_one) == false);
 
     CoherenceState out = ObservadorPrimordial_Cycle(&obs, nan_phi_c, 1.0, NULL, NULL);
     OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
@@ -975,6 +1003,9 @@ void test_obs_strict_coherence_oob_and_truncation(void) {
 }
 
 void test_obs_threshold_parity_and_consistency(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
     /* Paridade na faixa [0.608, 0.618] com ZENO_VETO_THRESHOLD (inclusive) */
     CoherenceState at_threshold = {
         .phi_c = ZENO_VETO_THRESHOLD,
@@ -1007,11 +1038,11 @@ void test_obs_threshold_parity_and_consistency(void) {
         .entropy = 0.25
     };
 
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_threshold) == true);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&in_band) == true);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_target) == true);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&below_threshold) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&scaled_valid) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &at_threshold) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &in_band) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &at_target) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &below_threshold) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &scaled_valid) == true);
 
     /* Estados inconsistentes ou fora dos limites devem ser rejeitados */
     CoherenceState bad_ratio = { .phi_c = 0.70, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
@@ -1020,11 +1051,11 @@ void test_obs_threshold_parity_and_consistency(void) {
     CoherenceState phi_gt_delta = { .phi_c = 1.20, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
     CoherenceState neg_entropy = { .phi_c = 1.0, .phi_delta = 1.0, .ratio = 1.0, .entropy = -0.10 };
 
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&bad_ratio) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&bad_entropy) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&neg_phi_c) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&phi_gt_delta) == false);
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&neg_entropy) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &bad_ratio) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &bad_entropy) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &neg_phi_c) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &phi_gt_delta) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &neg_entropy) == false);
 
     printf("✅ test_obs_threshold_parity_and_consistency PASSED\n");
 }
@@ -1428,6 +1459,93 @@ void test_obs_operational_envelope_bounds_fail_closed(void) {
     printf("✅ test_obs_operational_envelope_bounds_fail_closed PASSED\n");
 }
 
+void test_obs_custom_envelope_enforced_and_invalid_fails_closed(void) {
+    ObservadorOperationalEnvelope strict_env = ObservadorPrimordial_DefaultEnvelope();
+    strict_env.max_dt_ms = 5.0;
+    strict_env.min_coherence_ratio = 0.75;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsEnvelopeValid(&strict_env) == true);
+
+    /* Guardas de ponteiro nulo e envelope inválido em InitWithEnvelope */
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(NULL, &strict_env) == false);
+
+    PrimordialState invalid_obs;
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&invalid_obs, NULL) == false);
+    CoherenceState strong = { .phi_c = 0.85, .phi_delta = 1.0, .ratio = 0.85, .entropy = 0.15 };
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&invalid_obs, &strong, 10.0) == false);
+    OBS_TEST_CHECK(invalid_obs.is_awake == false && invalid_obs.last_coherence == 0.0);
+
+    ObservadorOperationalEnvelope bad_env = strict_env;
+    bad_env.min_dt_ms = 0.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&invalid_obs, &bad_env) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&invalid_obs, &strong, 10.0) == false);
+
+    /* Instância com envelope estrito customizado (max_dt_ms = 5.0, min_coherence_ratio = 0.75) */
+    PrimordialState obs;
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&obs, &strict_env) == true);
+
+    /* ratio = 0.70 passa no envelope padrão (>= 0.608), mas viola o envelope estrito (< 0.75) */
+    CoherenceState mid = { .phi_c = 0.70, .phi_delta = 1.0, .ratio = 0.70, .entropy = 0.30 };
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &mid) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &strong) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &mid, 10.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    /* Estado forte dentro da cadência estrita desperta o observador */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 14.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true && fabs(obs.last_coherence - 0.85) < 1e-12);
+
+    /* dt_ms = 6.0 > max_dt_ms (5.0) falha fechado em Observe() mesmo com estado forte */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 20.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    /* Cycle() aplica min_coherence_ratio e max_dt_ms da instância */
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&obs, &strict_env) == true);
+    CoherenceState out = ObservadorPrimordial_Cycle(&obs, mid, 10.0, NULL, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* Veto que restaura apenas 0.75 satisfaz min_coherence_ratio = 0.75 em Cycle() */
+    out = ObservadorPrimordial_Cycle(&obs, mid, 14.0, veto_restores_coherence, NULL);
+    OBS_TEST_CHECK(fabs(out.ratio - 0.75) < 1e-12 && obs.is_awake == true);
+
+    /* Violação de max_dt_ms = 5.0 em Cycle() falha fechado sem aceitar estado */
+    out = ObservadorPrimordial_Cycle(&obs, strong, 20.0, veto_restores_coherence, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* CycleWithContext() rejeita restauração abaixo de 0.75 e aceita >= 0.75 */
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&obs, &strict_env) == true);
+    MockVetoCtx weak_restore = { .status_to_return = OBS_VETO_RESTORED, .restore_ratio = 0.70, .call_count = 0 };
+    out = ObservadorPrimordial_CycleWithContext(&obs, mid, 10.0, mock_veto_cb, &weak_restore);
+    OBS_TEST_CHECK(weak_restore.call_count == 1);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    MockVetoCtx strong_restore = { .status_to_return = OBS_VETO_RESTORED, .restore_ratio = 0.80, .call_count = 0 };
+    out = ObservadorPrimordial_CycleWithContext(&obs, mid, 14.0, mock_veto_cb, &strong_restore);
+    OBS_TEST_CHECK(strong_restore.call_count == 1);
+    OBS_TEST_CHECK(fabs(out.ratio - 0.80) < 1e-12 && obs.is_awake == true);
+
+    /* Violação de max_dt_ms = 5.0 em CycleWithContext() falha fechado sem chamar veto_cb */
+    strong_restore.call_count = 0;
+    out = ObservadorPrimordial_CycleWithContext(&obs, mid, 20.0, mock_veto_cb, &strong_restore);
+    OBS_TEST_CHECK(strong_restore.call_count == 0);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* Corrupção em memória do envelope armazenado aciona fail-closed imediato sem chamar veto_cb */
+    obs.envelope.max_dt_ms = NAN;
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&obs, &strong) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 21.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false && obs.last_coherence == 0.0);
+
+    out = ObservadorPrimordial_Cycle(&obs, strong, 22.0, veto_restores_coherence, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    strong_restore.call_count = 0;
+    out = ObservadorPrimordial_CycleWithContext(&obs, strong, 23.0, mock_veto_cb, &strong_restore);
+    OBS_TEST_CHECK(strong_restore.call_count == 0);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    printf("✅ test_obs_custom_envelope_enforced_and_invalid_fails_closed PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -1448,6 +1566,7 @@ int main(void) {
     test_obs_try_read_apis_and_contention();
     test_obs_cycle_with_context();
     test_obs_operational_envelope_bounds_fail_closed();
+    test_obs_custom_envelope_enforced_and_invalid_fails_closed();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }
