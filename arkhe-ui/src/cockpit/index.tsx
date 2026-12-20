@@ -82,6 +82,21 @@ export type {
   TriadKind,
 };
 export {
+  createEpistemicTauRecord,
+  EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
+  EPISTEMIC_TAU_LABELS_PT_BR,
+  EPISTEMIC_TAU_STATES,
+  type EpistemicTauBadgeTone,
+  type EpistemicTauDescriptor,
+  type EpistemicTauLiveRegionProps,
+  type EpistemicTauPillClass,
+  type EpistemicTauProvenance,
+  type EpistemicTauRecord,
+  type EpistemicTauState,
+  isEpistemicTauState,
+  resolveEpistemicTauDescriptor,
+} from './epistemic-tau';
+export {
   COCKPIT_OOD_OPERATIONAL_MODES,
   cascade,
   classifyGoalShiftParity,

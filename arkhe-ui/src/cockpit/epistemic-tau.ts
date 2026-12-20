@@ -1,0 +1,179 @@
+/**
+ * Contratos TypeScript puros de estado epistêmico `τ` da interface `arkhe-ui`
+ * (Onda 6 — transparência epistêmica ACAL em `pt-BR` sem antropomorfismo).
+ *
+ * Princípio fail-closed: na ausência de verificação criptográfica concluída ou
+ * sob violação de envelope operacional, o estado nunca promove para `VERIFICADO`.
+ */
+
+export const EPISTEMIC_TAU_STATES = Object.freeze([
+  'VERIFICADO',
+  'HOLD',
+  'INDETERMINATE',
+  'NAO_DEMONSTRADO',
+] as const);
+
+export type EpistemicTauState = (typeof EPISTEMIC_TAU_STATES)[number];
+
+/** Rótulos canônicos em `pt-BR` exibidos na interface, sem linguagem antropomórfica. */
+export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, string>> =
+  Object.freeze({
+    VERIFICADO: 'VERIFICADO',
+    HOLD: 'HOLD',
+    INDETERMINATE: 'INDETERMINATE',
+    NAO_DEMONSTRADO: 'NÃO DEMONSTRADO',
+  });
+
+export type EpistemicTauBadgeTone = 'verified' | 'warning' | 'pending' | 'error';
+
+export type EpistemicTauPillClass =
+  | 'ovb-pill--verified'
+  | 'ovb-pill--warning'
+  | 'ovb-pill--pending'
+  | 'ovb-pill--error';
+
+export type EpistemicTauLiveRegionProps =
+  | {
+      readonly role: 'status';
+      readonly 'aria-live': 'polite';
+      readonly 'aria-atomic': 'true';
+    }
+  | {
+      readonly role: 'alert';
+      readonly 'aria-live': 'assertive';
+      readonly 'aria-atomic': 'true';
+    };
+
+/** Metadados de proveniência do estado epistêmico `τ` derivado de recibos/runtime. */
+export interface EpistemicTauProvenance {
+  /** Fonte objetiva do dado ou recibo (ex.: `offline-replication`, `trust-root-strip`, `ovb-bundle`). */
+  readonly source: string;
+  /** Digest ou identificador criptográfico do recibo/manifesto verificado, quando disponível. */
+  readonly receiptDigest?: string | null;
+  /** Identificador da carga de trabalho ou protocolo vinculado, quando disponível. */
+  readonly workloadId?: string | null;
+  /** Indica se a verificação criptográfica foi concluída com sucesso. */
+  readonly cryptographicallyVerified: boolean;
+}
+
+/** Descritor canônico em `pt-BR` e metadados semânticos/WCAG 2.2 para cada estado `τ`. */
+export interface EpistemicTauDescriptor {
+  readonly state: EpistemicTauState;
+  readonly labelPtBr: string;
+  readonly summaryPtBr: string;
+  readonly tone: EpistemicTauBadgeTone;
+  readonly pillClass: EpistemicTauPillClass;
+  readonly liveRegion: EpistemicTauLiveRegionProps;
+  readonly blocksPromotion: boolean;
+}
+
+/** Registro completo de estado epistêmico `τ` pronto para consumo pelos componentes da UI. */
+export interface EpistemicTauRecord {
+  readonly state: EpistemicTauState;
+  readonly labelPtBr: string;
+  readonly justificationPtBr: string;
+  readonly provenance: EpistemicTauProvenance;
+}
+
+export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
+  Record<EpistemicTauState, EpistemicTauDescriptor>
+> = Object.freeze({
+  VERIFICADO: Object.freeze({
+    state: 'VERIFICADO',
+    labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.VERIFICADO,
+    summaryPtBr:
+      'Evidência criptográfica e integridade verificadas dentro do envelope operacional.',
+    tone: 'verified',
+    pillClass: 'ovb-pill--verified',
+    liveRegion: Object.freeze({
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    }),
+    blocksPromotion: false,
+  }),
+  HOLD: Object.freeze({
+    state: 'HOLD',
+    labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.HOLD,
+    summaryPtBr:
+      'Validação retida em HOLD por violação de envelope operacional ou de política; promoção bloqueada.',
+    tone: 'error',
+    pillClass: 'ovb-pill--error',
+    liveRegion: Object.freeze({
+      role: 'alert',
+      'aria-live': 'assertive',
+      'aria-atomic': 'true',
+    }),
+    blocksPromotion: true,
+  }),
+  INDETERMINATE: Object.freeze({
+    state: 'INDETERMINATE',
+    labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.INDETERMINATE,
+    summaryPtBr:
+      'Evidência incompleta ou verificação criptográfica não concluída; não inferir conformidade.',
+    tone: 'warning',
+    pillClass: 'ovb-pill--warning',
+    liveRegion: Object.freeze({
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    }),
+    blocksPromotion: true,
+  }),
+  NAO_DEMONSTRADO: Object.freeze({
+    state: 'NAO_DEMONSTRADO',
+    labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.NAO_DEMONSTRADO,
+    summaryPtBr:
+      'Afirmação não demonstrada ou refutada por divergência de integridade ou assinatura inválida.',
+    tone: 'error',
+    pillClass: 'ovb-pill--error',
+    liveRegion: Object.freeze({
+      role: 'alert',
+      'aria-live': 'assertive',
+      'aria-atomic': 'true',
+    }),
+    blocksPromotion: true,
+  }),
+});
+
+export function isEpistemicTauState(value: unknown): value is EpistemicTauState {
+  return typeof value === 'string' && (EPISTEMIC_TAU_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * Resolve o descritor canônico em `pt-BR` de forma fail-closed:
+ * qualquer valor desconhecido ou ausente degrada para `INDETERMINATE`.
+ */
+export function resolveEpistemicTauDescriptor(state: unknown): EpistemicTauDescriptor {
+  return isEpistemicTauState(state)
+    ? EPISTEMIC_TAU_DESCRIPTORS_PT_BR[state]
+    : EPISTEMIC_TAU_DESCRIPTORS_PT_BR.INDETERMINATE;
+}
+
+/**
+ * Constrói um `EpistemicTauRecord` fail-closed.
+ * Impede promover para `VERIFICADO` quando `provenance.cryptographicallyVerified !== true`,
+ * rebaixando automaticamente para `INDETERMINATE`.
+ */
+export function createEpistemicTauRecord(params: {
+  readonly state: EpistemicTauState;
+  readonly justificationPtBr?: string | null;
+  readonly provenance: EpistemicTauProvenance;
+}): EpistemicTauRecord {
+  const effectiveState: EpistemicTauState =
+    params.state === 'VERIFICADO' && !params.provenance.cryptographicallyVerified
+      ? 'INDETERMINATE'
+      : params.state;
+  const descriptor = resolveEpistemicTauDescriptor(effectiveState);
+  const trimmedJustification = params.justificationPtBr?.trim();
+
+  return {
+    state: effectiveState,
+    labelPtBr: descriptor.labelPtBr,
+    justificationPtBr:
+      trimmedJustification && trimmedJustification.length > 0
+        ? trimmedJustification
+        : descriptor.summaryPtBr,
+    provenance: params.provenance,
+  };
+}
