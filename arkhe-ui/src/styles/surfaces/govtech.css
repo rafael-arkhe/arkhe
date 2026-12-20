@@ -614,7 +614,7 @@
 }
 
 .gov-filters > label:focus-within {
-  outline: 3px solid #7c3aed;
+  outline: 3px solid var(--arkhe-focus-ring);
   outline-offset: 2px;
 }
 

@@ -147,12 +147,21 @@ export function LoadingCards() {
   return (
     <div
       className="skeleton-grid"
+      data-loading-mode="structured"
       role="status"
       aria-label="Carregando documentos"
       aria-busy="true"
     >
-      <div className="skeleton-card" />
-      <div className="skeleton-card" />
+      <div className="skeleton-card" aria-hidden="true">
+        <span className="arkhe-skeleton-line arkhe-skeleton-line--title" />
+        <span className="arkhe-skeleton-line" />
+        <span className="arkhe-skeleton-line arkhe-skeleton-line--short" />
+      </div>
+      <div className="skeleton-card" aria-hidden="true">
+        <span className="arkhe-skeleton-line arkhe-skeleton-line--title" />
+        <span className="arkhe-skeleton-line" />
+        <span className="arkhe-skeleton-line arkhe-skeleton-line--short" />
+      </div>
     </div>
   );
 }
