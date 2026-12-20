@@ -79,7 +79,11 @@ pub fn pca_concept_coverage(
                 count += 1;
             }
         }
-        let avg = if count > 0 { sum_sim / count as f64 } else { 0.0 };
+        let avg = if count > 0 {
+            sum_sim / count as f64
+        } else {
+            0.0
+        };
         concept_similarities.push((concepts[i].clone(), avg));
     }
 

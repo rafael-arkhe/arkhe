@@ -141,7 +141,10 @@ impl PottsModel {
 
     fn check_pos(&self, i: usize) -> Result<(), PottsError> {
         if i >= self.n {
-            Err(PottsError::PositionOutOfRange { index: i, n: self.n })
+            Err(PottsError::PositionOutOfRange {
+                index: i,
+                n: self.n,
+            })
         } else {
             Ok(())
         }
@@ -149,7 +152,10 @@ impl PottsModel {
 
     fn check_state(&self, a: usize) -> Result<(), PottsError> {
         if a >= self.q {
-            Err(PottsError::StateOutOfRange { state: a, q: self.q })
+            Err(PottsError::StateOutOfRange {
+                state: a,
+                q: self.q,
+            })
         } else {
             Ok(())
         }
@@ -193,7 +199,10 @@ impl PottsModel {
         // Canonicalize to i < j, swapping the state pair to match.
         let (i, j, a, b) = if i < j { (i, j, a, b) } else { (j, i, b, a) };
         let q = self.q;
-        let mat = self.couplings.entry((i, j)).or_insert_with(|| vec![0.0; q * q]);
+        let mat = self
+            .couplings
+            .entry((i, j))
+            .or_insert_with(|| vec![0.0; q * q]);
         mat[a * q + b] += value;
         Ok(())
     }
@@ -647,8 +656,7 @@ mod tests {
         let map_p = m.probability(&map_cfg, 1.3).unwrap();
 
         m.for_each_config(|cfg| {
-            let p = (-1.3 * m.energy_unchecked(cfg)).exp()
-                / m.partition_function(1.3).unwrap();
+            let p = (-1.3 * m.energy_unchecked(cfg)).exp() / m.partition_function(1.3).unwrap();
             assert!(p <= map_p + 1e-9);
         });
     }
@@ -722,7 +730,10 @@ mod tests {
         );
         assert_eq!(
             m.energy(&[0, 0, 0]),
-            Err(PottsError::BadLength { got: 3, expected: 2 })
+            Err(PottsError::BadLength {
+                got: 3,
+                expected: 2
+            })
         );
     }
 }

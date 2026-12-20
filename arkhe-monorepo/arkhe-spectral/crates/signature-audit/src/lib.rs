@@ -17,7 +17,11 @@ pub fn audit_signature_consistency(
     let svd = sigs.clone().svd(true, true);
     let s_max = svd.singular_values.max();
     let s_min = svd.singular_values.min();
-    let cond = if s_min > 1e-12 { s_max / s_min } else { f64::INFINITY };
+    let cond = if s_min > 1e-12 {
+        s_max / s_min
+    } else {
+        f64::INFINITY
+    };
 
     match svd.solve(msgs, 1e-10) {
         Ok(x) => {

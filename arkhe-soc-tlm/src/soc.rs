@@ -27,7 +27,13 @@ impl ArkheSoc {
             weights: [100; DOMAIN_NODES],
         }
         .hash();
-        Self { memory, weights: [100; DOMAIN_NODES], counters: PerfCounters::default(), session_id, proof_hash }
+        Self {
+            memory,
+            weights: [100; DOMAIN_NODES],
+            counters: PerfCounters::default(),
+            session_id,
+            proof_hash,
+        }
     }
 
     pub fn session_id(&self) -> [u8; 16] {

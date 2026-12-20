@@ -9,8 +9,8 @@
 //! solver não separa o autoespaço de λ₂ do de λ₁=0 e devolve lixo. Por isso a
 //! API só expõe `fiedler_vector` quando UNIQUE **e** RELIABLE.
 
-use nalgebra::{DMatrix, DVector, SymmetricEigen};
 use crate::error::SpectralError;
+use nalgebra::{DMatrix, DVector, SymmetricEigen};
 
 const EIGENVALUE_REL_TOL: f64 = 1e-9;
 /// Fator empírico: abaixo deste múltiplo de `ε_mach · λ_max`, o Fiedler não é confiável.

@@ -58,7 +58,8 @@ async fn drive(
 
 #[tokio::test]
 async fn pipeline_passes_and_verifies() {
-    let (state, commands) = drive(Arc::new(MockRunner::passing()), vec![discovery("HYP-001")]).await;
+    let (state, commands) =
+        drive(Arc::new(MockRunner::passing()), vec![discovery("HYP-001")]).await;
 
     assert_eq!(state.status_of("HYP-001"), Some(HypothesisStatus::Verified));
     assert_eq!(state.verified_count(), 1);
@@ -119,7 +120,9 @@ async fn bridge_error_marks_errored_and_shows_error() {
 async fn unparseable_solver_output_errors() {
     // Solver returns 200-OK garbage with no VERDICT line.
     let (state, commands) = drive(
-        Arc::new(MockRunner::with_output(Ok("garbage, no verdict".to_string()))),
+        Arc::new(MockRunner::with_output(Ok(
+            "garbage, no verdict".to_string()
+        ))),
         vec![discovery("HYP-004")],
     )
     .await;
@@ -177,10 +180,7 @@ async fn out_of_band_result_is_folded_in() {
     let (state, commands) = drive(Arc::new(MockRunner::passing()), events).await;
 
     // The later out-of-band failing result wins.
-    assert_eq!(
-        state.status_of("HYP-OOB"),
-        Some(HypothesisStatus::Rejected)
-    );
+    assert_eq!(state.status_of("HYP-OOB"), Some(HypothesisStatus::Rejected));
     assert_eq!(state.results.len(), 2);
     assert_eq!(commands.len(), 2);
     assert!(matches!(

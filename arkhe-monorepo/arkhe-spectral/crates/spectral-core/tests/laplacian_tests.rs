@@ -51,21 +51,33 @@ fn test_severe_bottleneck_api_reflects_numerical_reality() {
         "λ₂ = {} deveria ser pequeno para ε=1e-9",
         a.algebraic_connectivity
     );
-    assert!(a.is_fiedler_unique,
-            "λ₂ é simples mas foi classificado degenerado (gap={})",
-            a.spectral_gap);
+    assert!(
+        a.is_fiedler_unique,
+        "λ₂ é simples mas foi classificado degenerado (gap={})",
+        a.spectral_gap
+    );
     // CHAVE: is_fiedler_reliable=false → fiedler_vector deve ser None
-    assert!(!a.is_fiedler_reliable,
-            "λ₂ = {} não deveria ser confiável para ε=1e-9",
-            a.algebraic_connectivity);
-    assert!(a.fiedler_vector.is_none(),
-            "Fiedler vector deve ser None quando não confiável");
+    assert!(
+        !a.is_fiedler_reliable,
+        "λ₂ = {} não deveria ser confiável para ε=1e-9",
+        a.algebraic_connectivity
+    );
+    assert!(
+        a.fiedler_vector.is_none(),
+        "Fiedler vector deve ser None quando não confiável"
+    );
     // O gap existe, mas o solver não consegue distinguir o autoespaço
-    assert!(a.lambda_2_multiplicity == 1,
-            "λ₂ deveria ter multiplicidade 1");
+    assert!(
+        a.lambda_2_multiplicity == 1,
+        "λ₂ deveria ter multiplicidade 1"
+    );
     // check_dag_health deve dar o aviso correto de não-confiabilidade
-    assert!(check_dag_health(&a, 0.05).unwrap().contains("confiabilidade"),
-            "Mensagem deveria mencionar confiabilidade numérica");
+    assert!(
+        check_dag_health(&a, 0.05)
+            .unwrap()
+            .contains("confiabilidade"),
+        "Mensagem deveria mencionar confiabilidade numérica"
+    );
 }
 
 /// REGIME CONFIÁVEL: dumbbell ε=1e-6 → λ₂ > κ·ε_mach·λ_max → Some.
@@ -84,22 +96,32 @@ fn test_bottleneck_eps_1e_6_still_reliable() {
     let a = analyze_laplacian(&lap).unwrap();
 
     // λ₂ ainda pequeno mas acima do limiar numérico
-    assert!(a.algebraic_connectivity < 1e-6,
-            "λ₂ = {} deveria ser pequeno", a.algebraic_connectivity);
+    assert!(
+        a.algebraic_connectivity < 1e-6,
+        "λ₂ = {} deveria ser pequeno",
+        a.algebraic_connectivity
+    );
     assert!(a.is_fiedler_unique);
-    assert!(a.is_fiedler_reliable,
-            "λ₂ = {} deveria ser confiável para ε=1e-6",
-            a.algebraic_connectivity);
-    assert!(a.fiedler_vector.is_some(),
-            "Fiedler vector deve ser Some quando único e confiável");
+    assert!(
+        a.is_fiedler_reliable,
+        "λ₂ = {} deveria ser confiável para ε=1e-6",
+        a.algebraic_connectivity
+    );
+    assert!(
+        a.fiedler_vector.is_some(),
+        "Fiedler vector deve ser Some quando único e confiável"
+    );
     // Partição deve separar as duas cliques corretamente
     let (g0, g1) = fiedler_partition(&a).unwrap();
     assert_eq!(g0.len() + g1.len(), 6);
     let left: std::collections::HashSet<usize> = [0, 1, 2].into_iter().collect();
     let right: std::collections::HashSet<usize> = [3, 4, 5].into_iter().collect();
     let got_left: std::collections::HashSet<usize> = g0.into_iter().collect();
-    assert!(got_left == left || got_left == right,
-            "Partição {:?} não separa as cliques", got_left);
+    assert!(
+        got_left == left || got_left == right,
+        "Partição {:?} não separa as cliques",
+        got_left
+    );
 }
 
 /// THEOREM: grafo desconexo → λ₂ ≈ 0.

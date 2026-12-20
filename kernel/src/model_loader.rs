@@ -2,7 +2,7 @@
 // ARKHE Model Loader — Kernel Module
 // ============================================================================
 
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Debug)]
