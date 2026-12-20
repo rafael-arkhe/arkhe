@@ -32,4 +32,25 @@
   --color-fail: var(--arkhe-fail);
   --color-inconclusive: var(--arkhe-inconclusive);
   --shadow: var(--arkhe-shadow-card);
+
+  /* Craft calibrado: movimento contido e hierarquia de elevação sem glows ornamentais */
+  --motion-duration-instant: 90ms;
+  --motion-duration-fast: 140ms;
+  --motion-duration-base: 180ms;
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-tactile: cubic-bezier(0.25, 1, 0.5, 1);
+  --motion-press-scale: 0.985;
+
+  --elevation-flat: none;
+  --elevation-surface: var(--arkhe-shadow-sm);
+  --elevation-raised: var(--arkhe-shadow-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-instant: 0.01ms;
+    --motion-duration-fast: 0.01ms;
+    --motion-duration-base: 0.01ms;
+    --motion-press-scale: 1;
+  }
 }

@@ -58,4 +58,10 @@
   /* raios */
   --radius-control: var(--arkhe-radius-sm, 0.375rem);
   --radius-panel: var(--arkhe-radius-lg, 0.75rem);
+
+  /* movimento e elevação calibrados */
+  --ease-standard: var(--motion-ease-standard);
+  --ease-tactile: var(--motion-ease-tactile);
+  --shadow-surface: var(--elevation-surface);
+  --shadow-raised: var(--elevation-raised);
 }
