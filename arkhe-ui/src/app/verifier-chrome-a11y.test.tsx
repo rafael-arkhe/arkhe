@@ -265,7 +265,7 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       },
     );
 
-    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link, disclosure trigger, GGUF sidebar clear button, and parity trigger with SC 1.4.13 hover bridge', () => {
+    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link, disclosure triggers, and GGUF sidebar clear button', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
       const desktopBlocks = parseCssBlocks(DESKTOP_CSS);
       const linkBlock = verifierBlocks.find((b) => b.selector === '.ovb-diag-code--link');
@@ -274,9 +274,6 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       );
       const parityTriggerBlock = verifierBlocks.find(
         (b) => b.selector === '.ovb-trust-root-strip__parity-trigger',
-      );
-      const parityTooltipBridgeBlock = verifierBlocks.find(
-        (b) => b.selector === '.ovb-trust-root-strip__parity-tooltip::before',
       );
       const verifierClearBtn = verifierBlocks.find(
         (b) => b.selector === '.gguf-sidebar__clear-btn',
@@ -289,13 +286,8 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
       expect(parityTriggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(parityTriggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
-      expect(parityTooltipBridgeBlock).toBeDefined();
-      expect(parityTooltipBridgeBlock?.body).toMatch(/content:\s*['"]['"]/);
-      expect(parityTooltipBridgeBlock?.body).toMatch(/position:\s*absolute/);
-      expect(parityTooltipBridgeBlock?.body).toMatch(/top:\s*(?:calc\()?-0\.375rem/);
-      expect(parityTooltipBridgeBlock?.body).toMatch(/height:\s*(?:calc\()?0\.375rem/);
-      expect(parityTooltipBridgeBlock?.body).toMatch(/left:\s*0/);
-      expect(parityTooltipBridgeBlock?.body).toMatch(/right:\s*0/);
+      expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__parity--dismissed\b/);
+      expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__parity[^,{]*:hover/);
       expect(verifierClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(verifierClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
       expect(desktopClearBtn?.body).toMatch(/min-height:\s*1\.5rem/);
