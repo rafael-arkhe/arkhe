@@ -427,6 +427,8 @@ export function OfflineReplicationVerifier({
           data-testid="offline-replication-result"
           data-tau={result.tau}
           data-promotion-blocked={String(result.promotionBlocked)}
+          role={result.valid ? 'status' : undefined}
+          aria-live={result.valid ? 'polite' : undefined}
         >
           <div className="ovb-header__row">
             <Badge

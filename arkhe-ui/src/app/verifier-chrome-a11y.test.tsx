@@ -287,6 +287,24 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(desktopClearBtn?.body).toMatch(/min-width:\s*1\.5rem/);
     });
 
+    it('styles .app-chamber__field input with --border-control, min-height >= 1.5rem, and :focus-visible in verifier.css (WCAG 2.2 SC 1.4.11 & SC 2.5.8)', () => {
+      const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const inputBlock = verifierBlocks.find((b) => b.selector === '.app-chamber__field input');
+      const focusBlock = verifierBlocks.find(
+        (b) => b.selector === '.app-chamber__field input:focus-visible',
+      );
+
+      expect(inputBlock).toBeDefined();
+      expect(inputBlock?.body).toMatch(/border:\s*1px\s+solid\s+var\(\s*--border-control\s*\)/);
+
+      const minHeightMatch = /min-height:\s*([0-9]+(?:\.[0-9]+)?)rem/.exec(inputBlock?.body ?? '');
+      expect(minHeightMatch).not.toBeNull();
+      expect(Number(minHeightMatch?.[1])).toBeGreaterThanOrEqual(1.5);
+
+      expect(focusBlock).toBeDefined();
+      expect(focusBlock?.body).toMatch(/outline:\s*2px\s+solid\s+var\(\s*--focus-ring\s*\)/);
+    });
+
     it('forbids opacity dimming on stale/overridden cards in verifier.css and desktop.css and removes bespoke trust-root/reverify button classes from verifier.css', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
       const desktopBlocks = parseCssBlocks(DESKTOP_CSS);
