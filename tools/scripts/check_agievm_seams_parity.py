@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 INDUCTIVE_REASON_CODE_RE = re.compile(
@@ -96,6 +97,80 @@ OBSOLETE_ACTION_GATE_CITATIONS = (
 SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
+
+
+@dataclass(frozen=True)
+class BenchmarkAgnosticTransitionCheck:
+    """Contrato estrutural para garantir transições formais agnósticas a benchmarks.
+
+    Define os padrões proibidos em definições de transição (`def`/`match`/`if`) e o
+    escopo de exclusão explícito para fixtures de exemplo (`private def sample*` e `example`).
+    """
+
+    forbidden_identifier_patterns: tuple[re.Pattern[str], ...]
+    forbidden_literal_patterns: tuple[re.Pattern[str], ...]
+    branch_construct_patterns: tuple[re.Pattern[str], ...]
+    excluded_declaration_patterns: tuple[re.Pattern[str], ...]
+
+    @classmethod
+    def default(cls) -> BenchmarkAgnosticTransitionCheck:
+        """Retorna a especificação padrão para os módulos formais `AgievmSeams`."""
+        return cls(
+            forbidden_identifier_patterns=(
+                re.compile(r"\bbenchmark_id\b"),
+                re.compile(r"\bbenchmarkId\b"),
+                re.compile(r"\bsuite_id\b"),
+                re.compile(r"\bsuiteId\b"),
+                re.compile(r"\bbenchmark_name\b"),
+                re.compile(r"\bbenchmarkName\b"),
+                re.compile(r"\bbenchmark_suite\b"),
+                re.compile(r"\bbenchmarkSuite\b"),
+                re.compile(r"\beval_benchmark\b"),
+                re.compile(r"\bevalBenchmark\b"),
+                re.compile(r"\btask_benchmark\b"),
+                re.compile(r"\btaskBenchmark\b"),
+            ),
+            forbidden_literal_patterns=(
+                re.compile(
+                    r'"[^"]*\b(?:'
+                    r"arc[-_]agi(?:[-_][0-9]+)?|"
+                    r"swe[-_]bench(?:[-_a-z0-9]*)?|"
+                    r"mmlu(?:[-_a-z0-9]*)?|"
+                    r"gsm8k|"
+                    r"human[-_]?eval|"
+                    r"gpqa|"
+                    r"big[-_]?bench|"
+                    r"hellaswag|"
+                    r"livebench|"
+                    r"cognition[-_]bench|"
+                    r"osworld|"
+                    r"webarena|"
+                    r"tau[-_]bench|"
+                    r"math[-_]500|"
+                    r"gaia"
+                    r')\b[^"]*"',
+                    re.IGNORECASE,
+                ),
+            ),
+            branch_construct_patterns=(
+                re.compile(r"\bif\b.*?\bthen\b", re.DOTALL),
+                re.compile(r"\bmatch\b.*?\bwith\b", re.DOTALL),
+            ),
+            excluded_declaration_patterns=(
+                re.compile(r"^private\s+def\s+sample[A-Za-z0-9_]*\b"),
+                re.compile(r"^example\b"),
+            ),
+        )
+
+    def is_excluded_declaration(self, declaration_block: str) -> bool:
+        """Retorna `True` se a declaração pertencer ao escopo excluído de fixtures de exemplo."""
+        header = declaration_block.lstrip()
+        return any(
+            pattern.search(header) is not None for pattern in self.excluded_declaration_patterns
+        )
+
+
+DEFAULT_BENCHMARK_AGNOSTIC_CHECK = BenchmarkAgnosticTransitionCheck.default()
 
 
 def strip_lean_comments(source: str) -> str:
