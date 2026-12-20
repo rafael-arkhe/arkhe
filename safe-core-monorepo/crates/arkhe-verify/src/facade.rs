@@ -46,8 +46,8 @@ use arkhe_verify_wasm::{
 };
 
 use crate::report::{
-    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
-    SignatureReport,
+    Blake3Report, CalibratedAbstentionProof, ConsistencyReport, GoalConflictAbstentionReport,
+    InclusionReport, QuorumReport, SetReport, Sha256Report, SignatureReport, VerificationVerdict,
 };
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
@@ -483,6 +483,30 @@ pub fn tamper_ovb_receipt_byte(
     receipt_index: usize,
 ) -> Result<Vec<u8>, VerifyError> {
     arkhe_verify_wasm::tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index)
+}
+
+/// Verifica se um conflito de objetivos em tempo real está acompanhado de um
+/// certificado formal válido de abstenção calibrada ([`CalibratedAbstentionProof`]).
+///
+/// Política *fail-closed*: sob conflito de objetivos (`goal_conflict == true`),
+/// qualquer tentativa de aprovação sem prova válida retorna `ok: false` com erro
+/// explícito e [`VerificationVerdict::Rejected`], sem fallback de sucesso parcial.
+#[must_use]
+pub fn verify_goal_conflict_abstention(
+    goal_conflict: bool,
+    proof: Option<&CalibratedAbstentionProof>,
+) -> GoalConflictAbstentionReport {
+    let _ = proof;
+    let reason =
+        "validação de abstenção calibrada pendente de implementação (fail-closed)".to_string();
+    GoalConflictAbstentionReport {
+        ok: false,
+        goal_conflict,
+        verdict: VerificationVerdict::Rejected {
+            reason: reason.clone(),
+        },
+        error: Some(reason),
+    }
 }
 
 #[cfg(test)]
