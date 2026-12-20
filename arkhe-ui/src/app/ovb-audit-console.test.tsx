@@ -626,6 +626,7 @@ describe('Tabbed OVB Audit Console', () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:diagnostic-bundle');
+    await waitForCondition(() => exportBtn?.getAttribute('data-exported') === 'true');
     expect(exportBtn?.getAttribute('data-exported')).toBe('true');
     expect(exportBtn?.textContent).toContain('Diagnóstico exportado e copiado');
 

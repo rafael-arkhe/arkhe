@@ -221,17 +221,42 @@ export function OvbAuditConsole({
   }, [report]);
 
   const copyToClipboard = useCallback(
-    (key: string, value: string, announcementLabel?: string) => {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(value).catch(() => undefined);
+    async (key: string, value: string, announcementLabel?: string) => {
+      const clearCopyTimer = () => {
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      };
+
+      const handleCopyFailure = () => {
+        clearCopyTimer();
+        setCopiedKey(null);
+        announce(
+          announcementLabel
+            ? catalog.app.ovb.copyErrorAnnouncement(announcementLabel)
+            : catalog.app.ovb.copyFailedAnnouncement,
+          'assertive',
+        );
+      };
+
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        handleCopyFailure();
+        return;
       }
+
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch {
+        handleCopyFailure();
+        return;
+      }
+
       setCopiedKey(key);
       if (announcementLabel) {
         announce(catalog.app.ovb.copiedAnnouncement(announcementLabel), 'polite');
       }
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
+      clearCopyTimer();
       copyTimerRef.current = setTimeout(() => {
         setCopiedKey((current) => (current === key ? null : current));
       }, 1500);
