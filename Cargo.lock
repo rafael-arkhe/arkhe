@@ -531,6 +531,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-btc-crypto"
+version = "0.1.0"
+dependencies = [
+ "bdk_message_signer",
+ "bdk_wallet",
+ "bitcoin",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "arkhe-buzz-bridge"
 version = "0.1.0"
 dependencies = [
@@ -592,16 +602,6 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arkhe-crypto"
-version = "0.1.0"
-dependencies = [
- "bdk_message_signer",
- "bdk_wallet",
- "bitcoin",
  "thiserror 2.0.21",
 ]
 

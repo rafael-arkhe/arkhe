@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "description": "Manifesto canônico de base confiável (trusted base) e lista fechada de axiomas permitidos para auditoria automática em CI dos pacotes Lean 4 `lean-llm-agi` e `lean-ethereum`.",
+  "allowed_axioms": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "packages": {
+    "lean-llm-agi": {
+      "lean_kernel": "leanprover/lean4:v4.32.0",
+      "lean_toolchain": {
+        "path": "lean-llm-agi/lean-toolchain",
+        "expected": "leanprover/lean4:v4.32.0",
+        "sha256": "2773c517aa90b66ea8a2c52bddddf84393157797f8341be0df45294fff7fd32e"
+      },
+      "lake_manifest": {
+        "path": "lean-llm-agi/lake-manifest.json",
+        "sha256": "9819949e8b0f2aeebfd0b4c578ce7d39492e8bb073dacd2cb3f19746c34cb055"
+      },
+      "allowed_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "residual_assumptions": [
+        "O kernel de verificação do Lean 4 (v4.32.0), o runtime C/LLVM e as bibliotecas do sistema operacional usadas para executar o verificador e compilar libllm__agi_AGIKernel.so estão fora do escopo formalmente provado.",
+        "A fronteira FFI (agi_validators.h, bindings ctypes em Python e arkhe-agi-lean-bridge em Rust), bem como a sincronização de parâmetros em agi_params.json, dependem de validação diferencial e testes de paridade de vetores.",
+        "As dependências externas fixadas em lean-llm-agi/lake-manifest.json (mathlib4 e dependências transitivas) integram a base de compilação confiável; caches pré-compilados .olean dependem da revisão fixada e da checagem de ambiente do kernel Lean."
+      ]
+    },
+    "lean-ethereum": {
+      "lean_kernel": "leanprover/lean4:v4.32.0",
+      "lean_toolchain": {
+        "path": "lean-ethereum/lean-toolchain",
+        "expected": "leanprover/lean4:v4.32.0",
+        "sha256": "2773c517aa90b66ea8a2c52bddddf84393157797f8341be0df45294fff7fd32e"
+      },
+      "lake_manifest": {
+        "path": "lean-ethereum/lake-manifest.json",
+        "sha256": "25db07fb4c51fbeed7054c9c8fbd57810da3aa18065d6c1324bf9011c0d54abd"
+      },
+      "allowed_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "residual_assumptions": [
+        "O kernel de verificação do Lean 4 (v4.32.0) e a toolchain Lake estão fora do escopo formalmente provado.",
+        "O compilador Solidity (solc), a semântica de execução da EVM em Arbitrum/Ethereum, o transporte RPC/fork e a infraestrutura criptográfica de assinaturas on-chain permanecem fora do modelo formalizado em AgievmSeams e DistributedCommitProtocol.",
+        "A correspondência entre as ABIs registradas em lean-ethereum/agievm_manifest.json e os contratos publicados em rafael-arkhe/arkhe-chain depende da validação de SHA-256 do manifesto e da suíte check_agievm_seams_parity.py."
+      ]
+    }
+  }
+}

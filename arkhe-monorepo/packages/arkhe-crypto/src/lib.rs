@@ -1,4 +1,4 @@
-//! arkhe-crypto — DKG failure detection, hash security, BIP-322 verification.
+//! arkhe-btc-crypto — DKG failure detection, hash security, BIP-322 verification.
 //!
 //! Statutory note:
 //!   - `dkg` and `hash` are `[DEDUTIVO]` — pure logic, no external deps.
