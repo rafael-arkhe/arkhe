@@ -183,6 +183,15 @@ export const PT_PT: MessageCatalog = {
         oodHold: 'Bloqueado em OOD-HOLD: ações autónomas pausadas fora do envelope validado',
       },
     },
+    goalShiftParity: {
+      parityHeld: 'Paridade mantida',
+      frontierRegression: 'Regressão de fronteira sob mudança de objetivo',
+      baselineUnavailable: 'Baseline humano indisponível (fail-closed)',
+      revisionSummary: (revision: number, current: string, baseline: string) =>
+        `rev. ${revision} · atual ${current} vs baseline ${baseline}`,
+      baselineUnavailableDetail: (revision: number) =>
+        `rev. ${revision} · estado degradado sem baseline humano`,
+    },
   },
   primitives: {
     fileDropzone: {
