@@ -37,6 +37,7 @@ structure ModelEntry where
   weights_digest : String
   model : ChatModel
   proof_scheme_id : Option ProofSchemeId := none
+  refuted : Bool := false
 
 /-- Registro append-only de modelos e políticas de esquema de prova. -/
 structure ModelRegistry where
@@ -82,6 +83,20 @@ def ModelRegistry.resolveActive (registry : ModelRegistry) : Option ModelEntry :
   match registry.activeModelId with
   | none => none
   | some mid => registry.resolve mid
+
+/-- Verifica se `model_id` está marcado como refutado no `ModelRegistry`
+    (`ModelRegistry.isModelRefuted`, `ModelRegistry.sol:L357-L359`). -/
+def ModelRegistry.isModelRefuted (registry : ModelRegistry) (model_id : ModelId) : Bool :=
+  match registry.resolve model_id with
+  | none => false
+  | some entry => entry.refuted
+
+/-- Marca um modelo já registrado como refutado (`refuted := true`) preservando
+    o histórico de `entries` para auditoria determinística `replay()` S3. -/
+def ModelRegistry.refuteModel (registry : ModelRegistry) (model_id : ModelId) : ModelRegistry :=
+  { registry with
+    entries := registry.entries.map fun entry =>
+      if entry.model_id = model_id then { entry with refuted := true } else entry }
 
 /-- Registra um novo modelo em modo append-only (`_registerAppendOnly`).
     Se `model_id` já estiver registrado, mantém o registro inalterado (equivalente a revert). -/

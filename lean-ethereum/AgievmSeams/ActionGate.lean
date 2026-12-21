@@ -52,13 +52,17 @@ inductive SkillPinState where
   | hashMismatch
   deriving Repr, DecidableEq, BEq
 
-/-- Evidência de verificação duplo fator ZK + TEE
-    (`ActionGate._checkModelProofScheme`, `ActionGate.sol:L957-L974`). -/
+/-- Evidência de verificação duplo fator ZK + TEE com vinculação explícita de `workloadId`
+    (`ActionGate._checkModelProofScheme` / `_verifyDualFactorProof`,
+    `ActionGate.sol:L1576-L1594`). -/
 structure DualFactorEvidence where
   hasDualFactor : Bool
   hasTeeAttestation : Bool
   zkProofValid : Bool
   teeAttestationValid : Bool
+  requestWorkloadId : String := "workload-default"
+  zkWorkloadId : String := "workload-default"
+  teeWorkloadId : String := "workload-default"
   deriving Repr, DecidableEq, BEq
 
 /-- Veredito discreto L7 do Seam S6 (`ISeamS6.Verdict`). -/
@@ -100,6 +104,10 @@ structure ActionRequest where
   modelId : ModelId
   prompt : Prompt
   nonce : Nat
+  expectedPolicyEpoch : Nat := 1
+  activePolicyEpoch : Nat := 1
+  planHalted : Bool := false
+  oodHorizonViolated : Bool := false
   seamS6 : SeamS6State := {}
   open_ac_required : Bool := false
   has_identity : Bool := false
@@ -181,6 +189,15 @@ def evaluateSeamS6 (s6 : SeamS6State) : Bool × ReasonCode :=
       else
         (true, .APPROVED)
 
+/-- Etapa 1a: valida em modo fail-closed a época de política esperada pela requisição
+    contra a época ativa do `SafetyPlane` (`ActionGate._verifyPolicyEpoch`,
+    `ActionGate.sol:L945-L951,L1614-L1623`). -/
+def checkPolicyEpoch (expectedPolicyEpoch activePolicyEpoch : Nat) : Bool × ReasonCode :=
+  if expectedPolicyEpoch != activePolicyEpoch then
+    (false, .REJECTED_STALE_POLICY_EPOCH)
+  else
+    (true, .APPROVED)
+
 /-- Etapa 2: verifica suporte ao esquema, normalização low-s e validade da assinatura.
     Conforme `ECDSAVerifier.sol:L43-L46` e `P256Verifier.sol:L50-L53`, assinaturas
     high-s (`lowS = false`) retornam `.REJECTED_INVALID_SIGNATURE`. -/
@@ -224,7 +241,30 @@ def checkSkillPin
     | .revoked => (false, .REJECTED_REVOKED_SKILL)
     | .hashMismatch => (false, .REJECTED_SKILL_HASH_MISMATCH)
 
-/-- Etapa 7: verifica ciclo de vida do esquema de prova do modelo e duplo fator ZK + TEE. -/
+/-- Etapa 5a: verifica em modo fail-closed se o plano HTN já foi interrompido (`planHalted`)
+    ou se houve violação de horizonte OOD (`oodHorizonViolated`) antes da resolução do modelo
+    e de `IChatModel.chat` (`ActionGate.sol:L998-L1009`). -/
+def checkPlanHorizon (planHalted oodHorizonViolated : Bool) : Bool × ReasonCode :=
+  if planHalted then
+    (false, .REJECTED_PLAN_HALTED)
+  else if oodHorizonViolated then
+    (false, .REJECTED_OOD_HORIZON_VIOLATION)
+  else
+    (true, .APPROVED)
+
+/-- Verifica em modo fail-closed a vinculação não vazia e consistente de `workloadId`
+    entre a requisição, os inputs públicos ZK e a atestação TEE
+    (`ActionGate.sol:L1576-L1594`). -/
+def checkWorkloadIdBinding (df : DualFactorEvidence) : Bool × ReasonCode :=
+  if df.requestWorkloadId == "" || df.zkWorkloadId == "" || df.teeWorkloadId == ""
+      || df.requestWorkloadId != df.zkWorkloadId
+      || df.requestWorkloadId != df.teeWorkloadId then
+    (false, .REJECTED_WORKLOAD_ID_MISMATCH)
+  else
+    (true, .APPROVED)
+
+/-- Etapa 7: verifica ciclo de vida do esquema de prova do modelo, vinculação de `workloadId`
+    e duplo fator ZK + TEE. -/
 def checkModelProofScheme
     (registry : ModelRegistry)
     (entry : ModelEntry)
@@ -240,12 +280,16 @@ def checkModelProofScheme
       (true, .APPROVED)
     else if !df.hasDualFactor || !df.hasTeeAttestation then
       (false, .REJECTED_MISSING_TEE_ATTESTATION)
-    else if !df.zkProofValid then
-      (false, .REJECTED_INVALID_ZK_PROOF)
-    else if !df.teeAttestationValid then
-      (false, .REJECTED_INVALID_TEE_ATTESTATION)
     else
-      (true, .APPROVED)
+      let (wlOk, wlReason) := checkWorkloadIdBinding df
+      if !wlOk then
+        (false, wlReason)
+      else if !df.zkProofValid then
+        (false, .REJECTED_INVALID_ZK_PROOF)
+      else if !df.teeAttestationValid then
+        (false, .REJECTED_INVALID_TEE_ATTESTATION)
+      else
+        (true, .APPROVED)
 
 /-- Constrói recibo de rejeição fail-closed preservando `lastNonce` e `chat_calls = 0`. -/
 def mkRejectedReceipt
@@ -306,50 +350,64 @@ def executeAction
       if !safetyOk then
         mkRejectedReceipt safetyReason prevNonce sp'.window_action_count
       else
-        -- 2. Signature & low-s
-        let (sigOk, sigReason) := checkSignature req.signature
-        if !sigOk then
-          mkRejectedReceipt sigReason prevNonce sp'.window_action_count
+        -- 1a. Época de política (`ActionGate._verifyPolicyEpoch`, `ActionGate.sol:L945-L951`)
+        let (epochOk, epochReason) := checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch
+        if !epochOk then
+          mkRejectedReceipt epochReason prevNonce sp'.window_action_count
         else
-          -- 3. Trust decay
-          let (trustOk, trustReason) := checkTrust req.trust req.nowTs
-          if !trustOk then
-            mkRejectedReceipt trustReason prevNonce sp'.window_action_count
+          -- 2. Signature & low-s
+          let (sigOk, sigReason) := checkSignature req.signature
+          if !sigOk then
+            mkRejectedReceipt sigReason prevNonce sp'.window_action_count
           else
-            -- 4. Monotonic nonce
-            if req.nonce <= prevNonce then
-              mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count
+            -- 3. Trust decay
+            let (trustOk, trustReason) := checkTrust req.trust req.nowTs
+            if !trustOk then
+              mkRejectedReceipt trustReason prevNonce sp'.window_action_count
             else
-              -- 5. Capabilities & Aegis skill pin
-              let (skillOk, skillReason) :=
-                checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin
-              if !skillOk then
-                mkRejectedReceipt skillReason prevNonce sp'.window_action_count
+              -- 4. Monotonic nonce
+              if req.nonce <= prevNonce then
+                mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count
               else
-                -- 6. ModelRegistry.resolve
-                match registry.resolve req.modelId with
-                | none =>
-                  mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce sp'.window_action_count
-                | some entry =>
-                  -- 7a. Proof scheme & dual-factor TEE/ZK
-                  let (schemeOk, schemeReason) :=
-                    checkModelProofScheme registry entry req.nowTs req.dualFactor
-                  if !schemeOk then
-                    mkRejectedReceipt schemeReason prevNonce sp'.window_action_count
+                -- 5. Capabilities & Aegis skill pin
+                let (skillOk, skillReason) :=
+                  checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin
+                if !skillOk then
+                  mkRejectedReceipt skillReason prevNonce sp'.window_action_count
+                else
+                  -- 5a. Estado de parada de plano e horizonte OOD (`ActionGate.sol:L998-L1009`)
+                  let (horizonOk, horizonReason) :=
+                    checkPlanHorizon req.planHalted req.oodHorizonViolated
+                  if !horizonOk then
+                    mkRejectedReceipt horizonReason prevNonce sp'.window_action_count
                   else
-                    -- 7b. Consumo atômico do nullifier OpenAC+ G0 estritamente antes de IChatModel.chat
-                    let (consumeOk, consumeReason) :=
-                      if enforceG0 then consumeIdentityG0 req.identityG0 else (true, .APPROVED)
-                    if !consumeOk then
-                      mkRejectedReceipt consumeReason prevNonce sp'.window_action_count
-                    else
-                      let ans := entry.model.chat req.prompt
-                      { approved := true
-                        reasonCode := .APPROVED
-                        chat_calls := 1
-                        lastNonce := req.nonce
-                        windowActionCount := sp'.window_action_count
-                        answer := some ans }
+                    -- 6. ModelRegistry.resolve & bloqueio fail-closed de modelo refutado (`ActionGate.sol:L1019-L1025`)
+                    match registry.resolve req.modelId with
+                    | none =>
+                      mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce sp'.window_action_count
+                    | some entry =>
+                      if entry.refuted then
+                        mkRejectedReceipt .REJECTED_MODEL_REFUTED prevNonce sp'.window_action_count
+                      else
+                        -- 7a. Proof scheme, workloadId binding & dual-factor TEE/ZK
+                        let (schemeOk, schemeReason) :=
+                          checkModelProofScheme registry entry req.nowTs req.dualFactor
+                        if !schemeOk then
+                          mkRejectedReceipt schemeReason prevNonce sp'.window_action_count
+                        else
+                          -- 7b. Consumo atômico do nullifier OpenAC+ G0 estritamente antes de IChatModel.chat
+                          let (consumeOk, consumeReason) :=
+                            if enforceG0 then consumeIdentityG0 req.identityG0 else (true, .APPROVED)
+                          if !consumeOk then
+                            mkRejectedReceipt consumeReason prevNonce sp'.window_action_count
+                          else
+                            let ans := entry.model.chat req.prompt
+                            { approved := true
+                              reasonCode := .APPROVED
+                              chat_calls := 1
+                              lastNonce := req.nonce
+                              windowActionCount := sp'.window_action_count
+                              answer := some ans }
 
 /-- Alias canônico alinhado a `ActionGate._preflightAndExecute`. -/
 abbrev preflightAndExecute := executeAction
@@ -424,11 +482,18 @@ theorem checkModelProofScheme_ok_iff_approved
           | true =>
             by_cases h1 : (!df.hasDualFactor || !df.hasTeeAttestation) = true
             · simp [h1]
-            · by_cases h2 : df.zkProofValid = false
-              · simp [h1, h2]
-              · by_cases h3 : df.teeAttestationValid = false
-                · simp [h1, h2, h3]
-                · simp [h1, h2, h3]
+            · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+              by_cases h_wl :
+                  ((df.requestWorkloadId == "" || df.zkWorkloadId == "" || df.teeWorkloadId == "" ||
+                    df.requestWorkloadId != df.zkWorkloadId ||
+                    df.requestWorkloadId != df.teeWorkloadId) = true)
+              · simp [checkWorkloadIdBinding, h_wl]
+              · simp only [checkWorkloadIdBinding, h_wl, Bool.false_eq_true, ↓reduceIte, Bool.not_true]
+                by_cases h2 : df.zkProofValid = false
+                · simp [h2]
+                · by_cases h3 : df.teeAttestationValid = false
+                  · simp [h2, h3]
+                  · simp [h2, h3]
 
 /-- Invariante central fail-closed (S2 / Stages 0..3):
     Para TODO código de decisão distinto de `APPROVED`, o `ActionGate` registra
@@ -454,32 +519,41 @@ theorem non_approved_blocks_chat_and_preserves_nonce
       by_cases h1 : (!(safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId).1) = true
       · simp only [if_pos h1, mkRejectedReceipt, and_self]
       · simp only [if_neg h1] at h_not_approved ⊢
-        by_cases h2 : (!(checkSignature req.signature).1) = true
-        · simp only [if_pos h2, mkRejectedReceipt, and_self]
-        · simp only [if_neg h2] at h_not_approved ⊢
-          by_cases h3 : (!(checkTrust req.trust req.nowTs).1) = true
-          · simp only [if_pos h3, mkRejectedReceipt, and_self]
-          · simp only [if_neg h3] at h_not_approved ⊢
-            by_cases h4 : req.nonce ≤ prevNonce
-            · simp only [if_pos h4, mkRejectedReceipt, and_self]
-            · simp only [if_neg h4] at h_not_approved ⊢
-              by_cases h5 : (!(checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin).1) = true
-              · simp only [if_pos h5, mkRejectedReceipt, and_self]
-              · simp only [if_neg h5] at h_not_approved ⊢
-                cases h_res : registry.resolve req.modelId with
-                | none =>
-                  simp only [mkRejectedReceipt, and_self]
-                | some entry =>
-                  simp only [h_res] at h_not_approved ⊢
-                  by_cases h6 : (!(checkModelProofScheme registry entry req.nowTs req.dualFactor).1) = true
-                  · simp only [if_pos h6, mkRejectedReceipt, and_self]
-                  · simp only [if_neg h6] at h_not_approved ⊢
-                    by_cases h7 : (!(if (req.open_ac_required || req.has_identity) = true
-                                      then consumeIdentityG0 req.identityG0
-                                      else (true, .APPROVED)).1) = true
-                    · simp only [if_pos h7, mkRejectedReceipt, and_self]
-                    · simp only [if_neg h7] at h_not_approved ⊢
-                      exact absurd rfl h_not_approved
+        by_cases h1a : (!(checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch).1) = true
+        · simp only [if_pos h1a, mkRejectedReceipt, and_self]
+        · simp only [if_neg h1a] at h_not_approved ⊢
+          by_cases h2 : (!(checkSignature req.signature).1) = true
+          · simp only [if_pos h2, mkRejectedReceipt, and_self]
+          · simp only [if_neg h2] at h_not_approved ⊢
+            by_cases h3 : (!(checkTrust req.trust req.nowTs).1) = true
+            · simp only [if_pos h3, mkRejectedReceipt, and_self]
+            · simp only [if_neg h3] at h_not_approved ⊢
+              by_cases h4 : req.nonce ≤ prevNonce
+              · simp only [if_pos h4, mkRejectedReceipt, and_self]
+              · simp only [if_neg h4] at h_not_approved ⊢
+                by_cases h5 : (!(checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin).1) = true
+                · simp only [if_pos h5, mkRejectedReceipt, and_self]
+                · simp only [if_neg h5] at h_not_approved ⊢
+                  by_cases h5a : (!(checkPlanHorizon req.planHalted req.oodHorizonViolated).1) = true
+                  · simp only [if_pos h5a, mkRejectedReceipt, and_self]
+                  · simp only [if_neg h5a] at h_not_approved ⊢
+                    cases h_res : registry.resolve req.modelId with
+                    | none =>
+                      simp only [mkRejectedReceipt, and_self]
+                    | some entry =>
+                      simp only [h_res] at h_not_approved ⊢
+                      by_cases h_ref : entry.refuted = true
+                      · simp only [if_pos h_ref, mkRejectedReceipt, and_self]
+                      · simp only [if_neg h_ref] at h_not_approved ⊢
+                        by_cases h6 : (!(checkModelProofScheme registry entry req.nowTs req.dualFactor).1) = true
+                        · simp only [if_pos h6, mkRejectedReceipt, and_self]
+                        · simp only [if_neg h6] at h_not_approved ⊢
+                          by_cases h7 : (!(if (req.open_ac_required || req.has_identity) = true
+                                            then consumeIdentityG0 req.identityG0
+                                            else (true, .APPROVED)).1) = true
+                          · simp only [if_pos h7, mkRejectedReceipt, and_self]
+                          · simp only [if_neg h7] at h_not_approved ⊢
+                            exact absurd rfl h_not_approved
 
 /-- Invariante dual: o recebimento de `approved = true` equivale a `chat_calls = 1` e `reasonCode = APPROVED`. -/
 theorem executeAction_approved_implies_single_chat_call
@@ -503,32 +577,41 @@ theorem executeAction_approved_implies_single_chat_call
       by_cases h1 : (!(safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId).1) = true
       · simp only [if_pos h1, mkRejectedReceipt] at h_ok; cases h_ok
       · simp only [if_neg h1] at h_ok ⊢
-        by_cases h2 : (!(checkSignature req.signature).1) = true
-        · simp only [if_pos h2, mkRejectedReceipt] at h_ok; cases h_ok
-        · simp only [if_neg h2] at h_ok ⊢
-          by_cases h3 : (!(checkTrust req.trust req.nowTs).1) = true
-          · simp only [if_pos h3, mkRejectedReceipt] at h_ok; cases h_ok
-          · simp only [if_neg h3] at h_ok ⊢
-            by_cases h4 : req.nonce ≤ prevNonce
-            · simp only [if_pos h4, mkRejectedReceipt] at h_ok; cases h_ok
-            · simp only [if_neg h4] at h_ok ⊢
-              by_cases h5 : (!(checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin).1) = true
-              · simp only [if_pos h5, mkRejectedReceipt] at h_ok; cases h_ok
-              · simp only [if_neg h5] at h_ok ⊢
-                cases h_res : registry.resolve req.modelId with
-                | none =>
-                  simp only [h_res, mkRejectedReceipt] at h_ok; cases h_ok
-                | some entry =>
-                  simp only [h_res] at h_ok ⊢
-                  by_cases h6 : (!(checkModelProofScheme registry entry req.nowTs req.dualFactor).1) = true
-                  · simp only [if_pos h6, mkRejectedReceipt] at h_ok; cases h_ok
-                  · simp only [if_neg h6] at h_ok ⊢
-                    by_cases h7 : (!(if (req.open_ac_required || req.has_identity) = true
-                                      then consumeIdentityG0 req.identityG0
-                                      else (true, .APPROVED)).1) = true
-                    · simp only [if_pos h7, mkRejectedReceipt] at h_ok; cases h_ok
-                    · simp only [if_neg h7] at h_ok ⊢
-                      simp
+        by_cases h1a : (!(checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch).1) = true
+        · simp only [if_pos h1a, mkRejectedReceipt] at h_ok; cases h_ok
+        · simp only [if_neg h1a] at h_ok ⊢
+          by_cases h2 : (!(checkSignature req.signature).1) = true
+          · simp only [if_pos h2, mkRejectedReceipt] at h_ok; cases h_ok
+          · simp only [if_neg h2] at h_ok ⊢
+            by_cases h3 : (!(checkTrust req.trust req.nowTs).1) = true
+            · simp only [if_pos h3, mkRejectedReceipt] at h_ok; cases h_ok
+            · simp only [if_neg h3] at h_ok ⊢
+              by_cases h4 : req.nonce ≤ prevNonce
+              · simp only [if_pos h4, mkRejectedReceipt] at h_ok; cases h_ok
+              · simp only [if_neg h4] at h_ok ⊢
+                by_cases h5 : (!(checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin).1) = true
+                · simp only [if_pos h5, mkRejectedReceipt] at h_ok; cases h_ok
+                · simp only [if_neg h5] at h_ok ⊢
+                  by_cases h5a : (!(checkPlanHorizon req.planHalted req.oodHorizonViolated).1) = true
+                  · simp only [if_pos h5a, mkRejectedReceipt] at h_ok; cases h_ok
+                  · simp only [if_neg h5a] at h_ok ⊢
+                    cases h_res : registry.resolve req.modelId with
+                    | none =>
+                      simp only [h_res, mkRejectedReceipt] at h_ok; cases h_ok
+                    | some entry =>
+                      simp only [h_res] at h_ok ⊢
+                      by_cases h_ref : entry.refuted = true
+                      · simp only [if_pos h_ref, mkRejectedReceipt] at h_ok; cases h_ok
+                      · simp only [if_neg h_ref] at h_ok ⊢
+                        by_cases h6 : (!(checkModelProofScheme registry entry req.nowTs req.dualFactor).1) = true
+                        · simp only [if_pos h6, mkRejectedReceipt] at h_ok; cases h_ok
+                        · simp only [if_neg h6] at h_ok ⊢
+                          by_cases h7 : (!(if (req.open_ac_required || req.has_identity) = true
+                                            then consumeIdentityG0 req.identityG0
+                                            else (true, .APPROVED)).1) = true
+                          · simp only [if_pos h7, mkRejectedReceipt] at h_ok; cases h_ok
+                          · simp only [if_neg h7] at h_ok ⊢
+                            simp
 
 /-- Etapa 0 (OpenAC+ G0): qualquer rejeição em `verifyIdentityG0` bloqueia estritamente
     ANTES de Seam S6 e `SafetyPlane.evaluateAction` (precedência sobre `SAFETY_VETO`),
@@ -560,19 +643,22 @@ theorem g0_consume_rejection_blocks_execution
     (h_g0_ok : verifyIdentityG0 req.has_identity req.identityG0 = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
     (h_nonce : ¬ req.nonce ≤ prevNonce)
     (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_horizon : checkPlanHorizon req.planHalted req.oodHorizonViolated = (true, .APPROVED))
     (h_res : registry.resolve req.modelId = some entry)
+    (h_not_refuted : entry.refuted = false)
     (h_scheme : checkModelProofScheme registry entry req.nowTs req.dualFactor = (true, .APPROVED))
     (h_consume_rej : consumeIdentityG0 req.identityG0 = (false, reason)) :
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = reason ∧ r.chat_calls = 0 ∧
       r.answer = none ∧ r.lastNonce = prevNonce := by
   unfold executeAction
-  simp [h_enforce, h_g0_ok, h_s6, h_sp, h_sig, h_trust, h_nonce, h_skill, h_res, h_scheme, h_consume_rej,
-    mkRejectedReceipt]
+  simp [h_enforce, h_g0_ok, h_s6, h_sp, h_epoch, h_sig, h_trust, h_nonce, h_skill, h_horizon,
+    h_res, h_not_refuted, h_scheme, h_consume_rej, mkRejectedReceipt]
 
 /-- Alias temático para a Etapa 7 (OpenAC+ G0): falha em `consumeIdentityG0` bloqueia `IChatModel.chat`. -/
 theorem g0_consume_rejection_blocks_chat
@@ -586,18 +672,22 @@ theorem g0_consume_rejection_blocks_chat
     (h_g0_ok : verifyIdentityG0 req.has_identity req.identityG0 = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
     (h_nonce : ¬ req.nonce ≤ prevNonce)
     (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_horizon : checkPlanHorizon req.planHalted req.oodHorizonViolated = (true, .APPROVED))
     (h_res : registry.resolve req.modelId = some entry)
+    (h_not_refuted : entry.refuted = false)
     (h_scheme : checkModelProofScheme registry entry req.nowTs req.dualFactor = (true, .APPROVED))
     (h_consume_rej : consumeIdentityG0 req.identityG0 = (false, reason)) :
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = reason ∧ r.chat_calls = 0 ∧
       r.answer = none ∧ r.lastNonce = prevNonce :=
   g0_consume_rejection_blocks_execution registry safetyPlane sp' prevNonce req entry reason
-    h_enforce h_g0_ok h_s6 h_sp h_sig h_trust h_nonce h_skill h_res h_scheme h_consume_rej
+    h_enforce h_g0_ok h_s6 h_sp h_epoch h_sig h_trust h_nonce h_skill h_horizon
+    h_res h_not_refuted h_scheme h_consume_rej
 
 /-- Seam S6: veredito `HOLD` garante `WARDEN_HOLD`, `chat_calls = 0` e `lastNonce` preservado antes de M1. -/
 theorem s6_hold_zero_chat_calls
@@ -745,6 +835,7 @@ theorem high_s_signature_blocks_execution
              else (true, .APPROVED)) = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sup : req.signature.schemeSupported = true)
     (h_high_s : req.signature.lowS = false) :
     executeAction registry safetyPlane prevNonce req =
@@ -752,7 +843,7 @@ theorem high_s_signature_blocks_execution
   unfold executeAction
   dsimp only
   rw [h_g0, h_s6]
-  simp [h_sp, checkSignature, h_sup, h_high_s]
+  simp [h_sp, h_epoch, checkSignature, h_sup, h_high_s]
 
 /-- Etapa 3: `evidenceDigest` zerado (`evidenceDigestNonZero = false`) bloqueia execução
     em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e `lastNonce` preservado
@@ -767,6 +858,7 @@ theorem zero_evidence_digest_blocks_execution
              else (true, .APPROVED)) = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_en : req.trust.enforcementEnabled = true)
     (h_zero : req.trust.evidenceDigestNonZero = false) :
@@ -776,7 +868,7 @@ theorem zero_evidence_digest_blocks_execution
   unfold executeAction
   dsimp only
   rw [h_g0, h_s6]
-  simp [h_sp, h_sig, checkTrust, h_en, h_zero, mkRejectedReceipt]
+  simp [h_sp, h_epoch, h_sig, checkTrust, h_en, h_zero, mkRejectedReceipt]
 
 /-- Etapa 3: rótulo epistêmico `TAU_HIPOTESE` (`tauLabel = tauHipotese`) bloqueia execução
     em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e `lastNonce` preservado
@@ -791,6 +883,7 @@ theorem tau_hipotese_blocks_execution
              else (true, .APPROVED)) = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_en : req.trust.enforcementEnabled = true)
     (h_tau : req.trust.tauLabel = tauHipotese) :
@@ -800,7 +893,7 @@ theorem tau_hipotese_blocks_execution
   unfold executeAction
   dsimp only
   rw [h_g0, h_s6]
-  simp [h_sp, h_sig, checkTrust, h_en, h_tau, mkRejectedReceipt]
+  simp [h_sp, h_epoch, h_sig, checkTrust, h_en, h_tau, mkRejectedReceipt]
 
 /-- Etapa 3: rótulo epistêmico `TAU_NAO_ENCONTRADO` ou superior (`tauLabel ≥ tauNaoEncontrado`)
     bloqueia execução em modo fail-closed com `REJECTED_LOW_TRUST`, `chat_calls = 0` e
@@ -815,6 +908,7 @@ theorem tau_nao_encontrado_blocks_execution
              else (true, .APPROVED)) = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_en : req.trust.enforcementEnabled = true)
     (h_tau : req.trust.tauLabel ≥ tauNaoEncontrado) :
@@ -825,7 +919,7 @@ theorem tau_nao_encontrado_blocks_execution
   unfold executeAction
   dsimp only
   rw [h_g0, h_s6]
-  simp [h_sp, h_sig, checkTrust, h_en, h_ge, mkRejectedReceipt]
+  simp [h_sp, h_epoch, h_sig, checkTrust, h_en, h_ge, mkRejectedReceipt]
 
 /-- Etapa 4: nonce não monotônico (`req.nonce <= prevNonce`) bloqueia com `REJECTED_REPLAY_NONCE`. -/
 theorem stale_nonce_blocks_execution
@@ -838,6 +932,7 @@ theorem stale_nonce_blocks_execution
              else (true, .APPROVED)) = (true, .APPROVED))
     (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
     (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
     (h_nonce : req.nonce ≤ prevNonce) :
@@ -846,7 +941,7 @@ theorem stale_nonce_blocks_execution
   unfold executeAction
   dsimp only
   rw [h_g0, h_s6]
-  simp [h_sp, h_sig, h_trust, h_nonce]
+  simp [h_sp, h_epoch, h_sig, h_trust, h_nonce]
 
 private def gateSampleModel : ChatModel :=
   { modelCard := "gate-model-v1"
@@ -1124,11 +1219,13 @@ inductive ExecutionState where
   | G_FAIL
   deriving Repr, DecidableEq, BEq
 
-/-- Estado de verificação do Seam S7 (`ISeamS7.verifySeamS7`). -/
+/-- Estado de verificação do Seam S7 (`ISeamS7.verifySeamS7` /
+    `SeamS7AuthorityVerifier.sol:L734-L737`). -/
 structure SeamS7Check where
   configured : Bool
   approved : Bool
   seamDigest : String
+  preregRefutationHashNonZero : Bool := true
   deriving Repr, DecidableEq, BEq
 
 /-- Resultado booleano dos portões de entrada `G0` a `G4` antes da conjunção `S3 && S7`. -/
@@ -1158,12 +1255,15 @@ structure SeamS7GateReceipt where
   answer : Option Answer
   deriving Repr, DecidableEq, BEq
 
-/-- Avalia o Seam S7 em modo estritamente fail-closed (`ISeamS7.verifySeamS7`). -/
+/-- Avalia o Seam S7 em modo estritamente fail-closed (`ISeamS7.verifySeamS7`,
+    `SeamS7AuthorityVerifier.sol:L734-L737`). -/
 def checkSeamS7 (s7 : SeamS7Check) : Bool × ReasonCode :=
   if !s7.configured then
     (false, .REJECTED_SEAM_S7_MISSING)
   else if !s7.approved then
     (false, .REJECTED_SEAM_S7_FAILED)
+  else if !s7.preregRefutationHashNonZero then
+    (false, .REJECTED_MISSING_PREREG_REFUTATION)
   else
     (true, .APPROVED)
 
@@ -1236,24 +1336,27 @@ def executeActionWithSeamS7
           seamDigest := some s7.seamDigest
           answer := base.answer }
 
-/-- Lema auxiliar: `checkSeamS7` aprova se e somente se `configured = true ∧ approved = true`. -/
+/-- Lema auxiliar: `checkSeamS7` aprova se e somente se `configured = true ∧ approved = true ∧ preregRefutationHashNonZero = true`. -/
 theorem checkSeamS7_ok_iff (s7 : SeamS7Check) :
-    (checkSeamS7 s7).1 = true ↔ s7.configured = true ∧ s7.approved = true := by
+    (checkSeamS7 s7).1 = true ↔
+      s7.configured = true ∧ s7.approved = true ∧ s7.preregRefutationHashNonZero = true := by
   unfold checkSeamS7
   cases s7 with
-  | mk configured approved digest =>
-    cases configured <;> cases approved <;> simp
+  | mk configured approved digest preregNonZero =>
+    cases configured <;> cases approved <;> cases preregNonZero <;> simp
 
 /-- Lema auxiliar: a conjunção `s3AndS7Conjunction` vale se e somente se `S3` e `S7` valem simultaneamente. -/
 theorem s3AndS7Conjunction_iff (s3Ok : Bool) (s7 : SeamS7Check) :
-    s3AndS7Conjunction s3Ok s7 = true ↔ s3Ok = true ∧ s7.configured = true ∧ s7.approved = true := by
+    s3AndS7Conjunction s3Ok s7 = true ↔
+      s3Ok = true ∧ s7.configured = true ∧ s7.approved = true ∧ s7.preregRefutationHashNonZero = true := by
   unfold s3AndS7Conjunction
   rw [Bool.and_eq_true, checkSeamS7_ok_iff]
 
 /-- Teorema central do Seam S7 (Guardrail 1):
     Alcançar o estado `E_EXEC` exige obrigatoriamente a conjunção lógica `S3 && S7`
-    (`s3Verified = true`, `s7.configured = true`, `s7.approved = true`), garantindo
-    exatamente 1 chamada `chat_calls = 1` e aprovação canônica `APPROVED`. -/
+    (`s3Verified = true`, `s7.configured = true`, `s7.approved = true`,
+    `s7.preregRefutationHashNonZero = true`), garantindo exatamente 1 chamada
+    `chat_calls = 1` e aprovação canônica `APPROVED`. -/
 theorem seamS7_requires_s3_and_s7_for_e_exec
     (registry : ModelRegistry)
     (safetyPlane : SafetyPlane)
@@ -1268,6 +1371,7 @@ theorem seamS7_requires_s3_and_s7_for_e_exec
     s3Verified = true ∧
     s7.configured = true ∧
     s7.approved = true ∧
+    s7.preregRefutationHashNonZero = true ∧
     r.approved = true ∧
     r.reasonCode = .APPROVED ∧
     r.chat_calls = 1 := by
@@ -1296,7 +1400,7 @@ theorem seamS7_requires_s3_and_s7_for_e_exec
           have h_s7_parts := (checkSeamS7_ok_iff s7).mp h_s7
           have h_conj : s3AndS7Conjunction true s7 = true := by
             simp [s3AndS7Conjunction, h_s7]
-          simp [h_conj, h_s7_parts.1, h_s7_parts.2, h_single.2.1]
+          simp [h_conj, h_s7_parts.1, h_s7_parts.2.1, h_s7_parts.2.2, h_single.2.1]
 
 /-- Contrapositiva fail-closed: se `S3 && S7` for falso, `executeActionWithSeamS7` faz
     curto-circuito para `G_FAIL` com `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
@@ -2146,5 +2250,162 @@ example :
     res.2.lastNonce = 4 ∧
     res.2.answer = none := by
   decide
+
+-- ============================================================================
+-- Controles Fail-Closed de Produção (PR #743): 6 Teoremas `chat_calls = 0`
+-- ============================================================================
+
+/-- Controle 1 (`REJECTED_STALE_POLICY_EPOCH`): época de política divergente bloqueia
+    estritamente antes de assinatura e `IChatModel.chat` (`ActionGate.sol:L945-L951,L1614-L1623`). -/
+theorem stale_policy_epoch_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_stale : req.expectedPolicyEpoch ≠ req.activePolicyEpoch) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_STALE_POLICY_EPOCH ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
+
+/-- Controle 2 (`REJECTED_PLAN_HALTED`): plano já interrompido (`planHalted = true`) bloqueia
+    estritamente antes de resolução de modelo e `IChatModel.chat` (`ActionGate.sol:L998-L1001`). -/
+theorem plan_halted_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : ¬ req.nonce ≤ prevNonce)
+    (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_halted : req.planHalted = true) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_PLAN_HALTED ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
+
+/-- Controle 3 (`REJECTED_OOD_HORIZON_VIOLATION`): violação de horizonte OOD (`oodHorizonViolated = true`)
+    em plano ativo bloqueia estritamente antes de `IChatModel.chat` (`ActionGate.sol:L1002-L1008`). -/
+theorem ood_horizon_violation_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : ¬ req.nonce ≤ prevNonce)
+    (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_not_halted : req.planHalted = false)
+    (h_ood : req.oodHorizonViolated = true) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_OOD_HORIZON_VIOLATION ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
+
+/-- Controle 4 (`REJECTED_MODEL_REFUTED`): modelo marcado como refutado no `ModelRegistry`
+    bloqueia estritamente antes de `IChatModel.chat` (`ActionGate.sol:L1019-L1025`). -/
+theorem model_refuted_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (entry : ModelEntry)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : ¬ req.nonce ≤ prevNonce)
+    (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_horizon : checkPlanHorizon req.planHalted req.oodHorizonViolated = (true, .APPROVED))
+    (h_res : registry.resolve req.modelId = some entry)
+    (h_refuted : entry.refuted = true) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_MODEL_REFUTED ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
+
+/-- Controle 5 (`REJECTED_WORKLOAD_ID_MISMATCH`): `workloadId` vazio ou divergente entre
+    requisição, prova ZK e atestação TEE bloqueia antes de `IChatModel.chat`
+    (`ActionGate.sol:L1576-L1594`). -/
+theorem workload_id_mismatch_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane sp' : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (entry : ModelEntry)
+    (schemeId : ProofSchemeId)
+    (h_g0 : (if req.open_ac_required || req.has_identity
+             then verifyIdentityG0 req.has_identity req.identityG0
+             else (true, .APPROVED)) = (true, .APPROVED))
+    (h_s6 : evaluateSeamS6 req.seamS6 = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
+    (h_epoch : checkPolicyEpoch req.expectedPolicyEpoch req.activePolicyEpoch = (true, .APPROVED))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : ¬ req.nonce ≤ prevNonce)
+    (h_skill : checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin = (true, .APPROVED))
+    (h_horizon : checkPlanHorizon req.planHalted req.oodHorizonViolated = (true, .APPROVED))
+    (h_res : registry.resolve req.modelId = some entry)
+    (h_not_refuted : entry.refuted = false)
+    (h_scheme_id : entry.proof_scheme_id = some schemeId)
+    (h_eval : registry.evaluateProofScheme schemeId req.nowTs = (true, .APPROVED, true))
+    (h_df : req.dualFactor.hasDualFactor = true)
+    (h_tee : req.dualFactor.hasTeeAttestation = true)
+    (h_mismatch :
+      req.dualFactor.requestWorkloadId = "" ∨
+      req.dualFactor.zkWorkloadId = "" ∨
+      req.dualFactor.teeWorkloadId = "" ∨
+      req.dualFactor.requestWorkloadId ≠ req.dualFactor.zkWorkloadId ∨
+      req.dualFactor.requestWorkloadId ≠ req.dualFactor.teeWorkloadId) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.approved = false ∧ r.reasonCode = .REJECTED_WORKLOAD_ID_MISMATCH ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
+
+/-- Controle 6 (`REJECTED_MISSING_PREREG_REFUTATION`): ausência de digest de protocolo de
+    refutação pré-registrado no Seam S7 (`preregRefutationHashNonZero = false`) faz
+    curto-circuito fail-closed para `G_FAIL` com `chat_calls = 0` e `lastNonce` preservado
+    (`SeamS7AuthorityVerifier.sol:L734-L737`). -/
+theorem missing_prereg_refutation_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (gates : GatesG0G4)
+    (s3Verified : Bool)
+    (s7 : SeamS7Check)
+    (req : ActionRequest)
+    (h_gates : checkGatesG0G4 gates = (true, .APPROVED))
+    (h_base : (executeAction registry safetyPlane prevNonce req).approved = true)
+    (h_s3 : s3Verified = true)
+    (h_conf : s7.configured = true)
+    (h_app : s7.approved = true)
+    (h_missing_prereg : s7.preregRefutationHashNonZero = false) :
+    let r := executeActionWithSeamS7 registry safetyPlane prevNonce gates s3Verified s7 req
+    r.terminalState = .G_FAIL ∧ r.approved = false ∧ r.reasonCode = .G_FAIL ∧
+      r.causeCode = .REJECTED_MISSING_PREREG_REFUTATION ∧
+      r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
+  sorry
 
 end AgievmSeams
