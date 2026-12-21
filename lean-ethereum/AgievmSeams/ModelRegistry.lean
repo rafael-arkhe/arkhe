@@ -300,7 +300,19 @@ private def sampleRegistryV2 : ModelRegistry :=
   sampleRegistryV1.registerModel
     { model_id := "model-v2", weights_digest := "sha256:bbb", model := sampleModelV2 }
 
+/-- Se `registry.resolve model_id = some entry`, então `isModelRefuted` coincide exatamente com `entry.refuted`. -/
+theorem ModelRegistry.isModelRefuted_of_resolve
+    (registry : ModelRegistry)
+    (model_id : ModelId)
+    (entry : ModelEntry)
+    (h_res : registry.resolve model_id = some entry) :
+    registry.isModelRefuted model_id = entry.refuted := by
+  simp [ModelRegistry.isModelRefuted, h_res]
+
 example : sampleRegistryV2.activeModelId = some "model-v2" := by decide
+example : sampleRegistryV2.isModelRefuted "model-v1" = false := by decide
+example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v1" = true := by decide
+example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v2" = false := by decide
 example :
     ((sampleRegistryV2.deprecateProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1").evaluateProofScheme
       "PROOF_SCHEME_BN254_GROTH16_TEE_V1" 1000).2.1 = .REJECTED_DEPRECATED_PROOF_SCHEME := by

@@ -1071,6 +1071,107 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc_sample = _run_parity(manifest, seams_dir, root_module)
             self.assertEqual(proc_sample.returncode, 0, msg=proc_sample.stdout + proc_sample.stderr)
 
+    def test_new_production_fail_closed_controls_modeled_and_proven_in_lean(self) -> None:
+        """Verifica predicados, teoremas `chat_calls = 0` e anti-vacuidade dos 6 controles fail-closed."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            mr_path = seams_dir / "ModelRegistry.lean"
+            ag_path = seams_dir / "ActionGate.lean"
+            original_mr = mr_path.read_text(encoding="utf-8")
+            original_ag = ag_path.read_text(encoding="utf-8")
+
+            # 1. Remover `refuted` de `ModelEntry` em `ModelRegistry.lean` deve falhar.
+            mutated_mr = original_mr.replace("  refuted : Bool := false\n", "")
+            self.assertNotEqual(mutated_mr, original_mr)
+            mr_path.write_text(mutated_mr, encoding="utf-8")
+            proc_mr = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_mr.returncode, 1)
+            self.assertIn("refuted", proc_mr.stderr)
+            mr_path.write_text(original_mr, encoding="utf-8")
+
+            # 2. Remover qualquer um dos predicados dos 6 controles em `ActionGate.lean` deve falhar.
+            predicate_mutations = (
+                ("def checkPolicyEpoch", "def checkPolicyEpochRemoved", "checkPolicyEpoch"),
+                ("def checkPlanHorizon", "def checkPlanHorizonRemoved", "checkPlanHorizon"),
+                (
+                    "def checkWorkloadIdBinding",
+                    "def checkWorkloadIdBindingRemoved",
+                    "checkWorkloadIdBinding",
+                ),
+                (
+                    "else if !s7.preregRefutationHashNonZero then\n    (false, .REJECTED_MISSING_PREREG_REFUTATION)\n",
+                    "",
+                    "REJECTED_MISSING_PREREG_REFUTATION",
+                ),
+                (
+                    "if entry.refuted then\n                        mkRejectedReceipt .REJECTED_MODEL_REFUTED",
+                    "if false then\n                        mkRejectedReceipt .APPROVED",
+                    "entry.refuted",
+                ),
+            )
+            for target, replacement, expected_err in predicate_mutations:
+                with self.subTest(removed_predicate=expected_err):
+                    mutated = original_ag.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_ag)
+                    ag_path.write_text(mutated, encoding="utf-8")
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
+            # 3. Remover qualquer um dos 6 teoremas `chat_calls = 0` deve falhar.
+            theorem_names = (
+                "model_refuted_blocks_execution",
+                "stale_policy_epoch_blocks_execution",
+                "workload_id_mismatch_blocks_execution",
+                "ood_horizon_violation_blocks_execution",
+                "plan_halted_blocks_execution",
+                "missing_prereg_refutation_blocks_execution",
+            )
+            for thm_name in theorem_names:
+                with self.subTest(removed_theorem=thm_name):
+                    mutated = original_ag.replace(
+                        f"theorem {thm_name}",
+                        f"theorem {thm_name}_removed",
+                    )
+                    self.assertNotEqual(mutated, original_ag)
+                    ag_path.write_text(mutated, encoding="utf-8")
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(thm_name, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
+            # 4. Remover qualquer testemunha de anti-vacuidade (`example`) dos 6 códigos deve falhar.
+            witness_marker = "-- ============================================================================\n-- Testemunhas de Anti-Vacuidade (Positivas e Negativas) dos 6 Controles (PR #743)"
+            self.assertIn(witness_marker, original_ag)
+            prefix, witnesses_section = original_ag.split(witness_marker, 1)
+            for code in SYNCED_6_REASON_CODES:
+                with self.subTest(removed_witness_code=code):
+                    mutated_witnesses = witnesses_section.replace(f".{code}", ".APPROVED")
+                    self.assertNotEqual(mutated_witnesses, witnesses_section)
+                    ag_path.write_text(
+                        prefix + witness_marker + mutated_witnesses, encoding="utf-8"
+                    )
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
+            # 5. Injetar `sorry` em um dos novos teoremas deve falhar.
+            with_sorry = original_ag.replace(
+                "  have h_bne : (req.expectedPolicyEpoch != req.activePolicyEpoch) = true := bne_iff_ne.mpr h_stale",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original_ag)
+            ag_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sorry.returncode, 1)
+            self.assertIn("sorry", proc_sorry.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

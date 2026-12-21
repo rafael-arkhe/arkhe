@@ -903,6 +903,7 @@ def check_parity(
 
     reason_codes_path = seams_dir / "ReasonCodes.lean"
     chat_model_path = seams_dir / "ChatModel.lean"
+    model_registry_path = seams_dir / "ModelRegistry.lean"
     safety_plane_path = seams_dir / "SafetyPlane.lean"
     action_gate_path = seams_dir / "ActionGate.lean"
     replay_path = seams_dir / "Replay.lean"
@@ -979,6 +980,25 @@ def check_parity(
                     )
         except ValueError as exc:
             errors.append(str(exc))
+
+    if not model_registry_path.is_file():
+        errors.append(f"módulo ausente: {model_registry_path}")
+    else:
+        mr_clean = strip_lean_comments(model_registry_path.read_text(encoding="utf-8"))
+        model_entry_block = _extract_top_level_block(mr_clean, r"^structure\s+ModelEntry\b")
+        if model_entry_block is None or not re.search(r"\brefuted\b", model_entry_block):
+            errors.append(
+                f"{model_registry_path}: campo `refuted` ausente em `structure ModelEntry` "
+                "(requerido para `REJECTED_MODEL_REFUTED`)"
+            )
+        if _extract_top_level_block(mr_clean, r"^def\s+ModelRegistry\.isModelRefuted\b") is None:
+            errors.append(
+                f"{model_registry_path}: definição `def ModelRegistry.isModelRefuted` não encontrada"
+            )
+        if _extract_top_level_block(mr_clean, r"^def\s+ModelRegistry\.refuteModel\b") is None:
+            errors.append(
+                f"{model_registry_path}: definição `def ModelRegistry.refuteModel` não encontrada"
+            )
 
     if not safety_plane_path.is_file():
         errors.append(f"módulo ausente: {safety_plane_path}")
@@ -1508,6 +1528,124 @@ def check_parity(
                         f"{action_gate_path}: teorema `ood_domain_exit_forces_hold_zero_chat_calls` "
                         f"deve referenciar `{token}`"
                     )
+
+        # Verificações de paridade dos 6 novos controles fail-closed de produção (PR #743).
+        df_struct_block = _extract_top_level_block(ag_clean, r"^structure\s+DualFactorEvidence\b")
+        if df_struct_block is None:
+            errors.append(f"{action_gate_path}: estrutura `DualFactorEvidence` não encontrada")
+        else:
+            for req_field in ("requestWorkloadId", "zkWorkloadId", "teeWorkloadId"):
+                if not re.search(rf"\b{req_field}\b", df_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure DualFactorEvidence`"
+                    )
+
+        action_req_struct_block = _extract_top_level_block(
+            ag_clean, r"^structure\s+ActionRequest\b"
+        )
+        if action_req_struct_block is None:
+            errors.append(f"{action_gate_path}: estrutura `ActionRequest` não encontrada")
+        else:
+            for req_field in (
+                "expectedPolicyEpoch",
+                "activePolicyEpoch",
+                "planHalted",
+                "oodHorizonViolated",
+            ):
+                if not re.search(rf"\b{req_field}\b", action_req_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure ActionRequest`"
+                    )
+
+        s7_struct_block = _extract_top_level_block(ag_clean, r"^structure\s+SeamS7Check\b")
+        if s7_struct_block is None or not re.search(
+            r"\bpreregRefutationHashNonZero\b", s7_struct_block
+        ):
+            errors.append(
+                f"{action_gate_path}: campo `preregRefutationHashNonZero` ausente em `structure SeamS7Check`"
+            )
+
+        check_epoch_block = _extract_top_level_block(ag_clean, r"^def\s+checkPolicyEpoch\b")
+        if check_epoch_block is None or ".REJECTED_STALE_POLICY_EPOCH" not in check_epoch_block:
+            errors.append(
+                f"{action_gate_path}: predicado `def checkPolicyEpoch` ausente ou sem `.REJECTED_STALE_POLICY_EPOCH`"
+            )
+
+        check_horizon_block = _extract_top_level_block(ag_clean, r"^def\s+checkPlanHorizon\b")
+        if (
+            check_horizon_block is None
+            or ".REJECTED_PLAN_HALTED" not in check_horizon_block
+            or ".REJECTED_OOD_HORIZON_VIOLATION" not in check_horizon_block
+        ):
+            errors.append(
+                f"{action_gate_path}: predicado `def checkPlanHorizon` ausente ou sem "
+                "`.REJECTED_PLAN_HALTED`/`.REJECTED_OOD_HORIZON_VIOLATION`"
+            )
+
+        check_wl_block = _extract_top_level_block(ag_clean, r"^def\s+checkWorkloadIdBinding\b")
+        if check_wl_block is None or ".REJECTED_WORKLOAD_ID_MISMATCH" not in check_wl_block:
+            errors.append(
+                f"{action_gate_path}: predicado `def checkWorkloadIdBinding` ausente ou sem `.REJECTED_WORKLOAD_ID_MISMATCH`"
+            )
+
+        check_scheme_block = _extract_top_level_block(ag_clean, r"^def\s+checkModelProofScheme\b")
+        if check_scheme_block is None or "checkWorkloadIdBinding" not in check_scheme_block:
+            errors.append(
+                f"{action_gate_path}: `def checkModelProofScheme` deve invocar `checkWorkloadIdBinding`"
+            )
+
+        check_s7_block = _extract_top_level_block(ag_clean, r"^def\s+checkSeamS7\b")
+        if (
+            check_s7_block is None
+            or "preregRefutationHashNonZero" not in check_s7_block
+            or ".REJECTED_MISSING_PREREG_REFUTATION" not in check_s7_block
+        ):
+            errors.append(
+                f"{action_gate_path}: `def checkSeamS7` deve validar `preregRefutationHashNonZero` "
+                "retornando `.REJECTED_MISSING_PREREG_REFUTATION`"
+            )
+
+        if exec_action_block is not None:
+            for required_exec_token in (
+                "checkPolicyEpoch",
+                "checkPlanHorizon",
+                "entry.refuted",
+                ".REJECTED_MODEL_REFUTED",
+            ):
+                if required_exec_token not in exec_action_block:
+                    errors.append(
+                        f"{action_gate_path}: `def executeAction` deve referenciar `{required_exec_token}`"
+                    )
+
+        production_fail_closed_theorems: tuple[tuple[str, str], ...] = (
+            ("model_refuted_blocks_execution", "REJECTED_MODEL_REFUTED"),
+            ("stale_policy_epoch_blocks_execution", "REJECTED_STALE_POLICY_EPOCH"),
+            ("workload_id_mismatch_blocks_execution", "REJECTED_WORKLOAD_ID_MISMATCH"),
+            ("ood_horizon_violation_blocks_execution", "REJECTED_OOD_HORIZON_VIOLATION"),
+            ("plan_halted_blocks_execution", "REJECTED_PLAN_HALTED"),
+            ("missing_prereg_refutation_blocks_execution", "REJECTED_MISSING_PREREG_REFUTATION"),
+        )
+        for thm_name, reason_code in production_fail_closed_theorems:
+            thm_block = _extract_top_level_block(ag_source, rf"^theorem\s+{thm_name}\b")
+            if thm_block is None:
+                errors.append(f"{action_gate_path}: teorema `{thm_name}` não encontrado")
+            else:
+                for token in (f".{reason_code}", "chat_calls = 0", "lastNonce = prevNonce"):
+                    if token not in thm_block:
+                        errors.append(
+                            f"{action_gate_path}: teorema `{thm_name}` deve referenciar `{token}`"
+                        )
+
+        example_blocks = [
+            block
+            for kind, _name, block in _iter_lean_top_level_declarations(ag_clean)
+            if kind == "example"
+        ]
+        for _thm_name, reason_code in production_fail_closed_theorems:
+            if not any(f".{reason_code}" in ex_block for ex_block in example_blocks):
+                errors.append(
+                    f"{action_gate_path}: testemunha de anti-vacuidade (`example`) ausente para `.{reason_code}`"
+                )
 
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():

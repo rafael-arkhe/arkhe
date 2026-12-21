@@ -2271,7 +2271,11 @@ theorem stale_policy_epoch_blocks_execution
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_STALE_POLICY_EPOCH ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  have h_bne : (req.expectedPolicyEpoch != req.activePolicyEpoch) = true := bne_iff_ne.mpr h_stale
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, checkPolicyEpoch, h_bne, mkRejectedReceipt]
 
 /-- Controle 2 (`REJECTED_PLAN_HALTED`): plano já interrompido (`planHalted = true`) bloqueia
     estritamente antes de resolução de modelo e `IChatModel.chat` (`ActionGate.sol:L998-L1001`). -/
@@ -2294,7 +2298,10 @@ theorem plan_halted_blocks_execution
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_PLAN_HALTED ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_epoch, h_sig, h_trust, h_nonce, h_skill, checkPlanHorizon, h_halted, mkRejectedReceipt]
 
 /-- Controle 3 (`REJECTED_OOD_HORIZON_VIOLATION`): violação de horizonte OOD (`oodHorizonViolated = true`)
     em plano ativo bloqueia estritamente antes de `IChatModel.chat` (`ActionGate.sol:L1002-L1008`). -/
@@ -2318,7 +2325,11 @@ theorem ood_horizon_violation_blocks_execution
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_OOD_HORIZON_VIOLATION ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_epoch, h_sig, h_trust, h_nonce, h_skill, checkPlanHorizon, h_not_halted, h_ood,
+    mkRejectedReceipt]
 
 /-- Controle 4 (`REJECTED_MODEL_REFUTED`): modelo marcado como refutado no `ModelRegistry`
     bloqueia estritamente antes de `IChatModel.chat` (`ActionGate.sol:L1019-L1025`). -/
@@ -2344,7 +2355,11 @@ theorem model_refuted_blocks_execution
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_MODEL_REFUTED ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_epoch, h_sig, h_trust, h_nonce, h_skill, h_horizon, h_res, h_refuted,
+    mkRejectedReceipt]
 
 /-- Controle 5 (`REJECTED_WORKLOAD_ID_MISMATCH`): `workloadId` vazio ou divergente entre
     requisição, prova ZK e atestação TEE bloqueia antes de `IChatModel.chat`
@@ -2382,7 +2397,27 @@ theorem workload_id_mismatch_blocks_execution
     let r := executeAction registry safetyPlane prevNonce req
     r.approved = false ∧ r.reasonCode = .REJECTED_WORKLOAD_ID_MISMATCH ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  have h_wl_cond :
+      (req.dualFactor.requestWorkloadId == "" || req.dualFactor.zkWorkloadId == "" ||
+        req.dualFactor.teeWorkloadId == "" ||
+        req.dualFactor.requestWorkloadId != req.dualFactor.zkWorkloadId ||
+        req.dualFactor.requestWorkloadId != req.dualFactor.teeWorkloadId) = true := by
+    rcases h_mismatch with h_req_empty | h_zk_empty | h_tee_empty | h_zk_ne | h_tee_ne
+    · simp [h_req_empty]
+    · simp [h_zk_empty]
+    · simp [h_tee_empty]
+    · simp [bne_iff_ne.mpr h_zk_ne]
+    · simp [bne_iff_ne.mpr h_tee_ne]
+  have h_wl : checkWorkloadIdBinding req.dualFactor = (false, .REJECTED_WORKLOAD_ID_MISMATCH) := by
+    simp [checkWorkloadIdBinding, h_wl_cond]
+  have h_scheme : checkModelProofScheme registry entry req.nowTs req.dualFactor =
+      (false, .REJECTED_WORKLOAD_ID_MISMATCH) := by
+    simp [checkModelProofScheme, h_scheme_id, h_eval, h_df, h_tee, h_wl]
+  unfold executeAction
+  dsimp only
+  rw [h_g0, h_s6]
+  simp [h_sp, h_epoch, h_sig, h_trust, h_nonce, h_skill, h_horizon, h_res, h_not_refuted,
+    h_scheme, mkRejectedReceipt]
 
 /-- Controle 6 (`REJECTED_MISSING_PREREG_REFUTATION`): ausência de digest de protocolo de
     refutação pré-registrado no Seam S7 (`preregRefutationHashNonZero = false`) faz
@@ -2406,6 +2441,80 @@ theorem missing_prereg_refutation_blocks_execution
     r.terminalState = .G_FAIL ∧ r.approved = false ∧ r.reasonCode = .G_FAIL ∧
       r.causeCode = .REJECTED_MISSING_PREREG_REFUTATION ∧
       r.chat_calls = 0 ∧ r.answer = none ∧ r.lastNonce = prevNonce := by
-  sorry
+  unfold executeActionWithSeamS7
+  dsimp only
+  simp [h_gates, h_base, h_s3, checkSeamS7, h_conf, h_app, h_missing_prereg, mkGFailReceipt]
+
+-- ============================================================================
+-- Testemunhas de Anti-Vacuidade (Positivas e Negativas) dos 6 Controles (PR #743)
+-- ============================================================================
+
+-- Anti-vacuidade positiva: com os 6 novos controles satisfeitos, `executeAction` e
+-- `executeActionWithSeamS7` aprovam com `chat_calls = 1`
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4 gateValidRequest
+    let r7 := executeActionWithSeamS7
+      gateSampleRegistry gateSamplePlane 4 allGatesPass true validSeamS7 gateValidRequest
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧ r.chat_calls = 1 ∧
+    r7.terminalState = .E_EXEC ∧ r7.approved = true ∧ r7.chat_calls = 1 := by
+  decide
+
+-- Testemunha negativa 1: época de política obsoleta -> REJECTED_STALE_POLICY_EPOCH (chat_calls = 0)
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with expectedPolicyEpoch := 1, activePolicyEpoch := 2 }
+    r.approved = false ∧ r.reasonCode = .REJECTED_STALE_POLICY_EPOCH ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 2: plano interrompido -> REJECTED_PLAN_HALTED (chat_calls = 0)
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with planHalted := true }
+    r.approved = false ∧ r.reasonCode = .REJECTED_PLAN_HALTED ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 3: violação de horizonte OOD -> REJECTED_OOD_HORIZON_VIOLATION (chat_calls = 0)
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with oodHorizonViolated := true }
+    r.approved = false ∧ r.reasonCode = .REJECTED_OOD_HORIZON_VIOLATION ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 4: modelo refutado no ModelRegistry -> REJECTED_MODEL_REFUTED (chat_calls = 0)
+example :
+    let r := executeAction (gateSampleRegistry.refuteModel "model-v1") gateSamplePlane 4 gateValidRequest
+    r.approved = false ∧ r.reasonCode = .REJECTED_MODEL_REFUTED ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 5a: divergência de workloadId ZK vs requisição -> REJECTED_WORKLOAD_ID_MISMATCH
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with
+        dualFactor := { gateValidRequest.dualFactor with zkWorkloadId := "workload-tampered" } }
+    r.approved = false ∧ r.reasonCode = .REJECTED_WORKLOAD_ID_MISMATCH ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 5b: divergência de workloadId TEE vs requisição -> REJECTED_WORKLOAD_ID_MISMATCH
+example :
+    let r := executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with
+        dualFactor := { gateValidRequest.dualFactor with teeWorkloadId := "workload-other-tee" } }
+    r.approved = false ∧ r.reasonCode = .REJECTED_WORKLOAD_ID_MISMATCH ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa 6: ausência de preregRefutationHash no Seam S7 -> G_FAIL / REJECTED_MISSING_PREREG_REFUTATION
+example :
+    let r := executeActionWithSeamS7 gateSampleRegistry gateSamplePlane 4 allGatesPass true
+      { validSeamS7 with preregRefutationHashNonZero := false } gateValidRequest
+    r.terminalState = .G_FAIL ∧ r.approved = false ∧ r.reasonCode = .G_FAIL ∧
+    r.causeCode = .REJECTED_MISSING_PREREG_REFUTATION ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
 
 end AgievmSeams
