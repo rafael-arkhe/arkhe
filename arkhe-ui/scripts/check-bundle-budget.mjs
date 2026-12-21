@@ -69,6 +69,60 @@ export function stripLazyImportReferences(source) {
 }
 
 /**
+ * Valida metadados de SEO técnico (`canonical`, OpenGraph, Twitter Cards e
+ * `robots.txt`) no diretório de saída web (`dist-app`).
+ * @param {string} resolvedDistDir
+ * @param {string} indexHtml
+ * @returns {string[]}
+ */
+export function validateSeoMetadata(resolvedDistDir, indexHtml) {
+  /** @type {string[]} */
+  const seoErrors = [];
+  const requiredTags = [
+    {
+      label: '<link rel="canonical">',
+      re: /<link\b[^>]*\brel=["']canonical["'][^>]*\bhref=["'][^"']+["'][^>]*>/i,
+    },
+    {
+      label: '<meta property="og:title">',
+      re: /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+    },
+    {
+      label: '<meta property="og:description">',
+      re: /<meta\b[^>]*\bproperty=["']og:description["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+    },
+    {
+      label: '<meta property="og:type">',
+      re: /<meta\b[^>]*\bproperty=["']og:type["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+    },
+    {
+      label: '<meta name="twitter:card">',
+      re: /<meta\b[^>]*\bname=["']twitter:card["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+    },
+  ];
+
+  for (const { label, re } of requiredTags) {
+    if (!re.test(indexHtml)) {
+      seoErrors.push(`Tag de SEO obrigatória ausente em index.html: ${label}`);
+    }
+  }
+
+  const robotsPath = path.join(resolvedDistDir, 'robots.txt');
+  if (!existsSync(robotsPath)) {
+    seoErrors.push(`Arquivo robots.txt ausente em ${resolvedDistDir}`);
+  } else {
+    const robotsTxt = readFileSync(robotsPath, 'utf8');
+    if (!/User-agent:/i.test(robotsTxt)) {
+      seoErrors.push(
+        `Arquivo robots.txt inválido em ${resolvedDistDir}: diretiva User-agent ausente`,
+      );
+    }
+  }
+
+  return seoErrors;
+}
+
+/**
  * Valida o orçamento de bundle de um diretório de saída do Vite (`dist-app` ou `dist-desktop`).
  * @param {string} distDir
  * @param {{
@@ -78,6 +132,7 @@ export function stripLazyImportReferences(source) {
  *   forbiddenAnyJsMarkers?: readonly string[],
  *   minOvbBytes?: number,
  *   maxOvbBytes?: number,
+ *   checkSeo?: boolean,
  * }} [options]
  */
 export function validateBundleBudget(distDir, options = {}) {
@@ -93,6 +148,7 @@ export function validateBundleBudget(distDir, options = {}) {
   /** @type {string[]} */
   const errors = [];
   const resolvedDistDir = path.resolve(distDir);
+  const checkSeo = options.checkSeo ?? path.basename(resolvedDistDir) !== 'dist-desktop';
   const indexHtmlPath = path.join(resolvedDistDir, 'index.html');
   const assetsDir = path.join(resolvedDistDir, 'assets');
 
@@ -125,6 +181,9 @@ export function validateBundleBudget(distDir, options = {}) {
   }
 
   const indexHtml = readFileSync(indexHtmlPath, 'utf8');
+  if (checkSeo) {
+    errors.push(...validateSeoMetadata(resolvedDistDir, indexHtml));
+  }
   const entryRelPath = extractEntryScriptPath(indexHtml);
   let entryFile = null;
   let entryRawBytes = 0;
