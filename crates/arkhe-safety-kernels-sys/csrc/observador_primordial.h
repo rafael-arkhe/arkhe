@@ -74,8 +74,10 @@ typedef struct {
     ObsAtomicDouble total_awake_time;
     ObsAtomicDouble last_coherence;
     double last_awake_start;
+    double last_valid_time_ms;           /* Cursor monotônico da última amostra com temporização válida */
     ObsAtomicBool is_awake;
     bool was_awake;
+    bool has_valid_time;                 /* Indica se last_valid_time_ms já foi estabelecido */
     ObsProcessingFlag is_processing;     /* O2: Flag atômica anti-reentrância */
     ObsSeqCounter seq;                   /* Seqlock: par=estável, ímpar=escrita em curso */
     ObservadorOperationalEnvelope envelope; /* Envelope operacional configurado para esta instância */

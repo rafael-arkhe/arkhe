@@ -1,5 +1,11 @@
 """
-Arkhe Cryptographic Primitives & Canonical Serialization.
+Arkhe Cryptographic Helpers, Canonical Serialization & Real NIST FIPS 204 ML-DSA-65.
+
+Contrato criptográfico:
+- `blake3` é dependência obrigatória (fail-closed, sem fallback SHA-256 emulado).
+- Assinatura e verificação ML-DSA-65 seguem NIST FIPS 204 (`dilithium-py`),
+  alinhadas byte-a-byte ao verificador canônico Rust `arkhe-verify-primitives`
+  (`safe-core-monorepo/crates/arkhe-verify-primitives`).
 """
 
 from __future__ import annotations
@@ -11,6 +17,7 @@ from typing import Any, Protocol, runtime_checkable
 import blake3
 from dilithium_py.ml_dsa import ML_DSA_65
 
+AFIR_SIGNATURE_VERIFIER_CRATE: str = "arkhe-verify-primitives"
 FIPS204_CTX_AFIR_V2: bytes = b"arkhe-afir-v2"
 ML_DSA_65_PUBLIC_KEY_LEN: int = 1952
 ML_DSA_65_PRIVATE_KEY_LEN: int = 4032
@@ -45,7 +52,7 @@ class AfirCryptoBackend(Protocol):
 
 
 def blake3_digest(data: bytes) -> bytes:
-    """Computes a 32-byte BLAKE3 digest fail-closed (no emulated fallback)."""
+    """Computes a real 32-byte BLAKE3 digest fail-closed (no emulated fallback)."""
     if sys.modules.get("blake3") is None:
         raise ImportError("Pacote obrigatório 'blake3' indisponível (fallback emulado removido)")
     return blake3.blake3(data).digest()
@@ -179,6 +186,8 @@ class NonceRegistry:
 
 
 class AfirReceipt:
+    """Validação estrutural e verificação ML-DSA-65 (NIST FIPS 204) de recibo AFiR."""
+
     REQUIRED_FIELDS = {
         "receipt_id",
         "epoch",
@@ -202,6 +211,8 @@ class AfirReceipt:
             raise ValueError("epoch must be non-negative integer")
         if not isinstance(self.data["nonce"], str) or len(self.data["nonce"]) < 8:
             raise ValueError("nonce must be at least 8 chars")
+        if not isinstance(self.data["signature"], str) or not self.data["signature"].strip():
+            raise ValueError("signature must be a non-empty string")
 
     def get_signing_bytes(self) -> bytes:
         signable_payload = {k: v for k, v in self.data.items() if k != "signature"}

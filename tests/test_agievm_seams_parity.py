@@ -45,6 +45,14 @@ SYNCED_11_REASON_CODES = (
     "REJECTED_INVALID_INFERENCE_RECEIPT",
     "REJECTED_MODEL_WEIGHTS_MISMATCH",
 )
+SYNCED_6_REASON_CODES = (
+    "REJECTED_MODEL_REFUTED",
+    "REJECTED_STALE_POLICY_EPOCH",
+    "REJECTED_OOD_HORIZON_VIOLATION",
+    "REJECTED_PLAN_HALTED",
+    "REJECTED_WORKLOAD_ID_MISMATCH",
+    "REJECTED_MISSING_PREREG_REFUTATION",
+)
 
 
 def _run_parity(
@@ -472,15 +480,15 @@ class TestAgievmSeamsParity(unittest.TestCase):
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
             seams_codes = manifest_data["seams"]["reason_codes"]
-            self.assertEqual(len(seams_codes), 75)
-            for code in SYNCED_11_REASON_CODES:
+            self.assertEqual(len(seams_codes), 81)
+            for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 self.assertIn(code, seams_codes)
 
             chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
-            self.assertIn("75/75 códigos Solidity", ok_proc.stdout)
+            self.assertIn("81/81 códigos Solidity", ok_proc.stdout)
 
             # Injetar código Solidity não mapeado deve falhar com exit code 1.
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
@@ -497,10 +505,10 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertIn("REJECTED_UNMAPPED_DRIFT", drift_proc.stderr)
             rc_sol.write_text(original_rc_sol, encoding="utf-8")
 
-            # Remover qualquer um dos 11 novos códigos em Lean ou Solidity deve falhar.
+            # Remover qualquer um dos códigos sincronizados (11 anteriores + 6 novos) em Lean ou Solidity deve falhar.
             rc_lean = seams_dir / "ReasonCodes.lean"
             original_rc_lean = rc_lean.read_text(encoding="utf-8")
-            for code in SYNCED_11_REASON_CODES:
+            for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 with self.subTest(removed_lean_code=code):
                     rc_lean.write_text(
                         original_rc_lean.replace(f"  | {code}\n", ""),

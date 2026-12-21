@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 75 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 81 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
   incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 75 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 81 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -22,6 +22,7 @@ inductive ReasonCode where
   | REJECTED_INVALID_SIGNATURE
   | REJECTED_REPLAY_NONCE
   | REJECTED_UNKNOWN_MODEL
+  | REJECTED_MODEL_REFUTED
   -- Códigos do plano de segurança e políticas Aegis (Stage 3)
   | REJECTED_CIRCUIT_BREAKER
   | REJECTED_UNKNOWN_POLICY
@@ -29,12 +30,15 @@ inductive ReasonCode where
   | REJECTED_POLICY_REVOKED
   | REJECTED_POLICY_MODEL_MISMATCH
   | REJECTED_POLICY_SCOPE_MISMATCH
+  | REJECTED_STALE_POLICY_EPOCH
   | REJECTED_GAS_LIMIT_EXCEEDED
   -- Códigos da extensão on-chain de verificação de passos HTN (Stage 1/3)
   | REJECTED_HTN_STEP_OUT_OF_ORDER
   | REJECTED_HTN_PARENT_NOT_ANCHORED
   | REJECTED_HTN_VERIFIER_UNSET
   | REJECTED_HTN_INVALID_PLAN
+  | REJECTED_OOD_HORIZON_VIOLATION
+  | REJECTED_PLAN_HALTED
   -- Códigos do MetacognitiveGate (MG-1 a MG-7)
   | AUTHORIZED_FOR_INTEGRATION
   | REJECTED_UNAUTHORIZED_SIGNER
@@ -80,6 +84,7 @@ inductive ReasonCode where
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
   | REJECTED_INVALID_PROOF
+  | REJECTED_WORKLOAD_ID_MISMATCH
   -- Códigos canônicos do portão de identidade OpenAC+ G0 (Fase 0)
   | REJECTED_MISSING_IDENTITY_PROOF
   | REJECTED_INVALID_IDENTITY_PROOF
@@ -93,6 +98,7 @@ inductive ReasonCode where
   | REJECTED_SEAM_S7_MISSING
   | REJECTED_SEAM_S7_FAILED
   | REJECTED_SEAM_S7_REVOKED
+  | REJECTED_MISSING_PREREG_REFUTATION
   -- Códigos canônicos da integração BitLLM Fase 0 (validação de recibos de inferência na camada G4)
   | REJECTED_INVALID_INFERENCE_RECEIPT
   | REJECTED_MODEL_WEIGHTS_MISMATCH
@@ -189,5 +195,11 @@ example : ReasonCode.REJECTED_ABLATION_NOT_SIGNIFICANT.isBlocking = true := by d
 example : ReasonCode.REJECTED_SEAM_S7_REVOKED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_INVALID_INFERENCE_RECEIPT.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MODEL_WEIGHTS_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MODEL_REFUTED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_STALE_POLICY_EPOCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_OOD_HORIZON_VIOLATION.isBlocking = true := by decide
+example : ReasonCode.REJECTED_PLAN_HALTED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
 
 end AgievmSeams

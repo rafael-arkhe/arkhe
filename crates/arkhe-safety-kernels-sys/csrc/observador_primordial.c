@@ -130,13 +130,11 @@ static bool ObservadorPrimordial_IsStateCoherent(const PrimordialState *obs, con
 }
 
 static bool ObservadorPrimordial_GetPrevTimeUnlocked(const PrimordialState *obs, double *out_prev_time_ms) {
-    uint32_t obs_count = OBS_ATOMIC_LOAD_U32(&obs->observation_count);
-    if (obs_count == 0U) {
+    if (!obs->has_valid_time) {
         *out_prev_time_ms = OBSERVADOR_ENVELOPE_MIN_TIME_MS;
         return false;
     }
-    uint32_t prev_idx = (OBS_ATOMIC_LOAD_U32(&obs->history_ptr) + OBSERVADOR_MAX_HISTORY - 1U) % OBSERVADOR_MAX_HISTORY;
-    *out_prev_time_ms = obs->history[prev_idx].time;
+    *out_prev_time_ms = obs->last_valid_time_ms;
     return true;
 }
 
@@ -157,6 +155,8 @@ bool ObservadorPrimordial_InitWithEnvelope(
     if (obs == NULL) return false;
     memset(obs, 0, sizeof(PrimordialState));
     obs->last_awake_start = NAN;
+    obs->last_valid_time_ms = NAN;
+    obs->has_valid_time = false;
     OBS_ATOMIC_INIT(&obs->observation_count, 0U);
     OBS_ATOMIC_INIT(&obs->awake_count, 0U);
     OBS_ATOMIC_INIT(&obs->asleep_count, 0U);
@@ -200,7 +200,9 @@ static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const Coh
     double ratio = coherent ? state->ratio : 0.0;
     double phi_c = isfinite(state->phi_c) ? state->phi_c : 0.0;
     double phi_delta = isfinite(state->phi_delta) ? state->phi_delta : 0.0;
-    double safe_time = time_in_envelope ? time_ms : OBSERVADOR_ENVELOPE_MIN_TIME_MS;
+    double safe_time = time_in_envelope
+        ? time_ms
+        : (envelope_valid ? env->min_time_ms : OBSERVADOR_ENVELOPE_MIN_TIME_MS);
 
     OBS_SEQ_WRITE_BEGIN(&obs->seq);
 
@@ -235,6 +237,11 @@ static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const Coh
             }
         }
         obs->last_awake_start = NAN;
+    }
+
+    if (timing_valid) {
+        obs->last_valid_time_ms = time_ms;
+        obs->has_valid_time = true;
     }
 
     uint32_t ptr = OBS_ATOMIC_LOAD_U32(&obs->history_ptr) % OBSERVADOR_MAX_HISTORY;
@@ -906,13 +913,14 @@ void test_obs_nan_and_clock_rollback(void) {
     OBS_TEST_CHECK(obs.history[1].phi_c == 0.0 && obs.history[1].phi_delta == 0.0);
     OBS_TEST_CHECK(obs.history[1].ratio == 0.0 && obs.history[1].time == 40.0);
 
-    /* Awake again, then transition asleep with NaN timestamp */
-    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &coh, 50.0) == true);
+    /* Cursor monotônico preservado em 100.0: 50.0 ainda viola monotonicidade; 110.0 desperta */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &coh, 50.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &coh, 110.0) == true);
     CoherenceState neg = { .phi_c = 0.10, .phi_delta = 1.00, .ratio = -0.50, .entropy = 0.90 };
     OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &neg, NAN) == false);
     OBS_TEST_CHECK(obs.last_coherence == 0.0);
     OBS_TEST_CHECK(obs.total_awake_time == 0.0);
-    OBS_TEST_CHECK(obs.history[3].time == 0.0);
+    OBS_TEST_CHECK(obs.history[4].time == 0.0);
 
     /* GetAwakeFraction rejects NaN, Inf, and non-positive total_time_ms */
     OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, NAN) == 0.0);
@@ -1546,6 +1554,51 @@ void test_obs_custom_envelope_enforced_and_invalid_fails_closed(void) {
     printf("✅ test_obs_custom_envelope_enforced_and_invalid_fails_closed PASSED\n");
 }
 
+void test_obs_rejected_timestamp_does_not_rewind_monotonic_clock_or_lock_custom_envelope(void) {
+    CoherenceState strong = { .phi_c = 0.85, .phi_delta = 1.0, .ratio = 0.85, .entropy = 0.15 };
+
+    /* 1. Tentativa de retrocesso do relógio em 2 passos: 1000 -> 5 (FAIL) -> 10 (FAIL) -> 1010 (OK) */
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+    OBS_TEST_CHECK(obs.has_valid_time == false);
+    OBS_TEST_CHECK(isnan(obs.last_valid_time_ms));
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 1000.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 1000.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 5.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 1000.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 10.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 1000.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 1010.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 1010.0);
+
+    /* 2. Envelope customizado com min_time_ms = 100.0 não trava após amostra NaN */
+    ObservadorOperationalEnvelope custom_env = ObservadorPrimordial_DefaultEnvelope();
+    custom_env.min_time_ms = 100.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_InitWithEnvelope(&obs, &custom_env) == true);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 500.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 500.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, NAN) == false);
+    OBS_TEST_CHECK(obs.is_awake == false);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 500.0);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &strong, 510.0) == true);
+    OBS_TEST_CHECK(obs.is_awake == true);
+    OBS_TEST_CHECK(obs.has_valid_time == true && obs.last_valid_time_ms == 510.0);
+
+    printf("✅ test_obs_rejected_timestamp_does_not_rewind_monotonic_clock_or_lock_custom_envelope PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -1567,6 +1620,7 @@ int main(void) {
     test_obs_cycle_with_context();
     test_obs_operational_envelope_bounds_fail_closed();
     test_obs_custom_envelope_enforced_and_invalid_fails_closed();
+    test_obs_rejected_timestamp_does_not_rewind_monotonic_clock_or_lock_custom_envelope();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

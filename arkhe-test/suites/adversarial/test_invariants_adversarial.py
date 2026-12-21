@@ -78,7 +78,7 @@ def test_i02_manifest_omitted_chunk_rejected():
         InvariantVerifier.verify_manifest(manifest, chunks)
 
 
-# --- I-03: AFiR Receipt (Signature & Nonce) ---
+# --- I-03: AFiR Receipt (Structural Schema, ML-DSA-65 Signature & Nonce) ---
 def test_i03_afir_valid():
     with open("vectors/afir/valid_receipt.json") as f:
         data = json.load(f)
@@ -94,6 +94,16 @@ def test_i03_afir_wrong_key_rejected():
     registry = NonceRegistry()
     with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Invalid signature"):
         InvariantVerifier.verify_afir_receipt(receipt, "mldsa65-pub:wrong-key", registry)
+
+
+def test_i03_afir_empty_signature_rejected():
+    with open("vectors/afir/valid_receipt.json") as f:
+        data = json.load(f)
+    receipt = AfirReceipt(data)
+    receipt.data["signature"] = ""
+    registry = NonceRegistry()
+    with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Invalid AFiR schema"):
+        InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry)
 
 
 def test_i03_afir_nonce_reuse_rejected():
