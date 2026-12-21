@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -122,9 +124,15 @@ func TestGMLCGatewayServeHTTPValidation(t *testing.T) {
 		sbi.NewNamfLocationClient(amfSrv.URL, nrfClient),
 	)
 
+	bundle := generateMTLSBundle(t)
+	verifiedTLS := &tls.ConnectionState{
+		VerifiedChains: [][]*x509.Certificate{{bundle.validClientLeaf}},
+	}
+
 	// Valid SUPI succeeds.
 	validBody, _ := json.Marshal(map[string]string{"supi": "imsi-001010000000001"})
 	req := httptest.NewRequest(http.MethodPost, "/nlmf-lcs/v1/imsi-001010000000001/provide-location", bytes.NewReader(validBody))
+	req.TLS = verifiedTLS
 	rec := httptest.NewRecorder()
 	gw.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -144,6 +152,7 @@ func TestGMLCGatewayServeHTTPValidation(t *testing.T) {
 	for _, bad := range adversarial {
 		body, _ := json.Marshal(map[string]string{"supi": bad})
 		req := httptest.NewRequest(http.MethodPost, "/nlmf-lcs/v1/x/provide-location", bytes.NewReader(body))
+		req.TLS = verifiedTLS
 		rec := httptest.NewRecorder()
 		gw.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {

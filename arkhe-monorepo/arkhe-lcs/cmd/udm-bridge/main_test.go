@@ -89,6 +89,8 @@ func TestLoopbackDiameterEndToEnd(t *testing.T) {
 		t.Fatalf("ring.New: %v", err)
 	}
 	handler := diamserver.NewHandler(local, rb, 1000, "arkhe-lcs.udm", "arkhe")
+	// Loopback plaintext test: allow only the test DRA peer without TLS.
+	handler.SetPeerAuth([]string{"arkhe-lcs.dra"}, false)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
