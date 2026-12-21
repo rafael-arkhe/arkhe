@@ -53,18 +53,21 @@ class InvariantVerifier:
         return True
 
     @staticmethod
-    def verify_afir_receipt(receipt: AfirReceipt, nonce_registry: NonceRegistry) -> bool:
-        """Valida schema estrutural AFiR e proteção contra replay de nonce (I-03).
-
-        A verificação criptográfica de assinaturas ML-DSA-65 é delegada
-        exclusivamente ao crate Rust canônico `arkhe-verify-primitives`.
-        """
+    def verify_afir_receipt(
+        receipt: AfirReceipt, expected_pubkey: str, nonce_registry: NonceRegistry
+    ) -> bool:
+        """Valida schema estrutural AFiR, assinatura ML-DSA-65 real e proteção contra replay de nonce (I-03)."""
         try:
             receipt.validate_schema()
         except ValueError as exc:
             raise InvariantViolation(
                 f"I-03 VIOLATION: Invalid AFiR schema on receipt {receipt.data.get('receipt_id')}: {exc}"
             ) from exc
+
+        if not receipt.verify_signature(expected_pubkey):
+            raise InvariantViolation(
+                f"I-03 VIOLATION: Invalid signature on AFiR receipt {receipt.data.get('receipt_id')}"
+            )
 
         nonce = receipt.data.get("nonce", "")
         if not nonce_registry.check_and_record(nonce):

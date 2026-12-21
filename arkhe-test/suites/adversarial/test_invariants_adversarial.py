@@ -78,13 +78,22 @@ def test_i02_manifest_omitted_chunk_rejected():
         InvariantVerifier.verify_manifest(manifest, chunks)
 
 
-# --- I-03: AFiR Receipt (Structural Schema & Nonce; ML-DSA-65 delegated to arkhe-verify-primitives) ---
+# --- I-03: AFiR Receipt (Structural Schema, ML-DSA-65 Signature & Nonce) ---
 def test_i03_afir_valid():
     with open("vectors/afir/valid_receipt.json") as f:
         data = json.load(f)
     receipt = AfirReceipt(data)
     registry = NonceRegistry()
-    assert InvariantVerifier.verify_afir_receipt(receipt, registry) is True
+    assert InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry) is True
+
+
+def test_i03_afir_wrong_key_rejected():
+    with open("vectors/afir/valid_receipt.json") as f:
+        data = json.load(f)
+    receipt = AfirReceipt(data)
+    registry = NonceRegistry()
+    with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Invalid signature"):
+        InvariantVerifier.verify_afir_receipt(receipt, "mldsa65-pub:wrong-key", registry)
 
 
 def test_i03_afir_empty_signature_rejected():
@@ -94,7 +103,7 @@ def test_i03_afir_empty_signature_rejected():
     receipt.data["signature"] = ""
     registry = NonceRegistry()
     with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Invalid AFiR schema"):
-        InvariantVerifier.verify_afir_receipt(receipt, registry)
+        InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry)
 
 
 def test_i03_afir_nonce_reuse_rejected():
@@ -102,9 +111,9 @@ def test_i03_afir_nonce_reuse_rejected():
         data = json.load(f)
     receipt = AfirReceipt(data)
     registry = NonceRegistry()
-    assert InvariantVerifier.verify_afir_receipt(receipt, registry) is True
+    assert InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry) is True
     with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Replayed or invalid nonce"):
-        InvariantVerifier.verify_afir_receipt(receipt, registry)
+        InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry)
 
 
 # --- I-04: MMR Append-Only ---

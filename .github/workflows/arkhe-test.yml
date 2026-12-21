@@ -32,10 +32,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install pytest and blake3
+      - name: Install test and crypto dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest blake3
+          pip install pytest "blake3==1.0.12" "dilithium-py==1.5.1"
 
       - name: Run behavioral adversarial suite
         run: python -m pytest -v suites/adversarial/test_behavioral_adversarial.py
