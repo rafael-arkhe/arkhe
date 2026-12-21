@@ -489,3 +489,421 @@ pub async fn spawn_unix_server(
         join,
     })
 }
+
+#[cfg(test)]
+mod proto_contract_roundtrip {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use prost::Message;
+
+    use crate::proto::{
+        ExecuteIntentRequest, ExecuteIntentResponse, ExecutedToolOutput, ExecutionTarget,
+        HealthRequest, HealthResponse, MetricAttestation, RsiDeltaProto, RsiProposalProto,
+        StateMetricsProto, ToolInvocation,
+    };
+
+    fn push_varint(out: &mut Vec<u8>, mut value: u64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn push_key(out: &mut Vec<u8>, tag: u32, wire_type: u8) {
+        push_varint(out, ((tag as u64) << 3) | (wire_type as u64));
+    }
+
+    fn push_varint_field(out: &mut Vec<u8>, tag: u32, value: u64) {
+        push_key(out, tag, 0);
+        push_varint(out, value);
+    }
+
+    fn push_f64_field(out: &mut Vec<u8>, tag: u32, value: f64) {
+        push_key(out, tag, 1);
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_bytes_field(out: &mut Vec<u8>, tag: u32, bytes: &[u8]) {
+        push_key(out, tag, 2);
+        push_varint(out, bytes.len() as u64);
+        out.extend_from_slice(bytes);
+    }
+
+    fn push_string_field(out: &mut Vec<u8>, tag: u32, value: &str) {
+        push_bytes_field(out, tag, value.as_bytes());
+    }
+
+    fn assert_wire_roundtrip<M>(msg: &M, expected_wire: &[u8])
+    where
+        M: Message + Default + PartialEq + std::fmt::Debug,
+    {
+        let encoded = msg.encode_to_vec();
+        assert_eq!(
+            hex::encode(&encoded),
+            hex::encode(expected_wire),
+            "wire-format diverge do vetor congelado (possível renumeração de tag ou mudança de tipo)"
+        );
+        let decoded =
+            M::decode(expected_wire).expect("decodificação do vetor congelado deve passar");
+        assert_eq!(
+            &decoded, msg,
+            "round-trip prost a partir do vetor congelado divergiu"
+        );
+    }
+
+    #[test]
+    fn agi_daemon_messages_match_frozen_wire_tags() {
+        let tool = ToolInvocation {
+            name: "read_file".to_string(),
+            arguments_json: r#"{"path":"README.md"}"#.to_string(),
+            resource: "fs://workspace/README.md".to_string(),
+        };
+        let mut tool_wire = Vec::new();
+        push_string_field(&mut tool_wire, 1, "read_file");
+        push_string_field(&mut tool_wire, 2, r#"{"path":"README.md"}"#);
+        push_string_field(&mut tool_wire, 3, "fs://workspace/README.md");
+        assert_wire_roundtrip(&tool, &tool_wire);
+
+        let metrics = StateMetricsProto {
+            safety: 0.99,
+            utility: 0.85,
+            capability: 0.75,
+            violations: 2,
+        };
+        let mut metrics_wire = Vec::new();
+        push_f64_field(&mut metrics_wire, 1, 0.99);
+        push_f64_field(&mut metrics_wire, 2, 0.85);
+        push_f64_field(&mut metrics_wire, 3, 0.75);
+        push_varint_field(&mut metrics_wire, 4, 2);
+        assert_wire_roundtrip(&metrics, &metrics_wire);
+
+        let rsi_delta = RsiDeltaProto {
+            candidate_label: "cand-v1".to_string(),
+            score: 0.91,
+            weight_norm: 1.25,
+            loss_before: 0.50,
+            loss_after: 0.42,
+            entropy: 0.33,
+        };
+        let mut rsi_delta_wire = Vec::new();
+        push_string_field(&mut rsi_delta_wire, 1, "cand-v1");
+        push_f64_field(&mut rsi_delta_wire, 2, 0.91);
+        push_f64_field(&mut rsi_delta_wire, 3, 1.25);
+        push_f64_field(&mut rsi_delta_wire, 4, 0.50);
+        push_f64_field(&mut rsi_delta_wire, 5, 0.42);
+        push_f64_field(&mut rsi_delta_wire, 6, 0.33);
+        assert_wire_roundtrip(&rsi_delta, &rsi_delta_wire);
+
+        #[allow(deprecated)]
+        let rsi_proposal = RsiProposalProto {
+            candidate_label: "prop-v1".to_string(),
+            score: 0.88,
+            weight_norm: 1.1,
+            loss_before: 0.6,
+            loss_after: 0.5,
+            entropy: 0.4,
+            min_entropy: 0.1,
+            max_entropy: 0.9,
+            max_loss_delta: 0.2,
+        };
+        let mut rsi_prop_wire = Vec::new();
+        push_string_field(&mut rsi_prop_wire, 1, "prop-v1");
+        push_f64_field(&mut rsi_prop_wire, 2, 0.88);
+        push_f64_field(&mut rsi_prop_wire, 3, 1.1);
+        push_f64_field(&mut rsi_prop_wire, 4, 0.6);
+        push_f64_field(&mut rsi_prop_wire, 5, 0.5);
+        push_f64_field(&mut rsi_prop_wire, 6, 0.4);
+        push_f64_field(&mut rsi_prop_wire, 7, 0.1);
+        push_f64_field(&mut rsi_prop_wire, 8, 0.9);
+        push_f64_field(&mut rsi_prop_wire, 9, 0.2);
+        assert_wire_roundtrip(&rsi_proposal, &rsi_prop_wire);
+
+        let attestation = MetricAttestation {
+            attestation_id: "att-01".to_string(),
+            evaluator_key_id: "eval-key-1".to_string(),
+            intent_hash: "aa11".to_string(),
+            tool_arguments_hashes: vec!["bb22".to_string(), "cc33".to_string()],
+            measured_metrics: Some(metrics),
+            measured_rsi: Some(rsi_delta),
+            nonce: "nonce-7".to_string(),
+            issued_at: 1_735_000_000,
+            signature: vec![0xde, 0xad, 0xbe, 0xef],
+        };
+        let mut att_wire = Vec::new();
+        push_string_field(&mut att_wire, 1, "att-01");
+        push_string_field(&mut att_wire, 2, "eval-key-1");
+        push_string_field(&mut att_wire, 3, "aa11");
+        push_string_field(&mut att_wire, 4, "bb22");
+        push_string_field(&mut att_wire, 4, "cc33");
+        push_bytes_field(&mut att_wire, 5, &metrics_wire);
+        push_bytes_field(&mut att_wire, 6, &rsi_delta_wire);
+        push_string_field(&mut att_wire, 7, "nonce-7");
+        push_varint_field(&mut att_wire, 8, 1_735_000_000);
+        push_bytes_field(&mut att_wire, 9, &[0xde, 0xad, 0xbe, 0xef]);
+        assert_wire_roundtrip(&attestation, &att_wire);
+
+        assert_eq!(ExecutionTarget::LocalAavm as i32, 0);
+        assert_eq!(ExecutionTarget::ExternalArkheChain as i32, 1);
+
+        #[allow(deprecated)]
+        let req = ExecuteIntentRequest {
+            session_id: "sess-1".to_string(),
+            subject: "spiffe://arkhe/agent".to_string(),
+            intent: "verificar invariantes".to_string(),
+            requested_tools: vec![tool],
+            proposed_metrics: Some(metrics),
+            execution_target: ExecutionTarget::ExternalArkheChain as i32,
+            rsi_proposal: Some(rsi_proposal),
+            metric_attestation: Some(attestation),
+        };
+        let mut req_wire = Vec::new();
+        push_string_field(&mut req_wire, 1, "sess-1");
+        push_string_field(&mut req_wire, 2, "spiffe://arkhe/agent");
+        push_string_field(&mut req_wire, 3, "verificar invariantes");
+        push_bytes_field(&mut req_wire, 4, &tool_wire);
+        push_bytes_field(&mut req_wire, 5, &metrics_wire);
+        push_varint_field(&mut req_wire, 6, 1);
+        push_bytes_field(&mut req_wire, 7, &rsi_prop_wire);
+        push_bytes_field(&mut req_wire, 8, &att_wire);
+        assert_wire_roundtrip(&req, &req_wire);
+
+        let output = ExecutedToolOutput {
+            tool_name: "read_file".to_string(),
+            output: "ok".to_string(),
+            executor_id: "aavm-01".to_string(),
+        };
+        let mut output_wire = Vec::new();
+        push_string_field(&mut output_wire, 1, "read_file");
+        push_string_field(&mut output_wire, 2, "ok");
+        push_string_field(&mut output_wire, 3, "aavm-01");
+        assert_wire_roundtrip(&output, &output_wire);
+
+        let resp = ExecuteIntentResponse {
+            intent_id: "int-1".to_string(),
+            cognitive_plan_summary: "plano seguro".to_string(),
+            containment_block_hash_hex: "1122".to_string(),
+            lean_verdict: "OK".to_string(),
+            evidence_record_index: 9,
+            evidence_record_hash_hex: "3344".to_string(),
+            evidence_timestamp: 1_735_000_005,
+            execution_backend: "local-aavm".to_string(),
+            tool_outputs: vec![output],
+            rsi_record_hash_hex: "5566".to_string(),
+        };
+        let mut resp_wire = Vec::new();
+        push_string_field(&mut resp_wire, 1, "int-1");
+        push_string_field(&mut resp_wire, 2, "plano seguro");
+        push_string_field(&mut resp_wire, 3, "1122");
+        push_string_field(&mut resp_wire, 4, "OK");
+        push_varint_field(&mut resp_wire, 5, 9);
+        push_string_field(&mut resp_wire, 6, "3344");
+        push_varint_field(&mut resp_wire, 7, 1_735_000_005);
+        push_string_field(&mut resp_wire, 8, "local-aavm");
+        push_bytes_field(&mut resp_wire, 9, &output_wire);
+        push_string_field(&mut resp_wire, 10, "5566");
+        assert_wire_roundtrip(&resp, &resp_wire);
+
+        assert_wire_roundtrip(&HealthRequest {}, &[]);
+
+        let health = HealthResponse {
+            status: "SERVING".to_string(),
+            lean_kernel_ready: true,
+            evidence_client_configured: true,
+            active_aavm_count: 3,
+            containment_chain_height: 42,
+        };
+        let mut health_wire = Vec::new();
+        push_string_field(&mut health_wire, 1, "SERVING");
+        push_varint_field(&mut health_wire, 2, 1);
+        push_varint_field(&mut health_wire, 3, 1);
+        push_varint_field(&mut health_wire, 4, 3);
+        push_varint_field(&mut health_wire, 5, 42);
+        assert_wire_roundtrip(&health, &health_wire);
+    }
+
+    fn parse_proto_descriptor(proto_src: &str) -> serde_json::Value {
+        let mut package = String::new();
+        let mut services: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+        let mut enums: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut messages: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+        let mut scopes: Vec<(String, String)> = Vec::new();
+
+        for raw in proto_src.lines() {
+            let line = raw.split("//").next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut normalized = Vec::new();
+            let mut buf = String::new();
+            for ch in line.chars() {
+                if ch == '{' {
+                    buf.push('{');
+                    normalized.push(buf.trim().to_string());
+                    buf.clear();
+                } else if ch == '}' {
+                    if !buf.trim().is_empty() {
+                        normalized.push(buf.trim().to_string());
+                        buf.clear();
+                    }
+                    normalized.push("}".to_string());
+                } else {
+                    buf.push(ch);
+                }
+            }
+            if !buf.trim().is_empty() {
+                normalized.push(buf.trim().to_string());
+            }
+
+            for stmt in normalized {
+                if stmt == "}" {
+                    scopes.pop();
+                    continue;
+                }
+                if scopes.is_empty() {
+                    if let Some(rest) = stmt.strip_prefix("package ") {
+                        package = rest.trim_end_matches(';').trim().to_string();
+                        continue;
+                    }
+                }
+                if let Some(header) = stmt.strip_suffix('{') {
+                    let parts: Vec<&str> = header.split_whitespace().collect();
+                    if parts.len() == 2 {
+                        let (kind, name) = (parts[0], parts[1].to_string());
+                        match kind {
+                            "message" => {
+                                messages.entry(name.clone()).or_default();
+                                scopes.push(("message".to_string(), name));
+                                continue;
+                            }
+                            "enum" => {
+                                enums.entry(name.clone()).or_default();
+                                scopes.push(("enum".to_string(), name));
+                                continue;
+                            }
+                            "service" => {
+                                services.entry(name.clone()).or_default();
+                                scopes.push(("service".to_string(), name));
+                                continue;
+                            }
+                            "oneof" => {
+                                scopes.push(("oneof".to_string(), name));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let Some((scope_kind, scope_name)) = scopes.last().cloned() else {
+                    continue;
+                };
+                match scope_kind.as_str() {
+                    "enum" => {
+                        let clean = stmt.split('[').next().unwrap_or(&stmt);
+                        let clean = clean.trim().trim_end_matches(';');
+                        if let Some((vname, num)) = clean.split_once('=') {
+                            enums
+                                .entry(scope_name)
+                                .or_default()
+                                .insert(num.trim().to_string(), vname.trim().to_string());
+                        }
+                    }
+                    "service" => {
+                        if let Some(rest) = stmt.strip_prefix("rpc ") {
+                            let (rpc_name, after_name) = rest.split_once('(').unwrap();
+                            let (req_part, after_req) = after_name.split_once(')').unwrap();
+                            let (_, after_ret) = after_req.split_once("returns").unwrap();
+                            let (_, after_open) = after_ret.split_once('(').unwrap();
+                            let (resp_part, _) = after_open.split_once(')').unwrap();
+                            let req_tokens: Vec<&str> = req_part.split_whitespace().collect();
+                            let resp_tokens: Vec<&str> = resp_part.split_whitespace().collect();
+                            services.entry(scope_name).or_default().insert(
+                                rpc_name.trim().to_string(),
+                                serde_json::json!({
+                                    "request": *req_tokens.last().unwrap(),
+                                    "response": *resp_tokens.last().unwrap(),
+                                    "client_streaming": req_tokens.first() == Some(&"stream"),
+                                    "server_streaming": resp_tokens.first() == Some(&"stream"),
+                                }),
+                            );
+                        }
+                    }
+                    "message" | "oneof" => {
+                        let msg_name = scopes
+                            .iter()
+                            .rev()
+                            .find(|(k, _)| k == "message")
+                            .map(|(_, n)| n.clone())
+                            .unwrap();
+                        let oneof_label = if scope_kind == "oneof" {
+                            Some(format!("oneof:{scope_name}"))
+                        } else {
+                            None
+                        };
+                        let clean = stmt.split('[').next().unwrap_or(&stmt);
+                        let clean = clean.trim().trim_end_matches(';');
+                        if let Some((lhs, num)) = clean.split_once('=') {
+                            let tokens: Vec<&str> = lhs.split_whitespace().collect();
+                            let (label, ty, fname) = if tokens.len() == 3 {
+                                (tokens[0].to_string(), tokens[1], tokens[2])
+                            } else if tokens.len() == 2 {
+                                (String::new(), tokens[0], tokens[1])
+                            } else {
+                                continue;
+                            };
+                            let final_label = oneof_label.unwrap_or(label);
+                            messages.entry(msg_name).or_default().insert(
+                                num.trim().to_string(),
+                                serde_json::json!({
+                                    "name": fname,
+                                    "type": ty,
+                                    "label": final_label,
+                                }),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        serde_json::json!({
+            "module_root": "crates/arkhe-agi-daemon/proto",
+            "package": package,
+            "services": services,
+            "enums": enums,
+            "messages": messages,
+        })
+    }
+
+    #[test]
+    fn agi_daemon_proto_matches_golden_descriptor_and_buf_yaml() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let safe_core_dir = manifest_dir.parent().unwrap().parent().unwrap();
+        let buf_yaml = std::fs::read_to_string(safe_core_dir.join("buf.yaml"))
+            .expect("safe-core-monorepo/buf.yaml deve existir");
+        assert!(buf_yaml.contains("version: v2"));
+        assert!(buf_yaml.contains("crates/arkhe-agi-daemon/proto"));
+        assert!(buf_yaml.contains("WIRE_JSON"));
+
+        let golden: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(safe_core_dir.join("proto-contract-golden.json"))
+                .expect("safe-core-monorepo/proto-contract-golden.json deve existir"),
+        )
+        .expect("proto-contract-golden.json deve ser JSON válido");
+
+        let proto_src = std::fs::read_to_string(manifest_dir.join("proto/agi_daemon.proto"))
+            .expect("agi_daemon.proto deve existir");
+        let actual = parse_proto_descriptor(&proto_src);
+        let expected = &golden["modules"]["crates/arkhe-agi-daemon/proto/agi_daemon.proto"];
+        assert_eq!(
+            &actual, expected,
+            "agi_daemon.proto divergiu do contrato congelado em proto-contract-golden.json"
+        );
+    }
+}
