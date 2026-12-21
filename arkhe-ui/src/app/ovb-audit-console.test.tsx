@@ -622,6 +622,7 @@ describe('Tabbed OVB Audit Console', () => {
     expect(exportBtn?.getAttribute('data-exported')).toBe('false');
 
     click(exportBtn as HTMLElement);
+    await waitForCondition(() => exportBtn?.getAttribute('data-exported') === 'true');
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);

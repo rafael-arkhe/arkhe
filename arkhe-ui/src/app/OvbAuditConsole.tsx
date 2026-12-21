@@ -178,10 +178,13 @@ export function OvbAuditConsole({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const prevBundleNameRef = useRef(bundleName);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
@@ -223,10 +226,38 @@ export function OvbAuditConsole({
   }, [report]);
 
   const copyToClipboard = useCallback(
-    (key: string, value: string, announcementLabel?: string) => {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(value).catch(() => undefined);
+    async (key: string, value: string, announcementLabel?: string): Promise<void> => {
+      const handleCopyFailure = () => {
+        if (!mountedRef.current) return;
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+        setCopiedKey(null);
+        announce(
+          announcementLabel
+            ? catalog.app.ovb.copyErrorAnnouncement(announcementLabel)
+            : catalog.app.ovb.copyFailedAnnouncement,
+          'assertive',
+        );
+      };
+
+      if (
+        typeof navigator === 'undefined' ||
+        typeof navigator.clipboard?.writeText !== 'function'
+      ) {
+        handleCopyFailure();
+        return;
       }
+
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch {
+        handleCopyFailure();
+        return;
+      }
+
+      if (!mountedRef.current) return;
       setCopiedKey(key);
       if (announcementLabel) {
         announce(catalog.app.ovb.copiedAnnouncement(announcementLabel), 'polite');
@@ -235,7 +266,9 @@ export function OvbAuditConsole({
         clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = setTimeout(() => {
-        setCopiedKey((current) => (current === key ? null : current));
+        if (mountedRef.current) {
+          setCopiedKey((current) => (current === key ? null : current));
+        }
       }, 1500);
     },
     [announce, catalog],
