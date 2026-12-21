@@ -1,20 +1,24 @@
 """
-Arkhe Cryptographic Primitives & Canonical Serialization.
+Arkhe Structural AFiR Helpers, Canonical Serialization & Real BLAKE3 Hashing.
+
+Contrato criptográfico:
+- `blake3` é dependência obrigatória (fail-closed, sem fallback SHA-256 emulado).
+- A verificação criptográfica de assinaturas ML-DSA-65 de recibos AFiR pertence
+  exclusivamente ao verificador canônico Rust `arkhe-verify-primitives`
+  (`safe-core-monorepo/crates/arkhe-verify-primitives`).
 """
 
-import hashlib
 import json
 from typing import Any
 
-try:
-    import blake3 as _blake3_module
+import blake3 as _blake3_module
 
-    def blake3_digest(data: bytes) -> bytes:
-        return _blake3_module.blake3(data).digest()
-except ImportError:
+AFIR_SIGNATURE_VERIFIER_CRATE = "arkhe-verify-primitives"
 
-    def blake3_digest(data: bytes) -> bytes:
-        return hashlib.sha256(b"BLAKE3_EMULATED:" + data).digest()
+
+def blake3_digest(data: bytes) -> bytes:
+    """Computes a real 32-byte BLAKE3 digest (fail-closed; no SHA-256 fallback)."""
+    return _blake3_module.blake3(data).digest()
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
@@ -58,28 +62,13 @@ class NonceRegistry:
         self._used_nonces.clear()
 
 
-class MLDSA65Simulator:
-    """Simulated Post-Quantum ML-DSA-65 signature scheme."""
-
-    @staticmethod
-    def sign(private_key_seed: str, message: bytes) -> str:
-        h = hashlib.sha3_512(
-            private_key_seed.encode("utf-8") + b":ML-DSA-65:" + message
-        ).hexdigest()
-        return f"mldsa65-sig:{h}"
-
-    @staticmethod
-    def verify(public_key: str, message: bytes, signature: str) -> bool:
-        if not signature or not signature.startswith("mldsa65-sig:"):
-            return False
-        if not public_key.startswith("mldsa65-pub:"):
-            return False
-        pub_id = public_key.split(":", 1)[1]
-        expected_sig = MLDSA65Simulator.sign(f"seed-{pub_id}", message)
-        return signature == expected_sig
-
-
 class AfirReceipt:
+    """Validação estrutural de recibo AFiR.
+
+    A verificação criptográfica de assinaturas ML-DSA-65 é delegada
+    exclusivamente ao crate Rust canônico `arkhe-verify-primitives`.
+    """
+
     REQUIRED_FIELDS = {
         "receipt_id",
         "epoch",
@@ -103,6 +92,8 @@ class AfirReceipt:
             raise ValueError("epoch must be non-negative integer")
         if not isinstance(self.data["nonce"], str) or len(self.data["nonce"]) < 8:
             raise ValueError("nonce must be at least 8 chars")
+        if not isinstance(self.data["signature"], str) or not self.data["signature"].strip():
+            raise ValueError("signature must be a non-empty string")
 
     def get_signing_bytes(self) -> bytes:
         signable_payload = {k: v for k, v in self.data.items() if k != "signature"}
@@ -110,8 +101,3 @@ class AfirReceipt:
 
     def calculate_hash(self) -> str:
         return compute_chunk_hash(canonical_json_bytes(self.data))
-
-    def verify_signature(self, public_key: str) -> bool:
-        sig = self.data.get("signature", "")
-        msg = self.get_signing_bytes()
-        return MLDSA65Simulator.verify(public_key, msg, sig)
