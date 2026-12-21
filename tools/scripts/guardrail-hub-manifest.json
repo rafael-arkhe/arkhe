@@ -38,6 +38,10 @@
     {
       "repo": "rafael-arkhe/quadratic-agi",
       "branch": "create-quadratic-agi-repo-10910192364603196741"
+    },
+    {
+      "repo": "rafael-arkhe/rbb-arkhe",
+      "branch": "master"
     }
   ]
 }

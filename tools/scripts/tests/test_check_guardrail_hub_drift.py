@@ -648,6 +648,20 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             self.assertIn("HTTP 404", report["findings"][0]["message"])
             self.assertIn("GUARDRAIL_HUB_READ_TOKEN", report["findings"][0]["message"])
 
+    def test_canonical_manifest_tracks_active_satellites_without_arkhe_solana(self) -> None:
+        manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        repos = {entry["repo"]: entry["branch"] for entry in manifest["repositories"]}
+        self.assertNotIn("rafael-arkhe/arkhe-solana", repos)
+        self.assertEqual(
+            repos,
+            {
+                "rafael-arkhe/arkhe-chain": "main",
+                "rafael-arkhe/arkhe-os": "main",
+                "rafael-arkhe/quadratic-agi": "create-quadratic-agi-repo-10910192364603196741",
+                "rafael-arkhe/rbb-arkhe": "master",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
