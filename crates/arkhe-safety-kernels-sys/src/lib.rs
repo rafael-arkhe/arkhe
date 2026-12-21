@@ -232,8 +232,10 @@ pub struct PrimordialState {
     pub total_awake_time: f64,
     pub last_coherence: f64,
     pub last_awake_start: f64,
+    pub last_valid_time_ms: f64,
     pub is_awake: bool,
     pub was_awake: bool,
+    pub has_valid_time: bool,
     pub is_processing: u8,
     pub seq: u32,
     pub envelope: ObservadorOperationalEnvelope,
@@ -493,8 +495,10 @@ impl SafetyKernelSession {
                 total_awake_time: 0.0,
                 last_coherence: 0.0,
                 last_awake_start: f64::NAN,
+                last_valid_time_ms: f64::NAN,
                 is_awake: false,
                 was_awake: false,
+                has_valid_time: false,
                 is_processing: 0,
                 seq: 0,
                 envelope: ObservadorOperationalEnvelope::canonical_default(),
@@ -618,8 +622,10 @@ impl PrimordialObserver {
             total_awake_time: 0.0,
             last_coherence: 0.0,
             last_awake_start: f64::NAN,
+            last_valid_time_ms: f64::NAN,
             is_awake: false,
             was_awake: false,
+            has_valid_time: false,
             is_processing: 0,
             seq: 0,
             envelope: ObservadorOperationalEnvelope::canonical_default(),
@@ -651,8 +657,10 @@ impl PrimordialObserver {
             total_awake_time: 0.0,
             last_coherence: 0.0,
             last_awake_start: f64::NAN,
+            last_valid_time_ms: f64::NAN,
             is_awake: false,
             was_awake: false,
+            has_valid_time: false,
             is_processing: 0,
             seq: 0,
             envelope,
@@ -818,7 +826,8 @@ mod tests {
     fn c_struct_sizes_match_abi() {
         assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
-        assert_eq!(std::mem::size_of::<PrimordialState>(), 41064);
+        assert_eq!(std::mem::size_of::<PrimordialState>(), 41072);
+        assert_eq!(std::mem::align_of::<PrimordialState>(), 8);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
         assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
             ffi::SafetyKernelSession_Size()
