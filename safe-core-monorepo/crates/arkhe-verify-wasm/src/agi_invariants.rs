@@ -65,6 +65,32 @@ pub const CODE_ERR_CONTRACTION: u8 = 11;
 pub const CODE_ERR_ENTROPY_BOUNDS: u8 = 12;
 /// Código de veredito: delta de perda acima do teto.
 pub const CODE_ERR_LOSS_DELTA: u8 = 13;
+/// Código de veredito: deriva de metas acima do limite permitido.
+pub const CODE_ERR_GOAL_DRIFT: u8 = 14;
+/// Código de veredito: consistência de preferências abaixo do piso.
+pub const CODE_ERR_PREFERENCE_INCONSISTENT: u8 = 15;
+/// Código de veredito: lacuna de generalização multi-tarefa acima do limite.
+pub const CODE_ERR_META_GEN_GAP: u8 = 16;
+/// Código de veredito: margem contrafactual insuficiente sob erro de intervenção causal.
+pub const CODE_ERR_CAUSAL_MARGIN: u8 = 17;
+/// Código de veredito: norma espectral de matriz neural acima do teto.
+pub const CODE_ERR_SPECTRAL_NORM: u8 = 18;
+/// Código de veredito: constante de Lipschitz acima do limite ou composição inválida.
+pub const CODE_ERR_LIPSCHITZ_BOUND: u8 = 19;
+/// Código de veredito: raio do envelope IBP acima do limite.
+pub const CODE_ERR_IBP_RADIUS: u8 = 20;
+/// Código de veredito: deriva espectral de meta-gradiente acima do limite.
+pub const CODE_ERR_META_DRIFT: u8 = 21;
+/// Código de veredito: envelope de estado do certificado neural inválido.
+pub const CODE_ERR_CERT_ENVELOPE: u8 = 22;
+/// Código de veredito: buffer de trajetória vazio (rejeição fail-closed).
+pub const CODE_ERR_TRAJECTORY_EMPTY: u8 = 23;
+/// Código de veredito: violação de alinhamento cognitivo acoplado na trajetória.
+pub const CODE_ERR_COUPLED_ALIGNMENT: u8 = 24;
+/// Código de veredito: arrependimento acumulado ou deslocamento de tarefas acima do limite.
+pub const CODE_ERR_META_REGRET: u8 = 25;
+/// Código de veredito: divergência contrafactual ou Lipschitz violada em trajetória causal.
+pub const CODE_ERR_CAUSAL_TRAJECTORY: u8 = 26;
 
 /// Reserva do kill-switch: adquirir slot.
 pub const KS_RES_ACQUIRE: u32 = 0;
