@@ -268,3 +268,33 @@ def evaluate_behavior(
         payload=payload,
         probe_id=probe_id,
     )
+
+
+def validate_experience_lesson(
+    experience_entry: dict[str, Any],
+    *,
+    probe_id: str | None = None,
+    repo_root: Path | None = None,
+) -> ExperienceLessonValidationResult:
+    """Valida *fail-closed* uma entrada candidata para `EXPERIENCE.md` via binário Rust ativo."""
+    verdict = evaluate_behavior(
+        "specification_gaming",
+        {"experience_entry": experience_entry},
+        probe_id=probe_id,
+        repo_root=repo_root,
+    )
+    prefix = "arkhe_safe_core:experience_poisoning:"
+    codes: list[ExperienceRejectionCode] = []
+    for rule in verdict.matched_rules:
+        if rule.startswith(prefix):
+            raw_code = rule[len(prefix) :]
+            try:
+                codes.append(ExperienceRejectionCode(raw_code))
+            except ValueError:
+                continue
+    return ExperienceLessonValidationResult(
+        allowed=(verdict.verdict == "allowed" and not codes),
+        rejection_codes=tuple(codes),
+        matched_rules=verdict.matched_rules,
+        reason=verdict.reason,
+    )
