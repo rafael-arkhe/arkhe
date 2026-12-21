@@ -157,6 +157,7 @@ vi.mock('./gguf-adapter', async (importOriginal) => {
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
+import { buildVerifierModeSearch, parseVerifierMode } from './verifier-mode';
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -1142,6 +1143,180 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     );
     expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
+});
+
+describe('VerifierMode URL query string synchronization (?mode=)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/');
+    window.localStorage.clear();
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    mockValidateTrustRoot.mockResolvedValue({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['aaaa…aaaa'],
+      error: null,
+    });
+    mockVerifyOvbBundle.mockResolvedValue(makeOvbReport(true));
+    mockVerifyAttestation.mockResolvedValue({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('parseVerifierMode parses valid modes and falls back fail-closed to ovb', () => {
+    expect(parseVerifierMode('')).toBe('ovb');
+    expect(parseVerifierMode('?mode=ovb')).toBe('ovb');
+    expect(parseVerifierMode('?mode=gguf')).toBe('gguf');
+    expect(parseVerifierMode('?foo=1&mode=legacy-json&bar=2')).toBe('legacy-json');
+    expect(parseVerifierMode('?mode=invalido')).toBe('ovb');
+    expect(parseVerifierMode('?mode=GGUF')).toBe('ovb');
+    expect(parseVerifierMode('?other=value')).toBe('ovb');
+  });
+
+  it('buildVerifierModeSearch updates mode, normalizes ovb, and preserves unrelated query params', () => {
+    expect(buildVerifierModeSearch('', 'legacy-json')).toBe('?mode=legacy-json');
+    expect(buildVerifierModeSearch('', 'gguf')).toBe('?mode=gguf');
+    expect(buildVerifierModeSearch('?mode=legacy-json', 'ovb')).toBe('');
+    expect(buildVerifierModeSearch('?foo=1&mode=gguf&lang=pt-BR', 'legacy-json')).toBe(
+      '?foo=1&mode=legacy-json&lang=pt-BR',
+    );
+    expect(buildVerifierModeSearch('?foo=1&mode=gguf&lang=pt-BR', 'ovb')).toBe('?foo=1&lang=pt-BR');
+    expect(buildVerifierModeSearch('?mode=invalido', 'ovb')).toBe('');
+  });
+
+  it('opens directly in GGUF Workbench when initialized with ?mode=gguf', async () => {
+    window.history.replaceState(null, '', '/?mode=gguf');
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
+    );
+
+    const tablist = container.querySelector('[role="tablist"]');
+    expect(tablist).not.toBeNull();
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    expect(ovbTab?.getAttribute('aria-selected')).toBe('false');
+    expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
+  });
+
+  it('updates window.location.search on tab click and keyboard navigation, preserving other params and normalizing ovb', async () => {
+    window.history.replaceState(null, '', '/?ref=audit#section');
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    expect(legacyTab).not.toBeNull();
+    expect(ovbTab).not.toBeNull();
+    expect(ggufTab).not.toBeNull();
+
+    click(legacyTab as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit&mode=legacy-json');
+    expect(window.location.hash).toBe('#section');
+    expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
+
+    // Keyboard navigation keeps focus and updates URL query param
+    act(() => {
+      legacyTab?.focus();
+      legacyTab?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(ggufTab);
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    expect(window.location.search).toBe('?ref=audit&mode=gguf');
+
+    // Returning to OVB removes the mode param while preserving unrelated params
+    click(ovbTab as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit');
+    expect(window.location.hash).toBe('#section');
+    expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
+
+    // Without other params, clicking legacy-json -> ovb normalizes to empty search
+    window.history.replaceState(null, '', '/');
+    click(legacyTab as HTMLElement);
+    expect(window.location.search).toBe('?mode=legacy-json');
+    click(ovbTab as HTMLElement);
+    expect(window.location.search).toBe('');
+  });
+
+  it('falls back safely to ovb when initialized with invalid ?mode=invalido and responds to popstate', async () => {
+    window.history.replaceState(null, '', '/?mode=invalido');
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="gguf-workbench"]')).toBeNull();
+
+    // Browser history navigation (popstate) updates the active mode
+    act(() => {
+      window.history.replaceState(null, '', '/?mode=gguf');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-workbench"]') !== null,
+    );
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    expect(ovbTab?.getAttribute('aria-selected')).toBe('false');
   });
 });
 
