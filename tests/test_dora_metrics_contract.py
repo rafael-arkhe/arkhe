@@ -1,0 +1,539 @@
+"""Testes de contrato do coletor DORA determinístico (`scripts/dora_metrics.py`)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "dora_metrics.py"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import dora_metrics  # noqa: E402
+
+
+def _build_realistic_fixture() -> dict[str, Any]:
+    """Constrói fixture realista baseada em evidências de `arkhe-chain` e `arkhe-os`.
+
+    Inclui:
+    - `rafael-arkhe/arkhe-chain`:
+      - run `50708661799` e mais 2 runs falhando em 7–40s com `steps: []` (infra_failure)
+      - 1 regressão real de código (`code_regression`) com passo `Run pytest` falhando,
+        recuperada 30 min depois no próximo run verde na `main`
+      - 4 runs verdes na `main` cobrindo merges de PRs
+      - 5 PRs mesclados (lead times: 4.0, 5.0, 6.0, 20.0, 140.0 min -> p50=6.0, p95=116.0)
+      - 1 release publicada dentro da janela de 30d (`arkhe-verify-v0.1.0-alpha.1`)
+    - `rafael-arkhe/arkhe-os`:
+      - 3 runs falhando em 9–38s com `steps: []` (infra_failure)
+      - 2 runs verdes na `main`, 0 regressões de código -> CFR == 0.0 (não distorcido!)
+      - 2 PRs mesclados (lead times: 10.0 e 30.0 min -> p50=20.0, p95=29.0)
+    """
+    return {
+        "repositories": [
+            {
+                "repository": "rafael-arkhe/arkhe-chain",
+                "default_branch": "main",
+                "releases": [
+                    {
+                        "tag_name": "arkhe-verify-v0.1.0-alpha.1",
+                        "published_at": "2026-12-05T12:00:00Z",
+                        "is_prerelease": True,
+                        "is_draft": False,
+                    }
+                ],
+                "pull_requests": [
+                    {
+                        "number": 101,
+                        "created_at": "2026-12-20T10:00:00Z",
+                        "merged_at": "2026-12-20T10:04:00Z",
+                        "merge_commit_sha": "sha-chain-101",
+                        "base_ref": "main",
+                    },
+                    {
+                        "number": 102,
+                        "created_at": "2026-12-20T10:10:00Z",
+                        "merged_at": "2026-12-20T10:15:00Z",
+                        "merge_commit_sha": "sha-chain-102",
+                        "base_ref": "main",
+                    },
+                    {
+                        "number": 103,
+                        "created_at": "2026-12-20T10:20:00Z",
+                        "merged_at": "2026-12-20T10:26:00Z",
+                        "merge_commit_sha": "sha-chain-103",
+                        "base_ref": "main",
+                    },
+                    {
+                        "number": 104,
+                        "created_at": "2026-12-20T11:00:00Z",
+                        "merged_at": "2026-12-20T11:20:00Z",
+                        "merge_commit_sha": "sha-chain-104",
+                        "base_ref": "main",
+                    },
+                    {
+                        "number": 105,
+                        "created_at": "2026-12-20T12:00:00Z",
+                        "merged_at": "2026-12-20T14:20:00Z",
+                        "merge_commit_sha": "sha-chain-105",
+                        "base_ref": "main",
+                    },
+                ],
+                "workflow_runs": [
+                    {
+                        "id": 50708661790,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-101",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:04:05Z",
+                        "run_started_at": "2026-12-20T10:04:10Z",
+                        "updated_at": "2026-12-20T10:08:10Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 50708661791,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-102",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:15:05Z",
+                        "run_started_at": "2026-12-20T10:15:10Z",
+                        "updated_at": "2026-12-20T10:19:10Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 50708661792,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-103",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-20T10:26:05Z",
+                        "run_started_at": "2026-12-20T10:26:10Z",
+                        "updated_at": "2026-12-20T10:30:00Z",
+                        "jobs": [
+                            {
+                                "id": 9001,
+                                "name": "cargo-test",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-20T10:26:15Z",
+                                "completed_at": "2026-12-20T10:29:55Z",
+                                "steps": [
+                                    {
+                                        "name": "Checkout",
+                                        "status": "completed",
+                                        "conclusion": "success",
+                                        "started_at": "2026-12-20T10:26:15Z",
+                                    },
+                                    {
+                                        "name": "Run cargo test",
+                                        "status": "completed",
+                                        "conclusion": "failure",
+                                        "started_at": "2026-12-20T10:26:30Z",
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "id": 50708661795,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-104",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:55:00Z",
+                        "run_started_at": "2026-12-20T10:55:10Z",
+                        "updated_at": "2026-12-20T11:00:00Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 50708661797,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-105",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T14:21:00Z",
+                        "run_started_at": "2026-12-20T14:21:05Z",
+                        "updated_at": "2026-12-20T14:25:05Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 50708661798,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-105",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:20:00Z",
+                        "run_started_at": "2026-12-21T01:20:00Z",
+                        "updated_at": "2026-12-21T01:20:14Z",
+                        "jobs": [
+                            {
+                                "id": 9002,
+                                "name": "ci-runner",
+                                "conclusion": "failure",
+                                "steps": [],
+                            }
+                        ],
+                    },
+                    {
+                        "id": 50708661799,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-105",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:41:00Z",
+                        "run_started_at": "2026-12-21T01:41:00Z",
+                        "updated_at": "2026-12-21T01:41:22Z",
+                        "jobs": [
+                            {
+                                "id": 9003,
+                                "name": "ci-runner",
+                                "conclusion": "failure",
+                                "steps": [],
+                            }
+                        ],
+                    },
+                    {
+                        "id": 50708661800,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-chain-105",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:42:00Z",
+                        "run_started_at": "2026-12-21T01:42:00Z",
+                        "updated_at": "2026-12-21T01:42:37Z",
+                        "steps": [],
+                    },
+                ],
+            },
+            {
+                "repository": "rafael-arkhe/arkhe-os",
+                "default_branch": "main",
+                "releases": [],
+                "pull_requests": [
+                    {
+                        "number": 201,
+                        "created_at": "2026-12-19T08:00:00Z",
+                        "merged_at": "2026-12-19T08:10:00Z",
+                        "merge_commit_sha": "sha-os-201",
+                        "base_ref": "main",
+                    },
+                    {
+                        "number": 202,
+                        "created_at": "2026-12-20T08:00:00Z",
+                        "merged_at": "2026-12-20T08:30:00Z",
+                        "merge_commit_sha": "sha-os-202",
+                        "base_ref": "main",
+                    },
+                ],
+                "workflow_runs": [
+                    {
+                        "id": 6000001,
+                        "name": "OS CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-os-201",
+                        "conclusion": "success",
+                        "created_at": "2026-12-19T08:11:00Z",
+                        "run_started_at": "2026-12-19T08:11:05Z",
+                        "updated_at": "2026-12-19T08:15:05Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 6000002,
+                        "name": "OS CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-os-202",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T08:31:00Z",
+                        "run_started_at": "2026-12-20T08:31:05Z",
+                        "updated_at": "2026-12-20T08:36:05Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 6000003,
+                        "name": "OS CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-os-202",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:10:00Z",
+                        "run_started_at": "2026-12-21T01:10:00Z",
+                        "updated_at": "2026-12-21T01:10:09Z",
+                        "jobs": [
+                            {"id": 9101, "name": "build", "conclusion": "failure", "steps": []}
+                        ],
+                    },
+                    {
+                        "id": 6000004,
+                        "name": "OS CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-os-202",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:25:00Z",
+                        "run_started_at": "2026-12-21T01:25:00Z",
+                        "updated_at": "2026-12-21T01:25:25Z",
+                        "jobs": [
+                            {"id": 9102, "name": "build", "conclusion": "failure", "steps": []}
+                        ],
+                    },
+                    {
+                        "id": 6000005,
+                        "name": "OS CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-os-202",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-21T01:40:00Z",
+                        "run_started_at": "2026-12-21T01:40:00Z",
+                        "updated_at": "2026-12-21T01:40:38Z",
+                        "jobs": [
+                            {"id": 9103, "name": "build", "conclusion": "failure", "steps": []}
+                        ],
+                    },
+                ],
+            },
+        ]
+    }
+
+
+def test_cli_classifies_steps_empty_as_infra_and_computes_dora_percentiles(
+    tmp_path: Path,
+) -> None:
+    """Consumidor CLI sobre fixtures reais de `arkhe-chain` e `arkhe-os` validando `dora-report.v1.json`."""
+    fixture_file = tmp_path / "dora_fixture.json"
+    output_json = tmp_path / "dora-report.v1.json"
+    summary_md = tmp_path / "step-summary.md"
+
+    fixture_file.write_text(json.dumps(_build_realistic_fixture()), encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "30",
+            "--output-json",
+            str(output_json),
+            "--summary-out",
+            str(summary_md),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI falhou: stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert output_json.is_file()
+    assert summary_md.is_file()
+
+    payload = json.loads(output_json.read_text(encoding="utf-8"))
+    schema_errors = dora_metrics.validate_dora_report_schema(payload)
+    assert schema_errors == [], f"Erros de schema dora-report.v1: {schema_errors}"
+    assert payload["schema_version"] == "dora-report.v1"
+    assert payload["windows_days"] == [7, 30]
+
+    repos_by_name = {entry["repository"]: entry for entry in payload["repositories"]}
+    assert set(repos_by_name.keys()) == {"rafael-arkhe/arkhe-chain", "rafael-arkhe/arkhe-os"}
+
+    # --- Validação arkhe-chain ---
+    chain = repos_by_name["rafael-arkhe/arkhe-chain"]
+    chain_runs_by_id = {r["run_id"]: r for r in chain["classified_runs"]}
+    assert chain_runs_by_id[50708661799]["classification"] == "infra_failure"
+    assert chain_runs_by_id[50708661798]["classification"] == "infra_failure"
+    assert chain_runs_by_id[50708661800]["classification"] == "infra_failure"
+    assert chain_runs_by_id[50708661792]["classification"] == "code_regression"
+
+    chain_7d = chain["windows"]["7d"]
+    chain_30d = chain["windows"]["30d"]
+
+    # Deployment Frequency: 4 merges verdes na 7d (0 releases); 4 merges + 1 release na 30d
+    assert chain_7d["deployment_frequency"]["releases_count"] == 0
+    assert chain_7d["deployment_frequency"]["green_main_merges_count"] == 4
+    assert chain_7d["deployment_frequency"]["deployments_count"] == 4
+    assert chain_30d["deployment_frequency"]["releases_count"] == 1
+    assert chain_30d["deployment_frequency"]["green_main_merges_count"] == 4
+    assert chain_30d["deployment_frequency"]["deployments_count"] == 5
+
+    # Lead Time: [4.0, 5.0, 6.0, 20.0, 140.0] -> mediana = 6.0, p95 = 116.0, max = 140.0
+    assert chain_7d["lead_time"]["sample_size"] == 5
+    assert chain_7d["lead_time"]["median_minutes"] == pytest.approx(6.0)
+    assert chain_7d["lead_time"]["p95_minutes"] == pytest.approx(116.0)
+    assert chain_7d["lead_time"]["max_minutes"] == pytest.approx(140.0)
+
+    # CFR: 4 success + 1 code_regression (effective=5) => 0.2; 3 infra_failure excluídas!
+    cfr_chain = chain_7d["change_failure_rate"]
+    assert cfr_chain["success_runs"] == 4
+    assert cfr_chain["code_regression_runs"] == 1
+    assert cfr_chain["infra_failure_runs"] == 3
+    assert cfr_chain["effective_runs"] == 5
+    assert cfr_chain["rate"] == pytest.approx(0.2)
+    assert cfr_chain["raw_failure_rate"] == pytest.approx(0.5)
+
+    # MTTR: 1 incidente real (10:30:00Z -> 11:00:00Z = 30.0 min); infra_failure não abre incidente
+    mttr_chain = chain_7d["mttr"]
+    assert mttr_chain["incidents_count"] == 1
+    assert mttr_chain["recovered_incidents_count"] == 1
+    assert mttr_chain["unrecovered_incidents_count"] == 0
+    assert mttr_chain["median_minutes"] == pytest.approx(30.0)
+    assert mttr_chain["p95_minutes"] == pytest.approx(30.0)
+
+    # --- Validação arkhe-os ---
+    arkhe_os = repos_by_name["rafael-arkhe/arkhe-os"]
+    os_7d = arkhe_os["windows"]["7d"]
+    assert os_7d["change_failure_rate"]["success_runs"] == 2
+    assert os_7d["change_failure_rate"]["code_regression_runs"] == 0
+    assert os_7d["change_failure_rate"]["infra_failure_runs"] == 3
+    assert os_7d["change_failure_rate"]["rate"] == pytest.approx(0.0)
+    assert os_7d["mttr"]["incidents_count"] == 0
+    assert os_7d["mttr"]["median_minutes"] is None
+    assert os_7d["lead_time"]["median_minutes"] == pytest.approx(20.0)
+    assert os_7d["lead_time"]["p95_minutes"] == pytest.approx(29.0)
+
+    # --- Validação do resumo Markdown ---
+    md_text = summary_md.read_text(encoding="utf-8")
+    assert "dora-report.v1" in md_text
+    assert "rafael-arkhe/arkhe-chain" in md_text
+    assert "rafael-arkhe/arkhe-os" in md_text
+    assert "infra_failure" in md_text
+
+
+def test_classify_workflow_run_edge_cases() -> None:
+    """Valida casos de borda da separação entre `infra_failure` e `code_regression`."""
+    # Duração < 45s com passo enfileirado mas nunca executado -> infra_failure
+    queued_short = dora_metrics.WorkflowRunRecord(
+        id=1,
+        name="CI",
+        head_branch="main",
+        head_sha="abc",
+        conclusion="failure",
+        created_at="2026-12-21T01:00:00Z",
+        run_started_at="2026-12-21T01:00:00Z",
+        updated_at="2026-12-21T01:00:30Z",
+        jobs=(
+            dora_metrics.WorkflowJobRecord(
+                id=10,
+                name="test",
+                conclusion="failure",
+                steps=({"name": "Set up job", "status": "queued", "conclusion": None},),
+            ),
+        ),
+    )
+    assert (
+        dora_metrics.classify_workflow_run(queued_short)
+        == dora_metrics.RunFailureClass.INFRA_FAILURE
+    )
+
+    # Duração < 45s MAS com passo real de teste que falhou -> code_regression
+    fast_real_failure = dora_metrics.WorkflowRunRecord(
+        id=2,
+        name="CI",
+        head_branch="main",
+        head_sha="def",
+        conclusion="failure",
+        created_at="2026-12-21T01:00:00Z",
+        run_started_at="2026-12-21T01:00:00Z",
+        updated_at="2026-12-21T01:00:18Z",
+        jobs=(
+            dora_metrics.WorkflowJobRecord(
+                id=11,
+                name="lint",
+                conclusion="failure",
+                steps=(
+                    {
+                        "name": "ruff check",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "started_at": "2026-12-21T01:00:05Z",
+                    },
+                ),
+            ),
+        ),
+    )
+    assert (
+        dora_metrics.classify_workflow_run(fast_real_failure)
+        == dora_metrics.RunFailureClass.CODE_REGRESSION
+    )
+
+    # startup_failure -> infra_failure
+    startup_fail = dora_metrics.WorkflowRunRecord(
+        id=3,
+        name="CI",
+        head_branch="main",
+        head_sha="ghi",
+        conclusion="startup_failure",
+        created_at="2026-12-21T01:00:00Z",
+        updated_at="2026-12-21T01:00:02Z",
+    )
+    assert (
+        dora_metrics.classify_workflow_run(startup_fail)
+        == dora_metrics.RunFailureClass.INFRA_FAILURE
+    )
+
+    # cancelled -> cancelled
+    cancelled = dora_metrics.WorkflowRunRecord(
+        id=4,
+        name="CI",
+        head_branch="main",
+        head_sha="jkl",
+        conclusion="cancelled",
+        created_at="2026-12-21T01:00:00Z",
+        updated_at="2026-12-21T01:02:00Z",
+    )
+    assert dora_metrics.classify_workflow_run(cancelled) == dora_metrics.RunFailureClass.CANCELLED
+
+
+def test_unrecovered_incident_and_schema_validation_rejection() -> None:
+    """Valida contagem de incidente sem recuperação e rejeição de schema malformado."""
+    snap = dora_metrics.RepositorySnapshot(
+        repository="rafael-arkhe/rbb-arkhe",
+        default_branch="main",
+        workflow_runs=(
+            dora_metrics.WorkflowRunRecord(
+                id=77,
+                name="CI",
+                head_branch="main",
+                head_sha="badsha",
+                conclusion="failure",
+                created_at="2026-12-21T00:00:00Z",
+                run_started_at="2026-12-21T00:00:00Z",
+                updated_at="2026-12-21T00:05:00Z",
+                jobs=(
+                    dora_metrics.WorkflowJobRecord(
+                        id=770,
+                        name="pytest",
+                        conclusion="failure",
+                        steps=(
+                            {
+                                "name": "Run pytest",
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-21T00:01:00Z",
+                            },
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    report = dora_metrics.build_dora_report(
+        [snap],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7, 30),
+    )
+    mttr = report.repositories[0].windows["7d"].mttr
+    assert mttr.incidents_count == 1
+    assert mttr.recovered_incidents_count == 0
+    assert mttr.unrecovered_incidents_count == 1
+    assert mttr.median_minutes is None
+
+    bad_payload = report.to_dict()
+    bad_payload["schema_version"] = "dora-report.v0"
+    errors = dora_metrics.validate_dora_report_schema(bad_payload)
+    assert any("schema_version" in err for err in errors)
