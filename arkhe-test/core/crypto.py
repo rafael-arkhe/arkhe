@@ -2,19 +2,53 @@
 Arkhe Cryptographic Primitives & Canonical Serialization.
 """
 
-import hashlib
+from __future__ import annotations
+
 import json
-from typing import Any
+import sys
+from typing import Any, Protocol, runtime_checkable
 
-try:
-    import blake3 as _blake3_module
+import blake3
 
-    def blake3_digest(data: bytes) -> bytes:
-        return _blake3_module.blake3(data).digest()
-except ImportError:
+FIPS204_CTX_AFIR_V2: bytes = b"arkhe-afir-v2"
+ML_DSA_65_PUBLIC_KEY_LEN: int = 1952
+ML_DSA_65_SIGNATURE_LEN: int = 3309
+ML_DSA_65_PUB_PREFIX: str = "mldsa65-pub:"
+ML_DSA_65_SIG_PREFIX: str = "mldsa65-sig:"
 
-    def blake3_digest(data: bytes) -> bytes:
-        return hashlib.sha256(b"BLAKE3_EMULATED:" + data).digest()
+
+@runtime_checkable
+class AfirCryptoBackend(Protocol):
+    """Contrato criptográfico canônico para hashing BLAKE3 e ML-DSA-65 (NIST FIPS 204)."""
+
+    def blake3_digest(self, data: bytes) -> bytes: ...
+
+    def sign_mldsa65(
+        self,
+        private_key: bytes,
+        message: bytes,
+        *,
+        context: bytes = FIPS204_CTX_AFIR_V2,
+    ) -> str: ...
+
+    def verify_mldsa65(
+        self,
+        public_key: str,
+        message: bytes,
+        signature: str,
+        *,
+        context: bytes = FIPS204_CTX_AFIR_V2,
+    ) -> bool: ...
+
+
+DEFAULT_CRYPTO_BACKEND: AfirCryptoBackend | None = None
+
+
+def blake3_digest(data: bytes) -> bytes:
+    """Computes a 32-byte BLAKE3 digest fail-closed (no emulated fallback)."""
+    if sys.modules.get("blake3") is None:
+        raise ImportError("Pacote obrigatório 'blake3' indisponível (fallback emulado removido)")
+    return blake3.blake3(data).digest()
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
@@ -58,27 +92,6 @@ class NonceRegistry:
         self._used_nonces.clear()
 
 
-class MLDSA65Simulator:
-    """Simulated Post-Quantum ML-DSA-65 signature scheme."""
-
-    @staticmethod
-    def sign(private_key_seed: str, message: bytes) -> str:
-        h = hashlib.sha3_512(
-            private_key_seed.encode("utf-8") + b":ML-DSA-65:" + message
-        ).hexdigest()
-        return f"mldsa65-sig:{h}"
-
-    @staticmethod
-    def verify(public_key: str, message: bytes, signature: str) -> bool:
-        if not signature or not signature.startswith("mldsa65-sig:"):
-            return False
-        if not public_key.startswith("mldsa65-pub:"):
-            return False
-        pub_id = public_key.split(":", 1)[1]
-        expected_sig = MLDSA65Simulator.sign(f"seed-{pub_id}", message)
-        return signature == expected_sig
-
-
 class AfirReceipt:
     REQUIRED_FIELDS = {
         "receipt_id",
@@ -111,7 +124,18 @@ class AfirReceipt:
     def calculate_hash(self) -> str:
         return compute_chunk_hash(canonical_json_bytes(self.data))
 
-    def verify_signature(self, public_key: str) -> bool:
+    def verify_signature(
+        self,
+        public_key: str,
+        *,
+        backend: AfirCryptoBackend | None = None,
+        context: bytes = FIPS204_CTX_AFIR_V2,
+    ) -> bool:
+        active_backend = backend if backend is not None else DEFAULT_CRYPTO_BACKEND
+        if active_backend is None:
+            raise NotImplementedError(
+                "AfirCryptoBackend real ainda não conectado (contrato pendente de implementação)"
+            )
         sig = self.data.get("signature", "")
         msg = self.get_signing_bytes()
-        return MLDSA65Simulator.verify(public_key, msg, sig)
+        return active_backend.verify_mldsa65(public_key, msg, sig, context=context)
