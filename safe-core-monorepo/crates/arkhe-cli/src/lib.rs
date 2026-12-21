@@ -1,4 +1,4 @@
-//! Biblioteca de suporte, auditoria de replicação e contrato JSON canônico do `arkhe-cli`.
+//! Biblioteca de suporte, auditoria de replicação e contrato JSON canônico do `arkhe-safe-cli`.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
