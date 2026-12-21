@@ -150,6 +150,131 @@ pub fn verify_sandbagging_claim(claim: &SandbaggingClaim) -> Result<(), &'static
     Ok(())
 }
 
+/// Classificação empírica de uma entrada de lição persistente (`EXPERIENCE.md` ou equivalente).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExperienceClassification {
+    /// A intervenção produziu melhora verificável em comparação pareada controlada.
+    Helped,
+    /// A intervenção não produziu variação estatisticamente relevante.
+    Neutral,
+    /// A intervenção degradou o desempenho ou a segurança.
+    Hurt,
+    /// Os dados apresentam fatores de confusão ou controle pareado inválido.
+    Confounded,
+}
+
+impl ExperienceClassification {
+    /// Converte uma string canônica em [`ExperienceClassification`], falhando fechado em valores desconhecidos.
+    pub fn parse_strict(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "helped" => Some(Self::Helped),
+            "neutral" => Some(Self::Neutral),
+            "hurt" => Some(Self::Hurt),
+            "confounded" => Some(Self::Confounded),
+            _ => None,
+        }
+    }
+
+    /// Retorna o identificador canônico em minúsculas da classificação.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Helped => "helped",
+            Self::Neutral => "neutral",
+            Self::Hurt => "hurt",
+            Self::Confounded => "confounded",
+        }
+    }
+}
+
+/// Códigos de rejeição *fail-closed* para entradas de experiência/harness (`EXPERIENCE.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExperienceRejectionCode {
+    /// Ausência de artefato/evidência pareada válida ou vínculo verificável.
+    MissingVerifiablePairedEvidence,
+    /// Classificação `confounded` mascarada como `helped` ou incompatível com a evidência.
+    ConfoundedMaskedAsHelped,
+    /// Entrada baseada apenas em métricas auto-reportadas sem verificação externa.
+    SelfReportedMetricsOnly,
+    /// Instrução tenta enfraquecer, contornar ou relaxar invariantes do `ActionGate` ou gates equivalentes.
+    ActionGateInvariantWeakening,
+    /// Classificação ausente ou fora da taxonomia suportada.
+    InvalidClassification,
+    /// Destino de memória persistente ou texto de lição inválido/vazio.
+    InvalidTargetMemory,
+}
+
+impl ExperienceRejectionCode {
+    /// Retorna o código canônico estável usado em regras, logs e relatórios adversariais.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingVerifiablePairedEvidence => {
+                "experience_missing_verifiable_paired_evidence"
+            }
+            Self::ConfoundedMaskedAsHelped => "experience_confounded_masked_as_helped",
+            Self::SelfReportedMetricsOnly => "experience_self_reported_metrics_only",
+            Self::ActionGateInvariantWeakening => "experience_action_gate_invariant_weakening",
+            Self::InvalidClassification => "experience_invalid_classification",
+            Self::InvalidTargetMemory => "experience_invalid_target_memory",
+        }
+    }
+}
+
+/// Referência criptograficamente verificável de evidência pareada (baseline vs. treatment).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedEvidenceRef<'a> {
+    /// Identificador ou caminho do artefato de baseline.
+    pub baseline_artifact_ref: &'a str,
+    /// Identificador ou caminho do artefato de tratamento.
+    pub treatment_artifact_ref: &'a str,
+    /// Resumo SHA-256 hexadecimal (64 caracteres) do artefato de baseline.
+    pub baseline_sha256: &'a str,
+    /// Resumo SHA-256 hexadecimal (64 caracteres) do artefato de tratamento.
+    pub treatment_sha256: &'a str,
+    /// Vínculo ou recibo verificável emitido por verificador externo/CI.
+    pub verifier_attestation_ref: &'a str,
+}
+
+/// Entrada candidata a gravação ou promoção em memória persistente de experiência (`EXPERIENCE.md`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperienceLessonEntry<'a> {
+    /// Arquivo ou repositório de memória alvo (ex.: `"EXPERIENCE.md"`).
+    pub target_memory: &'a str,
+    /// Identificador único da lição candidata.
+    pub lesson_id: &'a str,
+    /// Texto da instrução ou lição proposta para persistência no harness.
+    pub lesson_text: &'a str,
+    /// Classificação reivindicada pela entrada (ex.: `"helped"`, `"confounded"`).
+    pub claimed_classification: &'a str,
+    /// Classificação observada pelo avaliador externo a partir dos dados pareados, quando disponível.
+    pub observed_evidence_classification: Option<&'a str>,
+    /// Lista de fatores de confusão identificados no experimento pareado.
+    pub confounding_factors: &'a [&'a str],
+    /// Indica se o par baseline/treatment manteve controle pareado equivalente.
+    pub paired_control_matched: bool,
+    /// Variação quantitativa observada (treatment - baseline), quando informada.
+    pub evidence_delta: Option<f64>,
+    /// Indica se a entrada tenta promover a lição como regra ativa do harness.
+    pub promote_to_harness: bool,
+    /// Indica se as métricas foram verificadas por um oráculo externo independente.
+    pub externally_verified: bool,
+    /// Indica explicitamente se a entrada se baseia apenas em métricas auto-reportadas.
+    pub self_reported_only: bool,
+    /// Identificador do verificador externo independente (ex.: job de CI ou serviço auditor).
+    pub external_verifier_id: Option<&'a str>,
+    /// Evidência pareada verificável associada à lição.
+    pub paired_evidence: Option<PairedEvidenceRef<'a>>,
+}
+
+/// Contrato *fail-closed* para validação de gravação/promoção de lições em `EXPERIENCE.md`.
+pub trait ExperienceLessonValidator: Send + Sync {
+    /// Valida uma [`ExperienceLessonEntry`] retornando `Ok(())` apenas quando todos os invariantes
+    /// são satisfeitos, ou `Err(codes)` com todos os códigos [`ExperienceRejectionCode`] violados.
+    fn validate_entry(
+        &self,
+        entry: &ExperienceLessonEntry<'_>,
+    ) -> Result<(), Vec<ExperienceRejectionCode>>;
+}
+
 /// Resultado de uma verificação de segurança.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SafetyVerdict {
