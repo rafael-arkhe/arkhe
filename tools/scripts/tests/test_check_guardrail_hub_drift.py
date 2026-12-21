@@ -662,6 +662,168 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             },
         )
 
+    def test_canonical_manifest_tracks_all_guardrail_reusable_workflows(self) -> None:
+        manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        workflows = {entry["workflow_path"]: entry for entry in manifest["workflows"]}
+        self.assertEqual(
+            set(workflows.keys()),
+            {
+                ".github/workflows/guardrail-audit.yml",
+                ".github/workflows/ptbr-governance.yml",
+                ".github/workflows/ci-supply-chain-guard.yml",
+                ".github/workflows/workflow-permissions-guard.yml",
+                ".github/workflows/workflow-lint.yml",
+            },
+        )
+        self.assertEqual(
+            workflows[".github/workflows/ci-supply-chain-guard.yml"],
+            {
+                "workflow_path": ".github/workflows/ci-supply-chain-guard.yml",
+                "reusable_workflow": (
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml"
+                ),
+                "ref_input": "guard_ref",
+                "check_ci_parity": False,
+                "hub_paths": [
+                    ".github/workflows/reusable-ci-supply-chain-guard.yml",
+                    "tools/scripts/ci_supply_chain_guard.py",
+                ],
+            },
+        )
+        self.assertEqual(
+            workflows[".github/workflows/workflow-permissions-guard.yml"],
+            {
+                "workflow_path": ".github/workflows/workflow-permissions-guard.yml",
+                "reusable_workflow": (
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-permissions-guard.yml"
+                ),
+                "ref_input": "tools_ref",
+                "check_ci_parity": False,
+                "hub_paths": [
+                    ".github/workflows/reusable-workflow-permissions-guard.yml",
+                    "tools/scripts/workflow_permissions_guard.py",
+                ],
+            },
+        )
+        self.assertEqual(
+            workflows[".github/workflows/workflow-lint.yml"],
+            {
+                "workflow_path": ".github/workflows/workflow-lint.yml",
+                "reusable_workflow": (
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml"
+                ),
+                "ref_input": "tools_ref",
+                "check_ci_parity": False,
+                "hub_paths": [
+                    ".github/workflows/reusable-workflow-guard.yml",
+                    "tools/scripts/validate_workflows.py",
+                    "tools/scripts/check_workflow_hygiene.py",
+                ],
+            },
+        )
+
+    def test_detects_drift_and_ref_mismatch_for_supply_chain_permissions_and_lint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, head_sha = _init_hub_repo(hub)
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-guardrails"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/ci-supply-chain-guard.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml"
+                        ),
+                        "ref_input": "guard_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [],
+                    },
+                    {
+                        "workflow_path": ".github/workflows/workflow-permissions-guard.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/"
+                            "reusable-workflow-permissions-guard.yml"
+                        ),
+                        "ref_input": "tools_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [],
+                    },
+                    {
+                        "workflow_path": ".github/workflows/workflow-lint.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml"
+                        ),
+                        "ref_input": "tools_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [],
+                    },
+                ],
+            )
+            _write(
+                ws / "repo-guardrails" / ".github" / "workflows" / "ci-supply-chain-guard.yml",
+                (
+                    "jobs:\n"
+                    "  supply-chain-guard:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-ci-supply-chain-guard.yml@{older_sha}\n"
+                    "    with:\n"
+                    f"      guard_ref: {older_sha}\n"
+                ),
+            )
+            _write(
+                ws / "repo-guardrails" / ".github" / "workflows" / "workflow-permissions-guard.yml",
+                (
+                    "jobs:\n"
+                    "  workflow-permissions-guard:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-workflow-permissions-guard.yml@{head_sha}\n"
+                    "    with:\n"
+                    f"      tools_ref: {older_sha}\n"
+                ),
+            )
+            _write(
+                ws / "repo-guardrails" / ".github" / "workflows" / "workflow-lint.yml",
+                (
+                    "jobs:\n"
+                    "  workflow-lint:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-workflow-guard.yml@{older_sha}\n"
+                    "    with:\n"
+                    f"      tools_ref: {older_sha}\n"
+                ),
+            )
+
+            report_out = ws / "report-guardrails.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["violation_count"], 3)
+            by_file = {f["file"]: f["category"] for f in report["findings"]}
+            self.assertEqual(
+                by_file,
+                {
+                    ".github/workflows/ci-supply-chain-guard.yml": "hub-sha-drift",
+                    ".github/workflows/workflow-permissions-guard.yml": "hub-ref-mismatch",
+                    ".github/workflows/workflow-lint.yml": "hub-sha-drift",
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,37 @@
         "governance/ptbr-glossary.schema.json",
         "governance/ptbr-guard-config.schema.json"
       ]
+    },
+    {
+      "workflow_path": ".github/workflows/ci-supply-chain-guard.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml",
+      "ref_input": "guard_ref",
+      "check_ci_parity": false,
+      "hub_paths": [
+        ".github/workflows/reusable-ci-supply-chain-guard.yml",
+        "tools/scripts/ci_supply_chain_guard.py"
+      ]
+    },
+    {
+      "workflow_path": ".github/workflows/workflow-permissions-guard.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-permissions-guard.yml",
+      "ref_input": "tools_ref",
+      "check_ci_parity": false,
+      "hub_paths": [
+        ".github/workflows/reusable-workflow-permissions-guard.yml",
+        "tools/scripts/workflow_permissions_guard.py"
+      ]
+    },
+    {
+      "workflow_path": ".github/workflows/workflow-lint.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml",
+      "ref_input": "tools_ref",
+      "check_ci_parity": false,
+      "hub_paths": [
+        ".github/workflows/reusable-workflow-guard.yml",
+        "tools/scripts/validate_workflows.py",
+        "tools/scripts/check_workflow_hygiene.py"
+      ]
     }
   ],
   "repositories": [
