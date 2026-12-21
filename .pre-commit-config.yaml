@@ -166,3 +166,8 @@ repos:
         entry: python3 tools/scripts/check_agievm_seams_parity.py
         language: system
         pass_filenames: false
+      - id: check-assurance-case-graph
+        name: Guardrail Python de CI (tools/scripts/check_assurance_case_graph.py)
+        entry: python3 tools/scripts/check_assurance_case_graph.py
+        language: system
+        pass_filenames: false

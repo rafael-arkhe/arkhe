@@ -46,6 +46,8 @@ on:
       - "tools/scripts/check_agievm_seams_parity.py"
       - "tests/test_agievm_seams_parity.py"
       - "tests/test_lean_trusted_base_manifest.py"
+      - "tools/scripts/check_assurance_case_graph.py"
+      - "tests/test_assurance_case_graph.py"
   pull_request:
     branches: [main]
     paths:
@@ -70,6 +72,8 @@ on:
       - "tools/scripts/check_agievm_seams_parity.py"
       - "tests/test_agievm_seams_parity.py"
       - "tests/test_lean_trusted_base_manifest.py"
+      - "tools/scripts/check_assurance_case_graph.py"
+      - "tests/test_assurance_case_graph.py"
   workflow_dispatch:
     inputs:
       package:
@@ -148,6 +152,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/scripts/sync_agi_params.py --check --skip-external-rsi
+
+      - name: Verify Assurance Case Graph traceability (INV-ARKHE-* -> Lean -> consumer test)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/check_assurance_case_graph.py
+          python3 -m unittest tests/test_assurance_case_graph.py -v
 
   build:
     name: Build & Audit (${{ matrix.path }})
