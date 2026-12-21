@@ -3,8 +3,8 @@
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
     validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
-    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, QuarantineAck,
-    PROTOCOL_VERSION,
+    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
+    QuarantineAck, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -647,6 +647,7 @@ impl L10QuarantineState {
             acked_at_unix: Utc::now().timestamp(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            ood_hold_state: OodHoldState::Quarantined as i32,
         };
         sign_quarantine_ack(&mut ack, &self.signing_key);
         Ok(ack)
@@ -751,6 +752,7 @@ impl L10QuarantineState {
             acked_at_unix: Utc::now().timestamp(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            ood_hold_state: OodHoldState::Quarantined as i32,
         };
         sign_quarantine_ack(&mut ack, &self.signing_key);
         Ok(ack)
@@ -912,6 +914,7 @@ mod tests {
             threshold_e6: 850_000,
             issued_at_unix: 1_700_000_000,
             expires_at_unix: 1_700_003_600,
+            ood_hold_state: OodHoldState::Quarantined as i32,
             ..Default::default()
         };
         sign_quarantine_order(&mut order, &hub_key);
