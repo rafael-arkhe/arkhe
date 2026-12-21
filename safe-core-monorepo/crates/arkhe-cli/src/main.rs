@@ -22,15 +22,15 @@ use std::sync::Mutex;
 mod cli_l10n;
 
 use anyhow::{bail, Context, Result};
-use arkhe_cli::json_contract::{
+use arkhe_l10n::Locale;
+use arkhe_safe_cli::json_contract::{
     classify_io_error_kind, raw_args_want_json, CliError, CliErrorCode, CliExitCode,
     CliJsonEnvelope,
 };
-use arkhe_cli::replication_audit::{
+use arkhe_safe_cli::replication_audit::{
     render_verdict_text, CanonicalReplicationAuditor, ReplicationAuditor, ReplicationOutputFormat,
     VerifyReplicationArgs,
 };
-use arkhe_l10n::Locale;
 use clap::error::ErrorKind as ClapErrorKind;
 use clap::{
     Args, Command as ClapCommand, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,

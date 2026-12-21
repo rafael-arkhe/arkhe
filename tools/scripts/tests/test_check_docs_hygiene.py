@@ -18,7 +18,7 @@ class TestCheckDocsHygiene(unittest.TestCase):
         self.assertIn("arkhe-verify", binaries)
         self.assertNotIn("arkhe-verify-core", binaries)
         self.assertNotIn("evidence-cli", binaries)
-        self.assertIn("arkhe-cli", packages)
+        self.assertIn("arkhe-safe-cli", packages)
         self.assertIn("arkhe-verify", packages)
         self.assertIn("arkhe-policy-verify-wasm", packages)
 
