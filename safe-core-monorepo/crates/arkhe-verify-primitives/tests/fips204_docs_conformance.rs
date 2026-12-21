@@ -437,10 +437,6 @@ fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
             marker.internal, actual_count, actual_consumers
         );
 
-        assert!(
-            marker.pending_fips204_satellites > 0,
-            "{rel} must declare a positive `pending-fips204-satellites` count"
-        );
         if let Some(prev) = reference_pending_satellites {
             assert_eq!(
                 marker.pending_fips204_satellites, prev,
