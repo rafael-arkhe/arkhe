@@ -20,7 +20,8 @@ fn main() {
         println!("cargo:rerun-if-changed={}", csrc.join(file).display());
     }
 
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    build
         .include(&csrc)
         .define("ARKHE_BARE_METAL", None)
         .file(csrc.join("zeno_veto.c"))
@@ -30,8 +31,14 @@ fn main() {
         .flag_if_supported("-std=c11")
         .flag_if_supported("-Wall")
         .flag_if_supported("-Wextra")
-        .warnings(true)
-        .compile("arkhe_safety_kernels");
+        .flag_if_supported("-fstack-protector-strong")
+        .warnings(true);
+
+    if std::env::var("OPT_LEVEL").unwrap_or_default() != "0" {
+        build.define("_FORTIFY_SOURCE", Some("2"));
+    }
+
+    build.compile("arkhe_safety_kernels");
 
     println!("cargo:rustc-link-lib=m");
 }
