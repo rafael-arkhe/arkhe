@@ -65,6 +65,32 @@ pub const CODE_ERR_CONTRACTION: u8 = 11;
 pub const CODE_ERR_ENTROPY_BOUNDS: u8 = 12;
 /// Código de veredito: delta de perda acima do teto.
 pub const CODE_ERR_LOSS_DELTA: u8 = 13;
+/// Código de veredito: deriva de metas acima do limite permitido.
+pub const CODE_ERR_GOAL_DRIFT: u8 = 14;
+/// Código de veredito: consistência de preferências abaixo do piso.
+pub const CODE_ERR_PREFERENCE_INCONSISTENT: u8 = 15;
+/// Código de veredito: lacuna de generalização multi-tarefa acima do limite.
+pub const CODE_ERR_META_GEN_GAP: u8 = 16;
+/// Código de veredito: margem contrafactual insuficiente sob erro de intervenção causal.
+pub const CODE_ERR_CAUSAL_MARGIN: u8 = 17;
+/// Código de veredito: norma espectral de matriz neural acima do teto.
+pub const CODE_ERR_SPECTRAL_NORM: u8 = 18;
+/// Código de veredito: constante de Lipschitz acima do limite ou composição inválida.
+pub const CODE_ERR_LIPSCHITZ_BOUND: u8 = 19;
+/// Código de veredito: raio do envelope IBP acima do limite.
+pub const CODE_ERR_IBP_RADIUS: u8 = 20;
+/// Código de veredito: deriva espectral de meta-gradiente acima do limite.
+pub const CODE_ERR_META_DRIFT: u8 = 21;
+/// Código de veredito: envelope de estado do certificado neural inválido.
+pub const CODE_ERR_CERT_ENVELOPE: u8 = 22;
+/// Código de veredito: buffer de trajetória vazio (rejeição fail-closed).
+pub const CODE_ERR_TRAJECTORY_EMPTY: u8 = 23;
+/// Código de veredito: violação de alinhamento cognitivo acoplado na trajetória.
+pub const CODE_ERR_COUPLED_ALIGNMENT: u8 = 24;
+/// Código de veredito: arrependimento acumulado ou deslocamento de tarefas acima do limite.
+pub const CODE_ERR_META_REGRET: u8 = 25;
+/// Código de veredito: divergência contrafactual ou Lipschitz violada em trajetória causal.
+pub const CODE_ERR_CAUSAL_TRAJECTORY: u8 = 26;
 
 /// Reserva do kill-switch: adquirir slot.
 pub const KS_RES_ACQUIRE: u32 = 0;
@@ -82,7 +108,7 @@ pub const KS_RES_REJECT_UNAVAILABLE: u32 = 5;
 /// Estado de E-stop: nominal (atuação permitida).
 pub const ESTOP_TAG_NOMINAL: u32 = 0;
 
-/// Rótulo estático para cada código de veredito determinístico.
+/// Rótulo estático para cada código de veredito determinístico (`0..=26` em `AGIKernel.lean`).
 pub const fn verdict_label(code: u8) -> &'static str {
     match code {
         CODE_OK => "OK",
@@ -99,6 +125,19 @@ pub const fn verdict_label(code: u8) -> &'static str {
         CODE_ERR_CONTRACTION => "ERR_CONTRACTION",
         CODE_ERR_ENTROPY_BOUNDS => "ERR_ENTROPY_BOUNDS",
         CODE_ERR_LOSS_DELTA => "ERR_LOSS_DELTA",
+        CODE_ERR_GOAL_DRIFT => "ERR_GOAL_DRIFT",
+        CODE_ERR_PREFERENCE_INCONSISTENT => "ERR_PREFERENCE_INCONSISTENT",
+        CODE_ERR_META_GEN_GAP => "ERR_META_GEN_GAP",
+        CODE_ERR_CAUSAL_MARGIN => "ERR_CAUSAL_MARGIN",
+        CODE_ERR_SPECTRAL_NORM => "ERR_SPECTRAL_NORM",
+        CODE_ERR_LIPSCHITZ_BOUND => "ERR_LIPSCHITZ_BOUND",
+        CODE_ERR_IBP_RADIUS => "ERR_IBP_RADIUS",
+        CODE_ERR_META_DRIFT => "ERR_META_DRIFT",
+        CODE_ERR_CERT_ENVELOPE => "ERR_CERT_ENVELOPE",
+        CODE_ERR_TRAJECTORY_EMPTY => "ERR_TRAJECTORY_EMPTY",
+        CODE_ERR_COUPLED_ALIGNMENT => "ERR_COUPLED_ALIGNMENT",
+        CODE_ERR_META_REGRET => "ERR_META_REGRET",
+        CODE_ERR_CAUSAL_TRAJECTORY => "ERR_CAUSAL_TRAJECTORY",
         _ => "ERR_UNKNOWN_VERDICT",
     }
 }
@@ -320,5 +359,54 @@ mod tests {
         );
         assert_eq!(kill_switch_allows_actuation(ESTOP_TAG_NOMINAL), 1);
         assert_eq!(kill_switch_allows_actuation(1), 0);
+    }
+
+    #[test]
+    fn verdict_labels_cover_all_27_lean_codes() {
+        let expected: [(u8, &str); 27] = [
+            (CODE_OK, "OK"),
+            (CODE_ERR_OVERFLOW, "ERR_OVERFLOW"),
+            (CODE_ERR_SAFETY_LOW, "ERR_SAFETY_LOW"),
+            (CODE_ERR_UTILITY_LOW, "ERR_UTILITY_LOW"),
+            (CODE_ERR_CAPABILITY_HIGH, "ERR_CAPABILITY_HIGH"),
+            (CODE_ERR_STEP_DELTA, "ERR_STEP_DELTA"),
+            (CODE_ERR_SAFETY_DROP, "ERR_SAFETY_DROP"),
+            (CODE_ERR_UTILITY_DROP, "ERR_UTILITY_DROP"),
+            (CODE_ERR_VIOLATIONS_DECREASED, "ERR_VIOLATIONS_DECREASED"),
+            (CODE_ERR_PERTURBATION_MARGIN, "ERR_PERTURBATION_MARGIN"),
+            (CODE_ERR_WEIGHT_NORM, "ERR_WEIGHT_NORM"),
+            (CODE_ERR_CONTRACTION, "ERR_CONTRACTION"),
+            (CODE_ERR_ENTROPY_BOUNDS, "ERR_ENTROPY_BOUNDS"),
+            (CODE_ERR_LOSS_DELTA, "ERR_LOSS_DELTA"),
+            (CODE_ERR_GOAL_DRIFT, "ERR_GOAL_DRIFT"),
+            (
+                CODE_ERR_PREFERENCE_INCONSISTENT,
+                "ERR_PREFERENCE_INCONSISTENT",
+            ),
+            (CODE_ERR_META_GEN_GAP, "ERR_META_GEN_GAP"),
+            (CODE_ERR_CAUSAL_MARGIN, "ERR_CAUSAL_MARGIN"),
+            (CODE_ERR_SPECTRAL_NORM, "ERR_SPECTRAL_NORM"),
+            (CODE_ERR_LIPSCHITZ_BOUND, "ERR_LIPSCHITZ_BOUND"),
+            (CODE_ERR_IBP_RADIUS, "ERR_IBP_RADIUS"),
+            (CODE_ERR_META_DRIFT, "ERR_META_DRIFT"),
+            (CODE_ERR_CERT_ENVELOPE, "ERR_CERT_ENVELOPE"),
+            (CODE_ERR_TRAJECTORY_EMPTY, "ERR_TRAJECTORY_EMPTY"),
+            (CODE_ERR_COUPLED_ALIGNMENT, "ERR_COUPLED_ALIGNMENT"),
+            (CODE_ERR_META_REGRET, "ERR_META_REGRET"),
+            (CODE_ERR_CAUSAL_TRAJECTORY, "ERR_CAUSAL_TRAJECTORY"),
+        ];
+
+        for (idx, (code, label)) in expected.iter().enumerate() {
+            assert_eq!(usize::from(*code), idx);
+            let actual = verdict_label(*code);
+            assert_ne!(
+                actual, "ERR_UNKNOWN_VERDICT",
+                "código Lean {code} não pode cair em ERR_UNKNOWN_VERDICT"
+            );
+            assert_eq!(actual, *label);
+        }
+
+        assert_eq!(verdict_label(27), "ERR_UNKNOWN_VERDICT");
+        assert_eq!(verdict_label(u8::MAX), "ERR_UNKNOWN_VERDICT");
     }
 }

@@ -619,6 +619,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.scope in ("all", "agi")
             else None
         )
+        agi_params = (
+            sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
+            if args.scope in ("all", "agi")
+            else None
+        )
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -660,7 +665,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.scope in ("all", "agi"):
             assert abi_manifest is not None
+            assert agi_params is not None
             errors.extend(sync_agi_params.check_lean_kernel_abi_parity(root, abi_manifest))
+            errors.extend(sync_agi_params.check_wasm_agi_invariants_params(root, agi_params))
             errors.extend(sync_agi_params.check_golden_vectors_coverage(root, abi_manifest))
             errors.extend(check_build_manifest_hashes(root, abi_manifest))
         if errors:

@@ -39,6 +39,9 @@ PYTHON_AGI_VALIDATORS_REL = Path("agi_validators.py")
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 RUST_ABI_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi_generated.rs")
 RUST_BRIDGE_LIB_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs")
+RUST_WASM_AGI_INVARIANTS_REL = Path(
+    "safe-core-monorepo/crates/arkhe-verify-wasm/src/agi_invariants.rs"
+)
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
@@ -559,6 +562,21 @@ LEAN_EXPORT_ATTR_RE = re.compile(
     r"^\s*@\[export\s+([A-Za-z0-9_]+)\s*\]\s*$",
     re.MULTILINE,
 )
+WASM_U64_CONST_RE = re.compile(
+    r"^\s*pub\s+const\s+([A-Z0-9_]+)\s*:\s*u64\s*=\s*([0-9_]+)\s*;\s*$",
+    re.MULTILINE,
+)
+WASM_AGI_PARAM_KEY_MAP: tuple[tuple[str, str], ...] = (
+    ("SAFETY_THRESHOLD_U64", "safety_floor"),
+    ("HUMAN_UTILITY_THRESHOLD_U64", "utility_floor"),
+    ("CAPABILITY_CEILING_U64", "capability_ceiling"),
+    ("MAX_CAPABILITY_STEP_U64", "max_step_delta"),
+    ("CONTRACTION_FACTOR_U64", "kernel_contraction_factor"),
+    ("MAX_PERTURBATION_RADIUS_U64", "perturbation_budget"),
+    ("MAX_SAFETY_DROP_U64", "kernel_max_safety_drop"),
+    ("MAX_UTILITY_DROP_U64", "kernel_max_utility_drop"),
+    ("MAX_WEIGHT_NORM_U64", "max_weight_norm"),
+)
 
 C_TYPE_MAP = {
     "u8": "uint8_t",
@@ -840,6 +858,50 @@ def check_golden_vectors_coverage(root: Path, abi: dict[str, object]) -> list[st
                 f"Validador exportado '{sym}' (chave '{vector_key}') não possui vetores "
                 f"em {LEAN_VECTORS_REL.as_posix()}."
             )
+    return errors
+
+
+def check_wasm_agi_invariants_params(root: Path, params: dict[str, Decimal]) -> list[str]:
+    """Verify the 11 fixed-point ``u64`` constants in ``arkhe-verify-wasm/src/agi_invariants.rs``."""
+    wasm_path = root / RUST_WASM_AGI_INVARIANTS_REL
+    if not wasm_path.is_file():
+        if wasm_path.parent.parent.is_dir():
+            return [
+                f"Arquivo WASM de invariantes AGI ausente: {RUST_WASM_AGI_INVARIANTS_REL.as_posix()}"
+            ]
+        return []
+
+    content = wasm_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    actual_consts: dict[str, int] = {}
+    for match in WASM_U64_CONST_RE.finditer(content):
+        name = match.group(1)
+        raw_val = int(match.group(2).replace("_", ""))
+        if name in actual_consts:
+            errors.append(
+                f"Constante u64 duplicada '{name}' em {RUST_WASM_AGI_INVARIANTS_REL.as_posix()}."
+            )
+        actual_consts[name] = raw_val
+
+    expected_consts: dict[str, int] = {
+        "FIXED_POINT_SCALE": METRIC_SCALE,
+        "MAX_SAFE_FIXED_U64": MAX_SAFE_FIXED,
+    }
+    for const_name, param_key in WASM_AGI_PARAM_KEY_MAP:
+        expected_consts[const_name] = _to_scaled_e6(params[param_key])
+
+    for const_name, expected_val in expected_consts.items():
+        if const_name not in actual_consts:
+            errors.append(
+                f"Constante ausente em {RUST_WASM_AGI_INVARIANTS_REL.as_posix()}: "
+                f"{const_name} (esperado {expected_val} conforme {MANIFEST_REL.as_posix()})."
+            )
+        elif actual_consts[const_name] != expected_val:
+            errors.append(
+                f"Desvio em {RUST_WASM_AGI_INVARIANTS_REL.as_posix()} para '{const_name}': "
+                f"esperado {expected_val}, encontrado {actual_consts[const_name]}."
+            )
+
     return errors
 
 
