@@ -578,21 +578,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkhe-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arkhe-l10n",
- "arkhe-safe-verify-wasm",
- "arkhe-verify",
- "clap",
- "clap_complete",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "arkhe-core"
 version = "0.1.0"
 source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=7626a4b6b106ddcd0fe33baebe37dc982e255d30#7626a4b6b106ddcd0fe33baebe37dc982e255d30"
@@ -1365,6 +1350,21 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "uuid 1.29.3",
+]
+
+[[package]]
+name = "arkhe-safe-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arkhe-l10n",
+ "arkhe-safe-verify-wasm",
+ "arkhe-verify",
+ "clap",
+ "clap_complete",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

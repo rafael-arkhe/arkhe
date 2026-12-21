@@ -304,19 +304,19 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
         ?.textContent,
     ).toContain('VERIFICADO');
 
-    // Botão de paridade sem atributo `title` duplicado com `role="tooltip"`
+    // Botão de paridade usa disclosure acessível (aria-expanded/aria-controls) sem atributo `title` duplicado
     const parityBtn = verifiedRender.container.querySelector<HTMLButtonElement>(
       '[data-testid="wcag-verified-domain-parity"]',
     );
     expect(parityBtn).not.toBeNull();
     expect(parityBtn?.getAttribute('title')).toBeNull();
-    const tooltipId = parityBtn?.getAttribute('aria-describedby');
-    expect(tooltipId).toBeTruthy();
-    expect(
-      verifiedRender.container
-        .querySelector(`#${CSS.escape(tooltipId as string)}`)
-        ?.getAttribute('role'),
-    ).toBe('tooltip');
+    expect(parityBtn?.getAttribute('aria-expanded')).toBe('false');
+    const controlsId = parityBtn?.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+    const disclosurePanel = verifiedRender.container.querySelector<HTMLElement>(
+      `#${CSS.escape(controlsId as string)}`,
+    );
+    expect(disclosurePanel?.hidden).toBe(true);
 
     // 2. HOLD: violação de envelope operacional sobrepõe estado verde
     const holdRender = render(
@@ -346,7 +346,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       holdRender.container.querySelector('[data-testid="wcag-hold-epistemic-tau"]')?.textContent,
     ).toContain('HOLD');
 
-    // 3. Regras CSS de SC 2.5.8 (>= 24x24px) e SC 1.4.13 (ponte de hover fechando lacuna de 6px)
+    // 3. Regras CSS de SC 2.5.8 (>= 24x24px) e disclosure ocultável sem hover-only frágil (SC 1.4.13)
     const verifierCss = readFileSync(resolve(process.cwd(), 'src/app/verifier.css'), {
       encoding: 'utf8',
     });
@@ -354,7 +354,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       /\.ovb-trust-root-strip__parity-trigger\s*\{[^}]*min-height:\s*1\.5rem;[^}]*min-width:\s*1\.5rem;/s,
     );
     expect(verifierCss).toMatch(
-      /\.ovb-trust-root-strip__parity-tooltip::before\s*\{[^}]*top:\s*calc\(-0\.375rem - 1px\);[^}]*height:\s*calc\(0\.375rem \+ 1px\);/s,
+      /\.ovb-trust-root-strip__parity-tooltip\[hidden\]\s*\{[^}]*display:\s*none;/s,
     );
 
     const axeResults = await axe.run(verifiedRender.container);

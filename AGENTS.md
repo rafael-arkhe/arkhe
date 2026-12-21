@@ -587,6 +587,7 @@ Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter 
 
 ```bash
 python3 tools/scripts/check_agievm_seams_parity.py
+python3 tools/scripts/check_assurance_case_graph.py
 python3 tools/scripts/check_lean_bridge_verdict_parity.py
 ```
 <!-- END: guardrail-ci-parity -->

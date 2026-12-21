@@ -112,11 +112,11 @@ pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata,
 pub use error::RekorError;
 pub use facade::{
     attestation_subject, build_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
-    verify_attestation, verify_blake3, verify_consistency, verify_inclusion, verify_ml_dsa_65,
-    verify_ml_dsa_65_with_context, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle_with_policy, verify_ovb_bundle_with_trust_root,
-    verify_receipt_envelope_with_policy, verify_rekor_set, verify_sha256, verify_signature,
-    verify_signature_for_suite, verify_witness_quorum,
+    verify_attestation, verify_blake3, verify_consistency, verify_goal_conflict_abstention,
+    verify_inclusion, verify_ml_dsa_65, verify_ml_dsa_65_with_context, verify_mmr_consistency,
+    verify_mmr_inclusion, verify_ovb_bundle_with_policy, verify_ovb_bundle_with_trust_root,
+    verify_receipt_envelope_with_policy, verify_rekor_set, verify_replication_bundle,
+    verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
     inspect_gguf_reader, inspect_gguf_reader_with_limits, model_digest, model_digest_reader,
@@ -132,8 +132,9 @@ pub use rekor::{
     WitnessSignature, DEFAULT_BASE_URL, KEY_ID_LEN,
 };
 pub use report::{
-    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
-    SignatureReport,
+    Blake3Report, CalibratedAbstentionProof, ConsistencyReport, GoalConflictAbstentionReport,
+    InclusionReport, QuorumReport, ReplicationBindingInput, ReplicationBindingReport, SetReport,
+    Sha256Report, SignatureReport, VerificationVerdict,
 };
 pub use sanitize::{
     sanitize_gguf, sanitize_gguf_reader_with_limits, sanitize_gguf_with_limits, Field, Limit,

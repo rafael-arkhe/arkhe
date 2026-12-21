@@ -37,7 +37,12 @@ jobs:
           import os
           import tomllib
           from pathlib import Path
-          root_py = sorted(p.name for p in Path(".").glob("*.py"))
+          # Únicos módulos Python permitidos na raiz: bindings FFI ABI do kernel Lean 4
+          # (gerados/validados por tools/scripts/sync_agi_params.py e testados em lean-matrix.yml).
+          allowed_root_py = {"agi_validators.py", "agi_validators_abi.py"}
+          root_py = sorted(
+              p.name for p in Path(".").glob("*.py") if p.name not in allowed_root_py
+          )
           assert not root_py, f"Unexpected root Python scripts: {root_py}"
           data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
           assert data["project"]["requires-python"] == ">=3.11,<3.14"

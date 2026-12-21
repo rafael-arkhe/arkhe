@@ -42,14 +42,14 @@ python3 tools/scripts/dev_bootstrap.py
 # Equivalente via Makefile: make bootstrap
 ```
 
-### 1. CLIs nativos (`arkhe-cli` e `arkhe-verify`) e testes da biblioteca (`arkhe-verify-core`)
+### 1. CLIs nativos (`arkhe-safe-cli` e `arkhe-verify`) e testes da biblioteca (`arkhe-verify-core`)
 
 ```bash
 # CLI nativo `arkhe` (safe-core-monorepo/crates/arkhe-cli)
 cd safe-core-monorepo
-cargo test -p arkhe-cli
-cargo run -p arkhe-cli --bin arkhe -- export-ovb --output /tmp/demo.ovb
-cargo run -p arkhe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
+cargo test -p arkhe-safe-cli
+cargo run -p arkhe-safe-cli --bin arkhe -- export-ovb --output /tmp/demo.ovb
+cargo run -p arkhe-safe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
 
 # CLI nativo `arkhe-verify` para verificação de modelos GGUF e atestações (safe-core-monorepo/crates/arkhe-verify)
 cargo run -p arkhe-verify -- --help
@@ -495,7 +495,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 ## 5. Implementação de referência
 
-### 5.1 Crate biblioteca de produção (`arkhe-verify-core`) e CLIs nativos (`arkhe-cli` e `arkhe-verify`)
+### 5.1 Crate biblioteca de produção (`arkhe-verify-core`) e CLIs nativos (`arkhe-safe-cli` e `arkhe-verify`)
 
 | Campo | Valor |
 |---|---|
@@ -1104,12 +1104,12 @@ Esta seção registra as 6 refutações adotadas como canônicas após análise 
 Solução: Arkhe — recibo pós-quântico, MMR append-only, verificação offline."
 
 [Minuto 1-2] Exportar pacote .ovb assinado (ML-DSA-65 + BLAKE3 + MMR)
-$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- export-ovb --output demo.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-safe-cli --bin arkhe -- export-ovb --output demo.ovb
 → Pacote demo.ovb gerado com recibos AFiR assinados e MMR atualizado
 
 [Minuto 2-3] Inspecionar e verificar no terminal
-$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- inspect-ovb demo.ovb
-$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- verify-ovb demo.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-safe-cli --bin arkhe -- inspect-ovb demo.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-safe-cli --bin arkhe -- verify-ovb demo.ovb
 → 10 fases canônicas, PASS
 
 [Minuto 3-4] Verificação no navegador
@@ -1117,8 +1117,8 @@ $ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin ark
 → 10 fases / 44 passos, PASS
 
 [Minuto 4-5] Detecção de adulteração (tamper) + fechamento
-$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- tamper-ovb demo.ovb --output demo-tampered.ovb
-$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- verify-ovb demo-tampered.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-safe-cli --bin arkhe -- tamper-ovb demo.ovb --output demo-tampered.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-safe-cli --bin arkhe -- verify-ovb demo-tampered.ovb
 → FAIL (adulteração detectada na verificação de integridade/assinatura; também reproduzível no botão "Tamper" em localhost:5173)
 "Prove, do not promise."
 ```

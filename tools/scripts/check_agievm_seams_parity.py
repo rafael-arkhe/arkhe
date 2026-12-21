@@ -1439,6 +1439,76 @@ def check_parity(
                         f"deve referenciar `{token}`"
                     )
 
+        # Verificações de paridade da transição fail-closed OOD -> HOLD (`OperationalDomainEnvelope`).
+        ood_env_struct_block = _extract_top_level_block(
+            ag_clean, r"^structure\s+OperationalDomainEnvelope\b"
+        )
+        if ood_env_struct_block is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `OperationalDomainEnvelope` ausente "
+                "(requerida para a transição fail-closed OOD -> HOLD)"
+            )
+        else:
+            for req_field in (
+                "envelopeDigest",
+                "validatedModels",
+                "validFromTs",
+                "validUntilTs",
+                "maxPromptBytes",
+                "minEffectiveTrust",
+                "maxDecayLambda",
+                "maxAllowedTauLabel",
+            ):
+                if not re.search(rf"\b{req_field}\b", ood_env_struct_block):
+                    errors.append(
+                        f"{action_gate_path}: campo `{req_field}` ausente em `structure OperationalDomainEnvelope`"
+                    )
+
+        in_dist_block = _extract_top_level_block(ag_clean, r"^def\s+InValidatedDistribution\b")
+        if in_dist_block is None:
+            errors.append(
+                f"{action_gate_path}: predicado `def InValidatedDistribution` não encontrado"
+            )
+        elif "OperationalDomainEnvelope" not in in_dist_block:
+            errors.append(
+                f"{action_gate_path}: `def InValidatedDistribution` deve referenciar `OperationalDomainEnvelope`"
+            )
+
+        enforce_env_block = _extract_top_level_block(ag_clean, r"^def\s+enforceDomainEnvelope\b")
+        if enforce_env_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def enforceDomainEnvelope` não encontrada"
+            )
+        elif (
+            "InValidatedDistribution" not in enforce_env_block
+            or ".SAFETY_HOLD" not in enforce_env_block
+        ):
+            errors.append(
+                f"{action_gate_path}: `def enforceDomainEnvelope` deve validar via "
+                "`InValidatedDistribution` e forçar `.SAFETY_HOLD` em saída OOD"
+            )
+
+        ood_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+ood_domain_exit_forces_hold_zero_chat_calls\b"
+        )
+        if ood_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `ood_domain_exit_forces_hold_zero_chat_calls` não encontrado"
+            )
+        else:
+            for token in (
+                "InValidatedDistribution",
+                "holdActive = true",
+                ".SAFETY_HOLD",
+                "chat_calls = 0",
+                "lastNonce = prevNonce",
+            ):
+                if token not in ood_thm:
+                    errors.append(
+                        f"{action_gate_path}: teorema `ood_domain_exit_forces_hold_zero_chat_calls` "
+                        f"deve referenciar `{token}`"
+                    )
+
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():
         lean_files_to_scan.append(root_module)
@@ -1455,9 +1525,10 @@ def check_parity(
             errors.append(
                 f"{lean_file}: tipo obsoleto `GateStatus` detectado (deve ser removido em favor de `ReasonCode`)"
             )
-        if re.search(r"\b(?:sorry|admit)\b", cleaned):
+        if re.search(r"\b(?:sorry|admit|axiom)\b", cleaned):
             errors.append(
-                f"{lean_file}: prova incompleta (`sorry`/`admit`) proibida no módulo formal AgievmSeams"
+                f"{lean_file}: prova incompleta ou axioma não construtivo (`sorry`/`admit`/`axiom`) "
+                "proibido no módulo formal AgievmSeams"
             )
         for symbol in OBSOLETE_SYMBOLS:
             if symbol in raw_source:

@@ -831,6 +831,62 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertNotEqual(proc_def.returncode, 0)
             self.assertIn("updatePolicy", proc_def.stderr)
 
+    def test_lean_ood_domain_exit_forces_hold_theorem(self) -> None:
+        """Falha se `InValidatedDistribution` ou `ood_domain_exit_forces_hold_zero_chat_calls` forem removidos ou contiverem `sorry`."""
+        ok_proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            ag_path = seams_dir / "ActionGate.lean"
+            original = ag_path.read_text(encoding="utf-8")
+
+            # 1. Remover `InValidatedDistribution` deve falhar o portão de paridade.
+            no_pred = original.replace(
+                "def InValidatedDistribution",
+                "def InValidatedDistributionRemoved",
+            )
+            self.assertNotEqual(no_pred, original)
+            ag_path.write_text(no_pred, encoding="utf-8")
+            proc_pred = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_pred.returncode, 0)
+            self.assertIn("InValidatedDistribution", proc_pred.stderr)
+
+            # 2. Remover `OperationalDomainEnvelope` deve falhar o portão de paridade.
+            no_env = original.replace(
+                "structure OperationalDomainEnvelope where",
+                "structure OperationalDomainEnvelopeRemoved where",
+            )
+            self.assertNotEqual(no_env, original)
+            ag_path.write_text(no_env, encoding="utf-8")
+            proc_env = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_env.returncode, 0)
+            self.assertIn("OperationalDomainEnvelope", proc_env.stderr)
+
+            # 3. Remover `ood_domain_exit_forces_hold_zero_chat_calls` deve falhar o portão de paridade.
+            no_thm = original.replace(
+                "theorem ood_domain_exit_forces_hold_zero_chat_calls",
+                "theorem ood_domain_exit_forces_hold_zero_chat_calls_removed",
+            )
+            self.assertNotEqual(no_thm, original)
+            ag_path.write_text(no_thm, encoding="utf-8")
+            proc_thm = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_thm.returncode, 0)
+            self.assertIn("ood_domain_exit_forces_hold_zero_chat_calls", proc_thm.stderr)
+
+            # 4. Injetar `sorry` na prova de `ood_domain_exit_forces_hold_zero_chat_calls` deve falhar.
+            with_sorry = original.replace(
+                "  have h_rej :=\n"
+                "    rejected_receipt_zero_chat_calls .SAFETY_HOLD prevNonce state.safetyPlane.window_action_count",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original)
+            ag_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module)
+            self.assertNotEqual(proc_sorry.returncode, 0)
+            self.assertIn("sorry", proc_sorry.stderr)
+
     def test_refutation_verdict_enum_parity_with_python_contract(self) -> None:
         """Valida paridade AST de estados de refutação com `experiment_contract.py` e exige `rc=1` sob mutação."""
         import importlib.util

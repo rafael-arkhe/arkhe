@@ -42,8 +42,12 @@ typedef _Atomic bool SafetyAtomicBool;
     atomic_init((ptr), (val))
 #define SAFETY_ATOMIC_LOAD_U32(ptr) \
     atomic_load_explicit((ptr), memory_order_relaxed)
+#define SAFETY_ATOMIC_LOAD_U32_ACQUIRE(ptr) \
+    atomic_load_explicit((ptr), memory_order_acquire)
 #define SAFETY_ATOMIC_STORE_U32(ptr, val) \
     atomic_store_explicit((ptr), (val), memory_order_relaxed)
+#define SAFETY_ATOMIC_STORE_U32_RELEASE(ptr, val) \
+    atomic_store_explicit((ptr), (val), memory_order_release)
 #define SAFETY_ATOMIC_LOAD_U64(ptr) \
     atomic_load_explicit((ptr), memory_order_relaxed)
 #define SAFETY_ATOMIC_STORE_U64(ptr, val) \
@@ -89,8 +93,16 @@ static inline uint32_t safety_atomic_load_u32_relaxed(const SafetyAtomicU32 *ptr
     __atomic_load(ptr, &val, __ATOMIC_RELAXED);
     return val;
 }
+static inline uint32_t safety_atomic_load_u32_acquire(const SafetyAtomicU32 *ptr) {
+    uint32_t val;
+    __atomic_load(ptr, &val, __ATOMIC_ACQUIRE);
+    return val;
+}
 static inline void safety_atomic_store_u32_relaxed(SafetyAtomicU32 *ptr, uint32_t val) {
     __atomic_store(ptr, &val, __ATOMIC_RELAXED);
+}
+static inline void safety_atomic_store_u32_release(SafetyAtomicU32 *ptr, uint32_t val) {
+    __atomic_store(ptr, &val, __ATOMIC_RELEASE);
 }
 static inline uint64_t safety_atomic_load_u64_relaxed(const SafetyAtomicU64 *ptr) {
     uint64_t val;
@@ -121,8 +133,12 @@ static inline void safety_atomic_store_bool_relaxed(SafetyAtomicBool *ptr, bool 
     do { *(ptr) = (val); } while (0)
 #define SAFETY_ATOMIC_LOAD_U32(ptr) \
     safety_atomic_load_u32_relaxed((ptr))
+#define SAFETY_ATOMIC_LOAD_U32_ACQUIRE(ptr) \
+    safety_atomic_load_u32_acquire((ptr))
 #define SAFETY_ATOMIC_STORE_U32(ptr, val) \
     safety_atomic_store_u32_relaxed((ptr), (val))
+#define SAFETY_ATOMIC_STORE_U32_RELEASE(ptr, val) \
+    safety_atomic_store_u32_release((ptr), (val))
 #define SAFETY_ATOMIC_LOAD_U64(ptr) \
     safety_atomic_load_u64_relaxed((ptr))
 #define SAFETY_ATOMIC_STORE_U64(ptr, val) \
