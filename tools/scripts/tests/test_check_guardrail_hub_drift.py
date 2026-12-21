@@ -673,6 +673,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 ".github/workflows/ci-supply-chain-guard.yml",
                 ".github/workflows/workflow-permissions-guard.yml",
                 ".github/workflows/workflow-lint.yml",
+                ".github/workflows/dora-metrics.yml",
             },
         )
         self.assertEqual(
@@ -721,6 +722,92 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 ],
             },
         )
+        self.assertEqual(
+            workflows[".github/workflows/dora-metrics.yml"],
+            {
+                "workflow_path": ".github/workflows/dora-metrics.yml",
+                "reusable_workflow": (
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+                ),
+                "ref_input": "hub_ref",
+                "check_ci_parity": False,
+                "hub_paths": [
+                    ".github/workflows/reusable-dora-metrics.yml",
+                    "scripts/dora_metrics.py",
+                ],
+            },
+        )
+
+    def test_detects_drift_and_ref_mismatch_for_dora_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, head_sha = _init_hub_repo(hub)
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-dora-stale", "rafael-arkhe/repo-dora-mismatch"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/dora-metrics.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+                        ),
+                        "ref_input": "hub_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [],
+                    }
+                ],
+            )
+            _write(
+                ws / "repo-dora-stale" / ".github" / "workflows" / "dora-metrics.yml",
+                (
+                    "jobs:\n"
+                    "  dora-metrics:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-dora-metrics.yml@{older_sha}\n"
+                    "    with:\n"
+                    f"      hub_ref: {older_sha}\n"
+                ),
+            )
+            _write(
+                ws / "repo-dora-mismatch" / ".github" / "workflows" / "dora-metrics.yml",
+                (
+                    "jobs:\n"
+                    "  dora-metrics:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-dora-metrics.yml@{head_sha}\n"
+                    "    with:\n"
+                    f"      hub_ref: {older_sha}\n"
+                ),
+            )
+
+            report_out = ws / "report-dora.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["violation_count"], 2)
+            by_repo = {f["repo"]: f["category"] for f in report["findings"]}
+            self.assertEqual(
+                by_repo,
+                {
+                    "rafael-arkhe/repo-dora-stale": "hub-sha-drift",
+                    "rafael-arkhe/repo-dora-mismatch": "hub-ref-mismatch",
+                },
+            )
 
     def test_detects_drift_and_ref_mismatch_for_supply_chain_permissions_and_lint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
