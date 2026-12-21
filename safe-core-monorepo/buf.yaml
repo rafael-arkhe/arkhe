@@ -1,0 +1,26 @@
+# Configuração canônica Buf para os schemas Protobuf de `safe-core-monorepo`.
+# Alinhada a `arkhe-chain/integration/arkhe-federation-proto/buf.yaml` com
+# validação pré-merge fail-closed de compatibilidade retroativa (`WIRE_JSON`).
+version: v2
+modules:
+  - path: crates/arkhe-agi-daemon/proto
+    lint:
+      use:
+        - STANDARD
+      except:
+        # `agi_daemon.proto` reside na raiz de `proto/` por compatibilidade com `build.rs`.
+        - PACKAGE_DIRECTORY_MATCH
+        # `ExecutionTarget` congela `EXECUTION_TARGET_LOCAL_AAVM = 0` no wire format.
+        - ENUM_ZERO_VALUE_SUFFIX
+        # `service AgiControlPlane` mantém nome canônico congelado no contrato gRPC.
+        - SERVICE_SUFFIX
+  - path: crates/arkhe-evidence-client/proto
+    lint:
+      use:
+        - STANDARD
+breaking:
+  use:
+    - WIRE_JSON
+lint:
+  use:
+    - STANDARD

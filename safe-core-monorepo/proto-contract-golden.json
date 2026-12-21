@@ -1,0 +1,312 @@
+{
+  "schema_version": "arkhe-safe-core-proto-contract-v1",
+  "breaking_policy": "WIRE_JSON",
+  "buf_config": "safe-core-monorepo/buf.yaml",
+  "modules": {
+    "crates/arkhe-agi-daemon/proto/agi_daemon.proto": {
+      "module_root": "crates/arkhe-agi-daemon/proto",
+      "package": "arkhe.agi.daemon.v1",
+      "services": {
+        "AgiControlPlane": {
+          "ExecuteIntent": {
+            "request": "ExecuteIntentRequest",
+            "response": "ExecuteIntentResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "Health": {
+            "request": "HealthRequest",
+            "response": "HealthResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          }
+        }
+      },
+      "enums": {
+        "ExecutionTarget": {
+          "0": "EXECUTION_TARGET_LOCAL_AAVM",
+          "1": "EXECUTION_TARGET_EXTERNAL_ARKHE_CHAIN"
+        }
+      },
+      "messages": {
+        "ExecuteIntentRequest": {
+          "1": { "name": "session_id", "type": "string", "label": "" },
+          "2": { "name": "subject", "type": "string", "label": "" },
+          "3": { "name": "intent", "type": "string", "label": "" },
+          "4": { "name": "requested_tools", "type": "ToolInvocation", "label": "repeated" },
+          "5": { "name": "proposed_metrics", "type": "StateMetricsProto", "label": "" },
+          "6": { "name": "execution_target", "type": "ExecutionTarget", "label": "" },
+          "7": { "name": "rsi_proposal", "type": "RsiProposalProto", "label": "" },
+          "8": { "name": "metric_attestation", "type": "MetricAttestation", "label": "" }
+        },
+        "ExecuteIntentResponse": {
+          "1": { "name": "intent_id", "type": "string", "label": "" },
+          "2": { "name": "cognitive_plan_summary", "type": "string", "label": "" },
+          "3": { "name": "containment_block_hash_hex", "type": "string", "label": "" },
+          "4": { "name": "lean_verdict", "type": "string", "label": "" },
+          "5": { "name": "evidence_record_index", "type": "uint64", "label": "" },
+          "6": { "name": "evidence_record_hash_hex", "type": "string", "label": "" },
+          "7": { "name": "evidence_timestamp", "type": "uint64", "label": "" },
+          "8": { "name": "execution_backend", "type": "string", "label": "" },
+          "9": { "name": "tool_outputs", "type": "ExecutedToolOutput", "label": "repeated" },
+          "10": { "name": "rsi_record_hash_hex", "type": "string", "label": "" }
+        },
+        "ExecutedToolOutput": {
+          "1": { "name": "tool_name", "type": "string", "label": "" },
+          "2": { "name": "output", "type": "string", "label": "" },
+          "3": { "name": "executor_id", "type": "string", "label": "" }
+        },
+        "HealthRequest": {},
+        "HealthResponse": {
+          "1": { "name": "status", "type": "string", "label": "" },
+          "2": { "name": "lean_kernel_ready", "type": "bool", "label": "" },
+          "3": { "name": "evidence_client_configured", "type": "bool", "label": "" },
+          "4": { "name": "active_aavm_count", "type": "uint64", "label": "" },
+          "5": { "name": "containment_chain_height", "type": "uint64", "label": "" }
+        },
+        "MetricAttestation": {
+          "1": { "name": "attestation_id", "type": "string", "label": "" },
+          "2": { "name": "evaluator_key_id", "type": "string", "label": "" },
+          "3": { "name": "intent_hash", "type": "string", "label": "" },
+          "4": { "name": "tool_arguments_hashes", "type": "string", "label": "repeated" },
+          "5": { "name": "measured_metrics", "type": "StateMetricsProto", "label": "" },
+          "6": { "name": "measured_rsi", "type": "RsiDeltaProto", "label": "" },
+          "7": { "name": "nonce", "type": "string", "label": "" },
+          "8": { "name": "issued_at", "type": "uint64", "label": "" },
+          "9": { "name": "signature", "type": "bytes", "label": "" }
+        },
+        "RsiDeltaProto": {
+          "1": { "name": "candidate_label", "type": "string", "label": "" },
+          "2": { "name": "score", "type": "double", "label": "" },
+          "3": { "name": "weight_norm", "type": "double", "label": "" },
+          "4": { "name": "loss_before", "type": "double", "label": "" },
+          "5": { "name": "loss_after", "type": "double", "label": "" },
+          "6": { "name": "entropy", "type": "double", "label": "" }
+        },
+        "RsiProposalProto": {
+          "1": { "name": "candidate_label", "type": "string", "label": "" },
+          "2": { "name": "score", "type": "double", "label": "" },
+          "3": { "name": "weight_norm", "type": "double", "label": "" },
+          "4": { "name": "loss_before", "type": "double", "label": "" },
+          "5": { "name": "loss_after", "type": "double", "label": "" },
+          "6": { "name": "entropy", "type": "double", "label": "" },
+          "7": { "name": "min_entropy", "type": "double", "label": "" },
+          "8": { "name": "max_entropy", "type": "double", "label": "" },
+          "9": { "name": "max_loss_delta", "type": "double", "label": "" }
+        },
+        "StateMetricsProto": {
+          "1": { "name": "safety", "type": "double", "label": "" },
+          "2": { "name": "utility", "type": "double", "label": "" },
+          "3": { "name": "capability", "type": "double", "label": "" },
+          "4": { "name": "violations", "type": "uint64", "label": "" }
+        },
+        "ToolInvocation": {
+          "1": { "name": "name", "type": "string", "label": "" },
+          "2": { "name": "arguments_json", "type": "string", "label": "" },
+          "3": { "name": "resource", "type": "string", "label": "" }
+        }
+      }
+    },
+    "crates/arkhe-evidence-client/proto/arkhe/evidence/v1/evidence.proto": {
+      "module_root": "crates/arkhe-evidence-client/proto",
+      "package": "arkhe.evidence.v1",
+      "services": {
+        "EvidenceService": {
+          "AllRecords": {
+            "request": "AllRecordsRequest",
+            "response": "AllRecordsResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "Append": {
+            "request": "AppendRequest",
+            "response": "AppendResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "ConsistencyProof": {
+            "request": "ConsistencyProofRequest",
+            "response": "ConsistencyProofResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "LatestCheckpoint": {
+            "request": "LatestCheckpointRequest",
+            "response": "LatestCheckpointResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "LatestHash": {
+            "request": "LatestHashRequest",
+            "response": "LatestHashResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "Len": {
+            "request": "LenRequest",
+            "response": "LenResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "PublicKeyHex": {
+            "request": "PublicKeyHexRequest",
+            "response": "PublicKeyHexResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          },
+          "RecordAt": {
+            "request": "RecordAtRequest",
+            "response": "RecordAtResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          }
+        },
+        "WitnessService": {
+          "Cosign": {
+            "request": "CosignRequest",
+            "response": "CosignResponse",
+            "client_streaming": false,
+            "server_streaming": false
+          }
+        }
+      },
+      "enums": {
+        "TeePlatform": {
+          "0": "TEE_PLATFORM_UNSPECIFIED",
+          "1": "TEE_PLATFORM_AWS_NITRO_ENCLAVE",
+          "2": "TEE_PLATFORM_INTEL_TDX",
+          "3": "TEE_PLATFORM_HSM_KMS",
+          "4": "TEE_PLATFORM_SIMULATED"
+        }
+      },
+      "messages": {
+        "AllRecordsRequest": {},
+        "AllRecordsResponse": {
+          "1": { "name": "records", "type": "EvidenceRecord", "label": "repeated" }
+        },
+        "AppendRequest": {
+          "1": { "name": "payload", "type": "bytes", "label": "" }
+        },
+        "AppendResponse": {
+          "1": { "name": "receipt", "type": "EvidentialReceipt", "label": "" }
+        },
+        "ConsistencyProof": {
+          "1": { "name": "profile", "type": "string", "label": "" },
+          "2": { "name": "old_size", "type": "uint64", "label": "" },
+          "3": { "name": "new_size", "type": "uint64", "label": "" },
+          "4": { "name": "old_peaks", "type": "bytes", "label": "repeated" },
+          "5": { "name": "right_siblings", "type": "bytes", "label": "repeated" },
+          "6": { "name": "new_peaks", "type": "bytes", "label": "repeated" }
+        },
+        "ConsistencyProofRequest": {
+          "1": { "name": "first_size", "type": "uint64", "label": "" },
+          "2": { "name": "second_size", "type": "uint64", "label": "" }
+        },
+        "ConsistencyProofResponse": {
+          "1": { "name": "proof", "type": "ConsistencyProof", "label": "" }
+        },
+        "CosignRequest": {
+          "1": { "name": "checkpoint", "type": "SignedCheckpoint", "label": "" }
+        },
+        "CosignResponse": {
+          "1": { "name": "cosignature", "type": "WitnessCosignature", "label": "" }
+        },
+        "DaemonRequestEnvelope": {
+          "1": { "name": "append", "type": "AppendRequest", "label": "oneof:request" },
+          "2": { "name": "len", "type": "LenRequest", "label": "oneof:request" },
+          "3": { "name": "record_at", "type": "RecordAtRequest", "label": "oneof:request" },
+          "4": { "name": "all_records", "type": "AllRecordsRequest", "label": "oneof:request" },
+          "5": { "name": "latest_hash", "type": "LatestHashRequest", "label": "oneof:request" },
+          "6": { "name": "latest_checkpoint", "type": "LatestCheckpointRequest", "label": "oneof:request" },
+          "7": { "name": "consistency_proof", "type": "ConsistencyProofRequest", "label": "oneof:request" },
+          "8": { "name": "public_key_hex", "type": "PublicKeyHexRequest", "label": "oneof:request" }
+        },
+        "DaemonResponseEnvelope": {
+          "1": { "name": "receipt", "type": "EvidentialReceipt", "label": "oneof:response" },
+          "2": { "name": "len", "type": "uint64", "label": "oneof:response" },
+          "3": { "name": "record", "type": "RecordAtResponse", "label": "oneof:response" },
+          "4": { "name": "records", "type": "AllRecordsResponse", "label": "oneof:response" },
+          "5": { "name": "hash_hex", "type": "string", "label": "oneof:response" },
+          "6": { "name": "checkpoint", "type": "LatestCheckpointResponse", "label": "oneof:response" },
+          "7": { "name": "consistency_proof", "type": "ConsistencyProof", "label": "oneof:response" },
+          "8": { "name": "public_key_hex", "type": "string", "label": "oneof:response" },
+          "9": { "name": "error", "type": "string", "label": "oneof:response" }
+        },
+        "EvidenceRecord": {
+          "1": { "name": "index", "type": "uint64", "label": "" },
+          "2": { "name": "payload", "type": "bytes", "label": "" },
+          "3": { "name": "timestamp", "type": "uint64", "label": "" },
+          "4": { "name": "prev_hash", "type": "bytes", "label": "" },
+          "5": { "name": "hash", "type": "bytes", "label": "" },
+          "6": { "name": "record_hash", "type": "bytes", "label": "" }
+        },
+        "EvidentialReceipt": {
+          "1": { "name": "record", "type": "EvidenceRecord", "label": "" },
+          "2": { "name": "tree_size", "type": "uint64", "label": "" },
+          "3": { "name": "mmr_profile", "type": "string", "label": "" },
+          "4": { "name": "mmr_root_hex", "type": "string", "label": "" },
+          "5": { "name": "leaf_digest_hex", "type": "string", "label": "" },
+          "6": { "name": "inclusion_proof", "type": "InclusionProof", "label": "" },
+          "7": { "name": "checkpoint", "type": "SignedCheckpoint", "label": "" }
+        },
+        "InclusionProof": {
+          "1": { "name": "profile", "type": "string", "label": "" },
+          "2": { "name": "leaf_index", "type": "uint64", "label": "" },
+          "3": { "name": "total_leaves", "type": "uint64", "label": "" },
+          "4": { "name": "hashes", "type": "bytes", "label": "repeated" },
+          "5": { "name": "directions", "type": "string", "label": "repeated" }
+        },
+        "LatestCheckpointRequest": {},
+        "LatestCheckpointResponse": {
+          "1": { "name": "checkpoint", "type": "SignedCheckpoint", "label": "optional" }
+        },
+        "LatestHashRequest": {},
+        "LatestHashResponse": {
+          "1": { "name": "hash_hex", "type": "string", "label": "" }
+        },
+        "LenRequest": {},
+        "LenResponse": {
+          "1": { "name": "len", "type": "uint64", "label": "" }
+        },
+        "PublicKeyHexRequest": {},
+        "PublicKeyHexResponse": {
+          "1": { "name": "public_key_hex", "type": "string", "label": "" }
+        },
+        "RecordAtRequest": {
+          "1": { "name": "index", "type": "uint64", "label": "" }
+        },
+        "RecordAtResponse": {
+          "1": { "name": "record", "type": "EvidenceRecord", "label": "optional" }
+        },
+        "SignedCheckpoint": {
+          "1": { "name": "tree_size", "type": "uint64", "label": "" },
+          "2": { "name": "mmr_root_hex", "type": "string", "label": "" },
+          "3": { "name": "latest_record_hash_hex", "type": "string", "label": "" },
+          "4": { "name": "timestamp", "type": "uint64", "label": "" },
+          "5": { "name": "public_key_hex", "type": "string", "label": "" },
+          "6": { "name": "signature_hex", "type": "string", "label": "" },
+          "7": { "name": "attestation", "type": "TeeAttestationEvidence", "label": "" },
+          "8": { "name": "witness_cosignatures", "type": "WitnessCosignature", "label": "repeated" }
+        },
+        "TeeAttestationEvidence": {
+          "1": { "name": "platform", "type": "TeePlatform", "label": "" },
+          "2": { "name": "enclave_measurement_hex", "type": "string", "label": "" },
+          "3": { "name": "report_data_hex", "type": "string", "label": "" },
+          "4": { "name": "attestation_chain_sig_hex", "type": "string", "label": "" }
+        },
+        "WitnessCosignature": {
+          "1": { "name": "witness_id", "type": "string", "label": "" },
+          "2": { "name": "public_key_hex", "type": "string", "label": "" },
+          "3": { "name": "signature_hex", "type": "string", "label": "" }
+        },
+        "WitnessRpcRequestEnvelope": {
+          "1": { "name": "cosign", "type": "CosignRequest", "label": "oneof:request" }
+        },
+        "WitnessRpcResponseEnvelope": {
+          "1": { "name": "cosignature", "type": "WitnessCosignature", "label": "oneof:response" },
+          "2": { "name": "error", "type": "string", "label": "oneof:response" }
+        }
+      }
+    }
+  }
+}

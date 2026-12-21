@@ -1051,3 +1051,442 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod proto_contract_roundtrip {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use prost::Message;
+
+    use super::pb;
+
+    fn push_varint(out: &mut Vec<u8>, mut value: u64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn push_key(out: &mut Vec<u8>, tag: u32, wire_type: u8) {
+        push_varint(out, ((tag as u64) << 3) | (wire_type as u64));
+    }
+
+    fn push_varint_field(out: &mut Vec<u8>, tag: u32, value: u64) {
+        push_key(out, tag, 0);
+        push_varint(out, value);
+    }
+
+    fn push_bytes_field(out: &mut Vec<u8>, tag: u32, bytes: &[u8]) {
+        push_key(out, tag, 2);
+        push_varint(out, bytes.len() as u64);
+        out.extend_from_slice(bytes);
+    }
+
+    fn push_string_field(out: &mut Vec<u8>, tag: u32, value: &str) {
+        push_bytes_field(out, tag, value.as_bytes());
+    }
+
+    fn assert_wire_roundtrip<M>(msg: &M, expected_wire: &[u8])
+    where
+        M: Message + Default + PartialEq + std::fmt::Debug,
+    {
+        let encoded = msg.encode_to_vec();
+        assert_eq!(
+            hex::encode(&encoded),
+            hex::encode(expected_wire),
+            "wire-format diverge do vetor congelado (possível renumeração de tag ou mudança de tipo)"
+        );
+        let decoded =
+            M::decode(expected_wire).expect("decodificação do vetor congelado deve passar");
+        assert_eq!(
+            &decoded, msg,
+            "round-trip prost a partir do vetor congelado divergiu"
+        );
+    }
+
+    #[test]
+    fn evidence_messages_and_envelopes_match_frozen_wire_tags() {
+        assert_eq!(pb::TeePlatform::Unspecified as i32, 0);
+        assert_eq!(pb::TeePlatform::AwsNitroEnclave as i32, 1);
+        assert_eq!(pb::TeePlatform::IntelTdx as i32, 2);
+        assert_eq!(pb::TeePlatform::HsmKms as i32, 3);
+        assert_eq!(pb::TeePlatform::Simulated as i32, 4);
+
+        let record = pb::EvidenceRecord {
+            index: 7,
+            payload: vec![0x01, 0x02, 0x03],
+            timestamp: 1_735_000_100,
+            prev_hash: vec![0xaa; 4],
+            hash: vec![0xbb; 4],
+            record_hash: vec![0xcc; 4],
+        };
+        let mut record_wire = Vec::new();
+        push_varint_field(&mut record_wire, 1, 7);
+        push_bytes_field(&mut record_wire, 2, &[0x01, 0x02, 0x03]);
+        push_varint_field(&mut record_wire, 3, 1_735_000_100);
+        push_bytes_field(&mut record_wire, 4, &[0xaa; 4]);
+        push_bytes_field(&mut record_wire, 5, &[0xbb; 4]);
+        push_bytes_field(&mut record_wire, 6, &[0xcc; 4]);
+        assert_wire_roundtrip(&record, &record_wire);
+
+        let att = pb::TeeAttestationEvidence {
+            platform: pb::TeePlatform::IntelTdx as i32,
+            enclave_measurement_hex: "deadbeef".to_string(),
+            report_data_hex: "cafe01".to_string(),
+            attestation_chain_sig_hex: "f00d02".to_string(),
+        };
+        let mut att_wire = Vec::new();
+        push_varint_field(&mut att_wire, 1, 2);
+        push_string_field(&mut att_wire, 2, "deadbeef");
+        push_string_field(&mut att_wire, 3, "cafe01");
+        push_string_field(&mut att_wire, 4, "f00d02");
+        assert_wire_roundtrip(&att, &att_wire);
+
+        let witness = pb::WitnessCosignature {
+            witness_id: "witness-1".to_string(),
+            public_key_hex: "1122".to_string(),
+            signature_hex: "3344".to_string(),
+        };
+        let mut witness_wire = Vec::new();
+        push_string_field(&mut witness_wire, 1, "witness-1");
+        push_string_field(&mut witness_wire, 2, "1122");
+        push_string_field(&mut witness_wire, 3, "3344");
+        assert_wire_roundtrip(&witness, &witness_wire);
+
+        let checkpoint = pb::SignedCheckpoint {
+            tree_size: 8,
+            mmr_root_hex: "abcd".to_string(),
+            latest_record_hash_hex: "ef01".to_string(),
+            timestamp: 1_735_000_200,
+            public_key_hex: "5566".to_string(),
+            signature_hex: "7788".to_string(),
+            attestation: Some(att),
+            witness_cosignatures: vec![witness.clone()],
+        };
+        let mut ckpt_wire = Vec::new();
+        push_varint_field(&mut ckpt_wire, 1, 8);
+        push_string_field(&mut ckpt_wire, 2, "abcd");
+        push_string_field(&mut ckpt_wire, 3, "ef01");
+        push_varint_field(&mut ckpt_wire, 4, 1_735_000_200);
+        push_string_field(&mut ckpt_wire, 5, "5566");
+        push_string_field(&mut ckpt_wire, 6, "7788");
+        push_bytes_field(&mut ckpt_wire, 7, &att_wire);
+        push_bytes_field(&mut ckpt_wire, 8, &witness_wire);
+        assert_wire_roundtrip(&checkpoint, &ckpt_wire);
+
+        let inc = pb::InclusionProof {
+            profile: "arkhe-mmr/v2".to_string(),
+            leaf_index: 3,
+            total_leaves: 8,
+            hashes: vec![vec![0x10, 0x20]],
+            directions: vec!["L".to_string()],
+        };
+        let mut inc_wire = Vec::new();
+        push_string_field(&mut inc_wire, 1, "arkhe-mmr/v2");
+        push_varint_field(&mut inc_wire, 2, 3);
+        push_varint_field(&mut inc_wire, 3, 8);
+        push_bytes_field(&mut inc_wire, 4, &[0x10, 0x20]);
+        push_string_field(&mut inc_wire, 5, "L");
+        assert_wire_roundtrip(&inc, &inc_wire);
+
+        let cons = pb::ConsistencyProof {
+            profile: "arkhe-mmr/v2".to_string(),
+            old_size: 4,
+            new_size: 8,
+            old_peaks: vec![vec![0x01]],
+            right_siblings: vec![vec![0x02]],
+            new_peaks: vec![vec![0x03]],
+        };
+        let mut cons_wire = Vec::new();
+        push_string_field(&mut cons_wire, 1, "arkhe-mmr/v2");
+        push_varint_field(&mut cons_wire, 2, 4);
+        push_varint_field(&mut cons_wire, 3, 8);
+        push_bytes_field(&mut cons_wire, 4, &[0x01]);
+        push_bytes_field(&mut cons_wire, 5, &[0x02]);
+        push_bytes_field(&mut cons_wire, 6, &[0x03]);
+        assert_wire_roundtrip(&cons, &cons_wire);
+
+        let receipt = pb::EvidentialReceipt {
+            record: Some(record.clone()),
+            tree_size: 8,
+            mmr_profile: "arkhe-mmr/v2".to_string(),
+            mmr_root_hex: "abcd".to_string(),
+            leaf_digest_hex: "99aa".to_string(),
+            inclusion_proof: Some(inc),
+            checkpoint: Some(checkpoint.clone()),
+        };
+        let mut receipt_wire = Vec::new();
+        push_bytes_field(&mut receipt_wire, 1, &record_wire);
+        push_varint_field(&mut receipt_wire, 2, 8);
+        push_string_field(&mut receipt_wire, 3, "arkhe-mmr/v2");
+        push_string_field(&mut receipt_wire, 4, "abcd");
+        push_string_field(&mut receipt_wire, 5, "99aa");
+        push_bytes_field(&mut receipt_wire, 6, &inc_wire);
+        push_bytes_field(&mut receipt_wire, 7, &ckpt_wire);
+        assert_wire_roundtrip(&receipt, &receipt_wire);
+
+        let append_req = pb::AppendRequest {
+            payload: vec![0x41, 0x42],
+        };
+        let mut append_req_wire = Vec::new();
+        push_bytes_field(&mut append_req_wire, 1, &[0x41, 0x42]);
+        assert_wire_roundtrip(&append_req, &append_req_wire);
+
+        let mut env_req_wire = Vec::new();
+        push_bytes_field(&mut env_req_wire, 1, &append_req_wire);
+        assert_wire_roundtrip(
+            &pb::DaemonRequestEnvelope {
+                request: Some(pb::daemon_request_envelope::Request::Append(append_req)),
+            },
+            &env_req_wire,
+        );
+
+        let cons_req = pb::ConsistencyProofRequest {
+            first_size: 4,
+            second_size: 8,
+        };
+        let mut cons_req_wire = Vec::new();
+        push_varint_field(&mut cons_req_wire, 1, 4);
+        push_varint_field(&mut cons_req_wire, 2, 8);
+        assert_wire_roundtrip(&cons_req, &cons_req_wire);
+
+        let mut env_cons_req_wire = Vec::new();
+        push_bytes_field(&mut env_cons_req_wire, 7, &cons_req_wire);
+        assert_wire_roundtrip(
+            &pb::DaemonRequestEnvelope {
+                request: Some(pb::daemon_request_envelope::Request::ConsistencyProof(
+                    cons_req,
+                )),
+            },
+            &env_cons_req_wire,
+        );
+
+        let mut env_resp_err_wire = Vec::new();
+        push_string_field(&mut env_resp_err_wire, 9, "fail-closed");
+        assert_wire_roundtrip(
+            &pb::DaemonResponseEnvelope {
+                response: Some(pb::daemon_response_envelope::Response::Error(
+                    "fail-closed".to_string(),
+                )),
+            },
+            &env_resp_err_wire,
+        );
+
+        let cosign_req = pb::CosignRequest {
+            checkpoint: Some(checkpoint),
+        };
+        let mut cosign_req_wire = Vec::new();
+        push_bytes_field(&mut cosign_req_wire, 1, &ckpt_wire);
+        assert_wire_roundtrip(&cosign_req, &cosign_req_wire);
+
+        let mut witness_req_env_wire = Vec::new();
+        push_bytes_field(&mut witness_req_env_wire, 1, &cosign_req_wire);
+        assert_wire_roundtrip(
+            &pb::WitnessRpcRequestEnvelope {
+                request: Some(pb::witness_rpc_request_envelope::Request::Cosign(
+                    cosign_req,
+                )),
+            },
+            &witness_req_env_wire,
+        );
+
+        let mut witness_resp_env_wire = Vec::new();
+        push_bytes_field(&mut witness_resp_env_wire, 1, &witness_wire);
+        assert_wire_roundtrip(
+            &pb::WitnessRpcResponseEnvelope {
+                response: Some(pb::witness_rpc_response_envelope::Response::Cosignature(
+                    witness,
+                )),
+            },
+            &witness_resp_env_wire,
+        );
+    }
+
+    fn parse_proto_descriptor(proto_src: &str) -> serde_json::Value {
+        let mut package = String::new();
+        let mut services: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+        let mut enums: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut messages: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+        let mut scopes: Vec<(String, String)> = Vec::new();
+
+        for raw in proto_src.lines() {
+            let line = raw.split("//").next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut normalized = Vec::new();
+            let mut buf = String::new();
+            for ch in line.chars() {
+                if ch == '{' {
+                    buf.push('{');
+                    normalized.push(buf.trim().to_string());
+                    buf.clear();
+                } else if ch == '}' {
+                    if !buf.trim().is_empty() {
+                        normalized.push(buf.trim().to_string());
+                        buf.clear();
+                    }
+                    normalized.push("}".to_string());
+                } else {
+                    buf.push(ch);
+                }
+            }
+            if !buf.trim().is_empty() {
+                normalized.push(buf.trim().to_string());
+            }
+
+            for stmt in normalized {
+                if stmt == "}" {
+                    scopes.pop();
+                    continue;
+                }
+                if scopes.is_empty() {
+                    if let Some(rest) = stmt.strip_prefix("package ") {
+                        package = rest.trim_end_matches(';').trim().to_string();
+                        continue;
+                    }
+                }
+                if let Some(header) = stmt.strip_suffix('{') {
+                    let parts: Vec<&str> = header.split_whitespace().collect();
+                    if parts.len() == 2 {
+                        let (kind, name) = (parts[0], parts[1].to_string());
+                        match kind {
+                            "message" => {
+                                messages.entry(name.clone()).or_default();
+                                scopes.push(("message".to_string(), name));
+                                continue;
+                            }
+                            "enum" => {
+                                enums.entry(name.clone()).or_default();
+                                scopes.push(("enum".to_string(), name));
+                                continue;
+                            }
+                            "service" => {
+                                services.entry(name.clone()).or_default();
+                                scopes.push(("service".to_string(), name));
+                                continue;
+                            }
+                            "oneof" => {
+                                scopes.push(("oneof".to_string(), name));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let Some((scope_kind, scope_name)) = scopes.last().cloned() else {
+                    continue;
+                };
+                match scope_kind.as_str() {
+                    "enum" => {
+                        let clean = stmt.split('[').next().unwrap_or(&stmt);
+                        let clean = clean.trim().trim_end_matches(';');
+                        if let Some((vname, num)) = clean.split_once('=') {
+                            enums
+                                .entry(scope_name)
+                                .or_default()
+                                .insert(num.trim().to_string(), vname.trim().to_string());
+                        }
+                    }
+                    "service" => {
+                        if let Some(rest) = stmt.strip_prefix("rpc ") {
+                            let (rpc_name, after_name) = rest.split_once('(').unwrap();
+                            let (req_part, after_req) = after_name.split_once(')').unwrap();
+                            let (_, after_ret) = after_req.split_once("returns").unwrap();
+                            let (_, after_open) = after_ret.split_once('(').unwrap();
+                            let (resp_part, _) = after_open.split_once(')').unwrap();
+                            let req_tokens: Vec<&str> = req_part.split_whitespace().collect();
+                            let resp_tokens: Vec<&str> = resp_part.split_whitespace().collect();
+                            services.entry(scope_name).or_default().insert(
+                                rpc_name.trim().to_string(),
+                                serde_json::json!({
+                                    "request": *req_tokens.last().unwrap(),
+                                    "response": *resp_tokens.last().unwrap(),
+                                    "client_streaming": req_tokens.first() == Some(&"stream"),
+                                    "server_streaming": resp_tokens.first() == Some(&"stream"),
+                                }),
+                            );
+                        }
+                    }
+                    "message" | "oneof" => {
+                        let msg_name = scopes
+                            .iter()
+                            .rev()
+                            .find(|(k, _)| k == "message")
+                            .map(|(_, n)| n.clone())
+                            .unwrap();
+                        let oneof_label = if scope_kind == "oneof" {
+                            Some(format!("oneof:{scope_name}"))
+                        } else {
+                            None
+                        };
+                        let clean = stmt.split('[').next().unwrap_or(&stmt);
+                        let clean = clean.trim().trim_end_matches(';');
+                        if let Some((lhs, num)) = clean.split_once('=') {
+                            let tokens: Vec<&str> = lhs.split_whitespace().collect();
+                            let (label, ty, fname) = if tokens.len() == 3 {
+                                (tokens[0].to_string(), tokens[1], tokens[2])
+                            } else if tokens.len() == 2 {
+                                (String::new(), tokens[0], tokens[1])
+                            } else {
+                                continue;
+                            };
+                            let final_label = oneof_label.unwrap_or(label);
+                            messages.entry(msg_name).or_default().insert(
+                                num.trim().to_string(),
+                                serde_json::json!({
+                                    "name": fname,
+                                    "type": ty,
+                                    "label": final_label,
+                                }),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        serde_json::json!({
+            "module_root": "crates/arkhe-evidence-client/proto",
+            "package": package,
+            "services": services,
+            "enums": enums,
+            "messages": messages,
+        })
+    }
+
+    #[test]
+    fn evidence_proto_matches_golden_descriptor_and_buf_yaml() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let safe_core_dir = manifest_dir.parent().unwrap().parent().unwrap();
+        let buf_yaml = std::fs::read_to_string(safe_core_dir.join("buf.yaml"))
+            .expect("safe-core-monorepo/buf.yaml deve existir");
+        assert!(buf_yaml.contains("version: v2"));
+        assert!(buf_yaml.contains("crates/arkhe-evidence-client/proto"));
+        assert!(buf_yaml.contains("WIRE_JSON"));
+
+        let golden: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(safe_core_dir.join("proto-contract-golden.json"))
+                .expect("safe-core-monorepo/proto-contract-golden.json deve existir"),
+        )
+        .expect("proto-contract-golden.json deve ser JSON válido");
+
+        let proto_src =
+            std::fs::read_to_string(manifest_dir.join("proto/arkhe/evidence/v1/evidence.proto"))
+                .expect("evidence.proto deve existir");
+        let actual = parse_proto_descriptor(&proto_src);
+        let expected = &golden["modules"]
+            ["crates/arkhe-evidence-client/proto/arkhe/evidence/v1/evidence.proto"];
+        assert_eq!(
+            &actual, expected,
+            "evidence.proto divergiu do contrato congelado em proto-contract-golden.json"
+        );
+    }
+}
