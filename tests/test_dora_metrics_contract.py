@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -537,3 +540,123 @@ def test_unrecovered_incident_and_schema_validation_rejection() -> None:
     bad_payload["schema_version"] = "dora-report.v0"
     errors = dora_metrics.validate_dora_report_schema(bad_payload)
     assert any("schema_version" in err for err in errors)
+
+
+def test_cli_resolves_gh_token_fallback_when_github_token_absent(tmp_path: Path) -> None:
+    """Consumidor CLI garante que GH_TOKEN é aceito quando GITHUB_TOKEN não está definido."""
+    received_auth_headers: list[str | None] = []
+    expected_token_holder = {"token": "ghp_fallback_local_token"}
+
+    class _MockGitHubHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            auth = self.headers.get("Authorization")
+            received_auth_headers.append(auth)
+            expected_header = f"Bearer {expected_token_holder['token']}"
+            if auth != expected_header:
+                body = json.dumps({"message": "Requires authentication"}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            path = self.path.split("?", 1)[0]
+            if path == "/repos/rafael-arkhe/arkhe":
+                payload: Any = {"default_branch": "main"}
+            elif path == "/repos/rafael-arkhe/arkhe/releases":
+                payload = []
+            elif path == "/repos/rafael-arkhe/arkhe/pulls":
+                payload = []
+            elif path == "/repos/rafael-arkhe/arkhe/actions/runs":
+                payload = {"workflow_runs": []}
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MockGitHubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        # 1) GITHUB_TOKEN ausente -> CLI deve resolver fallback GH_TOKEN
+        output_fallback = tmp_path / "dora-fallback.v1.json"
+        env_fallback = {
+            k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_TOKEN"}
+        }
+        env_fallback["GH_TOKEN"] = "ghp_fallback_local_token"
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--repos",
+                "rafael-arkhe/arkhe",
+                "--windows",
+                "7",
+                "--as-of",
+                "2026-12-21T02:00:00Z",
+                "--github-api-url",
+                f"http://127.0.0.1:{port}",
+                "--output-json",
+                str(output_fallback),
+            ],
+            env=env_fallback,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"CLI falhou com GH_TOKEN: stderr={proc.stderr}"
+        assert len(received_auth_headers) >= 4
+        assert all(h == "Bearer ghp_fallback_local_token" for h in received_auth_headers)
+        payload = json.loads(output_fallback.read_text(encoding="utf-8"))
+        assert dora_metrics.validate_dora_report_schema(payload) == []
+
+        # 2) Ambos definidos -> GITHUB_TOKEN mantém precedência sobre GH_TOKEN
+        received_auth_headers.clear()
+        expected_token_holder["token"] = "ghp_primary_github_token"
+        output_primary = tmp_path / "dora-primary.v1.json"
+        env_both = dict(env_fallback)
+        env_both["GITHUB_TOKEN"] = "ghp_primary_github_token"
+
+        proc_primary = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--repos",
+                "rafael-arkhe/arkhe",
+                "--windows",
+                "7",
+                "--as-of",
+                "2026-12-21T02:00:00Z",
+                "--github-api-url",
+                f"http://127.0.0.1:{port}",
+                "--output-json",
+                str(output_primary),
+            ],
+            env=env_both,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc_primary.returncode == 0, (
+            f"CLI falhou com precedência GITHUB_TOKEN: stderr={proc_primary.stderr}"
+        )
+        assert len(received_auth_headers) >= 4
+        assert all(h == "Bearer ghp_primary_github_token" for h in received_auth_headers)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

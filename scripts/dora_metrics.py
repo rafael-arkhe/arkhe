@@ -1069,7 +1069,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.fixture is not None:
         snapshots = load_snapshots_from_fixture(args.fixture)
     else:
-        token = os.environ.get("GITHUB_TOKEN") or None
+        token = (
+            (os.environ.get("GITHUB_TOKEN") or "").strip()
+            or (os.environ.get("GH_TOKEN") or "").strip()
+            or None
+        )
         snapshots = collect_snapshots_from_github(
             args.repos,
             as_of=as_of,
