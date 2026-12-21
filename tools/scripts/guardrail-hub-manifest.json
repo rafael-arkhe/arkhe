@@ -55,6 +55,16 @@
         "tools/scripts/validate_workflows.py",
         "tools/scripts/check_workflow_hygiene.py"
       ]
+    },
+    {
+      "workflow_path": ".github/workflows/dora-metrics.yml",
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml",
+      "ref_input": "hub_ref",
+      "check_ci_parity": false,
+      "hub_paths": [
+        ".github/workflows/reusable-dora-metrics.yml",
+        "scripts/dora_metrics.py"
+      ]
     }
   ],
   "repositories": [
