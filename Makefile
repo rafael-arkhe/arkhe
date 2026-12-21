@@ -4,7 +4,14 @@
 CC ?= gcc
 AR ?= ar
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2
+HARDEN_CPPFLAGS := -D_FORTIFY_SOURCE=2
+HARDEN_CFLAGS := -fstack-protector-strong
+HARDEN_PIE_CFLAGS := -fPIE
+HARDEN_PIE_LDFLAGS := -pie -Wl,-z,relro,-z,now
+HARDEN_SHARED_LDFLAGS := -Wl,-z,relro,-z,now
+SANITIZER_CFLAGS := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 SAFETY_CSRC := crates/arkhe-safety-kernels-sys/csrc
+SAFETY_TESTS := crates/arkhe-safety-kernels-sys/tests
 CPPFLAGS += -I$(SAFETY_CSRC)
 LDLIBS ?= -lm
 
@@ -14,7 +21,8 @@ SAFETY_OBJS := zeno_veto.o observador_primordial.o safety_kernel_session.o metat
 SAFETY_HEADERS := $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/observador_primordial.h
 
 .PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap \
-	safety-check-headers test-safety test-safety-tsan clean-safety
+	safety-check-headers test-safety test-safety-tsan test-safety-asan \
+	test-safety-fuzz test-safety-hardening clean-safety
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
@@ -53,23 +61,23 @@ $(SAFETY_LIB): $(SAFETY_OBJS)
 	$(AR) rcs $@ $^
 
 $(SAFETY_SHARED_LIB): $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/observador_primordial.c $(SAFETY_CSRC)/safety_kernel_session.c $(SAFETY_HEADERS) $(SAFETY_CSRC)/zeno_params.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -Wl,--no-undefined \
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) -fPIC -shared -Wl,--no-undefined $(HARDEN_SHARED_LDFLAGS) \
 		$(SAFETY_CSRC)/zeno_veto.c \
 		$(SAFETY_CSRC)/observador_primordial.c \
 		$(SAFETY_CSRC)/safety_kernel_session.c \
 		-o $@ $(LDLIBS)
 
 zeno_veto.o: $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/zeno_params.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) -fPIC -c $< -o $@
 
 observador_primordial.o: $(SAFETY_CSRC)/observador_primordial.c $(SAFETY_CSRC)/observador_primordial.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/zeno_params.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) -fPIC -c $< -o $@
 
 safety_kernel_session.o: $(SAFETY_CSRC)/safety_kernel_session.c $(SAFETY_HEADERS) $(SAFETY_CSRC)/zeno_params.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) -fPIC -c $< -o $@
 
 metatron_observer_bridge.o: arkhe-monorepo/bloco_517/metatron_observer_bridge.c $(SAFETY_CSRC)/observador_primordial.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) -fPIC -c $< -o $@
 
 safety-check-headers:
 	@for hdr in $(SAFETY_HEADERS); do \
@@ -78,21 +86,66 @@ safety-check-headers:
 	done
 
 test-safety: $(SAFETY_LIB) $(SAFETY_SHARED_LIB) safety-check-headers
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DZENO_UNIT_TEST $(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DOBSERVADOR_UNIT_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DARKHE_BARE_METAL -DMETATRON_UNIT_TEST $(SAFETY_CSRC)/metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_BRIDGE_UNIT_TEST \
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) $(HARDEN_PIE_CFLAGS) $(HARDEN_PIE_LDFLAGS) -DZENO_UNIT_TEST $(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) $(HARDEN_PIE_CFLAGS) $(HARDEN_PIE_LDFLAGS) -DOBSERVADOR_UNIT_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) $(HARDEN_PIE_CFLAGS) $(HARDEN_PIE_LDFLAGS) -DARKHE_BARE_METAL -DMETATRON_UNIT_TEST $(SAFETY_CSRC)/metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) $(HARDEN_PIE_CFLAGS) $(HARDEN_PIE_LDFLAGS) -DMETATRON_BRIDGE_UNIT_TEST \
 		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
 		arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
 		$(SAFETY_LIB) -o /tmp/test_bridge $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) \
-		crates/arkhe-safety-kernels-sys/tests/aae6_1khz_budget.c \
+	$(CC) $(CPPFLAGS) $(HARDEN_CPPFLAGS) $(CFLAGS) $(HARDEN_CFLAGS) $(HARDEN_PIE_CFLAGS) $(HARDEN_PIE_LDFLAGS) \
+		$(SAFETY_TESTS)/aae6_1khz_budget.c \
 		$(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_aae6_1khz_budget $(LDLIBS)
 	/tmp/test_zeno
 	/tmp/test_obs
 	/tmp/test_metatron
 	/tmp/test_bridge
 	/tmp/test_aae6_1khz_budget
+
+test-safety-asan:
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(SANITIZER_CFLAGS) -DZENO_UNIT_TEST $(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_zeno_asan $(LDLIBS)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(SANITIZER_CFLAGS) -DOBSERVADOR_UNIT_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs_asan $(LDLIBS)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(SANITIZER_CFLAGS) \
+		$(SAFETY_TESTS)/aae6_1khz_budget.c \
+		$(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_aae6_1khz_budget_asan $(LDLIBS)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(SANITIZER_CFLAGS) -DARKHE_FUZZ_STANDALONE_MAIN \
+		$(SAFETY_TESTS)/fuzz_safety_kernels.c \
+		$(SAFETY_CSRC)/zeno_veto.c \
+		$(SAFETY_CSRC)/observador_primordial.c \
+		$(SAFETY_CSRC)/safety_kernel_session.c \
+		-o /tmp/fuzz_safety_kernels_asan $(LDLIBS)
+	/tmp/test_zeno_asan
+	/tmp/test_obs_asan
+	/tmp/test_aae6_1khz_budget_asan
+	/tmp/fuzz_safety_kernels_asan
+
+test-safety-fuzz:
+	@if command -v clang >/dev/null 2>&1 && \
+		printf '#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *d, size_t s){(void)d;(void)s;return 0;}\n' \
+		| clang -x c - -fsanitize=fuzzer,address,undefined -o /tmp/arkhe_libfuzzer_probe 2>/dev/null; then \
+		rm -f /tmp/arkhe_libfuzzer_probe; \
+		echo "[OSEE] Compilando e executando libFuzzer + ASan/UBSan com clang"; \
+		clang $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
+			$(SAFETY_TESTS)/fuzz_safety_kernels.c \
+			$(SAFETY_CSRC)/zeno_veto.c \
+			$(SAFETY_CSRC)/observador_primordial.c \
+			$(SAFETY_CSRC)/safety_kernel_session.c \
+			-o /tmp/fuzz_safety_kernels_libfuzzer $(LDLIBS); \
+		/tmp/fuzz_safety_kernels_libfuzzer -runs=2000 -max_len=512; \
+	else \
+		rm -f /tmp/arkhe_libfuzzer_probe; \
+		echo "[OSEE] libclang_rt.fuzzer indisponível; executando smoke-test determinístico com $(CC) + ASan/UBSan"; \
+		$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(SANITIZER_CFLAGS) -DARKHE_FUZZ_STANDALONE_MAIN \
+			$(SAFETY_TESTS)/fuzz_safety_kernels.c \
+			$(SAFETY_CSRC)/zeno_veto.c \
+			$(SAFETY_CSRC)/observador_primordial.c \
+			$(SAFETY_CSRC)/safety_kernel_session.c \
+			-o /tmp/fuzz_safety_kernels_smoke $(LDLIBS); \
+		/tmp/fuzz_safety_kernels_smoke; \
+	fi
+
+test-safety-hardening:
+	python3 -m unittest discover -s tests -p test_c_hardening_and_fuzz.py -v
 
 test-safety-tsan:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
@@ -107,4 +160,9 @@ test-safety-tsan:
 	/tmp/test_session_tsan
 
 clean-safety:
-	rm -f $(SAFETY_LIB) $(SAFETY_SHARED_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_aae6_1khz_budget /tmp/test_obs_tsan /tmp/test_zeno_tsan /tmp/test_session_tsan
+	rm -f $(SAFETY_LIB) $(SAFETY_SHARED_LIB) $(SAFETY_OBJS) \
+		/tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_aae6_1khz_budget \
+		/tmp/test_zeno_asan /tmp/test_obs_asan /tmp/test_aae6_1khz_budget_asan \
+		/tmp/fuzz_safety_kernels_asan /tmp/fuzz_safety_kernels_libfuzzer /tmp/fuzz_safety_kernels_smoke \
+		/tmp/arkhe_libfuzzer_probe \
+		/tmp/test_obs_tsan /tmp/test_zeno_tsan /tmp/test_session_tsan

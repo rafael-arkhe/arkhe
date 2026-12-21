@@ -8,6 +8,7 @@ on:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
       - "kernel/**"
+      - "Makefile"
       - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
@@ -17,6 +18,7 @@ on:
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
       - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
+      - "crates/arkhe-safety-kernels-sys/tests/fuzz_safety_kernels.c"
       - "zeno_params.json"
       - "agi_params.json"
       - "agi_kernel_abi.json"
@@ -39,6 +41,7 @@ on:
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
+      - "tests/test_c_hardening_and_fuzz.py"
       - "tests/test_sync_params.py"
   pull_request:
     branches: [main]
@@ -46,6 +49,7 @@ on:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
       - "kernel/**"
+      - "Makefile"
       - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
       - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
@@ -55,6 +59,7 @@ on:
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
       - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
       - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
+      - "crates/arkhe-safety-kernels-sys/tests/fuzz_safety_kernels.c"
       - "zeno_params.json"
       - "agi_params.json"
       - "agi_kernel_abi.json"
@@ -77,6 +82,7 @@ on:
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
+      - "tests/test_c_hardening_and_fuzz.py"
       - "tests/test_sync_params.py"
 
 concurrency:
@@ -158,3 +164,9 @@ jobs:
           python3 tools/governance_py/thermodynamics_simulator.py
           python3 -m unittest discover -s tests -p test_governance_validators.py -v
           python3 -m unittest discover -s tests -p test_governance_parity.py -v
+
+      - name: Run C safety kernel hardening (ELF readelf), ASan/UBSan, and libFuzzer smoke checks
+        run: |
+          set -euo pipefail
+          make test-safety-asan test-safety-fuzz test-safety-hardening
+          make clean-safety
