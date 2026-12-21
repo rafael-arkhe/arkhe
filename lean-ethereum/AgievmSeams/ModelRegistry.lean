@@ -37,6 +37,7 @@ structure ModelEntry where
   weights_digest : String
   model : ChatModel
   proof_scheme_id : Option ProofSchemeId := none
+  refuted : Bool := false
 
 /-- Registro append-only de modelos e políticas de esquema de prova. -/
 structure ModelRegistry where
@@ -82,6 +83,20 @@ def ModelRegistry.resolveActive (registry : ModelRegistry) : Option ModelEntry :
   match registry.activeModelId with
   | none => none
   | some mid => registry.resolve mid
+
+/-- Verifica se `model_id` está marcado como refutado no `ModelRegistry`
+    (`ModelRegistry.isModelRefuted`, `ModelRegistry.sol:L357-L359`). -/
+def ModelRegistry.isModelRefuted (registry : ModelRegistry) (model_id : ModelId) : Bool :=
+  match registry.resolve model_id with
+  | none => false
+  | some entry => entry.refuted
+
+/-- Marca um modelo já registrado como refutado (`refuted := true`) preservando
+    o histórico de `entries` para auditoria determinística `replay()` S3. -/
+def ModelRegistry.refuteModel (registry : ModelRegistry) (model_id : ModelId) : ModelRegistry :=
+  { registry with
+    entries := registry.entries.map fun entry =>
+      if entry.model_id = model_id then { entry with refuted := true } else entry }
 
 /-- Registra um novo modelo em modo append-only (`_registerAppendOnly`).
     Se `model_id` já estiver registrado, mantém o registro inalterado (equivalente a revert). -/
@@ -285,7 +300,19 @@ private def sampleRegistryV2 : ModelRegistry :=
   sampleRegistryV1.registerModel
     { model_id := "model-v2", weights_digest := "sha256:bbb", model := sampleModelV2 }
 
+/-- Se `registry.resolve model_id = some entry`, então `isModelRefuted` coincide exatamente com `entry.refuted`. -/
+theorem ModelRegistry.isModelRefuted_of_resolve
+    (registry : ModelRegistry)
+    (model_id : ModelId)
+    (entry : ModelEntry)
+    (h_res : registry.resolve model_id = some entry) :
+    registry.isModelRefuted model_id = entry.refuted := by
+  simp [ModelRegistry.isModelRefuted, h_res]
+
 example : sampleRegistryV2.activeModelId = some "model-v2" := by decide
+example : sampleRegistryV2.isModelRefuted "model-v1" = false := by decide
+example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v1" = true := by decide
+example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v2" = false := by decide
 example :
     ((sampleRegistryV2.deprecateProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1").evaluateProofScheme
       "PROOF_SCHEME_BN254_GROTH16_TEE_V1" 1000).2.1 = .REJECTED_DEPRECATED_PROOF_SCHEME := by
