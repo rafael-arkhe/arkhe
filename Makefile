@@ -20,7 +20,10 @@ SAFETY_SHARED_LIB := libarkhe_safety.so
 SAFETY_OBJS := zeno_veto.o observador_primordial.o safety_kernel_session.o metatron_observer_bridge.o
 SAFETY_HEADERS := $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/observador_primordial.h
 
-.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap \
+DORA_OUTPUT_JSON ?= dora-report.v1.json
+DORA_ARGS ?=
+
+.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
 
@@ -29,6 +32,10 @@ preflight:
 
 bootstrap:
 	python3 tools/scripts/dev_bootstrap.py
+
+# Execução local-first do coletor DORA (lê GITHUB_TOKEN com fallback para GH_TOKEN).
+dora-report:
+	python3 scripts/dora_metrics.py --output-json $(DORA_OUTPUT_JSON) $(DORA_ARGS)
 
 test: $(SAFETY_SHARED_LIB)
 	python -m pytest tests/ -v --tb=short

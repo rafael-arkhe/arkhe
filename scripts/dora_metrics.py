@@ -996,7 +996,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         description=(
             "Coleta e calcula as 4 métricas DORA em janelas móveis (7d e 30d) para "
             "os 5 repositórios Arkhe com separação obrigatória entre infra_failure e code_regression."
-        )
+        ),
+        epilog="Autenticação GitHub API: utiliza GITHUB_TOKEN com fallback automático para GH_TOKEN.",
     )
     parser.add_argument(
         "--repos",
@@ -1037,7 +1038,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--github-api-url",
         default="https://api.github.com",
-        help="URL base da API REST do GitHub.",
+        help="URL base da API REST do GitHub (autenticação via GITHUB_TOKEN ou GH_TOKEN).",
     )
     parser.add_argument(
         "--max-pages",
@@ -1068,7 +1069,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.fixture is not None:
         snapshots = load_snapshots_from_fixture(args.fixture)
     else:
-        token = os.environ.get("GITHUB_TOKEN") or None
+        token = (
+            (os.environ.get("GITHUB_TOKEN") or "").strip()
+            or (os.environ.get("GH_TOKEN") or "").strip()
+            or None
+        )
         snapshots = collect_snapshots_from_github(
             args.repos,
             as_of=as_of,
