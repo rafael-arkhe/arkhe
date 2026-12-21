@@ -232,8 +232,10 @@ pub struct PrimordialState {
     pub total_awake_time: f64,
     pub last_coherence: f64,
     pub last_awake_start: f64,
+    pub last_valid_time_ms: f64,
     pub is_awake: bool,
     pub was_awake: bool,
+    pub has_valid_time: bool,
     pub is_processing: u8,
     pub seq: u32,
     pub envelope: ObservadorOperationalEnvelope,
@@ -493,8 +495,10 @@ impl SafetyKernelSession {
                 total_awake_time: 0.0,
                 last_coherence: 0.0,
                 last_awake_start: f64::NAN,
+                last_valid_time_ms: f64::NAN,
                 is_awake: false,
                 was_awake: false,
+                has_valid_time: false,
                 is_processing: 0,
                 seq: 0,
                 envelope: ObservadorOperationalEnvelope::canonical_default(),
@@ -618,8 +622,10 @@ impl PrimordialObserver {
             total_awake_time: 0.0,
             last_coherence: 0.0,
             last_awake_start: f64::NAN,
+            last_valid_time_ms: f64::NAN,
             is_awake: false,
             was_awake: false,
+            has_valid_time: false,
             is_processing: 0,
             seq: 0,
             envelope: ObservadorOperationalEnvelope::canonical_default(),
@@ -651,8 +657,10 @@ impl PrimordialObserver {
             total_awake_time: 0.0,
             last_coherence: 0.0,
             last_awake_start: f64::NAN,
+            last_valid_time_ms: f64::NAN,
             is_awake: false,
             was_awake: false,
+            has_valid_time: false,
             is_processing: 0,
             seq: 0,
             envelope,
@@ -818,7 +826,8 @@ mod tests {
     fn c_struct_sizes_match_abi() {
         assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
         assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
-        assert_eq!(std::mem::size_of::<PrimordialState>(), 41064);
+        assert_eq!(std::mem::size_of::<PrimordialState>(), 41072);
+        assert_eq!(std::mem::align_of::<PrimordialState>(), 8);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
         assert_eq!(std::mem::size_of::<SafetyKernelSessionRaw>(), unsafe {
             ffi::SafetyKernelSession_Size()
@@ -975,5 +984,73 @@ mod tests {
         assert!(!step_stale.is_awake);
         assert_eq!(step_stale.state.ratio, 0.0);
         assert_eq!(step_stale.state.entropy, 1.0);
+    }
+
+    #[test]
+    fn safety_kernel_session_rejects_two_step_clock_rewind_and_recovers_after_nan_in_custom_envelope(
+    ) {
+        let strong = CoherenceState::normalized(0.85);
+
+        // 1. Tentativa de retrocesso do relógio em 2 passos não pode burlar monotonicidade
+        let default_env = ObservadorOperationalEnvelope::canonical_default();
+        let mut session = SafetyKernelSession::with_observer_envelope(
+            ZENO_TARGET_RATIO,
+            ZENO_TOLERANCE,
+            default_env,
+        )
+        .expect("sessão com envelope padrão válido");
+
+        let s1 = session.step(strong, 1000.0, 0);
+        assert_eq!(s1.status, SafetyStepStatus::Ok);
+        assert!(!s1.halted);
+        assert!(s1.is_awake);
+
+        let s2 = session.step(strong, 5.0, 0);
+        assert_eq!(s2.status, SafetyStepStatus::VetoFailed);
+        assert!(s2.halted);
+        assert!(!s2.is_awake);
+        assert_eq!(s2.state.ratio, 0.0);
+        assert_eq!(s2.state.entropy, 1.0);
+
+        let s3 = session.step(strong, 10.0, 0);
+        assert_eq!(s3.status, SafetyStepStatus::VetoFailed);
+        assert!(s3.halted);
+        assert!(!s3.is_awake);
+        assert_eq!(s3.state.ratio, 0.0);
+        assert_eq!(s3.state.entropy, 1.0);
+
+        let s4 = session.step(strong, 1010.0, 0);
+        assert_eq!(s4.status, SafetyStepStatus::Ok);
+        assert!(!s4.halted);
+        assert!(s4.is_awake);
+        assert_eq!(s4.state.ratio, 0.85);
+
+        // 2. Envelope customizado com min_time_ms = 100.0 recupera após timestamp NaN
+        let mut custom_env = ObservadorOperationalEnvelope::canonical_default();
+        custom_env.min_time_ms = 100.0;
+        let mut custom_session = SafetyKernelSession::with_observer_envelope(
+            ZENO_TARGET_RATIO,
+            ZENO_TOLERANCE,
+            custom_env,
+        )
+        .expect("sessão com envelope customizado válido");
+
+        let c1 = custom_session.step(strong, 500.0, 0);
+        assert_eq!(c1.status, SafetyStepStatus::Ok);
+        assert!(!c1.halted);
+        assert!(c1.is_awake);
+
+        let c2 = custom_session.step(strong, f64::NAN, 0);
+        assert_eq!(c2.status, SafetyStepStatus::VetoFailed);
+        assert!(c2.halted);
+        assert!(!c2.is_awake);
+        assert_eq!(c2.state.ratio, 0.0);
+        assert_eq!(c2.state.entropy, 1.0);
+
+        let c3 = custom_session.step(strong, 510.0, 0);
+        assert_eq!(c3.status, SafetyStepStatus::Ok);
+        assert!(!c3.halted);
+        assert!(c3.is_awake);
+        assert_eq!(c3.state.ratio, 0.85);
     }
 }
