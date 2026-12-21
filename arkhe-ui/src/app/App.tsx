@@ -13,6 +13,7 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
+import { buildVerifierModeSearch, parseVerifierMode, type VerifierMode } from './verifier-mode';
 
 const LegacyAttestationPanel = lazy(() =>
   import('./verification/LegacyAttestationPanel').then((mod) => ({
@@ -32,8 +33,6 @@ const TrustRootDrawer = lazy(() =>
   })),
 );
 
-type VerifierMode = 'ovb' | 'gguf' | 'legacy-json';
-
 interface AppShellProps {
   wasm: WasmState;
   onRetryWasm: () => void;
@@ -44,7 +43,9 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
-  const [mode, setMode] = useState<VerifierMode>('ovb');
+  const [mode, setMode] = useState<VerifierMode>(() =>
+    typeof window === 'undefined' ? 'ovb' : parseVerifierMode(window.location.search),
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const ggufSession = useGgufSessionState();
@@ -73,6 +74,30 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const handleSelectLegacySampleTrustRoot = useCallback(() => {
     selectProfile(DEV_LOCAL_PRESET_ID);
   }, [selectProfile]);
+
+  const handleModeChange = useCallback((nextMode: VerifierMode) => {
+    setMode(nextMode);
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildVerifierModeSearch(window.location.search, nextMode);
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setMode(parseVerifierMode(window.location.search));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   useEffect(() => {
     document.title =
@@ -168,7 +193,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
       <VerifierShell
         tabs={tabs}
         activeTab={mode}
-        onTabChange={setMode}
+        onTabChange={handleModeChange}
         idPrefix="web-shell"
         navAriaLabel={catalog.app.ovb.navAriaLabel}
         skipToMainLabel={catalog.app.ovb.skipToMain}

@@ -36,5 +36,8 @@ afterEach(() => {
   if (hasDom) {
     document.body.innerHTML = '';
     document.documentElement.removeAttribute('data-theme');
+    if (typeof window !== 'undefined' && window.location.search !== '') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    }
   }
 });
