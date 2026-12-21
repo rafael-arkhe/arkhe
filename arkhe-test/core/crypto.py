@@ -1,20 +1,25 @@
 """
-Arkhe Cryptographic Primitives & Canonical Serialization.
+Arkhe Structural AFiR Helpers, Canonical Serialization & Real BLAKE3 Hashing.
+
+Contrato criptográfico:
+- `blake3` é dependência obrigatória (fail-closed, sem fallback SHA-256 emulado).
+- A verificação criptográfica de assinaturas ML-DSA-65 de recibos AFiR pertence
+  exclusivamente ao verificador canônico Rust `arkhe-verify-primitives`
+  (`safe-core-monorepo/crates/arkhe-verify-primitives`).
 """
 
 import hashlib
 import json
 from typing import Any
 
-try:
-    import blake3 as _blake3_module
+import blake3 as _blake3_module
 
-    def blake3_digest(data: bytes) -> bytes:
-        return _blake3_module.blake3(data).digest()
-except ImportError:
+AFIR_SIGNATURE_VERIFIER_CRATE = "arkhe-verify-primitives"
 
-    def blake3_digest(data: bytes) -> bytes:
-        return hashlib.sha256(b"BLAKE3_EMULATED:" + data).digest()
+
+def blake3_digest(data: bytes) -> bytes:
+    """Computes a real 32-byte BLAKE3 digest (fail-closed; no SHA-256 fallback)."""
+    return _blake3_module.blake3(data).digest()
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
