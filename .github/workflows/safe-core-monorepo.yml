@@ -139,8 +139,10 @@ jobs:
 
           print(f"ok: {len(members)} crate directories match [workspace].members ({len(excluded)} explicitly excluded) in root Cargo.toml")
           PY
-      - name: Verify Lean AGIKernel verdict code parity with Rust bridge
-        run: python3 tools/scripts/check_lean_bridge_verdict_parity.py
+      - name: Verify Lean AGIKernel verdict code parity with Rust bridge and WASM invariants
+        run: >-
+          python3 tools/scripts/check_lean_bridge_verdict_parity.py
+          --wasm-invariants-rs safe-core-monorepo/crates/arkhe-verify-wasm/src/agi_invariants.rs
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       - run: rustup target add wasm32-wasip1
       - name: Cache cargo

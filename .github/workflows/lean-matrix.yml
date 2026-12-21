@@ -36,6 +36,9 @@ on:
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
       - "safe-core-monorepo/crates/arkhe-rsi/**"
+      - "safe-core-monorepo/crates/arkhe-verify-wasm/src/agi_invariants.rs"
+      - "tools/scripts/check_lean_bridge_verdict_parity.py"
+      - "tests/test_lean_bridge_verdict_parity.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -62,6 +65,9 @@ on:
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
       - "safe-core-monorepo/crates/arkhe-rsi/**"
+      - "safe-core-monorepo/crates/arkhe-verify-wasm/src/agi_invariants.rs"
+      - "tools/scripts/check_lean_bridge_verdict_parity.py"
+      - "tests/test_lean_bridge_verdict_parity.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -256,7 +262,8 @@ jobs:
           set -euo pipefail
           lake build AcalEpistemic
           python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check --skip-external-rsi
-          python3 "${GITHUB_WORKSPACE}/tools/scripts/check_lean_bridge_verdict_parity.py"
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/check_lean_bridge_verdict_parity.py" \
+            --wasm-invariants-rs "${GITHUB_WORKSPACE}/safe-core-monorepo/crates/arkhe-verify-wasm/src/agi_invariants.rs"
           test -f .lake/build/lib/libllm__agi_AGIKernel.a
           test -f .lake/build/lib/libllm__agi_AGIKernel.so
 
