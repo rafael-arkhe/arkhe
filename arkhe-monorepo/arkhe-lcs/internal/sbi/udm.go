@@ -26,7 +26,7 @@ type NudmSDMClient struct {
 func NewNudmSDMClient(baseURL string, nrfClient *NrfClient) *NudmSDMClient {
 	return &NudmSDMClient{
 		httpClient: &http.Client{
-			Transport: &http.Transport{TLSClientConfig: GetTLSConfig()},
+			Transport: newSBITransport(),
 			Timeout:   50 * time.Millisecond,
 		},
 		baseURL: baseURL,
@@ -58,7 +58,7 @@ func (c *NudmSDMClient) DeconcealSUCI(ctx context.Context, suci string) (string,
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("UDM deconceal returned %d", resp.StatusCode)
@@ -118,7 +118,7 @@ func (c *NudmSDMClient) GetAMData(ctx context.Context, supi string, plmnId *Plmn
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("UDM GetAMData returned %d", resp.StatusCode)

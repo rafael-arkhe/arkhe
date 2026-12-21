@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -427,5 +428,316 @@ func TestServerTLSConfigEnforcesMTLS(t *testing.T) {
 	}
 	if len(cfg.NextProtos) != 1 || cfg.NextProtos[0] != "h2" {
 		t.Errorf("NextProtos = %v, want [h2]", cfg.NextProtos)
+	}
+}
+
+func TestSBITransportConfig(t *testing.T) {
+	tr := newSBITransport()
+	if tr.TLSClientConfig != GetTLSConfig() {
+		t.Error("expected TLSClientConfig to match GetTLSConfig()")
+	}
+	if tr.MaxIdleConns != 128 {
+		t.Errorf("MaxIdleConns = %d, want 128", tr.MaxIdleConns)
+	}
+	if tr.MaxIdleConnsPerHost != 64 {
+		t.Errorf("MaxIdleConnsPerHost = %d, want 64", tr.MaxIdleConnsPerHost)
+	}
+	if tr.IdleConnTimeout != 90*time.Second {
+		t.Errorf("IdleConnTimeout = %v, want 90s", tr.IdleConnTimeout)
+	}
+	if !tr.ForceAttemptHTTP2 {
+		t.Error("ForceAttemptHTTP2 = false, want true")
+	}
+}
+
+func TestKeepAliveReuseAfterDrain(t *testing.T) {
+	nrf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+	}))
+	defer nrf.Close()
+
+	t.Run("UDM DeconcealSUCI early header return reuses keep-alive conn", func(t *testing.T) {
+		var newConns atomic.Int32
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("3gpp-Sbi-Supi", "imsi-001010000000001")
+			w.WriteHeader(http.StatusOK)
+			// Unread body when caller returns early via 3gpp-Sbi-Supi header.
+			_, _ = w.Write([]byte(strings.Repeat("x", 512)))
+		}))
+		ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				newConns.Add(1)
+			}
+		}
+		ts.Start()
+		defer ts.Close()
+
+		c := NewNudmSDMClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+		for i := 0; i < 5; i++ {
+			supi, err := c.DeconcealSUCI(context.Background(), "suci-0-310-150-0-0-1234567890")
+			if err != nil {
+				t.Fatalf("call %d: DeconcealSUCI: %v", i, err)
+			}
+			if supi != "imsi-001010000000001" {
+				t.Fatalf("call %d: supi = %q", i, supi)
+			}
+		}
+		if got := newConns.Load(); got != 1 {
+			t.Errorf("expected 1 keep-alive TCP connection across 5 calls, got %d", got)
+		}
+	})
+
+	t.Run("UDM GetAMData non-200 status reuses keep-alive conn", func(t *testing.T) {
+		var newConns atomic.Int32
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"title":"SYSTEM_FAILURE","detail":"` + strings.Repeat("e", 512) + `"}`))
+		}))
+		ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				newConns.Add(1)
+			}
+		}
+		ts.Start()
+		defer ts.Close()
+
+		c := NewNudmSDMClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+		for i := 0; i < 5; i++ {
+			if _, err := c.GetAMData(context.Background(), "imsi-001010000000001", nil); err == nil {
+				t.Fatalf("call %d: expected error on 500", i)
+			}
+		}
+		if got := newConns.Load(); got != 1 {
+			t.Errorf("expected 1 keep-alive TCP connection across 5 error calls, got %d", got)
+		}
+	})
+
+	t.Run("AMF ProvidePositioningInfo non-200 status reuses keep-alive conn", func(t *testing.T) {
+		var newConns atomic.Int32
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"title":"UNAVAILABLE","detail":"` + strings.Repeat("a", 512) + `"}`))
+		}))
+		ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				newConns.Add(1)
+			}
+		}
+		ts.Start()
+		defer ts.Close()
+
+		c := NewNamfLocationClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+		for i := 0; i < 5; i++ {
+			if _, err := c.ProvidePositioningInfo(context.Background(), "imsi-001010000000001"); err == nil {
+				t.Fatalf("call %d: expected error on 503", i)
+			}
+		}
+		if got := newConns.Load(); got != 1 {
+			t.Errorf("expected 1 keep-alive TCP connection across 5 error calls, got %d", got)
+		}
+	})
+
+	t.Run("NRF non-200 status reuses keep-alive conn", func(t *testing.T) {
+		var newConns atomic.Int32
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(strings.Repeat("n", 512)))
+		}))
+		ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				newConns.Add(1)
+			}
+		}
+		ts.Start()
+		defer ts.Close()
+
+		c := NewNrfClient(ts.URL, "nf-1", "gmlc", "secret")
+		for i := 0; i < 5; i++ {
+			if _, err := c.GetToken(context.Background(), "nudm-sdm"); err == nil {
+				t.Fatalf("call %d: expected error on 502", i)
+			}
+		}
+		if got := newConns.Load(); got != 1 {
+			t.Errorf("expected 1 keep-alive TCP connection across 5 NRF error calls, got %d", got)
+		}
+	})
+}
+
+func TestNrfTokenScopeIsolation(t *testing.T) {
+	var mu sync.Mutex
+	callsByScope := make(map[string]int)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req authRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode authRequest: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		callsByScope[req.Scope]++
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-" + req.Scope,
+			"expires_in":   3600,
+		})
+	}))
+	defer ts.Close()
+
+	c := NewNrfClient(ts.URL, "nf-1", "gmlc", "secret")
+	scopes := []string{"nudm-uecm", "nudm-sdm", "namf-loc"}
+	for _, scope := range scopes {
+		tok1, err := c.GetToken(context.Background(), scope)
+		if err != nil {
+			t.Fatalf("GetToken(%q): %v", scope, err)
+		}
+		want := "tok-" + scope
+		if tok1 != want {
+			t.Fatalf("GetToken(%q) = %q, want %q", scope, tok1, want)
+		}
+		tok2, err := c.GetToken(context.Background(), scope)
+		if err != nil {
+			t.Fatalf("GetToken(%q) cached: %v", scope, err)
+		}
+		if tok2 != want {
+			t.Fatalf("GetToken(%q) cached = %q, want %q", scope, tok2, want)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, scope := range scopes {
+		if callsByScope[scope] != 1 {
+			t.Errorf("scope %q calls = %d, want 1", scope, callsByScope[scope])
+		}
+	}
+}
+
+func TestNrfConcurrentRefreshNoCrossScopeBlocking(t *testing.T) {
+	slowStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	var slowCalls atomic.Int32
+	var fastCalls atomic.Int32
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req authRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch req.Scope {
+		case "slow-scope":
+			if slowCalls.Add(1) == 1 {
+				close(slowStarted)
+			}
+			select {
+			case <-releaseSlow:
+			case <-r.Context().Done():
+				return
+			}
+		case "fast-scope":
+			fastCalls.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-" + req.Scope,
+			"expires_in":   3600,
+		})
+	}))
+	defer ts.Close()
+
+	c := NewNrfClient(ts.URL, "nf-1", "gmlc", "secret")
+
+	// Pre-warm cached-scope before slow-scope starts refreshing.
+	if tok, err := c.GetToken(context.Background(), "cached-scope"); err != nil || tok != "tok-cached-scope" {
+		t.Fatalf("pre-warm cached-scope: tok=%q err=%v", tok, err)
+	}
+
+	// Start multiple concurrent callers for slow-scope to verify singleflight deduplication.
+	const slowWaiters = 4
+	slowErrs := make(chan error, slowWaiters)
+	slowTokens := make(chan string, slowWaiters)
+	var wg sync.WaitGroup
+	for i := 0; i < slowWaiters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tok, err := c.GetToken(context.Background(), "slow-scope")
+			slowTokens <- tok
+			slowErrs <- err
+		}()
+	}
+
+	// Wait until the slow-scope refresh is actively in-flight.
+	select {
+	case <-slowStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for slow-scope request to start")
+	}
+
+	// 1. Reading an already cached different scope must not block on slow-scope I/O.
+	cachedDone := make(chan struct{})
+	go func() {
+		defer close(cachedDone)
+		tok, err := c.GetToken(context.Background(), "cached-scope")
+		if err != nil || tok != "tok-cached-scope" {
+			t.Errorf("cached-scope while slow in-flight: tok=%q err=%v", tok, err)
+		}
+	}()
+	select {
+	case <-cachedDone:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("cached-scope read blocked while slow-scope was refreshing")
+	}
+
+	// 2. Refreshing a different uncached scope must also proceed without blocking.
+	fastDone := make(chan struct{})
+	go func() {
+		defer close(fastDone)
+		tok, err := c.GetToken(context.Background(), "fast-scope")
+		if err != nil || tok != "tok-fast-scope" {
+			t.Errorf("fast-scope while slow in-flight: tok=%q err=%v", tok, err)
+		}
+	}()
+	select {
+	case <-fastDone:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("fast-scope refresh blocked while slow-scope was refreshing")
+	}
+
+	// 3. A follower on slow-scope with a short timeout must return promptly on ctx cancellation.
+	shortCtx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.GetToken(shortCtx, "slow-scope")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded for cancelled follower, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Errorf("cancelled follower blocked for %v, expected prompt return", elapsed)
+	}
+
+	// Release slow-scope and verify all waiters succeed with a single NRF HTTP call.
+	close(releaseSlow)
+	wg.Wait()
+	close(slowErrs)
+	close(slowTokens)
+
+	for err := range slowErrs {
+		if err != nil {
+			t.Errorf("slow-scope waiter error: %v", err)
+		}
+	}
+	for tok := range slowTokens {
+		if tok != "tok-slow-scope" {
+			t.Errorf("slow-scope waiter token = %q, want tok-slow-scope", tok)
+		}
+	}
+	if got := slowCalls.Load(); got != 1 {
+		t.Errorf("slow-scope NRF calls = %d, want 1 (singleflight)", got)
+	}
+	if got := fastCalls.Load(); got != 1 {
+		t.Errorf("fast-scope NRF calls = %d, want 1", got)
 	}
 }

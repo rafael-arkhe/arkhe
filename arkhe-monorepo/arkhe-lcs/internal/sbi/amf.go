@@ -27,7 +27,7 @@ type NamfLocationClient struct {
 func NewNamfLocationClient(baseURL string, nrfClient *NrfClient) *NamfLocationClient {
 	return &NamfLocationClient{
 		httpClient: &http.Client{
-			Transport: &http.Transport{TLSClientConfig: GetTLSConfig()},
+			Transport: newSBITransport(),
 			Timeout:   200 * time.Millisecond,
 		},
 		baseURL: baseURL,
@@ -71,7 +71,7 @@ func (c *NamfLocationClient) ProvidePositioningInfo(ctx context.Context, ueConte
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
 		return nil, fmt.Errorf("AMF returned %d", resp.StatusCode)

@@ -36,45 +36,93 @@ type NrfClient struct {
 	nfType       string
 	clientSecret string
 
-	mu          sync.RWMutex
-	accessToken string
-	expiresAt   time.Time
+	mu       sync.RWMutex
+	tokens   map[string]cachedToken
+	inflight map[string]*tokenFlight
 }
 
 // NewNrfClient builds an NRF OAuth2 client (F1: clientSecret included).
 func NewNrfClient(baseURL, nfInstanceID, nfType, clientSecret string) *NrfClient {
 	return &NrfClient{
 		httpClient: &http.Client{
-			Transport: &http.Transport{TLSClientConfig: GetTLSConfig()},
+			Transport: newSBITransport(),
 			Timeout:   2 * time.Second,
 		},
 		baseURL:      baseURL,
 		nfInstanceID: nfInstanceID,
 		nfType:       nfType,
 		clientSecret: clientSecret,
+		tokens:       make(map[string]cachedToken),
+		inflight:     make(map[string]*tokenFlight),
 	}
 }
 
-// GetToken returns a cached access token, refreshing when expired or absent.
+// GetToken returns a cached access token for scope, refreshing when expired or absent.
 func (c *NrfClient) GetToken(ctx context.Context, scope string) (string, error) {
 	c.mu.RLock()
-	if c.accessToken != "" && time.Now().Before(c.expiresAt) {
-		token := c.accessToken
+	if cached, ok := c.tokens[scope]; ok && cached.valid(time.Now()) {
 		c.mu.RUnlock()
-		return token, nil
+		return cached.accessToken, nil
 	}
 	c.mu.RUnlock()
 	return c.refreshToken(ctx, scope)
 }
 
 func (c *NrfClient) refreshToken(ctx context.Context, scope string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.accessToken != "" && time.Now().Before(c.expiresAt) {
-		return c.accessToken, nil
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 
+	c.mu.Lock()
+	if cached, ok := c.tokens[scope]; ok && cached.valid(time.Now()) {
+		c.mu.Unlock()
+		return cached.accessToken, nil
+	}
+	if flight, ok := c.inflight[scope]; ok {
+		c.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.token, flight.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if c.tokens == nil {
+		c.tokens = make(map[string]cachedToken)
+	}
+	if c.inflight == nil {
+		c.inflight = make(map[string]*tokenFlight)
+	}
+	flight := &tokenFlight{done: make(chan struct{})}
+	c.inflight[scope] = flight
+	c.mu.Unlock()
+
+	var (
+		tok       string
+		expiresAt time.Time
+		err       error
+	)
+	defer func() {
+		c.mu.Lock()
+		if err == nil && tok != "" {
+			c.tokens[scope] = cachedToken{
+				accessToken: tok,
+				expiresAt:   expiresAt,
+			}
+		}
+		delete(c.inflight, scope)
+		c.mu.Unlock()
+
+		flight.token = tok
+		flight.err = err
+		close(flight.done)
+	}()
+
+	tok, expiresAt, err = c.fetchToken(ctx, scope)
+	return tok, err
+}
+
+func (c *NrfClient) fetchToken(ctx context.Context, scope string) (string, time.Time, error) {
 	// N1: JSON seguro via struct, não concatenação de strings.
 	reqBody := authRequest{
 		NfInstanceID: c.nfInstanceID,
@@ -84,13 +132,13 @@ func (c *NrfClient) refreshToken(ctx context.Context, scope string) (string, err
 	}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", fmt.Errorf("falha ao serializar auth request: %w", err)
+		return "", time.Time{}, fmt.Errorf("falha ao serializar auth request: %w", err)
 	}
 
 	url := fmt.Sprintf("%s/oauth2/token", c.baseURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return "", fmt.Errorf("NRF request build failed: %w", err)
+		return "", time.Time{}, fmt.Errorf("NRF request build failed: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -101,17 +149,17 @@ func (c *NrfClient) refreshToken(ctx context.Context, scope string) (string, err
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("NRF request failed: %w", err)
+		return "", time.Time{}, fmt.Errorf("NRF request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("NRF returned %d", resp.StatusCode)
+		return "", time.Time{}, fmt.Errorf("NRF returned %d", resp.StatusCode)
 	}
 
 	var tr tokenResponse
 	if err := json.NewDecoder(resp.Body).Decode(&tr); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 
 	// N1: TTL seguro sem underflow.
@@ -120,8 +168,7 @@ func (c *NrfClient) refreshToken(ctx context.Context, scope string) (string, err
 	if expirySec <= buffer {
 		buffer = 0
 	}
-	c.expiresAt = time.Now().Add(expirySec - buffer)
-	c.accessToken = tr.AccessToken
+	expiresAt := time.Now().Add(expirySec - buffer)
 
-	return c.accessToken, nil
+	return tr.AccessToken, expiresAt, nil
 }
