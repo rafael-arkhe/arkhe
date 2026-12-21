@@ -740,6 +740,7 @@ export interface MessageCatalog {
       readonly receiptActualLabel: string;
       readonly copyDigestAriaLabel: (label: string) => string;
       readonly copiedAnnouncement: (label: string) => string;
+      readonly copyErrorAnnouncement: (label: string) => string;
       readonly revealFullValueAriaLabel: (label: string) => string;
       readonly hideFullValueAriaLabel: (label: string) => string;
       readonly invalidFileError: string;

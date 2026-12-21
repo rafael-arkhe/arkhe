@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { LiveAnnouncerProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -621,6 +622,7 @@ describe('Tabbed OVB Audit Console', () => {
     expect(exportBtn?.getAttribute('data-exported')).toBe('false');
 
     click(exportBtn as HTMLElement);
+    await waitForCondition(() => exportBtn?.getAttribute('data-exported') === 'true');
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
@@ -647,5 +649,87 @@ describe('Tabbed OVB Audit Console', () => {
       .update(canonicalizeJson(unsignedBundle), 'utf8')
       .digest('hex');
     expect(bundle_digest).toBe(expectedSha256);
+  });
+
+  it('does not announce copied state when clipboard writeText rejects or is unavailable', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const report = buildReport(null);
+
+    try {
+      // Case 1: navigator.clipboard.writeText rejects
+      const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'));
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LiveAnnouncerProvider>
+          <OvbAuditConsole
+            report={report}
+            bundleName="valid.ovb"
+            verifying={false}
+            tamperedReceiptIndex={null}
+            disabled={false}
+            catalog={EN}
+            onSimulateTamper={vi.fn()}
+            onRestoreOriginal={vi.fn()}
+          />
+        </LiveAnnouncerProvider>,
+      );
+
+      click(container.querySelector('[data-testid="tab-raw-json"]') as HTMLElement);
+      const copyRawJsonBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-raw-json"]',
+      );
+      expect(copyRawJsonBtn).not.toBeNull();
+
+      click(copyRawJsonBtn as HTMLElement);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(copyRawJsonBtn?.textContent).not.toContain(EN.app.ovb.copiedLabel);
+      expect(copyRawJsonBtn?.textContent).toContain(EN.app.ovb.copyJsonButton);
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        EN.app.ovb.copyErrorAnnouncement(EN.app.ovb.tabRawJson),
+      );
+
+      // Case 2: navigator.clipboard is unavailable
+      Object.defineProperty(navigator, 'clipboard', {
+        value: undefined,
+        configurable: true,
+      });
+
+      click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+      const copyReceiptBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-receipt-0"]',
+      );
+      expect(copyReceiptBtn).not.toBeNull();
+
+      click(copyReceiptBtn as HTMLElement);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(copyReceiptBtn?.getAttribute('title')).toBe(EN.app.ovb.copyButton);
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        EN.app.ovb.copyErrorAnnouncement('AFIR-01'),
+      );
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: undefined,
+          configurable: true,
+        });
+      }
+    }
   });
 });

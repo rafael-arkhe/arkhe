@@ -959,6 +959,8 @@ export const PT_PT: MessageCatalog = {
       receiptActualLabel: 'Obtido',
       copyDigestAriaLabel: (label: string) => `Copiar ${label}`,
       copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
+      copyErrorAnnouncement: (label: string) =>
+        `Não foi possível copiar ${label} para a área de transferência.`,
       revealFullValueAriaLabel: (label: string) => `Mostrar valor completo de ${label}`,
       hideFullValueAriaLabel: (label: string) => `Ocultar valor completo de ${label}`,
       invalidFileError: 'Seleccione um ficheiro .ovb ou .zip válido (máx. 32 MB).',
