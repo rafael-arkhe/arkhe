@@ -409,6 +409,65 @@ export function resolveOvbTau(
 }
 
 /**
+ * Mapeia o resultado real do verificador OVB para o contrato canônico de
+ * estado epistêmico `τ` da UI (`VERIFICADO | HOLD | INDETERMINATE | NAO_DEMONSTRADO`).
+ */
+export function resolveOvbEpistemicTau(
+  report: OvbVerificationReport,
+  isTampered: boolean,
+): import('@arkhe/ui').EpistemicTauRecord {
+  const base = resolveOvbTau(report, isTampered);
+  const receiptDigest = report.receipts[0]?.blake3Hex ?? null;
+
+  if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
+    return {
+      state: 'VERIFICADO',
+      labelPtBr: 'VERIFICADO',
+      justificationPtBr: base.reason,
+      provenance: {
+        source: 'ovb-bundle',
+        receiptDigest,
+        cryptographicallyVerified: true,
+      },
+    };
+  }
+  if (!isTampered && report.verdictKind === 'policy_violation') {
+    return {
+      state: 'HOLD',
+      labelPtBr: 'HOLD',
+      justificationPtBr: base.reason,
+      provenance: {
+        source: 'ovb-bundle',
+        receiptDigest,
+        cryptographicallyVerified: false,
+      },
+    };
+  }
+  if (!isTampered && report.verdictKind === 'untrusted_signer') {
+    return {
+      state: 'INDETERMINATE',
+      labelPtBr: 'INDETERMINATE',
+      justificationPtBr: base.reason,
+      provenance: {
+        source: 'ovb-bundle',
+        receiptDigest,
+        cryptographicallyVerified: false,
+      },
+    };
+  }
+  return {
+    state: 'NAO_DEMONSTRADO',
+    labelPtBr: 'NÃO DEMONSTRADO',
+    justificationPtBr: base.reason,
+    provenance: {
+      source: 'ovb-bundle',
+      receiptDigest,
+      cryptographicallyVerified: false,
+    },
+  };
+}
+
+/**
  * Constrói um `VerifiableDiagnosticBundle` completo com estado epistêmico
  * sincronizado (`resolveOvbTau`), payload OVB snake_case e `bundle_digest`
  * SHA-256 calculado sobre o JSON canônico do conteúdo sem o digest.

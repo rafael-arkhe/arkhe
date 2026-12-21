@@ -2,6 +2,7 @@ import {
   Button,
   DiagnosticText,
   DigestField,
+  EpistemicTauBadge,
   Input,
   ScrollableRegion,
   SegmentedControl,
@@ -41,6 +42,7 @@ import {
   downloadTextFile,
   formatOvbSarif,
   formatReceiptsCsv,
+  resolveOvbEpistemicTau,
   resolveOvbTau,
   shortenReceiptDigest,
 } from './ovb-export';
@@ -302,6 +304,11 @@ export function OvbAuditConsole({
     [report, isTampered],
   );
 
+  const ovbEpistemicTau = useMemo(
+    () => (report ? resolveOvbEpistemicTau(report, isTampered) : null),
+    [report, isTampered],
+  );
+
   const diagnosticBundleJson = useMemo(() => {
     if (!report) return '';
     return JSON.stringify(
@@ -351,7 +358,11 @@ export function OvbAuditConsole({
   }, [report]);
 
   return (
-    <section className="ovb-console" data-testid="ovb-audit-console">
+    <section
+      className="ovb-console"
+      data-testid="ovb-audit-console"
+      data-epistemic-tau={ovbEpistemicTau?.state}
+    >
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
         <div className="ovb-verdict-bar__status">
@@ -386,6 +397,13 @@ export function OvbAuditConsole({
                       tau={ovbTau.tau}
                       degraded={ovbTau.degraded}
                       data-testid="ovb-tau-badge"
+                    />
+                  )}
+                  {ovbEpistemicTau && (
+                    <EpistemicTauBadge
+                      record={ovbEpistemicTau}
+                      compact
+                      data-testid="ovb-epistemic-tau-badge"
                     />
                   )}
                 </>

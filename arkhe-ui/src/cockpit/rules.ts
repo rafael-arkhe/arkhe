@@ -1,6 +1,22 @@
 // Regras puras de apresentação para os componentes de cockpit do Arkhe.
 // Fail-closed: qualquer evidência ausente ou malformada bloqueia a ação.
 
+export {
+  createEpistemicTauRecord,
+  EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
+  EPISTEMIC_TAU_LABELS_PT_BR,
+  EPISTEMIC_TAU_STATES,
+  type EpistemicTauBadgeTone,
+  type EpistemicTauDescriptor,
+  type EpistemicTauLiveRegionProps,
+  type EpistemicTauPillClass,
+  type EpistemicTauProvenance,
+  type EpistemicTauRecord,
+  type EpistemicTauState,
+  isEpistemicTauState,
+  resolveEpistemicTauDescriptor,
+} from './epistemic-tau';
+
 export const TAU = Object.freeze([
   'CONFIRMADO',
   'DERIVADO',

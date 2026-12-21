@@ -14,6 +14,12 @@ import {
 import { type ReactNode, useId } from 'react';
 import { type I18nCatalog, useLocale } from '../i18n';
 import {
+  type EpistemicTauBadgeTone,
+  type EpistemicTauRecord,
+  type EpistemicTauState,
+  resolveEpistemicTauDescriptor,
+} from './epistemic-tau';
+import {
   COCKPIT_OOD_OPERATIONAL_MODES,
   type CockpitCopy,
   type CockpitCopyOverrides,
@@ -81,6 +87,21 @@ export type {
   Tau,
   TriadKind,
 };
+export {
+  createEpistemicTauRecord,
+  EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
+  EPISTEMIC_TAU_LABELS_PT_BR,
+  EPISTEMIC_TAU_STATES,
+  type EpistemicTauBadgeTone,
+  type EpistemicTauDescriptor,
+  type EpistemicTauLiveRegionProps,
+  type EpistemicTauPillClass,
+  type EpistemicTauProvenance,
+  type EpistemicTauRecord,
+  type EpistemicTauState,
+  isEpistemicTauState,
+  resolveEpistemicTauDescriptor,
+} from './epistemic-tau';
 export {
   COCKPIT_OOD_OPERATIONAL_MODES,
   cascade,
@@ -173,6 +194,61 @@ const OOD_BANNER_STYLE: Record<CockpitOodOperationalMode, string> = {
   'ood-hold': 'border-dashed border-ck-refuted/60 bg-ck-refuted/10 text-ck-text',
   recovering: 'border-dashed border-ck-conjecture/60 bg-ck-conjecture/10 text-ck-text',
 };
+
+const EPISTEMIC_TAU_BADGE_STYLE: Readonly<Record<EpistemicTauBadgeTone, string>> = {
+  verified: 'border-status-verified-fg bg-status-verified-bg text-status-verified-fg',
+  warning: 'border-status-partial-fg bg-status-partial-bg text-status-partial-fg',
+  pending: 'border-border-control bg-status-pending-bg text-status-pending-fg',
+  error: 'border-status-error-fg bg-status-error-bg text-status-error-fg',
+};
+
+export interface EpistemicTauBadgeProps {
+  readonly state?: EpistemicTauState;
+  readonly record?: EpistemicTauRecord | null;
+  readonly liveRegion?: boolean;
+  readonly compact?: boolean;
+  readonly className?: string;
+  readonly 'data-testid'?: string;
+}
+
+/**
+ * Emblema acessível do estado epistêmico canônico `τ` (`VERIFICADO | HOLD |
+ * INDETERMINATE | NÃO DEMONSTRADO`) em `pt-BR`.
+ *
+ * Cumpre WCAG 2.2 SC 1.4.1 (texto explícito), SC 1.4.3 (>= 4.5:1) e SC 1.4.11
+ * (>= 3:1) nos temas claro e escuro via tokens `--status-*`, além de SC 4.1.3
+ * quando `liveRegion` está ativo.
+ */
+export function EpistemicTauBadge({
+  state,
+  record,
+  liveRegion = false,
+  compact = false,
+  className,
+  'data-testid': dataTestId,
+}: EpistemicTauBadgeProps) {
+  const effectiveState = record ? record.state : state;
+  const descriptor = resolveEpistemicTauDescriptor(effectiveState);
+  const liveProps = liveRegion ? descriptor.liveRegion : undefined;
+  const paddingClass = compact ? 'px-2 py-0.5 text-[0.6875rem]' : 'px-2.5 py-0.5 text-xs';
+  const borderStyleClass = descriptor.state === 'VERIFICADO' ? '' : 'border-dashed';
+
+  return (
+    <span
+      data-slot="epistemic-tau-badge"
+      data-testid={dataTestId}
+      data-epistemic-tau={descriptor.state}
+      data-epistemic-source={record?.provenance.source}
+      data-promotion-blocked={descriptor.blocksPromotion ? 'true' : 'false'}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border font-mono font-medium whitespace-normal break-words ${paddingClass} ${EPISTEMIC_TAU_BADGE_STYLE[descriptor.tone]} ${borderStyleClass}${className ? ` ${className}` : ''}`}
+      {...liveProps}
+    >
+      <span className="sr-only">Estado epistêmico tau: </span>
+      <span aria-hidden="true">τ:</span>
+      <span>{descriptor.labelPtBr}</span>
+    </span>
+  );
+}
 
 /** Emblema de estado epistêmico ACAL com modo operacional graduado (Nominal | OOD-HOLD | Recuperando). */
 export function TauBadge({

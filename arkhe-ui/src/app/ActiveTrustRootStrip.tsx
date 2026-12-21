@@ -1,4 +1,10 @@
-import { Button, useLocale } from '@arkhe/ui';
+import {
+  Button,
+  createEpistemicTauRecord,
+  EpistemicTauBadge,
+  type EpistemicTauRecord,
+  useLocale,
+} from '@arkhe/ui';
 import { FlaskConical, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -272,15 +278,93 @@ function getInitialStandaloneValidation(
 const DEFAULT_ENVELOPE_BREACH_REASON =
   'Violação de envelope operacional detectada; validação retida em estado epistêmico HOLD.';
 
+/**
+ * Resolve de forma fail-closed o estado epistêmico `τ` da faixa de raiz de confiança
+ * a partir do envelope operacional, validação das chaves e origem do veredito.
+ */
+export function resolveTrustRootEpistemicTau(params: {
+  readonly operationalEnvelope?: OperationalEnvelopeState;
+  readonly validationState: TrustRootValidationState;
+  readonly verdictOrigin?: EpistemicVerdictOrigin | null;
+}): EpistemicTauRecord {
+  const { operationalEnvelope, validationState, verdictOrigin } = params;
+  const workloadId = operationalEnvelope?.workloadId?.trim() || null;
+
+  if (operationalEnvelope?.status === 'breached_hold') {
+    return createEpistemicTauRecord({
+      state: 'HOLD',
+      justificationPtBr: operationalEnvelope.breachReason?.trim() || DEFAULT_ENVELOPE_BREACH_REASON,
+      provenance: {
+        source: 'trust-root-strip',
+        workloadId,
+        cryptographicallyVerified: false,
+      },
+    });
+  }
+
+  if (validationState.status === 'invalid') {
+    return createEpistemicTauRecord({
+      state: 'NAO_DEMONSTRADO',
+      justificationPtBr:
+        validationState.error?.trim() ||
+        'Perfil de raiz de confiança inválido; verificação não demonstrada.',
+      provenance: {
+        source: 'trust-root-strip',
+        workloadId,
+        cryptographicallyVerified: false,
+      },
+    });
+  }
+
+  const resolvedOrigin = resolveEpistemicVerdictOrigin(verdictOrigin);
+  if (
+    validationState.status === 'valid' &&
+    resolvedOrigin === 'signed_prereg_verdict' &&
+    verdictOrigin?.kind === 'signed_prereg_verdict'
+  ) {
+    return createEpistemicTauRecord({
+      state: 'VERIFICADO',
+      justificationPtBr:
+        'Raiz de confiança válida e veredito respaldado por pré-registro assinado.',
+      provenance: {
+        source: 'trust-root-strip',
+        receiptDigest: verdictOrigin.preregDigest.trim(),
+        workloadId,
+        cryptographicallyVerified: true,
+      },
+    });
+  }
+
+  return createEpistemicTauRecord({
+    state: 'INDETERMINATE',
+    justificationPtBr:
+      validationState.status === 'loading'
+        ? 'Validação criptográfica da raiz de confiança em andamento.'
+        : 'Origem exploratória sem pré-registro assinado ou raiz de confiança ainda não verificada.',
+    provenance: {
+      source: 'trust-root-strip',
+      workloadId,
+      cryptographicallyVerified: false,
+    },
+  });
+}
+
 function renderOperationalEnvelopeSlot(params: {
   operationalEnvelope?: OperationalEnvelopeState;
+  epistemicTau: EpistemicTauRecord;
   overridden: boolean;
   isSessionProfile: boolean;
   sessionScopeNote: string;
   testIdPrefix: string;
 }): ReactNode {
-  const { operationalEnvelope, overridden, isSessionProfile, sessionScopeNote, testIdPrefix } =
-    params;
+  const {
+    operationalEnvelope,
+    epistemicTau,
+    overridden,
+    isSessionProfile,
+    sessionScopeNote,
+    testIdPrefix,
+  } = params;
 
   if (operationalEnvelope?.status === 'breached_hold') {
     const breachReason = operationalEnvelope.breachReason?.trim() || DEFAULT_ENVELOPE_BREACH_REASON;
@@ -307,6 +391,11 @@ function renderOperationalEnvelopeSlot(params: {
           >
             HOLD · ENVELOPE VIOLADO
           </span>
+          <EpistemicTauBadge
+            record={epistemicTau}
+            compact
+            data-testid={`${testIdPrefix}-epistemic-tau`}
+          />
           {workloadId && (
             <span
               className="ovb-trust-root-strip__envelope-workload"
@@ -511,6 +600,11 @@ export function ActiveTrustRootStrip({
     isSignedPreregVerdict && verdictOrigin?.kind === 'signed_prereg_verdict'
       ? verdictOrigin.preregDigest.trim()
       : null;
+  const epistemicTau = resolveTrustRootEpistemicTau({
+    operationalEnvelope,
+    validationState,
+    verdictOrigin,
+  });
 
   const profileStatusBadges = (
     <>
@@ -521,6 +615,11 @@ export function ActiveTrustRootStrip({
       >
         {statusBadgeText}
       </span>
+      <EpistemicTauBadge
+        record={epistemicTau}
+        compact
+        data-testid={`${testIdPrefix}-epistemic-tau`}
+      />
       {isSignedPreregVerdict ? (
         <span
           className="ovb-pill ovb-pill--compact ovb-pill--verified"
@@ -583,6 +682,7 @@ export function ActiveTrustRootStrip({
       data-testid={`${testIdPrefix}-strip`}
       data-overridden={overridden ? 'true' : undefined}
       data-envelope-status={operationalEnvelope?.status ?? 'within_envelope'}
+      data-epistemic-tau={epistemicTau.state}
     >
       <div className="ovb-trust-root-strip__row">
         <div className="ovb-trust-root-strip__info">
@@ -650,6 +750,7 @@ export function ActiveTrustRootStrip({
       </div>
       {renderOperationalEnvelopeSlot({
         operationalEnvelope,
+        epistemicTau,
         overridden,
         isSessionProfile,
         sessionScopeNote: catalog.trustRoots.summaryBar.sessionScopeNote,
