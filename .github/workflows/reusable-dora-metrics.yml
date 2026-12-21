@@ -1,0 +1,136 @@
+name: Reusable DORA Metrics Collector
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_call:
+    inputs:
+      repositories:
+        description: "Lista separada por espaço de repositórios owner/repo a medir"
+        type: string
+        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
+      windows:
+        description: "Janelas móveis em dias separadas por espaço"
+        type: string
+        default: "7 30"
+      hub_ref:
+        description: "SHA hexadecimal imutável de 40 caracteres de rafael-arkhe/arkhe para chamadores externos"
+        type: string
+        default: ""
+      artifact_name:
+        description: "Nome do artefato JSON de relatório DORA publicado"
+        type: string
+        default: "dora-report.v1"
+      max_pages:
+        description: "Limite máximo de páginas da API do GitHub por endpoint"
+        type: string
+        default: "5"
+    secrets:
+      DORA_METRICS_READ_TOKEN:
+        description: "Token somente leitura opcional para consultar a API do GitHub nos 5 repositórios"
+        required: false
+      GUARDRAIL_HUB_READ_TOKEN:
+        description: "Token somente leitura alternativo do hub para consultar a API do GitHub"
+        required: false
+  workflow_dispatch:
+    inputs:
+      repositories:
+        description: "Lista separada por espaço de repositórios owner/repo a medir"
+        type: string
+        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
+      windows:
+        description: "Janelas móveis em dias separadas por espaço"
+        type: string
+        default: "7 30"
+
+concurrency:
+  group: reusable-dora-metrics-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dora-metrics:
+    name: Collect DORA Metrics (7d & 30d)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Resolve centralized collector ref
+        id: collector_ref
+        env:
+          INPUT_HUB_REF: ${{ inputs.hub_ref }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_HUB_REF}" ]]; then
+            if [[ ! "${INPUT_HUB_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::inputs.hub_ref deve ser um SHA hexadecimal de 40 caracteres (recebido: '${INPUT_HUB_REF}')."
+              exit 1
+            fi
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${INPUT_HUB_REF}" >> "$GITHUB_OUTPUT"
+          elif [[ "${CURRENT_REPO}" == "rafael-arkhe/arkhe" && -f "scripts/dora_metrics.py" ]]; then
+            echo "use_local=true" >> "$GITHUB_OUTPUT"
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Chamador externo deve informar inputs.hub_ref com o SHA imutável de 40 caracteres de rafael-arkhe/arkhe."
+            exit 1
+          fi
+
+      - name: Checkout centralized DORA collector (rafael-arkhe/arkhe)
+        if: steps.collector_ref.outputs.use_local != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe
+          ref: ${{ steps.collector_ref.outputs.ref }}
+          path: .dora-collector-hub
+          sparse-checkout: |
+            scripts/dora_metrics.py
+          persist-credentials: false
+
+      - name: Collect DORA metrics and publish step summary
+        env:
+          GITHUB_TOKEN: ${{ secrets.DORA_METRICS_READ_TOKEN || secrets.GUARDRAIL_HUB_READ_TOKEN || github.token }}
+          USE_LOCAL: ${{ steps.collector_ref.outputs.use_local }}
+          DORA_REPOSITORIES: ${{ inputs.repositories || 'rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe' }}
+          DORA_WINDOWS: ${{ inputs.windows || '7 30' }}
+          DORA_MAX_PAGES: ${{ inputs.max_pages || '5' }}
+        run: |
+          set -euo pipefail
+          if [[ "${USE_LOCAL}" == "true" ]]; then
+            COLLECTOR="scripts/dora_metrics.py"
+          else
+            COLLECTOR=".dora-collector-hub/scripts/dora_metrics.py"
+          fi
+
+          read -r -a REPO_ARGS <<< "${DORA_REPOSITORIES}"
+          read -r -a WINDOW_ARGS <<< "${DORA_WINDOWS}"
+
+          python3 "${COLLECTOR}" \
+            --repos "${REPO_ARGS[@]}" \
+            --windows "${WINDOW_ARGS[@]}" \
+            --max-pages "${DORA_MAX_PAGES}" \
+            --output-json "dora-report.v1.json" \
+            --summary-out "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload dora-report.v1.json artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_name || 'dora-report.v1' }}
+          path: dora-report.v1.json
+          if-no-files-found: error
+          retention-days: 30
