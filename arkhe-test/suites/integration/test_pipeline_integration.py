@@ -5,7 +5,6 @@ Integration Test Suite.
 import pytest
 from core.crypto import (
     AfirReceipt,
-    MLDSA65Simulator,
     NonceRegistry,
     canonical_json_bytes,
     compute_chunk_hash,
@@ -30,7 +29,7 @@ class MockNode:
         self.storage[cid] = chunk
         return cid
 
-    def execute_and_sign_receipt(
+    def execute_and_record_receipt(
         self, task_cid: str, result_hash: str, epoch: int, nonce: str
     ) -> AfirReceipt:
         payload = {
@@ -41,9 +40,9 @@ class MockNode:
             "result_hash": result_hash,
             "nonce": nonce,
             "timestamp": 1761984000,
+            # Assinatura criptográfica ML-DSA-65 é verificada pelo crate Rust `arkhe-verify-primitives`.
+            "signature": f"mldsa65-sig:delegated:{self.node_id}:{nonce}",
         }
-        sig = MLDSA65Simulator.sign(self.seed, canonical_json_bytes(payload))
-        payload["signature"] = sig
         rec = AfirReceipt(payload)
         self.receipts.append(rec)
         self.mmr.append(rec.calculate_hash())
@@ -68,13 +67,13 @@ def test_afir_anchoring_and_mmr_history_tamper():
     worker = MockNode("worker-alpha", "seed-worker-alpha")
     registry = NonceRegistry()
 
-    r1 = worker.execute_and_sign_receipt("bafy-task-1", "00" * 32, 10, "nonce-seq-10001")
-    assert InvariantVerifier.verify_afir_receipt(r1, worker.pubkey, registry) is True
+    r1 = worker.execute_and_record_receipt("bafy-task-1", "00" * 32, 10, "nonce-seq-10001")
+    assert InvariantVerifier.verify_afir_receipt(r1, registry) is True
 
     snapshot_leaves = list(worker.mmr.leaves)
 
-    r2 = worker.execute_and_sign_receipt("bafy-task-2", "11" * 32, 10, "nonce-seq-10002")
-    assert InvariantVerifier.verify_afir_receipt(r2, worker.pubkey, registry) is True
+    r2 = worker.execute_and_record_receipt("bafy-task-2", "11" * 32, 10, "nonce-seq-10002")
+    assert InvariantVerifier.verify_afir_receipt(r2, registry) is True
 
     assert InvariantVerifier.verify_mmr_append_only(snapshot_leaves, worker.mmr.leaves) is True
 
