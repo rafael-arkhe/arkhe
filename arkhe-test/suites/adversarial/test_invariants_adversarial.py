@@ -84,9 +84,7 @@ def test_i03_afir_valid():
         data = json.load(f)
     receipt = AfirReceipt(data)
     registry = NonceRegistry()
-    assert (
-        InvariantVerifier.verify_afir_receipt(receipt, "mldsa65-pub:worker-alpha", registry) is True
-    )
+    assert InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry) is True
 
 
 def test_i03_afir_wrong_key_rejected():
@@ -103,11 +101,9 @@ def test_i03_afir_nonce_reuse_rejected():
         data = json.load(f)
     receipt = AfirReceipt(data)
     registry = NonceRegistry()
-    assert (
-        InvariantVerifier.verify_afir_receipt(receipt, "mldsa65-pub:worker-alpha", registry) is True
-    )
+    assert InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry) is True
     with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Replayed or invalid nonce"):
-        InvariantVerifier.verify_afir_receipt(receipt, "mldsa65-pub:worker-alpha", registry)
+        InvariantVerifier.verify_afir_receipt(receipt, data["public_key"], registry)
 
 
 # --- I-04: MMR Append-Only ---

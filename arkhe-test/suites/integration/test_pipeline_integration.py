@@ -5,11 +5,12 @@ Integration Test Suite.
 import pytest
 from core.crypto import (
     AfirReceipt,
-    MLDSA65Simulator,
     NonceRegistry,
     canonical_json_bytes,
     compute_chunk_hash,
     compute_cid_v1,
+    generate_mldsa65_keypair,
+    sign_mldsa65,
 )
 from core.invariants import InvariantVerifier, InvariantViolation
 from core.mmr import MerkleMountainRange
@@ -17,10 +18,9 @@ from core.rollback import RollbackManager, RollbackViolation, SystemState
 
 
 class MockNode:
-    def __init__(self, node_id: str, seed: str):
+    def __init__(self, node_id: str, seed: bytes):
         self.node_id = node_id
-        self.pubkey = f"mldsa65-pub:{node_id}"
-        self.seed = seed
+        self.pubkey, self.private_key = generate_mldsa65_keypair(seed)
         self.storage = {}
         self.mmr = MerkleMountainRange()
         self.receipts = []
@@ -42,7 +42,7 @@ class MockNode:
             "nonce": nonce,
             "timestamp": 1761984000,
         }
-        sig = MLDSA65Simulator.sign(self.seed, canonical_json_bytes(payload))
+        sig = sign_mldsa65(self.private_key, canonical_json_bytes(payload))
         payload["signature"] = sig
         rec = AfirReceipt(payload)
         self.receipts.append(rec)
@@ -51,7 +51,13 @@ class MockNode:
 
 
 def test_node_chunk_exchange_and_tamper_rejection():
-    node1 = MockNode("worker-alpha", "seed-worker-alpha")
+    node1 = MockNode("worker-alpha", bytes([0x65] * 32))
+
+    # Vetor oficial BLAKE3("") garante hashing real sem fallback emulado SHA-256.
+    assert (
+        compute_chunk_hash(b"")
+        == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    )
 
     raw_weights = b"matrix-weights-v1-float16-arkhe"
     node1.store_chunk(raw_weights)
@@ -65,11 +71,19 @@ def test_node_chunk_exchange_and_tamper_rejection():
 
 
 def test_afir_anchoring_and_mmr_history_tamper():
-    worker = MockNode("worker-alpha", "seed-worker-alpha")
+    worker = MockNode("worker-alpha", bytes([0x65] * 32))
+    other_worker = MockNode("worker-beta", bytes([0x66] * 32))
     registry = NonceRegistry()
 
     r1 = worker.execute_and_sign_receipt("bafy-task-1", "00" * 32, 10, "nonce-seq-10001")
     assert InvariantVerifier.verify_afir_receipt(r1, worker.pubkey, registry) is True
+
+    # Chave pública de outro nó não pode validar recibo assinado por worker-alpha.
+    r_wrong_key = worker.execute_and_sign_receipt(
+        "bafy-task-wrong", "22" * 32, 10, "nonce-seq-10003"
+    )
+    with pytest.raises(InvariantViolation, match="I-03 VIOLATION: Invalid signature"):
+        InvariantVerifier.verify_afir_receipt(r_wrong_key, other_worker.pubkey, registry)
 
     snapshot_leaves = list(worker.mmr.leaves)
 
