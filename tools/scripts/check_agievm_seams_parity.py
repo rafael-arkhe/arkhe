@@ -104,6 +104,29 @@ SEAMS_SCHEMA_VERSION = "agievm-seams-v1"
 FORBIDDEN_ANSWER_FIELDS = ("model_id",)
 FORBIDDEN_REPLAY_DEPS = ("SafetyPlane", "ActionGate", "GateStatus")
 
+CRITICAL_QUORUM_MUTATIONS: tuple[tuple[str, str], ...] = (
+    ("setActiveEnvelopeDigest", "RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST"),
+    ("setAuthorizedAttendant", "RECOVERY_SET_AUTHORIZED_ATTENDANT"),
+    ("stagePolicyEpoch", "RECOVERY_STAGE_POLICY_EPOCH"),
+    ("activatePolicyEpoch", "RECOVERY_ACTIVATE_POLICY_EPOCH"),
+    ("setModelAllowed", "RECOVERY_SET_MODEL_ALLOWED"),
+    ("setHeartbeatRelayer", "RECOVERY_SET_HEARTBEAT_RELAYER"),
+)
+
+ALL_CRITICAL_GOVERNANCE_ACTIONS: tuple[str, ...] = (
+    "setGuardianAi",
+    "setAuthorizedGate",
+    "setSignatureVerifier",
+    "commitAtomicPolicyEpoch",
+    "setHeartbeatConfig",
+    "setActiveEnvelopeDigest",
+    "setAuthorizedAttendant",
+    "stagePolicyEpoch",
+    "activatePolicyEpoch",
+    "setModelAllowed",
+    "setHeartbeatRelayer",
+)
+
 EXPERIMENT_CONTRACT_REL_PATH = Path("cognition/arkhe-runtime/arkhe_runtime/experiment_contract.py")
 REFUTATION_VERDICT_MAPPING: dict[str, tuple[str, ...]] = {
     "VALIDATED": ("APPROVED",),
@@ -770,6 +793,35 @@ def check_live_arkhe_chain_parity(
                         f"{sp_sol}: `_authorizeAdminOrQuorum` deve referenciar `{required_token}`"
                     )
 
+        for fn_name, recovery_const in CRITICAL_QUORUM_MUTATIONS:
+            if not re.search(
+                rf"\bbytes32\s+public\s+constant\s+{re.escape(recovery_const)}\s*=",
+                sp_clean,
+            ):
+                errors.append(
+                    f"{sp_sol}: constante de quórum `{recovery_const}` ausente em `SafetyPlane.sol`"
+                )
+            fn_block = _extract_solidity_function_block(sp_clean, fn_name)
+            if fn_block is None:
+                errors.append(
+                    f"{sp_sol}: mutação crítica `{fn_name}` não encontrada em `SafetyPlane.sol`"
+                )
+            else:
+                fn_header = fn_block.split("{", 1)[0]
+                if re.search(r"\bonlyAdmin\b", fn_header):
+                    errors.append(
+                        f"{sp_sol}: mutação crítica `{fn_name}` não pode usar `onlyAdmin`; "
+                        f"deve invocar `_authorizeAdminOrQuorum({recovery_const}, ...)`"
+                    )
+                if not re.search(
+                    rf"\b_authorizeAdminOrQuorum\s*\(\s*{re.escape(recovery_const)}\b",
+                    fn_block,
+                ):
+                    errors.append(
+                        f"{sp_sol}: mutação crítica `{fn_name}` deve invocar "
+                        f"`_authorizeAdminOrQuorum({recovery_const}, ...)` (quórum 2-de-3 pós-bootstrap)"
+                    )
+
     if not ag_sol.is_file():
         errors.append(f"contrato Solidity ausente em --arkhe-chain-dir: {ag_sol}")
     else:
@@ -1143,6 +1195,52 @@ def check_parity(
                         f"{safety_plane_path}: `SafetyPlane.authorizeAdminOrQuorum` deve referenciar `{token}`"
                     )
 
+        critical_action_block = _extract_top_level_block(
+            sp_clean, r"^inductive\s+CriticalGovernanceAction\b"
+        )
+        if critical_action_block is None:
+            errors.append(
+                f"{safety_plane_path}: tipo indutivo L7 `CriticalGovernanceAction` não encontrado"
+            )
+        else:
+            for ctor in ALL_CRITICAL_GOVERNANCE_ACTIONS:
+                if not re.search(rf"\|\s*{re.escape(ctor)}\b", critical_action_block):
+                    errors.append(
+                        f"{safety_plane_path}: construtor `{ctor}` ausente em `inductive CriticalGovernanceAction`"
+                    )
+
+        recovery_const_block = _extract_top_level_block(
+            sp_clean, r"^def\s+CriticalGovernanceAction\.recoveryActionConstant\b"
+        )
+        if recovery_const_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def CriticalGovernanceAction.recoveryActionConstant` não encontrada"
+            )
+        else:
+            for fn_name, recovery_const in CRITICAL_QUORUM_MUTATIONS:
+                if (
+                    f".{fn_name}" not in recovery_const_block
+                    or f'"{recovery_const}"' not in recovery_const_block
+                ):
+                    errors.append(
+                        f"{safety_plane_path}: `CriticalGovernanceAction.recoveryActionConstant` "
+                        f"deve mapear `.{fn_name}` para `{recovery_const}`"
+                    )
+
+        can_exec_critical_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.canExecuteCriticalAction\b"
+        )
+        if can_exec_critical_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.canExecuteCriticalAction` não encontrada"
+            )
+        else:
+            for token in ("CriticalGovernanceAction", "authorizeAdminOrQuorum"):
+                if token not in can_exec_critical_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.canExecuteCriticalAction` deve referenciar `{token}`"
+                    )
+
         l7_required_theorems: tuple[tuple[str, tuple[str, ...]], ...] = (
             (
                 "SafetyPlane.zero_account_cannot_perform_containment",
@@ -1176,6 +1274,34 @@ def check_parity(
                 "SafetyPlane.post_bootstrap_subquorum_rejected",
                 ("triumvirateConfigured", "WARDEN_QUORUM", "authorizeAdminOrQuorum", "false"),
             ),
+            (
+                "SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin",
+                (
+                    "CriticalGovernanceAction",
+                    "triumvirateConfigured",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
+            (
+                "SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum",
+                (
+                    "CriticalGovernanceAction",
+                    "triumvirateConfigured",
+                    "canExecuteCriticalAction",
+                    "WARDEN_QUORUM",
+                ),
+            ),
+            (
+                "SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected",
+                (
+                    "CriticalGovernanceAction",
+                    "triumvirateConfigured",
+                    "WARDEN_QUORUM",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
         )
         for thm_name, required_tokens in l7_required_theorems:
             thm_block = _extract_top_level_block(sp_clean, rf"^theorem\s+{re.escape(thm_name)}\b")
@@ -1193,7 +1319,12 @@ def check_parity(
             for kind, _name, block in _iter_lean_top_level_declarations(sp_clean)
             if kind == "example"
         ]
-        for witness_token in ("canPerformContainment", "authorizeAdminOrQuorum"):
+        for witness_token in (
+            "canPerformContainment",
+            "authorizeAdminOrQuorum",
+            "canExecuteCriticalAction",
+            *(f".{fn_name}" for fn_name, _const in CRITICAL_QUORUM_MUTATIONS),
+        ):
             if not any(witness_token in ex_block for ex_block in sp_example_blocks):
                 errors.append(
                     f"{safety_plane_path}: testemunha executável (`example`) ausente para `{witness_token}`"

@@ -603,7 +603,8 @@ theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin
     (h_configured : sp.triumvirateConfigured = true)
     (h_admin_not_warden : sp.isWarden sp.admin = false) :
     sp.canExecuteCriticalAction action sp.admin approvals = false := by
-  sorry
+  unfold SafetyPlane.canExecuteCriticalAction
+  exact SafetyPlane.post_bootstrap_rejects_unilateral_admin sp approvals h_configured h_admin_not_warden
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), qualquer `CriticalGovernanceAction`
     só é autorizada se e somente se `caller` for `WARDEN` ativo e `approvals ≥ WARDEN_QUORUM` (2). -/
@@ -615,7 +616,8 @@ theorem SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum
     (h_configured : sp.triumvirateConfigured = true) :
     sp.canExecuteCriticalAction action caller approvals = true ↔
       (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
-  sorry
+  unfold SafetyPlane.canExecuteCriticalAction
+  exact SafetyPlane.post_bootstrap_requires_warden_and_quorum sp caller approvals h_configured
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), sub-quórum (`approvals < WARDEN_QUORUM`)
     é sempre rejeitado para qualquer `CriticalGovernanceAction`, mesmo para um `WARDEN` ativo. -/
@@ -627,7 +629,8 @@ theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected
     (h_configured : sp.triumvirateConfigured = true)
     (h_sub : approvals < WARDEN_QUORUM) :
     sp.canExecuteCriticalAction action caller approvals = false := by
-  sorry
+  unfold SafetyPlane.canExecuteCriticalAction
+  exact SafetyPlane.post_bootstrap_subquorum_rejected sp caller approvals h_configured h_sub
 
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
@@ -735,6 +738,55 @@ example :
 example :
     ({ sampleL7Plane with triumvirateConfigured := false }).authorizeAdminOrQuorum "admin-0" 0 = true ∧
     ({ sampleL7Plane with triumvirateConfigured := false }).authorizeAdminOrQuorum "warden-1" 2 = false := by
+  decide
+
+-- Testemunhas executáveis L7: quórum 2-de-3 obrigatório nas 6 mutações críticas pós-4cd05e414
+example :
+    sampleL7Plane.canExecuteCriticalAction .setActiveEnvelopeDigest "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setActiveEnvelopeDigest "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setActiveEnvelopeDigest "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setActiveEnvelopeDigest.recoveryActionConstant =
+      "RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setAuthorizedAttendant "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setAuthorizedAttendant "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setAuthorizedAttendant "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setAuthorizedAttendant.recoveryActionConstant =
+      "RECOVERY_SET_AUTHORIZED_ATTENDANT" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .stagePolicyEpoch "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .stagePolicyEpoch "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .stagePolicyEpoch "warden-1" 2 = true ∧
+    CriticalGovernanceAction.stagePolicyEpoch.recoveryActionConstant =
+      "RECOVERY_STAGE_POLICY_EPOCH" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .activatePolicyEpoch "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .activatePolicyEpoch "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .activatePolicyEpoch "warden-1" 2 = true ∧
+    CriticalGovernanceAction.activatePolicyEpoch.recoveryActionConstant =
+      "RECOVERY_ACTIVATE_POLICY_EPOCH" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setModelAllowed "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelAllowed "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelAllowed "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setModelAllowed.recoveryActionConstant =
+      "RECOVERY_SET_MODEL_ALLOWED" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setHeartbeatRelayer "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setHeartbeatRelayer "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setHeartbeatRelayer "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setHeartbeatRelayer.recoveryActionConstant =
+      "RECOVERY_SET_HEARTBEAT_RELAYER" := by
   decide
 
 end AgievmSeams
