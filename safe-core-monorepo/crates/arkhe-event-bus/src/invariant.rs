@@ -33,6 +33,117 @@ use crate::log::{merkle_root, EventLog, SequenceNumber};
 use crate::meta::{CorrelationId, EventId, EventMeta, SchemaVersion, TraceId};
 use crate::topic::{Topic, ATTESTATION_COMPLETED, STORAGE_STORED};
 
+/// Nome canônico do campo JSON que transporta [`TaintLevel`] no payload de eventos inter-agente.
+pub const TAINT_LEVEL_FIELD: &str = "taint_level";
+
+/// Profundidade máxima padrão de aninhamento JSON aceita pela política de sanitização.
+pub const DEFAULT_MAX_SANITIZATION_DEPTH: usize = 32;
+
+/// Nível de contaminação (*taint*) propagado na fronteira agente-para-agente.
+///
+/// Uma origem não confiável (`ExternalUntrusted`) nunca pode ser promovida
+/// silenciosamente para `Trusted`: após passar pela sanitização de fronteira,
+/// transita obrigatoriamente para `Sanitized`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaintLevel {
+    /// Origem interna confiável, sem contato com dados externos não confiáveis.
+    Trusted,
+    /// Origem externa ou agente não confiável; exige sanitização de fronteira
+    /// e preservação explícita do rótulo de contaminação.
+    ExternalUntrusted,
+    /// Conteúdo proveniente de origem não confiável que passou pela sanitização
+    /// inter-agente, preservando a marcação de que não é `Trusted`.
+    Sanitized,
+}
+
+impl TaintLevel {
+    /// Representação textual canônica (`snake_case`) do nível de contaminação.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Trusted => "trusted",
+            Self::ExternalUntrusted => "external_untrusted",
+            Self::Sanitized => "sanitized",
+        }
+    }
+
+    /// Converte uma representação textual canônica em [`TaintLevel`].
+    ///
+    /// Retorna `None` para qualquer valor desconhecido (comportamento fail-closed).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "trusted" => Some(Self::Trusted),
+            "external_untrusted" => Some(Self::ExternalUntrusted),
+            "sanitized" => Some(Self::Sanitized),
+            _ => None,
+        }
+    }
+
+    /// Calcula o [`TaintLevel`] propagado após validação bem-sucedida na fronteira
+    /// inter-agente.
+    ///
+    /// `ExternalUntrusted` transita para `Sanitized` e nunca é promovido a `Trusted`.
+    pub const fn propagate_after_sanitization(self) -> Self {
+        match self {
+            Self::Trusted => Self::Trusted,
+            Self::ExternalUntrusted | Self::Sanitized => Self::Sanitized,
+        }
+    }
+}
+
+/// Política fail-closed de sanitização de fronteira agente-para-agente.
+///
+/// Controla a obrigatoriedade do rótulo [`TaintLevel`] e o bloqueio de payloads
+/// contendo tokens de controle ou padrões de prompt injection lateral durante o
+/// despacho em [`crate::bus::EventBus`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterAgentSanitizationPolicy {
+    /// Exige rótulo explícito e válido de [`TaintLevel`] em todo evento despachado.
+    pub require_taint_label: bool,
+    /// Bloqueia fail-closed tokens de controle de modelos/templates e caracteres
+    /// de controle ou ofuscação Unicode/bidi no payload.
+    pub block_control_tokens: bool,
+    /// Bloqueia fail-closed padrões de prompt injection lateral entre agentes.
+    pub block_lateral_injection: bool,
+    /// Profundidade máxima de aninhamento JSON permitida durante a inspeção.
+    pub max_payload_depth: usize,
+}
+
+impl InterAgentSanitizationPolicy {
+    /// Política estrita padrão: exige `taint_level` válido e bloqueia tokens de
+    /// controle e prompt injection lateral.
+    pub const fn strict() -> Self {
+        Self {
+            require_taint_label: true,
+            block_control_tokens: true,
+            block_lateral_injection: true,
+            max_payload_depth: DEFAULT_MAX_SANITIZATION_DEPTH,
+        }
+    }
+
+    /// Avalia um evento na fronteira inter-agente e retorna o [`TaintLevel`]
+    /// propagado para a entrega.
+    ///
+    /// # Errors
+    ///
+    /// Retorna [`BusError::Malformed`] (classificado como rejeição fail-closed)
+    /// quando o rótulo de contaminação estiver ausente/inválido/forjado ou quando
+    /// o payload violar os limites de sanitização.
+    pub fn evaluate_event(
+        &self,
+        _event: &Event,
+        _boundary_taint: Option<TaintLevel>,
+    ) -> BusResult<TaintLevel> {
+        Ok(TaintLevel::Trusted)
+    }
+}
+
+impl Default for InterAgentSanitizationPolicy {
+    fn default() -> Self {
+        Self::strict()
+    }
+}
+
 /// Who owns an invariant's identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvariantSource {

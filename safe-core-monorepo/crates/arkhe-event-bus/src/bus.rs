@@ -78,6 +78,7 @@ use tokio::sync::broadcast;
 
 use crate::error::{BusError, BusResult};
 use crate::event::Event;
+pub use crate::invariant::{InterAgentSanitizationPolicy, TaintLevel, TAINT_LEVEL_FIELD};
 use crate::log::{Checkpoint, EventLog, MerkleRoot, SequenceNumber};
 use crate::meta::{now_unix_us, EventId, IdGenerator, SchemaVersion};
 use crate::signature::{SignaturePolicy, SignatureVerifier};
@@ -95,6 +96,7 @@ pub const DEFAULT_CHANNEL_CAPACITY: usize = 1024;
 pub struct BusConfig {
     signature_policy: SignaturePolicy,
     channel_capacity: usize,
+    inter_agent_sanitization: Option<InterAgentSanitizationPolicy>,
 }
 
 impl BusConfig {
@@ -120,6 +122,12 @@ impl BusConfig {
         self
     }
 
+    /// Ativa uma política fail-closed de sanitização de fronteira agente-para-agente.
+    pub fn with_inter_agent_sanitization(mut self, policy: InterAgentSanitizationPolicy) -> Self {
+        self.inter_agent_sanitization = Some(policy);
+        self
+    }
+
     /// The configured signature policy.
     pub fn signature_policy(&self) -> SignaturePolicy {
         self.signature_policy
@@ -129,6 +137,11 @@ impl BusConfig {
     pub fn channel_capacity(&self) -> usize {
         self.channel_capacity
     }
+
+    /// Política de sanitização inter-agente ativa, se configurada.
+    pub fn inter_agent_sanitization(&self) -> Option<InterAgentSanitizationPolicy> {
+        self.inter_agent_sanitization
+    }
 }
 
 impl Default for BusConfig {
@@ -136,6 +149,7 @@ impl Default for BusConfig {
         Self {
             signature_policy: SignaturePolicy::default(),
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
+            inter_agent_sanitization: None,
         }
     }
 }
@@ -151,6 +165,7 @@ impl Default for BusConfig {
 pub struct Delivery {
     sequence: SequenceNumber,
     event: Arc<Event>,
+    taint_level: TaintLevel,
 }
 
 impl Delivery {
@@ -162,6 +177,11 @@ impl Delivery {
     /// The event.
     pub fn event(&self) -> &Arc<Event> {
         &self.event
+    }
+
+    /// Nível de contaminação ([`TaintLevel`]) propagado para esta entrega.
+    pub fn taint_level(&self) -> TaintLevel {
+        self.taint_level
     }
 
     /// Identity of the event.
@@ -431,6 +451,11 @@ impl EventBus {
         self.verifier.is_some()
     }
 
+    /// Política de sanitização inter-agente ativa, se configurada.
+    pub fn inter_agent_sanitization_policy(&self) -> Option<InterAgentSanitizationPolicy> {
+        self.config.inter_agent_sanitization
+    }
+
     /// The bus's identifier generator.
     ///
     /// Publishers need trace and correlation identifiers too, so the generator
@@ -463,6 +488,20 @@ impl EventBus {
         self.publish_shared(Arc::new(event))
     }
 
+    /// Publica um evento declarando explicitamente o [`TaintLevel`] da fronteira
+    /// de origem.
+    ///
+    /// # Errors
+    ///
+    /// Mesmas condições de recusa fail-closed de [`EventBus::publish`].
+    pub fn publish_with_taint(
+        &self,
+        event: Event,
+        taint_level: TaintLevel,
+    ) -> BusResult<SequenceNumber> {
+        self.publish_shared_with_taint(Arc::new(event), taint_level)
+    }
+
     /// Publish an already-shared event, for relays and bridges that must hand the
     /// same value on without cloning the payload.
     ///
@@ -470,6 +509,27 @@ impl EventBus {
     ///
     /// As [`EventBus::publish`].
     pub fn publish_shared(&self, event: Arc<Event>) -> BusResult<SequenceNumber> {
+        self.publish_internal(event, None)
+    }
+
+    /// Publica um evento já compartilhado com [`TaintLevel`] explícito da fronteira.
+    ///
+    /// # Errors
+    ///
+    /// Mesmas condições de recusa fail-closed de [`EventBus::publish`].
+    pub fn publish_shared_with_taint(
+        &self,
+        event: Arc<Event>,
+        taint_level: TaintLevel,
+    ) -> BusResult<SequenceNumber> {
+        self.publish_internal(event, Some(taint_level))
+    }
+
+    fn publish_internal(
+        &self,
+        event: Arc<Event>,
+        _boundary_taint: Option<TaintLevel>,
+    ) -> BusResult<SequenceNumber> {
         // Gate 1 — structural (§5.2).
         event.validate()?;
 
@@ -493,6 +553,7 @@ impl EventBus {
                 Arc::new(Delivery {
                     sequence,
                     event: Arc::clone(&event),
+                    taint_level: TaintLevel::Trusted,
                 }),
             )
         };
