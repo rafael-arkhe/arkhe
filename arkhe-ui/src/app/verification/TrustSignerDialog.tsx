@@ -19,7 +19,10 @@ export interface TrustSignerDialogProps {
   activeProfile: TrustRootProfile;
   storageAvailable: boolean;
   catalog: MessageCatalog;
-  validateTrustRoot: (trustRootJson: string) => Promise<TrustRootValidation>;
+  validateTrustRoot: (
+    trustRootJson: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<TrustRootValidation>;
   onCreateProfile: (name: string, trustRootJson: string, description?: string) => TrustRootProfile;
   onUpdateProfileJson: (id: string, trustRootJson: string) => void;
   onClose: () => void;
