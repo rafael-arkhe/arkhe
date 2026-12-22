@@ -12,6 +12,15 @@ import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
 import type { TrustRootValidation } from '../verify-protocol';
 import { useModalFocusTrap } from './shared-ui';
 
+/**
+ * Propriedades do diálogo modal de autorização de signatário no trust root.
+ *
+ * Invariante de fechamento durante submissão: enquanto `validateTrustRoot` está em
+ * andamento (`submitting === true`), nenhuma ação de fechamento iniciada pelo usuário
+ * (`btn-trust-signer-close`, `btn-trust-signer-cancel` ou tecla `Escape` via
+ * `useModalFocusTrap`) pode invocar `onClose`; o diálogo só fecha automaticamente ao
+ * concluir a autorização ou manualmente depois que a submissão terminar.
+ */
 export interface TrustSignerDialogProps {
   open: boolean;
   signerPublicKey: string;
@@ -22,6 +31,11 @@ export interface TrustSignerDialogProps {
   validateTrustRoot: (trustRootJson: string) => Promise<TrustRootValidation>;
   onCreateProfile: (name: string, trustRootJson: string, description?: string) => TrustRootProfile;
   onUpdateProfileJson: (id: string, trustRootJson: string) => void;
+  /**
+   * Callback chamado para fechar o diálogo.
+   * Bloqueado para interações do usuário (botão fechar, cancelar e `Escape`) enquanto
+   * a validação/submissão do trust root estiver em andamento (`submitting === true`).
+   */
   onClose: () => void;
   onAuthorized?: (announcement: string) => void;
   onCopy?: (key: string, value: string, label: string) => void;
