@@ -18,6 +18,7 @@ from cathedral_v5_1 import (
     LoraAdapter,
     LoraConfig,
     LoRAFineTuner1098,
+    LoRAFineTuningUnavailableError,
     SafetyKernelGate,
     SafetyKernelUnavailableError,
     demo_orchestrator_v5_1,
@@ -248,21 +249,14 @@ class TestLoRAFineTuner1098:
         a = tuner.create_adapter("model.gguf", c)
         assert a.config.r == 4
 
-    def test_train_simulated(self):
+    def test_train_simulated_removed_and_fails_closed(self):
         tuner = LoRAFineTuner1098()
+        assert not hasattr(tuner, "_train_simulated")
         a = tuner.create_adapter("model.gguf")
-        result = tuner.train(a, "dataset.json")
-        assert result["status"] == "SIMULATED"
-        assert result["loss"] > 0
-        assert result["steps"] > 0
-        assert a.train_loss is not None
-
-    def test_train_sets_adapter_loss(self):
-        tuner = LoRAFineTuner1098()
-        a = tuner.create_adapter("model.gguf")
-        tuner.train(a, "dataset.json")
-        assert a.train_loss > 0
-        assert a.train_steps > 0
+        with pytest.raises(LoRAFineTuningUnavailableError, match="FAIL_CLOSED:"):
+            tuner.train(a, "dataset.json")
+        assert a.train_loss is None
+        assert a.train_steps == 0
 
     def test_get_telemetry(self):
         tuner = LoRAFineTuner1098()

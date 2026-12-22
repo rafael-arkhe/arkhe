@@ -520,6 +520,10 @@ class LoraAdapter:
     active: bool = True
 
 
+class LoRAFineTuningUnavailableError(RuntimeError):
+    """Levantado quando o backend real de fine-tuning LoRA/PEFT não está disponível (fail-closed)."""
+
+
 class LoRAFineTuner1098:
     SEAL = "LORA-FINETUNER-1098-v1.0.0-2026-06-08"
 
@@ -546,7 +550,20 @@ class LoRAFineTuner1098:
         batch_size: int = 4,
         learning_rate: float = 2e-4,
     ) -> dict[str, Any]:
-        return self._train_simulated(adapter, num_epochs)
+        if not self._peft_available:
+            raise LoRAFineTuningUnavailableError(
+                "FAIL_CLOSED: Treinamento LoRA simulado foi removido; backend real (torch/peft) "
+                "indisponível neste ambiente. Utilize o pipeline distribuído canônico "
+                "Ray + MLflow/DVC em arkhe-chain/cognition/arkhe-runtime "
+                "(arkhe_runtime.finetuning_pipeline.RayFineTuningPipeline)."
+            )
+        try:
+            return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
+        except ImportError as exc:
+            raise LoRAFineTuningUnavailableError(
+                "FAIL_CLOSED: Dependências reais de fine-tuning (torch/peft/transformers/datasets) "
+                f"indisponíveis: {exc}"
+            ) from exc
 
     def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
         import torch
@@ -587,18 +604,6 @@ class LoRAFineTuner1098:
         adapter.train_steps = int(result.global_step) if hasattr(result, "global_step") else 0
         model.save_pretrained(f"./adapters/{adapter.adapter_id}")
         return {"status": "TRAINED", "loss": adapter.train_loss, "steps": adapter.train_steps}
-
-    def _train_simulated(self, adapter: LoraAdapter, num_epochs: int) -> dict[str, Any]:
-        rng = np.random.default_rng(42)
-        adapter.train_loss = float(rng.uniform(1.0, 2.5))
-        adapter.eval_loss = float(rng.uniform(1.2, 3.0))
-        adapter.train_steps = num_epochs * 100
-        return {
-            "status": "SIMULATED",
-            "loss": adapter.train_loss,
-            "eval_loss": adapter.eval_loss,
-            "steps": adapter.train_steps,
-        }
 
     def get_telemetry(self) -> dict[str, Any]:
         return {
