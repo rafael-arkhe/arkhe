@@ -512,10 +512,10 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
 
     // Switch away while OVB verification is still in flight
     click(legacyTab as HTMLElement);
-    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-ovb')?.hidden).toBe(true);
     expect(capturedSignal?.aborted).toBe(false);
 
-    // Complete verification while OvbVerifierPanel is unmounted
+    // Complete verification while OvbVerifierPanel is hidden
     await act(async () => {
       resolveVerify(makeOvbReport(true));
       await Promise.resolve();
@@ -553,7 +553,12 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     click(legacyTab as HTMLElement);
 
     // Attach an attestation JSON file via FileDropzone
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    await waitForCondition(
+      () => container.querySelector('#web-shell-panel-legacy-json input[type="file"]') !== null,
+    );
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '#web-shell-panel-legacy-json input[type="file"]',
+    );
     expect(fileInput).not.toBeNull();
     const customAttestation = JSON.stringify({
       payload_sha256_hex: 'aa'.repeat(32),
@@ -589,10 +594,9 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       () => container.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch to OVB tab -> legacy DOM unmounts
+    // Switch to OVB tab -> legacy panel hides while preserving aria-controls
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('form.app-chamber__form')).toBeNull();
-    expect(container.querySelector('[data-testid="legacy-attestation-report"]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-legacy-json')?.hidden).toBe(true);
 
     // Switch back to legacy-json -> attachedFiles, attestationJson, and report rehydrate immediately
     click(legacyTab as HTMLElement);
@@ -687,8 +691,11 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
     );
 
-    expect(container.querySelector('#web-shell-panel-ovb')).not.toBeNull();
-    expect(container.querySelector('#web-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-ovb')?.hidden).toBe(false);
+    const initialLegacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
+    expect(initialLegacyPanel).not.toBeNull();
+    expect(initialLegacyPanel?.hidden).toBe(true);
+    expect(initialLegacyPanel?.childElementCount).toBe(0);
     expect(collectDuplicateIds(container)).toEqual([]);
 
     expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
@@ -701,11 +708,12 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(legacyTab).not.toBeNull();
     expect(ovbTab).not.toBeNull();
 
-    // Switch to Legacy JSON -> OVB panel unmounts cleanly
+    // Switch to Legacy JSON -> OVB panel hides cleanly
     click(legacyTab as HTMLElement);
-    expect(container.querySelector('#web-shell-panel-ovb')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-ovb')?.hidden).toBe(true);
     const legacyPanel = container.querySelector<HTMLElement>('#web-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    expect(legacyPanel?.hidden).toBe(false);
     await waitForCondition(() => legacyPanel?.querySelector('input[type="file"]') !== null);
 
     // Attach a JSON attestation file, edit attestation JSON, and produce a verification report
@@ -748,10 +756,10 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch back to OVB -> legacy panel unmounts, OVB verdict rehydrates with no re-verification
+    // Switch back to OVB -> legacy panel hides, OVB verdict remains intact with no re-verification
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#web-shell-panel-ovb')).not.toBeNull();
-    expect(container.querySelector('#web-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-ovb')?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>('#web-shell-panel-legacy-json')?.hidden).toBe(true);
     expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
     expect(mockVerifyOvbBundle.mock.calls.length).toBe(initialVerifyCalls);
 
@@ -814,10 +822,17 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     // Offline-first guarantee: mounting UpdatesSessionProvider triggers zero update checks
     expect(mockCheckForUpdate).not.toHaveBeenCalled();
 
-    expect(container.querySelector('#desktop-shell-panel-ovb')).not.toBeNull();
-    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
-    expect(container.querySelector('#desktop-shell-panel-gguf')).toBeNull();
-    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-ovb')?.hidden).toBe(false);
+    for (const inactiveId of [
+      '#desktop-shell-panel-legacy-json',
+      '#desktop-shell-panel-gguf',
+      '#desktop-shell-panel-updates',
+    ]) {
+      const inactivePanel = container.querySelector<HTMLElement>(inactiveId);
+      expect(inactivePanel).not.toBeNull();
+      expect(inactivePanel?.hidden).toBe(true);
+      expect(inactivePanel?.childElementCount).toBe(0);
+    }
     expect(collectDuplicateIds(container)).toEqual([]);
 
     expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
@@ -834,9 +849,10 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Switch OVB -> Legacy JSON, edit JSON and submit report
     click(legacyTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-ovb')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-ovb')?.hidden).toBe(true);
     const legacyPanel = container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json');
     expect(legacyPanel).not.toBeNull();
+    expect(legacyPanel?.hidden).toBe(false);
     await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
 
     await waitForCondition(() => legacyPanel?.querySelector('#attestation') !== null);
@@ -851,10 +867,12 @@ describe('Workflow TabPanel persistence across tab switches', () => {
       () => legacyPanel?.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch Legacy JSON -> GGUF -> Legacy JSON -> state preserved across unmount/remount
+    // Switch Legacy JSON -> GGUF -> Legacy JSON -> state preserved across hide/show
     click(ggufTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-gguf')).not.toBeNull();
-    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-gguf')?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json')?.hidden).toBe(
+      true,
+    );
 
     click(legacyTab as HTMLElement);
     const remountedLegacyPanel = container.querySelector<HTMLElement>(
@@ -887,9 +905,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
 
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
-    // Resolve checkForUpdate while Updates tab is unmounted
+    // Resolve checkForUpdate while Updates tab is hidden
     await act(async () => {
       resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
       await Promise.resolve();
@@ -915,9 +933,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
 
     // Switch away to OVB during download & install
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
-    // Emit download progress while Updates tab is unmounted
+    // Emit download progress while Updates tab is hidden
     await act(async () => {
       emitProgress?.({
         phase: 'downloading',
@@ -938,9 +956,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(progressEl?.value).toBe(512);
     expect(progressEl?.max).toBe(1024);
 
-    // Switch back to OVB and finish install while Updates tab is unmounted
+    // Switch back to OVB and finish install while Updates tab is hidden
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
     await act(async () => {
       resolveInstall({ kind: 'installed', update: SAMPLE_UPDATE });
@@ -1019,7 +1037,9 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     setTextareaValue(textarea as HTMLTextAreaElement, editedValue);
 
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-legacy-json')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json')?.hidden).toBe(
+      true,
+    );
     click(legacyTab as HTMLElement);
     await waitForCondition(
       () => container.querySelector('#desktop-shell-panel-legacy-json #attestation') !== null,
@@ -1045,7 +1065,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
 
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('#desktop-shell-panel-updates')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
     await act(async () => {
       resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
