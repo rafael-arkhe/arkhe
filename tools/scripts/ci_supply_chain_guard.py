@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import pickletools
 import re
+import struct
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -41,6 +44,77 @@ AI_SUPPLY_CHAIN_VIOLATION_CODES: tuple[str, ...] = (
 )
 
 MAX_SAFETENSORS_HEADER_BYTES = 100_000_000
+
+SAFETENSORS_DTYPE_SIZES: dict[str, int] = {
+    "BOOL": 1,
+    "U8": 1,
+    "I8": 1,
+    "F8_E5M2": 1,
+    "F8_E4M3": 1,
+    "I16": 2,
+    "U16": 2,
+    "F16": 2,
+    "BF16": 2,
+    "I32": 4,
+    "U32": 4,
+    "F32": 4,
+    "I64": 8,
+    "U64": 8,
+    "F64": 8,
+}
+
+ALWAYS_BLOCKED_PICKLE_OPCODES: frozenset[str] = frozenset(
+    {
+        "INST",
+        "OBJ",
+        "NEWOBJ",
+        "NEWOBJ_EX",
+        "EXT1",
+        "EXT2",
+        "EXT4",
+        "PERSID",
+        "BINPERSID",
+        "BUILD",
+    }
+)
+
+_PICKLE_STRING_OPCODES: frozenset[str] = frozenset(
+    {
+        "STRING",
+        "BINSTRING",
+        "SHORT_BINSTRING",
+        "UNICODE",
+        "SHORT_BINUNICODE",
+        "BINUNICODE",
+        "BINUNICODE8",
+    }
+)
+
+_PICKLE_PUSH_OTHER_OPCODES: frozenset[str] = frozenset(
+    {
+        "EMPTY_TUPLE",
+        "EMPTY_LIST",
+        "EMPTY_DICT",
+        "EMPTY_SET",
+        "NONE",
+        "NEWTRUE",
+        "NEWFALSE",
+        "INT",
+        "BININT",
+        "BININT1",
+        "BININT2",
+        "LONG",
+        "LONG1",
+        "LONG4",
+        "FLOAT",
+        "BINFLOAT",
+        "BINBYTES",
+        "SHORT_BINBYTES",
+        "BINBYTES8",
+        "BYTEARRAY8",
+        "NEXT_BUFFER",
+    }
+)
 
 GOVERNANCE_PROMOTION_GATE = "RING2 -> V0 -> H5 -> GOV4"
 OFFLINE_VERIFIER_CHAIN = "H5 -> V2"
@@ -130,13 +204,221 @@ class ArtifactScanVerdict:
     tensor_count: int = 0
 
 
+def _dedupe_tuple(items: list[str]) -> tuple[str, ...]:
+    seen: dict[str, None] = {}
+    for item in items:
+        seen[item] = None
+    return tuple(seen.keys())
+
+
+def _pop_to_mark(stack: list[tuple[str, ...]]) -> None:
+    while stack:
+        top = stack.pop()
+        if top == ("mark",):
+            return
+
+
+def _parse_json_no_duplicate_keys(raw_text: str) -> object:
+    def _pairs_hook(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        obj: dict[str, object] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"chave JSON duplicada no cabeçalho: '{key}'")
+            obj[key] = value
+        return obj
+
+    return json.loads(raw_text, object_pairs_hook=_pairs_hook)
+
+
 def scan_pickle_bytes(
     payload: bytes,
     *,
     allowed_globals: frozenset[tuple[str, str]] | None = None,
 ) -> ArtifactScanVerdict:
     """Inspeciona estaticamente opcodes pickle sem execução (via `pickletools.genops`)."""
-    raise NotImplementedError("scan_pickle_bytes ainda não implementado")
+    if not isinstance(payload, (bytes, bytearray, memoryview)):
+        return ArtifactScanVerdict(
+            artifact_format="pickle",
+            safe=False,
+            reasons=("FAIL_CLOSED: payload pickle inválido (esperado bytes).",),
+        )
+    raw = bytes(payload)
+    if not raw:
+        return ArtifactScanVerdict(
+            artifact_format="pickle",
+            safe=False,
+            reasons=("FAIL_CLOSED: payload pickle vazio.",),
+        )
+
+    allowed = allowed_globals if allowed_globals is not None else frozenset()
+    reasons: list[str] = []
+    blocked_opcodes: list[str] = []
+    disallowed_globals: list[str] = []
+    stack: list[tuple[str, ...]] = []
+    memo: dict[object, tuple[str, ...]] = {}
+    saw_stop = False
+    stop_pos: int | None = None
+
+    try:
+        for opcode, arg, pos in pickletools.genops(raw):
+            name = opcode.name
+
+            if name == "STOP":
+                saw_stop = True
+                stop_pos = pos
+                break
+
+            if name in ALWAYS_BLOCKED_PICKLE_OPCODES:
+                blocked_opcodes.append(name)
+                if name == "INST" and isinstance(arg, str):
+                    parts = arg.split(" ", 1)
+                    if len(parts) == 2:
+                        disallowed_globals.append(f"{parts[0]}.{parts[1]}")
+                reasons.append(f"Opcode pickle perigoso bloqueado: {name} (offset {pos}).")
+                if name in ("INST", "OBJ"):
+                    _pop_to_mark(stack)
+                    stack.append(("other",))
+                elif name in ("NEWOBJ", "BUILD"):
+                    if len(stack) >= 2:
+                        stack.pop()
+                        stack.pop()
+                    stack.append(("other",))
+                elif name == "NEWOBJ_EX":
+                    for _ in range(min(3, len(stack))):
+                        stack.pop()
+                    stack.append(("other",))
+                else:
+                    stack.append(("other",))
+                continue
+
+            if name == "GLOBAL":
+                if isinstance(arg, str) and " " in arg:
+                    mod, sym = arg.split(" ", 1)
+                    if (mod, sym) not in allowed:
+                        blocked_opcodes.append("GLOBAL")
+                        disallowed_globals.append(f"{mod}.{sym}")
+                        reasons.append(
+                            f"Opcode GLOBAL para símbolo não autorizado '{mod}.{sym}' (offset {pos})."
+                        )
+                    stack.append(("global", mod, sym))
+                else:
+                    blocked_opcodes.append("GLOBAL")
+                    disallowed_globals.append("<malformed>")
+                    reasons.append(f"Opcode GLOBAL com argumento malformado (offset {pos}).")
+                    stack.append(("other",))
+                continue
+
+            if name == "STACK_GLOBAL":
+                sym_tok = stack.pop() if stack else ("other",)
+                mod_tok = stack.pop() if stack else ("other",)
+                if mod_tok[0] == "str" and sym_tok[0] == "str":
+                    mod, sym = mod_tok[1], sym_tok[1]
+                    if (mod, sym) not in allowed:
+                        blocked_opcodes.append("STACK_GLOBAL")
+                        disallowed_globals.append(f"{mod}.{sym}")
+                        reasons.append(
+                            f"Opcode STACK_GLOBAL para símbolo não autorizado '{mod}.{sym}' "
+                            f"(offset {pos})."
+                        )
+                    stack.append(("global", mod, sym))
+                else:
+                    blocked_opcodes.append("STACK_GLOBAL")
+                    disallowed_globals.append("<dynamic>")
+                    reasons.append(
+                        f"Opcode STACK_GLOBAL sem resolução estática de módulo/símbolo (offset {pos})."
+                    )
+                    stack.append(("other",))
+                continue
+
+            if name == "REDUCE":
+                if stack:
+                    stack.pop()  # args
+                func_tok = stack.pop() if stack else ("other",)
+                is_allowed_callable = (
+                    bool(allowed)
+                    and func_tok[0] == "global"
+                    and (func_tok[1], func_tok[2]) in allowed
+                )
+                if not is_allowed_callable:
+                    blocked_opcodes.append("REDUCE")
+                    target = (
+                        f"{func_tok[1]}.{func_tok[2]}" if func_tok[0] == "global" else "<dynamic>"
+                    )
+                    reasons.append(
+                        f"Opcode REDUCE bloqueado para invocação não autorizada '{target}' "
+                        f"(offset {pos})."
+                    )
+                stack.append(("other",))
+                continue
+
+            if name in _PICKLE_STRING_OPCODES:
+                if isinstance(arg, bytes):
+                    text = arg.decode("utf-8", errors="replace")
+                else:
+                    text = str(arg)
+                stack.append(("str", text))
+            elif name == "MEMOIZE":
+                if stack:
+                    memo[len(memo)] = stack[-1]
+            elif name in ("PUT", "BINPUT", "LONG_BINPUT"):
+                if stack:
+                    memo[arg] = stack[-1]
+            elif name in ("GET", "BINGET", "LONG_BINGET"):
+                stack.append(memo.get(arg, ("other",)))
+            elif name == "MARK":
+                stack.append(("mark",))
+            elif name == "POP":
+                if stack:
+                    stack.pop()
+            elif name == "POP_MARK":
+                _pop_to_mark(stack)
+            elif name == "DUP":
+                if stack:
+                    stack.append(stack[-1])
+            elif name in ("TUPLE", "LIST", "DICT", "FROZENSET"):
+                _pop_to_mark(stack)
+                stack.append(("other",))
+            elif name == "TUPLE1":
+                if stack:
+                    stack.pop()
+                stack.append(("other",))
+            elif name == "TUPLE2":
+                for _ in range(min(2, len(stack))):
+                    stack.pop()
+                stack.append(("other",))
+            elif name == "TUPLE3":
+                for _ in range(min(3, len(stack))):
+                    stack.pop()
+                stack.append(("other",))
+            elif name == "APPEND":
+                if stack:
+                    stack.pop()
+            elif name == "SETITEM":
+                for _ in range(min(2, len(stack))):
+                    stack.pop()
+            elif name in ("APPENDS", "SETITEMS", "ADDITEMS"):
+                _pop_to_mark(stack)
+            elif name in _PICKLE_PUSH_OTHER_OPCODES:
+                stack.append(("other",))
+    except Exception as exc:
+        reasons.append(f"FAIL_CLOSED: fluxo pickle truncado ou corrompido: {exc}.")
+
+    if not saw_stop:
+        reasons.append("FAIL_CLOSED: fluxo pickle truncado sem opcode STOP.")
+    elif stop_pos is not None and stop_pos + 1 < len(raw):
+        trailing = len(raw) - (stop_pos + 1)
+        reasons.append(
+            f"FAIL_CLOSED: {trailing} byte(s) excedente(s) após opcode STOP (risco de smuggling)."
+        )
+
+    return ArtifactScanVerdict(
+        artifact_format="pickle",
+        safe=not reasons,
+        reasons=_dedupe_tuple(reasons),
+        blocked_opcodes=_dedupe_tuple(blocked_opcodes),
+        disallowed_globals=_dedupe_tuple(disallowed_globals),
+        tensor_count=0,
+    )
 
 
 def scan_safetensors_bytes(
@@ -145,7 +427,182 @@ def scan_safetensors_bytes(
     max_header_bytes: int = MAX_SAFETENSORS_HEADER_BYTES,
 ) -> ArtifactScanVerdict:
     """Valida estaticamente cabeçalho JSON e offsets de artefatos `.safetensors`."""
-    raise NotImplementedError("scan_safetensors_bytes ainda não implementado")
+    if not isinstance(payload, (bytes, bytearray, memoryview)):
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=("FAIL_CLOSED: payload `.safetensors` inválido (esperado bytes).",),
+        )
+    raw = bytes(payload)
+    if len(raw) < 8:
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=("FAIL_CLOSED: cabeçalho `.safetensors` truncado (< 8 bytes).",),
+        )
+
+    header_len = struct.unpack("<Q", raw[:8])[0]
+    if header_len == 0:
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=("FAIL_CLOSED: comprimento do cabeçalho `.safetensors` não pode ser zero.",),
+        )
+    if header_len > max_header_bytes:
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=(
+                f"FAIL_CLOSED: cabeçalho `.safetensors` excede limite seguro "
+                f"({header_len} > {max_header_bytes} bytes).",
+            ),
+        )
+    if 8 + header_len > len(raw):
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=(
+                f"FAIL_CLOSED: cabeçalho `.safetensors` truncado (declarado {header_len} bytes, "
+                f"disponível {len(raw) - 8} bytes).",
+            ),
+        )
+
+    header_bytes = raw[8 : 8 + header_len]
+    data_len = len(raw) - (8 + header_len)
+
+    try:
+        header_text = header_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=(f"FAIL_CLOSED: cabeçalho `.safetensors` com UTF-8 inválido: {exc}.",),
+        )
+
+    try:
+        header_obj = _parse_json_no_duplicate_keys(header_text)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=(f"FAIL_CLOSED: cabeçalho JSON `.safetensors` inválido: {exc}.",),
+        )
+
+    if not isinstance(header_obj, dict):
+        return ArtifactScanVerdict(
+            artifact_format="safetensors",
+            safe=False,
+            reasons=("FAIL_CLOSED: cabeçalho `.safetensors` deve ser um objeto JSON.",),
+        )
+
+    reasons: list[str] = []
+    intervals: list[tuple[int, int, str]] = []
+
+    for key, value in header_obj.items():
+        if key == "__metadata__":
+            if not isinstance(value, dict) or any(
+                not isinstance(mk, str) or not isinstance(mv, str) for mk, mv in value.items()
+            ):
+                reasons.append(
+                    "FAIL_CLOSED: campo `__metadata__` deve ser um objeto JSON `str -> str`."
+                )
+            continue
+
+        if not isinstance(value, dict):
+            reasons.append(f"FAIL_CLOSED: descritor do tensor '{key}' deve ser um objeto JSON.")
+            continue
+
+        dtype = value.get("dtype")
+        if not isinstance(dtype, str) or dtype not in SAFETENSORS_DTYPE_SIZES:
+            reasons.append(
+                f"FAIL_CLOSED: tensor '{key}' declara `dtype` inválido ou não suportado: {dtype!r}."
+            )
+            continue
+
+        shape = value.get("shape")
+        if not isinstance(shape, list) or any(
+            isinstance(dim, bool) or not isinstance(dim, int) or dim < 0 for dim in shape
+        ):
+            reasons.append(f"FAIL_CLOSED: tensor '{key}' possui `shape` inválido: {shape!r}.")
+            continue
+
+        offsets = value.get("data_offsets")
+        if (
+            not isinstance(offsets, list)
+            or len(offsets) != 2
+            or any(isinstance(o, bool) or not isinstance(o, int) or o < 0 for o in offsets)
+        ):
+            reasons.append(
+                f"FAIL_CLOSED: tensor '{key}' possui `data_offsets` inválido: {offsets!r}."
+            )
+            continue
+
+        begin, end = offsets[0], offsets[1]
+        if begin > end:
+            reasons.append(
+                f"FAIL_CLOSED: tensor '{key}' possui `data_offsets` invertido ({begin} > {end})."
+            )
+            continue
+
+        expected_nbytes = math.prod(shape) * SAFETENSORS_DTYPE_SIZES[dtype]
+        actual_nbytes = end - begin
+        if actual_nbytes != expected_nbytes:
+            reasons.append(
+                f"FAIL_CLOSED: tensor '{key}' tem tamanho de offsets ({actual_nbytes} bytes) "
+                f"incompatível com `shape`/`dtype` ({expected_nbytes} bytes)."
+            )
+            continue
+
+        if end > data_len:
+            reasons.append(
+                f"FAIL_CLOSED: tensor '{key}' excede os limites do buffer de dados "
+                f"({end} > {data_len} bytes)."
+            )
+            continue
+
+        intervals.append((begin, end, key))
+
+    intervals.sort(key=lambda item: (item[0], item[1]))
+    if not intervals:
+        if data_len > 0 and not reasons:
+            reasons.append(
+                f"FAIL_CLOSED: `.safetensors` sem tensores contém {data_len} byte(s) excedente(s)."
+            )
+    else:
+        first_begin, _, first_name = intervals[0]
+        if first_begin != 0:
+            reasons.append(
+                f"FAIL_CLOSED: lacuna inicial antes do tensor '{first_name}' "
+                f"(offset inicial {first_begin} != 0)."
+            )
+        prev_end = 0
+        prev_name = ""
+        for begin, end, name in intervals:
+            if begin < prev_end:
+                reasons.append(
+                    f"FAIL_CLOSED: sobreposição de offsets entre tensores '{prev_name}' e '{name}' "
+                    f"({begin} < {prev_end})."
+                )
+            elif begin > prev_end:
+                reasons.append(
+                    f"FAIL_CLOSED: lacuna de offsets entre tensores '{prev_name}' e '{name}' "
+                    f"({prev_end}..{begin})."
+                )
+            if end > prev_end:
+                prev_end = end
+                prev_name = name
+        if prev_end != data_len:
+            reasons.append(
+                f"FAIL_CLOSED: tamanho final dos tensores ({prev_end} bytes) diverge do buffer "
+                f"de dados ({data_len} bytes)."
+            )
+
+    return ArtifactScanVerdict(
+        artifact_format="safetensors",
+        safe=not reasons,
+        reasons=_dedupe_tuple(reasons),
+        tensor_count=len(intervals) if not reasons else 0,
+    )
 
 
 @dataclass(frozen=True)
