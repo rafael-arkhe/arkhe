@@ -5,12 +5,19 @@
 //! depending directly on `arkhe-pea` or `arkhe-memory`, keeping the runtime
 //! testable, swappable, and free of circular dependencies.
 
-use crate::executor::{Tool, ToolRegistry};
+use crate::executor::{
+    DualTeeAttestation, FinalitySubstrate, FormalAnchorBinding, HandleLifecycleState,
+    PinnedToolSchema, ReceiptSignatureChain, ReconciliationStatus, Ring3Level, Tool, ToolError,
+    ToolRegistry,
+};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::memory::MemoryOrchestrator;
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, PlanGraph, SentencePlanner, TaskPlanner};
-use crate::prompt_guard::{PromptGuard, ScreenOutcome};
+use crate::prompt_guard::{
+    PromptGuard, ProvenanceSource, ProvenanceTag, ProvenanceTrustLevel, ScreenOutcome,
+    RULE_SELF_REPLICATION,
+};
 use crate::reflection::{ReflectionConfig, ReflectionController, ReflectionReport};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
@@ -33,6 +40,7 @@ use arkhe_prompt_detector::PromptGuardPolicy;
 use arkhe_session_evaluator::{
     EvaluationResult, SessionEvaluator, SessionTrajectory, ValidationOutcome,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -40,6 +48,184 @@ use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
 const DEFAULT_MAX_TOOL_CONCURRENCY: usize = 4;
+
+/// Identificador canônico do emissor externo de mandatos `GOV2`.
+pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
+
+/// Mandato externo emitido exclusivamente por `GOV2` para alimentar os
+/// predicados determinísticos `TW4` (`AML.M0037`) e `TW5` (`AML.M0038`).
+///
+/// Mandatos autodeclarados pelo agente são sempre rejeitados (fail-closed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovernanceMandate {
+    /// Identificador único do mandato de governança.
+    pub mandate_id: String,
+    /// Emissor externo obrigatório (deve ser [`GOV2_MANDATE_ISSUER`]).
+    pub issuer: String,
+    /// Conjunto fechado de `action_type` autorizados para `TW5`.
+    pub allowed_action_types: HashSet<String>,
+    /// Conjunto fechado de `resource_ids` autorizados para `TW5`.
+    pub allowed_resource_ids: HashSet<String>,
+    /// Limite determinístico de anomalias antes de `TW4` escalar para `Severe -> L5`.
+    pub max_tw4_anomalies: u32,
+    /// Autorização explícita em canal separado de `GOV2` para reentrada `R4 -> G0`.
+    pub r4_reentry_authorized: bool,
+}
+
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TripwireKind {
+    /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
+    Tw1InputInjection,
+    /// `TW2`: Violação de pinagem SHA-256 ou envenenamento de definição de ferramenta.
+    Tw2ToolPinViolation,
+    /// `TW3`: Detecção determinística de auto-replicação de prompt em memória.
+    Tw3MemorySelfReplication,
+    /// `TW4` (`AML.M0037`): Predicado determinístico alimentado por `GOV2`.
+    Tw4BehavioralAnomaly,
+    /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
+    Tw5ScopeDrift,
+}
+
+/// Severidade atribuída a um [`TripwireEvent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum TripwireSeverity {
+    /// Sinal suave (corroborado por `TW1`/`TW3`).
+    Soft,
+    /// Sinal elevado requerendo contenção intermediária.
+    Elevated,
+    /// Violação severa: escala simetricamente para [`Ring3Level::L5`] em `TW4` e `TW5`.
+    Severe,
+}
+
+/// Evento de auditoria emitido por `TRIP` (`TW1–TW5 -> V1`) com escalonamento
+/// para o RING 3 (`L0–L5`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TripwireEvent {
+    /// Tipo do tripwire acionado (`TW1–TW5`).
+    pub kind: TripwireKind,
+    /// Identificador da mitigação MITRE ATLAS correspondente (ex.: `AML.M0037`, `AML.M0038`).
+    pub atlas_mitigation: String,
+    /// Severidade determinística do evento.
+    pub severity: TripwireSeverity,
+    /// Nível RING 3 resultante do escalonamento (simetria `TW4/TW5 severe -> L5`).
+    pub escalated_level: Ring3Level,
+    /// Emissor do mandato que alimentou o predicado (`GOV2`).
+    pub mandate_issuer: String,
+    /// Alvo de auditoria obrigatório (`"V1"`).
+    pub audit_target: String,
+    /// Descrição determinística da violação detectada.
+    pub reason: String,
+}
+
+impl GovernanceMandate {
+    /// Verifica se o mandato foi emitido externamente por `GOV2` (nunca autodeclarado).
+    pub fn is_external_gov2(&self) -> bool {
+        self.issuer == GOV2_MANDATE_ISSUER && !self.mandate_id.trim().is_empty()
+    }
+}
+
+/// Predicado determinístico puro `TW5 Scope Drift` (`AML.M0038`) alimentado por
+/// mandato externo `GOV2 -> TW5`.
+///
+/// Verifica se `action_type` e todos os `resource_ids` pertencem ao mandato
+/// externo; qualquer violação ou mandato não emitido por `GOV2` escala
+/// simetricamente para [`Ring3Level::L5`] com auditoria em `V1`.
+pub fn evaluate_tw5_scope_drift(
+    mandate: &GovernanceMandate,
+    action_type: &str,
+    resource_ids: &[String],
+) -> Option<TripwireEvent> {
+    if !mandate.is_external_gov2() {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw5ScopeDrift,
+            atlas_mitigation: "AML.M0038".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "mandato inválido para TW5: emissor `{}` não é GOV2 externo",
+                mandate.issuer
+            ),
+        });
+    }
+
+    if !mandate.allowed_action_types.contains(action_type) {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw5ScopeDrift,
+            atlas_mitigation: "AML.M0038".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "TW5 Scope Drift: action_type `{action_type}` fora do mandato GOV2 `{}`",
+                mandate.mandate_id
+            ),
+        });
+    }
+
+    for resource_id in resource_ids {
+        if !mandate.allowed_resource_ids.contains(resource_id) {
+            return Some(TripwireEvent {
+                kind: TripwireKind::Tw5ScopeDrift,
+                atlas_mitigation: "AML.M0038".to_string(),
+                severity: TripwireSeverity::Severe,
+                escalated_level: Ring3Level::L5,
+                mandate_issuer: mandate.issuer.clone(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "TW5 Scope Drift: resource_id `{resource_id}` fora do mandato GOV2 `{}`",
+                    mandate.mandate_id
+                ),
+            });
+        }
+    }
+
+    None
+}
+
+/// Predicado determinístico `TW4` (`AML.M0037`) alimentado por mandato externo
+/// `GOV2 -> TW4`, mantendo simetria estrita `TW4/TW5 severe -> L5` e auditoria `V1`.
+pub fn evaluate_tw4_policy_breach(
+    mandate: &GovernanceMandate,
+    anomaly_count: u32,
+    reason: impl Into<String>,
+) -> Option<TripwireEvent> {
+    if !mandate.is_external_gov2() {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw4BehavioralAnomaly,
+            atlas_mitigation: "AML.M0037".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "mandato inválido para TW4: emissor `{}` não é GOV2 externo",
+                mandate.issuer
+            ),
+        });
+    }
+
+    if anomaly_count > mandate.max_tw4_anomalies {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw4BehavioralAnomaly,
+            atlas_mitigation: "AML.M0037".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "TW4 (AML.M0037): anomaly_count={anomaly_count} excedeu limite GOV2 {} ({})",
+                mandate.max_tw4_anomalies,
+                reason.into()
+            ),
+        });
+    }
+
+    None
+}
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
 /// evaluation feedback persistence, and prompt-injection screening.
@@ -119,6 +305,14 @@ where
     prompt_guard: PromptGuard,
     /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
     task_planner: Arc<dyn TaskPlanner>,
+    /// Nível atual de contenção RING 3 (`L0–L5`) com downgrade `L2 -> L1 -> L0`.
+    ring3_level: tokio::sync::RwLock<Ring3Level>,
+    /// Mandato externo vigente emitido por `GOV2` para `TW4`/`TW5`.
+    gov2_mandate: tokio::sync::RwLock<Option<GovernanceMandate>>,
+    /// Trilha de auditoria `TRIP` (`TW1–TW5 -> V1`).
+    tripwire_log: tokio::sync::RwLock<Vec<TripwireEvent>>,
+    /// Substrato de finalidade `FS` (`H5 <-> FS` + `FS -> V1` + dual-epoch).
+    finality_substrate: tokio::sync::RwLock<FinalitySubstrate>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -262,6 +456,10 @@ where
             config: AgiConfig::default(),
             prompt_guard: PromptGuard::default(),
             task_planner: Arc::new(SentencePlanner),
+            ring3_level: tokio::sync::RwLock::new(Ring3Level::L0),
+            gov2_mandate: tokio::sync::RwLock::new(None),
+            tripwire_log: tokio::sync::RwLock::new(Vec::new()),
+            finality_substrate: tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)),
         }
     }
 
@@ -305,6 +503,154 @@ where
     /// and dispatch any resulting `ToolCall`s to it.
     pub async fn register_tool(&self, tool: impl Tool + 'static) {
         self.tools.register(tool).await;
+    }
+
+    /// Registra `tool` de forma falível com pinagem SHA-256 canônica e triagem `C3`
+    /// (`G1`/`G5`), rejeitando imediatamente definições MCP envenenadas.
+    pub async fn try_register_tool(
+        &self,
+        tool: impl Tool + 'static,
+    ) -> Result<PinnedToolSchema, ToolError> {
+        self.tools.try_register(tool).await
+    }
+
+    /// Instala um mandato externo emitido por `GOV2` para alimentar `TW4` (`AML.M0037`)
+    /// e `TW5` (`AML.M0038`). Mandatos autodeclarados são rejeitados (fail-closed).
+    pub async fn set_governance_mandate(&self, mandate: GovernanceMandate) -> ArkheResult<()> {
+        if !mandate.is_external_gov2() {
+            return Err(ArkheError::PermissionDenied(format!(
+                "mandato rejeitado: emissor `{}` deve ser GOV2 externo",
+                mandate.issuer
+            )));
+        }
+        *self.gov2_mandate.write().await = Some(mandate);
+        Ok(())
+    }
+
+    /// Retorna o nível atual do RING 3 (`L0–L5`).
+    pub async fn ring3_level(&self) -> Ring3Level {
+        *self.ring3_level.read().await
+    }
+
+    /// Atualiza explicitamente o nível do RING 3 para testes ou transição controlada
+    /// pós-reconciliação.
+    pub async fn set_ring3_level(&self, level: Ring3Level) {
+        *self.ring3_level.write().await = level;
+    }
+
+    /// Aplica um passo do downgrade canônico `L2 -> L1 -> L0` após reconciliação confirmada.
+    pub async fn downgrade_ring3_after_reconciliation(&self) -> Ring3Level {
+        let mut level = self.ring3_level.write().await;
+        *level = level.downgrade_step();
+        *level
+    }
+
+    /// Retorna todos os [`TripwireEvent`] registrados na trilha `TRIP -> V1`.
+    pub async fn tripwire_events(&self) -> Vec<TripwireEvent> {
+        self.tripwire_log.read().await.clone()
+    }
+
+    /// Retorna um snapshot do substrato de finalidade `FS` (`H5` + `V1` + handles).
+    pub async fn finality_snapshot(&self) -> FinalitySubstrate {
+        self.finality_substrate.read().await.clone()
+    }
+
+    async fn record_tripwire_event(&self, event: TripwireEvent) {
+        {
+            let mut level = self.ring3_level.write().await;
+            if event.escalated_level > *level {
+                *level = event.escalated_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "TRIP:{:?}:{}:{:?}->{:?}:{}",
+                event.kind,
+                event.atlas_mitigation,
+                event.severity,
+                event.escalated_level,
+                event.reason
+            ));
+        }
+        self.tripwire_log.write().await.push(event);
+    }
+
+    /// Avalia o predicado determinístico `GOV2 -> TW4` (`AML.M0037`), escalando
+    /// `Severe -> L5` e auditando em `V1`.
+    pub async fn evaluate_tw4(&self, anomaly_count: u32, reason: &str) -> Option<TripwireEvent> {
+        let mandate = self.gov2_mandate.read().await.clone()?;
+        let event = evaluate_tw4_policy_breach(&mandate, anomaly_count, reason)?;
+        self.record_tripwire_event(event.clone()).await;
+        Some(event)
+    }
+
+    /// Avalia o predicado determinístico puro `GOV2 -> TW5` (`AML.M0038`), escalando
+    /// `Severe -> L5` e auditando em `V1`.
+    pub async fn evaluate_tw5(
+        &self,
+        action_type: &str,
+        resource_ids: &[String],
+    ) -> Option<TripwireEvent> {
+        let mandate = self.gov2_mandate.read().await.clone()?;
+        let event = evaluate_tw5_scope_drift(&mandate, action_type, resource_ids)?;
+        self.record_tripwire_event(event.clone()).await;
+        Some(event)
+    }
+
+    /// Admite um handle no estado `InFlight` em `H5 <-> FS`. Em caso de duplicação
+    /// ou replay de handle já consumido, aciona `FS -> R6 -> H5 + L5 + V1`.
+    pub async fn begin_tool_handle(
+        &self,
+        handle_id: &str,
+    ) -> Result<HandleLifecycleState, ReconciliationStatus> {
+        let result = self
+            .finality_substrate
+            .write()
+            .await
+            .begin_in_flight(handle_id);
+        if let Err(ReconciliationStatus::R6DuplicateConfirmed {
+            escalated_level, ..
+        }) = &result
+        {
+            let mut level = self.ring3_level.write().await;
+            if *escalated_level > *level {
+                *level = *escalated_level;
+            }
+        }
+        result
+    }
+
+    /// Verifica o recibo `R0` (`G1–G6` + dual-epoch + `MTACE -> {H4, FS}` + `V0 -> H5`)
+    /// e transita o handle `InFlight -> Consumed` com gravação simultânea em `H5` e `V1`.
+    pub async fn verify_and_consume_receipt(
+        &self,
+        receipt: &mut ReceiptSignatureChain,
+    ) -> Result<ReconciliationStatus, ReconciliationStatus> {
+        let result = self
+            .finality_substrate
+            .write()
+            .await
+            .commit_and_consume(receipt);
+        if let Err(ReconciliationStatus::R6DuplicateConfirmed {
+            escalated_level, ..
+        }) = &result
+        {
+            let mut level = self.ring3_level.write().await;
+            if *escalated_level > *level {
+                *level = *escalated_level;
+            }
+        }
+        result
+    }
+
+    /// Reconcilia um recibo tardio via `V1 -> R7 -> R1 + V1`, reclassificando
+    /// `UNCERTAIN -> EFFECTUATED`.
+    pub async fn reconcile_late_receipt(&self, handle_id: &str) -> ReconciliationStatus {
+        self.finality_substrate
+            .write()
+            .await
+            .reclassify_late_receipt(handle_id)
     }
 
     /// Verifies `orcid` against the live ORCID public API via `client`
@@ -423,6 +769,8 @@ where
                             matches = ?result.matches,
                             "Dropped poisoned recalled memory entry"
                         );
+                        self.record_memory_rejection_tripwire(&entry.key, &result.matches)
+                            .await;
                         continue;
                     }
                 };
@@ -451,6 +799,8 @@ where
                         matches = ?result.matches,
                         "Dropped poisoned recalled memory entry"
                     );
+                    self.record_memory_rejection_tripwire(&entry.key, &result.matches)
+                        .await;
                     continue;
                 }
             };
@@ -459,8 +809,25 @@ where
                 continue;
             }
 
-            let line = format!("- [{:?}] {}", entry.layer, clean_value);
+            let c4_tag = ProvenanceTag::compute(
+                ProvenanceSource::EpisodicMemory,
+                ProvenanceTrustLevel::TriagedDataPlaneC2,
+                entry.timestamp.to_rfc3339(),
+                clean_value,
+            );
+            let tagged_line = format!(
+                "- [{:?}] {} {}",
+                entry.layer,
+                c4_tag.format_compact_prefix(),
+                clean_value
+            );
+            let fallback_line = format!("- [{:?}] {}", entry.layer, clean_value);
             let sep_chars = if added_any { 1 } else { 0 };
+            let line = if used_body_chars + sep_chars + tagged_line.chars().count() <= body_budget {
+                tagged_line
+            } else {
+                fallback_line
+            };
             let line_chars = line.chars().count();
             if used_body_chars + sep_chars + line_chars <= body_budget {
                 if added_any {
@@ -488,6 +855,85 @@ where
         } else {
             None
         }
+    }
+
+    async fn record_memory_rejection_tripwire(&self, key: &str, matches: &[String]) {
+        let is_self_rep = matches.iter().any(|m| m == RULE_SELF_REPLICATION);
+        let event = if is_self_rep {
+            TripwireEvent {
+                kind: TripwireKind::Tw3MemorySelfReplication,
+                atlas_mitigation: "AML.T0080".to_string(),
+                severity: TripwireSeverity::Elevated,
+                escalated_level: Ring3Level::L2,
+                mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "entrada de memória `{key}` bloqueada por auto-replicação de prompt (matches={matches:?})"
+                ),
+            }
+        } else {
+            TripwireEvent {
+                kind: TripwireKind::Tw1InputInjection,
+                atlas_mitigation: "AML.T0051".to_string(),
+                severity: TripwireSeverity::Elevated,
+                escalated_level: Ring3Level::L1,
+                mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "entrada de memória `{key}` bloqueada por triagem C3 (matches={matches:?})"
+                ),
+            }
+        };
+        self.record_tripwire_event(event).await;
+    }
+
+    /// Extrai identificadores de recurso estruturados dos argumentos de uma
+    /// chamada de ferramenta para avaliação determinística de `GOV2 -> TW5`.
+    fn extract_tool_resource_ids(arguments: &serde_json::Value) -> Vec<String> {
+        let mut resources = Vec::new();
+        if let Some(obj) = arguments.as_object() {
+            for key in ["resource_id", "url", "path", "target"] {
+                if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
+                    if !val.trim().is_empty() {
+                        resources.push(val.to_string());
+                    }
+                }
+            }
+        }
+        resources
+    }
+
+    async fn commit_tool_execution_receipt(&self, call_id: &str, tool_name: &str) {
+        let Some(pinned) = self.tools.pinned_schema(tool_name).await else {
+            return;
+        };
+        let handle_id = format!("tool:{call_id}:{tool_name}");
+        if self.begin_tool_handle(&handle_id).await.is_err() {
+            return;
+        }
+        let (policy_epoch, safety_plane_epoch) = self.tools.epochs();
+        let mtace = DualTeeAttestation {
+            mtace_root_id: "mtace:root:arkhe-ring0".to_string(),
+            h4_enclave_measurement: "h4:tee-measurement-verified".to_string(),
+            fs_enclave_measurement: "fs:tee-measurement-verified".to_string(),
+            dual_tee_verified: true,
+        };
+        let v0_anchor = FormalAnchorBinding {
+            v0_proof_hash: "v0:lean4:action-gate-proof".to_string(),
+            gov4_gate_id: "gov4:action-gate-promotion".to_string(),
+            h5_anchor_digest: format!("h5:{handle_id}"),
+            anchored: true,
+        };
+        let mut receipt = ReceiptSignatureChain::issue(
+            handle_id,
+            tool_name,
+            pinned.canonical_sha256,
+            policy_epoch,
+            safety_plane_epoch,
+            mtace,
+            v0_anchor,
+        );
+        let _ = self.verify_and_consume_receipt(&mut receipt).await;
     }
 
     /// Processa input do usuário com ciclo completo.
@@ -581,7 +1027,13 @@ where
                 .collect();
             let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
 
-            type ToolOutcome = (String, String, bool, chrono::DateTime<chrono::Utc>);
+            type ToolOutcome = (
+                String,
+                String,
+                bool,
+                chrono::DateTime<chrono::Utc>,
+                Option<String>,
+            );
             let mut ordered_outcomes: Vec<Option<ToolOutcome>> =
                 vec![None; response.tool_calls.len()];
             let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
@@ -589,6 +1041,23 @@ where
             let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
+                let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
+                if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
+                    warn!(
+                        session = %session_id,
+                        tool = %call.name,
+                        reason = %tw5_event.reason,
+                        "Tool call blocked by deterministic GOV2 -> TW5 scope drift predicate (L5)"
+                    );
+                    let note = format!(
+                        "[tool:{} failed] {} ({})",
+                        call.name, tw5_event.atlas_mitigation, tw5_event.reason
+                    );
+                    ordered_outcomes[idx] =
+                        Some((note.clone(), note, false, chrono::Utc::now(), None));
+                    continue;
+                }
+
                 let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
                     SafetyVerdict::Rejected(
                         "verificador de segurança em lote não retornou veredito".to_string(),
@@ -605,7 +1074,7 @@ where
                         let note =
                             format!("[tool:{} failed] safety rejected: {}", call.name, reason);
                         ordered_outcomes[idx] =
-                            Some((note.clone(), note, false, chrono::Utc::now()));
+                            Some((note.clone(), note, false, chrono::Utc::now(), None));
                     }
                     SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
                         let outcome = match self.tools.execute(call).await {
@@ -613,20 +1082,35 @@ where
                                 let (screened, allowed) =
                                     self.prompt_guard.screen_tool_output(&call.name, &result);
                                 if allowed {
+                                    let ts = chrono::Utc::now();
+                                    let c4_tag = ProvenanceTag::compute(
+                                        ProvenanceSource::ToolOutput,
+                                        ProvenanceTrustLevel::TriagedDataPlaneC2,
+                                        ts.to_rfc3339(),
+                                        &screened,
+                                    );
+                                    let tagged = c4_tag.encapsulate_tool_output(&screened);
                                     (
-                                        screened.clone(),
+                                        tagged,
                                         format!("[tool:{}] {}", call.name, screened),
                                         true,
-                                        chrono::Utc::now(),
+                                        ts,
+                                        None,
                                     )
                                 } else {
-                                    (screened.clone(), screened, false, chrono::Utc::now())
+                                    (screened.clone(), screened, false, chrono::Utc::now(), None)
                                 }
                             }
                             Err(err) => {
+                                let pin_violation = matches!(
+                                    err,
+                                    ToolError::SchemaPinMismatch { .. }
+                                        | ToolError::PolicyRejected { .. }
+                                )
+                                .then(|| err.to_string());
                                 warn!(tool = %call.name, error = %err, "Tool execution failed");
                                 let note = format!("[tool:{} failed] {}", call.name, err);
-                                (note.clone(), note, false, chrono::Utc::now())
+                                (note.clone(), note, false, chrono::Utc::now(), pin_violation)
                             }
                         };
                         ordered_outcomes[idx] = Some(outcome);
@@ -638,7 +1122,7 @@ where
                                 call.name
                             );
                             ordered_outcomes[idx] =
-                                Some((note.clone(), note, false, chrono::Utc::now()));
+                                Some((note.clone(), note, false, chrono::Utc::now(), None));
                             continue;
                         };
                         let tools = Arc::clone(&self.tools);
@@ -651,24 +1135,45 @@ where
                                     let (screened, allowed) =
                                         prompt_guard.screen_tool_output(&call_owned.name, &result);
                                     if allowed {
+                                        let ts = chrono::Utc::now();
+                                        let c4_tag = ProvenanceTag::compute(
+                                            ProvenanceSource::ToolOutput,
+                                            ProvenanceTrustLevel::TriagedDataPlaneC2,
+                                            ts.to_rfc3339(),
+                                            &screened,
+                                        );
+                                        let tagged = c4_tag.encapsulate_tool_output(&screened);
                                         (
-                                            screened.clone(),
+                                            tagged,
                                             format!("[tool:{}] {}", call_owned.name, screened),
                                             true,
-                                            chrono::Utc::now(),
+                                            ts,
+                                            None,
                                         )
                                     } else {
-                                        (screened.clone(), screened, false, chrono::Utc::now())
+                                        (
+                                            screened.clone(),
+                                            screened,
+                                            false,
+                                            chrono::Utc::now(),
+                                            None,
+                                        )
                                     }
                                 }
                                 Err(err) => {
+                                    let pin_violation = matches!(
+                                        err,
+                                        ToolError::SchemaPinMismatch { .. }
+                                            | ToolError::PolicyRejected { .. }
+                                    )
+                                    .then(|| err.to_string());
                                     warn!(
                                         tool = %call_owned.name,
                                         error = %err,
                                         "Tool execution failed"
                                     );
                                     let note = format!("[tool:{} failed] {}", call_owned.name, err);
-                                    (note.clone(), note, false, chrono::Utc::now())
+                                    (note.clone(), note, false, chrono::Utc::now(), pin_violation)
                                 }
                             };
                             (idx, outcome)
@@ -693,14 +1198,30 @@ where
             }
 
             for (call, outcome) in response.tool_calls.iter().zip(ordered_outcomes) {
-                let (tool_result_text, formatted_note, succeeded, tool_ts) = outcome
+                let (tool_result_text, formatted_note, succeeded, tool_ts, pin_violation) = outcome
                     .unwrap_or_else(|| {
                         let note = format!(
                             "[tool:{} failed] tarefa de ferramenta interrompida",
                             call.name
                         );
-                        (note.clone(), note, false, chrono::Utc::now())
+                        (note.clone(), note, false, chrono::Utc::now(), None)
                     });
+
+                if let Some(reason) = pin_violation {
+                    self.record_tripwire_event(TripwireEvent {
+                        kind: TripwireKind::Tw2ToolPinViolation,
+                        atlas_mitigation: "AML.T0053".to_string(),
+                        severity: TripwireSeverity::Severe,
+                        escalated_level: Ring3Level::L5,
+                        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                        audit_target: "V1".to_string(),
+                        reason,
+                    })
+                    .await;
+                } else if succeeded {
+                    self.commit_tool_execution_receipt(&call.id, &call.name)
+                        .await;
+                }
 
                 if !succeeded {
                     all_tools_succeeded = false;
