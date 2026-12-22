@@ -4,8 +4,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use arkhe_l10n::Locale;
-use arkhe_safe_cli::replication_audit::VerifyReplicationArgs;
-use clap::{Args, Command as ClapCommand, Parser, Subcommand, ValueEnum};
+use arkhe_safe_cli::replication_audit::{ReplicationOutputFormat, VerifyReplicationArgs};
+use clap::{Args, Command as ClapCommand, CommandFactory, Parser, Subcommand, ValueEnum};
+
+use crate::cli_l10n::t_for;
 
 #[derive(Parser, Debug)]
 #[command(name = "arkhe", version)]
@@ -568,11 +570,265 @@ pub(crate) enum TrustRootCommands {
 }
 
 pub(crate) fn build_localized_command(locale: Locale) -> ClapCommand {
-    crate::build_localized_command_impl(locale)
+    let mut cmd = Cli::command()
+        .about(t_for(locale, "cli.about"))
+        .after_help(t_for(locale, "cli.examples"));
+
+    cmd = cmd.mut_subcommand("verify", |sub| {
+        sub.about(t_for(locale, "cli.ns.verify.about"))
+            .after_help(t_for(locale, "cli.ns.verify.examples"))
+            .mut_subcommand("ovb", |c| c.about(t_for(locale, "cli.verify.ovb.about")))
+            .mut_subcommand("inspect-ovb", |c| {
+                c.about(t_for(locale, "cli.verify.inspect_ovb.about"))
+            })
+            .mut_subcommand("export-ovb", |c| {
+                c.about(t_for(locale, "cli.verify.export_ovb.about"))
+            })
+            .mut_subcommand("tamper-ovb", |c| {
+                c.about(t_for(locale, "cli.verify.tamper_ovb.about"))
+            })
+            .mut_subcommand("release", |c| {
+                c.about(t_for(locale, "cli.verify.release.about"))
+            })
+            .mut_subcommand("custody", |c| {
+                c.about(t_for(locale, "cli.verify.custody.about"))
+            })
+            .mut_subcommand("replication", |c| {
+                c.about(t_for(locale, "cli.verify_replication.about"))
+                    .after_help(t_for(locale, "cli.verify_replication.examples"))
+            })
+            .mut_subcommand("attestation", |c| {
+                c.about(t_for(locale, "cli.verify.attestation.about"))
+            })
+            .mut_subcommand("absence", |c| {
+                c.about(t_for(locale, "cli.verify.absence.about"))
+            })
+            .mut_subcommand("cosignatures", |c| {
+                c.about(t_for(locale, "cli.verify.cosignatures.about"))
+            })
+            .mut_subcommand("gguf", |c| c.about(t_for(locale, "cli.verify.gguf.about")))
+            .mut_subcommand("inspect-gguf", |c| {
+                c.about(t_for(locale, "cli.verify.inspect_gguf.about"))
+            })
+            .mut_subcommand("blake3", |c| {
+                c.about(t_for(locale, "cli.verify.blake3.about"))
+            })
+            .mut_subcommand("sha256", |c| {
+                c.about(t_for(locale, "cli.verify.sha256.about"))
+            })
+            .mut_subcommand("info", |c| c.about(t_for(locale, "cli.verify.info.about")))
+    });
+
+    cmd = cmd.mut_subcommand("oracle", |sub| {
+        sub.about(t_for(locale, "cli.ns.oracle.about"))
+            .mut_arg("oracle", |a| {
+                a.help(t_for(locale, "cli.oracle.flag.oracle"))
+            })
+            .mut_arg("json", |a| a.help(t_for(locale, "cli.oracle.flag.json")))
+            .mut_arg("helper_bin", |a| {
+                a.help(t_for(locale, "cli.oracle.flag.helper_bin"))
+            })
+            .mut_subcommand("shard", |s| {
+                s.about(t_for(locale, "cli.oracle.shard.about"))
+                    .mut_subcommand("create", |c| {
+                        c.about(t_for(locale, "cli.oracle.shard.create.about"))
+                    })
+                    .mut_subcommand("list", |c| {
+                        c.about(t_for(locale, "cli.oracle.shard.list.about"))
+                    })
+                    .mut_subcommand("destroy", |c| {
+                        c.about(t_for(locale, "cli.oracle.shard.destroy.about"))
+                    })
+                    .mut_subcommand("status", |c| {
+                        c.about(t_for(locale, "cli.oracle.shard.status.about"))
+                    })
+            })
+            .mut_subcommand("portal", |p| {
+                p.about(t_for(locale, "cli.oracle.portal.about"))
+                    .mut_subcommand("status", |c| {
+                        c.about(t_for(locale, "cli.oracle.portal.status.about"))
+                    })
+                    .mut_subcommand("financial", |f| {
+                        f.about(t_for(locale, "cli.oracle.portal.financial.about"))
+                            .mut_subcommand("dashboard", |c| {
+                                c.about(t_for(
+                                    locale,
+                                    "cli.oracle.portal.financial.dashboard.about",
+                                ))
+                            })
+                            .mut_subcommand("status", |c| {
+                                c.about(t_for(locale, "cli.oracle.portal.financial.status.about"))
+                            })
+                    })
+            })
+            .mut_subcommand("self-complete", |c| {
+                c.about(t_for(locale, "cli.oracle.self_complete.about"))
+            })
+    });
+
+    cmd = cmd.mut_subcommand("release", |sub| {
+        sub.about(t_for(locale, "cli.ns.release.about"))
+            .after_help(t_for(locale, "cli.ns.release.examples"))
+            .mut_arg("release_bin", |a| {
+                a.help(t_for(locale, "cli.release.flag.release_bin"))
+            })
+            .mut_subcommand("capture-trust", |c| {
+                c.about(t_for(locale, "cli.release.capture_trust.about"))
+            })
+            .mut_subcommand("capture-trust-cosign", |c| {
+                c.about(t_for(locale, "cli.release.capture_trust_cosign.about"))
+            })
+            .mut_subcommand("verify-run", |c| {
+                c.about(t_for(locale, "cli.release.verify_run.about"))
+            })
+            .mut_subcommand("inspect-local-abi", |c| {
+                c.about(t_for(locale, "cli.release.inspect_local_abi.about"))
+            })
+    });
+
+    cmd = cmd.mut_subcommand("tui", |sub| {
+        sub.about(t_for(locale, "cli.ns.tui.about"))
+            .mut_arg("tui_bin", |a| a.help(t_for(locale, "cli.tui.flag.tui_bin")))
+            .mut_arg("args", |a| a.help(t_for(locale, "cli.tui.flag.args")))
+    });
+
+    cmd = cmd.mut_subcommand("init", |sub| {
+        sub.about(t_for(locale, "cli.init.about"))
+            .after_help(t_for(locale, "cli.init.examples"))
+    });
+    cmd = cmd.mut_subcommand("keygen", |sub| sub.about(t_for(locale, "cli.keygen.about")));
+    cmd = cmd.mut_subcommand("pack-ovb", |sub| {
+        sub.about(t_for(locale, "cli.pack_ovb.about"))
+    });
+    cmd = cmd.mut_subcommand("export-ovb", |sub| {
+        sub.about(t_for(locale, "cli.export_ovb.about"))
+    });
+    cmd = cmd.mut_subcommand("completion", |sub| {
+        sub.about(t_for(locale, "cli.completion.about"))
+            .after_help(t_for(locale, "cli.completion.examples"))
+            .mut_arg("shell", |a| {
+                a.help(t_for(locale, "cli.completion.arg.shell"))
+            })
+    });
+    cmd = cmd.mut_subcommand("trust-root", |sub| {
+        sub.about(t_for(locale, "cli.trust_root.about"))
+            .after_help(t_for(locale, "cli.trust_root.examples"))
+            .mut_subcommand("inspect", |c| {
+                c.about(t_for(locale, "cli.trust_root.inspect.about"))
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.trust_root"))
+                    })
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.json"))
+                    })
+            })
+            .mut_subcommand("list", |c| {
+                c.about(t_for(locale, "cli.trust_root.list.about"))
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.list.flag.json"))
+                    })
+            })
+            .mut_subcommand("add", |c| {
+                c.about(t_for(locale, "cli.trust_root.add.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.keys"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("remove", |c| {
+                c.about(t_for(locale, "cli.trust_root.remove.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.keys"))
+                    })
+                    .mut_arg("fingerprints", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.fingerprint"))
+                    })
+                    .mut_arg("allow_empty", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.allow_empty"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.remove.flag.trust_root"))
+                    })
+            })
+            .mut_subcommand("use", |c| {
+                c.about(t_for(locale, "cli.trust_root.use.about"))
+                    .mut_arg("profile", |a| {
+                        a.help(t_for(locale, "cli.trust_root.use.arg.profile"))
+                    })
+            })
+    });
+    cmd = cmd.mut_subcommand("verify-replication", |sub| {
+        sub.about(t_for(locale, "cli.verify_replication.about"))
+            .after_help(t_for(locale, "cli.verify_replication.examples"))
+    });
+
+    cmd
 }
 
 pub(crate) fn wants_json(cmd: &Commands) -> bool {
-    crate::wants_json_impl(cmd)
+    match cmd {
+        Commands::Oracle(o) => o.json,
+        Commands::ExportOvb(args)
+        | Commands::Verify {
+            command: VerifyCommands::ExportOvb(args),
+        } => args.json,
+        Commands::VerifyReplication(args)
+        | Commands::Verify {
+            command: VerifyCommands::Replication(args),
+        } => args.effective_format() == ReplicationOutputFormat::Json,
+        Commands::Verify {
+            command:
+                VerifyCommands::Ovb(args)
+                | VerifyCommands::Release(args)
+                | VerifyCommands::Custody(args),
+        }
+        | Commands::VerifyOvb(args)
+        | Commands::VerifyRelease(args)
+        | Commands::VerifyCustody(args) => args.json || args.format == OutputFormat::Json,
+        Commands::Verify {
+            command:
+                VerifyCommands::InspectOvb { json, .. }
+                | VerifyCommands::TamperOvb { json, .. }
+                | VerifyCommands::Attestation { json, .. }
+                | VerifyCommands::Absence { json, .. }
+                | VerifyCommands::Cosignatures { json, .. }
+                | VerifyCommands::Gguf { json, .. }
+                | VerifyCommands::InspectGguf { json, .. }
+                | VerifyCommands::Blake3 { json, .. }
+                | VerifyCommands::Sha256 { json, .. }
+                | VerifyCommands::Info { json },
+        }
+        | Commands::Init { json, .. }
+        | Commands::Keygen { json, .. }
+        | Commands::PackOvb { json, .. }
+        | Commands::InspectOvb { json, .. }
+        | Commands::TamperOvb { json, .. }
+        | Commands::VerifyAttestation { json, .. }
+        | Commands::VerifyAbsence { json, .. }
+        | Commands::VerifyCosignatures { json, .. }
+        | Commands::VerifyGguf { json, .. }
+        | Commands::InspectGguf { json, .. }
+        | Commands::Blake3 { json, .. }
+        | Commands::Sha256 { json, .. }
+        | Commands::Info { json }
+        | Commands::TrustRoot {
+            command:
+                TrustRootCommands::Inspect { json, .. }
+                | TrustRootCommands::List { json }
+                | TrustRootCommands::Add { json, .. }
+                | TrustRootCommands::Remove { json, .. }
+                | TrustRootCommands::Use { json, .. },
+        } => *json,
+        Commands::Release(_) | Commands::Tui(_) | Commands::Completion { .. } => false,
+    }
 }
 
 #[cfg(test)]
