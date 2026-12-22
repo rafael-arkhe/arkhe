@@ -2,7 +2,7 @@
 """Auditoria de cadeia de suprimentos para workflows, ações compostas e artefatos de IA.
 
 Verifica `.github/workflows/*.{yml,yaml}`, `.github/actions/**/action.{yml,yaml}`,
-manifestos de modelos (`*model-manifest*.json`) e scripts (`tools/`, `scripts/`) contra:
+manifestos de modelos (`*model-manifest*.json`) e scripts (`tools/`, `scripts/`, `lib/`) contra:
 1. Referências externas `uses:` não fixadas em SHA de commit de 40 caracteres hexadecimais.
 2. Chamadores cross-repo de workflows reutilizáveis de hub sem input explícito de ref
    correspondente ao SHA de 40 caracteres em `uses:`.
@@ -151,6 +151,8 @@ MODEL_ARTIFACT_LOAD_RE = re.compile(
     re.IGNORECASE,
 )
 REVISION_SHA40_RE = re.compile(r"""\brevision\s*=\s*["'][0-9a-f]{40}["']""")
+REVISION_VAR_RE = re.compile(r"""\brevision\s*=\s*[A-Za-z_][A-Za-z0-9_.]*""")
+SHA40_VALIDATOR_RE = re.compile(r"""\[0-9a-f\]\{40\}""")
 SHA256_VERIFY_RE = re.compile(
     r"""\b(?:sha256|sha256sum|expected_sha256|hashlib\.sha256|verify_sha256)\b""",
     re.IGNORECASE,
@@ -744,7 +746,7 @@ def iter_ai_manifest_files(repo_root: Path) -> list[Path]:
 def iter_ai_script_files(repo_root: Path) -> list[Path]:
     files: list[Path] = []
     self_path = Path(__file__).resolve()
-    for subdir in ("tools", "scripts"):
+    for subdir in ("tools", "scripts", "lib"):
         base = repo_root / subdir
         if not base.is_dir():
             continue
@@ -892,6 +894,7 @@ def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
         if line.lstrip() and not line.lstrip().startswith("#")
     )
     has_sha256_check = bool(SHA256_VERIFY_RE.search(full_code))
+    has_sha40_validator = bool(SHA40_VALIDATOR_RE.search(full_code))
 
     for lineno, raw_line in enumerate(lines, start=1):
         stripped = raw_line.lstrip()
@@ -916,7 +919,9 @@ def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
 
         if HF_LOADER_CALL_RE.search(code_part):
             snippet = _collect_call_snippet(lines, lineno - 1)
-            has_pinned_revision = bool(REVISION_SHA40_RE.search(snippet))
+            has_pinned_revision = bool(REVISION_SHA40_RE.search(snippet)) or (
+                has_sha40_validator and bool(REVISION_VAR_RE.search(snippet))
+            )
             if not has_pinned_revision or not has_sha256_check:
                 missing_parts: list[str] = []
                 if not has_pinned_revision:

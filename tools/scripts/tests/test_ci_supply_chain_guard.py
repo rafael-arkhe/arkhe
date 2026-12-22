@@ -324,6 +324,9 @@ class TestCiSupplyChainGuard(unittest.TestCase):
         self.assertNotIn("/resolve/main/", raw)
         self.assertEqual(GUARD.audit_ai_manifest(repo_root, manifest_path), [])
 
+    def test_lib_ai_scripts_require_digest_pin(self) -> None:
+        test_lib_ai_scripts_require_digest_pin()
+
 
 def test_rejects_mutable_hf_main_url_and_unpinned_model_artifact() -> None:
     """Teste consumidor fail-closed: falha se os guardrails de supply chain de IA forem removidos."""
@@ -391,6 +394,56 @@ def test_rejects_mutable_hf_main_url_and_unpinned_model_artifact() -> None:
 
         # 4) Execução integrada do CLI deve falhar fechado (exit code 1)
         assert GUARD.main(["--repo-root", str(root)]) == 1
+
+
+def test_lib_ai_scripts_require_digest_pin() -> None:
+    """Teste consumidor fail-closed: falha se `"lib"` for removido de `iter_ai_script_files()`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        lib_dir = root / "lib"
+        lib_dir.mkdir(parents=True)
+        unsafe_lib = lib_dir / "unsafe_lora_loader.py"
+        unsafe_lib.write_text(
+            "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
+            "from datasets import load_dataset\n"
+            "def train(model_path, dataset_path):\n"
+            "    model = AutoModelForCausalLM.from_pretrained(model_path)\n"
+            "    tok = AutoTokenizer.from_pretrained(model_path)\n"
+            '    ds = load_dataset("json", data_files=dataset_path, split="train")\n'
+            '    load_model("weights.gguf")\n'
+            "    return model, tok, ds\n",
+            encoding="utf-8",
+        )
+
+        scanned = [p.relative_to(root).as_posix() for p in GUARD.iter_ai_script_files(root)]
+        assert "lib/unsafe_lora_loader.py" in scanned, scanned
+
+        findings = GUARD.audit_ai_script(root, unsafe_lib)
+        missing_pin = [f for f in findings if f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN]
+        assert len(missing_pin) >= 4, findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Variável `revision=rev` sem validador explícito 40-hex também deve falhar fechado
+        unsafe_lib.write_text(
+            "import hashlib\n"
+            "from transformers import AutoModelForCausalLM\n"
+            "def train(model_path, rev):\n"
+            "    _ = hashlib.sha256(b'ok').hexdigest()\n"
+            "    return AutoModelForCausalLM.from_pretrained(model_path, revision=rev)\n",
+            encoding="utf-8",
+        )
+        unvalidated_findings = GUARD.audit_ai_script(root, unsafe_lib)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in unvalidated_findings), (
+            unvalidated_findings
+        )
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+    # Repositório real: `lib/cathedral_v5_1.py` deve ser auditado e passar com 0 violações
+    repo_root = Path(__file__).resolve().parents[3]
+    real_scripts = [p.relative_to(repo_root).as_posix() for p in GUARD.iter_ai_script_files(repo_root)]
+    assert "lib/cathedral_v5_1.py" in real_scripts
+    assert GUARD.audit_ai_script(repo_root, repo_root / "lib" / "cathedral_v5_1.py") == []
+    assert GUARD.main(["--repo-root", str(repo_root)]) == 0
 
 
 if __name__ == "__main__":

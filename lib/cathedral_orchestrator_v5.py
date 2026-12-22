@@ -1295,8 +1295,23 @@ class CathedralOrchestratorV5:
         self._recent_gate_history = deque(maxlen=10)
         self.model_path = model_path
 
-    def load_model(self, model_path):
+    def load_model(self, model_path, *, model_sha256: str | None = None):
         print(f"\n[OrchestratorV5.0] Carregando: {model_path}")
+        if not isinstance(model_sha256, str) or len(model_sha256.strip()) != 64:
+            return {
+                "status": "ERROR",
+                "error": "FAIL_CLOSED: model_sha256 obrigatório (64 hex) ausente ou inválido",
+            }
+        expected_sha256 = model_sha256.strip().lower()
+        path = Path(model_path)
+        if not path.is_file():
+            return {"status": "ERROR", "error": "Falha ao parsear GGUF"}
+        hasher = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        if hasher.hexdigest() != expected_sha256:
+            return {"status": "ERROR", "error": "FAIL_CLOSED: divergência de digest SHA-256"}
         gguf_ok = self.gguf.open(model_path)
         if not gguf_ok:
             return {"status": "ERROR", "error": "Falha ao parsear GGUF"}

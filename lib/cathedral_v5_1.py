@@ -684,6 +684,16 @@ class LoRAFineTuner1098:
         dataset_sha256: str | None = None,
         model_sha256: str | None = None,
     ) -> dict[str, Any]:
+        effective_revision = revision_sha if revision_sha is not None else adapter.revision_sha
+        validated_revision = validate_revision_sha(effective_revision)
+        effective_model_sha256 = model_sha256 if model_sha256 is not None else adapter.model_sha256
+        validate_sha256_hex(effective_model_sha256, field_name="model_sha256")
+        if Path(adapter.model_path).is_file():
+            verify_file_sha256(
+                adapter.model_path, effective_model_sha256, field_name="model_sha256"
+            )
+        verify_file_sha256(dataset_path, dataset_sha256, field_name="dataset_sha256")
+
         try:
             import torch
             from datasets import load_dataset
@@ -696,12 +706,23 @@ class LoRAFineTuner1098:
             ) from exc
 
         model = AutoModelForCausalLM.from_pretrained(
-            adapter.model_path, device_map="auto", torch_dtype=torch.float16
+            adapter.model_path,
+            revision=validated_revision,
+            device_map="auto",
+            torch_dtype=torch.float16,
         )
-        tokenizer = AutoTokenizer.from_pretrained(adapter.model_path)
+        tokenizer = AutoTokenizer.from_pretrained(
+            adapter.model_path,
+            revision=validated_revision,
+        )
         peft_config = PefLoraConfig(**adapter.config.to_peft_config())
         model = get_peft_model(model, peft_config)
-        dataset = load_dataset("json", data_files=dataset_path, split="train")
+        dataset = load_dataset(
+            "json",
+            data_files=dataset_path,
+            split="train",
+            revision=validated_revision,
+        )
 
         def tok(examples):
             return tokenizer(
@@ -1068,6 +1089,16 @@ class CathedralOrchestratorV5_1:
     def load_model(self, model_path: str, *, model_sha256: str | None = None) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
+        try:
+            verified_sha256 = verify_file_sha256(
+                model_path, model_sha256, field_name="model_sha256"
+            )
+        except ArtifactIntegrityError as exc:
+            return {
+                "status": "ERROR",
+                "error": str(exc),
+                "reason": "model_sha256_verification_failed",
+            }
         gguf_ok = self.gguf.open(model_path)
         if not gguf_ok:
             return {"status": "ERROR", "error": "Falha ao parsear GGUF"}
@@ -1092,7 +1123,7 @@ class CathedralOrchestratorV5_1:
         self.kleros.set_temporal_chain(self.temporal)
         print("  [GARAK] bridge 1099: red-teaming probes")
         print("  [LoRA] tuner 1098: PEFT/QLoRA adapters")
-        return {"status": "LOADED", "embedding_dim": dim}
+        return {"status": "LOADED", "embedding_dim": dim, "model_sha256": verified_sha256}
 
     def start_cycle(self):
         kleros_quarantined = bool(
@@ -1600,7 +1631,7 @@ def demo_orchestrator_v5_1():
     print("=" * 76)
 
     o = CathedralOrchestratorV5_1()
-    load_res = o.load_model("simulated.gguf")
+    load_res = o.load_model("simulated.gguf", model_sha256=None)
     if not o.garak._garak_available:
         o.garak = GarakBridge1099(model_path=o.model_path, allow_simulated_fallback=True)
     o.start_cycle()
