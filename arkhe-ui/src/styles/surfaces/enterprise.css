@@ -32,7 +32,7 @@
   border: 1px solid var(--arkhe-input-border);
   background: var(--arkhe-surface-lowest);
   color: var(--arkhe-on-surface);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 500;
   margin: 0;
 }
@@ -54,7 +54,7 @@
   border: 0;
   background: transparent;
   color: var(--arkhe-on-surface);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
   cursor: pointer;
 }
@@ -81,7 +81,7 @@
 }
 
 .ent-eyebrow {
-  font-size: 11px;
+  font-size: var(--type-floor, 13px);
   line-height: 14px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -211,7 +211,7 @@
   border-radius: 999px;
   background: var(--arkhe-surface-low);
   border: 1px solid var(--arkhe-outline-variant);
-  font-size: 11px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--arkhe-on-surface-variant);
@@ -276,7 +276,7 @@
   border-radius: 999px;
   background: var(--arkhe-surface-low);
   border: 1px solid var(--arkhe-outline-variant);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 500;
   color: var(--arkhe-on-surface);
   font-variant-numeric: tabular-nums;
@@ -299,10 +299,10 @@
   gap: 6px;
   padding: 4px 12px;
   border-radius: 999px;
-  background: rgb(111 251 190 / 0.35);
+  background: var(--arkhe-tertiary-soft);
   border: 1px solid var(--arkhe-tertiary-fixed-dim);
   color: var(--arkhe-tertiary);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
   width: fit-content;
   margin-bottom: 10px;
@@ -348,7 +348,7 @@
 
 .ent-metric > span {
   display: block;
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
   color: var(--arkhe-on-surface-variant);
 }
@@ -365,7 +365,7 @@
 }
 
 .ent-metric small {
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
 }
 
@@ -445,7 +445,7 @@
 
 .ent-record code {
   font-family: var(--arkhe-font-mono);
-  font-size: 11px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-outline);
 }
 
@@ -464,7 +464,7 @@
   border-radius: 999px;
   background: var(--arkhe-surface-low);
   border: 1px solid var(--arkhe-outline-variant);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 500;
   color: var(--arkhe-on-surface-variant);
   white-space: nowrap;
@@ -472,7 +472,7 @@
 
 .ent-status.published {
   color: var(--arkhe-tertiary);
-  background: rgb(111 251 190 / 0.35);
+  background: var(--arkhe-tertiary-soft);
   border-color: var(--arkhe-tertiary-fixed-dim);
 }
 
@@ -509,7 +509,7 @@
 }
 
 .ent-coverage span {
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
@@ -550,12 +550,12 @@
 
 .ent-vocab code {
   font-family: var(--arkhe-font-mono);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
 }
 
 .ent-vocab span {
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
   color: var(--arkhe-on-surface);
   text-align: right;
@@ -648,7 +648,7 @@
 .ent-focus-row small {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
 }
 
@@ -716,7 +716,7 @@
 }
 
 .ent-choice small {
-  font-size: 11px;
+  font-size: var(--type-floor, 13px);
   font-weight: 400;
   display: block;
   color: var(--arkhe-on-surface-variant);
@@ -745,7 +745,7 @@
 }
 
 .ent-catalog-card small {
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
 }
 
 .ent-steps {
@@ -761,7 +761,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
 }
 
@@ -772,7 +772,7 @@
   height: 26px;
   border: 1px solid var(--arkhe-outline-variant);
   border-radius: 50%;
-  font-size: 11px;
+  font-size: var(--type-floor, 13px);
   font-weight: 600;
 }
 
@@ -838,7 +838,7 @@
 
 .ent-alert {
   background: var(--arkhe-error-container);
-  border: 1px solid #f5b7b1;
+  border: 1px solid var(--arkhe-fail-border);
   padding: 14px 16px;
   border-radius: 8px;
   color: var(--arkhe-on-error-container);
@@ -912,7 +912,7 @@
   background: var(--arkhe-surface-low);
   padding: 12px 14px;
   font-family: var(--arkhe-font-mono);
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   line-height: 1.7;
   color: var(--arkhe-on-surface);
   border: 1px solid var(--arkhe-border);
@@ -973,14 +973,14 @@
   width: min(670px, 92vw);
   max-height: 85vh;
   padding: 28px;
-  box-shadow: 0 24px 64px rgb(25 28 30 / 0.18);
+  box-shadow: var(--arkhe-shadow-md);
   position: fixed;
   margin: auto;
   inset: 0;
 }
 
 .ent-dialog::backdrop {
-  background: rgb(25 28 30 / 0.5);
+  background: color-mix(in srgb, var(--palette-neutral-950) 50%, transparent);
   backdrop-filter: blur(3px);
 }
 
@@ -996,7 +996,7 @@
   overflow: auto;
   background: var(--arkhe-surface-low);
   padding: 14px;
-  font: 12px / 1.6 var(--arkhe-font-mono);
+  font: 13px / 1.6 var(--arkhe-font-mono);
   border: 1px solid var(--arkhe-border);
   border-radius: 6px;
   color: var(--arkhe-on-surface);
@@ -1013,7 +1013,7 @@
 }
 
 .ent-footnote {
-  font-size: 12px;
+  font-size: var(--type-floor, 13px);
   color: var(--arkhe-on-surface-variant);
 }
 

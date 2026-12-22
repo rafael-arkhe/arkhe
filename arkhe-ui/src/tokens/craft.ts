@@ -843,17 +843,17 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
  * massiva de dívida legada de uma só vez.
  */
 export const SLOP_BASELINE: SlopBaseline = {
-  commit: 'bc5502f4',
-  timestamp: '2026-12-20T22:00:00Z',
+  commit: '9d011879',
+  timestamp: '2026-12-22T13:05:00Z',
   counters: {
-    hardcoded: 300,
-    distinct_uncontracted_hex: 132,
-    micro_text: 183,
+    hardcoded: 0,
+    distinct_uncontracted_hex: 0,
+    micro_text: 0,
     off_scale_spacing: 0,
     radius_scales_max: 3,
   },
   hard_gates_failed: [],
-  score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G6'],
+  score_gates_failed: [],
 } as const;
 
 /**
