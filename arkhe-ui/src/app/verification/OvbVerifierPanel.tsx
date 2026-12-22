@@ -1929,11 +1929,9 @@ function OvbVerifierPanelView({
                   <div
                     className="ovb-batch-progress__fill"
                     style={{
-                      width: `${
-                        batchProgress.total > 0
-                          ? Math.round((batchProgress.completed / batchProgress.total) * 100)
-                          : 0
-                      }%`,
+                      transform: `scaleX(${
+                        batchProgress.total > 0 ? batchProgress.completed / batchProgress.total : 0
+                      })`,
                     }}
                   />
                 </div>

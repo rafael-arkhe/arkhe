@@ -846,13 +846,13 @@ export const SLOP_BASELINE: SlopBaseline = {
   commit: 'bc5502f4',
   timestamp: '2026-12-20T22:00:00Z',
   counters: {
-    hardcoded: 314,
-    distinct_uncontracted_hex: 149,
+    hardcoded: 300,
+    distinct_uncontracted_hex: 132,
     micro_text: 183,
     off_scale_spacing: 0,
     radius_scales_max: 3,
   },
-  hard_gates_failed: ['SLOP-G4'],
+  hard_gates_failed: [],
   score_gates_failed: ['SLOP-G1', 'SLOP-G2', 'SLOP-G6'],
 } as const;
 

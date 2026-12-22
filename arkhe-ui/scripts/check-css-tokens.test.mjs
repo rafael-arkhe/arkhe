@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import * as checkCssTokens from './check-css-tokens.mjs';
 import {
   extractCssImports,
   extractDeclaredTokens,
@@ -129,5 +130,65 @@ describe('check-css-tokens static validation', () => {
     }
     assert.equal(strictExitCode, 1);
     assert.match(strictStderr, /limiar strict \(25\)/);
+  });
+
+  it('slop:gate --strict tem 0 hard gates falhos e vendor/arkhe-tokens sem palette-violet', async () => {
+    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const vendorTgz = path.join(rootDir, 'vendor', 'arkhe-tokens-0.1.0.tgz');
+
+    // (a) Ausência de --palette-violet- no tarball vendorizado e presença dos tokens canônicos
+    const vendoredTokensCss = execFileSync('tar', ['-xOzf', vendorTgz, 'package/dist/tokens.css'], {
+      encoding: 'utf8',
+    });
+    assert.equal(
+      vendoredTokensCss.includes('--palette-violet-'),
+      false,
+      'vendor/arkhe-tokens-0.1.0.tgz não deve conter --palette-violet-',
+    );
+    for (const canonicalToken of ['--accent-tint-bg', '--chart-tick-text', '--badge-accent-bg']) {
+      assert.equal(
+        vendoredTokensCss.includes(`${canonicalToken}:`),
+        true,
+        `vendor/arkhe-tokens-0.1.0.tgz deve declarar ${canonicalToken}`,
+      );
+    }
+
+    // (b) Expansão de @import "@arkhe/tokens/tokens.css" dentro de runSlopGateCli (0 SLOP-I2)
+    assert.equal(
+      typeof checkCssTokens.buildSlopGateInput,
+      'function',
+      'check-css-tokens.mjs deve exportar buildSlopGateInput() com expansão de @import',
+    );
+    const craft = await import('../src/tokens/craft.ts');
+    const input = checkCssTokens.buildSlopGateInput(craft);
+    assert.equal(
+      input.tokensCss.includes('--accent-tint-bg:'),
+      true,
+      'tokensCss expandido deve incluir --accent-tint-bg de @arkhe/tokens/tokens.css',
+    );
+    assert.equal(
+      input.tokensCss.includes('--chart-tick-text:'),
+      true,
+      'tokensCss expandido deve incluir --chart-tick-text de @arkhe/tokens/tokens.css',
+    );
+    assert.equal(
+      input.tokensCss.includes('--badge-accent-bg:'),
+      true,
+      'tokensCss expandido deve incluir --badge-accent-bg de @arkhe/tokens/tokens.css',
+    );
+
+    // (c) hardGatesFailed vazio ([]) e 0 violações SLOP-I2/I8/I11 em modo strict
+    const strictResult = craft.evaluateSlopRatchetGate(input, { mode: 'strict' });
+    const slopI2 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I2');
+    const slopI8 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I8');
+    const slopI11 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I11');
+    assert.deepEqual(
+      slopI2,
+      [],
+      'Não deve haver falsos-positivos SLOP-I2 após expansão de @import',
+    );
+    assert.deepEqual(slopI8, [], 'Não deve haver violações SLOP-I8 (paleta Tailwind padrão)');
+    assert.deepEqual(slopI11, [], 'Não deve haver violações SLOP-I11 (modo escuro)');
+    assert.deepEqual(strictResult.hardGatesFailed, []);
   });
 });
