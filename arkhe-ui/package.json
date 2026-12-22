@@ -90,6 +90,7 @@
     "check:css": "node scripts/check-css-tokens.mjs",
     "slop:gate": "node scripts/check-css-tokens.mjs --slop-gate",
     "check:bundle-budget": "node scripts/check-bundle-budget.mjs",
+    "check:lhci": "lhci autorun --config=./lighthouserc.json",
     "check:reachability": "knip && knip --production --include files",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",

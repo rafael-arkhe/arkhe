@@ -1,7 +1,7 @@
 {
   "ci": {
     "collect": {
-      "staticDistDir": "./arkhe-ui/dist-app",
+      "staticDistDir": "./dist-app",
       "numberOfRuns": 1,
       "settings": {
         "preset": "desktop",
