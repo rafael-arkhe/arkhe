@@ -115,6 +115,17 @@ describe('check-css-tokens static validation', () => {
       encoding: 'utf8',
     });
     assert.match(ratchetOut, /\[slop:gate\] modo=ratchet status=PASS/);
+    const hardGatesMatch = ratchetOut.match(/hard_gates_failed=\[([^\]]*)\]/);
+    assert.ok(hardGatesMatch, `Expected hard_gates_failed in output: ${ratchetOut}`);
+    const hardGatesFailed = hardGatesMatch[1]
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    assert.equal(
+      hardGatesFailed.includes('SLOP-G4'),
+      false,
+      `hard_gates_failed não deve conter SLOP-G4 (obtido: [${hardGatesFailed.join(',')}])`,
+    );
 
     let strictExitCode = 0;
     let strictStderr = '';
