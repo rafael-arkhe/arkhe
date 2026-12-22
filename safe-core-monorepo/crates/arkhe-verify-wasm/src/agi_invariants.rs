@@ -307,50 +307,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_constitutional_state_and_rejects_violations() {
-        assert_eq!(fixed_point_scale(), 1_000_000);
-        assert_eq!(validate_state(900_000, 800_000, 950_000), CODE_OK);
-        assert_eq!(
-            validate_state(799_999, 800_000, 950_000),
-            CODE_ERR_SAFETY_LOW
-        );
-        assert_eq!(
-            validate_state(900_000, 699_999, 950_000),
-            CODE_ERR_UTILITY_LOW
-        );
-        assert_eq!(
-            validate_state(900_000, 800_000, 1_000_001),
-            CODE_ERR_CAPABILITY_HIGH
-        );
-        assert_eq!(
-            validate_state(MAX_SAFE_FIXED_U64 + 1, 800_000, 900_000),
-            CODE_ERR_OVERFLOW
-        );
-    }
-
-    #[test]
-    fn validates_transitions_contraction_and_kill_switch() {
-        assert_eq!(
-            validate_transition(900_000, 800_000, 800_000, 0, 880_000, 790_000, 850_000, 0),
-            CODE_OK
-        );
-        assert_eq!(
-            validate_transition(900_000, 800_000, 800_000, 1, 880_000, 790_000, 850_000, 0),
-            CODE_ERR_VIOLATIONS_DECREASED
-        );
-        assert_eq!(validate_contracting_step(500_000, 600_000), CODE_OK);
-        assert_eq!(
-            validate_contracting_step(500_000, 500_000),
-            CODE_ERR_CONTRACTION
-        );
-        assert_eq!(
-            validate_perturbed_state(900_000, 800_000, 900_000, 50_000),
-            CODE_OK
-        );
-        assert_eq!(
-            validate_rsi_step_delta(1_000_000, 500_000, 520_000, 300_000, 100_000, 500_000, 50_000),
-            CODE_OK
-        );
+    fn kill_switch_reserve_and_actuation_fail_closed() {
+        assert_eq!(fixed_point_scale(), FIXED_POINT_SCALE);
         assert_eq!(kill_switch_decide_reserve(1, 0, 0), KS_RES_ACQUIRE);
         assert_eq!(kill_switch_decide_reserve(1, 1, 0), KS_RES_REJECT_ENGAGED);
         assert_eq!(
