@@ -43,7 +43,7 @@ dependências fantasmas.
 | I623 Energia | Reserva de energia ≥ `1_000_000`; déficit rejeita | `i623_insufficient_energy_rejected` |
 | I624 Chaves | Uso de chave master/backup; **desde o bloco 1057** o cofre guarda identidades Ed25519 reais de `arkhe-p2p` (PeerId + assinatura de `P2PMessage` — I624 cripto-vinculado) | `i624_unknown_key_rejected` + `tests/i624_p2p_binding_test.rs` (6) |
 
-> **Namespace I624 (bloco 1057):** o canónico `I624` é **ARKHE Chaves** (família
+> **Namespace I624 (bloco 1057):** o canônico `I624` é **ARKHE Chaves** (família
 > I619/I622/I623/I624), implementado/testado desde o bloco 1052. Referências de
 > `I624` fora desta família (v508/v509 «prensas», plano IA/ML «assinatura I624»)
 > foram **rejeitadas sem substrato** pelos pareceres v510/v510.1 — não reclamam o

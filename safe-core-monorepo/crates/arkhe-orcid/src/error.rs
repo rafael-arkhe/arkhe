@@ -62,6 +62,11 @@ pub enum OrcidError {
         reason: String,
     },
 
+    /// The configured base URL violated the client's security policy
+    /// (non-HTTPS non-loopback host, embedded credentials, or unparseable URL).
+    #[error("invalid ORCID base URL: {0}")]
+    InvalidBaseUrl(String),
+
     /// The request never produced an HTTP response (DNS, connection,
     /// TLS, timeout). Distinct from [`OrcidError::Provider`], which means
     /// the provider answered — and answered badly.

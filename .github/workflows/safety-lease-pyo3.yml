@@ -42,6 +42,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache Cargo registry and build state
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: safety-lease-pyo3-${{ matrix.target }}
+
       - name: Run Rust unit tests for arkhe-safety-lease-core
         run: cargo test -p arkhe-safety-lease-core -- --nocapture
 

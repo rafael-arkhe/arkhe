@@ -21,7 +21,7 @@
 
 use arkhe_verify::encoding::encode_hex;
 use arkhe_verify::merkle_root_from_leaves;
-use arkhe_verify::{ConsistencyProof, RekorClient, RekorError};
+use arkhe_verify::{ConsistencyProof, RekorClient, RekorError, MAX_REKOR_RESPONSE_BYTES};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use mockito::Matcher;
@@ -121,6 +121,69 @@ async fn a_log_entry_is_fetched_from_the_indexed_endpoint_and_verifies_for_inclu
     // O mock só casa o caminho exato, o `logIndex` e o `Accept`, então chegar
     // às asserções acima já prova a forma da requisição; isto a fixa.
     mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_redirect_and_oversized_body_are_rejected_fail_closed() {
+    let fixture = fixture();
+    let mut server = mockito::Server::new_async().await;
+
+    let redirect_target = server
+        .mock("GET", "/redirect-target")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(entries_body(&fixture))
+        .expect(0)
+        .create_async()
+        .await;
+
+    let redirect_mock = server
+        .mock("GET", "/api/v1/log/entries")
+        .match_query(Matcher::UrlEncoded("logIndex".into(), "2".into()))
+        .with_status(302)
+        .with_header("location", &format!("{}/redirect-target", server.url()))
+        .create_async()
+        .await;
+
+    let client = RekorClient::try_with_base_url(server.url()).expect("loopback é válido");
+    let redirect_err = client
+        .log_entry(2)
+        .await
+        .expect_err("302 Found deve ser rejeitado fail-closed sem seguir redirecionamento");
+    match redirect_err {
+        RekorError::UnexpectedResponse { reason } => {
+            assert!(reason.contains("302"), "razão esperada com 302: {reason}");
+        }
+        other => panic!("esperava UnexpectedResponse para 302, veio {other:?}"),
+    }
+    redirect_mock.assert_async().await;
+    redirect_target.assert_async().await;
+
+    // Payload JSON válido, porém com espaçamento excedendo MAX_REKOR_RESPONSE_BYTES:
+    // se o teto de bytes fosse removido, o parse JSON teria sucesso e este teste falharia.
+    let oversized_body = format!(
+        "{}{}",
+        " ".repeat(MAX_REKOR_RESPONSE_BYTES + 1),
+        entries_body(&fixture)
+    );
+    let oversized_mock = server
+        .mock("GET", "/api/v1/log/entries")
+        .match_query(Matcher::UrlEncoded("logIndex".into(), "3".into()))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(oversized_body)
+        .create_async()
+        .await;
+
+    let oversized_err = client
+        .log_entry(3)
+        .await
+        .expect_err("corpo acima de MAX_REKOR_RESPONSE_BYTES deve ser rejeitado fail-closed");
+    assert!(
+        matches!(oversized_err, RekorError::UnexpectedResponse { .. }),
+        "esperava UnexpectedResponse para corpo acima do teto, veio {oversized_err:?}"
+    );
+    oversized_mock.assert_async().await;
 }
 
 #[tokio::test]

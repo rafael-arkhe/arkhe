@@ -29,7 +29,10 @@
 pub mod client;
 pub mod note;
 
-pub use client::{RekorClient, DEFAULT_BASE_URL};
+pub use client::{
+    RekorClient, DEFAULT_BASE_URL, MAX_REKOR_RESPONSE_BYTES, REKOR_CONNECT_TIMEOUT,
+    REKOR_REQUEST_TIMEOUT,
+};
 pub use note::{
     parse_signed_checkpoint, Checkpoint, SignedCheckpoint, WitnessKeyring, WitnessSignature,
     KEY_ID_LEN,

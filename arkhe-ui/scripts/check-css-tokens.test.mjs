@@ -107,7 +107,7 @@ describe('check-css-tokens static validation', () => {
     }
   });
 
-  it('passes --slop-gate in default ratchet mode on current tree and fails --slop-gate --strict when tell_score > 25', () => {
+  it('passes --slop-gate in ratchet and --strict modes with tell_score <= 25 and SLOP-G1/G2/G6 = PASS', async () => {
     const scriptPath = path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
       'check-css-tokens.mjs',
@@ -117,22 +117,29 @@ describe('check-css-tokens static validation', () => {
     });
     assert.match(ratchetOut, /\[slop:gate\] modo=ratchet status=PASS/);
 
-    let strictExitCode = 0;
-    let strictStderr = '';
-    try {
-      execFileSync(process.execPath, [scriptPath, '--slop-gate', '--strict'], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-      });
-    } catch (err) {
-      strictExitCode = err.status ?? 1;
-      strictStderr = String(err.stderr ?? '');
-    }
-    assert.equal(strictExitCode, 1);
-    assert.match(strictStderr, /limiar strict \(25\)/);
+    const strictOut = execFileSync(process.execPath, [scriptPath, '--slop-gate', '--strict'], {
+      encoding: 'utf8',
+    });
+    assert.match(strictOut, /\[slop:gate\] modo=strict status=PASS/);
+    assert.match(strictOut, /hard_gates_failed=\[\]/);
+    const scoreMatch = strictOut.match(/tell_score=(\d+)/);
+    assert.ok(scoreMatch, 'saída de --slop-gate --strict deve informar tell_score');
+    assert.ok(
+      Number(scoreMatch[1]) <= 25,
+      `tell_score (${scoreMatch[1]}) deve ser <= 25 em modo strict`,
+    );
+
+    const craft = await import('../src/tokens/craft.ts');
+    const input = checkCssTokens.buildSlopGateInput(craft);
+    const strictResult = craft.evaluateSlopRatchetGate(input, { mode: 'strict' });
+    assert.equal(strictResult.passed, true);
+    assert.ok(strictResult.evaluation.report.tell_score <= 25);
+    assert.equal(strictResult.evaluation.report.gates['SLOP-G1'], 'PASS');
+    assert.equal(strictResult.evaluation.report.gates['SLOP-G2'], 'PASS');
+    assert.equal(strictResult.evaluation.report.gates['SLOP-G6'], 'PASS');
   });
 
-  it('slop:gate --strict tem 0 hard gates falhos e vendor/arkhe-tokens sem palette-violet', async () => {
+  it('slop:gate --strict tem 0 hard gates falhos e vendor/arkhe-tokens sem palette-violet nem --craft-chart-secondary roxo', async () => {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const vendorTgz = path.join(rootDir, 'vendor', 'arkhe-tokens-0.1.0.tgz');
 
@@ -144,6 +151,28 @@ describe('check-css-tokens static validation', () => {
       vendoredTokensCss.includes('--palette-violet-'),
       false,
       'vendor/arkhe-tokens-0.1.0.tgz não deve conter --palette-violet-',
+    );
+    const chartSecondaryMatches = [
+      ...vendoredTokensCss.matchAll(/--craft-chart-secondary\s*:\s*([^;]+);/gi),
+    ].map((m) => m[1].trim().toLowerCase());
+    assert.ok(
+      chartSecondaryMatches.length >= 2,
+      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary',
+    );
+    assert.equal(
+      chartSecondaryMatches.some((val) => val === '#c084fc' || val === '#6d28d9'),
+      false,
+      'vendor/arkhe-tokens-0.1.0.tgz não deve usar #c084fc nem #6d28d9 em --craft-chart-secondary',
+    );
+    assert.equal(
+      chartSecondaryMatches.includes('#2dd4bf'),
+      true,
+      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #2dd4bf (tema escuro)',
+    );
+    assert.equal(
+      chartSecondaryMatches.includes('#0f766e'),
+      true,
+      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #0f766e (tema claro)',
     );
     for (const canonicalToken of ['--accent-tint-bg', '--chart-tick-text', '--badge-accent-bg']) {
       assert.equal(

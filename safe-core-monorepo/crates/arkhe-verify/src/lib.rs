@@ -129,7 +129,8 @@ pub use gguf::{
 pub use rekor::{
     parse_signed_checkpoint, Checkpoint, ConsistencyProof, InclusionProof, LogEntriesResponse,
     LogEntry, LogEntryVerification, RekorClient, SignedCheckpoint, WitnessKeyring,
-    WitnessSignature, DEFAULT_BASE_URL, KEY_ID_LEN,
+    WitnessSignature, DEFAULT_BASE_URL, KEY_ID_LEN, MAX_REKOR_RESPONSE_BYTES,
+    REKOR_CONNECT_TIMEOUT, REKOR_REQUEST_TIMEOUT,
 };
 pub use report::{
     Blake3Report, CalibratedAbstentionProof, ConsistencyReport, GoalConflictAbstentionReport,

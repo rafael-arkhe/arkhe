@@ -21,13 +21,13 @@ piso estrito) e teto = 9999 (0.9999, teto inclusivo).
 ## Prova de cada critério no núcleo (`src/lean/LeanBridgeNucleus.lean`)
 
 Verificada pelo binário do kernel Lean 4.33.1 (`lean` exit 0), sem Mathlib e
-sem `sorry` (10 declarações; `#check` no fim do ficheiro). Estrutura:
+sem `sorry` (10 declarações; `#check` no fim do arquivo). Estrutura:
 
 - **I524** (F1): `I524A_gclamp_ge_lo`, `I524B_gclamp_le_hi`,
   `I524C_gclamp_monotone` — casos + `omega` (estrutural).
 - **I525** (F3): `gclamp` = identidade quando `lo ≤ x ≤ hi`.
 - **I526** (F2): indução no kernel — `∀x, x < f x → n ≤ iterate f n 0`
-  (não-regressão do tick Gravity-1). **A prova mais forte do ficheiro.**
+  (não-regressão do tick Gravity-1). **A prova mais forte do arquivo.**
 - **I527** (F4): alvo (8500) e quieto (9800) na banda — `native_decide`.
 - **I528** (F5): colapso E4 (7214) entre piso e quieto — `native_decide`.
 - **I529** (F6): `I529A_ceiling_exclusive` (teto exclusivo) +

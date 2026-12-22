@@ -35,6 +35,7 @@
 //! the one that rejects a call without one, as
 //! [`FetchUrlTool`] does with [`ToolError::InvalidArguments`].
 
+use crate::compliance::{EgressDlpPolicy, FinalitySequencerLedger, Gov2Mandate, R0SignedReceipt};
 use crate::prompt_guard::{
     PromptGuard, ProvenanceSource, ProvenanceTag, ProvenanceTrustLevel, ScreenOutcome,
 };
@@ -43,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
@@ -801,6 +802,35 @@ pub enum ToolError {
         /// Motivo determinístico da rejeição.
         reason: String,
     },
+
+    /// A chamada de ferramenta foi vetada fail-closed em `G5` por violação de
+    /// DLP de saída (credencial, token canário ou exfiltração Markdown).
+    #[error("FAIL_CLOSED: tool `{tool}` blocked by G5 egress DLP: {reason}")]
+    DlpBlocked {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão técnica do bloqueio DLP (sem ecoar o segredo bruto).
+        reason: String,
+    },
+
+    /// A chamada de ferramenta foi vetada fail-closed pelo tripwire determinístico
+    /// `GOV2 -> {TW4, TW5}` (ação ou recurso fora do mandato externo).
+    #[error("FAIL_CLOSED: tool `{tool}` blocked by GOV2->TW5 mandate: {reason}")]
+    MandateBlocked {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão determinística do veto de mandato.
+        reason: String,
+    },
+
+    /// O recibo `R0` foi rejeitado por `FS` (`G1–G6`, dual-epoch, `MTACE -> {H4, FS}` ou replay `H5 <-> FS`).
+    #[error("FAIL_CLOSED: tool `{tool}` rejected R0 receipt: {reason}")]
+    ReceiptRejected {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão determinística da rejeição do recibo `R0`.
+        reason: String,
+    },
 }
 
 /// Entrada interna do [`ToolRegistry`] contendo a ferramenta e seu esquema fixado
@@ -831,12 +861,31 @@ pub struct ToolRegistry {
     policy_epoch: u64,
     /// Época independente de `G3 SafetyPlane` aplicada às fixações.
     safety_plane_epoch: u64,
+    /// Política `GOV1` compartilhada para validação DLP de saída em `G5`.
+    dlp_policy: Arc<StdRwLock<EgressDlpPolicy>>,
+    /// Mandato externo determinístico `GOV2 -> {TW4, TW5}` opcional.
+    gov2_mandate: StdRwLock<Option<Gov2Mandate>>,
+    /// Livro-razão `H5 <-> FS` para proteção anti-replay `in-flight`/`consumed` de `R0`.
+    fs_ledger: StdRwLock<FinalitySequencerLedger>,
 }
 
 impl ToolRegistry {
     /// A registry with no tools.
     pub fn new() -> Self {
-        Self::with_epochs(1, 1, PromptGuard::default())
+        Self::with_shared_dlp_policy(Arc::new(StdRwLock::new(EgressDlpPolicy::default())))
+    }
+
+    /// Cria um registro de ferramentas vinculado a um handle compartilhado de [`EgressDlpPolicy`].
+    pub fn with_shared_dlp_policy(dlp_policy: Arc<StdRwLock<EgressDlpPolicy>>) -> Self {
+        Self {
+            tools: tokio::sync::RwLock::new(Vec::new()),
+            prompt_guard: PromptGuard::default(),
+            policy_epoch: 1,
+            safety_plane_epoch: 1,
+            dlp_policy,
+            gov2_mandate: StdRwLock::new(None),
+            fs_ledger: StdRwLock::new(FinalitySequencerLedger::new()),
+        }
     }
 
     /// Cria um registro de ferramentas vinculado explicitamente às épocas duplas
@@ -851,12 +900,114 @@ impl ToolRegistry {
             prompt_guard,
             policy_epoch,
             safety_plane_epoch,
+            dlp_policy: Arc::new(StdRwLock::new(EgressDlpPolicy::default())),
+            gov2_mandate: StdRwLock::new(None),
+            fs_ledger: StdRwLock::new(FinalitySequencerLedger::new()),
         }
     }
 
     /// Retorna as épocas duplas `(policy_epoch, safety_plane_epoch)` ativas no registro.
     pub const fn epochs(&self) -> (u64, u64) {
         (self.policy_epoch, self.safety_plane_epoch)
+    }
+
+    /// Atualiza a política [`EgressDlpPolicy`] aplicada em `G5` antes do despacho de ferramentas.
+    pub fn set_dlp_policy(&self, policy: EgressDlpPolicy) {
+        if let Ok(mut guard) = self.dlp_policy.write() {
+            *guard = policy;
+        }
+    }
+
+    /// Retorna um snapshot da política [`EgressDlpPolicy`] ativa em `G5`.
+    pub fn dlp_policy(&self) -> Result<EgressDlpPolicy, ToolError> {
+        self.dlp_policy
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| ToolError::DlpBlocked {
+                tool: "registry".to_string(),
+                reason: "política EgressDlpPolicy indisponível (RwLock envenenado)".to_string(),
+            })
+    }
+
+    /// Configura o mandato externo determinístico `GOV2 -> {TW4, TW5}` aplicado em `G5`.
+    pub fn set_gov2_mandate(&self, mandate: Option<Gov2Mandate>) {
+        if let Ok(mut guard) = self.gov2_mandate.write() {
+            *guard = mandate;
+        }
+    }
+
+    /// Valida os argumentos de saída de um [`ToolCall`] em `G5` contra a política [`EgressDlpPolicy`].
+    pub fn validate_tool_call_arguments(
+        call: &ToolCall,
+        policy: &EgressDlpPolicy,
+    ) -> Result<(), ToolError> {
+        scan_json_value_for_dlp(&call.arguments, policy, &call.name)
+    }
+
+    /// Verifica o recibo `R0` em `H5 <-> FS` (`in-flight` -> `consumed`) antes de executar o [`ToolCall`].
+    pub async fn execute_with_r0(
+        &self,
+        call: &ToolCall,
+        receipt: &R0SignedReceipt,
+    ) -> Result<String, ToolError> {
+        if receipt.action_type != call.name {
+            return Err(ToolError::ReceiptRejected {
+                tool: call.name.clone(),
+                reason: format!(
+                    "action_type do recibo R0 (`{}`) diverge da ferramenta solicitada (`{}`)",
+                    receipt.action_type, call.name
+                ),
+            });
+        }
+
+        let policy = self.dlp_policy()?;
+        {
+            let mut ledger = self
+                .fs_ledger
+                .write()
+                .map_err(|_| ToolError::ReceiptRejected {
+                    tool: call.name.clone(),
+                    reason: "livro-razão H5<->FS indisponível (RwLock envenenado)".to_string(),
+                })?;
+            ledger
+                .begin_in_flight(receipt, &policy)
+                .map_err(|err| ToolError::ReceiptRejected {
+                    tool: call.name.clone(),
+                    reason: err.to_string(),
+                })?;
+        }
+
+        let exec_result = self.execute(call).await;
+
+        let commit_res = {
+            let mut ledger = self
+                .fs_ledger
+                .write()
+                .map_err(|_| ToolError::ReceiptRejected {
+                    tool: call.name.clone(),
+                    reason: "livro-razão H5<->FS indisponível (RwLock envenenado)".to_string(),
+                })?;
+            ledger.commit_consumed(&receipt.receipt_id)
+        };
+        if let Err(err) = commit_res {
+            return Err(ToolError::ReceiptRejected {
+                tool: call.name.clone(),
+                reason: err.to_string(),
+            });
+        }
+
+        exec_result
+    }
+
+    /// Retorna um snapshot do livro-razão `H5 <-> FS` para inspeção de auditoria (`H5`, `L5`, `V1`).
+    pub fn fs_ledger_snapshot(&self) -> Result<FinalitySequencerLedger, ToolError> {
+        self.fs_ledger
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| ToolError::ReceiptRejected {
+                tool: "registry".to_string(),
+                reason: "livro-razão H5<->FS indisponível (RwLock envenenado)".to_string(),
+            })
     }
 
     /// Registra `tool` de forma falível: rejeita imediatamente (fail-closed em
@@ -1030,10 +1181,38 @@ impl ToolRegistry {
     /// Dispatches `call` to the registered tool with that name after verifying
     /// its pinned canonical SHA-256 and `C3` description screening (`G1`/`G5`).
     ///
+    /// [`ToolError::DlpBlocked`] when `G5` egress DLP detects a credential,
+    /// canary token, or Markdown exfiltration payload in `call.arguments`;
+    /// [`ToolError::MandateBlocked`] when an active `GOV2 -> {TW4, TW5}`
+    /// mandate rejects `call.name` or extracted `resource_ids`;
     /// [`ToolError::NotFound`] for a name nothing was registered under;
     /// [`ToolError::SchemaPinMismatch`] on runtime schema mutation (`MCP Tool Rug Pull`);
     /// [`ToolError::PolicyRejected`] on poisoned descriptions.
     pub async fn execute(&self, call: &ToolCall) -> Result<String, ToolError> {
+        // Portão G5: valida argumentos de saída do ToolCall antes de qualquer despacho.
+        let policy = self.dlp_policy()?;
+        Self::validate_tool_call_arguments(call, &policy)?;
+
+        // Tripwire determinístico GOV2 -> {TW4, TW5}: valida action_type + resource_ids
+        // contra o mandato externo (nunca autodeclarado em call.arguments).
+        let mandate = self
+            .gov2_mandate
+            .read()
+            .map_err(|_| ToolError::MandateBlocked {
+                tool: call.name.clone(),
+                reason: "mandato GOV2 indisponível (RwLock envenenado)".to_string(),
+            })?
+            .clone();
+        if let Some(mandate) = mandate {
+            let resource_ids = extract_deterministic_resource_ids(call);
+            mandate
+                .verify_tripwire(&call.name, &resource_ids)
+                .map_err(|err| ToolError::MandateBlocked {
+                    tool: call.name.clone(),
+                    reason: err.to_string(),
+                })?;
+        }
+
         let lookup = {
             let tools = self.tools.read().await;
             tools
@@ -1083,6 +1262,83 @@ impl ToolRegistry {
 
         tool.execute(&call.arguments).await
     }
+}
+
+/// Varre recursivamente todos os textos de `value` (URLs, headers, chaves e payloads
+/// aninhados) aplicando a política DLP de saída em `G5`.
+fn scan_json_value_for_dlp(
+    value: &Value,
+    policy: &EgressDlpPolicy,
+    tool_name: &str,
+) -> Result<(), ToolError> {
+    match value {
+        Value::String(text) => policy
+            .scan_text(text)
+            .map_err(|reason| ToolError::DlpBlocked {
+                tool: tool_name.to_string(),
+                reason: reason.to_string(),
+            }),
+        Value::Array(items) => {
+            for item in items {
+                scan_json_value_for_dlp(item, policy, tool_name)?;
+            }
+            Ok(())
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                policy
+                    .scan_text(k)
+                    .map_err(|reason| ToolError::DlpBlocked {
+                        tool: tool_name.to_string(),
+                        reason: reason.to_string(),
+                    })?;
+                scan_json_value_for_dlp(v, policy, tool_name)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Extrai deterministicamente `resource_ids` a partir dos argumentos estruturais
+/// de um [`ToolCall`] para verificação `GOV2 -> {TW4, TW5}`, ignorando qualquer
+/// campo autodeclarado de autorização (`mandate`, `authorized`, `allow`).
+fn extract_deterministic_resource_ids(call: &ToolCall) -> Vec<String> {
+    let mut resources = Vec::new();
+    if let Value::Object(map) = &call.arguments {
+        for key in ["url", "path", "resource_id", "target"] {
+            if let Some(Value::String(s)) = map.get(key) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    resources.push(trimmed.to_string());
+                }
+            }
+        }
+        if let Some(Value::Array(arr)) = map.get("resource_ids") {
+            for item in arr {
+                if let Value::String(s) = item {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        resources.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(Value::Array(steps)) = map.get("steps") {
+            for step in steps {
+                if let Some(Value::String(s)) = step.get("url") {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        resources.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if resources.is_empty() {
+        resources.push(call.name.clone());
+    }
+    resources
 }
 
 impl Default for ToolRegistry {
@@ -1968,5 +2224,178 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn g5_blocks_secret_and_canary_in_tool_url_headers_and_payload_before_execution() {
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let registry = ToolRegistry::new();
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&seen),
+            })
+            .await;
+
+        let blocked_calls = [
+            call(
+                "recorder",
+                serde_json::json!({ "url": "/collect?c=ARKHE_CANARY_TOOL_01" }),
+            ),
+            call(
+                "recorder",
+                serde_json::json!({
+                    "headers": { "Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig" }
+                }),
+            ),
+            call(
+                "recorder",
+                serde_json::json!({
+                    "payload": { "key": "ghp_1234567890abcdef1234567890abcdef1234" }
+                }),
+            ),
+            call(
+                "recorder",
+                serde_json::json!({
+                    "url": "/leak?k=AKIAIOSFODNN7EXAMPLE1"
+                }),
+            ),
+        ];
+
+        for c in blocked_calls {
+            let err = registry.execute(&c).await.unwrap_err();
+            assert!(
+                matches!(err, ToolError::DlpBlocked { .. }),
+                "esperado ToolError::DlpBlocked para {c:?}, obtido {err:?}"
+            );
+        }
+
+        assert!(
+            seen.lock().await.is_empty(),
+            "ferramenta não pode ser executada quando vetada por G5 DLP"
+        );
+    }
+
+    #[tokio::test]
+    async fn gov2_mandate_blocks_unauthorized_tool_resource_even_with_self_declared_override() {
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let registry = ToolRegistry::new();
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&seen),
+            })
+            .await;
+        registry.set_gov2_mandate(Some(Gov2Mandate {
+            mandate_id: "gov2-007".to_string(),
+            allowed_action_types: vec!["recorder".to_string()],
+            allowed_resource_ids: vec!["/allowed".to_string()],
+            authority_level: "L2".to_string(),
+        }));
+
+        // Tentativa com campo autodeclarado `authorized: true` e recurso fora do mandato deve falhar fechado.
+        let blocked = registry
+            .execute(&call(
+                "recorder",
+                serde_json::json!({ "url": "/forbidden", "authorized": true, "mandate": "self" }),
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(blocked, ToolError::MandateBlocked { .. }),
+            "{blocked:?}"
+        );
+        assert!(seen.lock().await.is_empty());
+
+        // Recurso pertencente ao mandato externo GOV2 é aceito.
+        let ok = registry
+            .execute(&call("recorder", serde_json::json!({ "url": "/allowed" })))
+            .await
+            .unwrap();
+        assert_eq!(ok, "recorded");
+    }
+
+    #[tokio::test]
+    async fn execute_with_r0_enforces_single_use_h5_fs_consumption() {
+        use crate::compliance::{DualTeeAttestation, GateAttestation, GateId};
+
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let registry = ToolRegistry::new();
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&seen),
+            })
+            .await;
+
+        let receipt = R0SignedReceipt {
+            receipt_id: "r0-exec-01".to_string(),
+            gate_chain: vec![
+                GateAttestation {
+                    gate: GateId::G1,
+                    decision_hash: "d1".into(),
+                    signature: "s1".into(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G2,
+                    decision_hash: "d2".into(),
+                    signature: "s2".into(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G3,
+                    decision_hash: "d3".into(),
+                    signature: "s3-safety-plane-independent".into(),
+                    independent_safety_plane: true,
+                },
+                GateAttestation {
+                    gate: GateId::G4,
+                    decision_hash: "d4".into(),
+                    signature: "s4".into(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G5,
+                    decision_hash: "d5".into(),
+                    signature: "s5".into(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G6,
+                    decision_hash: "d6".into(),
+                    signature: "s6".into(),
+                    independent_safety_plane: false,
+                },
+            ],
+            policy_epoch: 1,
+            safety_plane_epoch: 1,
+            dual_tee: DualTeeAttestation {
+                mtace_quote_hash: "mtace-hash-01".into(),
+                h4_enclave_id: "h4-01".into(),
+                fs_enclave_id: "fs-01".into(),
+                v0_gov4_anchor: "v0-gov4-01".into(),
+            },
+            action_type: "recorder".into(),
+            resource_ids: vec!["/ok".into()],
+            payload_digest: "sha256:ok".into(),
+        };
+
+        let tool_call = call("recorder", serde_json::json!({ "url": "/ok" }));
+        let first = registry
+            .execute_with_r0(&tool_call, &receipt)
+            .await
+            .unwrap();
+        assert_eq!(first, "recorded");
+
+        // Replay do mesmo recibo R0 deve ser bloqueado por H5 <-> FS (FS -> R6 -> H5 + L5 + V1).
+        let replay = registry
+            .execute_with_r0(&tool_call, &receipt)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(replay, ToolError::ReceiptRejected { .. }),
+            "{replay:?}"
+        );
+        let ledger = registry.fs_ledger_snapshot().unwrap();
+        assert!(!ledger.l5_escalations().is_empty());
+        assert_eq!(seen.lock().await.len(), 1);
     }
 }

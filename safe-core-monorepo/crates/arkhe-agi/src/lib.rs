@@ -22,15 +22,21 @@ pub mod workflow;
 
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
 pub use browser_dom::{BrowserAction, BrowserDomTool, BrowserObservation, DomainAllowlistPolicy};
-pub use compliance::NoUnredactedCpf;
+pub use compliance::{
+    CanaryRegistry, DlpViolationReason, DualTeeAttestation, EgressDlpPolicy,
+    FinalitySequencerLedger, GateAttestation, GateId, Gov2Mandate, NoSecretOrExfilPayload,
+    NoUnredactedCpf, R0SignedReceipt, ReceiptConsumptionState, ReceiptVerificationError,
+    RecoveryRoute,
+};
 pub use coordinator::{
     evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, AgiConfig, AgiCoordinator,
     GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
 };
 pub use executor::{
-    canonical_tool_definition_sha256, DualTeeAttestation, FetchUrlTool, FinalitySubstrate,
-    FormalAnchorBinding, GateSignature, GateStage, HandleLifecycleState, PinnedToolSchema,
-    ReceiptSignatureChain, ReconciliationStatus, Ring3Level, Tool, ToolError, ToolRegistry,
+    canonical_tool_definition_sha256, DualTeeAttestation as ExecutorDualTeeAttestation,
+    FetchUrlTool, FinalitySubstrate, FormalAnchorBinding, GateSignature, GateStage,
+    HandleLifecycleState, PinnedToolSchema, ReceiptSignatureChain, ReconciliationStatus,
+    Ring3Level, Tool, ToolError, ToolRegistry,
 };
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};
