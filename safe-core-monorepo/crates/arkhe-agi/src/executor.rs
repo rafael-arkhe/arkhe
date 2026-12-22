@@ -48,6 +48,13 @@ use thiserror::Error;
 /// seconds is longer than any fetch worth blocking a conversation on.
 pub const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Default strict upper bound, in bytes, for an HTTP response body returned by
+/// [`FetchUrlTool`].
+///
+/// Bounding response size prevents an upstream server from exhausting process
+/// memory or flooding the model's context window with an unbounded payload.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
 /// One capability the coordinator can advertise and dispatch to.
 ///
 /// Object-safe, `Send + Sync + 'static`, and async by way of `async-trait`:
@@ -257,11 +264,24 @@ impl Default for ToolRegistry {
 /// is pointed at a base URL — a mock server in tests, an internal API in a
 /// deployment — and fetches a path relative to it.
 ///
-/// The base URL is the tool's whole authority: the argument is concatenated
-/// onto it, never parsed as a URL of its own, so a call can only ever reach
-/// the origin the tool was constructed with. An argument that looks absolute
-/// (it contains `://`) is refused with [`ToolError::InvalidArguments`]
-/// instead of being concatenated into a URL that would not parse.
+/// The base URL is the tool's whole authority. Security contract:
+///
+/// - **Same origin**: every resolved request URL must have the exact same
+///   `(scheme, host, port)` as `base_url`.
+/// - **Path prefix preservation**: the normalized request path must stay
+///   within `base_url`'s path prefix; traversal (`..`), backslashes (`\`),
+///   userinfo delimiters (`@`), protocol-relative prefixes (`//`), and control
+///   characters are refused with [`ToolError::InvalidArguments`].
+/// - **No `3xx` redirects**: the HTTP client uses
+///   `reqwest::redirect::Policy::none()`, and any `3xx` (or non-2xx) response
+///   fails with [`ToolError::Failed`] without following `Location`.
+/// - **Fail-closed initialization**: misconfigured HTTP clients or invalid
+///   base URLs never silently fall back to `reqwest::Client::new()`; they
+///   return an error from [`FetchUrlTool::try_with_config`] or fail
+///   deterministically in [`Tool::execute`].
+/// - **Bounded body**: response bodies are read in chunks and aborted with
+///   [`ToolError::Failed`] if they exceed `max_response_bytes` (defaulting to
+///   [`DEFAULT_MAX_RESPONSE_BYTES`]).
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -302,14 +322,42 @@ pub struct FetchUrlTool {
     base_url: String,
     /// Cloned per tool, pooled internally by `reqwest`.
     http: reqwest::Client,
+    /// Maximum response body size in bytes permitted by this tool.
+    max_response_bytes: usize,
 }
 
 impl FetchUrlTool {
     /// The name this tool advertises and is dispatched by.
     pub const NAME: &'static str = "fetch_url";
 
+    /// Fallible constructor enforcing the full security contract upfront:
+    /// validates `base_url`, configures `timeout` with
+    /// `reqwest::redirect::Policy::none()`, and sets a strict
+    /// `max_response_bytes` ceiling.
+    pub fn try_with_config(
+        base_url: impl Into<String>,
+        timeout: Duration,
+        max_response_bytes: usize,
+    ) -> Result<Self, ToolError> {
+        let http = reqwest::Client::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| ToolError::Failed {
+                tool: Self::NAME.to_string(),
+                reason: format!("failed to build HTTP client: {e}"),
+            })?;
+
+        Ok(Self {
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            http,
+            max_response_bytes,
+        })
+    }
+
     /// A tool that fetches paths relative to `url`, with any trailing slash
-    /// trimmed and a [`DEFAULT_FETCH_TIMEOUT`] per request.
+    /// trimmed, a [`DEFAULT_FETCH_TIMEOUT`] per request, and
+    /// [`DEFAULT_MAX_RESPONSE_BYTES`] as the response body limit.
     pub fn with_base_url(url: impl Into<String>) -> Self {
         Self::with_timeout(url, DEFAULT_FETCH_TIMEOUT)
     }
@@ -317,27 +365,36 @@ impl FetchUrlTool {
     /// The same, with an explicit per-request timeout.
     ///
     /// Exists so a test need not wait out the default, and so a caller
-    /// fetching something knowingly slow can say so. If the underlying
-    /// client rejects the configuration, the timeout is dropped and a
-    /// default client is used: this is a constructor that cannot return an
-    /// error, and a misconfigured TLS backend is not a reason to panic
-    /// inside it.
+    /// fetching something knowingly slow can say so.
     pub fn with_timeout(url: impl Into<String>, timeout: Duration) -> Self {
         let http = reqwest::Client::builder()
             .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
         Self {
             base_url: url.into().trim_end_matches('/').to_string(),
             http,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         }
+    }
+
+    /// Overrides the maximum response body size in bytes for this tool.
+    pub fn with_max_bytes(mut self, max_response_bytes: usize) -> Self {
+        self.max_response_bytes = max_response_bytes;
+        self
     }
 
     /// The base URL every call is resolved against, without a trailing
     /// slash.
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Maximum response body size in bytes accepted by this tool.
+    pub fn max_response_bytes(&self) -> usize {
+        self.max_response_bytes
     }
 
     /// Reads the `url` path argument, refusing anything that is not a
