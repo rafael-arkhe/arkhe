@@ -17,7 +17,7 @@ não aplicado.
 | Integração com `GcodeProcessor` v3.0 | **Inexistente** — 0 ocorrências Rust; nenhum crate gcode no workspace |
 | `QuantumGcodeBridge`, `QuantumEventBus`, `QuantumConsensus`, `BellBlowupMonitor`, `FisherInformation`, `AuditStorage`, `Metrics` | **Inexistentes** — 0 ocorrências Rust |
 | `lean_rs::ProofVerifier` (`verify_batch`, `new(None)`) | **API inexistente** — a ponte real `arkhe-lean-bridge` fornece `LeanKernel`, `ProofSource`, `KernelVerdict`, `VerifyError`; o teste proposto não compila |
-| `bloco 985`, `handover_anterior: 984` | **Fora da cadeia real** — não existe `bloco_985/`; cadeia registada por commits: 1000→1008; 983/984 não são nós reais (precedente deste registo) |
+| `bloco 985`, `handover_anterior: 984` | **Fora da cadeia real** — não existe `bloco_985/`; cadeia registrada por commits: 1000→1008; 983/984 não são nós reais (precedente deste registro) |
 | `import Mathlib…` | **Violação da convenção do repo** (bloco 966): núcleos em core Lean 4.33.1 sem Mathlib — precedente I532/I533 (bloco 1006) |
 
 ## 2. Contradições internas do documento
@@ -29,7 +29,7 @@ não aplicado.
 3. **Tautologias `by rfl`:** I627, I630, I632, I629 (hipótese→conclusão) e I626
    (matriz diagonal rotulada «estado de Bell») — conteúdo semântico vazio; o
    mesmo defeito que a auditoria v494.1 já criticou.
-4. **Φ canónico violado:** I633 escala Φ por `0.99`; a semântica real é
+4. **Φ canônico violado:** I633 escala Φ por `0.99`; a semântica real é
    quadrática `1 − sqrt(Σwᵢ(1−xᵢ)²)` (I511–I516, `CoherenceReport`) — o fator
    inventado não ancora em nada do repo.
 5. **Quórum divergente:** `count true > len/2` vs quórum estrito real provado
@@ -44,20 +44,20 @@ não aplicado.
 - **Quântico (Python/qiskit):** `packages/arkhe-quantum-validator/…/validator_v3.py`
   (validador Grover, QASM+Aer; NÃO é crate Rust nem member do workspace) — a
   camada quântica da Catedral é venv Python/Qiskit/QuTiP (453/557/569).
-- **Coerência:** `packages/arkhe-field-stability` (Φ canónico, CoherenceLedger,
+- **Coerência:** `packages/arkhe-field-stability` (Φ canônico, CoherenceLedger,
   validators/loopseal — I511–I523).
 
 Um «evento quântico» consumido por Rust exigiria ponte nova Rust↔Python
 (IPC/PyO3) — trabalho real futuro, não substrato existente.
 
-## 4. Decisão registada e pendências
+## 4. Decisão registrada e pendências
 
-- **Nada é registado como bloco_985.** Nenhum código, prova ou teste v500.0
+- **Nada é registrado como bloco_985.** Nenhum código, prova ou teste v500.0
   entra no monorepo como escrito.
 - Caminho executável (quando ordenado): re-ancorar os 10 invariantes aos
   substratos reais acima com provas core Lean (sem Mathlib, sem `sorry`),
-  numeração contínua da cadeia real, e registo como continuação real
+  numeração contínua da cadeia real, e registro como continuação real
   (bloco_1009+), nunca 984/985/3-livres-inventados.
 - Aguarda: **decisão executiva** (implementação real ancorada vs arquivo).
 
->> _Nenhuma alegação se converte em facto sem substrato. A soberania começa na honestidade do registo._
+>> _Nenhuma alegação se converte em facto sem substrato. A soberania começa na honestidade do registro._

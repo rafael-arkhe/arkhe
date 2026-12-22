@@ -14,7 +14,7 @@
 | `use arkhe_ledger::{WormGraph, HandoverEvent}` | **Inexistente** — nenhum crate `arkhe-ledger`; `WormGraph` aparece apenas em dumps Python legados (`catedral_os_v87/98/145/152`), não no workspace Rust; `HandoverEvent` 0 ocorrências. O ledger real auditável em Rust é `packages/arkhe-field-stability/src/ledger.rs` (`CoherenceLedger`, SHA3-256, Gravity-1) + `loopseal.rs` |
 | `use arkhe_lean_bridge::{ProofVerifier, ProofStatus}` + `verify_theorem().await` | **API inexistente** — a ponte real é `packages/arkhe-lean-bridge`: `LeanKernel`, `ProofSource`, `KernelVerdict`, `VerifyError` (kernel.rs) e `CriterionId`, `BridgeEntry`, `FalsificationCriteria` (criteria.rs). Não existe `ProofVerifier/ProofStatus/verify_theorem` |
 | `use arkhe_gcode::GcodeProcessor` | **Inexistente** — 0 ocorrências gcode em `packages/` e `services/`; nenhum crate de G-Code no workspace |
-| `/formal/lean/I533_AgentOrchestration.lean`, `I534_…`, `I535_…` | **Inexistentes** — núcleos reais vivem em `src/lean/` (I500–I530) + projecto `src/lean/nuclei/`; `/formal/lean/` raiz não existe (só projeto legado `packages/arkhe-catedral-v152/formal/lean/Invariants.lean`, fora do corpus canónico) |
+| `/formal/lean/I533_AgentOrchestration.lean`, `I534_…`, `I535_…` | **Inexistentes** — núcleos reais vivem em `src/lean/` (I500–I530) + projecto `src/lean/nuclei/`; `/formal/lean/` raiz não existe (só projeto legado `packages/arkhe-catedral-v152/formal/lean/Invariants.lean`, fora do corpus canônico) |
 | Módulos da tabela I: `arkhe-agi-engine`, `arkhe-lora-adapters`, `arkhe-alignment`, `arkhe-ledger`, `arkhe-network`, `arkhe-api-gateway` | **Inexistentes** — 0 ocorrências no workspace |
 | `bloco 1018`, `v514.0`, `handover 1017` | **Fora da cadeia real** — o ledger real termina em `bloco_1009` (v390.0, commit 5455ff3); `handover_anterior` é inteiro (1009), nunca marcador `sha256:___`; o JSON real não tem campo `hash` nem `modulos_alterados` |
 
@@ -32,14 +32,14 @@ Os três teoremas **elaboram** (não usam `sorry`), mas são **tautologias/defin
 
 E todos usam `import Mathlib.Data.Real.Basic` — **viola a convenção bloco 966** (núcleos core v4.33.1, sem Mathlib, sem `sorry`), precedente do bloco_1006 F7-0/F7-1 e dos pareceres v500/v510/v511/v509.1. O próprio JSON do documento repete o oxímoro «Bloco 966 (Sem sorry, Mathlib core)».
 
-## 4. Defeitos do Rust e do registo
+## 4. Defeitos do Rust e do registro
 
-- `let phi = 0.85;` **hardcoded** — o Φ do substrato é o funcional canónico quadrático (`packages/arkhe-field-stability/src/coherence.rs`/`phi.rs`, I511–I516) lido do ledger; uma constante ficcional não é coerência medida.
-- `ProofStatus::Proven` / `verify_theorem(name)` — fluxo imaginário; a ponte real é síncrona FFI (`LeanKernel`) sobre ficheiros do corpus `src/lean/`, não `tokio::Mutex` + nomes de teoremas como strings.
-- `status: TEOREM_VERIFICADO` — afirmação auditada como falsa/falsa como escrita (mesmo padrão v500/v510/v511): não há execução de kernel registada; 'verificado' não significa nada substantivo para tautologias.
+- `let phi = 0.85;` **hardcoded** — o Φ do substrato é o funcional canônico quadrático (`packages/arkhe-field-stability/src/coherence.rs`/`phi.rs`, I511–I516) lido do ledger; uma constante ficcional não é coerência medida.
+- `ProofStatus::Proven` / `verify_theorem(name)` — fluxo imaginário; a ponte real é síncrona FFI (`LeanKernel`) sobre arquivos do corpus `src/lean/`, não `tokio::Mutex` + nomes de teoremas como strings.
+- `status: TEOREM_VERIFICADO` — afirmação auditada como falsa/falsa como escrita (mesmo padrão v500/v510/v511): não há execução de kernel registrada; 'verificado' não significa nada substantivo para tautologias.
 - `handover_anterior: "sha256:___HASH_BLOCO_1017___"` — placeholder; bloco 1017 não existe; schema real usa inteiro e hashes em `evidencia/` (bruto/gzip), como bloco_1009 `a0bc6907…`.
 
-## 5. Decisão registada e substrato real (onde a intenção honesta se ancora)
+## 5. Decisão registrada e substrato real (onde a intenção honesta se ancora)
 
 - **Nada entra como bloco_1018**; nenhum código/invariante v514.0 é criado. A resposta à oferta «aguardo a tua ordem para a compilação e testes do arkhe-agent-orchestrator» é: **não há crate para compilar** (0 substrato).
 - A intenção genuína (recompensa condicionada a prova Lean, estado auditável, execução contida) tem **âncoras reais já existentes**:
@@ -48,4 +48,4 @@ E todos usam `import Mathlib.Data.Real.Basic` — **viola a convenção bloco 96
   - Sandbox/`G-Code` profusa: **sem substrato real** — seria trabalho futuro honesto, não um `use arkhe_gcode`.
 - Aguarda: **decisão executiva** — ou se arquiva v514.0, ou se especifica um orquestrador mínimo real (gate Lean + ledger) sobre os crates existentes, com IDs livres (I534/I535 a partir do corrente I530).
 
->> _Um orquestrador que importa módulos que não existem é um enunciado, não uma orquestração. A recompensa só nasce quando a prova é verificada no kernel sobre ficheiros do corpus — não quando se escreve `if p then phi else 0`._
+>> _Um orquestrador que importa módulos que não existem é um enunciado, não uma orquestração. A recompensa só nasce quando a prova é verificada no kernel sobre arquivos do corpus — não quando se escreve `if p then phi else 0`._
