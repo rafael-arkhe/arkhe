@@ -105,11 +105,11 @@ pub use mmr::{
     arkhe_mmr_at_1_size, bag_arkhe_mmr_at_1_peaks, compute_arkhe_mmr_at_1_peaks,
     compute_arkhe_mmr_at_1_root, compute_mmr_peaks, compute_mmr_root,
     verify_arkhe_mmr_at_1_checkpoint_inner, verify_arkhe_mmr_at_1_checkpoint_with_policy,
-    verify_arkhe_mmr_at_1_peaks_inner, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
-    verify_mmr_consistency_v2_with_policy, verify_mmr_inclusion_v2_inner,
-    verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
-    ArkheMmrAt1Checkpoint, ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID,
-    ARKHE_MMR_AT_1_PROFILE_VERSION,
+    verify_arkhe_mmr_at_1_peaks_inner, verify_mmr_consistency, verify_mmr_consistency_parsed,
+    verify_mmr_consistency_v2_inner, verify_mmr_consistency_v2_with_policy,
+    verify_mmr_inclusion_v2_inner, verify_mmr_inclusion_v2_with_policy,
+    verify_ovb_mmr_consistency_with_policy, ArkheMmrAt1Checkpoint,
+    ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID, ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,

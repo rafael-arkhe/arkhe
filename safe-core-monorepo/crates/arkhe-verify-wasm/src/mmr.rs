@@ -71,7 +71,7 @@ pub fn verify_mmr_inclusion_v2_inner(
 }
 
 /// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` já desserializada.
-pub(crate) fn verify_mmr_consistency_parsed(
+pub fn verify_mmr_consistency_parsed(
     proof: &arkhe_mmr::ConsistencyProof,
     old_root_hex: &str,
     new_root_hex: &str,
@@ -433,6 +433,10 @@ mod tests {
         assert!(
             verify_mmr_consistency_parsed(&cons, &hex::encode(root_3), &hex::encode(root_7))
                 .is_ok()
+        );
+        assert!(
+            verify_mmr_consistency_parsed(&cons, &hex::encode(root_7), &hex::encode(root_7))
+                .is_err()
         );
         let mut bad_root_7 = root_7;
         bad_root_7[0] ^= 0xFF;
