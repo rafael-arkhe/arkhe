@@ -121,24 +121,38 @@ pub fn verify_mmr_consistency(
     if proof.old_size != first_size || proof.new_size != second_size {
         return false;
     }
-    crate::mmr::verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, proof_json).is_ok()
+    crate::mmr::verify_mmr_consistency_parsed(&proof, first_root_hex, second_root_hex).is_ok()
 }
 
 /// A raiz MMR BLAKE3 (`AKG-MMR-v2`) de uma lista de folhas (JSON de strings hex).
 #[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
-    let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
+    let Ok(leaves_hex) = serde_json::from_str::<Vec<std::borrow::Cow<'_, str>>>(leaves_hex_json)
+    else {
         return String::new();
     };
-    let mut leaves = Vec::with_capacity(leaves_hex.len());
+    let mut mmr = arkhe_mmr::Mmr::new();
+    let mut scratch = Vec::new();
     for leaf_hex in &leaves_hex {
-        let Ok(leaf) = crate::encoding::decode_hex(leaf_hex) else {
-            return String::new();
-        };
-        leaves.push(leaf);
+        let trimmed = leaf_hex.strip_prefix("0x").unwrap_or(leaf_hex.as_ref());
+        if trimmed.len() == 64 {
+            let mut digest = [0u8; 32];
+            if hex::decode_to_slice(trimmed, &mut digest).is_err() {
+                return String::new();
+            }
+            mmr.append(digest);
+        } else {
+            if !trimmed.len().is_multiple_of(2) {
+                return String::new();
+            }
+            scratch.resize(trimmed.len() / 2, 0);
+            if hex::decode_to_slice(trimmed, &mut scratch).is_err() {
+                return String::new();
+            }
+            mmr.append_bytes(&scratch);
+        }
     }
-    let mmr = arkhe_mmr::Mmr::from_raw_leaves(&leaves);
     crate::encoding::encode_hex(&mmr.root())
 }
 
@@ -1186,5 +1200,98 @@ mod tests {
             &bad_records_json,
             legacy_policy
         ));
+    }
+
+    #[cfg(feature = "extended-wasm-api")]
+    #[test]
+    fn wasm_mmr_consistency_and_root_hex_match_canonical_mmr() {
+        // 1. Prova de consistência via caminho tipado único (sem segundo parse JSON).
+        let mut mmr = arkhe_mmr::Mmr::new();
+        let mut digests = Vec::with_capacity(16);
+        let mut root_5 = [0u8; 32];
+        for i in 1u8..=16 {
+            let mut leaf = [0u8; 32];
+            leaf[0] = i;
+            leaf[31] = i.wrapping_mul(7);
+            mmr.append(leaf);
+            digests.push(leaf);
+            if i == 5 {
+                root_5 = mmr.root();
+            }
+        }
+        let root_16 = mmr.root();
+        let proof = mmr
+            .generate_consistency_proof(5)
+            .expect("gera prova de consistência");
+        let proof_json = serde_json::to_string(&proof).expect("serializa prova");
+
+        let root_5_hex = encode_hex(&root_5);
+        let root_16_hex = encode_hex(&root_16);
+        assert!(verify_mmr_consistency(
+            5,
+            16,
+            &root_5_hex,
+            &root_16_hex,
+            &proof_json
+        ));
+        // Tamanhos divergentes, raiz adulterada ou JSON malformado falham fechado.
+        assert!(!verify_mmr_consistency(
+            4,
+            16,
+            &root_5_hex,
+            &root_16_hex,
+            &proof_json
+        ));
+        assert!(!verify_mmr_consistency(
+            5,
+            15,
+            &root_5_hex,
+            &root_16_hex,
+            &proof_json
+        ));
+        assert!(!verify_mmr_consistency(
+            5,
+            16,
+            &root_16_hex,
+            &root_16_hex,
+            &proof_json
+        ));
+        assert!(!verify_mmr_consistency(
+            5,
+            16,
+            &root_5_hex,
+            &root_16_hex,
+            "{inválido"
+        ));
+
+        // 2. `mmr_root_hex` para árvore vazia, folhas de 32 bytes (com/sem `0x`) e folhas de tamanho arbitrário.
+        assert_eq!(mmr_root_hex("[]"), encode_hex(&arkhe_mmr::empty_root()));
+
+        let hex_leaves_32: Vec<String> = digests
+            .iter()
+            .enumerate()
+            .map(|(idx, d)| {
+                if idx % 2 == 0 {
+                    encode_hex(d)
+                } else {
+                    format!("0x{}", encode_hex(d))
+                }
+            })
+            .collect();
+        let hex_leaves_32_json = serde_json::to_string(&hex_leaves_32).expect("serializa");
+        assert_eq!(mmr_root_hex(&hex_leaves_32_json), root_16_hex);
+
+        let raw_slices: &[&[u8]] = &[b"", b"abc", b"\xde\xad\xbe\xef"];
+        let expected_raw_root = encode_hex(&arkhe_mmr::Mmr::from_raw_leaves(raw_slices).root());
+        assert_eq!(
+            mmr_root_hex(r#"["", "616263", "0xdeadbeef"]"#),
+            expected_raw_root
+        );
+
+        // Entradas malformadas devolvem string vazia sem pânico.
+        assert_eq!(mmr_root_hex("não é json"), "");
+        assert_eq!(mmr_root_hex(r#"["abc"]"#), "");
+        assert_eq!(mmr_root_hex(r#"["zz"]"#), "");
+        assert_eq!(mmr_root_hex(&format!(r#"["{}"]"#, "g".repeat(64))), "");
     }
 }
