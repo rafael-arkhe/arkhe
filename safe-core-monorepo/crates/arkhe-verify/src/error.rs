@@ -15,6 +15,10 @@ pub enum RekorError {
     #[error("falha de transporte: {0}")]
     Transport(String),
 
+    /// A URL base configurada para o cliente Rekor violou a política de segurança.
+    #[error("URL base inválida para o cliente Rekor: {0}")]
+    InvalidBaseUrl(String),
+
     /// O log não tem entrada naquela posição.
     #[error("o Rekor não tem entrada para o logIndex {log_index}")]
     NotFound {
