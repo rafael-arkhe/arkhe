@@ -137,7 +137,7 @@ export function PublicMain({
   className?: string;
 }) {
   return (
-    <main id="conteudo" className={className}>
+    <main id="conteudo" tabIndex={-1} className={className}>
       {children}
     </main>
   );

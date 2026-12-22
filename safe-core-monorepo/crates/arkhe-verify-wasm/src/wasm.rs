@@ -1200,6 +1200,67 @@ mod tests {
             &bad_records_json,
             legacy_policy
         ));
+
+        // 3. `verify_mmr_consistency` (parse único) e `mmr_root_hex` (buffer reutilizado).
+        let raw_leaves: &[&[u8]] = &[b"alpha", b"", b"gamma", b"delta", b"epsilon"];
+        let mut expected_mmr = arkhe_mmr::Mmr::new();
+        let mut root_3_hex = String::new();
+        for (idx, leaf) in raw_leaves.iter().enumerate() {
+            expected_mmr.append_bytes(leaf);
+            if idx == 2 {
+                root_3_hex = encode_hex(&expected_mmr.root());
+            }
+        }
+        let root_5_hex = encode_hex(&expected_mmr.root());
+        let leaves_json = serde_json::json!([
+            encode_hex(raw_leaves[0]),
+            "",
+            format!("0x{}", encode_hex(raw_leaves[2])),
+            encode_hex(raw_leaves[3]).to_uppercase(),
+            encode_hex(raw_leaves[4]),
+        ])
+        .to_string();
+        assert_eq!(mmr_root_hex(&leaves_json), root_5_hex);
+        assert_eq!(
+            mmr_root_hex("[]"),
+            encode_hex(&arkhe_mmr::Mmr::new().root())
+        );
+        assert_eq!(mmr_root_hex("não é json"), "");
+        assert_eq!(mmr_root_hex("[\"abc\"]"), "");
+        assert_eq!(mmr_root_hex("[\"zz\"]"), "");
+
+        let consistency = expected_mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
+        let consistency_json = serde_json::to_string(&consistency).expect("serializa");
+        assert!(verify_mmr_consistency(
+            3,
+            5,
+            &root_3_hex,
+            &root_5_hex,
+            &consistency_json
+        ));
+        assert!(!verify_mmr_consistency(
+            2,
+            5,
+            &root_3_hex,
+            &root_5_hex,
+            &consistency_json
+        ));
+        assert!(!verify_mmr_consistency(
+            3,
+            5,
+            &root_3_hex,
+            &"00".repeat(32),
+            &consistency_json
+        ));
+        assert!(!verify_mmr_consistency(
+            3,
+            5,
+            &root_3_hex,
+            &root_5_hex,
+            "not-json"
+        ));
     }
 
     #[cfg(feature = "extended-wasm-api")]

@@ -429,6 +429,7 @@ mod tests {
         let cons = mmr
             .generate_consistency_proof(3)
             .expect("consistency proof");
+        let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(
             verify_mmr_consistency_parsed(&cons, &hex::encode(root_3), &hex::encode(root_7))
                 .is_ok()
@@ -437,8 +438,15 @@ mod tests {
             verify_mmr_consistency_parsed(&cons, &hex::encode(root_7), &hex::encode(root_7))
                 .is_err()
         );
+        let mut bad_root_7 = root_7;
+        bad_root_7[0] ^= 0xFF;
+        assert!(verify_mmr_consistency_parsed(
+            &cons,
+            &hex::encode(root_3),
+            &hex::encode(bad_root_7)
+        )
+        .is_err());
         assert!(verify_mmr_consistency_parsed(&cons, "not-hex", &hex::encode(root_7)).is_err());
-        let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),
             &hex::encode(root_7),

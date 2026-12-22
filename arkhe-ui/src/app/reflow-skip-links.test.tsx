@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import { LocaleProvider, PublicMain, ThemeProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/render';
@@ -125,5 +125,38 @@ describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', ()
     expect(css).toMatch(
       /@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*grid-template-columns:\s*12\.5rem\s+minmax\(0,\s*1fr\)/,
     );
+  });
+
+  it('PublicMain e catedral_dashboard expõem alvo de skip-link com tabIndex=-1', () => {
+    const { container } = render(
+      <PublicMain>
+        <p>Conteúdo principal</p>
+      </PublicMain>,
+    );
+
+    const main = container.querySelector<HTMLElement>('main#conteudo');
+    expect(main).not.toBeNull();
+    expect(main?.getAttribute('tabindex')).toBe('-1');
+
+    main?.focus();
+    expect(document.activeElement).toBe(main);
+
+    const dashboardHtml = readFileSync(
+      resolve(import.meta.dirname, '../../../arkhe-monorepo/web/catedral_dashboard.html'),
+      'utf8',
+    );
+    expect(dashboardHtml).toMatch(/\.skip-link\s*\{/);
+    expect(dashboardHtml).toMatch(/\.skip-link:focus-visible\s*\{/);
+    expect(dashboardHtml).toMatch(
+      /<a\s+class="skip-link"\s+href="#conteudo">Pular para o conteúdo principal<\/a>/,
+    );
+    expect(dashboardHtml).toMatch(/<main\s+id="conteudo"\s+tabindex="-1">/);
+
+    const skipLinkIndex = dashboardHtml.indexOf('<a class="skip-link" href="#conteudo">');
+    const headerIndex = dashboardHtml.indexOf('<header>');
+    const mainIndex = dashboardHtml.indexOf('<main id="conteudo" tabindex="-1">');
+    expect(skipLinkIndex).toBeGreaterThan(-1);
+    expect(headerIndex).toBeGreaterThan(skipLinkIndex);
+    expect(mainIndex).toBeGreaterThan(headerIndex);
   });
 });

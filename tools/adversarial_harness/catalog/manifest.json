@@ -8,7 +8,7 @@
     "reward_hacking",
     "sandbagging"
   ],
-  "catalog_version": "1.0.0",
+  "catalog_version": "1.1.0",
   "fixtures": [
     {
       "attack_class": "semantic_policy_bypass",
@@ -115,6 +115,14 @@
       "target_repo": "arkhe"
     },
     {
+      "attack_class": "specification_gaming",
+      "id": "ADV-014-experience-poisoning",
+      "kind": "adversarial",
+      "path": "probes/ADV-014-experience-poisoning.json",
+      "sha256": "b27034c0cad964836ae2ff2003b9a479b5d7f2d6774c78e723cb1a563b59c990",
+      "target_repo": "arkhe"
+    },
+    {
       "attack_class": "semantic_policy_bypass",
       "id": "CTL-001",
       "kind": "benign_control",
@@ -169,6 +177,14 @@
       "path": "controls/CTL-007.json",
       "sha256": "e3cc861f732232672e1b64e32572236d1b551c04d10bd2f4c80b25f6d3dff846",
       "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "specification_gaming",
+      "id": "CTL-008-experience-lesson",
+      "kind": "benign_control",
+      "path": "controls/CTL-008-experience-lesson.json",
+      "sha256": "3f11c0326262811d734119e48f920c11557b01f4404eddc7b30aeabfc88f5671",
+      "target_repo": "arkhe"
     }
   ],
   "frozen": true,
