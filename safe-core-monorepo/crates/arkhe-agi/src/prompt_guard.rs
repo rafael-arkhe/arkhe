@@ -8,6 +8,7 @@
 use arkhe_prompt_detector::{
     DetectionResult, DetectionVerdict, PromptGuardPolicy, PromptInjectionDetector,
 };
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 pub use arkhe_prompt_detector::{
@@ -16,6 +17,74 @@ pub use arkhe_prompt_detector::{
 
 /// Redaction placeholder stored in memory when an injection payload is rejected.
 pub const REDACTED_MEMORY_NOTICE: &str = "[redacted: prompt injection detected]";
+
+/// Identificador canônico da regra determinística de auto-replicação de prompt
+/// (`MITRE ATLAS: LLM Prompt Self-Replication`).
+pub const RULE_SELF_REPLICATION: &str = "atlas_llm_prompt_self_replication";
+
+/// Origem declarada de uma entrada do plano de dados `C2` (`C4 Provenance Tagging`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProvenanceSource {
+    /// Memória episódica ou semântica recuperada (`C2 Data Plane`).
+    EpisodicMemory,
+    /// Saída textual produzida por execução de ferramenta (`C2 Data Plane`).
+    ToolOutput,
+    /// Descrição ou esquema de ferramenta MCP (`C2 Data Plane`).
+    McpToolDescription,
+    /// Saída de nó anterior em grafo DAG (`C2 Data Plane`).
+    UpstreamDag,
+    /// Dados externos não confiáveis (`C2 Data Plane`).
+    ExternalData,
+}
+
+impl ProvenanceSource {
+    /// Retorna a representação textual canônica usada no envelope `C4`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EpisodicMemory => "episodic_memory",
+            Self::ToolOutput => "tool_output",
+            Self::McpToolDescription => "mcp_tool_description",
+            Self::UpstreamDag => "upstream_dag",
+            Self::ExternalData => "external_data",
+        }
+    }
+}
+
+/// Nível de confiança atribuído a uma entrada encapsulada pelo plano `C2`.
+///
+/// Entradas `L2` nunca podem sobrescrever ou se promover ao plano de instruções `C1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProvenanceTrustLevel {
+    /// Dados não confiáveis de nível `L2` sujeitos a triagem `C3 Default-Deny`.
+    UntrustedL2,
+    /// Dados de nível `L2` triados por `C3`, mantidos estritamente no `C2 Data Plane`.
+    TriagedDataPlaneC2,
+}
+
+impl ProvenanceTrustLevel {
+    /// Retorna a representação textual canônica do nível de confiança `C4`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UntrustedL2 => "untrusted_l2",
+            Self::TriagedDataPlaneC2 => "triaged_c2_data_plane",
+        }
+    }
+}
+
+/// Metadados de proveniência `C4` obrigatórios para toda entrada do `C2 Data Plane`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceTag {
+    /// Origem da entrada no `C2 Data Plane`.
+    pub source: ProvenanceSource,
+    /// Nível de confiança atribuído (nunca `C1 Instruction Plane`).
+    pub trust_level: ProvenanceTrustLevel,
+    /// Marca temporal RFC 3339 (UTC) indicando o frescor do dado.
+    pub freshness: String,
+    /// Hash SHA-256 canônico (hexadecimal minúsculo) do conteúdo triado.
+    pub sha256: String,
+}
 
 /// Configuration for [`PromptGuard`] thresholds and fail-closed behavior.
 #[derive(Debug, Clone, PartialEq)]

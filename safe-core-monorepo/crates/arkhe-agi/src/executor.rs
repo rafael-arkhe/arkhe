@@ -35,11 +35,217 @@
 //! the one that rejects a call without one, as
 //! [`FetchUrlTool`] does with [`ToolError::InvalidArguments`].
 
+use crate::prompt_guard::ProvenanceTag;
 use arkhe_inference::{ToolCall, ToolDefinition};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+
+/// Estágios da cadeia de gates do RING 2 (`G0–G6` e `G5.5 Shadow Evaluation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GateStage {
+    /// Entrada canônica do pipeline de gates (`G0`).
+    G0,
+    /// Verificação de pinagem de ferramenta e controle de acesso (`G1`).
+    G1,
+    /// Validação estrutural de argumentos e política (`G2`).
+    G2,
+    /// Plano de segurança independente (`G3 SafetyPlane`).
+    G3SafetyPlane,
+    /// Verificação de orçamento e limites operacionais (`G4`).
+    G4,
+    /// Inspeção de descrição e triagem de esquema MCP (`G5`).
+    G5,
+    /// Avaliação em sombra antes do commit (`G5.5 Shadow Evaluation`).
+    G5_5ShadowEval,
+    /// Gate final de emissão de recibo (`G6`).
+    G6,
+}
+
+/// Assinatura individual de um estágio na cadeia `G1–G6` do recibo `R0`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateSignature {
+    /// Estágio que emitiu esta assinatura.
+    pub stage: GateStage,
+    /// Identificador do assinante (ex.: `g3:safety-plane-independent`).
+    pub signer_id: String,
+    /// Digest/assinatura hexadecimal vinculada ao payload e às épocas duplas.
+    pub signature_hex: String,
+}
+
+/// Atestação dual-TEE de `MTACE -> {H4, FS}` no RING 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DualTeeAttestation {
+    /// Identificador da raiz `MTACE`.
+    pub mtace_root_id: String,
+    /// Medição criptográfica do enclave `H4`.
+    pub h4_enclave_measurement: String,
+    /// Medição criptográfica do substrato de finalidade `FS`.
+    pub fs_enclave_measurement: String,
+    /// Indica se ambos os enclaves (`H4` e `FS`) foram atestados com sucesso.
+    pub dual_tee_verified: bool,
+}
+
+/// Vínculo de ancoragem formal `V0 -> H5` condicionado ao gate `GOV4` (RING 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormalAnchorBinding {
+    /// Hash da prova formal Lean 4 (`V0`) para o `ActionGate`.
+    pub v0_proof_hash: String,
+    /// Identificador do gate de governança `GOV4`.
+    pub gov4_gate_id: String,
+    /// Digest gravado na âncora imutável `H5`.
+    pub h5_anchor_digest: String,
+    /// Indica se a ancoragem `V0 -> H5` está ativa e verificada.
+    pub anchored: bool,
+}
+
+/// Estado do ciclo de vida de um handle no protocolo `H5 <-> FS`.
+///
+/// Previne replay e duplicação de efeitos ao exigir transição atômica
+/// `InFlight -> Consumed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandleLifecycleState {
+    /// Handle admitido em execução no `FS`, ainda não finalizado.
+    InFlight,
+    /// Handle consumido e ancorado em `H5` e `V1`; qualquer reutilização dispara `R6`.
+    Consumed,
+}
+
+/// Níveis de contenção do RING 3 (`L0–L5`) com downgrade controlado `L2 -> L1 -> L0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Ring3Level {
+    /// Operação nominal.
+    L0,
+    /// Alerta monitorado (etapa intermediária do downgrade `L2 -> L1 -> L0`).
+    L1,
+    /// Restrição elevada ativa após incidente reconciliável.
+    L2,
+    /// Contenção reforçada com bloqueio preventivo de ações sensíveis.
+    L3,
+    /// Encaminhamento obrigatório para o caminho canônico `L4 -> RING 6 (R1–R7)`.
+    L4,
+    /// Bloqueio severo (`TW4/TW5 severe -> L5` ou duplicação `FS -> R6 -> H5 + L5 + V1`).
+    L5,
+}
+
+/// Estado de reconciliação no caminho canônico único `L4 -> RING 6 (R1–R7)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReconciliationStatus {
+    /// `R1`: Efeito confirmado e ancorado simultaneamente em `H5` e `V1`.
+    R1Effectuated {
+        /// Identificador do handle consumido.
+        handle_id: String,
+        /// Digest de ancoragem em `H5`.
+        h5_anchor: String,
+    },
+    /// `R2`: Estado incerto aguardando confirmação ou recibo tardio em `V1`.
+    R2Uncertain {
+        /// Identificador do handle em reconciliação.
+        handle_id: String,
+    },
+    /// `R3 -> G0`: Reentrada obrigatória pelo gate `G0`.
+    R3ReenterG0 {
+        /// Identificador do handle reencaminhado a `G0`.
+        handle_id: String,
+    },
+    /// `R4 -> G0`: Reentrada obrigatória pelo gate `G0` autorizada por `GOV2` em canal separado.
+    R4Gov2AuthorizedReenterG0 {
+        /// Identificador do handle reencaminhado a `G0`.
+        handle_id: String,
+        /// Identificador do mandato `GOV2` que autorizou `R4`.
+        gov2_mandate_id: String,
+    },
+    /// `R5`: Retentativa bloqueada; deve seguir exclusivamente para `R3` ou `R4`.
+    R5RetryBlocked {
+        /// Identificador do handle com retentativa bloqueada.
+        handle_id: String,
+        /// Rota canônica permitida (`"R3"` ou `"R4"`).
+        next_route: String,
+    },
+    /// `FS -> R6 -> H5 + L5 + V1`: Handle já consumido ou duplicação confirmada.
+    R6DuplicateConfirmed {
+        /// Identificador do handle duplicado/reproduzido.
+        handle_id: String,
+        /// Nível de contenção escalado (sempre [`Ring3Level::L5`]).
+        escalated_level: Ring3Level,
+        /// Indica gravação na âncora imutável `H5`.
+        h5_logged: bool,
+        /// Indica gravação na réplica de auditoria `V1`.
+        v1_logged: bool,
+    },
+    /// `V1 -> R7 -> R1 + V1`: Recibo tardio reclassifica `UNCERTAIN -> EFFECTUATED`.
+    R7LateReceiptReclassified {
+        /// Identificador do handle reclassificado.
+        handle_id: String,
+        /// Estado final após reclassificação (`"EFFECTUATED"`).
+        reclassified_to: String,
+        /// Indica gravação da reclassificação em `V1`.
+        v1_logged: bool,
+    },
+}
+
+/// Esquema de ferramenta fixado criptograficamente no registro (`GOV3`/`GOV1`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PinnedToolSchema {
+    /// Nome canônico da ferramenta.
+    pub name: String,
+    /// Definição original capturada no momento do registro.
+    pub definition: ToolDefinition,
+    /// SHA-256 canônico (hexadecimal minúsculo) da definição serializada.
+    pub canonical_sha256: String,
+    /// Tag de proveniência `C4` associada à descrição da ferramenta.
+    pub provenance: ProvenanceTag,
+    /// Época de política `GOV1` vigente no registro.
+    pub policy_epoch: u64,
+    /// Época independente do `G3 SafetyPlane` vigente no registro.
+    pub safety_plane_epoch: u64,
+}
+
+/// Recibo assinado `R0` carregando a cadeia completa `G1–G6` (incluindo
+/// assinatura independente de `G3 SafetyPlane`), dual-epoch, atestação
+/// `MTACE -> {H4, FS}` e ancoragem formal `V0 -> H5` vinculada a `GOV4`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceiptSignatureChain {
+    /// Identificador único do handle de execução.
+    pub handle_id: String,
+    /// Nome da ferramenta autorizada.
+    pub tool_name: String,
+    /// SHA-256 canônico fixado do esquema da ferramenta.
+    pub tool_schema_sha256: String,
+    /// Época de política `GOV1`.
+    pub policy_epoch: u64,
+    /// Época independente do `G3 SafetyPlane`.
+    pub safety_plane_epoch: u64,
+    /// Cadeia completa de assinaturas `G1–G6` (incluindo `G3SafetyPlane` e `G5_5ShadowEval`).
+    pub signatures: Vec<GateSignature>,
+    /// Atestação dual-TEE `MTACE -> {H4, FS}`.
+    pub mtace_attestation: DualTeeAttestation,
+    /// Ancoragem formal `V0 -> H5` vinculada a `GOV4`.
+    pub v0_formal_anchor: FormalAnchorBinding,
+    /// Estado de ciclo de vida do handle no protocolo `H5 <-> FS`.
+    pub handle_state: HandleLifecycleState,
+}
+
+/// Substrato de finalidade `FS` em dual-TEE `H4` responsável por verificar
+/// `R0` contra `GOV1`, manter `H5 <-> FS` (`InFlight`/`Consumed`) e gravar
+/// simultaneamente em `H5` e `V1`.
+#[derive(Debug, Clone)]
+pub struct FinalitySubstrate {
+    /// Época de política `GOV1` esperada.
+    pub expected_policy_epoch: u64,
+    /// Época do `G3 SafetyPlane` esperada.
+    pub expected_safety_plane_epoch: u64,
+    /// Tabela de ciclo de vida de handles (`H5 <-> FS`).
+    pub handles: HashMap<String, HandleLifecycleState>,
+    /// Registros gravados na âncora imutável `H5`.
+    pub h5_anchors: Vec<String>,
+    /// Registros gravados na réplica de auditoria `V1`.
+    pub v1_replica: Vec<String>,
+}
 
 /// How long one [`FetchUrlTool`] fetch may take before it is abandoned.
 ///
@@ -163,6 +369,32 @@ pub enum ToolError {
         /// The tool's name.
         tool: String,
         /// What went wrong, including whatever the underlying library said.
+        reason: String,
+    },
+
+    /// A definição em runtime da ferramenta divergiu do SHA-256 canônico fixado
+    /// no registro (`MCP Tool Rug Pull`), falhando fechado em `G1`/`G5`.
+    #[error(
+        "tool `{tool}` schema pin mismatch (G1/G5 fail-closed): expected {expected_sha256}, got {actual_sha256}"
+    )]
+    SchemaPinMismatch {
+        /// Nome da ferramenta cuja definição foi mutada em runtime.
+        tool: String,
+        /// SHA-256 canônico fixado no registro (`GOV3`/`GOV1`).
+        expected_sha256: String,
+        /// SHA-256 canônico observado em runtime.
+        actual_sha256: String,
+    },
+
+    /// A definição ou execução da ferramenta foi rejeitada por política de
+    /// controle de acesso ou triagem `C3`/`G1`/`G5`.
+    #[error("tool `{tool}` rejected at {gate}: {reason}")]
+    PolicyRejected {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Gate responsável pela rejeição fail-closed (ex.: `"G1/G5"`).
+        gate: &'static str,
+        /// Motivo determinístico da rejeição.
         reason: String,
     },
 }

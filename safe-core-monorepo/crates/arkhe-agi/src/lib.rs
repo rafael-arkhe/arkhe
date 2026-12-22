@@ -23,8 +23,15 @@ pub mod workflow;
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
 pub use browser_dom::{BrowserAction, BrowserDomTool, BrowserObservation, DomainAllowlistPolicy};
 pub use compliance::NoUnredactedCpf;
-pub use coordinator::{AgiConfig, AgiCoordinator};
-pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
+pub use coordinator::{
+    AgiConfig, AgiCoordinator, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
+    GOV2_MANDATE_ISSUER,
+};
+pub use executor::{
+    DualTeeAttestation, FetchUrlTool, FinalitySubstrate, FormalAnchorBinding, GateSignature,
+    GateStage, HandleLifecycleState, PinnedToolSchema, ReceiptSignatureChain, ReconciliationStatus,
+    Ring3Level, Tool, ToolError, ToolRegistry,
+};
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};
 pub use memory::{
@@ -35,7 +42,10 @@ pub use planner::{
     decompose, GraphPlanner, LlmTaskPlanner, Plan, PlanEdge, PlanError, PlanGraph, PlanNode,
     PlanNodeKind, PlanStep, SentencePlanner, TaskPlanner, DEFAULT_MAX_PLAN_NODES,
 };
-pub use prompt_guard::{PromptGuard, ScreenOutcome};
+pub use prompt_guard::{
+    PromptGuard, ProvenanceSource, ProvenanceTag, ProvenanceTrustLevel, ScreenOutcome,
+    RULE_SELF_REPLICATION,
+};
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};

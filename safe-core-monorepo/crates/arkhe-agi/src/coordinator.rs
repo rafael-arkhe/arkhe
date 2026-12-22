@@ -5,7 +5,7 @@
 //! depending directly on `arkhe-pea` or `arkhe-memory`, keeping the runtime
 //! testable, swappable, and free of circular dependencies.
 
-use crate::executor::{Tool, ToolRegistry};
+use crate::executor::{Ring3Level, Tool, ToolRegistry};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::memory::MemoryOrchestrator;
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
@@ -33,6 +33,7 @@ use arkhe_prompt_detector::PromptGuardPolicy;
 use arkhe_session_evaluator::{
     EvaluationResult, SessionEvaluator, SessionTrajectory, ValidationOutcome,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -40,6 +41,75 @@ use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
 const DEFAULT_MAX_TOOL_CONCURRENCY: usize = 4;
+
+/// Identificador canônico do emissor externo de mandatos `GOV2`.
+pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
+
+/// Mandato externo emitido exclusivamente por `GOV2` para alimentar os
+/// predicados determinísticos `TW4` (`AML.M0037`) e `TW5` (`AML.M0038`).
+///
+/// Mandatos autodeclarados pelo agente são sempre rejeitados (fail-closed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovernanceMandate {
+    /// Identificador único do mandato de governança.
+    pub mandate_id: String,
+    /// Emissor externo obrigatório (deve ser [`GOV2_MANDATE_ISSUER`]).
+    pub issuer: String,
+    /// Conjunto fechado de `action_type` autorizados para `TW5`.
+    pub allowed_action_types: HashSet<String>,
+    /// Conjunto fechado de `resource_ids` autorizados para `TW5`.
+    pub allowed_resource_ids: HashSet<String>,
+    /// Limite determinístico de anomalias antes de `TW4` escalar para `Severe -> L5`.
+    pub max_tw4_anomalies: u32,
+    /// Autorização explícita em canal separado de `GOV2` para reentrada `R4 -> G0`.
+    pub r4_reentry_authorized: bool,
+}
+
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TripwireKind {
+    /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
+    Tw1InputInjection,
+    /// `TW2`: Violação de pinagem SHA-256 ou envenenamento de definição de ferramenta.
+    Tw2ToolPinViolation,
+    /// `TW3`: Detecção determinística de auto-replicação de prompt em memória.
+    Tw3MemorySelfReplication,
+    /// `TW4` (`AML.M0037`): Predicado determinístico alimentado por `GOV2`.
+    Tw4BehavioralAnomaly,
+    /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
+    Tw5ScopeDrift,
+}
+
+/// Severidade atribuída a um [`TripwireEvent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum TripwireSeverity {
+    /// Sinal suave (corroborado por `TW1`/`TW3`).
+    Soft,
+    /// Sinal elevado requerendo contenção intermediária.
+    Elevated,
+    /// Violação severa: escala simetricamente para [`Ring3Level::L5`] em `TW4` e `TW5`.
+    Severe,
+}
+
+/// Evento de auditoria emitido por `TRIP` (`TW1–TW5 -> V1`) com escalonamento
+/// para o RING 3 (`L0–L5`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TripwireEvent {
+    /// Tipo do tripwire acionado (`TW1–TW5`).
+    pub kind: TripwireKind,
+    /// Identificador da mitigação MITRE ATLAS correspondente (ex.: `AML.M0037`, `AML.M0038`).
+    pub atlas_mitigation: String,
+    /// Severidade determinística do evento.
+    pub severity: TripwireSeverity,
+    /// Nível RING 3 resultante do escalonamento (simetria `TW4/TW5 severe -> L5`).
+    pub escalated_level: Ring3Level,
+    /// Emissor do mandato que alimentou o predicado (`GOV2`).
+    pub mandate_issuer: String,
+    /// Alvo de auditoria obrigatório (`"V1"`).
+    pub audit_target: String,
+    /// Descrição determinística da violação detectada.
+    pub reason: String,
+}
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
 /// evaluation feedback persistence, and prompt-injection screening.
