@@ -70,18 +70,27 @@ pub fn verify_mmr_inclusion_v2_inner(
         .map_err(|e| VerifyError::InvalidInclusionProof(e.to_string()))
 }
 
+/// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` já desserializada.
+pub fn verify_mmr_consistency_parsed(
+    proof: &arkhe_mmr::ConsistencyProof,
+    old_root_hex: &str,
+    new_root_hex: &str,
+) -> Result<(), VerifyError> {
+    let old_root = decode_fixed_hex::<32>(old_root_hex)?;
+    let new_root = decode_fixed_hex::<32>(new_root_hex)?;
+    arkhe_mmr::verify_consistency_proof_checked(&old_root, &new_root, proof)
+        .map_err(|e| VerifyError::InvalidInclusionProof(e.to_string()))
+}
+
 /// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` serializada em JSON.
 pub fn verify_mmr_consistency_v2_inner(
     old_root_hex: &str,
     new_root_hex: &str,
     proof_json: &str,
 ) -> Result<(), VerifyError> {
-    let old_root = decode_fixed_hex::<32>(old_root_hex)?;
-    let new_root = decode_fixed_hex::<32>(new_root_hex)?;
     let proof: arkhe_mmr::ConsistencyProof = serde_json::from_str(proof_json)
         .map_err(|_| VerifyError::InvalidJson("prova de consistência AKG-MMR-v2".to_string()))?;
-    arkhe_mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof)
-        .map_err(|e| VerifyError::InvalidInclusionProof(e.to_string()))
+    verify_mmr_consistency_parsed(&proof, old_root_hex, new_root_hex)
 }
 
 /// Prefixo de domínio para bagging de picos MMR `.ovb` v2.
@@ -420,6 +429,15 @@ mod tests {
         let cons = mmr
             .generate_consistency_proof(3)
             .expect("consistency proof");
+        assert!(
+            verify_mmr_consistency_parsed(&cons, &hex::encode(root_3), &hex::encode(root_7))
+                .is_ok()
+        );
+        assert!(
+            verify_mmr_consistency_parsed(&cons, &hex::encode(root_7), &hex::encode(root_7))
+                .is_err()
+        );
+        assert!(verify_mmr_consistency_parsed(&cons, "not-hex", &hex::encode(root_7)).is_err());
         let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),
