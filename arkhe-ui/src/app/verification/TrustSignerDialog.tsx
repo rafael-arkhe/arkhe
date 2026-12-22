@@ -91,11 +91,16 @@ export function TrustSignerDialog({
     setErrorMessage(null);
   }, [open, activeProfile.name, activeProfile.readonly, shortFp, m]);
 
-  const handleClose = useCallback(() => {
+  const closeDialog = useCallback(() => {
     activeRunRef.current += 1;
     setSubmitting(false);
     onClose();
   }, [onClose]);
+
+  const handleClose = useCallback(() => {
+    if (submitting) return;
+    closeDialog();
+  }, [closeDialog, submitting]);
 
   useModalFocusTrap({
     open,
@@ -158,8 +163,7 @@ export function TrustSignerDialog({
         );
       }
 
-      setSubmitting(false);
-      handleClose();
+      closeDialog();
     } catch (err) {
       if (activeRunRef.current !== runId) return;
       setSubmitting(false);
@@ -204,6 +208,7 @@ export function TrustSignerDialog({
             className="ovb-recovery-modal__close"
             data-testid="btn-trust-signer-close"
             aria-label={m.closeAriaLabel}
+            disabled={submitting}
             onClick={handleClose}
           >
             <X size={18} strokeWidth={1.75} aria-hidden="true" />

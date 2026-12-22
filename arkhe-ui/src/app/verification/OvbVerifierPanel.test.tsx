@@ -1946,4 +1946,137 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     expect(polite?.textContent).toContain('Verified');
   });
+
+  it('TrustSignerDialog blocks header close button and Escape while submitting', async () => {
+    const SIGNER_PK = 'ab'.repeat(1952);
+    const SIGNER_FP = 'cd'.repeat(32);
+
+    const backing = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key: string) => backing.get(key) ?? null,
+      key: (index: number) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+    };
+
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeVerifiedReport();
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
+    });
+
+    let resolveValidation:
+      | ((value: {
+          ok: boolean;
+          keyCount: number;
+          fingerprints: string[];
+          error: string | null;
+        }) => void)
+      | null = null;
+    const validateTrustRoot = vi.fn(
+      (_json: string) =>
+        new Promise<{
+          ok: boolean;
+          keyCount: number;
+          fingerprints: string[];
+          error: string | null;
+        }>((resolve) => {
+          resolveValidation = resolve;
+        }),
+    );
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      validateTrustRoot,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-trust-signer-close-guard">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={memoryStorage}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => verifyOvbBundle.mock.calls.length >= 1);
+    await flushAsync();
+    const trustBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    expect(trustBtn).not.toBeNull();
+    click(trustBtn as HTMLButtonElement);
+
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-close"]',
+    );
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-cancel"]',
+    );
+    const checkbox = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-oob-checkbox"]',
+    );
+    const confirmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-confirm"]',
+    );
+    expect(closeBtn?.disabled).toBe(false);
+    expect(cancelBtn?.disabled).toBe(false);
+
+    // Check out-of-band confirmation and start async trust-root validation.
+    click(checkbox as HTMLInputElement);
+    click(confirmBtn as HTMLButtonElement);
+
+    // While submitting, both header close and cancel buttons are disabled and Escape cannot close.
+    expect(validateTrustRoot).toHaveBeenCalledTimes(1);
+    expect(closeBtn?.disabled).toBe(true);
+    expect(cancelBtn?.disabled).toBe(true);
+
+    click(closeBtn as HTMLButtonElement);
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).not.toBeNull();
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).not.toBeNull();
+
+    // Resolving validation closes the dialog cleanly and completes re-verification.
+    await act(async () => {
+      resolveValidation?.({ ok: true, keyCount: 1, fingerprints: [], error: null });
+      await Promise.resolve();
+    });
+    await flushAsync();
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+  });
 });
