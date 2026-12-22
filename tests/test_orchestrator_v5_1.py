@@ -18,6 +18,7 @@ from cathedral_v5_1 import (
     LoraAdapter,
     LoraConfig,
     LoRAFineTuner1098,
+    LoRAFineTunerUnavailableError,
     LoRAFineTuningUnavailableError,
     SafetyKernelGate,
     SafetyKernelUnavailableError,
@@ -257,6 +258,40 @@ class TestLoRAFineTuner1098:
             tuner.train(a, "dataset.json")
         assert a.train_loss is None
         assert a.train_steps == 0
+
+    def test_lora_finetuner_fails_closed_instead_of_silent_simulation(self, monkeypatch):
+        """LoRAFineTuner1098.train() falha fechado quando torch/peft estão ausentes (sem fallback SIMULATED)."""
+        assert not hasattr(LoRAFineTuner1098, "_train_simulated")
+        tuner = LoRAFineTuner1098()
+        tuner._peft_available = False
+        a = tuner.create_adapter("model.gguf")
+        with pytest.raises(LoRAFineTunerUnavailableError, match="FAIL_CLOSED"):
+            tuner.train(a, "dataset.json")
+        assert a.train_loss is None
+        assert a.train_steps == 0
+
+        # Quando dependências reais estão disponíveis, delega exclusivamente a _train_real()
+        called = {}
+
+        def _fake_real(adapter, dataset_path, num_epochs, batch_size, learning_rate):
+            called["args"] = (
+                adapter.adapter_id,
+                dataset_path,
+                num_epochs,
+                batch_size,
+                learning_rate,
+            )
+            adapter.train_loss = 0.42
+            adapter.train_steps = 12
+            return {"status": "TRAINED", "loss": 0.42, "steps": 12}
+
+        tuner._peft_available = True
+        monkeypatch.setattr(tuner, "_train_real", _fake_real)
+        res = tuner.train(a, "dataset.json", num_epochs=2, batch_size=8, learning_rate=1e-4)
+        assert res["status"] == "TRAINED"
+        assert called["args"] == (a.adapter_id, "dataset.json", 2, 8, 1e-4)
+        assert a.train_loss == pytest.approx(0.42)
+        assert a.train_steps == 12
 
     def test_get_telemetry(self):
         tuner = LoRAFineTuner1098()

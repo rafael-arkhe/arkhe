@@ -524,12 +524,24 @@ class LoRAFineTuningUnavailableError(RuntimeError):
     """Levantado quando o backend real de fine-tuning LoRA/PEFT não está disponível (fail-closed)."""
 
 
+LoRAFineTunerUnavailableError = LoRAFineTuningUnavailableError
+
+
 class LoRAFineTuner1098:
     SEAL = "LORA-FINETUNER-1098-v1.0.0-2026-06-08"
 
     def __init__(self):
         self.adapters: list[LoraAdapter] = []
-        self._peft_available = False
+        self._peft_available = self._check_peft_dependencies()
+
+    @staticmethod
+    def _check_peft_dependencies() -> bool:
+        import importlib.util
+
+        return all(
+            importlib.util.find_spec(pkg) is not None
+            for pkg in ("torch", "peft", "transformers", "datasets")
+        )
 
     def create_adapter(self, model_path: str, config: LoraConfig | None = None) -> LoraAdapter:
         cfg = config or LoraConfig()
@@ -566,11 +578,16 @@ class LoRAFineTuner1098:
             ) from exc
 
     def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
-        import torch
-        from datasets import load_dataset
-        from peft import LoraConfig as PefLoraConfig
-        from peft import get_peft_model
-        from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
+        try:
+            import torch
+            from datasets import load_dataset
+            from peft import LoraConfig as PefLoraConfig
+            from peft import get_peft_model
+            from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
+        except ImportError as exc:
+            raise LoRAFineTuningUnavailableError(
+                f"FAIL_CLOSED: falha ao importar dependências reais de fine-tuning: {exc}"
+            ) from exc
 
         model = AutoModelForCausalLM.from_pretrained(
             adapter.model_path, device_map="auto", torch_dtype=torch.float16
