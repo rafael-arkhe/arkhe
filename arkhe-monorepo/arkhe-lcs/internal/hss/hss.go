@@ -158,7 +158,7 @@ type HSSStateDaemon struct {
 	maxTPS        float64
 	throttleRatio float64
 	window        time.Duration
-	events        []time.Time
+	events        timeRing
 	mu            sync.Mutex
 	admitted      atomic.Uint64
 	rejected      atomic.Uint64
@@ -173,10 +173,12 @@ func NewHSSStateDaemon(maxTPS, throttleRatio float64) *HSSStateDaemon {
 	if throttleRatio <= 0 || throttleRatio > 1 {
 		throttleRatio = 0.8
 	}
+	initialCap := int(maxTPS*throttleRatio) + 16
 	return &HSSStateDaemon{
 		maxTPS:        maxTPS,
 		throttleRatio: throttleRatio,
 		window:        time.Second,
+		events:        newTimeRing(initialCap),
 	}
 }
 
@@ -184,20 +186,9 @@ func NewHSSStateDaemon(maxTPS, throttleRatio float64) *HSSStateDaemon {
 func (d *HSSStateDaemon) AllowRequest() bool {
 	now := time.Now()
 	d.mu.Lock()
-	d.events = append(d.events, now)
-	cut := now.Add(-d.window)
-	keep := 0
-	for i, t := range d.events {
-		if !t.Before(cut) {
-			keep = i
-			break
-		}
-		if i == len(d.events)-1 {
-			keep = i
-		}
-	}
-	d.events = d.events[keep:]
-	rate := float64(len(d.events)) / d.window.Seconds()
+	d.events.TrimBefore(now.Add(-d.window))
+	d.events.Push(now)
+	rate := float64(d.events.Len()) / d.window.Seconds()
 	d.mu.Unlock()
 
 	if rate > d.maxTPS*d.throttleRatio {
@@ -225,14 +216,8 @@ func (d *HSSStateDaemon) CurrentLoad() float64 {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	cut := now.Add(-d.window)
-	n := 0
-	for _, t := range d.events {
-		if !t.Before(cut) {
-			n++
-		}
-	}
-	return float64(n) / d.window.Seconds()
+	d.events.TrimBefore(now.Add(-d.window))
+	return float64(d.events.Len()) / d.window.Seconds()
 }
 
 // CurrentIntegrity returns a [0,1] health score: 1.0 while nothing is being
@@ -255,7 +240,7 @@ type TPSMeter struct {
 	mu     sync.Mutex
 	daemon *HSSStateDaemon
 	window time.Duration
-	times  []time.Time
+	events timeRing
 }
 
 // NewTPSMeter returns a meter over the given window, driven by the daemon's
@@ -264,26 +249,42 @@ func NewTPSMeter(daemon *HSSStateDaemon, window time.Duration) *TPSMeter {
 	if window <= 0 {
 		window = time.Second
 	}
-	return &TPSMeter{daemon: daemon, window: window}
+	initialCap := defaultTimeRingCap
+	if daemon != nil {
+		initialCap = int(daemon.maxTPS*window.Seconds()) + 16
+	}
+	return &TPSMeter{
+		daemon: daemon,
+		window: window,
+		events: newTimeRing(initialCap),
+	}
 }
 
 // Tick records one transaction at the current time.
 func (m *TPSMeter) Tick() {
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.times = append(m.times, time.Now())
+	m.events.TrimBefore(now.Add(-m.window))
+	m.events.Push(now)
 }
 
 // Run periodically trims the sliding window while ctx is active.
 func (m *TPSMeter) Run(ctx context.Context) {
-	ticker := time.NewTicker(m.window / 4)
+	interval := m.window / 4
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			m.trim(now)
+			m.mu.Lock()
+			m.events.TrimBefore(now.Add(-m.window))
+			m.mu.Unlock()
 		}
 	}
 }
@@ -292,26 +293,14 @@ func (m *TPSMeter) Run(ctx context.Context) {
 func (m *TPSMeter) Rate(now time.Time) float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.trim(now)
-	return float64(len(m.times)) / m.window.Seconds()
+	m.events.TrimBefore(now.Add(-m.window))
+	return float64(m.events.Len()) / m.window.Seconds()
 }
 
 // Inc records one transaction at time now.
 func (m *TPSMeter) Inc(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.times = append(m.times, now)
-	m.trim(now)
-}
-
-func (m *TPSMeter) trim(now time.Time) {
-	cut := now.Add(-m.window)
-	keep := len(m.times)
-	for i, t := range m.times {
-		if !t.Before(cut) {
-			keep = i
-			break
-		}
-	}
-	m.times = m.times[keep:]
+	m.events.TrimBefore(now.Add(-m.window))
+	m.events.Push(now)
 }

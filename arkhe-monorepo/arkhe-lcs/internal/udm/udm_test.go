@@ -1,13 +1,18 @@
 package udm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/subid"
@@ -235,5 +240,218 @@ func TestBridgeFallbackClampsAuthVectors(t *testing.T) {
 	}
 	if vecs[0].Source != "local-fallback" {
 		t.Errorf("source: got %q, want %q", vecs[0].Source, "local-fallback")
+	}
+}
+
+func TestHTTP2ClientTransportPoolDefaultsAndOverride(t *testing.T) {
+	c := NewHTTP2("https://udm.example.invalid")
+	tr, ok := c.hc.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("expected cloned *http.Transport, got %T", c.hc.Transport)
+	}
+	if tr == http.DefaultTransport {
+		t.Fatal("expected cloned transport, got shared http.DefaultTransport")
+	}
+	if tr.MaxIdleConns != defaultHTTP2MaxIdleConns {
+		t.Errorf("MaxIdleConns = %d, want %d", tr.MaxIdleConns, defaultHTTP2MaxIdleConns)
+	}
+	if tr.MaxIdleConnsPerHost != defaultHTTP2MaxIdleConnsPerHost {
+		t.Errorf("MaxIdleConnsPerHost = %d, want %d", tr.MaxIdleConnsPerHost, defaultHTTP2MaxIdleConnsPerHost)
+	}
+	if tr.IdleConnTimeout != defaultHTTP2IdleConnTimeout {
+		t.Errorf("IdleConnTimeout = %v, want %v", tr.IdleConnTimeout, defaultHTTP2IdleConnTimeout)
+	}
+	if !tr.ForceAttemptHTTP2 {
+		t.Error("expected ForceAttemptHTTP2 = true")
+	}
+
+	custom := NewHTTP2("https://udm.example.invalid", WithHTTP2TransportConfig(HTTP2TransportConfig{
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     45 * time.Second,
+	}))
+	trCustom := custom.hc.Transport.(*http.Transport)
+	if trCustom.MaxIdleConns != 256 || trCustom.MaxIdleConnsPerHost != 32 || trCustom.IdleConnTimeout != 45*time.Second {
+		t.Errorf("unexpected custom transport pool config: %+v", trCustom)
+	}
+}
+
+func TestHTTP2ClientConcurrentNoTimeoutRaceAndKeepAliveReuse(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/nudm-sdm/v1/imsi-001010000000001/am-data":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nssai": map[string]any{
+					"defaultSliceList": []map[string]any{
+						{"snssai": map[string]string{"sst": "1", "sd": "010203"}},
+					},
+				},
+			})
+		case "/nudm-ueau/v1/imsi-001010000000001/security-information/generate-auth-data":
+			_, _ = w.Write([]byte(`{"authVectors":[{"rand":"r1"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+		}
+	}))
+	defer ts.Close()
+
+	c := NewHTTP2(ts.URL, WithHTTP2Timeout(2*time.Second))
+	if c.hc.Timeout != 0 {
+		t.Fatalf("expected hc.Timeout to remain 0 (timeout managed via context), got %v", c.hc.Timeout)
+	}
+
+	var reused atomic.Int32
+	traceCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			if info.Reused {
+				reused.Add(1)
+			}
+		},
+	})
+
+	const workers = 12
+	const iters = 10
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iters*2)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				if _, err := c.GetSubscriberData(traceCtx, "001010000000001"); err != nil {
+					errCh <- err
+				}
+				if _, err := c.AuthenticationInformation(traceCtx, "001010000000001", "5g:mnc001.mcc001", 1); err != nil {
+					errCh <- err
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("concurrent request failed: %v", err)
+	}
+	if c.hc.Timeout != 0 {
+		t.Errorf("hc.Timeout was mutated to %v; must remain immutable", c.hc.Timeout)
+	}
+	if reused.Load() == 0 {
+		t.Error("expected keep-alive connection reuse across drained responses, got 0 reused connections")
+	}
+}
+
+func TestHTTP2ClientContextTimeoutAppliedToBothEndpoints(t *testing.T) {
+	block := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(block)
+		ts.Close()
+	}()
+
+	c := NewHTTP2(ts.URL, WithHTTP2Timeout(40*time.Millisecond))
+
+	if _, err := c.GetSubscriberData(context.Background(), "001010000000001"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("GetSubscriberData timeout: got %v, want ErrUnavailable", err)
+	}
+	if _, err := c.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("AuthenticationInformation timeout: got %v, want ErrUnavailable", err)
+	}
+	if c.hc.Timeout != 0 {
+		t.Errorf("hc.Timeout mutated to %v", c.hc.Timeout)
+	}
+}
+
+type trackingBody struct {
+	r      *bytes.Reader
+	readN  int
+	closed bool
+}
+
+func (b *trackingBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.readN += n
+	return n, err
+}
+
+func (b *trackingBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestHTTP2ClientDrainsAndLimitsResponseBody(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		payload  []byte
+		wantRead int
+		callAuth bool
+	}{
+		{
+			name:     "404 error body drained",
+			status:   http.StatusNotFound,
+			payload:  bytes.Repeat([]byte("e"), 512),
+			wantRead: 512,
+		},
+		{
+			name:     "500 large error body capped at 4096 bytes",
+			status:   http.StatusInternalServerError,
+			payload:  bytes.Repeat([]byte("x"), 10000),
+			wantRead: http2MaxDrainBytes,
+		},
+		{
+			name:     "auth 200 body drained",
+			status:   http.StatusOK,
+			payload:  bytes.Repeat([]byte("a"), 256),
+			wantRead: 256,
+			callAuth: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tb := &trackingBody{r: bytes.NewReader(tc.payload)}
+			hc := &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: tc.status,
+						Body:       tb,
+						Header:     make(http.Header),
+					}, nil
+				}),
+			}
+			c := NewHTTP2("https://udm.example.invalid", WithHTTP2Client(hc))
+			if tc.callAuth {
+				if _, err := c.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1); err != nil {
+					t.Fatalf("AuthenticationInformation: %v", err)
+				}
+			} else {
+				_, _ = c.GetSubscriberData(context.Background(), "001010000000001")
+			}
+			if !tb.closed {
+				t.Error("expected response body to be closed")
+			}
+			if tb.readN != tc.wantRead {
+				t.Errorf("drained bytes = %d, want %d", tb.readN, tc.wantRead)
+			}
+			// Verify unread bytes remain if payload exceeded drain cap.
+			if len(tc.payload) > http2MaxDrainBytes {
+				if rem := tb.r.Len(); rem != len(tc.payload)-http2MaxDrainBytes {
+					t.Errorf("remaining unread bytes = %d, want %d", rem, len(tc.payload)-http2MaxDrainBytes)
+				}
+			} else if _, err := tb.r.ReadByte(); !errors.Is(err, io.EOF) {
+				t.Errorf("expected body to be fully drained to EOF, got err=%v", err)
+			}
+		})
 	}
 }
