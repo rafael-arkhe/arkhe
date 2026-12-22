@@ -24,8 +24,11 @@ pub use canonical_receipt::{
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{AgentMemory, InMemoryAgentMemory, MemoryEntry, MemoryLayer};
 pub use safety::{
-    verify_reward_integrity, verify_sandbagging_claim, verify_sandbagging_gap,
-    verify_specification_claim, AlwaysAllowVerifier, AlwaysRejectVerifier, RewardIntegrityClaim,
-    SafetyVerdict, SafetyVerifier, SandbaggingClaim, SpecificationClaim,
+    verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,
+    verify_sandbagging_claim, verify_sandbagging_gap, verify_specification_claim,
+    AlwaysAllowVerifier, AlwaysRejectVerifier, ExperienceClassification, ExperienceLessonEntry,
+    ExperienceLessonValidator, ExperienceRejectionCode, FailClosedExperienceValidator,
+    PairedEvidenceRef, RewardIntegrityClaim, SafetyVerdict, SafetyVerifier, SandbaggingClaim,
+    SpecificationClaim,
 };
 pub use typed_value::TypedValue;
