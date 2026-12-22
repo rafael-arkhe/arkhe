@@ -85,7 +85,26 @@ def _run_parity(
     )
 
 
-def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) -> Path:
+def _sync_synthetic_manifest_sources(manifest_path: Path, chain_dir: Path) -> None:
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    seams = manifest_data["seams"]
+    sources = seams["sources"]
+    for source_key, entry in sources.items():
+        sol_path = chain_dir / entry["path"]
+        if sol_path.is_file():
+            entry["sha256"] = hashlib.sha256(sol_path.read_bytes()).hexdigest()
+    seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
+    seams["seams_sha256"] = hashlib.sha256(
+        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_synthetic_arkhe_chain(
+    base_dir: Path,
+    manifest: dict[str, object],
+    manifest_path: Path | None = None,
+) -> Path:
     src_dir = base_dir / "contracts" / "agievm" / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
     seams = manifest["seams"]
@@ -113,6 +132,22 @@ def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) ->
     )
     (src_dir / "SafetyPlane.sol").write_text(
         "contract SafetyPlane {\n"
+        "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
+        "        if (!triumvirateConfigured) {\n"
+        "            _checkAdmin();\n"
+        "            return;\n"
+        "        }\n"
+        "        _checkWarden();\n"
+        "        _consumeRecoveryQuorum(actionType, targetId);\n"
+        "    }\n"
+        "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
+        "        if (account == address(0)) return false;\n"
+        "        if (isWarden(account)) return true;\n"
+        "        if (domain == ContainmentDomain.EXECUTION_AND_MODEL) return account == guardianAlpha;\n"
+        "        if (domain == ContainmentDomain.PROPOSAL_AND_ATTENDANT) return account == guardianBeta;\n"
+        "        if (domain == ContainmentDomain.CONSENT_COMPLIANCE) return account == guardianGamma;\n"
+        "        return false;\n"
+        "    }\n"
         "    function isActionAllowed(bytes32 proposalHash, bytes32 modelId) public view returns (bool, bytes32) {\n"
         "        if (requireRegisteredClaim) { return (false, ReasonCodes.REJECTED_UNREGISTERED_CLAIM); }\n"
         "        if (!allowedModels[modelId]) { return (false, ReasonCodes.REJECTED_MODEL_NOT_ALLOWED); }\n"
@@ -181,6 +216,8 @@ def _write_synthetic_arkhe_chain(base_dir: Path, manifest: dict[str, object]) ->
         "    return (TaskState.VALIDATED, ('all_criteria_and_independent_evidence_verified',))\n",
         encoding="utf-8",
     )
+    if manifest_path is not None:
+        _sync_synthetic_manifest_sources(manifest_path, base_dir)
     return base_dir
 
 
@@ -334,7 +371,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
                     manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
                     chain_dir = _write_synthetic_arkhe_chain(
-                        tmp_path / "arkhe-chain", manifest_data
+                        tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
                     )
                     rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
                     rc_sol.write_text(
@@ -484,7 +521,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 self.assertIn(code, seams_codes)
 
-            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
@@ -537,6 +576,22 @@ class TestAgievmSeamsParity(unittest.TestCase):
             ag_sol = chain_dir / "contracts" / "agievm" / "src" / "ActionGate.sol"
             delegated_sp = (
                 "contract SafetyPlane {\n"
+                "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
+                "        if (!triumvirateConfigured) {\n"
+                "            _checkAdmin();\n"
+                "            return;\n"
+                "        }\n"
+                "        _checkWarden();\n"
+                "        _consumeRecoveryQuorum(actionType, targetId);\n"
+                "    }\n"
+                "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
+                "        if (account == address(0)) return false;\n"
+                "        if (isWarden(account)) return true;\n"
+                "        if (domain == ContainmentDomain.EXECUTION_AND_MODEL) return account == guardianAlpha;\n"
+                "        if (domain == ContainmentDomain.PROPOSAL_AND_ATTENDANT) return account == guardianBeta;\n"
+                "        if (domain == ContainmentDomain.CONSENT_COMPLIANCE) return account == guardianGamma;\n"
+                "        return false;\n"
+                "    }\n"
                 "    function isActionAllowed(bytes32 proposalHash, bytes32 modelId) public view returns (bool, bytes32) {\n"
                 "        return _isActionAllowed(proposalHash, modelId, bytes32(0), false);\n"
                 "    }\n"
@@ -582,6 +637,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
             )
             sp_sol.write_text(delegated_sp, encoding="utf-8")
             ag_sol.write_text(delegated_ag, encoding="utf-8")
+            _sync_synthetic_manifest_sources(manifest, chain_dir)
 
             delegated_ok = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(
@@ -662,7 +718,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
 
             ag_path = seams_dir / "ActionGate.lean"
             content = ag_path.read_text(encoding="utf-8").replace(
@@ -684,7 +742,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
 
             ag_path = seams_dir / "ActionGate.lean"
             content = ag_path.read_text(encoding="utf-8").replace(
@@ -706,7 +766,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
 
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
             rc_sol.write_text(
@@ -916,7 +978,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            chain_dir = _write_synthetic_arkhe_chain(tmp_path / "arkhe-chain", manifest_data)
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
 
             # 1. Estado canônico completo deve retornar rc=0 e zero erros na função direta.
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
@@ -1171,6 +1235,168 @@ class TestAgievmSeamsParity(unittest.TestCase):
             proc_sorry = _run_parity(manifest, seams_dir, root_module)
             self.assertEqual(proc_sorry.returncode, 1)
             self.assertIn("sorry", proc_sorry.stderr)
+
+    def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
+        """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
+        expected_manifest_sha = "35887e7afbec552c5022fbd078d7248a6bfdf9dab354c1c7c235fb8d6db34632"
+        ok_proc = _run_parity(
+            MANIFEST_PATH,
+            SEAMS_DIR,
+            ROOT_MODULE,
+            expected_sha256=expected_manifest_sha,
+        )
+        self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+        live_chain_dir = Path("/tmp/repos/arkhe-chain")
+        if (live_chain_dir / "contracts" / "agievm" / "src" / "SafetyPlane.sol").is_file():
+            live_proc = _run_parity(
+                MANIFEST_PATH,
+                SEAMS_DIR,
+                ROOT_MODULE,
+                expected_sha256=expected_manifest_sha,
+                arkhe_chain_dir=live_chain_dir,
+            )
+            self.assertEqual(live_proc.returncode, 0, msg=live_proc.stdout + live_proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
+
+            # 1. Fixture sintética sincronizada passa com --arkhe-chain-dir.
+            synth_ok = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(synth_ok.returncode, 0, msg=synth_ok.stdout + synth_ok.stderr)
+
+            sp_lean_path = seams_dir / "SafetyPlane.lean"
+            original_sp_lean = sp_lean_path.read_text(encoding="utf-8")
+
+            # 2. Remover qualquer tipo, predicado ou teorema L7 de `SafetyPlane.lean` deve falhar com rc=1.
+            l7_lean_mutations = (
+                (
+                    "inductive GuardianRole where",
+                    "inductive GuardianRoleRemoved where",
+                    "GuardianRole",
+                ),
+                (
+                    "inductive ContainmentDomain where",
+                    "inductive ContainmentDomainRemoved where",
+                    "ContainmentDomain",
+                ),
+                (
+                    "def SafetyPlane.canPerformContainment",
+                    "def SafetyPlane.canPerformContainmentRemoved",
+                    "canPerformContainment",
+                ),
+                (
+                    "def SafetyPlane.authorizeAdminOrQuorum",
+                    "def SafetyPlane.authorizeAdminOrQuorumRemoved",
+                    "authorizeAdminOrQuorum",
+                ),
+                (
+                    "theorem SafetyPlane.zero_account_cannot_perform_containment",
+                    "theorem SafetyPlane.zero_account_cannot_perform_containment_removed",
+                    "zero_account_cannot_perform_containment",
+                ),
+                (
+                    "theorem SafetyPlane.warden_can_perform_all_containment_domains",
+                    "theorem SafetyPlane.warden_can_perform_all_containment_domains_removed",
+                    "warden_can_perform_all_containment_domains",
+                ),
+                (
+                    "theorem SafetyPlane.alpha_domain_isolation",
+                    "theorem SafetyPlane.alpha_domain_isolation_removed",
+                    "alpha_domain_isolation",
+                ),
+                (
+                    "theorem SafetyPlane.beta_domain_isolation",
+                    "theorem SafetyPlane.beta_domain_isolation_removed",
+                    "beta_domain_isolation",
+                ),
+                (
+                    "theorem SafetyPlane.gamma_domain_isolation",
+                    "theorem SafetyPlane.gamma_domain_isolation_removed",
+                    "gamma_domain_isolation",
+                ),
+                (
+                    "theorem SafetyPlane.post_bootstrap_rejects_unilateral_admin",
+                    "theorem SafetyPlane.post_bootstrap_rejects_unilateral_admin_removed",
+                    "post_bootstrap_rejects_unilateral_admin",
+                ),
+                (
+                    "theorem SafetyPlane.post_bootstrap_requires_warden_and_quorum",
+                    "theorem SafetyPlane.post_bootstrap_requires_warden_and_quorum_removed",
+                    "post_bootstrap_requires_warden_and_quorum",
+                ),
+                (
+                    "theorem SafetyPlane.post_bootstrap_subquorum_rejected",
+                    "theorem SafetyPlane.post_bootstrap_subquorum_rejected_removed",
+                    "post_bootstrap_subquorum_rejected",
+                ),
+            )
+            for target, replacement, expected_err in l7_lean_mutations:
+                with self.subTest(removed_l7_lean_symbol=expected_err):
+                    mutated = original_sp_lean.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_sp_lean)
+                    sp_lean_path.write_text(mutated, encoding="utf-8")
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    sp_lean_path.write_text(original_sp_lean, encoding="utf-8")
+
+            # 3. Injetar `sorry` em uma prova L7 de `SafetyPlane.lean` deve falhar com rc=1.
+            with_sorry = original_sp_lean.replace(
+                "  simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, h_admin_not_warden]",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original_sp_lean)
+            sp_lean_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(proc_sorry.returncode, 1)
+            self.assertIn("sorry", proc_sorry.stderr)
+            sp_lean_path.write_text(original_sp_lean, encoding="utf-8")
+
+            # 4. Adulterar `seams.sources["SafetyPlane.sol"].sha256` (mesmo recalculando `seams_sha256`) deve falhar.
+            original_manifest_text = manifest.read_text(encoding="utf-8")
+            tampered_manifest = json.loads(original_manifest_text)
+            tampered_manifest["seams"]["sources"]["SafetyPlane.sol"]["sha256"] = "0" * 64
+            tampered_body = {
+                k: v for k, v in tampered_manifest["seams"].items() if k != "seams_sha256"
+            }
+            tampered_manifest["seams"]["seams_sha256"] = hashlib.sha256(
+                json.dumps(tampered_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            manifest.write_text(json.dumps(tampered_manifest, indent=2) + "\n", encoding="utf-8")
+
+            proc_digest_drift = _run_parity(
+                manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+            )
+            self.assertEqual(proc_digest_drift.returncode, 1)
+            self.assertIn("SafetyPlane.sol", proc_digest_drift.stderr)
+            self.assertIn("seams.sources", proc_digest_drift.stderr)
+            manifest.write_text(original_manifest_text, encoding="utf-8")
+
+            # 5. Remover `canPerformContainment` ou `_authorizeAdminOrQuorum` em `SafetyPlane.sol` deve falhar mesmo com digest resincronizado.
+            sp_sol_path = chain_dir / "contracts" / "agievm" / "src" / "SafetyPlane.sol"
+            original_sp_sol = sp_sol_path.read_text(encoding="utf-8")
+            for sol_fn in ("canPerformContainment", "_authorizeAdminOrQuorum"):
+                with self.subTest(removed_solidity_fn=sol_fn):
+                    mutated_sol = original_sp_sol.replace(
+                        f"function {sol_fn}", f"function {sol_fn}Removed", 1
+                    )
+                    self.assertNotEqual(mutated_sol, original_sp_sol)
+                    sp_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    _sync_synthetic_manifest_sources(manifest, chain_dir)
+                    proc_sol = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_sol.returncode, 1)
+                    self.assertIn(sol_fn, proc_sol.stderr)
+                    sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
+                    manifest.write_text(original_manifest_text, encoding="utf-8")
 
 
 if __name__ == "__main__":
