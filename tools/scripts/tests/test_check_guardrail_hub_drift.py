@@ -809,6 +809,147 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 },
             )
 
+    def test_dora_metrics_caller_drift_detected(self) -> None:
+        canonical_manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        dora_entries = [
+            entry
+            for entry in canonical_manifest.get("workflows", [])
+            if entry.get("workflow_path") == ".github/workflows/dora-metrics.yml"
+        ]
+        self.assertEqual(
+            len(dora_entries),
+            1,
+            "guardrail-hub-manifest.json must register .github/workflows/dora-metrics.yml",
+        )
+        dora_spec = dora_entries[0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(hub / ".github" / "workflows" / "reusable-dora-metrics.yml", "name: DORA v1\n")
+            _write(hub / "scripts" / "dora_metrics.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial dora workflow")
+            older_dora_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "scripts" / "dora_metrics.py", "# v2 GH_TOKEN fallback\n")
+            _git(hub, "add", "scripts/dora_metrics.py")
+            _git(hub, "commit", "-m", "update dora metrics script")
+            latest_dora_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "README.md", "unrelated docs change\n")
+            _git(hub, "add", "README.md")
+            _git(hub, "commit", "-m", "unrelated change")
+            head_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                [
+                    "rafael-arkhe/repo-dora-stale",
+                    "rafael-arkhe/repo-dora-non-sha",
+                    "rafael-arkhe/repo-dora-ref-mismatch",
+                ],
+                workflows=[dora_spec],
+            )
+
+            def _dora_caller(repo_name: str, uses_ref: str, hub_ref: str) -> str:
+                return (
+                    "name: DORA Metrics\n"
+                    "on:\n"
+                    "  workflow_dispatch:\n"
+                    "permissions:\n"
+                    "  contents: read\n"
+                    "jobs:\n"
+                    "  dora-metrics:\n"
+                    f"    name: Collect DORA Metrics ({repo_name})\n"
+                    f"    uses: {dora_spec['reusable_workflow']}@{uses_ref} # main\n"
+                    "    with:\n"
+                    f"      repositories: rafael-arkhe/{repo_name}\n"
+                    f"      hub_ref: {hub_ref}\n"
+                )
+
+            _write(
+                ws / "repo-dora-stale" / ".github" / "workflows" / "dora-metrics.yml",
+                _dora_caller("repo-dora-stale", older_dora_sha, older_dora_sha),
+            )
+            _write(
+                ws / "repo-dora-non-sha" / ".github" / "workflows" / "dora-metrics.yml",
+                _dora_caller("repo-dora-non-sha", "main", "main"),
+            )
+            _write(
+                ws / "repo-dora-ref-mismatch" / ".github" / "workflows" / "dora-metrics.yml",
+                _dora_caller("repo-dora-ref-mismatch", latest_dora_sha, older_dora_sha),
+            )
+
+            report_out = ws / "report-dora-contract.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["hub_sha"], head_sha)
+            self.assertEqual(report["workflows"][0]["required_hub_sha"], latest_dora_sha)
+            by_repo: dict[str, set[str]] = {}
+            for finding in report["findings"]:
+                by_repo.setdefault(finding["repo"], set()).add(finding["category"])
+            self.assertEqual(
+                by_repo,
+                {
+                    "rafael-arkhe/repo-dora-stale": {"hub-sha-drift"},
+                    "rafael-arkhe/repo-dora-non-sha": {"non-sha-pin"},
+                    "rafael-arkhe/repo-dora-ref-mismatch": {"hub-ref-mismatch"},
+                },
+            )
+            stale_finding = next(
+                f for f in report["findings"] if f["repo"] == "rafael-arkhe/repo-dora-stale"
+            )
+            self.assertIn("1 hub-path commit(s)", stale_finding["message"])
+            self.assertIn(latest_dora_sha, stale_finding["message"])
+
+            # Aligning all satellites to latest_dora_sha (uses + hub_ref) passes even when
+            # hub HEAD has an unrelated commit ahead of latest_dora_sha.
+            for repo_name in ("repo-dora-stale", "repo-dora-non-sha", "repo-dora-ref-mismatch"):
+                _write(
+                    ws / repo_name / ".github" / "workflows" / "dora-metrics.yml",
+                    _dora_caller(repo_name, latest_dora_sha, latest_dora_sha),
+                )
+
+            rc_ok = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+            report_ok = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report_ok["violation_count"], 0)
+            self.assertEqual(report_ok["workflows"][0]["required_hub_sha"], latest_dora_sha)
+
     def test_detects_drift_and_ref_mismatch_for_supply_chain_permissions_and_lint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
