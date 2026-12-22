@@ -39,22 +39,25 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
+use crate::browser::BrowserSandboxManager;
 use crate::tools::{
-    self, AttestationArgs, ConsistencyArgs, InclusionArgs, MlDsa65SignatureArgs, RekorSetArgs,
-    Sha256Args, SignatureArgs, SuiteSignatureArgs, ToolOutcome,
+    self, AttestationArgs, BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs,
+    BrowserNavigateArgs, BrowserSandboxConfig, ConsistencyArgs, InclusionArgs,
+    MlDsa65SignatureArgs, RekorSetArgs, Sha256Args, SignatureArgs, SuiteSignatureArgs, ToolOutcome,
 };
 
 /// O servidor MCP do Arkhe.
 ///
 /// Mantém o roteador localizado imutável em um [`Arc`] construído uma única
-/// vez na inicialização (`new` ou `with_locale`), enquanto cada ferramenta
-/// permanece uma função pura sobre os argumentos — sem sessão, cache nem
-/// acúmulo entre chamadas. Verificar duas vezes a mesma prova dá a mesma
-/// resposta, e uma chamada não pode influenciar a seguinte.
+/// vez na inicialização (`new` ou `with_locale`), enquanto as ferramentas de
+/// verificação permanecem puras sobre os argumentos e o sidecar opcional
+/// [`BrowserSandboxManager`] aplica allowlist obrigatória, limite de sessões
+/// concorrentes e expiração automática por TTL.
 #[derive(Debug, Clone)]
 pub struct ArkheMcp {
     explicit_locale: Option<Locale>,
     router: Arc<ToolRouter<Self>>,
+    browser: Arc<BrowserSandboxManager>,
 }
 
 impl Default for ArkheMcp {
@@ -70,7 +73,30 @@ impl ArkheMcp {
         Self {
             explicit_locale: None,
             router: Arc::new(Self::localized_tool_router(Locale::from_env())),
+            browser: Arc::new(BrowserSandboxManager::disabled()),
         }
+    }
+
+    /// Constrói o servidor a partir do ambiente (`ARKHE_MCP_BROWSER_ALLOWED_DOMAINS`, etc.).
+    pub fn from_env() -> Result<Self, String> {
+        let browser = match BrowserSandboxConfig::from_env()? {
+            Some(cfg) => Arc::new(BrowserSandboxManager::new(cfg)?),
+            None => Arc::new(BrowserSandboxManager::disabled()),
+        };
+        Ok(Self {
+            explicit_locale: None,
+            router: Arc::new(Self::localized_tool_router(Locale::from_env())),
+            browser,
+        })
+    }
+
+    /// Constrói um servidor com o sidecar DOM sandboxed habilitado sob `config`.
+    pub fn with_browser_config(config: BrowserSandboxConfig) -> Result<Self, String> {
+        Ok(Self {
+            explicit_locale: None,
+            router: Arc::new(Self::localized_tool_router(Locale::from_env())),
+            browser: Arc::new(BrowserSandboxManager::new(config)?),
+        })
     }
 
     /// Constrói um servidor com o roteador de ferramentas localizado uma única vez
@@ -79,6 +105,7 @@ impl ArkheMcp {
         Self {
             explicit_locale: Some(locale),
             router: Arc::new(Self::localized_tool_router(locale)),
+            browser: Arc::new(BrowserSandboxManager::disabled()),
         }
     }
 
@@ -131,6 +158,49 @@ impl ArkheMcp {
         for (tool_name, key) in descriptions {
             if let Some(route) = router.map.get_mut(tool_name) {
                 route.attr.description = Some(Cow::Borrowed(t_for(locale, key)));
+            }
+        }
+        let browser_descriptions: [(&str, &str); 4] = match locale {
+            Locale::EnUs => [
+                (
+                    "browser.navigate",
+                    "Navigates a sandboxed DOM session to an allowlisted http/https URL with anti-SSRF checks, session concurrency cap, and automatic TTL expiration.",
+                ),
+                (
+                    "browser.click",
+                    "Clicks an interactive DOM element in an active sandboxed browser session, enforcing the domain allowlist on link navigation and automatic TTL expiration.",
+                ),
+                (
+                    "browser.fill",
+                    "Fills an input or textarea field in an active sandboxed browser session before TTL expiration.",
+                ),
+                (
+                    "browser.extract_dom",
+                    "Extracts deterministic DOM text, form values, and optional selector details from an active sandboxed browser session before TTL expiration.",
+                ),
+            ],
+            Locale::PtBr | Locale::PtPt => [
+                (
+                    "browser.navigate",
+                    "Navega uma sessão DOM sandboxed para uma URL http/https na allowlist obrigatória, com proteção anti-SSRF, limite de sessões concorrentes e expiração automática por TTL.",
+                ),
+                (
+                    "browser.click",
+                    "Aciona um elemento clicável no DOM de uma sessão sandboxed ativa, impondo allowlist de domínios em links e expiração automática por TTL.",
+                ),
+                (
+                    "browser.fill",
+                    "Preenche um campo input ou textarea em uma sessão DOM sandboxed ativa antes da expiração do TTL.",
+                ),
+                (
+                    "browser.extract_dom",
+                    "Extrai texto determinístico, valores de formulário e detalhes de seletor opcional do DOM de uma sessão sandboxed ativa antes da expiração do TTL.",
+                ),
+            ],
+        };
+        for (tool_name, desc) in browser_descriptions {
+            if let Some(route) = router.map.get_mut(tool_name) {
+                route.attr.description = Some(Cow::Borrowed(desc));
             }
         }
         router
@@ -279,6 +349,54 @@ impl ArkheMcp {
     fn arkhe_verify_rekor_set(&self, Parameters(args): Parameters<RekorSetArgs>) -> CallToolResult {
         into_response(tools::verify_rekor_set(args))
     }
+
+    /// Navega uma sessão DOM sandboxed para uma URL permitida na allowlist.
+    #[tool(
+        name = "browser.navigate",
+        description = "Navega uma sessão DOM sandboxed para uma URL http/https na allowlist obrigatória, \
+                       com proteção anti-SSRF, limite de sessões concorrentes e expiração automática por TTL."
+    )]
+    async fn browser_navigate(
+        &self,
+        Parameters(args): Parameters<BrowserNavigateArgs>,
+    ) -> CallToolResult {
+        into_response(self.browser.navigate(args).await)
+    }
+
+    /// Aciona um elemento clicável na sessão DOM sandboxed ativa.
+    #[tool(
+        name = "browser.click",
+        description = "Aciona um elemento clicável no DOM de uma sessão sandboxed ativa, impondo \
+                       allowlist de domínios em links e expiração automática por TTL."
+    )]
+    async fn browser_click(
+        &self,
+        Parameters(args): Parameters<BrowserClickArgs>,
+    ) -> CallToolResult {
+        into_response(self.browser.click(args).await)
+    }
+
+    /// Preenche um campo de entrada na sessão DOM sandboxed ativa.
+    #[tool(
+        name = "browser.fill",
+        description = "Preenche um campo input ou textarea em uma sessão DOM sandboxed ativa antes da expiração do TTL."
+    )]
+    fn browser_fill(&self, Parameters(args): Parameters<BrowserFillArgs>) -> CallToolResult {
+        into_response(self.browser.fill(args))
+    }
+
+    /// Extrai o estado DOM determinístico da sessão sandboxed ativa.
+    #[tool(
+        name = "browser.extract_dom",
+        description = "Extrai texto determinístico, valores de formulário e detalhes de seletor opcional \
+                       do DOM de uma sessão sandboxed ativa antes da expiração do TTL."
+    )]
+    fn browser_extract_dom(
+        &self,
+        Parameters(args): Parameters<BrowserExtractDomArgs>,
+    ) -> CallToolResult {
+        into_response(self.browser.extract_dom(args))
+    }
 }
 
 impl ServerHandler for ArkheMcp {
@@ -426,7 +544,7 @@ mod tests {
     use serde_json::Value;
 
     /// Os nomes que o servidor publica — a lista inteira, e nada além dela.
-    const TOOLS: [&str; 8] = [
+    const TOOLS: [&str; 12] = [
         "arkhe_verify_attestation",
         "arkhe_verify_consistency",
         "arkhe_verify_inclusion",
@@ -435,6 +553,10 @@ mod tests {
         "arkhe_verify_sha256",
         "arkhe_verify_signature",
         "arkhe_verify_signature_for_suite",
+        "browser.click",
+        "browser.extract_dom",
+        "browser.fill",
+        "browser.navigate",
     ];
 
     fn router() -> ToolRouter<ArkheMcp> {
@@ -522,6 +644,10 @@ mod tests {
                     "suite",
                     "trust_root",
                 ],
+                "browser.navigate" => &["session_id", "url"],
+                "browser.click" => &["session_id", "selector"],
+                "browser.fill" => &["session_id", "selector", "value"],
+                "browser.extract_dom" => &["session_id", "selector"],
                 other => panic!("ferramenta sem schema declarado no teste: {other}"),
             };
 
@@ -1075,5 +1201,228 @@ mod tests {
             pt_desc, en_desc,
             "alternância dinâmica de ARKHE_LANG deve retornar descrições localizadas distintas"
         );
+    }
+
+    #[tokio::test]
+    async fn mcp_browser_tools_enforce_allowlist_and_ttl_over_protocol() {
+        use rmcp::ServiceExt;
+        use std::time::Duration;
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind página HTML local");
+        let addr = listener.local_addr().expect("local_addr");
+        let page_url = format!("http://{addr}/");
+        let http_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = socket.read(&mut buf).await;
+                    let body = "<!doctype html><html lang=\"pt-BR\"><head><title>Sidecar MCP</title></head><body><input id=\"campo\" value=\"\" /><button id=\"btn\">Confirmar</button></body></html>";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 1, 120)
+            .expect("configuração sandbox válida");
+        let server = ArkheMcp::with_browser_config(cfg).expect("servidor MCP browser válido");
+
+        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        let server_task = tokio::spawn(async move {
+            let service = server
+                .serve(server_io)
+                .await
+                .expect("servidor MCP browser deve iniciar sobre duplex");
+            let _ = service.waiting().await;
+        });
+
+        let (client_read, mut client_write) = tokio::io::split(client_io);
+        let mut reader = BufReader::new(client_read);
+        let mut line = String::new();
+
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "browser-mcp-test", "version": "0.1.0" }
+            }
+        });
+        client_write
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .unwrap();
+        reader.read_line(&mut line).await.unwrap();
+        assert!(serde_json::from_str::<Value>(&line)
+            .unwrap()
+            .get("result")
+            .is_some());
+
+        let initialized = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        });
+        client_write
+            .write_all(format!("{initialized}\n").as_bytes())
+            .await
+            .unwrap();
+
+        // 1. Domínio fora da allowlist retorna isError=true
+        let blocked_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.navigate",
+                "arguments": {
+                    "session_id": "mcp-s1",
+                    "url": "https://evil.example.com/exfil"
+                }
+            }
+        });
+        client_write
+            .write_all(format!("{blocked_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let blocked_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(blocked_resp["result"]["isError"], Value::Bool(true));
+        assert_eq!(
+            blocked_resp["result"]["structuredContent"]["error"],
+            "allowlist_or_ssrf_blocked"
+        );
+
+        // 2. Navegação na allowlist + fill + click + extract_dom
+        let nav_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.navigate",
+                "arguments": { "session_id": "mcp-s1", "url": page_url }
+            }
+        });
+        client_write
+            .write_all(format!("{nav_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let nav_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            nav_resp["result"]["structuredContent"]["ok"],
+            Value::Bool(true)
+        );
+        assert_eq!(
+            nav_resp["result"]["structuredContent"]["title"],
+            "Sidecar MCP"
+        );
+
+        let fill_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.fill",
+                "arguments": { "session_id": "mcp-s1", "selector": "#campo", "value": "arkhe-ok" }
+            }
+        });
+        client_write
+            .write_all(format!("{fill_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let fill_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            fill_resp["result"]["structuredContent"]["ok"],
+            Value::Bool(true)
+        );
+
+        let click_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.click",
+                "arguments": { "session_id": "mcp-s1", "selector": "#btn" }
+            }
+        });
+        client_write
+            .write_all(format!("{click_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let click_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            click_resp["result"]["structuredContent"]["ok"],
+            Value::Bool(true)
+        );
+
+        let extract_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.extract_dom",
+                "arguments": { "session_id": "mcp-s1" }
+            }
+        });
+        client_write
+            .write_all(format!("{extract_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let extract_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            extract_resp["result"]["structuredContent"]["inputs"]["campo"],
+            "arkhe-ok"
+        );
+
+        // 3. Após TTL (120ms), a sessão expira automaticamente e extract_dom falha fechado
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let expired_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "browser.extract_dom",
+                "arguments": { "session_id": "mcp-s1" }
+            }
+        });
+        client_write
+            .write_all(format!("{expired_req}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let expired_resp: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(expired_resp["result"]["isError"], Value::Bool(true));
+        assert_eq!(
+            expired_resp["result"]["structuredContent"]["error"],
+            "session_expired"
+        );
+
+        drop(client_write);
+        drop(reader);
+        let _ = server_task.await;
+        http_task.abort();
     }
 }

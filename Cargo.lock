@@ -1010,12 +1010,14 @@ dependencies = [
  "base64 0.22.1",
  "ct-merkle",
  "ed25519-dalek",
+ "reqwest 0.13.5",
  "rmcp",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "url",
 ]
 
 [[package]]
