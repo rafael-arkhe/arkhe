@@ -520,8 +520,11 @@ class LoraAdapter:
     active: bool = True
 
 
-class LoRAFineTunerUnavailableError(RuntimeError):
-    """Levantado em modo fail-closed quando dependências reais de fine-tuning (torch/peft) estão ausentes."""
+class LoRAFineTuningUnavailableError(RuntimeError):
+    """Levantado quando o backend real de fine-tuning LoRA/PEFT não está disponível (fail-closed)."""
+
+
+LoRAFineTunerUnavailableError = LoRAFineTuningUnavailableError
 
 
 class LoRAFineTuner1098:
@@ -560,12 +563,19 @@ class LoRAFineTuner1098:
         learning_rate: float = 2e-4,
     ) -> dict[str, Any]:
         if not self._peft_available:
-            raise LoRAFineTunerUnavailableError(
-                "FAIL_CLOSED: dependências reais de fine-tuning "
-                "(torch, peft, transformers, datasets) indisponíveis; "
-                "fallback simulado silencioso foi removido."
+            raise LoRAFineTuningUnavailableError(
+                "FAIL_CLOSED: Treinamento LoRA simulado foi removido; backend real (torch/peft) "
+                "indisponível neste ambiente. Utilize o pipeline distribuído canônico "
+                "Ray + MLflow/DVC em arkhe-chain/cognition/arkhe-runtime "
+                "(arkhe_runtime.finetuning_pipeline.RayFineTuningPipeline)."
             )
-        return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
+        try:
+            return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
+        except ImportError as exc:
+            raise LoRAFineTuningUnavailableError(
+                "FAIL_CLOSED: Dependências reais de fine-tuning (torch/peft/transformers/datasets) "
+                f"indisponíveis: {exc}"
+            ) from exc
 
     def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
         try:
@@ -575,7 +585,7 @@ class LoRAFineTuner1098:
             from peft import get_peft_model
             from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
         except ImportError as exc:
-            raise LoRAFineTunerUnavailableError(
+            raise LoRAFineTuningUnavailableError(
                 f"FAIL_CLOSED: falha ao importar dependências reais de fine-tuning: {exc}"
             ) from exc
 

@@ -19,6 +19,7 @@ from cathedral_v5_1 import (
     LoraConfig,
     LoRAFineTuner1098,
     LoRAFineTunerUnavailableError,
+    LoRAFineTuningUnavailableError,
     SafetyKernelGate,
     SafetyKernelUnavailableError,
     demo_orchestrator_v5_1,
@@ -248,6 +249,15 @@ class TestLoRAFineTuner1098:
         c = LoraConfig(r=4, lora_alpha=16)
         a = tuner.create_adapter("model.gguf", c)
         assert a.config.r == 4
+
+    def test_train_simulated_removed_and_fails_closed(self):
+        tuner = LoRAFineTuner1098()
+        assert not hasattr(tuner, "_train_simulated")
+        a = tuner.create_adapter("model.gguf")
+        with pytest.raises(LoRAFineTuningUnavailableError, match="FAIL_CLOSED:"):
+            tuner.train(a, "dataset.json")
+        assert a.train_loss is None
+        assert a.train_steps == 0
 
     def test_lora_finetuner_fails_closed_instead_of_silent_simulation(self, monkeypatch):
         """LoRAFineTuner1098.train() falha fechado quando torch/peft estão ausentes (sem fallback SIMULATED)."""
