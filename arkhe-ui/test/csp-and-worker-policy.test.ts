@@ -46,10 +46,10 @@ function extractTauriCsp(): string {
 function extractDesktopHtmlMetaCsp(): string {
   const html = readFileSync(DESKTOP_HTML_PATH, 'utf8');
   const metaMatch = html.match(
-    /<meta\s+[^>]*http-equiv=["']Content-Security-Policy["'][^>]*content=["']([^"']+)["'][^>]*>/i,
+    /<meta\s+[^>]*http-equiv=(?:"Content-Security-Policy"|'Content-Security-Policy')[^>]*content="([^"]+)"[^>]*>/i,
   );
   const reverseMetaMatch = html.match(
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/i,
+    /<meta\s+[^>]*content="([^"]+)"[^>]*http-equiv=(?:"Content-Security-Policy"|'Content-Security-Policy')[^>]*>/i,
   );
   const content = metaMatch?.[1] ?? reverseMetaMatch?.[1] ?? '';
   expect(
