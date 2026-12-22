@@ -30,6 +30,12 @@ use crate::pqc::{
     ML_DSA_65_SIG_LEN, ML_DSA_CONTEXT,
 };
 
+pub use crate::ovb_builder::{
+    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
+    build_ovb_bundle_with_signer, ovb_blake3_hex, pack_ovb_bundle_inner, parse_custom_policy_cbor,
+    tamper_ovb_receipt_byte_inner, OvbArtifactInput, OvbCustomBundleSpec,
+};
+
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
 pub const MAX_OVB_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -237,7 +243,7 @@ pub struct OvbVerificationReport {
     pub locale: String,
 }
 
-fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
+pub(crate) fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     if ok {
         return OvbVerdictKind::Verified;
     }
@@ -272,7 +278,7 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
 /// Falls back to `key` if the phase key is unknown or missing from the catalog.
-fn canonical_phase_label(key: &str, locale: Locale) -> &str {
+pub(crate) fn canonical_phase_label(key: &str, locale: Locale) -> &str {
     let l10n_key = match key {
         "zip_parse" => "ovb.phase.zip_parse",
         "manifest_cbor" => "ovb.phase.manifest_cbor",
@@ -295,14 +301,14 @@ fn canonical_phase_label(key: &str, locale: Locale) -> &str {
 }
 
 #[derive(Debug, Clone)]
-struct OvbDiag {
-    code: &'static str,
-    params: Option<BTreeMap<String, String>>,
-    message: String,
+pub(crate) struct OvbDiag {
+    pub(crate) code: &'static str,
+    pub(crate) params: Option<BTreeMap<String, String>>,
+    pub(crate) message: String,
 }
 
 impl OvbDiag {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             params: None,
@@ -310,7 +316,7 @@ impl OvbDiag {
         }
     }
 
-    fn with_params<const N: usize>(
+    pub(crate) fn with_params<const N: usize>(
         code: &'static str,
         mut params: [(&str, String); N],
         message: impl Into<String>,
@@ -336,14 +342,14 @@ impl OvbDiag {
     }
 }
 
-struct PhaseBuilder {
+pub(crate) struct PhaseBuilder {
     number: u8,
     key: &'static str,
-    checks: Vec<OvbCheckReport>,
+    pub(crate) checks: Vec<OvbCheckReport>,
 }
 
 impl PhaseBuilder {
-    fn new(number: u8, key: &'static str) -> Self {
+    pub(crate) fn new(number: u8, key: &'static str) -> Self {
         Self {
             number,
             key,
@@ -367,15 +373,20 @@ impl PhaseBuilder {
         });
     }
 
-    fn push_ok(&mut self, id: impl Into<String>, label: impl Into<String>) {
+    pub(crate) fn push_ok(&mut self, id: impl Into<String>, label: impl Into<String>) {
         self.push_check(id.into(), label.into(), true, None);
     }
 
-    fn push_fail(&mut self, id: impl Into<String>, label: impl Into<String>, diag: OvbDiag) {
+    pub(crate) fn push_fail(
+        &mut self,
+        id: impl Into<String>,
+        label: impl Into<String>,
+        diag: OvbDiag,
+    ) {
         self.push_check(id.into(), label.into(), false, Some(diag));
     }
 
-    fn push_result(
+    pub(crate) fn push_result(
         &mut self,
         id: impl Into<String>,
         label: impl Into<String>,
@@ -385,7 +396,7 @@ impl PhaseBuilder {
         self.push_check(id.into(), label.into(), ok, diag);
     }
 
-    fn finish(self) -> OvbPhaseReport {
+    pub(crate) fn finish(self) -> OvbPhaseReport {
         let total_checks = self.checks.len();
         let passed_checks = self.checks.iter().filter(|c| c.ok).count();
         let ok = total_checks > 0 && passed_checks == total_checks;
@@ -408,7 +419,7 @@ impl PhaseBuilder {
     }
 }
 
-fn is_safe_archive_path(name: &str) -> bool {
+pub(crate) fn is_safe_archive_path(name: &str) -> bool {
     if name.is_empty() || name.starts_with('/') || name.starts_with('\\') || name.contains('\\') {
         return false;
     }
@@ -421,7 +432,7 @@ fn is_safe_archive_path(name: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compute_bundle_id(
+pub(crate) fn compute_bundle_id(
     version: u64,
     algorithm: &str,
     signer_pk: &[u8],
@@ -451,7 +462,7 @@ fn compute_bundle_id(
     *hasher.finalize().as_bytes()
 }
 
-fn receipt_signing_message(
+pub(crate) fn receipt_signing_message(
     receipt_id: &str,
     sequence: u64,
     event_type: &str,
@@ -474,7 +485,7 @@ fn receipt_signing_message(
     out
 }
 
-fn manifest_signing_message(manifest_cbor: &[u8]) -> Vec<u8> {
+pub(crate) fn manifest_signing_message(manifest_cbor: &[u8]) -> Vec<u8> {
     let digest = blake3_bytes(manifest_cbor);
     let mut out = Vec::with_capacity(OVB_MANIFEST_DOMAIN.len() + BLAKE3_LEN);
     out.extend_from_slice(OVB_MANIFEST_DOMAIN);
@@ -482,7 +493,7 @@ fn manifest_signing_message(manifest_cbor: &[u8]) -> Vec<u8> {
     out
 }
 
-fn canonical_verify_error(err: &VerifyError) -> String {
+pub(crate) fn canonical_verify_error(err: &VerifyError) -> String {
     match err {
         VerifyError::InvalidHex(_) => "invalid hexadecimal encoding".to_string(),
         VerifyError::InvalidBase64(_) => "invalid base64 encoding".to_string(),
@@ -494,20 +505,20 @@ fn canonical_verify_error(err: &VerifyError) -> String {
     }
 }
 
-struct ParsedManifest {
-    version: u64,
-    bundle_id: [u8; BLAKE3_LEN],
-    algorithm: String,
-    signer_public_key: Vec<u8>,
-    files: BTreeMap<String, [u8; BLAKE3_LEN]>,
-    wasm_digest: [u8; BLAKE3_LEN],
-    policy_digest: [u8; BLAKE3_LEN],
-    mmr_root: [u8; BLAKE3_LEN],
-    mmr_peaks: Vec<[u8; BLAKE3_LEN]>,
-    receipt_count: u64,
+pub(crate) struct ParsedManifest {
+    pub(crate) version: u64,
+    pub(crate) bundle_id: [u8; BLAKE3_LEN],
+    pub(crate) algorithm: String,
+    pub(crate) signer_public_key: Vec<u8>,
+    pub(crate) files: BTreeMap<String, [u8; BLAKE3_LEN]>,
+    pub(crate) wasm_digest: [u8; BLAKE3_LEN],
+    pub(crate) policy_digest: [u8; BLAKE3_LEN],
+    pub(crate) mmr_root: [u8; BLAKE3_LEN],
+    pub(crate) mmr_peaks: Vec<[u8; BLAKE3_LEN]>,
+    pub(crate) receipt_count: u64,
 }
 
-fn parse_manifest_cbor(cbor: &CborValue) -> Result<ParsedManifest, OvbDiag> {
+pub(crate) fn parse_manifest_cbor(cbor: &CborValue) -> Result<ParsedManifest, OvbDiag> {
     let version = cbor
         .map_get("version")
         .and_then(CborValue::as_u64)
@@ -1046,7 +1057,7 @@ const OVB_DIAG_FMT_SPECS: &[OvbDiagFmtSpec] = &[
     ),
 ];
 
-fn localize_ovb_diag(
+pub(crate) fn localize_ovb_diag(
     code: &str,
     params: Option<&BTreeMap<String, String>>,
     locale: Locale,
@@ -1160,7 +1171,7 @@ const STATIC_CHECK_L10N_KEYS: &[(&str, &str)] = &[
     ("10.2", "ovb.check.10_2.label"),
 ];
 
-fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
+pub(crate) fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
     STATIC_CHECK_L10N_KEYS
         .iter()
         .find(|&&(id, _)| id == check_id)
@@ -2491,38 +2502,7 @@ pub fn verify_ovb_bundle_with_policy_inner(
     }
 }
 
-/// Real build artifact input to be hashed with BLAKE3 and sealed into a custom
-/// `.ovb` v2 bundle.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OvbArtifactInput {
-    /// Logical file name of the artifact (stored at `artifacts/<name>` when embedded).
-    pub name: String,
-    /// Raw bytes of the artifact.
-    pub bytes: Vec<u8>,
-}
-
-/// Specification for constructing a custom, ML-DSA-65 signed `.ovb` v2 bundle
-/// from real artifacts, custom receipts, optional policy CBOR, optional WASM bytes,
-/// and a caller-supplied ML-DSA-65 private key (raw 4032 bytes or UTF-8 hex).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OvbCustomBundleSpec {
-    /// ML-DSA-65 private key (raw 4032 bytes or UTF-8 hex string).
-    pub signing_key_bytes: Vec<u8>,
-    /// Real artifacts to hash with BLAKE3 and seal into signed receipts.
-    pub artifacts: Vec<OvbArtifactInput>,
-    /// Additional custom receipt definitions to sign and include in the bundle.
-    pub receipts: Vec<OvbReceiptSpec>,
-    /// When `true`, embeds each artifact's raw bytes under `artifacts/<name>`.
-    pub embed_artifacts: bool,
-    /// Optional custom canonical CBOR execution policy (`policy.cbor`).
-    pub policy_cbor: Option<Vec<u8>>,
-    /// Optional custom WebAssembly verifier binary (`wasm/verify.wasm`).
-    pub wasm_bytes: Option<Vec<u8>>,
-}
-
-/// Validates a custom canonical CBOR `policy.cbor` payload and converts it into
-/// an [`OvbPolicySpec`].
-pub fn parse_custom_policy_cbor(
+pub(crate) fn parse_custom_policy_cbor_impl(
     bytes: &[u8],
     receipt_count: usize,
 ) -> Result<OvbPolicySpec, VerifyError> {
@@ -2609,7 +2589,9 @@ fn validate_artifact_filename(name: &str) -> Result<(), VerifyError> {
 ///
 /// Enforces all OVB archive size and entry limits (`MAX_OVB_ARCHIVE_BYTES`,
 /// `MAX_OVB_ENTRIES`, `MAX_OVB_ENTRY_BYTES`, `MAX_OVB_TOTAL_UNCOMPRESSED_BYTES`).
-pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, VerifyError> {
+pub(crate) fn build_custom_ovb_bundle_impl(
+    spec: &OvbCustomBundleSpec,
+) -> Result<Vec<u8>, VerifyError> {
     let (pk_bytes, sk) = parse_mldsa65_private_key_bytes_or_hex(&spec.signing_key_bytes)?;
 
     let mut artifacts_out: Vec<OvbArtifactSpec> = Vec::new();
@@ -2671,7 +2653,7 @@ pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, Ve
 /// Respeita todos os limites de tamanho de ZIP e CBOR definidos neste módulo e
 /// não depende de sistema de arquivos, threads ou rede (compatível com
 /// `wasm32-unknown-unknown`).
-pub fn build_ovb_bundle_with_signer<F>(
+pub(crate) fn build_ovb_bundle_with_signer_impl<F>(
     spec: &OvbBundleSpec,
     signer_public_key: &[u8],
     mut sign_fn: F,
@@ -2687,7 +2669,7 @@ where
 /// criptográfica ML-DSA-65 ao chamador com o contexto FIPS 204 explícito
 /// (`FIPS204_CTX_AFIR_V2` para recibos AFiR e `FIPS204_CTX_HYBRID_PQC_V1` para
 /// o manifesto).
-pub fn build_ovb_bundle_with_context_signer<F>(
+pub(crate) fn build_ovb_bundle_with_context_signer_impl<F>(
     spec: &OvbBundleSpec,
     signer_public_key: &[u8],
     mut sign_fn: F,
@@ -3003,7 +2985,10 @@ where
 
 /// Builds a real, ML-DSA-65 signed, BLAKE3-hashed, deterministic CBOR,
 /// MMR-backed `.ovb` v2 ZIP bundle with `receipt_count` receipts.
-pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>, VerifyError> {
+pub(crate) fn build_demo_ovb_bundle_impl(
+    receipt_count: usize,
+    seed: u64,
+) -> Result<Vec<u8>, VerifyError> {
     if receipt_count == 0 || receipt_count > 128 {
         return Err(VerifyError::InvalidOvb(
             "receipt_count must be between 1 and 128".to_string(),
@@ -3055,7 +3040,7 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
 /// Todos os limites de tamanho (`MAX_OVB_ENTRIES`, `MAX_OVB_ENTRY_BYTES`,
 /// `MAX_OVB_TOTAL_UNCOMPRESSED_BYTES`, `MAX_CBOR_PAYLOAD_BYTES` e
 /// `MAX_OVB_ARCHIVE_BYTES`) são validados antes e após o empacotamento.
-pub fn pack_ovb_bundle_inner(
+pub(crate) fn pack_ovb_bundle_inner_impl(
     signing_key_bytes: &[u8],
     receipt_payloads: &[(&str, &str, u64, &str, [u8; BLAKE3_LEN])],
     policy_cbor: &[u8],
@@ -3309,7 +3294,7 @@ pub fn pack_ovb_bundle_inner(
 /// ZIP in memory so ZIP parsing remains valid while File Integrity (Phase 5),
 /// AFiR Receipt signature (Phase 8), and MMR Consistency (Phase 9) immediately
 /// fail.
-pub fn tamper_ovb_receipt_byte_inner(
+pub(crate) fn tamper_ovb_receipt_byte_inner_impl(
     bundle_bytes: &[u8],
     receipt_index: usize,
 ) -> Result<Vec<u8>, VerifyError> {
@@ -3426,7 +3411,7 @@ pub fn tamper_ovb_receipt_byte_inner(
 /// Computes standard IEEE 802.3 CRC-32 for Stored ZIP entries without pulling in
 /// `ZipWriter` or deflate compression code on `wasm32`.
 #[cfg(any(target_arch = "wasm32", test))]
-fn crc32_ieee(data: &[u8]) -> u32 {
+pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &byte in data {
         crc ^= u32::from(byte);
@@ -3443,7 +3428,9 @@ fn crc32_ieee(data: &[u8]) -> u32 {
 /// Used on `wasm32` by [`tamper_ovb_receipt_byte_inner`] so LLVM LTO can strip
 /// `zip::ZipWriter` and the deflate encoder from the browser WASM bundle.
 #[cfg(any(target_arch = "wasm32", test))]
-fn write_stored_zip(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, VerifyError> {
+pub(crate) fn write_stored_zip(
+    entries: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<u8>, VerifyError> {
     if entries.len() > usize::from(u16::MAX) {
         return Err(VerifyError::InvalidOvb(
             "too many ZIP entries for Stored writer".to_string(),
@@ -3523,7 +3510,7 @@ fn write_stored_zip(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Veri
 
 /// Computes the BLAKE3 hex digest of a byte slice (convenience re-export for OVB callers).
 #[must_use]
-pub fn ovb_blake3_hex(data: &[u8]) -> String {
+pub(crate) fn ovb_blake3_hex_impl(data: &[u8]) -> String {
     blake3_hex(data)
 }
 
