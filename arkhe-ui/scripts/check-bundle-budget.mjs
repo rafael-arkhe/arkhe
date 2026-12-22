@@ -69,13 +69,73 @@ export function stripLazyImportReferences(source) {
 }
 
 /**
- * Valida metadados de SEO técnico (`canonical`, OpenGraph, Twitter Cards e
- * `robots.txt`) no diretório de saída web (`dist-app`).
- * @param {string} resolvedDistDir
- * @param {string} indexHtml
+ * Valida o contrato `lighthouserc.json` do `arkhe-ui`, garantindo que
+ * `ci.collect.staticDistDir` aponta para `./dist-app` e que os budgets de CWV
+ * e SEO permanecem configurados como erro.
+ * @param {string} [rootDir]
  * @returns {string[]}
  */
-export function validateSeoMetadata(resolvedDistDir, indexHtml) {
+export function validateLighthouseConfig(rootDir = ROOT_DIR) {
+  /** @type {string[]} */
+  const lhciErrors = [];
+  const lhciPath = path.join(rootDir, 'lighthouserc.json');
+  if (!existsSync(lhciPath)) {
+    return [`Arquivo lighthouserc.json ausente em ${rootDir}`];
+  }
+
+  let config;
+  try {
+    config = JSON.parse(readFileSync(lhciPath, 'utf8'));
+  } catch (err) {
+    return [`Arquivo lighthouserc.json inválido em ${rootDir}: ${err.message}`];
+  }
+
+  const staticDistDir = config?.ci?.collect?.staticDistDir;
+  if (staticDistDir !== './dist-app') {
+    lhciErrors.push(
+      `lighthouserc.json inválido: ci.collect.staticDistDir deve ser "./dist-app" (encontrado: ${JSON.stringify(staticDistDir)})`,
+    );
+  }
+
+  const assertions = config?.ci?.assert?.assertions;
+  if (!assertions || typeof assertions !== 'object') {
+    lhciErrors.push('lighthouserc.json inválido: ci.assert.assertions ausente');
+    return lhciErrors;
+  }
+
+  const [lcpLevel, lcpOpts] = assertions['largest-contentful-paint'] ?? [];
+  if (lcpLevel !== 'error' || !(lcpOpts?.maxNumericValue <= 2500)) {
+    lhciErrors.push('lighthouserc.json inválido: largest-contentful-paint deve ser error <= 2500');
+  }
+
+  const [clsLevel, clsOpts] = assertions['cumulative-layout-shift'] ?? [];
+  if (clsLevel !== 'error' || !(clsOpts?.maxNumericValue <= 0.1)) {
+    lhciErrors.push('lighthouserc.json inválido: cumulative-layout-shift deve ser error <= 0.1');
+  }
+
+  const [fidLevel, fidOpts] = assertions['max-potential-fid'] ?? [];
+  if (fidLevel !== 'error' || !(fidOpts?.maxNumericValue <= 200)) {
+    lhciErrors.push('lighthouserc.json inválido: max-potential-fid deve ser error <= 200');
+  }
+
+  const [seoLevel, seoOpts] = assertions['categories:seo'] ?? [];
+  if (seoLevel !== 'error' || !(seoOpts?.minScore >= 0.9)) {
+    lhciErrors.push('lighthouserc.json inválido: categories:seo deve ser error >= 0.9');
+  }
+
+  return lhciErrors;
+}
+
+/**
+ * Valida metadados de SEO técnico (`canonical`, OpenGraph, Twitter Cards,
+ * `robots.txt`, `sitemap.xml` e `lighthouserc.json`) no diretório de saída web
+ * (`dist-app`).
+ * @param {string} resolvedDistDir
+ * @param {string} indexHtml
+ * @param {string} [rootDir]
+ * @returns {string[]}
+ */
+export function validateSeoMetadata(resolvedDistDir, indexHtml, rootDir = ROOT_DIR) {
   /** @type {string[]} */
   const seoErrors = [];
   const requiredTags = [
@@ -117,7 +177,27 @@ export function validateSeoMetadata(resolvedDistDir, indexHtml) {
         `Arquivo robots.txt inválido em ${resolvedDistDir}: diretiva User-agent ausente`,
       );
     }
+    if (!/^Sitemap:\s*https?:\/\/\S+/im.test(robotsTxt)) {
+      seoErrors.push(`Arquivo robots.txt inválido em ${resolvedDistDir}: diretiva Sitemap ausente`);
+    }
   }
+
+  const sitemapPath = path.join(resolvedDistDir, 'sitemap.xml');
+  if (!existsSync(sitemapPath)) {
+    seoErrors.push(`Arquivo sitemap.xml ausente em ${resolvedDistDir}`);
+  } else {
+    const sitemapXml = readFileSync(sitemapPath, 'utf8');
+    if (!/<urlset\b/i.test(sitemapXml)) {
+      seoErrors.push(
+        `Arquivo sitemap.xml inválido em ${resolvedDistDir}: elemento <urlset> ausente`,
+      );
+    }
+    if (!/<loc>https?:\/\/[^<]+<\/loc>/i.test(sitemapXml)) {
+      seoErrors.push(`Arquivo sitemap.xml inválido em ${resolvedDistDir}: elemento <loc> ausente`);
+    }
+  }
+
+  seoErrors.push(...validateLighthouseConfig(rootDir));
 
   return seoErrors;
 }
@@ -133,6 +213,7 @@ export function validateSeoMetadata(resolvedDistDir, indexHtml) {
  *   minOvbBytes?: number,
  *   maxOvbBytes?: number,
  *   checkSeo?: boolean,
+ *   rootDir?: string,
  * }} [options]
  */
 export function validateBundleBudget(distDir, options = {}) {
@@ -148,7 +229,7 @@ export function validateBundleBudget(distDir, options = {}) {
   /** @type {string[]} */
   const errors = [];
   const resolvedDistDir = path.resolve(distDir);
-  const checkSeo = options.checkSeo ?? path.basename(resolvedDistDir) !== 'dist-desktop';
+  const checkSeo = options.checkSeo ?? path.basename(resolvedDistDir) === 'dist-app';
   const indexHtmlPath = path.join(resolvedDistDir, 'index.html');
   const assetsDir = path.join(resolvedDistDir, 'assets');
 
@@ -182,7 +263,7 @@ export function validateBundleBudget(distDir, options = {}) {
 
   const indexHtml = readFileSync(indexHtmlPath, 'utf8');
   if (checkSeo) {
-    errors.push(...validateSeoMetadata(resolvedDistDir, indexHtml));
+    errors.push(...validateSeoMetadata(resolvedDistDir, indexHtml, options.rootDir ?? ROOT_DIR));
   }
   const entryRelPath = extractEntryScriptPath(indexHtml);
   let entryFile = null;
