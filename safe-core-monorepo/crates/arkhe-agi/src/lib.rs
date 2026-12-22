@@ -4,6 +4,7 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod browser_dom;
 pub mod compliance;
 pub mod coordinator;
 pub mod executor;
@@ -20,6 +21,7 @@ pub mod trajectory;
 pub mod workflow;
 
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
+pub use browser_dom::{BrowserAction, BrowserObservation, DomainAllowlistPolicy};
 pub use compliance::NoUnredactedCpf;
 pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};

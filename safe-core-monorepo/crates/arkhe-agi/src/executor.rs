@@ -331,37 +331,124 @@ pub struct FetchUrlTool {
     max_response_bytes: usize,
 }
 
+/// Rejects control characters, backslashes, userinfo delimiters (`@`), and
+/// raw or percent-encoded path traversal sequences (`..`, `%2e%2e`, `%5c`).
+pub(crate) fn validate_no_traversal_or_control(raw: &str, label: &str) -> Result<(), String> {
+    if raw.chars().any(char::is_control) {
+        return Err(format!("the `{label}` must not contain control characters"));
+    }
+    if raw.contains('\\') {
+        return Err(format!(
+            "`{raw}` contains a backslash, which is not permitted"
+        ));
+    }
+    if raw.contains('@') {
+        return Err(format!("`{raw}` contains `@`, which is not permitted"));
+    }
+
+    let lower = raw.to_ascii_lowercase();
+    if raw.contains("..")
+        || lower.contains("%2e%2e")
+        || lower.contains("%2e.")
+        || lower.contains(".%2e")
+        || lower.contains("%5c")
+    {
+        return Err(format!(
+            "`{raw}` contains a path traversal sequence, which is not permitted"
+        ));
+    }
+
+    Ok(())
+}
+
+/// Parses and validates an `http`/`https` URL with anti-SSRF hardening
+/// (no control characters, no userinfo, no backslashes, no path traversal).
+pub(crate) fn parse_http_url(
+    raw: &str,
+    allow_query_and_fragment: bool,
+) -> Result<reqwest::Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL must not be empty".to_string());
+    }
+    validate_no_traversal_or_control(trimmed, "url")?;
+
+    let parsed =
+        reqwest::Url::parse(trimmed).map_err(|e| format!("invalid URL `{trimmed}`: {e}"))?;
+
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "invalid URL `{trimmed}`: scheme must be `http` or `https`"
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(format!("invalid URL `{trimmed}`: missing host"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!(
+            "invalid URL `{trimmed}`: userinfo is not permitted"
+        ));
+    }
+    if !allow_query_and_fragment && (parsed.query().is_some() || parsed.fragment().is_some()) {
+        return Err(format!(
+            "invalid base URL `{trimmed}`: query and fragment are not permitted"
+        ));
+    }
+
+    Ok(parsed)
+}
+
+/// Builds a `reqwest::Client` with strict timeout and `Policy::none()` so
+/// `3xx` redirects are never followed automatically.
+pub(crate) fn build_no_redirect_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("failed to build HTTP client: {e}"))
+}
+
+/// Validates that `url`'s host matches an exact entry in `allowed_hosts`
+/// (case-insensitive, fail-closed on empty allowlists or wildcards).
+pub(crate) fn validate_allowed_host(
+    url: &reqwest::Url,
+    allowed_hosts: &[String],
+) -> Result<(), String> {
+    if allowed_hosts.is_empty() {
+        return Err("domain allowlist is empty (fail-closed)".to_string());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "URL is missing host".to_string())?
+        .to_ascii_lowercase();
+
+    for entry in allowed_hosts {
+        let normalized = entry.trim().to_ascii_lowercase();
+        if normalized.is_empty() || normalized.contains('*') {
+            return Err(format!(
+                "invalid allowlist host `{entry}`: wildcards and empty hosts are forbidden"
+            ));
+        }
+        if normalized == host {
+            return Ok(());
+        }
+    }
+
+    Err(format!(
+        "host `{host}` is not permitted by domain allowlist"
+    ))
+}
+
 impl FetchUrlTool {
     /// The name this tool advertises and is dispatched by.
     pub const NAME: &'static str = "fetch_url";
 
     fn parse_base_url(trimmed: &str) -> Result<reqwest::Url, String> {
-        let parsed = reqwest::Url::parse(trimmed)
-            .map_err(|e| format!("invalid base URL `{trimmed}`: {e}"))?;
-
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(format!(
-                "invalid base URL `{trimmed}`: scheme must be `http` or `https`"
-            ));
-        }
-        if parsed.host_str().is_none() {
-            return Err(format!("invalid base URL `{trimmed}`: missing host"));
-        }
-        if parsed.query().is_some() || parsed.fragment().is_some() {
-            return Err(format!(
-                "invalid base URL `{trimmed}`: query and fragment are not permitted"
-            ));
-        }
-
-        Ok(parsed)
+        parse_http_url(trimmed, false)
     }
 
     fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-        reqwest::Client::builder()
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| format!("failed to build HTTP client: {e}"))
+        build_no_redirect_http_client(timeout)
     }
 
     /// Fallible constructor enforcing the full security contract upfront:
@@ -484,28 +571,7 @@ impl FetchUrlTool {
                 "`{url}` contains `//`, which is not permitted"
             )));
         }
-        if url.contains('\\') {
-            return Err(invalid(format!(
-                "`{url}` contains a backslash, which is not permitted"
-            )));
-        }
-        if url.contains('@') {
-            return Err(invalid(format!(
-                "`{url}` contains `@`, which is not permitted"
-            )));
-        }
-
-        let lower = url.to_ascii_lowercase();
-        if url.contains("..")
-            || lower.contains("%2e%2e")
-            || lower.contains("%2e.")
-            || lower.contains(".%2e")
-            || lower.contains("%5c")
-        {
-            return Err(invalid(format!(
-                "`{url}` contains a path traversal sequence, which is not permitted"
-            )));
-        }
+        validate_no_traversal_or_control(url, "url").map_err(invalid)?;
 
         Ok(if url.starts_with('/') {
             url.to_string()
