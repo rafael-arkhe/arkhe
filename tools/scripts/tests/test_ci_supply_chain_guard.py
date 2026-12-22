@@ -440,7 +440,9 @@ def test_lib_ai_scripts_require_digest_pin() -> None:
 
     # Repositório real: `lib/cathedral_v5_1.py` deve ser auditado e passar com 0 violações
     repo_root = Path(__file__).resolve().parents[3]
-    real_scripts = [p.relative_to(repo_root).as_posix() for p in GUARD.iter_ai_script_files(repo_root)]
+    real_scripts = [
+        p.relative_to(repo_root).as_posix() for p in GUARD.iter_ai_script_files(repo_root)
+    ]
     assert "lib/cathedral_v5_1.py" in real_scripts
     assert GUARD.audit_ai_script(repo_root, repo_root / "lib" / "cathedral_v5_1.py") == []
     assert GUARD.main(["--repo-root", str(repo_root)]) == 0
