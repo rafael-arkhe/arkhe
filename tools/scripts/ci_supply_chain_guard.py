@@ -21,6 +21,29 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+RULE_AI_UNPINNED_HF_REF = "ai-unpinned-hf-ref"
+RULE_AI_MISSING_DIGEST_PIN = "ai-missing-digest-pin"
+RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
+AI_SUPPLY_CHAIN_VIOLATION_CODES: tuple[str, ...] = (
+    RULE_AI_UNPINNED_HF_REF,
+    RULE_AI_MISSING_DIGEST_PIN,
+    RULE_AI_UNSIGNED_MANIFEST,
+)
+
+GOVERNANCE_PROMOTION_GATE = "RING2 -> V0 -> H5 -> GOV4"
+OFFLINE_VERIFIER_CHAIN = "H5 -> V2"
+RING_V7_INVARIANTS: dict[str, str] = {
+    "mtace_dual_tee": "MTACE -> {H4, FS}",
+    "anchor_state_sync": "H5 <-> FS (in-flight/consumed)",
+    "containment_escalation": "FS -> R6 -> H5 + L5 + V1",
+    "formal_anchor_gate": "V0 -> H5 (ancoragem formal condicionando GOV4)",
+    "tripwire_symmetry": "GOV2 -> {TW4, TW5} (severe -> L5, TW1-TW5 -> V1)",
+    "offline_verifier": OFFLINE_VERIFIER_CHAIN,
+    "promotion_gate": GOVERNANCE_PROMOTION_GATE,
+}
+
 USES_LINE_RE = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^"'#\s]+)["']?""")
 REMOTE_PIPE_RE = re.compile(
     r"""(?:\b(?:curl|wget)\b[^#\n]*\|\s*(?:sudo\s+)?(?:env\s+[^\s]+\s+)?(?:sh|bash|zsh|dash)\b)"""
@@ -54,6 +77,24 @@ class Finding:
     line: int
     rule: str
     message: str
+
+
+@dataclass(frozen=True)
+class AiArtifactPin:
+    """Contrato de fixação imutável de artefato de IA (A2/A3, Ring 0–6 v7).
+
+    Vincula revisão imutável de 40 caracteres hex no Hugging Face, digest SHA-256,
+    dual-epoch (`policy_epoch` e `safety_plane_epoch`), assinatura verificável offline
+    (`H5 -> V2`) e gate de promoção formal (`RING2 -> V0 -> H5 -> GOV4`).
+    """
+
+    hf_commit_sha: str
+    expected_sha256: str
+    policy_epoch: int
+    safety_plane_epoch: int
+    signature_ref: str
+    governance_gate: str = GOVERNANCE_PROMOTION_GATE
+    offline_verification: str = OFFLINE_VERIFIER_CHAIN
 
 
 def iter_workflow_files(repo_root: Path) -> list[Path]:
