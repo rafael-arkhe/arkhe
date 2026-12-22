@@ -1052,6 +1052,112 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 },
             )
 
+    def test_fails_closed_when_spoke_pins_orphan_non_ancestor_sha(self) -> None:
+        canonical_manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        ptbr_entries = [
+            entry
+            for entry in canonical_manifest.get("workflows", [])
+            if entry.get("workflow_path") == ".github/workflows/ptbr-governance.yml"
+        ]
+        self.assertEqual(
+            len(ptbr_entries),
+            1,
+            "guardrail-hub-manifest.json must register .github/workflows/ptbr-governance.yml",
+        )
+        ptbr_spec = ptbr_entries[0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            _, _, latest_ptbr_sha, head_sha = _init_hub_repo_with_multi_workflow_paths(hub)
+            default_branch = _git(hub, "rev-parse", "--abbrev-ref", "HEAD")
+
+            # Create a real orphan commit outside the main branch ancestry.
+            _git(hub, "checkout", "--orphan", "orphan-branch")
+            _git(hub, "rm", "-rf", ".")
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# orphan commit\n")
+            _git(hub, "add", "tools/scripts/ptbr_guard.py")
+            _git(hub, "commit", "-m", "orphan ptbr commit outside main")
+            orphan_branch_sha = _git(hub, "rev-parse", "HEAD")
+            _git(hub, "checkout", default_branch)
+
+            # Also verify a 40-char hex SHA absent from local hub history (e.g., force-pushed PR).
+            unknown_orphan_sha = "062a894b27850476c2ba2bf99c519c9328148a00"
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-orphan-branch", "rafael-arkhe/repo-orphan-unknown"],
+                workflows=[ptbr_spec],
+            )
+            _write(
+                ws / "repo-orphan-branch" / ".github" / "workflows" / "ptbr-governance.yml",
+                _ptbr_workflow_text(orphan_branch_sha, glossary_ref=orphan_branch_sha),
+            )
+            _write(
+                ws / "repo-orphan-unknown" / ".github" / "workflows" / "ptbr-governance.yml",
+                _ptbr_workflow_text(unknown_orphan_sha, glossary_ref=unknown_orphan_sha),
+            )
+
+            # Must fail closed for both default max_lag=0 and relaxed max_lag=10.
+            for max_lag in ("0", "10"):
+                report_out = ws / f"report-orphan-lag-{max_lag}.json"
+                rc = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--max-lag-commits",
+                        max_lag,
+                        "--report-out",
+                        str(report_out),
+                    ]
+                )
+                self.assertEqual(rc, 1)
+                report = json.loads(report_out.read_text(encoding="utf-8"))
+                self.assertEqual(report["hub_sha"], head_sha)
+                self.assertEqual(report["violation_count"], 2)
+                by_repo = {f["repo"]: f for f in report["findings"]}
+                self.assertEqual(
+                    set(by_repo.keys()),
+                    {"rafael-arkhe/repo-orphan-branch", "rafael-arkhe/repo-orphan-unknown"},
+                )
+                for finding in by_repo.values():
+                    self.assertEqual(finding["category"], "hub-sha-drift")
+                    self.assertEqual(finding["file"], ".github/workflows/ptbr-governance.yml")
+                    self.assertIn("not an ancestor of hub HEAD", finding["message"])
+                    self.assertIn(latest_ptbr_sha, finding["message"])
+
+            # Aligning both satellites to latest_ptbr_sha on main restores rc=0.
+            for repo_name in ("repo-orphan-branch", "repo-orphan-unknown"):
+                _write(
+                    ws / repo_name / ".github" / "workflows" / "ptbr-governance.yml",
+                    _ptbr_workflow_text(latest_ptbr_sha, glossary_ref=latest_ptbr_sha),
+                )
+            report_ok_out = ws / "report-orphan-fixed.json"
+            rc_ok = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_ok_out),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+            report_ok = json.loads(report_ok_out.read_text(encoding="utf-8"))
+            self.assertEqual(report_ok["violation_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
