@@ -6,8 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/subid"
@@ -140,6 +144,120 @@ func TestHTTP2ClientGetSubscriberDataValidation(t *testing.T) {
 	if calls.Load() != callsBefore {
 		t.Errorf("expected 0 outbound HTTP requests for malformed IMSIs, got %d", calls.Load()-callsBefore)
 	}
+
+	t.Run("cloned transport configuration", func(t *testing.T) {
+		tr, ok := c.hc.Transport.(*http.Transport)
+		if !ok || tr == nil {
+			t.Fatalf("expected *http.Transport, got %T", c.hc.Transport)
+		}
+		if tr == http.DefaultTransport {
+			t.Fatal("expected cloned *http.Transport, got shared http.DefaultTransport")
+		}
+		if tr.MaxIdleConns != http2MaxIdleConns || tr.MaxIdleConnsPerHost != http2MaxIdleConnsPerHost || tr.IdleConnTimeout != http2IdleConnTimeout || !tr.ForceAttemptHTTP2 {
+			t.Errorf("unexpected transport pool config: MaxIdleConns=%d MaxIdleConnsPerHost=%d IdleConnTimeout=%v ForceAttemptHTTP2=%v",
+				tr.MaxIdleConns, tr.MaxIdleConnsPerHost, tr.IdleConnTimeout, tr.ForceAttemptHTTP2)
+		}
+	})
+
+	t.Run("concurrent calls without hc.Timeout race", func(t *testing.T) {
+		cts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nssai": map[string]any{
+					"defaultSliceList": []map[string]any{
+						{"snssai": map[string]string{"sst": "1", "sd": "010203"}},
+					},
+				},
+			})
+		}))
+		defer cts.Close()
+
+		sharedHC := &http.Client{Transport: newHTTP2Transport(), Timeout: 3 * time.Second}
+		cc := NewHTTP2(cts.URL, WithHTTP2Client(sharedHC), WithHTTP2Timeout(2*time.Second))
+
+		const workers = 16
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sd, err := cc.GetSubscriberData(context.Background(), "001010000000001")
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if sd.IMSI != "001010000000001" || sd.Slice.SST != "1" {
+					errCh <- errors.New("unexpected subscriber data in concurrent call")
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent GetSubscriberData: %v", err)
+		}
+		if sharedHC.Timeout != 3*time.Second {
+			t.Errorf("shared http.Client.Timeout mutated: got %v, want %v", sharedHC.Timeout, 3*time.Second)
+		}
+	})
+
+	t.Run("enforces timeout via context without mutating client", func(t *testing.T) {
+		slowTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer slowTS.Close()
+
+		sharedHC := &http.Client{Transport: newHTTP2Transport()}
+		sc := NewHTTP2(slowTS.URL, WithHTTP2Client(sharedHC), WithHTTP2Timeout(50*time.Millisecond))
+		_, err := sc.GetSubscriberData(context.Background(), "001010000000001")
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("expected ErrUnavailable on timeout, got %v", err)
+		}
+		if sharedHC.Timeout != 0 {
+			t.Errorf("expected shared http.Client.Timeout to remain 0, got %v", sharedHC.Timeout)
+		}
+	})
+
+	t.Run("drains error body for keep-alive reuse", func(t *testing.T) {
+		var reqNum atomic.Int32
+		drainTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if reqNum.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(strings.Repeat("e", 512)))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nssai": map[string]any{
+					"defaultSliceList": []map[string]any{
+						{"snssai": map[string]string{"sst": "1", "sd": "010203"}},
+					},
+				},
+			})
+		}))
+		defer drainTS.Close()
+
+		dc := NewHTTP2(drainTS.URL)
+		if _, err := dc.GetSubscriberData(context.Background(), "001010000000001"); err == nil {
+			t.Fatal("expected error on HTTP 500")
+		}
+
+		var reused atomic.Bool
+		traceCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				reused.Store(info.Reused)
+			},
+		})
+		if _, err := dc.GetSubscriberData(traceCtx, "001010000000001"); err != nil {
+			t.Fatalf("second GetSubscriberData: %v", err)
+		}
+		if !reused.Load() {
+			t.Error("expected keep-alive connection reuse after draining error response body")
+		}
+	})
 }
 
 func TestHTTP2ClientAuthenticationInformationValidation(t *testing.T) {
@@ -190,6 +308,113 @@ func TestHTTP2ClientAuthenticationInformationValidation(t *testing.T) {
 	if calls.Load() != callsBefore {
 		t.Errorf("expected 0 outbound HTTP requests for malformed IMSIs, got %d", calls.Load()-callsBefore)
 	}
+
+	t.Run("concurrent calls without race", func(t *testing.T) {
+		cts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"authVectors":[]}`))
+		}))
+		defer cts.Close()
+
+		sharedHC := &http.Client{Transport: newHTTP2Transport(), Timeout: 3 * time.Second}
+		cc := NewHTTP2(cts.URL, WithHTTP2Client(sharedHC), WithHTTP2Timeout(2*time.Second))
+
+		const workers = 16
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				vecs, err := cc.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if len(vecs) != 1 {
+					errCh <- errors.New("unexpected vector count in concurrent call")
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent AuthenticationInformation: %v", err)
+		}
+		if sharedHC.Timeout != 3*time.Second {
+			t.Errorf("shared http.Client.Timeout mutated: got %v, want %v", sharedHC.Timeout, 3*time.Second)
+		}
+	})
+
+	t.Run("enforces timeout via context without mutating client", func(t *testing.T) {
+		slowTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer slowTS.Close()
+
+		sharedHC := &http.Client{Transport: newHTTP2Transport()}
+		sc := NewHTTP2(slowTS.URL, WithHTTP2Client(sharedHC), WithHTTP2Timeout(50*time.Millisecond))
+		_, err := sc.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1)
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("expected ErrUnavailable on timeout, got %v", err)
+		}
+		if sharedHC.Timeout != 0 {
+			t.Errorf("expected shared http.Client.Timeout to remain 0, got %v", sharedHC.Timeout)
+		}
+	})
+
+	t.Run("drains unread and error bodies for keep-alive reuse", func(t *testing.T) {
+		var reqNum atomic.Int32
+		drainTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch reqNum.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(strings.Repeat("a", 512)))
+			case 2:
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(strings.Repeat("b", 512)))
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(strings.Repeat("c", 64)))
+			}
+		}))
+		defer drainTS.Close()
+
+		dc := NewHTTP2(drainTS.URL)
+		if _, err := dc.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1); err != nil {
+			t.Fatalf("first AuthenticationInformation: %v", err)
+		}
+
+		var reusedAfterOK atomic.Bool
+		ctx2 := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				reusedAfterOK.Store(info.Reused)
+			},
+		})
+		if _, err := dc.AuthenticationInformation(ctx2, "001010000000001", "5g:mnc001.mcc001", 1); err == nil {
+			t.Fatal("expected error on HTTP 502")
+		}
+		if !reusedAfterOK.Load() {
+			t.Error("expected keep-alive connection reuse after draining unread 200 OK body")
+		}
+
+		var reusedAfterErr atomic.Bool
+		ctx3 := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				reusedAfterErr.Store(info.Reused)
+			},
+		})
+		if _, err := dc.AuthenticationInformation(ctx3, "001010000000001", "5g:mnc001.mcc001", 1); err != nil {
+			t.Fatalf("third AuthenticationInformation: %v", err)
+		}
+		if !reusedAfterErr.Load() {
+			t.Error("expected keep-alive connection reuse after draining 502 error body")
+		}
+	})
 }
 
 func TestLocalAuthVectorsClamped(t *testing.T) {

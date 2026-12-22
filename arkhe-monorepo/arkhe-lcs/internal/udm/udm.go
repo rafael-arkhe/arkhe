@@ -243,27 +243,22 @@ func (c *HTTP2Client) GetSubscriberData(ctx context.Context, imsi string) (Subsc
 	if err != nil {
 		return SubscriberData{}, fmt.Errorf("udm: invalid imsi: %w", err)
 	}
+	reqCtx, cancel := c.requestContext(ctx)
+	defer cancel()
 	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
 	reqURL := fmt.Sprintf("%s/nudm-sdm/v1/%s/am-data", c.baseURL, safeSupi)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return SubscriberData{}, err
 	}
 	if c.apiKey != "" {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
-	hc := c.hc
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	if c.timeout > 0 {
-		hc.Timeout = c.timeout
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return SubscriberData{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return SubscriberData{}, ErrSubscriberNotFound
@@ -289,24 +284,22 @@ func (c *HTTP2Client) AuthenticationInformation(ctx context.Context, imsi, snNam
 	if err != nil {
 		return nil, fmt.Errorf("udm: invalid imsi: %w", err)
 	}
+	reqCtx, cancel := c.requestContext(ctx)
+	defer cancel()
 	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
 	reqURL := fmt.Sprintf("%s/nudm-ueau/v1/%s/security-information/generate-auth-data", c.baseURL, safeSupi)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	if c.apiKey != "" {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
-	hc := c.hc
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("udm: HTTP %d", resp.StatusCode)
 	}
