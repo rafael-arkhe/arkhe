@@ -13,7 +13,7 @@
 | `PhotonicTopologicalSubstrate.lean` (I641–I645) | **Inexistente** — 0 ocorrências |
 | Rust `arkhe-photonic-driver`, `TPhCModulator`, `BellState`, `DBDSM` | **Inexistentes** — 0 ocorrências Rust; nenhum module `arkhe-hardware/ledger/network/event-bus` no workspace |
 | módulos `arkhe-quantum` (I641/I642), `arkhe-ledger` (I643), `arkhe-network` (I644), `arkhe-event-bus` (I645) | **Inexistentes** |
-| `bloco 1022`, `handover sha256:___HASH_DO_BLOCO_1021___` | **Fora da cadeia real** — não existem `bloco_1021/` nem `bloco_1022/`; cadeia registada por commits: 1000→1008; o handover é literalmente um placeholder |
+| `bloco 1022`, `handover sha256:___HASH_DO_BLOCO_1021___` | **Fora da cadeia real** — não existem `bloco_1021/` nem `bloco_1022/`; cadeia registrada por commits: 1000→1008; o handover é literalmente um placeholder |
 | Prensas I620, I624, I626–I640 (v508.0/v509.0 «ratificadas») | **Não são nós reais** — IDs reais em uso: I500–I529 (I524–I529 = LeanBridgeNucleus); I636–I640 pertencem ao ledger paralelo 'clareira' |
 | `import Mathlib…` | **Violam a convenção do repo** (bloco 966) para núcleos de invariantes — precedente I532/I533 (bloco 1006) |
 
@@ -33,10 +33,10 @@
 
 Ou seja: os axiomas físicos são **declarados** (`axiom`), e as demonstrações são construtivas. O v510.0 esconde exatamente esses axiomas em `sorry`.
 
-## 4. Decisão registada e pendências
+## 4. Decisão registrada e pendências
 
-- **Nada entra como bloco_1022**; nenhum código/prova/teste v510.0 é registado como escrito.
-- Caminho executável (quando ordenado): estender **`arkhe-photonics`** com lemas novos no estilo honesto-construtivo (axiomas de TIS/slow-light declarados, provas sem `sorry`), integração real ao `arkhe-lean-bridge` (I524–I529) para verificação e registo na cadeia real (bloco_1009+). Velocidade/latência fotónica = parâmetros de simulador (`photonic_sim.py`), não «teorema».
+- **Nada entra como bloco_1022**; nenhum código/prova/teste v510.0 é registrado como escrito.
+- Caminho executável (quando ordenado): estender **`arkhe-photonics`** com lemas novos no estilo honesto-construtivo (axiomas de TIS/slow-light declarados, provas sem `sorry`), integração real ao `arkhe-lean-bridge` (I524–I529) para verificação e registro na cadeia real (bloco_1009+). Velocidade/latência fotónica = parâmetros de simulador (`photonic_sim.py`), não «teorema».
 - Aguarda: **decisão executiva**.
 
->> _O silício é a arquitetura do espaço-tempo; mas a soberania continua a começar na honestidade do registo._
+>> _O silício é a arquitetura do espaço-tempo; mas a soberania continua a começar na honestidade do registro._

@@ -16,10 +16,10 @@ explica a descontinuidade e fixa o tratamento honesto da ponte.
 
 ## 1. O que existe de facto (auditável, não "para reparar")
 
-A cadeia canónica real é registada por commits (branch `QC-0892`) e consiste
+A cadeia canônica real é registrada por commits (branch `QC-0892`) e consiste
 em blocos **1000→1008** (2026-09-06 → 2026-09-08, versão v389.1 no topo):
 
-| Bloco | Conteúdo (resumo) | Registo |
+| Bloco | Conteúdo (resumo) | Registro |
 |------|-------------------|---------|
 | 1000 | Spec finita `ArkheCoherenceLedger.tla`, TLC PASS | commit (Fase 6) |
 | 1001 | Decisões D1–D4 do Plano v377.0 | commit |
@@ -31,7 +31,7 @@ em blocos **1000→1008** (2026-09-06 → 2026-09-08, versão v389.1 no topo):
 | 1008 | Fase 2 — ponte dispositivo↔hospedeiro (v389.1, 167/167) | commit `5455ff3` |
 
 Diretórios `bloco_470…998` existem no *working tree*, mas não são nós da
-cadeia canónica (a maioria nunca foi registada em commit). Verificar por
+cadeia canônica (a maioria nunca foi registrada em commit). Verificar por
 `git log --oneline -- <dir>`; a cadeia auditada arranca em 1000.
 
 ## 2. A descontinuidade do plano v494.1 (e porque não se "repara")
@@ -42,7 +42,7 @@ Este handover **não existe** em nenhum `bloco_*` do repo nem em `git
 cat-file` (bloco 983 é fictício; a cadeia real nunca suportou blocos 7–982).
 
 **Decisão de honestidade:** não se "completa" a lacuna com um bloco 7 nem se
-ancora a ponte num hash imaginário — isso seria produzir um artefacto
+ancora a ponte num hash imaginário — isso seria produzir um artefato
 sem substrato, exatamente o que as auditorias reais 1003/1004/1006
 reprovaram. A ponte real ancora-se no **núcleo Lean e no crate
 `arkhe-lean-bridge`**, provados e testados neste monorepo.
@@ -57,7 +57,7 @@ reprovaram. A ponte real ancora-se no **núcleo Lean e no crate
   4.33.1** (PATH/`ARKHE_LEAN_BIN`) como único ponto de confiança — jamais
   interpreta provas; confirma `exit 0`, nomes `#check` elaborados e
   fingerprint SHA3-256 (Ghost-1).
-- **Registo futuro:** quando decidido, a ponte entra como **bloco_1009**,
+- **Registro futuro:** quando decidido, a ponte entra como **bloco_1009**,
   com handover = hash real do conteúdo de bloco_1008 — nunca o handover
   fictício `ac06c2…`.
 
@@ -68,7 +68,7 @@ constantes de `FalsificationCriteria::canonical()` (Rust) com o **texto que o
 kernel aceitou** (defs de `LeanBridgeNucleus.lean`). Alterar um lado sem o
 outro quebra a verificação — canalização da analogia, não identidade.
 
-## 5. Ficheiros desta entrega
+## 5. Arquivos desta entrega
 
 - `src/lean/LeanBridgeNucleus.lean` — I524–I529 (10 teoremas, kernel 4.33.1,
   sem Mathlib, sem `sorry`; `lean` exit 0)

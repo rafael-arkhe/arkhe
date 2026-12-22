@@ -238,6 +238,119 @@ jobs:
             "reusable-workflow-guard.yml deve executar check_workflow_hygiene.py em modo estrito.",
         )
 
+    def test_cargo_job_missing_rust_cache_fails(self) -> None:
+        wf = """\
+name: Uncached Cargo
+on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - name: Run cargo test
+        run: cargo test --workspace --locked
+"""
+        findings = self._audit_yaml("uncached-cargo.yml", wf)
+        self.assertEqual([f.rule for f in findings], ["missing-rust-cache"])
+
+    def test_cargo_job_with_unpinned_rust_cache_fails(self) -> None:
+        wf = """\
+name: Unpinned Rust Cache
+on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+"""
+        findings = self._audit_yaml("unpinned-rust-cache.yml", wf)
+        self.assertEqual([f.rule for f in findings], ["missing-rust-cache"])
+
+    def test_cargo_job_with_cache_after_cargo_fails(self) -> None:
+        wf = """\
+name: Late Rust Cache
+on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo test --locked
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+"""
+        findings = self._audit_yaml("late-rust-cache.yml", wf)
+        self.assertEqual([f.rule for f in findings], ["missing-rust-cache"])
+
+    def test_cargo_job_with_pinned_rust_cache_passes(self) -> None:
+        valid_cache_steps = [
+            "uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "uses: ./.github/actions/setup-rust-ci",
+            "uses: rafael-arkhe/arkhe/.github/actions/setup-rust-ci@6557b598a55d364db3ca9598356ed0f0039bf3db",
+            "uses: ./.github/actions/setup-arkhe-python-env",
+            "uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba",
+            "uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+        ]
+        for idx, cache_step in enumerate(valid_cache_steps):
+            wf = f"""\
+name: Cached Cargo {idx}
+on: [push, pull_request]
+concurrency:
+  group: ${{{{ github.workflow }}}}-${{{{ github.ref }}}}
+  cancel-in-progress: ${{{{ github.event_name == 'pull_request' }}}}
+jobs:
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - {cache_step}
+      - run: |
+          cargo test --workspace --locked
+"""
+            with self.subTest(cache_step=cache_step):
+                self.assertEqual(self._audit_yaml(f"cached-{idx}.yml", wf), [])
+
+    def test_cargo_job_with_hermetic_cache_isolation_passes(self) -> None:
+        wf = """\
+name: Hermetic Eval
+on:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  hermetic-eval:
+    runs-on: ubuntu-latest
+    env:
+      ARKHE_HERMETIC_CACHE_ISOLATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo test -p arkhe-rag --locked --offline
+"""
+        self.assertEqual(self._audit_yaml("hermetic.yml", wf), [])
+
+    def test_repo_workflows_pass_hygiene_including_rust_cache(self) -> None:
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        checked, findings = cwh.audit_workflows_dir(workflows_dir)
+        self.assertGreater(checked, 0)
+        self.assertEqual(
+            findings,
+            [],
+            msg="Violacoes de higiene em .github/workflows:\n"
+            + "\n".join(f"  - [{f.rule}] {f.path.name}: {f.message}" for f in findings),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

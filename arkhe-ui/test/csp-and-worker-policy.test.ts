@@ -3,9 +3,18 @@ import { join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const UI_ROOT = resolve(import.meta.dirname, '..');
+const REPO_ROOT = resolve(UI_ROOT, '..');
 const VITE_APP_CONFIG_PATH = join(UI_ROOT, 'vite.config.app.ts');
 const TAURI_CONF_PATH = join(UI_ROOT, 'src-tauri', 'tauri.conf.json');
+const INDEX_HTML_PATH = join(UI_ROOT, 'index.html');
 const DESKTOP_HTML_PATH = join(UI_ROOT, 'desktop.html');
+const CATEDRAL_TEMPLATES_DIR = join(REPO_ROOT, 'i18n', 'templates', 'catedral');
+const CATEDRAL_GENERATED_DASHBOARD_PATH = join(
+  REPO_ROOT,
+  'arkhe-monorepo',
+  'web',
+  'catedral_dashboard.html',
+);
 const SRC_DIR = join(UI_ROOT, 'src');
 const CANONICAL_WORKER_HELPER_REL = 'src/lib/trusted-worker.ts';
 
@@ -15,7 +24,18 @@ const REQUIRED_CSP_DIRECTIVES: ReadonlyArray<readonly [string, string]> = [
   ['base-uri', "'none'"],
   ['form-action', "'none'"],
   ['worker-src', "'self'"],
+  ['require-trusted-types-for', "'script'"],
+  ['trusted-types', 'arkhe-verify-worker'],
 ];
+
+const FORBIDDEN_TRUSTED_TYPES_TOKENS = new Set([
+  'allow-duplicates',
+  "'allow-duplicates'",
+  'trusted-types-eval',
+  "'trusted-types-eval'",
+  'default',
+  '*',
+]);
 
 function parseCspDirectives(csp: string): Map<string, string> {
   const directives = new Map<string, string>();
@@ -26,6 +46,30 @@ function parseCspDirectives(csp: string): Map<string, string> {
     directives.set(name.toLowerCase(), values.join(' '));
   }
   return directives;
+}
+
+function assertStrictTrustedTypesPolicy(csp: string, label: string): void {
+  const directives = parseCspDirectives(csp);
+  expect(
+    directives.get('require-trusted-types-for'),
+    `${label} deve exigir require-trusted-types-for 'script'`,
+  ).toBe("'script'");
+
+  const trustedTypesRaw = directives.get('trusted-types') ?? '';
+  const tokens = trustedTypesRaw.split(/\s+/).filter(Boolean);
+  expect(
+    tokens,
+    `${label} deve restringir trusted-types apenas à política arkhe-verify-worker`,
+  ).toEqual(['arkhe-verify-worker']);
+
+  for (const token of tokens) {
+    expect(
+      FORBIDDEN_TRUSTED_TYPES_TOKENS.has(token.toLowerCase()),
+      `${label} não deve permitir token inseguro em trusted-types: ${token}`,
+    ).toBe(false);
+  }
+  expect(csp, `${label} não deve declarar allow-duplicates`).not.toMatch(/allow-duplicates/i);
+  expect(csp, `${label} não deve declarar 'trusted-types-eval'`).not.toMatch(/trusted-types-eval/i);
 }
 
 function extractStrictAppCsp(): string {
@@ -43,8 +87,8 @@ function extractTauriCsp(): string {
   return csp ?? '';
 }
 
-function extractDesktopHtmlMetaCsp(): string {
-  const html = readFileSync(DESKTOP_HTML_PATH, 'utf8');
+function extractHtmlMetaCsp(filePath: string, fileLabel: string): string {
+  const html = readFileSync(filePath, 'utf8');
   const metaMatch = html.match(
     /<meta\s+[^>]*http-equiv=(?:"Content-Security-Policy"|'Content-Security-Policy')[^>]*content="([^"]+)"[^>]*>/i,
   );
@@ -54,9 +98,17 @@ function extractDesktopHtmlMetaCsp(): string {
   const content = metaMatch?.[1] ?? reverseMetaMatch?.[1] ?? '';
   expect(
     content.length,
-    'desktop.html deve declarar <meta http-equiv="Content-Security-Policy" ...>',
+    `${fileLabel} deve declarar <meta http-equiv="Content-Security-Policy" ...>`,
   ).toBeGreaterThan(0);
   return content;
+}
+
+function extractIndexHtmlMetaCsp(): string {
+  return extractHtmlMetaCsp(INDEX_HTML_PATH, 'index.html');
+}
+
+function extractDesktopHtmlMetaCsp(): string {
+  return extractHtmlMetaCsp(DESKTOP_HTML_PATH, 'desktop.html');
 }
 
 function collectSourceFiles(dir: string): string[] {
@@ -77,17 +129,20 @@ function collectSourceFiles(dir: string): string[] {
   return files;
 }
 
-describe('Paridade de CSP estrito entre vite.config.app.ts, tauri.conf.json e desktop.html', () => {
-  it('mantém todas as diretivas obrigatórias no STRICT_APP_CSP canônico', () => {
-    const strictDirectives = parseCspDirectives(extractStrictAppCsp());
+describe('Paridade de CSP estrito entre vite.config.app.ts, index.html, desktop.html e tauri.conf.json', () => {
+  it('mantém todas as diretivas obrigatórias e Trusted Types estritos no STRICT_APP_CSP canônico', () => {
+    const strictCsp = extractStrictAppCsp();
+    const strictDirectives = parseCspDirectives(strictCsp);
     for (const [directive, expectedValue] of REQUIRED_CSP_DIRECTIVES) {
       expect(strictDirectives.get(directive)).toBe(expectedValue);
     }
+    assertStrictTrustedTypesPolicy(strictCsp, 'vite.config.app.ts');
   });
 
   it('alinha app.security.csp em src-tauri/tauri.conf.json às diretivas obrigatórias do STRICT_APP_CSP', () => {
     const strictDirectives = parseCspDirectives(extractStrictAppCsp());
-    const tauriDirectives = parseCspDirectives(extractTauriCsp());
+    const tauriCsp = extractTauriCsp();
+    const tauriDirectives = parseCspDirectives(tauriCsp);
 
     for (const [directive] of REQUIRED_CSP_DIRECTIVES) {
       expect(
@@ -95,11 +150,27 @@ describe('Paridade de CSP estrito entre vite.config.app.ts, tauri.conf.json e de
         `tauri.conf.json deve alinhar a diretiva ${directive} ao STRICT_APP_CSP`,
       ).toBe(strictDirectives.get(directive));
     }
+    assertStrictTrustedTypesPolicy(tauriCsp, 'src-tauri/tauri.conf.json');
+  });
+
+  it('alinha a meta tag CSP em index.html às diretivas obrigatórias do STRICT_APP_CSP', () => {
+    const strictDirectives = parseCspDirectives(extractStrictAppCsp());
+    const indexCsp = extractIndexHtmlMetaCsp();
+    const indexDirectives = parseCspDirectives(indexCsp);
+
+    for (const [directive] of REQUIRED_CSP_DIRECTIVES) {
+      expect(
+        indexDirectives.get(directive),
+        `index.html deve alinhar a diretiva ${directive} ao STRICT_APP_CSP`,
+      ).toBe(strictDirectives.get(directive));
+    }
+    assertStrictTrustedTypesPolicy(indexCsp, 'index.html');
   });
 
   it('alinha a meta tag CSP em desktop.html às diretivas obrigatórias do STRICT_APP_CSP', () => {
     const strictDirectives = parseCspDirectives(extractStrictAppCsp());
-    const desktopDirectives = parseCspDirectives(extractDesktopHtmlMetaCsp());
+    const desktopCsp = extractDesktopHtmlMetaCsp();
+    const desktopDirectives = parseCspDirectives(desktopCsp);
 
     for (const [directive] of REQUIRED_CSP_DIRECTIVES) {
       expect(
@@ -107,6 +178,62 @@ describe('Paridade de CSP estrito entre vite.config.app.ts, tauri.conf.json e de
         `desktop.html deve alinhar a diretiva ${directive} ao STRICT_APP_CSP`,
       ).toBe(strictDirectives.get(directive));
     }
+    assertStrictTrustedTypesPolicy(desktopCsp, 'desktop.html');
+  });
+});
+
+describe('Higiene DOM (sem innerHTML) e SRI obrigatório nos templates da Catedral', () => {
+  function listCatedralHtmlFiles(): string[] {
+    const templates = readdirSync(CATEDRAL_TEMPLATES_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.tpl.html'))
+      .map((entry) => join(CATEDRAL_TEMPLATES_DIR, entry.name))
+      .sort();
+    expect(
+      templates.length,
+      'Deve haver templates .tpl.html em i18n/templates/catedral/',
+    ).toBeGreaterThan(0);
+    return [...templates, CATEDRAL_GENERATED_DASHBOARD_PATH];
+  }
+
+  it('proíbe atribuições .innerHTML = em i18n/templates/catedral/*.tpl.html e no painel gerado', () => {
+    const offenders: string[] = [];
+
+    for (const filePath of listCatedralHtmlFiles()) {
+      const content = readFileSync(filePath, 'utf8');
+      if (/\.innerHTML\s*=/.test(content)) {
+        offenders.push(relative(REPO_ROOT, filePath).replaceAll('\\', '/'));
+      }
+    }
+
+    expect(
+      offenders,
+      'Atribuições diretas a .innerHTML = devem ser substituídas por .textContent = ou APIs DOM seguras',
+    ).toEqual([]);
+  });
+
+  it('exige integrity (SRI válido; sha384- em p5.js) e crossorigin="anonymous" em todo <script src="https://..."> da Catedral', () => {
+    const offenders: string[] = [];
+    const externalScriptTagPattern = /<script\b[^>]*\bsrc\s*=\s*["']https:\/\/[^"']+["'][^>]*>/gi;
+
+    for (const filePath of listCatedralHtmlFiles()) {
+      const content = readFileSync(filePath, 'utf8');
+      const matches = content.match(externalScriptTagPattern) ?? [];
+      for (const tag of matches) {
+        const isP5 = /p5\.min\.js/i.test(tag);
+        const hasValidIntegrity = isP5
+          ? /\bintegrity\s*=\s*["']sha384-[A-Za-z0-9+/=]{64}["']/i.test(tag)
+          : /\bintegrity\s*=\s*["']sha(?:256|384|512)-[A-Za-z0-9+/=]{43,88}["']/i.test(tag);
+        const hasCrossoriginAnonymous = /\bcrossorigin\s*=\s*["']anonymous["']/i.test(tag);
+        if (!hasValidIntegrity || !hasCrossoriginAnonymous) {
+          offenders.push(`${relative(REPO_ROOT, filePath).replaceAll('\\', '/')}: ${tag}`);
+        }
+      }
+    }
+
+    expect(
+      offenders,
+      'Todo <script src="https://..."> nos templates da Catedral deve declarar integrity (sha384- em p5.js) e crossorigin="anonymous"',
+    ).toEqual([]);
   });
 });
 

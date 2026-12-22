@@ -4,6 +4,7 @@ import {
   createEpistemicTauRecord,
   EPISTEMIC_TAU_LABELS_PT_BR,
   EpistemicTauBadge,
+  LiveAnnouncerProvider,
   LocaleProvider,
   PT_BR,
   resolveEpistemicTauDescriptor,
@@ -23,6 +24,16 @@ import { OvbAuditConsole } from '../OvbAuditConsole';
 import type { WasmState } from '../verification/shared-ui';
 import type { VerifyApi } from '../verify-adapter';
 import type { OvbVerificationReport } from '../verify-protocol';
+
+vi.mock('../verify-adapter', () => ({
+  loadVerify: vi.fn(async () => createMockVerifyApi(true)),
+}));
+
+vi.mock('../verification/OvbVerifierPanel', () => ({
+  OvbVerifierPanel: () => null,
+}));
+
+import { App } from '../App';
 
 const MODEL_HASH = 'a'.repeat(64);
 const HARNESS_HASH = 'b'.repeat(64);
@@ -461,5 +472,42 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       expect(axeResults.violations).toEqual([]);
       cleanupAll();
     }
+  });
+
+  it('every_top_level_tab_aria_controls_resolves_to_mounted_tabpanel_in_dom', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await flushMicrotasks();
+
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.length).toBe(4);
+
+    for (const tab of tabs) {
+      const controlsId = tab.getAttribute('aria-controls');
+      expect(controlsId).toBeTruthy();
+
+      const panel = document.getElementById(controlsId as string);
+      expect(panel).not.toBeNull();
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+
+      const isSelected = tab.getAttribute('aria-selected') === 'true';
+      expect(panel?.hidden).toBe(!isSelected);
+      if (!isSelected) {
+        // Montagem preguiçosa preservada: contêiner existe no DOM sem montar filhos antes da primeira visita.
+        expect(panel?.childElementCount).toBe(0);
+      }
+    }
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
   });
 });

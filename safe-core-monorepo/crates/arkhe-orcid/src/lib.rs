@@ -32,6 +32,9 @@ pub mod client;
 pub mod error;
 pub mod id;
 
-pub use client::{OrcidClient, OrcidVerification, DEFAULT_BASE_URL};
+pub use client::{
+    OrcidClient, OrcidVerification, DEFAULT_BASE_URL, MAX_ORCID_RESPONSE_BYTES,
+    ORCID_CONNECT_TIMEOUT, ORCID_REQUEST_TIMEOUT,
+};
 pub use error::OrcidError;
 pub use id::OrcidId;

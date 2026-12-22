@@ -132,6 +132,12 @@ def _write_synthetic_arkhe_chain(
     )
     (src_dir / "SafetyPlane.sol").write_text(
         "contract SafetyPlane {\n"
+        '    bytes32 public constant RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST = keccak256("SET_ACTIVE_ENVELOPE_DIGEST");\n'
+        '    bytes32 public constant RECOVERY_SET_AUTHORIZED_ATTENDANT = keccak256("SET_AUTHORIZED_ATTENDANT");\n'
+        '    bytes32 public constant RECOVERY_STAGE_POLICY_EPOCH = keccak256("STAGE_POLICY_EPOCH");\n'
+        '    bytes32 public constant RECOVERY_ACTIVATE_POLICY_EPOCH = keccak256("ACTIVATE_POLICY_EPOCH");\n'
+        '    bytes32 public constant RECOVERY_SET_MODEL_ALLOWED = keccak256("SET_MODEL_ALLOWED");\n'
+        '    bytes32 public constant RECOVERY_SET_HEARTBEAT_RELAYER = keccak256("SET_HEARTBEAT_RELAYER");\n'
         "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
         "        if (!triumvirateConfigured) {\n"
         "            _checkAdmin();\n"
@@ -139,6 +145,25 @@ def _write_synthetic_arkhe_chain(
         "        }\n"
         "        _checkWarden();\n"
         "        _consumeRecoveryQuorum(actionType, targetId);\n"
+        "    }\n"
+        "    function setActiveEnvelopeDigest(bytes32 envelopeDigest) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST, keccak256(abi.encode(envelopeDigest)));\n"
+        "    }\n"
+        "    function setAuthorizedAttendant(address attendant, bool allowed) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_AUTHORIZED_ATTENDANT, keccak256(abi.encode(attendant, allowed)));\n"
+        "    }\n"
+        "    function stagePolicyEpoch(bytes32 policyId, uint256 policyVersion, bool reqClaim, bool reqScope) external returns (uint256) {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_STAGE_POLICY_EPOCH, keccak256(abi.encode(policyId, policyVersion, reqClaim, reqScope)));\n"
+        "        return 1;\n"
+        "    }\n"
+        "    function activatePolicyEpoch(uint256 epochId) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_ACTIVATE_POLICY_EPOCH, keccak256(abi.encode(epochId)));\n"
+        "    }\n"
+        "    function setModelAllowed(bytes32 modelId, bool allowed) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_ALLOWED, keccak256(abi.encode(modelId, allowed)));\n"
+        "    }\n"
+        "    function setHeartbeatRelayer(address relayer) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_HEARTBEAT_RELAYER, keccak256(abi.encode(relayer)));\n"
         "    }\n"
         "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
         "        if (account == address(0)) return false;\n"
@@ -576,6 +601,12 @@ class TestAgievmSeamsParity(unittest.TestCase):
             ag_sol = chain_dir / "contracts" / "agievm" / "src" / "ActionGate.sol"
             delegated_sp = (
                 "contract SafetyPlane {\n"
+                '    bytes32 public constant RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST = keccak256("SET_ACTIVE_ENVELOPE_DIGEST");\n'
+                '    bytes32 public constant RECOVERY_SET_AUTHORIZED_ATTENDANT = keccak256("SET_AUTHORIZED_ATTENDANT");\n'
+                '    bytes32 public constant RECOVERY_STAGE_POLICY_EPOCH = keccak256("STAGE_POLICY_EPOCH");\n'
+                '    bytes32 public constant RECOVERY_ACTIVATE_POLICY_EPOCH = keccak256("ACTIVATE_POLICY_EPOCH");\n'
+                '    bytes32 public constant RECOVERY_SET_MODEL_ALLOWED = keccak256("SET_MODEL_ALLOWED");\n'
+                '    bytes32 public constant RECOVERY_SET_HEARTBEAT_RELAYER = keccak256("SET_HEARTBEAT_RELAYER");\n'
                 "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
                 "        if (!triumvirateConfigured) {\n"
                 "            _checkAdmin();\n"
@@ -583,6 +614,25 @@ class TestAgievmSeamsParity(unittest.TestCase):
                 "        }\n"
                 "        _checkWarden();\n"
                 "        _consumeRecoveryQuorum(actionType, targetId);\n"
+                "    }\n"
+                "    function setActiveEnvelopeDigest(bytes32 envelopeDigest) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST, keccak256(abi.encode(envelopeDigest)));\n"
+                "    }\n"
+                "    function setAuthorizedAttendant(address attendant, bool allowed) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_AUTHORIZED_ATTENDANT, keccak256(abi.encode(attendant, allowed)));\n"
+                "    }\n"
+                "    function stagePolicyEpoch(bytes32 policyId, uint256 policyVersion, bool reqClaim, bool reqScope) external returns (uint256) {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_STAGE_POLICY_EPOCH, keccak256(abi.encode(policyId, policyVersion, reqClaim, reqScope)));\n"
+                "        return 1;\n"
+                "    }\n"
+                "    function activatePolicyEpoch(uint256 epochId) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_ACTIVATE_POLICY_EPOCH, keccak256(abi.encode(epochId)));\n"
+                "    }\n"
+                "    function setModelAllowed(bytes32 modelId, bool allowed) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_ALLOWED, keccak256(abi.encode(modelId, allowed)));\n"
+                "    }\n"
+                "    function setHeartbeatRelayer(address relayer) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_HEARTBEAT_RELAYER, keccak256(abi.encode(relayer)));\n"
                 "    }\n"
                 "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
                 "        if (account == address(0)) return false;\n"
@@ -1238,7 +1288,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "35887e7afbec552c5022fbd078d7248a6bfdf9dab354c1c7c235fb8d6db34632"
+        expected_manifest_sha = "7b6d1ca540a3fc2302b4da1e6275a4cd162b5209398652eefd66487fe659a974"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
@@ -1335,6 +1385,66 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "theorem SafetyPlane.post_bootstrap_subquorum_rejected_removed",
                     "post_bootstrap_subquorum_rejected",
                 ),
+                (
+                    "inductive CriticalGovernanceAction where",
+                    "inductive CriticalGovernanceActionRemoved where",
+                    "CriticalGovernanceAction",
+                ),
+                (
+                    "  | setActiveEnvelopeDigest\n",
+                    "",
+                    "setActiveEnvelopeDigest",
+                ),
+                (
+                    "  | setAuthorizedAttendant\n",
+                    "",
+                    "setAuthorizedAttendant",
+                ),
+                (
+                    "  | stagePolicyEpoch\n",
+                    "",
+                    "stagePolicyEpoch",
+                ),
+                (
+                    "  | activatePolicyEpoch\n",
+                    "",
+                    "activatePolicyEpoch",
+                ),
+                (
+                    "  | setModelAllowed\n",
+                    "",
+                    "setModelAllowed",
+                ),
+                (
+                    "  | setHeartbeatRelayer\n",
+                    "",
+                    "setHeartbeatRelayer",
+                ),
+                (
+                    "def CriticalGovernanceAction.recoveryActionConstant",
+                    "def CriticalGovernanceAction.recoveryActionConstantRemoved",
+                    "recoveryActionConstant",
+                ),
+                (
+                    "def SafetyPlane.canExecuteCriticalAction",
+                    "def SafetyPlane.canExecuteCriticalActionRemoved",
+                    "canExecuteCriticalAction",
+                ),
+                (
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin",
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin_removed",
+                    "criticalAction_post_bootstrap_rejects_unilateral_admin",
+                ),
+                (
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum",
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum_removed",
+                    "criticalAction_post_bootstrap_requires_warden_and_quorum",
+                ),
+                (
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected",
+                    "theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected_removed",
+                    "criticalAction_post_bootstrap_subquorum_rejected",
+                ),
             )
             for target, replacement, expected_err in l7_lean_mutations:
                 with self.subTest(removed_l7_lean_symbol=expected_err):
@@ -1395,6 +1505,57 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     )
                     self.assertEqual(proc_sol.returncode, 1)
                     self.assertIn(sol_fn, proc_sol.stderr)
+                    sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
+                    manifest.write_text(original_manifest_text, encoding="utf-8")
+
+            # 6. Reverter qualquer uma das 6 mutações críticas para `onlyAdmin` ou remover sua constante `RECOVERY_*` deve falhar com rc=1.
+            critical_mutations = (
+                ("setActiveEnvelopeDigest", "RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST"),
+                ("setAuthorizedAttendant", "RECOVERY_SET_AUTHORIZED_ATTENDANT"),
+                ("stagePolicyEpoch", "RECOVERY_STAGE_POLICY_EPOCH"),
+                ("activatePolicyEpoch", "RECOVERY_ACTIVATE_POLICY_EPOCH"),
+                ("setModelAllowed", "RECOVERY_SET_MODEL_ALLOWED"),
+                ("setHeartbeatRelayer", "RECOVERY_SET_HEARTBEAT_RELAYER"),
+            )
+            for fn_name, recovery_const in critical_mutations:
+                with self.subTest(reverted_to_only_admin=fn_name):
+                    mutated_sol = original_sp_sol.replace(
+                        f"function {fn_name}(", f"function {fn_name}("
+                    )
+                    # Reverte assinatura para `onlyAdmin` e remove chamada `_authorizeAdminOrQuorum(RECOVERY_*, ...)`
+                    fn_idx = mutated_sol.index(f"function {fn_name}(")
+                    brace_idx = mutated_sol.index("{", fn_idx)
+                    end_idx = mutated_sol.index("}", brace_idx)
+                    reverted_fn = (
+                        mutated_sol[fn_idx:brace_idx].replace("external", "external onlyAdmin", 1)
+                        + "{\n        // reverted to onlyAdmin\n    }"
+                    )
+                    mutated_sol = mutated_sol[:fn_idx] + reverted_fn + mutated_sol[end_idx + 1 :]
+                    self.assertNotEqual(mutated_sol, original_sp_sol)
+                    sp_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    _sync_synthetic_manifest_sources(manifest, chain_dir)
+                    proc_reverted = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_reverted.returncode, 1)
+                    self.assertIn(fn_name, proc_reverted.stderr)
+                    sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
+                    manifest.write_text(original_manifest_text, encoding="utf-8")
+
+                with self.subTest(removed_recovery_constant=recovery_const):
+                    mutated_sol = original_sp_sol.replace(
+                        f"constant {recovery_const} =",
+                        f"constant {recovery_const}_REMOVED =",
+                        1,
+                    )
+                    self.assertNotEqual(mutated_sol, original_sp_sol)
+                    sp_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    _sync_synthetic_manifest_sources(manifest, chain_dir)
+                    proc_const = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_const.returncode, 1)
+                    self.assertIn(recovery_const, proc_const.stderr)
                     sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
                     manifest.write_text(original_manifest_text, encoding="utf-8")
 

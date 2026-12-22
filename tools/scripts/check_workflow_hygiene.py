@@ -11,6 +11,11 @@ Verifica todos os arquivos YAML não vazios em `.github/workflows/`:
   5. Proibição de `concurrency.group` iniciado por `${{ github.workflow }}` sem
      prefixo distinto em workflows com gatilho `workflow_call` (evita colisão
      com o chamador e `startup_failure` com 0 jobs).
+  6. Obrigatoriedade de passo de cache Cargo/Rust fixado por SHA de 40 caracteres
+     (`Swatinem/rust-cache`, `setup-rust-ci`, `setup-arkhe-python-env`,
+     `mozilla-actions/sccache-action` ou `actions/cache`) antes de comandos de
+     compilação Cargo em jobs que não declaram isolamento hermético explícito
+     (`ARKHE_HERMETIC_CACHE_ISOLATION: "1"`).
 
 Uso:
   python3 tools/scripts/check_workflow_hygiene.py [--workflows-dir .github/workflows]
@@ -26,6 +31,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+
+CARGO_COMPILE_RE = re.compile(
+    r"(?:^|[;&|(\s])"
+    r"(?:"
+    r"cargo\s+(?:\+\S+\s+)?(?:build|test|check|clippy|nextest|run|bench|doc|install|kani|tarpaulin|llvm-cov|semver-checks|sbom|cyclonedx)\b"
+    r"|maturin\s+(?:build|develop|publish)\b"
+    r"|wasm-pack\s+build\b"
+    r")"
+)
+PINNED_RUST_CACHE_RE = re.compile(
+    r"^(?:"
+    r"\./\.github/actions/(?:setup-rust-ci|setup-arkhe-python-env)"
+    r"|(?:Swatinem/rust-cache|mozilla-actions/sccache-action|actions/cache|[^/\s]+/[^/\s]+/\.github/actions/(?:setup-rust-ci|setup-arkhe-python-env))@[0-9a-f]{40}"
+    r")$"
+)
+HERMETIC_ISOLATION_RE = re.compile(
+    r"^\s*ARKHE_HERMETIC_CACHE_ISOLATION\s*:\s*['\"]?(?:1|true)['\"]?\s*$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -165,6 +189,184 @@ def _audit_matrices(path: Path, lines: list[str]) -> list[Finding]:
     return findings
 
 
+def _step_has_pinned_rust_cache(step_lines: list[str]) -> bool:
+    uses_val: str | None = None
+    for raw in step_lines:
+        cleaned = _strip_comment(raw).rstrip()
+        if not cleaned:
+            continue
+        m = re.match(r"^\s*(?:-\s+)?uses\s*:\s*(.+)$", cleaned)
+        if m:
+            uses_val = m.group(1).strip().strip("'\"")
+            break
+    if not uses_val or not PINNED_RUST_CACHE_RE.match(uses_val):
+        return False
+    if "setup-rust-ci" in uses_val:
+        joined = "\n".join(_strip_comment(line).rstrip() for line in step_lines)
+        cache_disabled = bool(
+            re.search(r"^\s+enable-cache\s*:\s*['\"]?false['\"]?\s*$", joined, re.M | re.I)
+        )
+        sccache_disabled = bool(
+            re.search(r"^\s+enable-sccache\s*:\s*['\"]?false['\"]?\s*$", joined, re.M | re.I)
+        )
+        if cache_disabled and sccache_disabled:
+            return False
+    return True
+
+
+def _step_runs_cargo_compile(step_lines: list[str]) -> bool:
+    n = len(step_lines)
+    i = 0
+    while i < n:
+        raw = step_lines[i]
+        cleaned = _strip_comment(raw).rstrip()
+        m = re.match(r"^(\s*)(?:-\s+)?run\s*:\s*(.*)$", cleaned)
+        if not m:
+            i += 1
+            continue
+        run_key_indent = len(m.group(1))
+        if raw.lstrip().startswith("- "):
+            run_key_indent += 2
+        inline = m.group(2).strip()
+        script_lines: list[str] = []
+        if inline in {"|", "|-", "|+", ">", ">-", ">+"}:
+            j = i + 1
+            while j < n:
+                sub = step_lines[j]
+                if not sub.strip():
+                    j += 1
+                    continue
+                if _indent_of(sub) <= run_key_indent:
+                    break
+                script_lines.append(sub.strip())
+                j += 1
+            i = j
+        else:
+            if inline:
+                script_lines.append(inline.strip("'\""))
+            i += 1
+
+        for sline in script_lines:
+            if sline.startswith("#"):
+                continue
+            if CARGO_COMPILE_RE.search(sline):
+                return True
+    return False
+
+
+def _audit_rust_cache(path: Path, lines: list[str]) -> list[Finding]:
+    findings: list[Finding] = []
+    env_block = _parse_top_level_block(lines, "env")
+    if env_block and any(HERMETIC_ISOLATION_RE.match(line) for line in env_block):
+        return findings
+
+    n = len(lines)
+    jobs_start: int | None = None
+    for idx, raw in enumerate(lines):
+        cleaned = _strip_comment(raw).rstrip()
+        if cleaned and not cleaned.startswith(" ") and re.match(r"^jobs\s*:\s*$", cleaned):
+            jobs_start = idx + 1
+            break
+    if jobs_start is None:
+        return findings
+
+    jobs: list[tuple[str, int, list[str]]] = []
+    job_indent: int | None = None
+    cur_name: str | None = None
+    cur_line = 0
+    cur_lines: list[str] = []
+
+    for idx in range(jobs_start, n):
+        raw = lines[idx]
+        cleaned = _strip_comment(raw).rstrip()
+        if not cleaned:
+            if cur_name is not None:
+                cur_lines.append(raw)
+            continue
+        indent = _indent_of(cleaned)
+        if indent == 0:
+            break
+        if job_indent is None:
+            m = re.match(r"^(\s+)([A-Za-z0-9_-]+)\s*:\s*$", cleaned)
+            if m:
+                job_indent = len(m.group(1))
+        if job_indent is not None and indent == job_indent:
+            m = re.match(r"^\s+([A-Za-z0-9_-]+)\s*:\s*$", cleaned)
+            if m:
+                if cur_name is not None:
+                    jobs.append((cur_name, cur_line, cur_lines))
+                cur_name = m.group(1)
+                cur_line = idx + 1
+                cur_lines = []
+                continue
+        if cur_name is not None:
+            cur_lines.append(raw)
+
+    if cur_name is not None:
+        jobs.append((cur_name, cur_line, cur_lines))
+
+    for job_name, job_line, jlines in jobs:
+        if any(HERMETIC_ISOLATION_RE.match(_strip_comment(line).rstrip()) for line in jlines):
+            continue
+
+        steps_idx: int | None = None
+        steps_indent = 0
+        for idx, raw in enumerate(jlines):
+            cleaned = _strip_comment(raw).rstrip()
+            m = re.match(r"^(\s+)steps\s*:\s*$", cleaned)
+            if m:
+                steps_idx = idx + 1
+                steps_indent = len(m.group(1))
+                break
+        if steps_idx is None:
+            continue
+
+        steps: list[list[str]] = []
+        step_indent: int | None = None
+        cur_step: list[str] = []
+        for raw in jlines[steps_idx:]:
+            cleaned = _strip_comment(raw).rstrip()
+            if not cleaned:
+                if cur_step:
+                    cur_step.append(raw)
+                continue
+            indent = _indent_of(cleaned)
+            if indent <= steps_indent:
+                break
+            if step_indent is None and re.match(r"^\s+-\s+", cleaned):
+                step_indent = indent
+            if step_indent is not None and indent == step_indent and re.match(r"^\s+-\s+", cleaned):
+                if cur_step:
+                    steps.append(cur_step)
+                cur_step = [raw]
+            elif cur_step:
+                cur_step.append(raw)
+        if cur_step:
+            steps.append(cur_step)
+
+        has_cache = False
+        for step in steps:
+            if _step_has_pinned_rust_cache(step):
+                has_cache = True
+            if _step_runs_cargo_compile(step) and not has_cache:
+                findings.append(
+                    Finding(
+                        path=path,
+                        rule="missing-rust-cache",
+                        message=(
+                            f"job `{job_name}` (linha {job_line}): executa compilacao Cargo "
+                            "sem passo previo de cache Rust fixado por SHA "
+                            "(`Swatinem/rust-cache@<sha>`, `setup-rust-ci`, "
+                            "`setup-arkhe-python-env`, `mozilla-actions/sccache-action@<sha>` "
+                            "ou `actions/cache@<sha>`)."
+                        ),
+                    )
+                )
+                break
+
+    return findings
+
+
 def audit_workflow_file(path: Path) -> list[Finding]:
     text = path.read_text(encoding="utf-8")
     if not text.strip():
@@ -235,6 +437,7 @@ def audit_workflow_file(path: Path) -> list[Finding]:
                 )
 
     findings.extend(_audit_matrices(path, lines))
+    findings.extend(_audit_rust_cache(path, lines))
     return findings
 
 
@@ -255,7 +458,10 @@ def audit_workflows_dir(workflows_dir: Path) -> tuple[int, list[Finding]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Audita higiene de workflows do GitHub Actions (concurrency e fail-fast)."
+        description=(
+            "Audita higiene de workflows do GitHub Actions "
+            "(concurrency, fail-fast e cache Rust fixado por SHA)."
+        )
     )
     parser.add_argument(
         "--workflows-dir",

@@ -213,7 +213,7 @@ function DesktopAppShell({
         trustRootTriggerRef={topbarTriggerRef}
         dataTestId="desktop-app"
       >
-        <TabPanel value="ovb" keepMounted={false}>
+        <TabPanel value="ovb" mountOnFirstVisit>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -222,7 +222,7 @@ function DesktopAppShell({
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json" keepMounted={false}>
+        <TabPanel value="legacy-json" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <LegacyAttestationPanel
               wasm={wasm}
@@ -259,7 +259,7 @@ function DesktopAppShell({
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="gguf" keepMounted={false}>
+        <TabPanel value="gguf" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <GgufWorkbenchView
               models={ggufSession.models}
@@ -276,13 +276,13 @@ function DesktopAppShell({
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="trust-roots" keepMounted={false}>
+        <TabPanel value="trust-roots" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="updates" keepMounted={false}>
+        <TabPanel value="updates" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <UpdatesView />
           </Suspense>

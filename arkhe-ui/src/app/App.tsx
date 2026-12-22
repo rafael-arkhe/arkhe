@@ -225,7 +225,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" keepMounted={false}>
+        <TabPanel value="ovb" mountOnFirstVisit>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -234,7 +234,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           />
         </TabPanel>
 
-        <TabPanel value="gguf" keepMounted={false}>
+        <TabPanel value="gguf" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <GgufWorkbenchView
               models={ggufSession.models}
@@ -251,7 +251,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           </Suspense>
         </TabPanel>
 
-        <TabPanel value="legacy-json" keepMounted={false}>
+        <TabPanel value="legacy-json" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <LegacyAttestationPanel
               wasm={wasm}
@@ -277,7 +277,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
             />
           </Suspense>
         </TabPanel>
-        <TabPanel value="trust-roots" keepMounted={false}>
+        <TabPanel value="trust-roots" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
           </Suspense>

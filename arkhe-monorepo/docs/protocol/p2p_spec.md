@@ -38,8 +38,8 @@ Formato de payload: CBOR-subset (convenção dos blocos 1008, 924/972).
 
 ## 3. Estrutura de pares
 
-- `peer_id`: hash SHA3-256 da chave pública registada no key registry (I624 —
-  registo master/backup do crate; HSM fora de escopo).
+- `peer_id`: hash SHA3-256 da chave pública registrada no key registry (I624 —
+  registro master/backup do crate; HSM fora de escopo).
 - `multiaddr`: formato libp2p (`/ip4/.../tcp/.../p2p/<peer_id>`). Versão atual não
   impõe transporte; lista de addresses acompanha o peer.
 
@@ -145,18 +145,18 @@ identidades da malha:
   guardar **identidades reais** `arkhe_p2p::identity::Identity` (Ed25519 → PeerId
   da malha libp2p 0.56.0), `register_key(key_id, &Identity)`.
 - `verify_peer_binding(key_id, peer_id_bytes)` — prova que o PeerId apresentado
-  pela rede É o dono registado do `key_id` (I624).
+  pela rede É o dono registrado do `key_id` (I624).
 - `verify_signed_message(key_id, &P2PMessage, now, max_age)` — prova assinatura
-  Ed25519 pela chave registada + frescor (anti-replay por janela de tempo).
+  Ed25519 pela chave registrada + frescor (anti-replay por janela de tempo).
 - `UnifiedBlinkBridge::register_key(key_id, &Identity)` expõe o vínculo no fluxo
-  das 16 invariantes: uma `UnifiedTransaction` com `key_id` registado cruza a
+  das 16 invariantes: uma `UnifiedTransaction` com `key_id` registrado cruza a
   ponte inteira; um `key_id` desconhecido é rejeitado em I624.
 
 Testes de integração em `packages/arkhe-blink-bridge/tests/i624_p2p_binding_test.rs`
-(6, no nível da crate): binding de PeerId registado, rejeição de PeerId atacante,
+(6, no nível da crate): binding de PeerId registrado, rejeição de PeerId atacante,
 mensagem adulterada rejeitada, mensagem obsoleta rejeitada (anti-replay),
-transação da ponte referenciando chave registada, transação com chave não
-registada rejeitada.
+transação da ponte referenciando chave registrada, transação com chave não
+registrada rejeitada.
 
 **Resultado:** blink-bridge 35/35 (21 unit + 6 integração I624 + 8 unificados),
 clippy `-D warnings` limpo, `arkhe-p2p` intacto (14/14 — regressão). Escopo
@@ -168,9 +168,9 @@ cobre tipo + assinatura, não HSM.
 
 **Selo (v1.2 — I624 fechado):** `CATEDRAL-OS-I624-CRIPTO-VINCULADO-BLOCO-1057-2026-09-09`
 
-## 11. Erratas registadas (bloco 1057)
+## 11. Erratas registradas (bloco 1057)
 
-1. **Namespace I624 (colisão apurada e resolvida).** O uso canónico de `I624`
+1. **Namespace I624 (colisão apurada e resolvida).** O uso canônico de `I624`
    neste monorepo é o invariante ARKHE **«Chaves»** (família I619/I622/I623/I624
    do `arkhe-blink-bridge`), implementado e testado desde o bloco 1052.
    Referências de `I624` fora dessa família foram rejeitadas por pareceres
@@ -181,28 +181,28 @@ cobre tipo + assinatura, não HSM.
    cripto-vinculado (bloco 1057); invariantes futuros (ex.: desempenho MLPerf)
    tomam ID fresco (I625+), nunca reutilizam I624 fora da família implementada.
 2. **Errata temporal (herdada da sessão anterior).** O cabeçalho deste documento
-    («Data: 2026-09-10»), os registos `bloco_1055.json`/`bloco_1056.json` e os
-    selos das secções 8/9 carregam data `2026-09-10`, adiantada em relação ao
+    («Data: 2026-09-10»), os registros `bloco_1055.json`/`bloco_1056.json` e os
+    selos das seções 8/9 carregam data `2026-09-10`, adiantada em relação ao
     relógio real de verificação (`2026-09-09`, confirmado via `Get-Date`).
-    Conforme Loopseal-2 (append-only), esses registos **não são reescritos** aqui;
+    Conforme Loopseal-2 (append-only), esses registros **não são reescritos** aqui;
     ficam **flagados para erratização** nas suas próprias revisões de aceitação. O
     bloco 1057 adota a data de emissão real: `2026-09-09`.
 
 ## 12. Erratização temporal (bloco 1058)
 
-Erratização dos selos adiantados detetados na secção 11 (bloco 1057). Conforme
-Loopseal-2 (append-only), o cabeçalho «Data» e os selos das secções 8/9 deste
-documento **não são reescritos**; a correção fica registada aqui e nos registos
+Erratização dos selos adiantados detetados na seção 11 (bloco 1057). Conforme
+Loopseal-2 (append-only), o cabeçalho «Data» e os selos das seções 8/9 deste
+documento **não são reescritos**; a correção fica registrada aqui e nos registros
 de errata homologados:
 
 - **Header Data:** `2026-09-10` → `2026-09-09` (data real de emissão).
-- **Selo secção 8 (v1.0 de decisão):**
+- **Selo seção 8 (v1.0 de decisão):**
   `CATEDRAL-OS-P2P-DECISAO-TRANSPORTE-BLOCO-1055-2026-09-10` →
   `CATEDRAL-OS-P2P-DECISAO-TRANSPORTE-BLOCO-1055-2026-09-09`.
-- **Selo secção 9 (v1.1 — malha verificada):**
+- **Selo seção 9 (v1.1 — malha verificada):**
   `CATEDRAL-OS-P2P-MALHA-2-NOS-BLOCO-1056-2026-09-10` →
   `CATEDRAL-OS-P2P-MALHA-2-NOS-BLOCO-1056-2026-09-09`.
-- **Registos:** `bloco_1058/bloco_1058_errata_p2p_spec.json`
+- **Registros:** `bloco_1058/bloco_1058_errata_p2p_spec.json`
   (ERRATA_REGISTRADA, sha256 do alvo `369FC4192CBC7A…`),
   `bloco_1058/bloco_1058_errata_p2p_spec_ratificada.json`
   (ERRATA_RATIFICADA), `bloco_1058/bloco_1058.json`.

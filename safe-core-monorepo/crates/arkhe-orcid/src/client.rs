@@ -4,13 +4,23 @@ use crate::error::OrcidError;
 use crate::id::OrcidId;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::time::Duration;
 
 /// The ORCID public API version this client targets.
 ///
 /// Used by [`OrcidClient::new`]; tests and callers that need to point at a
 /// different host (a mock server, a mirror, a proxy) use
-/// [`OrcidClient::with_base_url`] instead.
+/// [`OrcidClient::with_base_url`] or [`OrcidClient::try_with_base_url`] instead.
 pub const DEFAULT_BASE_URL: &str = "https://pub.orcid.org/v3.0";
+
+/// Maximum response body size accepted from the ORCID API before JSON parsing (256 KiB).
+pub const MAX_ORCID_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// TCP/TLS connection timeout for ORCID API requests.
+pub const ORCID_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Total HTTP request timeout for ORCID API requests.
+pub const ORCID_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A verified ORCID identity.
 ///
@@ -39,6 +49,15 @@ impl fmt::Display for OrcidVerification {
     }
 }
 
+/// Internal HTTP client state, always fail-closed if the base URL or HTTP
+/// client builder fails initialization.
+#[derive(Clone, Debug)]
+enum ClientState {
+    Ready(reqwest::Client),
+    InvalidBaseUrl(String),
+    TransportInit(String),
+}
+
 /// Talks to the ORCID public API.
 ///
 /// Cheap to clone (the underlying `reqwest::Client` pools connections), and
@@ -57,7 +76,7 @@ impl fmt::Display for OrcidVerification {
 #[derive(Clone, Debug)]
 pub struct OrcidClient {
     base_url: String,
-    http: reqwest::Client,
+    http: ClientState,
 }
 
 impl OrcidClient {
@@ -67,14 +86,53 @@ impl OrcidClient {
         Self::with_base_url(DEFAULT_BASE_URL)
     }
 
+    /// A client pointed at `url`, validating the scheme and absence of embedded
+    /// credentials before construction.
+    ///
+    /// Allows `https://` for any valid host and `http://` only for loopback
+    /// hosts (`127.0.0.1`, `localhost`, `[::1]`).
+    pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, OrcidError> {
+        let base_url = validate_base_url(&url.into())?;
+        let http = build_hardened_http_client()?;
+        Ok(Self {
+            base_url,
+            http: ClientState::Ready(http),
+        })
+    }
+
     /// A client pointed at `url`, with any trailing slash trimmed.
     ///
     /// This is how tests point the client at a local mock server, and how
-    /// an operator points it at a caching proxy.
+    /// an operator points it at a caching proxy. If `url` violates the base
+    /// URL policy or the HTTP client cannot be initialized, the client stays
+    /// fail-closed and rejects every verification call without touching the
+    /// network.
     pub fn with_base_url(url: impl Into<String>) -> Self {
-        Self {
-            base_url: url.into().trim_end_matches('/').to_string(),
-            http: reqwest::Client::new(),
+        let raw = url.into();
+        let trimmed = raw.trim().trim_end_matches('/').to_string();
+        match validate_base_url(&raw) {
+            Ok(base_url) => match build_hardened_http_client() {
+                Ok(http) => Self {
+                    base_url,
+                    http: ClientState::Ready(http),
+                },
+                Err(OrcidError::Transport(reason)) => Self {
+                    base_url,
+                    http: ClientState::TransportInit(reason),
+                },
+                Err(other) => Self {
+                    base_url,
+                    http: ClientState::TransportInit(other.to_string()),
+                },
+            },
+            Err(OrcidError::InvalidBaseUrl(reason)) => Self {
+                base_url: trimmed,
+                http: ClientState::InvalidBaseUrl(reason),
+            },
+            Err(other) => Self {
+                base_url: trimmed,
+                http: ClientState::InvalidBaseUrl(other.to_string()),
+            },
         }
     }
 
@@ -103,10 +161,19 @@ impl OrcidClient {
     /// | other non-`2xx` | [`OrcidError::UnexpectedResponse`] |
     /// | no response at all | [`OrcidError::Transport`] |
     pub async fn verify(&self, id: &OrcidId) -> Result<OrcidVerification, OrcidError> {
+        let http = match &self.http {
+            ClientState::Ready(client) => client,
+            ClientState::InvalidBaseUrl(reason) => {
+                return Err(OrcidError::InvalidBaseUrl(reason.clone()));
+            }
+            ClientState::TransportInit(reason) => {
+                return Err(OrcidError::Transport(reason.clone()));
+            }
+        };
+
         let url = person_url(&self.base_url, id);
 
-        let response = self
-            .http
+        let response = http
             .get(&url)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
@@ -130,13 +197,11 @@ impl OrcidClient {
             }
         }
 
+        let body = read_bounded_body(response, &url, MAX_ORCID_RESPONSE_BYTES).await?;
         let person: PersonResponse =
-            response
-                .json()
-                .await
-                .map_err(|e| OrcidError::UnexpectedResponse {
-                    reason: format!("GET {url} did not return a JSON person record: {e}"),
-                })?;
+            serde_json::from_slice(&body).map_err(|e| OrcidError::UnexpectedResponse {
+                reason: format!("GET {url} did not return a JSON person record: {e}"),
+            })?;
 
         let name = person.name.unwrap_or_default();
         let given_names = value_of(name.given_names);
@@ -162,6 +227,108 @@ impl Default for OrcidClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Builds the hardened `reqwest::Client`: redirects disabled and explicit
+/// connect/request timeouts (no fallback to `Client::new()`).
+fn build_hardened_http_client() -> Result<reqwest::Client, OrcidError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(ORCID_CONNECT_TIMEOUT)
+        .timeout(ORCID_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|err| {
+            OrcidError::Transport(format!("failed to build hardened ORCID HTTP client: {err}"))
+        })
+}
+
+/// Reads an HTTP response body in chunks enforcing `max_bytes` before JSON
+/// deserialization.
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, OrcidError> {
+    if let Some(declared_len) = response.content_length() {
+        if declared_len > max_bytes as u64 {
+            return Err(OrcidError::UnexpectedResponse {
+                reason: format!(
+                    "GET {url} declared {declared_len} bytes, exceeding the {max_bytes}-byte limit"
+                ),
+            });
+        }
+    }
+
+    let initial_capacity = response
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map(|len| len.min(max_bytes))
+        .unwrap_or(0);
+    let mut body = Vec::with_capacity(initial_capacity);
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| OrcidError::Transport(format!("GET {url} while reading body: {err}")))?
+    {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(OrcidError::UnexpectedResponse {
+                reason: format!("GET {url} exceeded the {max_bytes}-byte response body limit"),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok(body)
+}
+
+/// Validates `raw` against the ORCID client base URL policy: `https://`
+/// required (with `http://` allowed only for loopback) and no embedded
+/// credentials, query, or fragment.
+fn validate_base_url(raw: &str) -> Result<String, OrcidError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| OrcidError::InvalidBaseUrl(format!("could not parse `{raw}`: {err}")))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(OrcidError::InvalidBaseUrl(
+            "embedded credentials in base URL are not allowed".to_string(),
+        ));
+    }
+
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(OrcidError::InvalidBaseUrl(
+            "query parameters or fragments in base URL are not allowed".to_string(),
+        ));
+    }
+
+    let host = parsed.host_str().ok_or_else(|| {
+        OrcidError::InvalidBaseUrl("base URL must include a valid host".to_string())
+    })?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(host) => {}
+        "http" => {
+            return Err(OrcidError::InvalidBaseUrl(format!(
+                "`http://` is only allowed for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), got `{host}`"
+            )));
+        }
+        other => {
+            return Err(OrcidError::InvalidBaseUrl(format!(
+                "scheme `{other}` is not allowed; use `https://`"
+            )));
+        }
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host == "::1"
 }
 
 /// `GET {base_url}/{id}/person`.
@@ -286,5 +453,36 @@ mod tests {
             verification.to_string(),
             "Josiah Carberry (0000-0002-1825-0097)"
         );
+    }
+
+    #[test]
+    fn try_with_base_url_enforces_https_and_loopback_policy() {
+        assert!(OrcidClient::try_with_base_url("https://pub.orcid.org/v3.0/").is_ok());
+        assert!(OrcidClient::try_with_base_url("http://127.0.0.1:8080/").is_ok());
+        assert!(OrcidClient::try_with_base_url("http://localhost:8080").is_ok());
+        assert!(OrcidClient::try_with_base_url("http://[::1]:8080").is_ok());
+
+        assert!(matches!(
+            OrcidClient::try_with_base_url("http://pub.orcid.org/v3.0"),
+            Err(OrcidError::InvalidBaseUrl(_))
+        ));
+        assert!(matches!(
+            OrcidClient::try_with_base_url("https://user:pass@pub.orcid.org/v3.0"),
+            Err(OrcidError::InvalidBaseUrl(_))
+        ));
+        assert!(matches!(
+            OrcidClient::try_with_base_url("ftp://pub.orcid.org/v3.0"),
+            Err(OrcidError::InvalidBaseUrl(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn with_base_url_fails_closed_before_network_on_invalid_url() {
+        let client = OrcidClient::with_base_url("http://pub.orcid.org/v3.0");
+        let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
+        assert!(matches!(
+            client.verify(&id).await,
+            Err(OrcidError::InvalidBaseUrl(_))
+        ));
     }
 }

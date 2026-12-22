@@ -61,6 +61,8 @@ mod l10n;
 pub mod merkle;
 pub mod mmr;
 pub mod ovb;
+mod ovb_builder;
+mod ovb_phases;
 #[cfg(feature = "policy")]
 pub mod policy;
 pub mod pqc;

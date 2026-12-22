@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -222,6 +223,174 @@ class TestCiSupplyChainGuard(unittest.TestCase):
             _, _, findings = GUARD.audit_workflow(root, sign_path)
             self.assertEqual(findings, [])
             self.assertEqual(GUARD.main(["--repo-root", str(root)]), 0)
+
+    def test_accepts_pinned_ai_manifest_and_verified_loader(self) -> None:
+        pinned_sha = "fc0ef23de33480a2b0a4e9606562f4ddb438aaf4"
+        expected_sha256 = "10bf45ab933af59e501b9fa63a0a8a1d26a9ec15adf2f13f7dfbe567dbc07708"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_dir = root / "tools" / "arkhe-gguf"
+            manifest_dir.mkdir(parents=True)
+            manifest_path = manifest_dir / "model-manifest.v1.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "model_id": "arkhe-os/arkhe",
+                        "filename": "arkhe.gguf",
+                        "hf_commit_sha": pinned_sha,
+                        "source_url": f"https://huggingface.co/arkhe-os/arkhe/resolve/{pinned_sha}/arkhe.gguf",
+                        "expected_sha256": expected_sha256,
+                        "policy_epoch": 1,
+                        "safety_plane_epoch": 1,
+                        "signature_ref": "arkhe.gguf.sig",
+                        "offline_verification": "H5 -> V2",
+                        "governance_gate": "RING2 -> V0 -> H5 -> GOV4",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            script_dir = root / "scripts"
+            script_dir.mkdir(parents=True)
+            loader_path = script_dir / "load_model.py"
+            loader_path.write_text(
+                "import hashlib\n"
+                "from transformers import AutoModelForCausalLM\n"
+                f'EXPECTED_SHA256 = "{expected_sha256}"\n'
+                "def load():\n"
+                "    digest = hashlib.sha256(b'ok').hexdigest()\n"
+                "    assert digest == EXPECTED_SHA256\n"
+                "    return AutoModelForCausalLM.from_pretrained(\n"
+                '        "arkhe-os/arkhe",\n'
+                f'        revision="{pinned_sha}",\n'
+                "    )\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(GUARD.audit_ai_manifest(root, manifest_path), [])
+            self.assertEqual(GUARD.audit_ai_script(root, loader_path), [])
+            self.assertEqual(GUARD.main(["--repo-root", str(root)]), 0)
+
+    def test_rejects_mismatched_hf_commit_sha_and_source_url(self) -> None:
+        sha_a = "fc0ef23de33480a2b0a4e9606562f4ddb438aaf4"
+        sha_b = "0473c2658a5c101b179b1953e9e64d0494598b8c"
+        expected_sha256 = "10bf45ab933af59e501b9fa63a0a8a1d26a9ec15adf2f13f7dfbe567dbc07708"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path = root / "model-manifest.v1.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "hf_commit_sha": sha_a,
+                        "source_url": f"https://huggingface.co/arkhe-os/arkhe/resolve/{sha_b}/arkhe.gguf",
+                        "expected_sha256": expected_sha256,
+                        "policy_epoch": 1,
+                        "safety_plane_epoch": 1,
+                        "signature_ref": "arkhe.gguf.sig",
+                        "offline_verification": "H5 -> V2",
+                        "governance_gate": "RING2 -> V0 -> H5 -> GOV4",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            findings = GUARD.audit_ai_manifest(root, manifest_path)
+            self.assertTrue(
+                any(f.rule == GUARD.RULE_AI_UNPINNED_HF_REF for f in findings),
+                f"Esperado {GUARD.RULE_AI_UNPINNED_HF_REF}, obtido: {findings}",
+            )
+
+    def test_ring_v7_invariants_and_real_repo_manifest_pass(self) -> None:
+        invariants_text = " | ".join(GUARD.RING_V7_INVARIANTS.values())
+        for token in (
+            "MTACE -> {H4, FS}",
+            "H5 <-> FS",
+            "FS -> R6 -> H5 + L5 + V1",
+            "V0 -> H5",
+            "GOV2 -> {TW4, TW5}",
+            "H5 -> V2",
+            "RING2 -> V0 -> H5 -> GOV4",
+        ):
+            self.assertIn(token, invariants_text)
+
+        repo_root = Path(__file__).resolve().parents[3]
+        manifest_path = repo_root / "tools" / "arkhe-gguf" / "model-manifest.v1.json"
+        self.assertTrue(manifest_path.is_file())
+        raw = manifest_path.read_text(encoding="utf-8")
+        self.assertNotIn("/resolve/main/", raw)
+        self.assertEqual(GUARD.audit_ai_manifest(repo_root, manifest_path), [])
+
+
+def test_rejects_mutable_hf_main_url_and_unpinned_model_artifact() -> None:
+    """Teste consumidor fail-closed: falha se os guardrails de supply chain de IA forem removidos."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        # 1) Manifesto com /resolve/main/, sem expected_sha256 válido, sem signature_ref/dual-epoch/gate GOV4
+        manifest_dir = root / "tools" / "arkhe-gguf"
+        manifest_dir.mkdir(parents=True)
+        manifest_path = manifest_dir / "model-manifest.v1.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0.0",
+                    "model_id": "arkhe-os/arkhe",
+                    "filename": "arkhe.gguf",
+                    "source_url": "https://huggingface.co/arkhe-os/arkhe/resolve/main/arkhe.gguf",
+                    "expected_sha256": "",
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        manifest_findings = GUARD.audit_ai_manifest(root, manifest_path)
+        manifest_rules = {f.rule for f in manifest_findings}
+        assert GUARD.RULE_AI_UNPINNED_HF_REF in manifest_rules, manifest_findings
+        assert GUARD.RULE_AI_MISSING_DIGEST_PIN in manifest_rules, manifest_findings
+        assert GUARD.RULE_AI_UNSIGNED_MANIFEST in manifest_rules, manifest_findings
+
+        # 2) Script carregando modelo via from_pretrained e .onnx sem revision=<40-hex> + sha256
+        scripts_dir = root / "scripts"
+        scripts_dir.mkdir(parents=True)
+        loader_script = scripts_dir / "unsafe_loader.py"
+        loader_script.write_text(
+            "from transformers import AutoModelForCausalLM\n"
+            "import onnxruntime as ort\n"
+            'model = AutoModelForCausalLM.from_pretrained("arkhe-os/arkhe")\n'
+            'sess = ort.InferenceSession("weights/detector.onnx")\n',
+            encoding="utf-8",
+        )
+        script_findings = GUARD.audit_ai_script(root, loader_script)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in script_findings), (
+            script_findings
+        )
+
+        # 3) Workflow baixando .gguf de /resolve/master/ sem digest sha256
+        wf_dir = root / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        wf_path = wf_dir / "unsafe-model.yml"
+        wf_path.write_text(
+            "name: Unsafe Model Fetch\n"
+            "on: workflow_dispatch\n"
+            "jobs:\n"
+            "  fetch:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: curl -fsSL -o arkhe.gguf https://huggingface.co/arkhe-os/arkhe/resolve/master/arkhe.gguf\n",
+            encoding="utf-8",
+        )
+        _, _, wf_findings = GUARD.audit_workflow(root, wf_path)
+        wf_rules = {f.rule for f in wf_findings}
+        assert GUARD.RULE_AI_UNPINNED_HF_REF in wf_rules, wf_findings
+        assert GUARD.RULE_AI_MISSING_DIGEST_PIN in wf_rules, wf_findings
+
+        # 4) Execução integrada do CLI deve falhar fechado (exit code 1)
+        assert GUARD.main(["--repo-root", str(root)]) == 1
 
 
 if __name__ == "__main__":
