@@ -63,6 +63,9 @@ pub struct AgiConfig {
     pub store_eval_feedback: bool,
     /// Shared policy governing [`PromptGuard`] thresholds and fail-closed behavior.
     pub prompt_guard: PromptGuardPolicy,
+    /// Política `GOV1` de DLP de saída, detecção de canários e anti-exfiltração Markdown
+    /// compartilhada entre `G3` (`NoSecretOrExfilPayload`) e `G5` (`ToolRegistry`).
+    pub egress_dlp: crate::compliance::EgressDlpPolicy,
 }
 
 impl Default for AgiConfig {
@@ -75,6 +78,7 @@ impl Default for AgiConfig {
             max_tool_concurrency: DEFAULT_MAX_TOOL_CONCURRENCY,
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
+            egress_dlp: crate::compliance::EgressDlpPolicy::default(),
         }
     }
 }
@@ -196,9 +200,17 @@ where
         workflow_config: WorkflowConfig,
         reflection_config: ReflectionConfig,
     ) -> Self {
+        let shared_dlp_policy = Arc::new(std::sync::RwLock::new(
+            crate::compliance::EgressDlpPolicy::default(),
+        ));
         let mut geometric = GeometricVerifier::new();
         geometric.register(NonEmptyResponse);
         geometric.register(crate::compliance::NoUnredactedCpf);
+        geometric.register(
+            crate::compliance::NoSecretOrExfilPayload::with_shared_policy(Arc::clone(
+                &shared_dlp_policy,
+            )),
+        );
         let geometric = Arc::new(geometric);
 
         let memory_orchestrator = Arc::new(MemoryOrchestrator::with_prompt_guard(
@@ -214,7 +226,7 @@ where
             reflection_config,
         ));
         let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
-        let tools = Arc::new(ToolRegistry::new());
+        let tools = Arc::new(ToolRegistry::with_shared_dlp_policy(shared_dlp_policy));
 
         let runtime = WorkflowRuntime::new(
             Arc::clone(&safety),
@@ -258,8 +270,14 @@ where
         let guard = PromptGuard::new(config.prompt_guard.clone());
         self.memory.set_prompt_guard(guard.clone());
         self.prompt_guard = guard;
+        self.tools.set_dlp_policy(config.egress_dlp.clone());
         self.config = config;
         self
+    }
+
+    /// Configura o mandato externo determinístico `GOV2 -> {TW4, TW5}` aplicado em `G5`.
+    pub fn set_gov2_mandate(&self, mandate: Option<crate::compliance::Gov2Mandate>) {
+        self.tools.set_gov2_mandate(mandate);
     }
 
     /// Overrides the [`TaskPlanner`] used by [`Self::process_planned`].

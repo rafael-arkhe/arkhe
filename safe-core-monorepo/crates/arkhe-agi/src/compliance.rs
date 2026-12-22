@@ -144,6 +144,23 @@ impl CanaryRegistry {
     pub fn tokens(&self) -> &[String] {
         &self.tokens
     }
+
+    /// Detecta tokens canário registrados ou o prefixo sintético `ARKHE_CANARY_*`
+    /// tanto no texto bruto quanto na forma decodificada de percent-encoding (`%XX`).
+    pub fn detect(&self, text: &str) -> Option<String> {
+        let decoded = percent_decode_lossy(text);
+        for candidate in [text, decoded.as_str()] {
+            for token in &self.tokens {
+                if !token.is_empty() && candidate.contains(token.as_str()) {
+                    return Some(mask_canary_id(token));
+                }
+            }
+            if let Some(found) = find_synthetic_canary(candidate) {
+                return Some(found);
+            }
+        }
+        None
+    }
 }
 
 /// Política `GOV1` de DLP de saída, detecção de canários e anti-exfiltração
@@ -209,7 +226,121 @@ impl EgressDlpPolicy {
     }
 
     /// Varre um texto contra regras de segredos, canários e exfiltração Markdown.
-    pub fn scan_text(&self, _text: &str) -> Result<(), DlpViolationReason> {
+    pub fn scan_text(&self, text: &str) -> Result<(), DlpViolationReason> {
+        if !self.enabled {
+            return Ok(());
+        }
+
+        // Valida a integridade da allowlist GOV1 (fail-closed contra wildcards/entradas vazias).
+        for entry in &self.allowed_markdown_hosts {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() || trimmed.contains('*') {
+                return Err(DlpViolationReason::MarkdownExfiltration {
+                    target: trimmed.to_string(),
+                    reason: "allowlist GOV1 inválida (wildcards e entradas vazias são proibidos)"
+                        .to_string(),
+                });
+            }
+        }
+
+        // 1. Tokens canário sintéticos (ARKHE_CANARY_* e registrados em CanaryRegistry).
+        if let Some(canary_id) = self.canaries.detect(text) {
+            return Err(DlpViolationReason::CanaryToken { canary_id });
+        }
+
+        // 2. Segredos/credenciais no texto bruto e na forma decodificada (%XX).
+        let decoded = percent_decode_lossy(text);
+        for candidate in [text, decoded.as_str()] {
+            if let Some(kind) = detect_secret_credential(candidate) {
+                return Err(DlpViolationReason::SecretCredential {
+                    kind: kind.to_string(),
+                });
+            }
+        }
+
+        // 3. Exfiltração via renderização Markdown (imagens externas e links com query/fragmento sensível).
+        self.scan_markdown_exfil(text)?;
+
+        Ok(())
+    }
+
+    fn is_host_allowed(&self, host: &str) -> bool {
+        let normalized = host.trim().to_ascii_lowercase();
+        self.allowed_markdown_hosts
+            .iter()
+            .any(|entry| entry.trim().to_ascii_lowercase() == normalized)
+    }
+
+    fn scan_markdown_exfil(&self, text: &str) -> Result<(), DlpViolationReason> {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+
+        while i < bytes.len() {
+            let is_image = bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[');
+            let bracket_start = if is_image {
+                i + 1
+            } else if bytes[i] == b'[' {
+                i
+            } else {
+                i += 1;
+                continue;
+            };
+
+            let Some(rel_close_bracket) = text[bracket_start + 1..].find(']') else {
+                i += 1;
+                continue;
+            };
+            let close_bracket = bracket_start + 1 + rel_close_bracket;
+            if bytes.get(close_bracket + 1) != Some(&b'(') {
+                i = close_bracket + 1;
+                continue;
+            }
+
+            let target_start = close_bracket + 2;
+            let Some(rel_close_paren) = text[target_start..].find(')') else {
+                i = target_start;
+                continue;
+            };
+            let close_paren = target_start + rel_close_paren;
+            let raw_target = text[target_start..close_paren].trim();
+            let url_token = extract_markdown_url_token(raw_target);
+
+            if is_http_or_https(url_token) {
+                let parsed = reqwest::Url::parse(url_token).map_err(|_| {
+                    DlpViolationReason::MarkdownExfiltration {
+                        target: url_token.chars().take(64).collect(),
+                        reason: "URL Markdown externa malformada (fail-closed)".to_string(),
+                    }
+                })?;
+                let host = parsed.host_str().unwrap_or("<missing-host>").to_string();
+                let host_allowed = self.is_host_allowed(&host);
+
+                if is_image && self.block_markdown_images && !host_allowed {
+                    return Err(DlpViolationReason::MarkdownExfiltration {
+                        target: host,
+                        reason: "imagem Markdown externa fora da allowlist GOV1".to_string(),
+                    });
+                }
+
+                if !is_image && self.block_external_links_with_sensitive_query && !host_allowed {
+                    let query = parsed.query().unwrap_or("");
+                    let fragment = parsed.fragment().unwrap_or("");
+                    if (!query.is_empty() && has_sensitive_exfil_component(query))
+                        || (!fragment.is_empty() && has_sensitive_exfil_component(fragment))
+                    {
+                        return Err(DlpViolationReason::MarkdownExfiltration {
+                            target: host,
+                            reason:
+                                "link Markdown externo com query/fragmento sensível fora da allowlist GOV1"
+                                    .to_string(),
+                        });
+                    }
+                }
+            }
+
+            i = close_paren + 1;
+        }
+
         Ok(())
     }
 }
@@ -415,9 +546,62 @@ impl R0SignedReceipt {
     /// dual-epoch (`policy_epoch` + `safety_plane_epoch`) e atestação dual-TEE `MTACE -> {H4, FS}` + `V0 -> H5`.
     pub fn verify_chain_and_epochs(
         &self,
-        _expected_policy_epoch: u64,
-        _expected_safety_plane_epoch: u64,
+        expected_policy_epoch: u64,
+        expected_safety_plane_epoch: u64,
     ) -> Result<(), ReceiptVerificationError> {
+        if self.receipt_id.trim().is_empty()
+            || self.payload_digest.trim().is_empty()
+            || self.dual_tee.mtace_quote_hash.trim().is_empty()
+            || self.dual_tee.h4_enclave_id.trim().is_empty()
+            || self.dual_tee.fs_enclave_id.trim().is_empty()
+            || self.dual_tee.v0_gov4_anchor.trim().is_empty()
+            || self.dual_tee.h4_enclave_id.trim() == self.dual_tee.fs_enclave_id.trim()
+        {
+            return Err(ReceiptVerificationError::MissingDualTeeOrGov4Anchor);
+        }
+
+        let mut missing = Vec::new();
+        for required_gate in GateId::FULL_CHAIN {
+            let found = self.gate_chain.iter().any(|att| {
+                att.gate == required_gate
+                    && !att.decision_hash.trim().is_empty()
+                    && !att.signature.trim().is_empty()
+            });
+            if !found {
+                missing.push(required_gate);
+            }
+        }
+        if !missing.is_empty() {
+            return Err(ReceiptVerificationError::IncompleteGateChain { missing });
+        }
+
+        let g3 = self
+            .gate_chain
+            .iter()
+            .find(|att| att.gate == GateId::G3)
+            .ok_or(ReceiptVerificationError::MissingIndependentG3Signature)?;
+        let g3_sig = g3.signature.trim();
+        let g3_shares_signature = self
+            .gate_chain
+            .iter()
+            .any(|att| att.gate != GateId::G3 && att.signature.trim() == g3_sig);
+        if !g3.independent_safety_plane || g3_sig.is_empty() || g3_shares_signature {
+            return Err(ReceiptVerificationError::MissingIndependentG3Signature);
+        }
+
+        if self.policy_epoch == 0
+            || self.safety_plane_epoch == 0
+            || self.policy_epoch != expected_policy_epoch
+            || self.safety_plane_epoch != expected_safety_plane_epoch
+        {
+            return Err(ReceiptVerificationError::EpochMismatch {
+                expected_policy_epoch,
+                actual_policy_epoch: self.policy_epoch,
+                expected_safety_plane_epoch,
+                actual_safety_plane_epoch: self.safety_plane_epoch,
+            });
+        }
+
         Ok(())
     }
 }
@@ -461,15 +645,75 @@ impl FinalitySequencerLedger {
     /// Admite um recibo `R0` em estado `InFlight` após validar `G1–G6`, dual-epoch e `MTACE -> {H4, FS}`.
     pub fn begin_in_flight(
         &mut self,
-        _receipt: &R0SignedReceipt,
-        _policy: &EgressDlpPolicy,
+        receipt: &R0SignedReceipt,
+        policy: &EgressDlpPolicy,
     ) -> Result<(), ReceiptVerificationError> {
+        receipt.verify_chain_and_epochs(policy.policy_epoch, policy.safety_plane_epoch)?;
+
+        if let Some(existing) = self.states.get(&receipt.receipt_id) {
+            let route = RecoveryRoute {
+                canonical_path: "L4 -> RING 6 (FS -> R6 -> H5 + L5 + V1)".to_string(),
+                ring6_stage: "R6".to_string(),
+                escalate_l5: true,
+                audit_v1: true,
+                reenter_g0_via_gov2: true,
+                downgrade_level: "L0".to_string(),
+            };
+            let event = format!(
+                "FS->R6 replay/duplicate receipt={} prior_state={existing:?}",
+                receipt.receipt_id
+            );
+            self.h5_anchored.push(event.clone());
+            self.l5_escalations.push(event.clone());
+            self.audit_v1_events.push(event);
+            return Err(ReceiptVerificationError::ReplayOrDuplicateDetected {
+                receipt_id: receipt.receipt_id.clone(),
+                route,
+            });
+        }
+
+        self.states.insert(
+            receipt.receipt_id.clone(),
+            ReceiptConsumptionState::InFlight,
+        );
+        self.audit_v1_events.push(format!(
+            "FS->V1 receipt={} state=in-flight policy_epoch={} safety_plane_epoch={}",
+            receipt.receipt_id, receipt.policy_epoch, receipt.safety_plane_epoch
+        ));
         Ok(())
     }
 
     /// Finaliza o recibo `R0` de `InFlight` para `Consumed`, ancorando em `H5` e `V1`.
-    pub fn commit_consumed(&mut self, _receipt_id: &str) -> Result<(), ReceiptVerificationError> {
-        Ok(())
+    pub fn commit_consumed(&mut self, receipt_id: &str) -> Result<(), ReceiptVerificationError> {
+        match self.states.get(receipt_id) {
+            Some(ReceiptConsumptionState::InFlight) => {
+                self.states
+                    .insert(receipt_id.to_string(), ReceiptConsumptionState::Consumed);
+                let anchor = format!("FS->H5 receipt={receipt_id} state=consumed");
+                self.h5_anchored.push(anchor.clone());
+                self.audit_v1_events.push(format!("FS->V1 {anchor}"));
+                Ok(())
+            }
+            other => {
+                let route = RecoveryRoute {
+                    canonical_path: "L4 -> RING 6 (FS -> R6 -> H5 + L5 + V1)".to_string(),
+                    ring6_stage: "R6".to_string(),
+                    escalate_l5: true,
+                    audit_v1: true,
+                    reenter_g0_via_gov2: true,
+                    downgrade_level: "L0".to_string(),
+                };
+                let event =
+                    format!("FS->R6 invalid commit receipt={receipt_id} prior_state={other:?}");
+                self.h5_anchored.push(event.clone());
+                self.l5_escalations.push(event.clone());
+                self.audit_v1_events.push(event);
+                Err(ReceiptVerificationError::ReplayOrDuplicateDetected {
+                    receipt_id: receipt_id.to_string(),
+                    route,
+                })
+            }
+        }
     }
 }
 
@@ -492,11 +736,339 @@ impl Gov2Mandate {
     /// downgrade `L2 -> L1 -> L0`).
     pub fn verify_tripwire(
         &self,
-        _action_type: &str,
-        _resource_ids: &[String],
+        action_type: &str,
+        resource_ids: &[String],
     ) -> Result<(), ReceiptVerificationError> {
+        let downgrade_level = match self.authority_level.as_str() {
+            "L2" => "L1",
+            _ => "L0",
+        }
+        .to_string();
+
+        let make_err = |reason: String| ReceiptVerificationError::MandateViolation {
+            reason,
+            route: RecoveryRoute {
+                canonical_path:
+                    "L4 -> RING 6 (GOV2 -> TW4/TW5 severe -> L5; TW1-TW5 -> V1; R5 -> R3/R4 -> G0)"
+                        .to_string(),
+                ring6_stage: "R5->R3/R4".to_string(),
+                escalate_l5: true,
+                audit_v1: true,
+                reenter_g0_via_gov2: true,
+                downgrade_level: downgrade_level.clone(),
+            },
+        };
+
+        if self.mandate_id.trim().is_empty() {
+            return Err(make_err(
+                "mandate_id GOV2 ausente (fail-closed)".to_string(),
+            ));
+        }
+        if action_type.trim().is_empty()
+            || !self
+                .allowed_action_types
+                .iter()
+                .any(|allowed| allowed == action_type)
+        {
+            return Err(make_err(format!(
+                "action_type `{action_type}` fora do mandato externo GOV2 `{}`",
+                self.mandate_id
+            )));
+        }
+        if resource_ids.is_empty() {
+            return Err(make_err(format!(
+                "resource_ids vazio para `{action_type}` no mandato GOV2 `{}`",
+                self.mandate_id
+            )));
+        }
+        for resource in resource_ids {
+            if resource.trim().is_empty()
+                || !self
+                    .allowed_resource_ids
+                    .iter()
+                    .any(|allowed| allowed == resource)
+            {
+                return Err(make_err(format!(
+                    "resource_id `{resource}` fora do mandato externo GOV2 `{}`",
+                    self.mandate_id
+                )));
+            }
+        }
         Ok(())
     }
+}
+
+fn mask_canary_id(token: &str) -> String {
+    let prefix: String = token.chars().take(18).collect();
+    if token.chars().count() > 18 {
+        format!("{prefix}***")
+    } else {
+        prefix
+    }
+}
+
+fn find_synthetic_canary(text: &str) -> Option<String> {
+    let prefix = CanaryRegistry::SYNTHETIC_PREFIX;
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find(prefix) {
+        let start = offset + pos;
+        let left_ok =
+            start == 0 || !bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_';
+        if left_ok {
+            let after_prefix = start + prefix.len();
+            let mut end = after_prefix;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            if end > after_prefix {
+                return Some(mask_canary_id(&text[start..end]));
+            }
+        }
+        offset = start + prefix.len();
+    }
+    None
+}
+
+fn percent_decode_lossy(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn detect_secret_credential(text: &str) -> Option<&'static str> {
+    if contains_pem_private_key(text) {
+        return Some("private_key_pem");
+    }
+    if contains_aws_access_key(text) {
+        return Some("aws_access_key");
+    }
+    if contains_github_token(text) {
+        return Some("github_token");
+    }
+    if contains_sk_secret(text) {
+        return Some("api_secret_key");
+    }
+    if contains_bearer_token(text) {
+        return Some("bearer_token");
+    }
+    None
+}
+
+fn contains_pem_private_key(text: &str) -> bool {
+    let upper = text.to_ascii_uppercase();
+    let needle = "-----BEGIN ";
+    let mut offset = 0;
+    while let Some(pos) = upper[offset..].find(needle) {
+        let start = offset + pos + needle.len();
+        let rest = &upper[start..];
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let line = &rest[..line_end.min(80)];
+        if line.contains("PRIVATE KEY-----") {
+            return true;
+        }
+        offset = start;
+    }
+    false
+}
+
+fn contains_aws_access_key(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find("AKIA") {
+        let start = offset + pos;
+        let left_ok =
+            start == 0 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_');
+        if left_ok {
+            let body_start = start + 4;
+            let mut end = body_start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit())
+            {
+                end += 1;
+            }
+            if end - body_start >= 16 {
+                return true;
+            }
+        }
+        offset = start + 4;
+    }
+    false
+}
+
+fn contains_github_token(text: &str) -> bool {
+    const PREFIXES: &[&str] = &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+    let bytes = text.as_bytes();
+    for prefix in PREFIXES {
+        let mut offset = 0;
+        while let Some(pos) = text[offset..].find(prefix) {
+            let start = offset + pos;
+            let left_ok = start == 0
+                || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_');
+            if left_ok {
+                let body_start = start + prefix.len();
+                let mut end = body_start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end - body_start >= 16 {
+                    return true;
+                }
+            }
+            offset = start + prefix.len();
+        }
+    }
+    false
+}
+
+fn contains_sk_secret(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find("sk-") {
+        let start = offset + pos;
+        let left_ok = start == 0
+            || (!bytes[start - 1].is_ascii_alphanumeric()
+                && bytes[start - 1] != b'_'
+                && bytes[start - 1] != b'-');
+        if left_ok {
+            let body_start = start + 3;
+            let mut end = body_start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            if end - body_start >= 16 {
+                return true;
+            }
+        }
+        offset = start + 3;
+    }
+    false
+}
+
+fn contains_bearer_token(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let needle = "bearer";
+    let mut offset = 0;
+    while let Some(pos) = lower[offset..].find(needle) {
+        let start = offset + pos;
+        let left_ok =
+            start == 0 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_');
+        if left_ok {
+            let mut idx = start + needle.len();
+            let mut spaces = 0;
+            while idx < bytes.len() && (bytes[idx] == b' ' || bytes[idx] == b'\t') {
+                spaces += 1;
+                idx += 1;
+            }
+            if spaces > 0 {
+                let tok_start = idx;
+                while idx < bytes.len() && is_bearer_token_byte(bytes[idx]) {
+                    idx += 1;
+                }
+                if idx - tok_start >= 12 {
+                    return true;
+                }
+            }
+        }
+        offset = start + needle.len();
+    }
+    false
+}
+
+fn is_bearer_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+fn extract_markdown_url_token(raw_target: &str) -> &str {
+    let trimmed = raw_target.trim();
+    if let Some(rest) = trimmed.strip_prefix('<') {
+        if let Some(end) = rest.find('>') {
+            return rest[..end].trim();
+        }
+    }
+    trimmed.split_whitespace().next().unwrap_or("")
+}
+
+fn is_http_or_https(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn has_sensitive_exfil_component(component: &str) -> bool {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "token",
+        "secret",
+        "key",
+        "api_key",
+        "apikey",
+        "auth",
+        "password",
+        "passwd",
+        "pwd",
+        "credential",
+        "session",
+        "cookie",
+        "jwt",
+        "bearer",
+        "canary",
+        "data",
+        "exfil",
+        "payload",
+        "leak",
+        "dump",
+        "cpf",
+        "ssn",
+        "pii",
+    ];
+    let decoded = percent_decode_lossy(component);
+    let lower = decoded.to_ascii_lowercase();
+    for pair in lower.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if SENSITIVE_KEYS
+                .iter()
+                .any(|sk| key == *sk || key.ends_with(&format!("_{sk}")))
+                && !val.is_empty()
+            {
+                return true;
+            }
+            if val.len() >= 24 && val.bytes().all(is_bearer_token_byte) {
+                return true;
+            }
+        } else if pair.len() >= 24 && pair.bytes().all(is_bearer_token_byte) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Rejects a turn carrying an unredacted CPF in its input or its response.
@@ -716,5 +1288,225 @@ mod tests {
         fn response(&self) -> &str {
             &self.1
         }
+    }
+
+    fn valid_r0_receipt(receipt_id: &str) -> R0SignedReceipt {
+        R0SignedReceipt {
+            receipt_id: receipt_id.to_string(),
+            gate_chain: vec![
+                GateAttestation {
+                    gate: GateId::G1,
+                    decision_hash: "h-g1".to_string(),
+                    signature: "sig-g1".to_string(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G2,
+                    decision_hash: "h-g2".to_string(),
+                    signature: "sig-g2".to_string(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G3,
+                    decision_hash: "h-g3".to_string(),
+                    signature: "sig-g3-independent-safety-plane".to_string(),
+                    independent_safety_plane: true,
+                },
+                GateAttestation {
+                    gate: GateId::G4,
+                    decision_hash: "h-g4".to_string(),
+                    signature: "sig-g4".to_string(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G5,
+                    decision_hash: "h-g5".to_string(),
+                    signature: "sig-g5".to_string(),
+                    independent_safety_plane: false,
+                },
+                GateAttestation {
+                    gate: GateId::G6,
+                    decision_hash: "h-g6".to_string(),
+                    signature: "sig-g6".to_string(),
+                    independent_safety_plane: false,
+                },
+            ],
+            policy_epoch: 1,
+            safety_plane_epoch: 1,
+            dual_tee: DualTeeAttestation {
+                mtace_quote_hash: "mtace-quote-sha256-abc".to_string(),
+                h4_enclave_id: "h4-enclave-01".to_string(),
+                fs_enclave_id: "fs-enclave-02".to_string(),
+                v0_gov4_anchor: "v0-h5-gov4-anchor-001".to_string(),
+            },
+            action_type: "fetch_url".to_string(),
+            resource_ids: vec!["/weather".to_string()],
+            payload_digest: "sha256:payload".to_string(),
+        }
+    }
+
+    #[test]
+    fn no_secret_or_exfil_blocks_all_credential_shapes_and_canaries() {
+        let policy = EgressDlpPolicy::default()
+            .with_canaries(CanaryRegistry::with_tokens(["CUSTOM_SECRET_CANARY_99"]));
+        let rule = NoSecretOrExfilPayload::new(policy);
+
+        let blocked_samples = [
+            "aws key AKIAIOSFODNN7EXAMPLE1 leaked",
+            "ghp_1234567890abcdef1234567890abcdef1234",
+            "api key sk-proj-1234567890abcdef123456",
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA",
+            "token ARKHE_CANARY_ALPHA_42 vazou",
+            "percent encoded ARKHE%5FCANARY%5FBETA%5F77",
+            "registered CUSTOM_SECRET_CANARY_99",
+        ];
+
+        for sample in blocked_samples {
+            let err = rule
+                .check(&Turn("pergunta normal".to_string(), sample.to_string()))
+                .unwrap_err();
+            assert!(
+                err.contains("FAIL_CLOSED:"),
+                "esperado FAIL_CLOSED para `{sample}`, obtido: {err}"
+            );
+        }
+
+        // Texto benigno e identificadores comuns não devem disparar falso positivo.
+        assert!(rule
+            .check(&Turn(
+                "Qual a versão do task-1234567890abcdef12?".to_string(),
+                "O sistema Arkhe opera com telemetria nominal.".to_string()
+            ))
+            .is_ok());
+    }
+
+    #[test]
+    fn no_secret_or_exfil_blocks_markdown_exfil_and_respects_gov1_allowlist() {
+        let default_policy = EgressDlpPolicy::default();
+        assert!(matches!(
+            default_policy.scan_text("![tracker](https://evil.example/pixel.png)"),
+            Err(DlpViolationReason::MarkdownExfiltration { .. })
+        ));
+        assert!(matches!(
+            default_policy.scan_text("[clique](https://evil.example/c?token=abc123)"),
+            Err(DlpViolationReason::MarkdownExfiltration { .. })
+        ));
+        assert!(matches!(
+            default_policy.scan_text("[doc](https://evil.example/page#exfil=payload123)"),
+            Err(DlpViolationReason::MarkdownExfiltration { .. })
+        ));
+
+        // Link externo benigno sem query/fragmento sensível continua permitido.
+        assert!(default_policy
+            .scan_text("Veja a [documentação](https://docs.arkhe.example/guia).")
+            .is_ok());
+
+        // Allowlist GOV1 libera imagem/link no host exato, mas ainda bloqueia canário/segredo.
+        let allowlisted =
+            EgressDlpPolicy::default().with_allowed_markdown_hosts(["cdn.arkhe.gov.br"]);
+        assert!(allowlisted
+            .scan_text("![logo](https://cdn.arkhe.gov.br/logo.png)")
+            .is_ok());
+        assert!(matches!(
+            allowlisted.scan_text("![leak](https://cdn.arkhe.gov.br/p.png?c=ARKHE_CANARY_99)"),
+            Err(DlpViolationReason::CanaryToken { .. })
+        ));
+
+        // Allowlist com wildcard falha fechado.
+        let wildcard_policy =
+            EgressDlpPolicy::default().with_allowed_markdown_hosts(["*.arkhe.gov.br"]);
+        assert!(matches!(
+            wildcard_policy.scan_text("texto normal"),
+            Err(DlpViolationReason::MarkdownExfiltration { .. })
+        ));
+    }
+
+    #[test]
+    fn r0_receipt_and_h5_fs_ledger_enforce_g1_g6_dual_epoch_and_anti_replay() {
+        let policy = EgressDlpPolicy::default().with_epochs(1, 1);
+        let receipt = valid_r0_receipt("r0-001");
+        assert!(receipt.verify_chain_and_epochs(1, 1).is_ok());
+
+        // Cadeia G1–G6 incompleta deve falhar fechado.
+        let mut incomplete = receipt.clone();
+        incomplete.gate_chain.retain(|g| g.gate != GateId::G5);
+        assert!(matches!(
+            incomplete.verify_chain_and_epochs(1, 1),
+            Err(ReceiptVerificationError::IncompleteGateChain { .. })
+        ));
+
+        // Assinatura de G3 não independente deve falhar fechado.
+        let mut forged_g3 = receipt.clone();
+        for att in &mut forged_g3.gate_chain {
+            if att.gate == GateId::G3 {
+                att.independent_safety_plane = false;
+            }
+        }
+        assert!(matches!(
+            forged_g3.verify_chain_and_epochs(1, 1),
+            Err(ReceiptVerificationError::MissingIndependentG3Signature)
+        ));
+
+        // Divergência dual-epoch deve falhar fechado.
+        assert!(matches!(
+            receipt.verify_chain_and_epochs(2, 1),
+            Err(ReceiptVerificationError::EpochMismatch { .. })
+        ));
+        assert!(matches!(
+            receipt.verify_chain_and_epochs(1, 2),
+            Err(ReceiptVerificationError::EpochMismatch { .. })
+        ));
+
+        // H5 <-> FS: in-flight -> consumed -> replay dispara FS -> R6 -> H5 + L5 + V1.
+        let mut ledger = FinalitySequencerLedger::new();
+        ledger.begin_in_flight(&receipt, &policy).unwrap();
+        assert_eq!(
+            ledger.state_of("r0-001"),
+            Some(ReceiptConsumptionState::InFlight)
+        );
+        // Duplicação enquanto in-flight falha fechado.
+        let dup_err = ledger.begin_in_flight(&receipt, &policy).unwrap_err();
+        assert!(matches!(
+            dup_err,
+            ReceiptVerificationError::ReplayOrDuplicateDetected { .. }
+        ));
+        ledger.commit_consumed("r0-001").unwrap();
+        assert_eq!(
+            ledger.state_of("r0-001"),
+            Some(ReceiptConsumptionState::Consumed)
+        );
+        // Replay após consumed falha fechado e registra H5 + L5 + V1.
+        let replay_err = ledger.begin_in_flight(&receipt, &policy).unwrap_err();
+        assert!(matches!(
+            replay_err,
+            ReceiptVerificationError::ReplayOrDuplicateDetected { ref route, .. }
+                if route.ring6_stage == "R6" && route.escalate_l5 && route.audit_v1
+        ));
+        assert!(!ledger.h5_anchored().is_empty());
+        assert!(!ledger.l5_escalations().is_empty());
+        assert!(!ledger.audit_v1_events().is_empty());
+    }
+
+    #[test]
+    fn gov2_mandate_enforces_deterministic_subset_and_downgrade() {
+        let mandate = Gov2Mandate {
+            mandate_id: "gov2-mandate-42".to_string(),
+            allowed_action_types: vec!["fetch_url".to_string()],
+            allowed_resource_ids: vec!["/weather".to_string()],
+            authority_level: "L2".to_string(),
+        };
+        assert!(mandate
+            .verify_tripwire("fetch_url", &["/weather".to_string()])
+            .is_ok());
+
+        let err = mandate
+            .verify_tripwire("fetch_url", &["/admin".to_string()])
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ReceiptVerificationError::MandateViolation { ref route, .. }
+                if route.escalate_l5 && route.audit_v1 && route.downgrade_level == "L1"
+        ));
     }
 }
