@@ -9,6 +9,7 @@ import {
   type TrustRootMergeErrorCode,
 } from '../trust-root-merge';
 import { isSessionProfile, type TrustRootProfile } from '../trust-root-store';
+import { isAbortError } from '../trust-root-validation-cache';
 import type { TrustRootValidation } from '../verify-protocol';
 import { useModalFocusTrap } from './shared-ui';
 
@@ -61,7 +62,7 @@ export function TrustSignerDialog({
 
   const modalRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const activeRunRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const titleId = useId();
   const descId = useId();
@@ -69,22 +70,36 @@ export function TrustSignerDialog({
   const errorId = useId();
   const oobCheckboxId = useId();
 
+  const abortPendingSubmission = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+  }, []);
+
   // Reset form state whenever the dialog opens or the active profile / signer changes.
   useEffect(() => {
-    if (!open) return;
-    activeRunRef.current += 1;
+    abortPendingSubmission();
+    if (!open) {
+      setSubmitting(false);
+      return;
+    }
     setTargetMode(activeProfile.readonly ? 'create' : 'append');
     setProfileName(m.defaultClonedProfileName(activeProfile.name, shortFp));
     setOobConfirmed(false);
     setSubmitting(false);
     setErrorMessage(null);
-  }, [open, activeProfile.name, activeProfile.readonly, shortFp, m]);
+  }, [open, activeProfile.name, activeProfile.readonly, shortFp, m, abortPendingSubmission]);
+
+  useEffect(() => {
+    return () => {
+      abortPendingSubmission();
+    };
+  }, [abortPendingSubmission]);
 
   const handleClose = useCallback(() => {
-    activeRunRef.current += 1;
+    abortPendingSubmission();
     setSubmitting(false);
     onClose();
-  }, [onClose]);
+  }, [abortPendingSubmission, onClose]);
 
   useModalFocusTrap({
     open,
@@ -117,13 +132,17 @@ export function TrustSignerDialog({
       return;
     }
 
-    const runId = ++activeRunRef.current;
+    abortPendingSubmission();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setSubmitting(true);
     setErrorMessage(null);
 
     try {
-      const validation = await validateTrustRoot(merged.trustRootJson);
-      if (activeRunRef.current !== runId) return;
+      const validation = await validateTrustRoot(merged.trustRootJson, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
 
       if (!validation.ok) {
         setSubmitting(false);
@@ -147,12 +166,19 @@ export function TrustSignerDialog({
         );
       }
 
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setSubmitting(false);
-      handleClose();
+      onClose();
     } catch (err) {
-      if (activeRunRef.current !== runId) return;
+      if (controller.signal.aborted || isAbortError(err)) return;
       setSubmitting(false);
       setErrorMessage(err instanceof Error ? err.message : m.validationFailedFallback);
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -367,9 +393,8 @@ export function TrustSignerDialog({
               size="sm"
               data-testid="btn-trust-signer-cancel"
               onClick={handleClose}
-              disabled={submitting}
             >
-              {m.cancelButton}
+              {submitting ? m.cancelSubmittingButton : m.cancelButton}
             </Button>
             <Button
               type="button"

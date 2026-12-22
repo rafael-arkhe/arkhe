@@ -718,6 +718,7 @@ export const EN: MessageCatalog = {
         invalidTrustRootJsonError: 'Invalid trust root JSON.',
         trustRootMustBeArrayError: 'Trust root JSON must be an array of public key strings.',
         cancelButton: 'Cancel',
+        cancelSubmittingButton: 'Cancel submission',
         confirmButton: 'Authorize signer and re-verify',
         confirmingButton: 'Validating…',
         announceProfileCreated: (profileName: string) =>

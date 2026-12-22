@@ -727,6 +727,7 @@ export const PT_BR: MessageCatalog = {
         trustRootMustBeArrayError:
           'O JSON da raiz de confiança deve ser uma lista de chaves públicas em formato de texto.',
         cancelButton: 'Cancelar',
+        cancelSubmittingButton: 'Cancelar envio',
         confirmButton: 'Autorizar signatário e reverificar',
         confirmingButton: 'Validando…',
         announceProfileCreated: (profileName: string) =>

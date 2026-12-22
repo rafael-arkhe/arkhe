@@ -1946,4 +1946,177 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     expect(polite?.textContent).toContain('Verified');
   });
+
+  it('aborts pending trust-signer submission when user closes dialog', async () => {
+    const EXISTING_KEY = '11'.repeat(32);
+    const SIGNER_PK = 'ef'.repeat(1952);
+    const SIGNER_FP = '99'.repeat(32);
+
+    const backing = new Map<string, string>();
+    const initialStorePayload = JSON.stringify({
+      version: TRUST_ROOT_STORAGE_VERSION,
+      activeProfileId: 'custom-team',
+      customProfiles: [
+        {
+          id: 'custom-team',
+          name: 'Team Custom Root',
+          description: 'Team keys',
+          trustRootJson: JSON.stringify([EXISTING_KEY]),
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    backing.set(TRUST_ROOT_STORAGE_KEY, initialStorePayload);
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key: string) => backing.get(key) ?? null,
+      key: (index: number) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+    };
+
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeVerifiedReport();
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
+    });
+
+    const capturedSignals: Array<AbortSignal | undefined> = [];
+    const deferredResolvers: Array<
+      (result: {
+        ok: boolean;
+        keyCount: number;
+        fingerprints: string[];
+        error: string | null;
+      }) => void
+    > = [];
+
+    const validateTrustRoot = vi.fn(
+      (json: string, options?: { signal?: AbortSignal }) =>
+        new Promise<{
+          ok: boolean;
+          keyCount: number;
+          fingerprints: string[];
+          error: string | null;
+        }>((resolve) => {
+          if (json.includes(SIGNER_PK)) {
+            capturedSignals.push(options?.signal);
+            deferredResolvers.push(resolve);
+            return;
+          }
+          const parsed = JSON.parse(json) as string[];
+          resolve({ ok: true, keyCount: parsed.length, fingerprints: [], error: null });
+        }),
+    );
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      validateTrustRoot,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR" storageKey="test-ovb-inline-trust-abort">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={memoryStorage}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await flushAsync();
+
+    // 1. Open dialog, start submission, verify cancel button is enabled with "Cancelar envio", then close via X.
+    const trustBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    expect(trustBtn).not.toBeNull();
+    click(trustBtn as HTMLButtonElement);
+
+    click(container.querySelector('[data-testid="trust-signer-oob-checkbox"]') as HTMLInputElement);
+    click(container.querySelector('[data-testid="btn-trust-signer-confirm"]') as HTMLButtonElement);
+    await flushAsync();
+
+    expect(capturedSignals).toHaveLength(1);
+    expect(capturedSignals[0]).toBeInstanceOf(AbortSignal);
+    expect(capturedSignals[0]?.aborted).toBe(false);
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-cancel"]',
+    );
+    expect(cancelBtn).not.toBeNull();
+    expect(cancelBtn?.disabled).toBe(false);
+    expect(cancelBtn?.textContent?.trim()).toBe(
+      PT_BR.app.ovb.trustSignerModal.cancelSubmittingButton,
+    );
+
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    click(closeBtn as HTMLButtonElement);
+
+    expect(capturedSignals[0]?.aborted).toBe(true);
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+
+    // Even if the aborted validation resolves late, nothing is persisted.
+    deferredResolvers[0]?.({ ok: true, keyCount: 2, fingerprints: [], error: null });
+    await flushAsync();
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBe(initialStorePayload);
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
+
+    // 2. Re-open dialog, start submission, and cancel via btn-trust-signer-cancel ("Cancelar envio").
+    click(
+      container.querySelector(
+        '[data-testid="ovb-untrusted-trust-signer-btn"]',
+      ) as HTMLButtonElement,
+    );
+    click(container.querySelector('[data-testid="trust-signer-oob-checkbox"]') as HTMLInputElement);
+    click(container.querySelector('[data-testid="btn-trust-signer-confirm"]') as HTMLButtonElement);
+    await flushAsync();
+
+    expect(capturedSignals).toHaveLength(2);
+    expect(capturedSignals[1]).toBeInstanceOf(AbortSignal);
+    expect(capturedSignals[1]?.aborted).toBe(false);
+
+    const cancelSubmittingBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-cancel"]',
+    );
+    expect(cancelSubmittingBtn?.disabled).toBe(false);
+    expect(cancelSubmittingBtn?.textContent?.trim()).toBe('Cancelar envio');
+    click(cancelSubmittingBtn as HTMLButtonElement);
+
+    expect(capturedSignals[1]?.aborted).toBe(true);
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+
+    deferredResolvers[1]?.({ ok: true, keyCount: 2, fingerprints: [], error: null });
+    await flushAsync();
+    expect(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBe(initialStorePayload);
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
+  });
 });

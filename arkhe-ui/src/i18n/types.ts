@@ -657,6 +657,7 @@ export interface MessageCatalog {
         readonly invalidTrustRootJsonError: string;
         readonly trustRootMustBeArrayError: string;
         readonly cancelButton: string;
+        readonly cancelSubmittingButton: string;
         readonly confirmButton: string;
         readonly confirmingButton: string;
         readonly announceProfileCreated: (profileName: string) => string;
