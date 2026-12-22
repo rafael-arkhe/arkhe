@@ -45,6 +45,7 @@ use crate::tools::{
     BrowserNavigateArgs, BrowserSandboxConfig, ConsistencyArgs, InclusionArgs,
     MlDsa65SignatureArgs, RekorSetArgs, Sha256Args, SignatureArgs, SuiteSignatureArgs, ToolOutcome,
 };
+pub use crate::tools::{PromptDetectorResponseSanitizer, UpstreamResponseSanitizer};
 
 /// O servidor MCP do Arkhe.
 ///

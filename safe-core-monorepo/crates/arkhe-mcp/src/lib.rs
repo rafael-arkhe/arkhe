@@ -93,4 +93,4 @@ pub mod tools;
 
 pub use browser::BrowserSandboxManager;
 pub use server::ArkheMcp;
-pub use tools::BrowserSandboxConfig;
+pub use tools::{BrowserSandboxConfig, PromptDetectorResponseSanitizer, UpstreamResponseSanitizer};
