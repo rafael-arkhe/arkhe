@@ -2,7 +2,7 @@
 //! contract — request path, `Accept` header, status mapping, body parsing —
 //! is exercised rather than asserted about.
 
-use arkhe_orcid::{OrcidClient, OrcidError, OrcidId};
+use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, MAX_ORCID_RESPONSE_BYTES};
 
 /// The shape ORCID's `/person` endpoint returns, trimmed to the fields
 /// this crate reads.
@@ -38,6 +38,66 @@ async fn a_successful_response_is_parsed_into_a_verification() {
     // The mock only matches the exact path and Accept header, so reaching
     // the assertions above already proves the request shape; this pins it.
     mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_redirect_and_oversized_body_are_rejected_fail_closed() {
+    let mut server = mockito::Server::new_async().await;
+
+    let redirect_target = server
+        .mock("GET", "/redirect-target")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(PERSON_WITH_NAME)
+        .expect(0)
+        .create_async()
+        .await;
+
+    let redirect_mock = server
+        .mock("GET", "/0000-0002-1825-0097/person")
+        .with_status(302)
+        .with_header("location", &format!("{}/redirect-target", server.url()))
+        .create_async()
+        .await;
+
+    let client = OrcidClient::try_with_base_url(server.url()).expect("loopback is allowed");
+    let redirect_err = client
+        .verify(&carberry())
+        .await
+        .expect_err("302 Found must be rejected fail-closed without following redirects");
+    match redirect_err {
+        OrcidError::UnexpectedResponse { reason } => {
+            assert!(reason.contains("302"), "expected 302 in reason: {reason}");
+        }
+        other => panic!("expected UnexpectedResponse for 302, got {other:?}"),
+    }
+    redirect_mock.assert_async().await;
+    redirect_target.assert_async().await;
+
+    // Valid JSON padded past MAX_ORCID_RESPONSE_BYTES: if the byte cap were
+    // removed, serde_json would ignore the leading whitespace and succeed.
+    let oversized_body = format!(
+        "{}{}",
+        " ".repeat(MAX_ORCID_RESPONSE_BYTES + 1),
+        PERSON_WITH_NAME
+    );
+    let oversized_mock = server
+        .mock("GET", "/0000-0002-1825-0097/person")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(oversized_body)
+        .create_async()
+        .await;
+
+    let oversized_err = client
+        .verify(&carberry())
+        .await
+        .expect_err("body larger than MAX_ORCID_RESPONSE_BYTES must be rejected fail-closed");
+    assert!(
+        matches!(oversized_err, OrcidError::UnexpectedResponse { .. }),
+        "expected UnexpectedResponse for oversized body, got {oversized_err:?}"
+    );
+    oversized_mock.assert_async().await;
 }
 
 #[tokio::test]

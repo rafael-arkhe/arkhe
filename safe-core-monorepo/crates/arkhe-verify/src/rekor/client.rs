@@ -47,6 +47,15 @@ pub const REKOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Timeout total de requisição HTTP para chamadas ao Rekor.
 pub const REKOR_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Estado interno do cliente HTTP, sempre *fail-closed* caso a URL base ou o
+/// construtor TLS/HTTP falhem na inicialização.
+#[derive(Clone, Debug)]
+enum ClientState {
+    Ready(reqwest::Client),
+    InvalidBaseUrl(String),
+    TransportInit(String),
+}
+
 /// Fala com a API de log de uma instância Rekor.
 ///
 /// Barato de clonar (o `reqwest::Client` interno tem pool de conexões) e sem
@@ -54,7 +63,7 @@ pub const REKOR_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Clone, Debug)]
 pub struct RekorClient {
     base_url: String,
-    http: reqwest::Client,
+    http: ClientState,
 }
 
 impl RekorClient {
@@ -71,20 +80,45 @@ impl RekorClient {
     /// em endereços de loopback (`127.0.0.1`, `localhost`, `[::1]`).
     pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, RekorError> {
         let base_url = validate_base_url(&url.into())?;
+        let http = build_hardened_http_client()?;
         Ok(Self {
             base_url,
-            http: reqwest::Client::new(),
+            http: ClientState::Ready(http),
         })
     }
 
     /// Um cliente apontado para `url`, com a barra final removida.
     ///
     /// É como os testes apontam o cliente para um servidor local, e como um
-    /// operador o aponta para um espelho.
+    /// operador o aponta para um espelho. Caso `url` viole a política de URL
+    /// base ou o cliente HTTP não possa ser inicializado, o cliente permanece
+    /// em estado *fail-closed* e rejeita toda requisição sem tocar a rede.
     pub fn with_base_url(url: impl Into<String>) -> Self {
-        Self {
-            base_url: url.into().trim_end_matches('/').to_string(),
-            http: reqwest::Client::new(),
+        let raw = url.into();
+        let trimmed = raw.trim().trim_end_matches('/').to_string();
+        match validate_base_url(&raw) {
+            Ok(base_url) => match build_hardened_http_client() {
+                Ok(http) => Self {
+                    base_url,
+                    http: ClientState::Ready(http),
+                },
+                Err(RekorError::Transport(reason)) => Self {
+                    base_url,
+                    http: ClientState::TransportInit(reason),
+                },
+                Err(other) => Self {
+                    base_url,
+                    http: ClientState::TransportInit(other.to_string()),
+                },
+            },
+            Err(RekorError::InvalidBaseUrl(reason)) => Self {
+                base_url: trimmed,
+                http: ClientState::InvalidBaseUrl(reason),
+            },
+            Err(other) => Self {
+                base_url: trimmed,
+                http: ClientState::InvalidBaseUrl(other.to_string()),
+            },
         }
     }
 
@@ -115,16 +149,14 @@ impl RekorClient {
     pub async fn log_entry(&self, log_index: u64) -> Result<LogEntry, RekorError> {
         let url = entries_url(&self.base_url, log_index);
         let response = self.get(&url, RekorError::NotFound { log_index }).await?;
+        let body = read_bounded_body(response, &url, MAX_REKOR_RESPONSE_BYTES).await?;
 
         let entries: BTreeMap<String, LogEntry> =
-            response
-                .json()
-                .await
-                .map_err(|err| RekorError::MalformedLogEntry {
-                    reason: format!(
-                        "GET {url} não devolveu um objeto JSON de UUID para entrada: {err}"
-                    ),
-                })?;
+            serde_json::from_slice(&body).map_err(|err| RekorError::MalformedLogEntry {
+                reason: format!(
+                    "GET {url} não devolveu um objeto JSON de UUID para entrada: {err}"
+                ),
+            })?;
 
         if entries.len() != 1 {
             return Err(RekorError::MalformedLogEntry {
@@ -172,12 +204,10 @@ impl RekorClient {
             )
             .await?;
 
-        response
-            .json()
-            .await
-            .map_err(|err| RekorError::UnexpectedResponse {
-                reason: format!("GET {url} não devolveu uma prova de consistência: {err}"),
-            })
+        let body = read_bounded_body(response, &url, MAX_REKOR_RESPONSE_BYTES).await?;
+        serde_json::from_slice(&body).map_err(|err| RekorError::UnexpectedResponse {
+            reason: format!("GET {url} não devolveu uma prova de consistência: {err}"),
+        })
     }
 
     /// Emite o `GET` e mapeia o status, sem interpretar o corpo.
@@ -191,8 +221,17 @@ impl RekorClient {
         url: &str,
         on_not_found: RekorError,
     ) -> Result<reqwest::Response, RekorError> {
-        let response = self
-            .http
+        let http = match &self.http {
+            ClientState::Ready(client) => client,
+            ClientState::InvalidBaseUrl(reason) => {
+                return Err(RekorError::InvalidBaseUrl(reason.clone()));
+            }
+            ClientState::TransportInit(reason) => {
+                return Err(RekorError::Transport(reason.clone()));
+            }
+        };
+
+        let response = http
             .get(url)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
@@ -216,6 +255,62 @@ impl Default for RekorClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos
+/// e com timeouts explícitos de conexão e requisição (sem fallback para
+/// `Client::new()`).
+fn build_hardened_http_client() -> Result<reqwest::Client, RekorError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(REKOR_CONNECT_TIMEOUT)
+        .timeout(REKOR_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|err| {
+            RekorError::Transport(format!(
+                "falha ao inicializar cliente HTTP endurecido do Rekor: {err}"
+            ))
+        })
+}
+
+/// Lê o corpo HTTP em blocos respeitando o teto `max_bytes` antes de qualquer
+/// desserialização JSON.
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, RekorError> {
+    if let Some(declared_len) = response.content_length() {
+        if declared_len > max_bytes as u64 {
+            return Err(RekorError::UnexpectedResponse {
+                reason: format!(
+                    "GET {url} declarou {declared_len} bytes, excedendo o teto de {max_bytes} bytes"
+                ),
+            });
+        }
+    }
+
+    let initial_capacity = response
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map(|len| len.min(max_bytes))
+        .unwrap_or(0);
+    let mut body = Vec::with_capacity(initial_capacity);
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| RekorError::Transport(format!("GET {url} ao ler corpo: {err}")))?
+    {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(RekorError::UnexpectedResponse {
+                reason: format!("GET {url} excedeu o teto de {max_bytes} bytes no corpo HTTP"),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok(body)
 }
 
 /// Valida `raw` segundo o contrato de segurança de URL base do Rekor:
@@ -329,6 +424,36 @@ mod tests {
         assert!(matches!(
             client.consistency_proof(1, 2, 3).await,
             Err(RekorError::Transport(_))
+        ));
+    }
+
+    #[test]
+    fn try_with_base_url_enforces_https_and_loopback_policy() {
+        assert!(RekorClient::try_with_base_url("https://rekor.sigstore.dev/").is_ok());
+        assert!(RekorClient::try_with_base_url("http://127.0.0.1:8080/").is_ok());
+        assert!(RekorClient::try_with_base_url("http://localhost:8080").is_ok());
+        assert!(RekorClient::try_with_base_url("http://[::1]:8080").is_ok());
+
+        assert!(matches!(
+            RekorClient::try_with_base_url("http://rekor.sigstore.dev"),
+            Err(RekorError::InvalidBaseUrl(_))
+        ));
+        assert!(matches!(
+            RekorClient::try_with_base_url("https://user:pass@rekor.sigstore.dev"),
+            Err(RekorError::InvalidBaseUrl(_))
+        ));
+        assert!(matches!(
+            RekorClient::try_with_base_url("ftp://rekor.sigstore.dev"),
+            Err(RekorError::InvalidBaseUrl(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn with_base_url_fails_closed_before_network_on_invalid_url() {
+        let client = RekorClient::with_base_url("http://rekor.sigstore.dev");
+        assert!(matches!(
+            client.log_entry(0).await,
+            Err(RekorError::InvalidBaseUrl(_))
         ));
     }
 }
