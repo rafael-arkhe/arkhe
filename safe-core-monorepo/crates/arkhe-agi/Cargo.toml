@@ -14,6 +14,7 @@ arkhe-geometric-verifier = { path = "../arkhe-geometric-verifier" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
 arkhe-orcid = { path = "../arkhe-orcid" }
 arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
+arkhe-rsi = { path = "../arkhe-rsi" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 hex = { workspace = true }

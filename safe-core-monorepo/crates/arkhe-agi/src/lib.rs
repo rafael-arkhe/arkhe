@@ -23,8 +23,8 @@ pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
 pub use compliance::NoUnredactedCpf;
 pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{
-    CodeInterpreterLimits, CodeInterpreterOutput, CodeInterpreterRequest, FetchUrlTool, Tool,
-    ToolError, ToolRegistry, CODE_INTERPRETER_CAPABILITY,
+    CodeInterpreterLimits, CodeInterpreterOutput, CodeInterpreterRequest, CodeInterpreterTool,
+    FetchUrlTool, Tool, ToolError, ToolRegistry, CODE_INTERPRETER_CAPABILITY,
 };
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};

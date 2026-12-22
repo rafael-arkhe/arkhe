@@ -58,7 +58,12 @@ use crate::workspace::{
 };
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 /// A generous default fuel budget, passed through to the sandbox runner
@@ -477,6 +482,8 @@ fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
     let mut tests_failed = 0u64;
     let mut tests_ignored = 0u64;
     let mut saw_test_summary = false;
+    let mut captured_stdout = String::new();
+    let mut stdout_sha256: Option<String> = None;
 
     for line in stdout.lines() {
         if let Some(v) = line.strip_prefix("exit_code=") {
@@ -497,17 +504,37 @@ fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
             }
         } else if let Some(v) = line.strip_prefix("saw_test_summary=") {
             saw_test_summary = v.trim() == "true";
+        } else if let Some(v) = line.strip_prefix("stdout_sha256=") {
+            stdout_sha256 = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("stdout_json=") {
+            if let Ok(decoded) = serde_json::from_str::<String>(v) {
+                captured_stdout = decoded;
+            }
         }
     }
     match (exit_code, fuel_consumed) {
-        (Some(exit_code), Some(fuel_consumed)) => Ok(SandboxOutcome {
-            exit_code,
-            fuel_consumed,
-            tests_passed,
-            tests_failed,
-            tests_ignored,
-            saw_test_summary,
-        }),
+        (Some(exit_code), Some(fuel_consumed)) => {
+            let computed_sha256 = hex::encode(Sha256::digest(captured_stdout.as_bytes()));
+            let digest = match stdout_sha256 {
+                Some(reported) if reported == computed_sha256 => reported,
+                Some(reported) => {
+                    return Err(RsiError::Backend(format!(
+                        "sandbox runner stdout_sha256 mismatch: reported {reported}, computed {computed_sha256}"
+                    )));
+                }
+                None => computed_sha256,
+            };
+            Ok(SandboxOutcome {
+                exit_code,
+                fuel_consumed,
+                tests_passed,
+                tests_failed,
+                tests_ignored,
+                saw_test_summary,
+                stdout: captured_stdout,
+                stdout_sha256: digest,
+            })
+        }
         _ => Err(RsiError::Backend(format!(
             "sandbox runner produced unparseable output: {stdout:?}"
         ))),
@@ -515,6 +542,7 @@ fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
 }
 
 /// The outcome of one sandbox runner execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxOutcome {
     pub exit_code: i32,
     pub fuel_consumed: u64,
@@ -522,6 +550,91 @@ pub struct SandboxOutcome {
     pub tests_failed: u64,
     pub tests_ignored: u64,
     pub saw_test_summary: bool,
+    pub stdout: String,
+    pub stdout_sha256: String,
+}
+
+struct SandboxStoreState {
+    wasi: wasmtime_wasi::preview1::WasiP1Ctx,
+    limits: wasmtime::StoreLimits,
+    memory_limit_exceeded: bool,
+}
+
+impl wasmtime::ResourceLimiter for SandboxStoreState {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let allowed = self.limits.memory_growing(current, desired, maximum)?;
+        if !allowed {
+            self.memory_limit_exceeded = true;
+        }
+        Ok(allowed)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.limits.table_growing(current, desired, maximum)
+    }
+}
+
+/// Runs `wasm_bytes` (binary `.wasm` or text `.wat`) inside the consolidated
+/// `wasmtime` WASI sandbox with strict `max_fuel`, `max_memory_bytes`,
+/// `timeout`, read-only/absent host filesystem, and `egress = 0`.
+///
+/// Prefers executing out-of-process via the dedicated
+/// `arkhe-rsi-wasm-sandbox-runner` binary; falls back to an epoch-bounded
+/// in-process `wasmtime` execution only when the runner binary has not been
+/// compiled in the active build directory.
+pub fn execute_wasm_bytes_in_sandbox(
+    wasm_bytes: &[u8],
+    max_fuel: u64,
+    max_memory_bytes: usize,
+    timeout: Duration,
+) -> Result<SandboxOutcome, RsiError> {
+    let mut temp = tempfile::Builder::new()
+        .prefix("arkhe-wasm-sandbox-")
+        .suffix(".wasm")
+        .tempfile()
+        .map_err(|e| RsiError::Backend(format!("failed to create temp wasm file: {e}")))?;
+    std::io::Write::write_all(&mut temp, wasm_bytes)
+        .map_err(|e| RsiError::Backend(format!("failed to write temp wasm file: {e}")))?;
+    let wasm_path = temp.path();
+
+    if let Ok(runner) = find_runner_binary() {
+        let wasm_path_str = wasm_path
+            .to_str()
+            .ok_or_else(|| RsiError::Backend("wasm path is not valid UTF-8".to_string()))?;
+        let fuel_str = max_fuel.to_string();
+        let mem_str = max_memory_bytes.to_string();
+
+        let (success, stdout, stderr) = run_with_timeout(
+            &runner,
+            &[wasm_path_str, &fuel_str, &mem_str],
+            None,
+            timeout,
+        )?;
+        if !success {
+            return Err(RsiError::Backend(format!(
+                "sandbox runner failed: {}",
+                summarize_diagnostic(&stderr)
+            )));
+        }
+        return parse_runner_stdout(&stdout);
+    }
+
+    run_in_sandbox_process_with_limits_and_timeout(
+        wasm_path,
+        max_fuel,
+        Some(max_memory_bytes),
+        Some(timeout),
+    )
 }
 
 /// The actual wasmtime work — runs `wasm_path` inside a fuel-metered WASI
@@ -532,49 +645,141 @@ pub struct SandboxOutcome {
 /// why: a wasmtime-level crash here must take down only this dedicated
 /// child, not whatever process is evaluating a candidate.
 pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutcome, RsiError> {
-    use wasmtime::{Config, Engine, Linker, Module, Store};
+    run_in_sandbox_process_with_limits(wasm_path, fuel, None)
+}
+
+/// Runs `wasm_path` inside the `wasmtime` WASI sandbox with explicit `fuel`
+/// and optional linear memory ceiling (`max_memory_bytes`), zero preopened
+/// writable directories, and zero network sockets (`egress = 0`).
+pub fn run_in_sandbox_process_with_limits(
+    wasm_path: &Path,
+    fuel: u64,
+    max_memory_bytes: Option<usize>,
+) -> Result<SandboxOutcome, RsiError> {
+    run_in_sandbox_process_with_limits_and_timeout(wasm_path, fuel, max_memory_bytes, None)
+}
+
+fn run_in_sandbox_process_with_limits_and_timeout(
+    wasm_path: &Path,
+    fuel: u64,
+    max_memory_bytes: Option<usize>,
+    timeout: Option<Duration>,
+) -> Result<SandboxOutcome, RsiError> {
+    use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
     use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
     use wasmtime_wasi::preview1::{self, WasiP1Ctx};
     use wasmtime_wasi::WasiCtxBuilder;
 
     let mut config = Config::new();
     config.consume_fuel(true);
+    if timeout.is_some() {
+        config.epoch_interruption(true);
+    }
     let engine = Engine::new(&config)
         .map_err(|e| RsiError::Backend(format!("failed to create wasmtime engine: {e}")))?;
 
     let module = Module::from_file(&engine, wasm_path)
         .map_err(|e| RsiError::Backend(format!("failed to load {}: {e}", wasm_path.display())))?;
 
-    // No preopened directories, no network, no inherited env/args — the
-    // sandboxed test binary cannot reach anything on the host filesystem.
-    // Capture stdout into a bounded in-memory pipe so we can parse libtest's
-    // `test result:` summary without letting untrusted stdout collide with the
-    // runner process's own stdout control protocol.
+    // No preopened directories, no network (`egress = 0`), no inherited env/args —
+    // the sandboxed guest cannot reach or mutate anything on the host filesystem.
+    // Capture stdout into a bounded in-memory pipe so we can hash it and parse
+    // libtest's `test result:` summary without colliding with the runner's control
+    // protocol.
     let stdout_pipe = MemoryOutputPipe::new(SANDBOX_STDOUT_LIMIT_BYTES);
     let wasi_ctx: WasiP1Ctx = WasiCtxBuilder::new().stdout(stdout_pipe.clone()).build_p1();
 
-    let mut store = Store::new(&engine, wasi_ctx);
+    let mut limits_builder = StoreLimitsBuilder::new();
+    if let Some(mem_bytes) = max_memory_bytes {
+        limits_builder = limits_builder.memory_size(mem_bytes);
+    }
+    let store_state = SandboxStoreState {
+        wasi: wasi_ctx,
+        limits: limits_builder.build(),
+        memory_limit_exceeded: false,
+    };
+
+    let mut store = Store::new(&engine, store_state);
+    if max_memory_bytes.is_some() {
+        store.limiter(|state| state);
+    }
     store
         .set_fuel(fuel)
         .map_err(|e| RsiError::Backend(format!("failed to set fuel: {e}")))?;
 
-    let mut linker: Linker<WasiP1Ctx> = Linker::new(&engine);
-    preview1::add_to_linker_sync(&mut linker, |ctx| ctx)
+    let done_flag = Arc::new(AtomicBool::new(false));
+    let timer_handle = if let Some(limit) = timeout {
+        store.set_epoch_deadline(1);
+        let engine_clone = engine.clone();
+        let flag = Arc::clone(&done_flag);
+        Some(std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            while !flag.load(Ordering::Relaxed) {
+                if start.elapsed() >= limit {
+                    engine_clone.increment_epoch();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }))
+    } else {
+        None
+    };
+
+    let mut linker: Linker<SandboxStoreState> = Linker::new(&engine);
+    preview1::add_to_linker_sync(&mut linker, |state| &mut state.wasi)
         .map_err(|e| RsiError::Backend(format!("failed to wire WASI into linker: {e}")))?;
 
-    let instance = linker
-        .instantiate(&mut store, &module)
-        .map_err(|e| RsiError::Backend(format!("failed to instantiate wasm module: {e}")))?;
-    let start = instance
-        .get_typed_func::<(), ()>(&mut store, "_start")
-        .map_err(|e| RsiError::Backend(format!("wasm module has no WASI _start export: {e}")))?;
+    let instance = match linker.instantiate(&mut store, &module) {
+        Ok(inst) => inst,
+        Err(e) => {
+            done_flag.store(true, Ordering::Relaxed);
+            if let Some(h) = timer_handle {
+                let _ = h.join();
+            }
+            if store.data().memory_limit_exceeded {
+                return Err(RsiError::Backend(format!(
+                    "sandboxed execution exceeded max_memory_bytes limit ({} bytes): {e}",
+                    max_memory_bytes.unwrap_or(0)
+                )));
+            }
+            return Err(RsiError::Backend(format!(
+                "failed to instantiate wasm module: {e}"
+            )));
+        }
+    };
+    let start = match instance.get_typed_func::<(), ()>(&mut store, "_start") {
+        Ok(func) => func,
+        Err(e) => {
+            done_flag.store(true, Ordering::Relaxed);
+            if let Some(h) = timer_handle {
+                let _ = h.join();
+            }
+            return Err(RsiError::Backend(format!(
+                "wasm module has no WASI _start export: {e}"
+            )));
+        }
+    };
 
     let fuel_before = store.get_fuel().unwrap_or(0);
     let result = start.call(&mut store, ());
     let fuel_after = store.get_fuel().unwrap_or(0);
     let fuel_consumed = fuel_before.saturating_sub(fuel_after);
 
+    done_flag.store(true, Ordering::Relaxed);
+    if let Some(h) = timer_handle {
+        let _ = h.join();
+    }
+
+    if store.data().memory_limit_exceeded {
+        return Err(RsiError::Backend(format!(
+            "sandboxed execution exceeded max_memory_bytes limit ({} bytes)",
+            max_memory_bytes.unwrap_or(0)
+        )));
+    }
+
     let captured_stdout = String::from_utf8_lossy(&stdout_pipe.contents()).into_owned();
+    let stdout_sha256 = hex::encode(Sha256::digest(captured_stdout.as_bytes()));
     let summary = parse_libtest_summary(&captured_stdout);
 
     let build_outcome = |exit_code: i32| SandboxOutcome {
@@ -584,6 +789,8 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
         tests_failed: summary.failed,
         tests_ignored: summary.ignored,
         saw_test_summary: summary.saw_summary,
+        stdout: captured_stdout.clone(),
+        stdout_sha256: stdout_sha256.clone(),
     };
 
     match result {
@@ -596,6 +803,12 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
                 // configuration turns into `std::process::abort()` —
                 // which compiles to a wasm `unreachable` instruction.
                 Some(wasmtime::Trap::UnreachableCodeReached) => Ok(build_outcome(1)),
+                Some(wasmtime::Trap::OutOfFuel) => Err(RsiError::Backend(format!(
+                    "sandboxed execution exceeded max_fuel limit ({fuel_consumed} fuel consumed)"
+                ))),
+                Some(wasmtime::Trap::Interrupt) => Err(RsiError::Backend(
+                    "sandboxed execution timed out (epoch interrupted)".to_string(),
+                )),
                 _ => Err(RsiError::Backend(format!(
                     "sandboxed execution trapped: {trap}"
                 ))),
@@ -1045,6 +1258,86 @@ mod tests {
         assert!(
             err.to_string().contains("failed to parse manifest"),
             "expected stderr summary in error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn execute_wasm_bytes_in_sandbox_enforces_determinism_fuel_and_memory_limits() {
+        let hello_wat = r#"
+(module
+  (import "wasi_snapshot_preview1" "fd_write"
+    (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 8) "42\n")
+  (func (export "_start")
+    (i32.store (i32.const 0) (i32.const 8))
+    (i32.store (i32.const 4) (i32.const 3))
+    (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 20)))
+  )
+)
+"#;
+        let first = execute_wasm_bytes_in_sandbox(
+            hello_wat.as_bytes(),
+            100_000,
+            1024 * 1024,
+            Duration::from_secs(5),
+        )
+        .expect("deterministic WAT module must succeed");
+        let second = execute_wasm_bytes_in_sandbox(
+            hello_wat.as_bytes(),
+            100_000,
+            1024 * 1024,
+            Duration::from_secs(5),
+        )
+        .expect("repeated execution must succeed");
+
+        assert_eq!(first.exit_code, 0);
+        assert_eq!(first.stdout, "42\n");
+        assert_eq!(first.stdout_sha256, second.stdout_sha256);
+        assert_eq!(first.stdout_sha256, hex::encode(Sha256::digest(b"42\n")));
+        assert!(first.fuel_consumed > 0);
+        assert_eq!(first.fuel_consumed, second.fuel_consumed);
+
+        // Fuel overflow (infinite loop) must fail closed deterministically.
+        let infinite_loop_wat = r#"
+(module
+  (memory (export "memory") 1)
+  (func (export "_start")
+    (loop $inf (br $inf))
+  )
+)
+"#;
+        let fuel_err = execute_wasm_bytes_in_sandbox(
+            infinite_loop_wat.as_bytes(),
+            5_000,
+            1024 * 1024,
+            Duration::from_secs(5),
+        )
+        .expect_err("infinite loop must exhaust fuel");
+        assert!(
+            fuel_err.to_string().contains("max_fuel") || fuel_err.to_string().contains("fuel"),
+            "expected fuel error, got: {fuel_err}"
+        );
+
+        // Linear memory overflow via memory.grow must fail closed.
+        let mem_grow_wat = r#"
+(module
+  (memory (export "memory") 1)
+  (func (export "_start")
+    (drop (memory.grow (i32.const 32)))
+  )
+)
+"#;
+        let mem_err = execute_wasm_bytes_in_sandbox(
+            mem_grow_wat.as_bytes(),
+            100_000,
+            128 * 1024,
+            Duration::from_secs(5),
+        )
+        .expect_err("memory.grow beyond max_memory_bytes must fail closed");
+        assert!(
+            mem_err.to_string().contains("max_memory_bytes"),
+            "expected max_memory_bytes error, got: {mem_err}"
         );
     }
 }

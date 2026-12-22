@@ -455,6 +455,162 @@ pub struct CodeInterpreterOutput {
     pub exit_code: i32,
 }
 
+/// Deterministic WebAssembly (`wasmtime` WASI) code interpreter tool backed by
+/// `arkhe_rsi::wasm_sandbox` (`arkhe-rsi-wasm-sandbox-runner`).
+///
+/// Security contract (fail-closed):
+///
+/// - **Bounded CPU (`max_fuel`)**: every execution is metered with Wasmtime
+///   fuel and aborts deterministically on `OutOfFuel`.
+/// - **Bounded linear memory (`max_memory_bytes`)**: enforced via a Wasmtime
+///   `ResourceLimiter` on both module instantiation and `memory.grow`.
+/// - **Bounded wall-clock duration (`timeout_ms`)**: enforced by process
+///   timeout (or epoch interruption fallback).
+/// - **Read-only / zero host filesystem**: WASI grants no writable preopened
+///   directories.
+/// - **Zero network egress (`egress = 0`)**: `allow_network` MUST be `false`
+///   and WASI exposes zero network sockets.
+#[derive(Clone, Debug)]
+pub struct CodeInterpreterTool {
+    limits: CodeInterpreterLimits,
+}
+
+impl Default for CodeInterpreterTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CodeInterpreterTool {
+    /// The name this tool advertises and is dispatched by.
+    pub const NAME: &'static str = "code_interpreter";
+
+    /// The capability identifier mirrored in `ToolCapabilityPolicy`.
+    pub const CAPABILITY: &'static str = CODE_INTERPRETER_CAPABILITY;
+
+    /// Creates a [`CodeInterpreterTool`] with default strict limits
+    /// (`allow_network = false`, `egress = 0`).
+    pub fn new() -> Self {
+        Self {
+            limits: CodeInterpreterLimits::default(),
+        }
+    }
+
+    /// Creates a [`CodeInterpreterTool`] with custom resource ceilings,
+    /// failing closed if `limits` violates any safety invariant (including
+    /// `allow_network == true`).
+    pub fn with_limits(limits: CodeInterpreterLimits) -> Result<Self, ToolError> {
+        limits.validate(Self::NAME)?;
+        Ok(Self { limits })
+    }
+
+    /// Returns the configured hard resource ceilings for this tool.
+    pub fn limits(&self) -> &CodeInterpreterLimits {
+        &self.limits
+    }
+
+    /// Validates and executes a [`CodeInterpreterRequest`] inside the
+    /// consolidated `arkhe_rsi::wasm_sandbox` runtime.
+    pub async fn execute_request(
+        &self,
+        request: &CodeInterpreterRequest,
+    ) -> Result<CodeInterpreterOutput, ToolError> {
+        self.limits.validate(Self::NAME)?;
+
+        let effective_limits = match &request.limits {
+            Some(requested) => {
+                requested.enforce_within_ceiling(&self.limits, Self::NAME)?;
+                requested.clone()
+            }
+            None => self.limits.clone(),
+        };
+
+        let wasm_bytes = request.decode_module_bytes(Self::NAME)?;
+        let max_fuel = effective_limits.max_fuel;
+        let max_memory_bytes = effective_limits.max_memory_bytes;
+        let timeout = Duration::from_millis(effective_limits.timeout_ms);
+
+        let outcome = tokio::task::spawn_blocking(move || {
+            arkhe_rsi::wasm_sandbox::execute_wasm_bytes_in_sandbox(
+                &wasm_bytes,
+                max_fuel,
+                max_memory_bytes,
+                timeout,
+            )
+        })
+        .await
+        .map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!("sandbox worker join error: {e}"),
+        })?
+        .map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: e.to_string(),
+        })?;
+
+        Ok(CodeInterpreterOutput {
+            stdout: outcome.stdout,
+            stdout_sha256: outcome.stdout_sha256,
+            fuel_consumed: outcome.fuel_consumed,
+            exit_code: outcome.exit_code,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for CodeInterpreterTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: Self::NAME.to_string(),
+            description: format!(
+                "Executes a deterministic WebAssembly (WAT/WASM) module inside an isolated \
+                 wasmtime WASI sandbox (capability `{}`) with strict fuel ({}), linear memory \
+                 ({} bytes), timeout ({} ms), read-only filesystem, and egress = 0.",
+                Self::CAPABILITY,
+                self.limits.max_fuel,
+                self.limits.max_memory_bytes,
+                self.limits.timeout_ms,
+            ),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "wasm_wat": {
+                        "type": "string",
+                        "description": "WebAssembly text format (WAT) module exporting WASI `_start`.",
+                    },
+                    "wasm_hex": {
+                        "type": "string",
+                        "description": "Hex-encoded binary `.wasm` module exporting WASI `_start`.",
+                    },
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "max_fuel": { "type": "integer", "minimum": 1 },
+                            "max_memory_bytes": { "type": "integer", "minimum": 65536 },
+                            "timeout_ms": { "type": "integer", "minimum": 1 },
+                            "allow_network": { "type": "boolean", "const": false }
+                        }
+                    }
+                },
+            }),
+        }
+    }
+
+    async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
+        let request: CodeInterpreterRequest =
+            serde_json::from_value(arguments.clone()).map_err(|e| ToolError::InvalidArguments {
+                tool: Self::NAME.to_string(),
+                reason: format!("FAIL_CLOSED: invalid code_interpreter request payload: {e}"),
+            })?;
+
+        let output = self.execute_request(&request).await?;
+        serde_json::to_string(&output).map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!("failed to serialize CodeInterpreterOutput: {e}"),
+        })
+    }
+}
+
 /// `GET {base_url}{url}` — the one tool that ships with the coordinator.
 ///
 /// Proof that the dispatch path works end to end against a real network
