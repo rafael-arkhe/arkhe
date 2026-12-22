@@ -26,6 +26,7 @@
 //! consultado.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use crate::error::RekorError;
 use crate::rekor::{ConsistencyProof, LogEntry};
@@ -33,8 +34,18 @@ use crate::rekor::{ConsistencyProof, LogEntry};
 /// A instância pública do Sigstore, que é o que código de produção quer.
 ///
 /// Usada por [`RekorClient::new`]; quem precisa apontar para outro host (um
-/// espelho, um proxy, um servidor de teste) usa [`RekorClient::with_base_url`].
+/// espelho, um proxy, um servidor de teste) usa [`RekorClient::with_base_url`]
+/// ou [`RekorClient::try_with_base_url`].
 pub const DEFAULT_BASE_URL: &str = "https://rekor.sigstore.dev";
+
+/// Teto máximo de bytes lidos de uma resposta HTTP do Rekor antes do parse JSON (1 MiB).
+pub const MAX_REKOR_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// Timeout de conexão TCP/TLS para requisições ao Rekor.
+pub const REKOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Timeout total de requisição HTTP para chamadas ao Rekor.
+pub const REKOR_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Fala com a API de log de uma instância Rekor.
 ///
@@ -51,6 +62,19 @@ impl RekorClient {
     /// ([`DEFAULT_BASE_URL`]).
     pub fn new() -> Self {
         Self::with_base_url(DEFAULT_BASE_URL)
+    }
+
+    /// Um cliente apontado para `url`, validando o esquema e a ausência de
+    /// credenciais embutidas antes da construção.
+    ///
+    /// Aceita `https://` para qualquer host válido e permite `http://` apenas
+    /// em endereços de loopback (`127.0.0.1`, `localhost`, `[::1]`).
+    pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, RekorError> {
+        let base_url = validate_base_url(&url.into())?;
+        Ok(Self {
+            base_url,
+            http: reqwest::Client::new(),
+        })
     }
 
     /// Um cliente apontado para `url`, com a barra final removida.
@@ -192,6 +216,56 @@ impl Default for RekorClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Valida `raw` segundo o contrato de segurança de URL base do Rekor:
+/// `https://` obrigatório (com `http://` permitido apenas para loopback) e sem
+/// credenciais, query ou fragmento embutidos.
+fn validate_base_url(raw: &str) -> Result<String, RekorError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed).map_err(|err| {
+        RekorError::InvalidBaseUrl(format!("não foi possível interpretar `{raw}`: {err}"))
+    })?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RekorError::InvalidBaseUrl(
+            "credenciais embutidas na URL base não são permitidas".to_string(),
+        ));
+    }
+
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(RekorError::InvalidBaseUrl(
+            "parâmetros de query ou fragmento na URL base não são permitidos".to_string(),
+        ));
+    }
+
+    let host = parsed.host_str().ok_or_else(|| {
+        RekorError::InvalidBaseUrl("a URL base deve conter um host válido".to_string())
+    })?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(host) => {}
+        "http" => {
+            return Err(RekorError::InvalidBaseUrl(format!(
+                "esquema `http://` só é permitido para loopback (`127.0.0.1`, `localhost`, `[::1]`), recebido host `{host}`"
+            )));
+        }
+        other => {
+            return Err(RekorError::InvalidBaseUrl(format!(
+                "esquema `{other}` não é permitido; use `https://`"
+            )));
+        }
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host == "::1"
 }
 
 /// `GET {base}/api/v1/log/entries?logIndex={log_index}`.

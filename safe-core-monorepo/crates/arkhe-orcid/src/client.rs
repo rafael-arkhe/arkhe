@@ -4,13 +4,23 @@ use crate::error::OrcidError;
 use crate::id::OrcidId;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::time::Duration;
 
 /// The ORCID public API version this client targets.
 ///
 /// Used by [`OrcidClient::new`]; tests and callers that need to point at a
 /// different host (a mock server, a mirror, a proxy) use
-/// [`OrcidClient::with_base_url`] instead.
+/// [`OrcidClient::with_base_url`] or [`OrcidClient::try_with_base_url`] instead.
 pub const DEFAULT_BASE_URL: &str = "https://pub.orcid.org/v3.0";
+
+/// Maximum response body size accepted from the ORCID API before JSON parsing (256 KiB).
+pub const MAX_ORCID_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// TCP/TLS connection timeout for ORCID API requests.
+pub const ORCID_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Total HTTP request timeout for ORCID API requests.
+pub const ORCID_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A verified ORCID identity.
 ///
@@ -65,6 +75,19 @@ impl OrcidClient {
     /// ([`DEFAULT_BASE_URL`]), which is what production code wants.
     pub fn new() -> Self {
         Self::with_base_url(DEFAULT_BASE_URL)
+    }
+
+    /// A client pointed at `url`, validating the scheme and absence of embedded
+    /// credentials before construction.
+    ///
+    /// Allows `https://` for any valid host and `http://` only for loopback
+    /// hosts (`127.0.0.1`, `localhost`, `[::1]`).
+    pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, OrcidError> {
+        let base_url = validate_base_url(&url.into())?;
+        Ok(Self {
+            base_url,
+            http: reqwest::Client::new(),
+        })
     }
 
     /// A client pointed at `url`, with any trailing slash trimmed.
@@ -162,6 +185,55 @@ impl Default for OrcidClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Validates `raw` against the ORCID client base URL policy: `https://`
+/// required (with `http://` allowed only for loopback) and no embedded
+/// credentials, query, or fragment.
+fn validate_base_url(raw: &str) -> Result<String, OrcidError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| OrcidError::InvalidBaseUrl(format!("could not parse `{raw}`: {err}")))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(OrcidError::InvalidBaseUrl(
+            "embedded credentials in base URL are not allowed".to_string(),
+        ));
+    }
+
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(OrcidError::InvalidBaseUrl(
+            "query parameters or fragments in base URL are not allowed".to_string(),
+        ));
+    }
+
+    let host = parsed.host_str().ok_or_else(|| {
+        OrcidError::InvalidBaseUrl("base URL must include a valid host".to_string())
+    })?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(host) => {}
+        "http" => {
+            return Err(OrcidError::InvalidBaseUrl(format!(
+                "`http://` is only allowed for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), got `{host}`"
+            )));
+        }
+        other => {
+            return Err(OrcidError::InvalidBaseUrl(format!(
+                "scheme `{other}` is not allowed; use `https://`"
+            )));
+        }
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host == "::1"
 }
 
 /// `GET {base_url}/{id}/person`.
