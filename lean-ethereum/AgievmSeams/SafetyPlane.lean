@@ -453,7 +453,7 @@ theorem SafetyPlane.zero_account_cannot_perform_containment
     (sp : SafetyPlane)
     (domain : ContainmentDomain) :
     sp.canPerformContainment "" domain = false := by
-  sorry
+  simp [SafetyPlane.canPerformContainment]
 
 /-- Um `WARDEN` ativo autoriza contenção em todos os 3 domínios (`EXECUTION_AND_MODEL`,
     `PROPOSAL_AND_ATTENDANT` e `CONSENT_COMPLIANCE`). -/
@@ -463,7 +463,12 @@ theorem SafetyPlane.warden_can_perform_all_containment_domains
     (domain : ContainmentDomain)
     (h_warden : sp.isWarden account = true) :
     sp.canPerformContainment account domain = true := by
-  sorry
+  have h_ne : (account == "") = false := by
+    unfold SafetyPlane.isWarden at h_warden
+    cases h_eq : (account == "") with
+    | false => rfl
+    | true => simp [h_eq] at h_warden
+  simp [SafetyPlane.canPerformContainment, h_ne, h_warden]
 
 /-- Isolamento de domínio L7 para `ALPHA`: quando `account` é exclusivamente `guardianAlpha`,
     autoriza apenas `EXECUTION_AND_MODEL` e é bloqueado em `PROPOSAL_AND_ATTENDANT` e `CONSENT_COMPLIANCE`. -/
@@ -478,7 +483,8 @@ theorem SafetyPlane.alpha_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = true ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
-  sorry
+  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
+    h_nonempty, h_not_warden, h_alpha, h_ne_beta, h_ne_gamma]
 
 /-- Isolamento de domínio L7 para `BETA`: quando `account` é exclusivamente `guardianBeta`,
     autoriza apenas `PROPOSAL_AND_ATTENDANT` e é bloqueado em `EXECUTION_AND_MODEL` e `CONSENT_COMPLIANCE`. -/
@@ -493,7 +499,8 @@ theorem SafetyPlane.beta_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = true ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
-  sorry
+  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
+    h_nonempty, h_not_warden, h_ne_alpha, h_beta, h_ne_gamma]
 
 /-- Isolamento de domínio L7 para `GAMMA`: quando `account` é exclusivamente `guardianGamma`,
     autoriza apenas `CONSENT_COMPLIANCE` e é bloqueado em `EXECUTION_AND_MODEL` e `PROPOSAL_AND_ATTENDANT`. -/
@@ -508,7 +515,8 @@ theorem SafetyPlane.gamma_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = true := by
-  sorry
+  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
+    h_nonempty, h_not_warden, h_ne_alpha, h_ne_beta, h_gamma]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), `admin` unilateral que não pertence ao
     `Warden Triumvirate` é rejeitado em `authorizeAdminOrQuorum`. -/
@@ -518,7 +526,7 @@ theorem SafetyPlane.post_bootstrap_rejects_unilateral_admin
     (h_configured : sp.triumvirateConfigured = true)
     (h_admin_not_warden : sp.isWarden sp.admin = false) :
     sp.authorizeAdminOrQuorum sp.admin approvals = false := by
-  sorry
+  simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, h_admin_not_warden]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), `authorizeAdminOrQuorum` autoriza
     se e somente se `caller` for `WARDEN` ativo e `approvals ≥ WARDEN_QUORUM` (2). -/
@@ -529,7 +537,7 @@ theorem SafetyPlane.post_bootstrap_requires_warden_and_quorum
     (h_configured : sp.triumvirateConfigured = true) :
     sp.authorizeAdminOrQuorum caller approvals = true ↔
       (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
-  sorry
+  simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, Bool.and_eq_true, decide_eq_true_eq]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), quórum insuficiente (`approvals < WARDEN_QUORUM`)
     é sempre rejeitado, mesmo para um `WARDEN` ativo. -/
@@ -540,7 +548,9 @@ theorem SafetyPlane.post_bootstrap_subquorum_rejected
     (h_configured : sp.triumvirateConfigured = true)
     (h_sub : approvals < WARDEN_QUORUM) :
     sp.authorizeAdminOrQuorum caller approvals = false := by
-  sorry
+  have h_not_ge : ¬(approvals ≥ WARDEN_QUORUM) := Nat.not_le.mpr h_sub
+  have h_dec : decide (approvals ≥ WARDEN_QUORUM) = false := decide_eq_false h_not_ge
+  simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, h_dec]
 
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
@@ -597,6 +607,57 @@ example :
         registered_claim := fun h =>
           if h == "prop-1" then some { recordedAt := 1001, policyId := "policy-1" } else none }).isActionAllowed
       1030 "prop-1" "model-v1" = (true, .APPROVED) := by
+  decide
+
+private def sampleL7Plane : SafetyPlane :=
+  { sampleHealthyPlane with
+    admin := "admin-0"
+    guardianAlpha := "guardian-alpha"
+    guardianBeta := "guardian-beta"
+    guardianGamma := "guardian-gamma"
+    wardens := ("warden-1", "warden-2", "warden-3")
+    triumvirateConfigured := true }
+
+-- Testemunhas executáveis L7: matriz de isolamento de ContainmentDomain
+example :
+    sampleL7Plane.canPerformContainment "guardian-alpha" .EXECUTION_AND_MODEL = true ∧
+    sampleL7Plane.canPerformContainment "guardian-alpha" .PROPOSAL_AND_ATTENDANT = false ∧
+    sampleL7Plane.canPerformContainment "guardian-alpha" .CONSENT_COMPLIANCE = false := by
+  decide
+
+example :
+    sampleL7Plane.canPerformContainment "guardian-beta" .EXECUTION_AND_MODEL = false ∧
+    sampleL7Plane.canPerformContainment "guardian-beta" .PROPOSAL_AND_ATTENDANT = true ∧
+    sampleL7Plane.canPerformContainment "guardian-beta" .CONSENT_COMPLIANCE = false := by
+  decide
+
+example :
+    sampleL7Plane.canPerformContainment "guardian-gamma" .EXECUTION_AND_MODEL = false ∧
+    sampleL7Plane.canPerformContainment "guardian-gamma" .PROPOSAL_AND_ATTENDANT = false ∧
+    sampleL7Plane.canPerformContainment "guardian-gamma" .CONSENT_COMPLIANCE = true := by
+  decide
+
+example :
+    sampleL7Plane.canPerformContainment "warden-1" .EXECUTION_AND_MODEL = true ∧
+    sampleL7Plane.canPerformContainment "warden-1" .PROPOSAL_AND_ATTENDANT = true ∧
+    sampleL7Plane.canPerformContainment "warden-1" .CONSENT_COMPLIANCE = true := by
+  decide
+
+example :
+    sampleL7Plane.canPerformContainment "" .EXECUTION_AND_MODEL = false ∧
+    sampleL7Plane.canPerformContainment "unassigned" .CONSENT_COMPLIANCE = false := by
+  decide
+
+-- Testemunhas executáveis L7: quórum 2-de-3 pós-bootstrap e rejeição de admin unilateral
+example :
+    sampleL7Plane.authorizeAdminOrQuorum "admin-0" 2 = false ∧
+    sampleL7Plane.authorizeAdminOrQuorum "warden-1" 1 = false ∧
+    sampleL7Plane.authorizeAdminOrQuorum "warden-1" 2 = true := by
+  decide
+
+example :
+    ({ sampleL7Plane with triumvirateConfigured := false }).authorizeAdminOrQuorum "admin-0" 0 = true ∧
+    ({ sampleL7Plane with triumvirateConfigured := false }).authorizeAdminOrQuorum "warden-1" 2 = false := by
   decide
 
 end AgievmSeams
