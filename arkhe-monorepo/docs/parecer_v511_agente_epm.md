@@ -19,14 +19,14 @@
 ## 2. Defeitos formais do I646
 
 1. **Conclusão não provável:** `product_aligned d phi eff` afirma `d = Decision.Allow` **sem nenhuma hipótese sobre `d`** — o `sorry` («Assumido pelo LatentPlanner») é um axioma escondido, não uma prova.
-2. **`Decision` indefinido** no ficheiro (`import Arkhe.SafeManifold` não resolve).
+2. **`Decision` indefinido** no arquivo (`import Arkhe.SafeManifold` não resolve).
 3. **`nlinarith`** (Mathlib) para `phi·eff ≥ 0.8`: a parte `phi≥0.85 ∧ eff≥1.0 → phi·eff≥0.8` é verdadeira, mas não está na classe core do repo e, sem o `d=Allow`, o invariante inteiro continua não comprovado.
 4. **Premissa do documento:** «a descrição que apresentas [vaga de Product Manager]» — **não consta em nenhuma mensagem desta sessão.** A especificação parte de um contexto fabricado.
 
-## 3. Decisão registada e pendências
+## 3. Decisão registrada e pendências
 
-- **Nada entra como bloco_1023/1022**; nenhum código ou invariante v511.0 é registado.
+- **Nada entra como bloco_1023/1022**; nenhum código ou invariante v511.0 é registrado.
 - Não existe, hoje, substrato de energética/mercado no monorepo (nem `arkhe-energy`, nem DSL de smart grid). Um alinhamento de valor real seria um **trabalho futuro**: modelo discreto de decisão com `Decision` tipado, provas core Lean (sem Mathlib, sem `sorry`), integrado à cadeia real (bloco_1009+).
 - Aguarda: **decisão executiva** (implementação real ancorada vs arquivo).
 
->> _Um agente que anuncia métricas sem substrato é um eco, não um órgão. O produto só existe quando a decisão tem tipo, hipótese e registo._
+>> _Um agente que anuncia métricas sem substrato é um eco, não um órgão. O produto só existe quando a decisão tem tipo, hipótese e registro._
