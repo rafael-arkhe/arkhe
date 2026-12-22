@@ -73,7 +73,7 @@ export type ChamberProps = Omit<React.ComponentPropsWithRef<'section'>, 'title'>
     heading?: React.ReactNode;
     /** Linha secundária do cabeçalho (o `text-code-sm text-outline` do blueprint). */
     subheading?: React.ReactNode;
-    /** Canto direito do cabeçalho: badges, contadores, acções. */
+    /** Canto direito do cabeçalho: badges, contadores, ações. */
     actions?: React.ReactNode;
     /** Rodapé separado por 1px, como nas tabelas. */
     footer?: React.ReactNode;

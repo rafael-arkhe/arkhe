@@ -44,7 +44,7 @@ export type TextareaProps = React.ComponentPropsWithRef<'textarea'> &
   VariantProps<typeof textareaVariants>;
 
 /**
- * `Textarea` é o controlo multilinha nu, com paridade de variantes, foco e
+ * `Textarea` é o controle multilinha nu, com paridade de variantes, foco e
  * acessibilidade com `Input`. O rótulo acessível tem de vir do consumidor:
  * um `<label htmlFor>` visível ou `aria-label`.
  */

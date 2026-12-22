@@ -14,12 +14,12 @@
  *    que existe um WebAssembly"; meter-lhe dentro conhecimento de um *runtime
  *    que pode não existir* tornaria essa frase falsa.
  * 2. **A entrada é outra coisa.** Ali entram duas *strings* JSON que já estão em
- *    memória. Aqui entra um **caminho**, e quem lê o ficheiro é o processo Rust
+ *    memória. Aqui entra um **caminho**, e quem lê o arquivo é o processo Rust
  *    — os bytes nunca passam pelo heap do webview. É deliberado: um modelo de
  *    vários GB não deve atravessar o IPC.
  * 3. **Outro ponto de entrada do core.** Ali é `verify_attestation` (a fachada,
  *    o pipeline de quatro estágios). Aqui é `arkhe_verify::gguf::{model_digest,
- *    parse_header}` — inspecção de um modelo, que não é um veredito sobre uma
+ *    parse_header}` — inspeção de um modelo, que não é um veredito sobre uma
  *    atestação. Não se implicam: um modelo pode ter digest calculável e
  *    cabeçalho truncado.
  * 4. **Escada de degradação diferente.** Ali, "sem WASM" é uma falha a reportar.
@@ -31,15 +31,15 @@
  *
  * # O que este módulo **faz** e **não** faz
  *
- * Além de invocar `inspect_gguf_model`, expõe o selector nativo de ficheiros
+ * Além de invocar `inspect_gguf_model`, expõe o seletor nativo de arquivos
  * (`pickGgufModelFile`, via `@tauri-apps/plugin-dialog` com permissão
  * `dialog:allow-open`) e a subscrição de arrasto nativo da janela
  * (`subscribeGgufFileDrop`, via `@tauri-apps/api/webview`). Em ambos os casos
- * apenas o **caminho** do ficheiro no SO passa para o frontend — os bytes do
+ * apenas o **caminho** do arquivo no SO passa para o frontend — os bytes do
  * modelo nunca atravessam o heap do webview nem o IPC.
  *
  * Não valida o caminho — o comando lê qualquer caminho que lhe seja dado, com
- * os privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
+ * os privilégios do usuário; a nota de segurança em `src-tauri/src/lib.rs`
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -89,7 +89,7 @@ export interface ModelSelection {
   display_name: string;
 }
 
-/** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
+/** Os nomes dos comandos registrados em `src-tauri/src/lib.rs`. */
 const PICK_MODEL_COMMAND = 'pick_gguf_model';
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
@@ -143,7 +143,7 @@ export interface ModelInspection {
 }
 
 /**
- * O que pode acontecer ao pedir uma inspecção — quatro casos.
+ * O que pode acontecer ao pedir uma inspeção — quatro casos.
  */
 export type InspectionResult =
   | { kind: 'inspected'; inspection: ModelInspection }
@@ -299,7 +299,7 @@ function parseAttestationReportStrict(value: unknown): AttestationReport | null 
  * **conservador** para onde cair: um campo que não se interpreta vira `false`,
  * que significa "não verificado" — o lado seguro.
  *
- * Uma inspecção de modelo não tem lado seguro. Não há um valor para `bytes` ou
+ * Uma inspeção de modelo não tem lado seguro. Não há um valor para `bytes` ou
  * para `digest_hex` que signifique "não sei": inventar `0` ou uma string vazia
  * seria apresentar um facto falso como se fosse medido. Por isso esta função
  * devolve `null` em vez de inventar — e quem chama reporta "forma inesperada".

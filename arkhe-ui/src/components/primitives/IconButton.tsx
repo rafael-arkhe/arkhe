@@ -41,7 +41,7 @@ export type IconButtonProps = Omit<React.ComponentPropsWithRef<'button'>, 'aria-
     /**
      * Obrigatório. Um botão só-ícone não tem conteúdo textual, por isso o
      * nome acessível TEM de ser fornecido — não há forma de o inferir.
-     * Sem isto o controlo é inutilizável por leitor de ecrã (SC 4.1.2).
+     * Sem isto o controle é inutilizável por leitor de tela (SC 4.1.2).
      */
     'aria-label': string;
   };
