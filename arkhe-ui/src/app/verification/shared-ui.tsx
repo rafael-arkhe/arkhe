@@ -63,6 +63,7 @@ export function useModalFocusTrap({
   initialFocusRef,
   fallbackFocusRef,
   restoreFocusOnClose = true,
+  paused = false,
 }: ModalFocusTrapOptions): void {
   const invokerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -112,7 +113,7 @@ export function useModalFocusTrap({
   }, [restoreFocus]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || paused) return;
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -155,7 +156,7 @@ export function useModalFocusTrap({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, containerRef]);
+  }, [open, paused, containerRef]);
 }
 
 export type WasmState =

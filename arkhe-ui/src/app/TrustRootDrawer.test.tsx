@@ -828,7 +828,7 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     );
     expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
 
-    // Delete active session profile -> removes it and restores previousProfileId (DEV_LOCAL_PRESET_ID).
+    // Delete active session profile -> requires confirmation modal, then restores previousProfileId (DEV_LOCAL_PRESET_ID).
     click(
       container.querySelector(
         `[data-testid="trust-root-delete-${sessionId}"]`,
@@ -836,6 +836,16 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     );
     await flushMicrotasks();
 
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="session-count"]')?.textContent).toBe('1');
+    click(
+      container.querySelector(
+        '[data-testid="trust-root-delete-dialog-confirm"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
     expect(container.querySelector('[data-testid="session-count"]')?.textContent).toBe('0');
     expect(container.querySelector('[data-testid="trust-root-drawer-session-section"]')).toBeNull();
     expect(container.querySelector('[data-testid="active-profile-id"]')?.textContent).toBe(
@@ -869,5 +879,119 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     };
     expect(persisted.activeProfileId).toBe(promotedId);
     expect(persisted.customProfiles.map((p) => p.name)).toContain('Promote Root');
+  });
+
+  it('gates custom profile deletion behind an accessible confirmation dialog that cancels on Cancel or Escape without closing the drawer and restores focus', async () => {
+    const customKey = 'aa'.repeat(32);
+    const verifyApi = createMockVerifyApi(async () => ({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['aaaa…aaaa'],
+      error: null,
+    }));
+    const onCloseDrawer = vi.fn();
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <TrustRootProvider verifyApi={verifyApi}>
+            <TrustRootDrawer open={true} onClose={onCloseDrawer} verifyApi={verifyApi} />
+          </TrustRootProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // Create a custom profile via the drawer editor.
+    click(container.querySelector('[data-testid="trust-root-drawer-new-btn"]') as HTMLElement);
+    await flushMicrotasks();
+
+    const nameInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-drawer-editor-name"]',
+    );
+    const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-drawer-editor-json"]',
+    );
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      inputSetter?.call(nameInput, 'Critical Audit Root');
+      nameInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      nameInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    setTextareaValue(jsonTextarea as HTMLTextAreaElement, JSON.stringify([customKey]));
+    click(container.querySelector('[data-testid="trust-root-drawer-editor-save"]') as HTMLElement);
+    await flushMicrotasks();
+
+    const deleteBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid^="trust-root-delete-custom-"]',
+    );
+    expect(deleteBtn).not.toBeNull();
+    const deleteTestId = deleteBtn?.getAttribute('data-testid') ?? '';
+    const profileId = deleteTestId.replace('trust-root-delete-', '');
+
+    // 1. Clicking Delete opens confirmation modal without deleting the profile.
+    act(() => {
+      deleteBtn?.focus();
+    });
+    click(deleteBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const dialogBackdrop = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-delete-dialog-backdrop"]',
+    );
+    expect(dialogBackdrop).not.toBeNull();
+    expect(dialogBackdrop?.getAttribute('role')).toBe('dialog');
+    expect(dialogBackdrop?.getAttribute('aria-modal')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="trust-root-delete-dialog-name"]')?.textContent,
+    ).toBe('Critical Audit Root');
+    expect(dialogBackdrop?.textContent).toContain('Critical Audit Root');
+    expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).not.toBeNull();
+
+    // Cancel button receives initial focus inside the modal.
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-delete-dialog-cancel"]',
+    );
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // 2. Clicking Cancel closes the dialog, keeps profile intact, keeps drawer open, and restores focus.
+    click(cancelBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
+    expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).not.toBeNull();
+    expect(onCloseDrawer).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(deleteBtn);
+
+    // 3. Re-open and press Escape -> cancels modal only, keeps drawer open, and restores focus.
+    click(deleteBtn as HTMLButtonElement);
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).not.toBeNull();
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
+    expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).not.toBeNull();
+    expect(onCloseDrawer).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(deleteBtn);
+
+    // 4. Re-open and click Confirm -> deletes the profile.
+    click(deleteBtn as HTMLButtonElement);
+    await flushMicrotasks();
+    click(
+      container.querySelector(
+        '[data-testid="trust-root-delete-dialog-confirm"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
+    expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).toBeNull();
+    expect(onCloseDrawer).not.toHaveBeenCalled();
   });
 });

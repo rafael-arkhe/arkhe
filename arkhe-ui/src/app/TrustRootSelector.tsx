@@ -28,6 +28,7 @@ import {
   useState,
 } from 'react';
 
+import { TrustRootDeleteDialog } from './TrustRootDeleteDialog';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './TrustRootSelector.module.css';
 import {
@@ -317,6 +318,7 @@ export function TrustRootSelector({
   const [draftName, setDraftName] = useState('');
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<TrustRootInlineError | null>(null);
+  const [pendingDeleteProfile, setPendingDeleteProfile] = useState<TrustRootProfile | null>(null);
 
   const isDirty = trustRootJson !== activeProfile.trustRootJson;
 
@@ -462,11 +464,23 @@ export function TrustRootSelector({
 
   const handleDelete = useCallback(() => {
     if (activeProfile.readonly) return;
-    setInlineMode('none');
-    setPendingImportJson(null);
-    setInlineError(null);
-    onDeleteProfile(activeProfile.id);
-  }, [activeProfile.id, activeProfile.readonly, onDeleteProfile]);
+    setPendingDeleteProfile(activeProfile);
+  }, [activeProfile]);
+
+  const handleCancelDelete = useCallback(() => {
+    setPendingDeleteProfile(null);
+  }, []);
+
+  const handleConfirmDelete = useCallback(
+    (profileId: string) => {
+      setPendingDeleteProfile(null);
+      setInlineMode('none');
+      setPendingImportJson(null);
+      setInlineError(null);
+      onDeleteProfile(profileId);
+    },
+    [onDeleteProfile],
+  );
 
   const fingerprints =
     validation?.ok && Array.isArray(validation.fingerprints) && validation.fingerprints.length > 0
@@ -840,6 +854,12 @@ export function TrustRootSelector({
           )}
         </div>
       </div>
+      <TrustRootDeleteDialog
+        profile={pendingDeleteProfile}
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+        fallbackFocusRef={selectRef}
+      />
     </section>
   );
 }

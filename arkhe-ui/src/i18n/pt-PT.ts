@@ -223,6 +223,7 @@ export const PT_PT: MessageCatalog = {
       ovb: 'Verificação Local (.ovb) — Arkhe',
       gguf: 'Modelo GGUF — Arkhe',
       legacy: 'Atestação JSON legada — Arkhe',
+      trustRoots: 'Raízes de Confiança — Arkhe',
       error: 'Erro inesperado — Arkhe',
     },
     shell: {
@@ -1446,6 +1447,18 @@ export const PT_PT: MessageCatalog = {
       sessionNotice:
         'Este perfil temporário fica activo apenas nesta sessão e as suas edições permanecem em memória. Guarde-o permanentemente para o reutilizar entre sessões.',
       savePermanentlyButton: 'Guardar permanentemente',
+    },
+    deleteDialog: {
+      title: 'Eliminar perfil de raiz de confiança?',
+      description: (profileName: string) =>
+        `O perfil "${profileName}" será removido e esta acção não pode ser anulada.`,
+      sessionWarning:
+        'Se este perfil temporário estiver activo, o verificador regressará ao perfil anterior ou à predefinição padrão.',
+      customWarning:
+        'As chaves públicas guardadas neste perfil personalizado serão removidas do armazenamento local do dispositivo.',
+      closeAriaLabel: 'Fechar diálogo de confirmação de eliminação',
+      cancelButton: 'Cancelar',
+      confirmButton: 'Eliminar perfil',
     },
   },
   errors: {

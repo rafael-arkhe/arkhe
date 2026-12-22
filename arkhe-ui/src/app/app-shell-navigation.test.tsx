@@ -1179,6 +1179,7 @@ describe('VerifierMode URL query string synchronization (?mode=)', () => {
     expect(parseVerifierMode('')).toBe('ovb');
     expect(parseVerifierMode('?mode=ovb')).toBe('ovb');
     expect(parseVerifierMode('?mode=gguf')).toBe('gguf');
+    expect(parseVerifierMode('?mode=trust-roots')).toBe('trust-roots');
     expect(parseVerifierMode('?foo=1&mode=legacy-json&bar=2')).toBe('legacy-json');
     expect(parseVerifierMode('?mode=invalido')).toBe('ovb');
     expect(parseVerifierMode('?mode=GGUF')).toBe('ovb');
@@ -1188,6 +1189,7 @@ describe('VerifierMode URL query string synchronization (?mode=)', () => {
   it('buildVerifierModeSearch updates mode, normalizes ovb, and preserves unrelated query params', () => {
     expect(buildVerifierModeSearch('', 'legacy-json')).toBe('?mode=legacy-json');
     expect(buildVerifierModeSearch('', 'gguf')).toBe('?mode=gguf');
+    expect(buildVerifierModeSearch('', 'trust-roots')).toBe('?mode=trust-roots');
     expect(buildVerifierModeSearch('?mode=legacy-json', 'ovb')).toBe('');
     expect(buildVerifierModeSearch('?foo=1&mode=gguf&lang=pt-BR', 'legacy-json')).toBe(
       '?foo=1&mode=legacy-json&lang=pt-BR',
@@ -1317,6 +1319,138 @@ describe('VerifierMode URL query string synchronization (?mode=)', () => {
     );
     expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
     expect(ovbTab?.getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('renders TrustRootsView in the dedicated trust-roots tab of App and supports inspecting, duplicating, editing JSON, and gated deletion', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="nav-tab-trust-roots"]') !== null,
+    );
+
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-roots-view"]') !== null,
+    );
+    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
+    expect(window.location.search).toBe('?mode=trust-roots');
+    expect(document.title).toBe(EN.app.documentTitles.trustRoots);
+
+    // Inspect read-only built-in preset JSON
+    const managerJson = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
+    );
+    expect(managerJson).not.toBeNull();
+    expect(managerJson?.readOnly).toBe(true);
+    expect(container.querySelector('[data-testid="trust-root-readonly-banner"]')).not.toBeNull();
+
+    // Duplicate read-only preset into an editable custom profile
+    const duplicateBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-duplicate-btn"]',
+    );
+    expect(duplicateBtn).not.toBeNull();
+    click(duplicateBtn as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-readonly-banner"]') === null,
+    );
+    const editableJson = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
+    );
+    expect(editableJson?.readOnly).toBe(false);
+
+    // Edit custom profile JSON directly in TrustRootsView
+    const updatedJson = JSON.stringify(['bb'.repeat(32)]);
+    const textareaSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      textareaSetter?.call(editableJson, updatedJson);
+      editableJson?.dispatchEvent(new Event('input', { bubbles: true }));
+      editableJson?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(editableJson?.value).toBe(updatedJson);
+
+    // Delete in TrustRootsView's TrustRootSelector requires confirmation modal
+    const deleteBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-delete-btn"]',
+    );
+    expect(deleteBtn?.disabled).toBe(false);
+    click(deleteBtn as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-delete-dialog"]') !== null,
+    );
+    // Cancel keeps custom profile active
+    click(
+      container.querySelector(
+        '[data-testid="trust-root-delete-dialog-cancel"]',
+      ) as HTMLButtonElement,
+    );
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
+    expect(
+      container.querySelector<HTMLTextAreaElement>('[data-testid="trust-root-manager-json"]')
+        ?.value,
+    ).toBe(updatedJson);
+
+    // Confirm removes custom profile and returns to read-only default preset
+    click(deleteBtn as HTMLButtonElement);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-delete-dialog"]') !== null,
+    );
+    click(
+      container.querySelector(
+        '[data-testid="trust-root-delete-dialog-confirm"]',
+      ) as HTMLButtonElement,
+    );
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-readonly-banner"]') !== null,
+    );
+  });
+
+  it('renders TrustRootsView in the dedicated trust-roots tab of DesktopApp', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="nav-tab-trust-roots"]') !== null,
+    );
+
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    click(trustRootsTab as HTMLButtonElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-roots-view"]') !== null,
+    );
+    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="trust-root-manager-json"]')).not.toBeNull();
   });
 });
 

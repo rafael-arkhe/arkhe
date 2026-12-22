@@ -221,6 +221,7 @@ export const EN: MessageCatalog = {
       ovb: 'Offline Verification (.ovb) — Arkhe',
       gguf: 'GGUF Model — Arkhe',
       legacy: 'Legacy JSON attestation — Arkhe',
+      trustRoots: 'Trust Roots — Arkhe',
       error: 'Unexpected error — Arkhe',
     },
     shell: {
@@ -1411,6 +1412,18 @@ export const EN: MessageCatalog = {
       sessionNotice:
         'This temporary profile is active for this session only and edits remain in memory. Save it permanently to reuse it across sessions.',
       savePermanentlyButton: 'Save permanently',
+    },
+    deleteDialog: {
+      title: 'Delete trust root profile?',
+      description: (profileName: string) =>
+        `The profile "${profileName}" will be removed and this action cannot be undone.`,
+      sessionWarning:
+        'If this temporary profile is active, the verifier will fall back to the previous profile or the default preset.',
+      customWarning:
+        'Public keys saved in this custom profile will be removed from local device storage.',
+      closeAriaLabel: 'Close delete confirmation dialog',
+      cancelButton: 'Cancel',
+      confirmButton: 'Delete profile',
     },
   },
   errors: {

@@ -767,10 +767,20 @@ describe('GGUF Workbench trust root overrides, staleness detection, and session 
     );
     expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
 
-    // Delete session profile via TrustRootSelector -> falls back to DEFAULT_PRESET_ID without persisting
+    // Delete session profile via TrustRootSelector -> requires confirmation modal, then falls back to DEFAULT_PRESET_ID without persisting
     click(container.querySelector('[data-testid="trust-root-delete-btn"]') as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="view-active-id"]')?.textContent).toBe(sessionId);
+    click(
+      container.querySelector(
+        '[data-testid="trust-root-delete-dialog-confirm"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
     expect(container.querySelector('[data-testid="view-active-id"]')?.textContent).toBe(
       DEFAULT_PRESET_ID,
     );
