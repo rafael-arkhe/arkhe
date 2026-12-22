@@ -318,8 +318,10 @@ impl Default for ToolRegistry {
 pub struct FetchUrlTool {
     /// Without a trailing slash, so concatenation cannot double it up.
     base_url: String,
-    /// Cloned per tool, pooled internally by `reqwest`.
-    http: reqwest::Client,
+    /// Cloned per tool, pooled internally by `reqwest`; stored as `Result`
+    /// so builder failures fail closed in [`Tool::execute`] instead of falling
+    /// back to an unconfigured default client.
+    http: Result<reqwest::Client, String>,
 }
 
 impl FetchUrlTool {
@@ -342,8 +344,9 @@ impl FetchUrlTool {
     pub fn with_timeout(url: impl Into<String>, timeout: Duration) -> Self {
         let http = reqwest::Client::builder()
             .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .map_err(|e| format!("failed to build HTTP client: {e}"));
 
         Self {
             base_url: url.into().trim_end_matches('/').to_string(),
@@ -357,7 +360,7 @@ impl FetchUrlTool {
         &self.base_url
     }
 
-    /// Reads the `url` path argument, refusing anything that is not a
+    /// Reads the `url` path argument, refusing anything that is not a safe
     /// relative path.
     fn path_argument(&self, arguments: &Value) -> Result<String, ToolError> {
         let invalid = |reason: String| ToolError::InvalidArguments {
@@ -365,11 +368,18 @@ impl FetchUrlTool {
             reason,
         };
 
-        let url = arguments
+        let raw = arguments
             .get("url")
             .and_then(Value::as_str)
-            .ok_or_else(|| invalid("expected a `url` string argument".to_string()))?
-            .trim();
+            .ok_or_else(|| invalid("expected a `url` string argument".to_string()))?;
+
+        if raw.chars().any(char::is_control) {
+            return Err(invalid(
+                "the `url` argument contains control characters".to_string(),
+            ));
+        }
+
+        let url = raw.trim();
 
         if url.is_empty() {
             return Err(invalid("the `url` argument is empty".to_string()));
@@ -378,6 +388,21 @@ impl FetchUrlTool {
             return Err(invalid(format!(
                 "`{url}` is an absolute URL; this tool only fetches paths relative to {}",
                 self.base_url
+            )));
+        }
+        if url.contains('\\') {
+            return Err(invalid(format!(
+                "`{url}` contains a backslash `\\`, which is not allowed"
+            )));
+        }
+        if url.contains("//") {
+            return Err(invalid(format!(
+                "`{url}` contains `//`, which is not allowed"
+            )));
+        }
+        if url.contains("..") {
+            return Err(invalid(format!(
+                "`{url}` contains path traversal `..`, which is not allowed"
             )));
         }
 
@@ -414,17 +439,16 @@ impl Tool for FetchUrlTool {
 
     async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
         let path = self.path_argument(arguments)?;
+        let http = self.http.as_ref().map_err(|reason| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: reason.clone(),
+        })?;
         let url = format!("{}{}", self.base_url, path);
 
-        let response = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| ToolError::Failed {
-                tool: Self::NAME.to_string(),
-                reason: format!("GET {url}: {e}"),
-            })?;
+        let mut response = http.get(&url).send().await.map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!("GET {url}: {e}"),
+        })?;
 
         let status = response.status();
         if !status.is_success() {
@@ -434,9 +458,41 @@ impl Tool for FetchUrlTool {
             });
         }
 
-        response.text().await.map_err(|e| ToolError::Failed {
+        if let Some(content_length) = response.content_length() {
+            if content_length > DEFAULT_MAX_RESPONSE_BYTES as u64 {
+                return Err(ToolError::Failed {
+                    tool: Self::NAME.to_string(),
+                    reason: format!(
+                        "GET {url} response size ({content_length} bytes) exceeds limit of \
+                         {DEFAULT_MAX_RESPONSE_BYTES} bytes"
+                    ),
+                });
+            }
+        }
+
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| ToolError::Failed {
             tool: Self::NAME.to_string(),
             reason: format!("GET {url} answered HTTP {status} but its body could not be read: {e}"),
+        })? {
+            let new_len = body.len().saturating_add(chunk.len());
+            if new_len > DEFAULT_MAX_RESPONSE_BYTES {
+                return Err(ToolError::Failed {
+                    tool: Self::NAME.to_string(),
+                    reason: format!(
+                        "GET {url} response body exceeds limit of {DEFAULT_MAX_RESPONSE_BYTES} \
+                         bytes"
+                    ),
+                });
+            }
+            body.extend_from_slice(&chunk);
+        }
+
+        String::from_utf8(body).map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!(
+                "GET {url} answered HTTP {status} but its body is not valid UTF-8: {e}"
+            ),
         })
     }
 }
@@ -640,5 +696,144 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn fetch_url_rejects_traversal_double_slash_backslash_and_control_chars() {
+        let tool = FetchUrlTool::with_base_url("http://127.0.0.1:1");
+
+        for bad_path in [
+            "../secret",
+            "/a/../b",
+            "//evil.example/steal",
+            "/a//b",
+            r"/a\b",
+            "/weather\r\n",
+            "/weather\0",
+            "\x07/weather",
+        ] {
+            let err = tool
+                .path_argument(&serde_json::json!({ "url": bad_path }))
+                .unwrap_err();
+            assert!(
+                matches!(err, ToolError::InvalidArguments { .. }),
+                "expected InvalidArguments for `{bad_path:?}`, got {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_url_fails_closed_when_http_client_is_unavailable() {
+        let tool = FetchUrlTool {
+            base_url: "http://127.0.0.1:1".to_string(),
+            http: Err("simulated HTTP client builder failure".to_string()),
+        };
+
+        let err = tool
+            .execute(&serde_json::json!({ "url": "/weather" }))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains("simulated HTTP client builder failure"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_url_blocks_3xx_redirect_to_external_origin() {
+        let mut origin = mockito::Server::new_async().await;
+        let mut external = mockito::Server::new_async().await;
+
+        let external_mock = external
+            .mock("GET", "/secret")
+            .with_status(200)
+            .with_body("leaked-secret")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let redirect_target = format!("{}/secret", external.url());
+        let origin_mock = origin
+            .mock("GET", "/redirect")
+            .with_status(302)
+            .with_header("location", &redirect_target)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let tool = FetchUrlTool::with_base_url(origin.url());
+        let err = tool
+            .execute(&serde_json::json!({ "url": "/redirect" }))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+        assert!(err.to_string().contains("302"), "{err}");
+        origin_mock.assert_async().await;
+        external_mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn fetch_url_rejects_oversized_response_body() {
+        let mut server = mockito::Server::new_async().await;
+        let oversized = "a".repeat(DEFAULT_MAX_RESPONSE_BYTES + 1);
+        let exact = "b".repeat(DEFAULT_MAX_RESPONSE_BYTES);
+
+        let _oversized_mock = server
+            .mock("GET", "/huge")
+            .with_status(200)
+            .with_body(oversized)
+            .create_async()
+            .await;
+
+        let _chunked_oversized_mock = server
+            .mock("GET", "/huge-chunked")
+            .with_status(200)
+            .with_chunked_body(move |w| w.write_all(&vec![b'x'; DEFAULT_MAX_RESPONSE_BYTES + 1]))
+            .create_async()
+            .await;
+
+        let _exact_mock = server
+            .mock("GET", "/exact")
+            .with_status(200)
+            .with_body(exact.clone())
+            .create_async()
+            .await;
+
+        let tool = FetchUrlTool::with_base_url(server.url());
+
+        let err = tool
+            .execute(&serde_json::json!({ "url": "/huge" }))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains(&DEFAULT_MAX_RESPONSE_BYTES.to_string()),
+            "{err}"
+        );
+
+        let chunked_err = tool
+            .execute(&serde_json::json!({ "url": "/huge-chunked" }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(chunked_err, ToolError::Failed { .. }),
+            "{chunked_err:?}"
+        );
+        assert!(
+            chunked_err
+                .to_string()
+                .contains(&DEFAULT_MAX_RESPONSE_BYTES.to_string()),
+            "{chunked_err}"
+        );
+
+        let ok_body = tool
+            .execute(&serde_json::json!({ "url": "/exact" }))
+            .await
+            .unwrap();
+        assert_eq!(ok_body.len(), DEFAULT_MAX_RESPONSE_BYTES);
     }
 }
