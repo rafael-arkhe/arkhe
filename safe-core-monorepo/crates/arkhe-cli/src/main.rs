@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 mod cli_l10n;
+mod trust_root;
+mod verify_handlers;
 
 use anyhow::{bail, Context, Result};
 use arkhe_l10n::Locale;
@@ -80,41 +82,41 @@ struct Cli {
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-enum OutputFormat {
+pub(crate) enum OutputFormat {
     Text,
     Json,
     Sarif,
 }
 
 #[derive(Args, Debug)]
-struct VerifyOvbArgs {
+pub(crate) struct VerifyOvbArgs {
     /// Um ou mais caminhos de pacotes .ovb ou diretórios contendo arquivos .ovb
     #[arg(required = true)]
-    bundles: Vec<PathBuf>,
+    pub(crate) bundles: Vec<PathBuf>,
     /// Emite o relatório completo em JSON (alias retrocompatível de --format json)
     #[arg(long)]
-    json: bool,
+    pub(crate) json: bool,
     /// Formato de saída do relatório (text, json ou sarif)
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    format: OutputFormat,
+    pub(crate) format: OutputFormat,
     /// Arquivo JSON com o trust root de chaves públicas ML-DSA-65 autorizadas (obrigatório por padrão)
     #[arg(long = "trust-root")]
-    trust_root: Option<PathBuf>,
+    pub(crate) trust_root: Option<PathBuf>,
     /// Permite verificação estrutural sem trust root (NÃO autentica o signatário)
     #[arg(long = "allow-untrusted-signer", conflicts_with = "trust_root")]
-    allow_untrusted_signer: bool,
+    pub(crate) allow_untrusted_signer: bool,
     /// Número de threads paralelas para verificação em lote (0 = automático)
     #[arg(long, default_value_t = 1)]
-    jobs: usize,
+    pub(crate) jobs: usize,
     /// Interrompe o lote na primeira falha de verificação
     #[arg(long)]
-    fail_fast: bool,
+    pub(crate) fail_fast: bool,
     /// Mostra o detalhe de cada passo individual no modo texto
     #[arg(long)]
-    verbose: bool,
+    pub(crate) verbose: bool,
     /// Grava o relatório em arquivo em vez de stdout
     #[arg(short = 'o', long = "output")]
-    output: Option<PathBuf>,
+    pub(crate) output: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -552,7 +554,7 @@ struct TuiArgs {
 }
 
 #[derive(Subcommand, Debug)]
-enum TrustRootCommands {
+pub(crate) enum TrustRootCommands {
     /// Inspeciona o trust root ativo (caminho, contagem de chaves e impressões digitais)
     Inspect {
         /// Arquivo JSON de trust root específico (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
@@ -911,7 +913,7 @@ fn classify_anyhow_error(err: &anyhow::Error) -> CliErrorCode {
     CliErrorCode::InvalidInput
 }
 
-fn emit_json_error(error_code: CliErrorCode, message: impl Into<String>) {
+pub(crate) fn emit_json_error(error_code: CliErrorCode, message: impl Into<String>) {
     let message = message.into();
     let envelope = CliJsonEnvelope::<serde_json::Value>::error(error_code, message.clone());
     if let Ok(rendered) = serde_json::to_string_pretty(&envelope) {
@@ -921,7 +923,7 @@ fn emit_json_error(error_code: CliErrorCode, message: impl Into<String>) {
     }
 }
 
-fn emit_json_ok<T: Serialize>(data: T) -> Result<()> {
+pub(crate) fn emit_json_ok<T: Serialize>(data: T) -> Result<()> {
     let envelope = CliJsonEnvelope::ok(data);
     println!("{}", serde_json::to_string_pretty(&envelope)?);
     Ok(())
@@ -2228,7 +2230,7 @@ fn trust_root_for_public_key(pk: &[u8]) -> Result<TrustRoot> {
         .map_err(|e| anyhow::anyhow!("falha ao construir raiz de confiança do assinador: {e}"))
 }
 
-fn is_stdin_path(path: &Path) -> bool {
+pub(crate) fn is_stdin_path(path: &Path) -> bool {
     path == Path::new("-")
 }
 
@@ -2255,7 +2257,7 @@ fn ovb_report_passed(report: &OvbVerificationReport, allow_untrusted_signer: boo
         || (allow_untrusted_signer && format!("{:?}", report.verdict_kind) == "UntrustedSigner")
 }
 
-fn read_input_bytes(path: &Path, locale: Locale) -> Result<Vec<u8>> {
+pub(crate) fn read_input_bytes(path: &Path, locale: Locale) -> Result<Vec<u8>> {
     if is_stdin_path(path) {
         let mut buf = Vec::new();
         io::stdin()
@@ -2273,7 +2275,7 @@ fn read_input_bytes(path: &Path, locale: Locale) -> Result<Vec<u8>> {
     }
 }
 
-fn read_input_string(path: &Path, locale: Locale) -> Result<String> {
+pub(crate) fn read_input_string(path: &Path, locale: Locale) -> Result<String> {
     if is_stdin_path(path) {
         let mut buf = String::new();
         io::stdin()
@@ -2291,7 +2293,7 @@ fn read_input_string(path: &Path, locale: Locale) -> Result<String> {
     }
 }
 
-fn write_output(output: Option<&Path>, content: &str, locale: Locale) -> Result<()> {
+pub(crate) fn write_output(output: Option<&Path>, content: &str, locale: Locale) -> Result<()> {
     let rendered = if content.is_empty() || content.ends_with('\n') {
         content.to_string()
     } else {
@@ -2326,15 +2328,15 @@ fn arkhe_home_dir() -> Option<PathBuf> {
     None
 }
 
-fn default_trust_root_path() -> Option<PathBuf> {
+pub(crate) fn default_trust_root_path() -> Option<PathBuf> {
     arkhe_home_dir().map(|dir| dir.join("trusted_root.json"))
 }
 
-fn default_trust_roots_dir() -> Option<PathBuf> {
+pub(crate) fn default_trust_roots_dir() -> Option<PathBuf> {
     arkhe_home_dir().map(|dir| dir.join("trust-roots"))
 }
 
-fn normalize_public_key_input(raw: &str, locale: Locale) -> Result<String> {
+pub(crate) fn normalize_public_key_input(raw: &str, locale: Locale) -> Result<String> {
     let trimmed = raw.trim();
     let key_text = if is_stdin_path(Path::new(trimmed)) {
         read_input_string(Path::new("-"), locale)?
