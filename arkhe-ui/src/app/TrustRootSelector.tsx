@@ -142,8 +142,11 @@ export function TrustRootSelector({
   const nameInputId = useId();
   const manualPanelId = useId();
   const bodyPanelId = useId();
+  const deleteConfirmPromptId = useId();
   const fallbackTrustRootInputId = useId();
   const trustRootInputId = propTrustRootInputId ?? fallbackTrustRootInputId;
+  const deleteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const builtInPresets = propBuiltInPresets ?? ctx?.presets ?? getBuiltInTrustRootPresets(catalog);
   const customProfiles = propCustomProfiles ?? ctx?.customProfiles ?? [];
@@ -317,6 +320,23 @@ export function TrustRootSelector({
   const [draftName, setDraftName] = useState('');
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<TrustRootInlineError | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  const isConfirmingDelete = !activeProfile.readonly && deleteConfirmId === activeProfile.id;
+
+  const prevProfileIdRef = useRef<string>(activeProfile.id);
+  useEffect(() => {
+    if (prevProfileIdRef.current !== activeProfile.id) {
+      prevProfileIdRef.current = activeProfile.id;
+      setDeleteConfirmId(null);
+    }
+  }, [activeProfile.id]);
+
+  useEffect(() => {
+    if (isConfirmingDelete) {
+      cancelDeleteBtnRef.current?.focus();
+    }
+  }, [isConfirmingDelete]);
 
   const isDirty = trustRootJson !== activeProfile.trustRootJson;
 
@@ -325,6 +345,7 @@ export function TrustRootSelector({
       setInlineMode('none');
       setPendingImportJson(null);
       setInlineError(null);
+      setDeleteConfirmId(null);
       onSelectProfile(event.target.value);
     },
     [onSelectProfile],
@@ -337,6 +358,7 @@ export function TrustRootSelector({
       if (!file) return;
 
       setInlineError(null);
+      setDeleteConfirmId(null);
       const readResult = await readTrustRootImportFile(file, catalog);
       if (!readResult.ok) {
         setInlineError({ message: readResult.error, origin: 'localized' });
@@ -401,12 +423,14 @@ export function TrustRootSelector({
   const openRenameForm = useCallback(() => {
     if (activeProfile.readonly) return;
     setInlineError(null);
+    setDeleteConfirmId(null);
     setDraftName(activeProfile.name);
     setInlineMode('rename');
   }, [activeProfile.name, activeProfile.readonly]);
 
   const openSaveManualForm = useCallback(() => {
     setInlineError(null);
+    setDeleteConfirmId(null);
     setPendingImportJson(null);
     setDraftName(catalog.trustRoots.defaultImportedName);
     setInlineMode('save-manual');
@@ -414,6 +438,7 @@ export function TrustRootSelector({
 
   const openNewProfileForm = useCallback(() => {
     setInlineError(null);
+    setDeleteConfirmId(null);
     setPendingImportJson(null);
     setDraftName('');
     setManualOpen(true);
@@ -465,8 +490,33 @@ export function TrustRootSelector({
     setInlineMode('none');
     setPendingImportJson(null);
     setInlineError(null);
+    setDeleteConfirmId(activeProfile.id);
+  }, [activeProfile.id, activeProfile.readonly]);
+
+  const handleCancelDelete = useCallback(() => {
+    setDeleteConfirmId(null);
+    deleteBtnRef.current?.focus();
+  }, []);
+
+  const handleConfirmDelete = useCallback(() => {
+    if (activeProfile.readonly || deleteConfirmId !== activeProfile.id) return;
+    setDeleteConfirmId(null);
     onDeleteProfile(activeProfile.id);
-  }, [activeProfile.id, activeProfile.readonly, onDeleteProfile]);
+  }, [activeProfile.id, activeProfile.readonly, deleteConfirmId, onDeleteProfile]);
+
+  useEffect(() => {
+    if (!isConfirmingDelete) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleCancelDelete();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    };
+  }, [handleCancelDelete, isConfirmingDelete]);
 
   const fingerprints =
     validation?.ok && Array.isArray(validation.fingerprints) && validation.fingerprints.length > 0
@@ -572,6 +622,7 @@ export function TrustRootSelector({
                 {picker.renameButton}
               </Button>
               <Button
+                ref={deleteBtnRef}
                 type="button"
                 variant="destructive"
                 size="sm"
@@ -722,6 +773,48 @@ export function TrustRootSelector({
           </div>
         )}
 
+        {/* Inline Delete confirmation */}
+        {isConfirmingDelete && (
+          <div
+            role="alertdialog"
+            aria-labelledby={deleteConfirmPromptId}
+            className={styles.deleteConfirm}
+            data-testid="trust-root-delete-confirm"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                handleCancelDelete();
+              }
+            }}
+          >
+            <span id={deleteConfirmPromptId} className={styles.deleteConfirmPrompt}>
+              {picker.deleteConfirmPrompt(activeProfile.name)}
+            </span>
+            <div className={styles.actions}>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                data-testid="trust-root-confirm-delete-btn"
+                onClick={handleConfirmDelete}
+              >
+                {picker.confirmDelete}
+              </Button>
+              <Button
+                ref={cancelDeleteBtnRef}
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="trust-root-cancel-delete-btn"
+                onClick={handleCancelDelete}
+              >
+                {picker.cancelDelete}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* One-click Save as profile prompt when trust root loaded via FileDropzone */}
         {pendingDropzoneProfile !== null && inlineMode === 'none' && onSaveDropzoneProfile && (
           <div className={styles.dropzoneBanner} data-testid="trust-root-dropzone-banner">
@@ -784,6 +877,7 @@ export function TrustRootSelector({
                 {picker.renameButton}
               </Button>
               <Button
+                ref={deleteBtnRef}
                 type="button"
                 variant="destructive"
                 size="sm"

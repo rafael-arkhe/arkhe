@@ -211,6 +211,26 @@
   background-color: var(--surface);
 }
 
+.deleteConfirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background-color: var(--status-error-bg);
+  color: var(--status-error-fg);
+}
+
+.deleteConfirmPrompt {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--status-error-fg);
+}
+
 .footerStrip {
   display: flex;
   flex-wrap: wrap;
