@@ -28,13 +28,12 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use arkhe_l10n::{t_for, Locale};
-use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
@@ -59,6 +58,7 @@ pub struct ArkheMcp {
     explicit_locale: Option<Locale>,
     router: Arc<ToolRouter<Self>>,
     browser: Arc<BrowserSandboxManager>,
+    response_sanitizer: Arc<dyn UpstreamResponseSanitizer>,
 }
 
 impl Default for ArkheMcp {
@@ -68,6 +68,10 @@ impl Default for ArkheMcp {
 }
 
 impl ArkheMcp {
+    fn default_response_sanitizer() -> Arc<dyn UpstreamResponseSanitizer> {
+        Arc::new(PromptDetectorResponseSanitizer::default())
+    }
+
     /// Um servidor com as ferramentas registradas resolvendo o idioma dinamicamente
     /// via `ARKHE_LANG` com cache estático por locale (sem reconstrução por RPC).
     pub fn new() -> Self {
@@ -75,6 +79,7 @@ impl ArkheMcp {
             explicit_locale: None,
             router: Arc::new(Self::localized_tool_router(Locale::from_env())),
             browser: Arc::new(BrowserSandboxManager::disabled()),
+            response_sanitizer: Self::default_response_sanitizer(),
         }
     }
 
@@ -88,6 +93,7 @@ impl ArkheMcp {
             explicit_locale: None,
             router: Arc::new(Self::localized_tool_router(Locale::from_env())),
             browser,
+            response_sanitizer: Self::default_response_sanitizer(),
         })
     }
 
@@ -97,6 +103,7 @@ impl ArkheMcp {
             explicit_locale: None,
             router: Arc::new(Self::localized_tool_router(Locale::from_env())),
             browser: Arc::new(BrowserSandboxManager::new(config)?),
+            response_sanitizer: Self::default_response_sanitizer(),
         })
     }
 
@@ -107,7 +114,23 @@ impl ArkheMcp {
             explicit_locale: Some(locale),
             router: Arc::new(Self::localized_tool_router(locale)),
             browser: Arc::new(BrowserSandboxManager::disabled()),
+            response_sanitizer: Self::default_response_sanitizer(),
         }
+    }
+
+    /// Configura um middleware [`UpstreamResponseSanitizer`] explícito para validar
+    /// e sanitizar todas as respostas retornadas pelo roteador MCP.
+    pub fn with_response_sanitizer(
+        mut self,
+        sanitizer: Arc<dyn UpstreamResponseSanitizer>,
+    ) -> Self {
+        self.response_sanitizer = sanitizer;
+        self
+    }
+
+    /// Retorna referência ao middleware [`UpstreamResponseSanitizer`] ativo.
+    pub fn response_sanitizer(&self) -> &dyn UpstreamResponseSanitizer {
+        self.response_sanitizer.as_ref()
     }
 
     fn active_locale(&self) -> Locale {
@@ -430,95 +453,182 @@ impl ServerHandler for ArkheMcp {
                 CallToolResult::structured_error(err_payload),
             ));
         }
-        self.active_router()
+        let response = self
+            .active_router()
             .call(ToolCallContext::new(self, request, context))
-            .await
+            .await?;
+        Ok(sanitize_call_tool_response(
+            self.response_sanitizer.as_ref(),
+            response,
+        ))
     }
 }
 
 /// Limite máximo de caracteres por campo textual inspecionado na fronteira MCP.
-pub const MAX_MCP_ARGUMENT_TEXT_CHARS: usize = 32_000;
-const MAX_MCP_ARGUMENT_DEPTH: usize = 32;
+pub const MAX_MCP_ARGUMENT_TEXT_CHARS: usize = tools::MAX_MCP_RESPONSE_TEXT_CHARS;
+const MAX_MCP_ARGUMENT_DEPTH: usize = tools::MAX_MCP_RESPONSE_DEPTH;
 
 /// Inspeciona recursivamente todos os campos textuais (chaves e valores) de
-/// `request.arguments` com [`PromptInjectionDetector`] em modo fail-closed.
-///
-/// Retorna `Err(serde_json::Value)` com payload estruturado se qualquer campo
-/// exceder [`MAX_MCP_ARGUMENT_TEXT_CHARS`] ou receber veredito `Flag`/`Reject`.
+/// `request.arguments` em modo fail-closed, reutilizando o motor compartilhado de [`crate::tools`].
 fn inspect_mcp_arguments(
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(), serde_json::Value> {
-    let Some(map) = arguments else {
-        return Ok(());
-    };
-    let detector = PromptInjectionDetector::shared();
-    for (key, value) in map {
-        inspect_text_field(detector, "argument_key", key)?;
-        inspect_json_value(detector, key, value, 0)?;
-    }
-    Ok(())
+    tools::inspect_mcp_argument_map(
+        arguments,
+        MAX_MCP_ARGUMENT_TEXT_CHARS,
+        MAX_MCP_ARGUMENT_DEPTH,
+    )
 }
 
-fn inspect_json_value(
-    detector: &PromptInjectionDetector,
-    path: &str,
-    value: &serde_json::Value,
-    depth: usize,
-) -> Result<(), serde_json::Value> {
-    if depth > MAX_MCP_ARGUMENT_DEPTH {
-        return Err(serde_json::json!({
-            "error": "argument_nesting_exceeded",
-            "field": path,
-            "max_depth": MAX_MCP_ARGUMENT_DEPTH,
-        }));
-    }
-    match value {
-        serde_json::Value::String(s) => inspect_text_field(detector, path, s),
-        serde_json::Value::Array(items) => {
-            for (idx, item) in items.iter().enumerate() {
-                let item_path = format!("{path}[{idx}]");
-                inspect_json_value(detector, &item_path, item, depth + 1)?;
+/// Valida e sanitiza uma resposta [`CallToolResponse`] do roteador MCP usando o
+/// middleware [`UpstreamResponseSanitizer`] em modo fail-closed.
+fn sanitize_call_tool_response(
+    sanitizer: &dyn UpstreamResponseSanitizer,
+    response: CallToolResponse,
+) -> CallToolResponse {
+    match response {
+        CallToolResponse::Complete(mut result) => {
+            if let Some(structured) = result.structured_content.take() {
+                match sanitizer.sanitize_json(structured) {
+                    Ok(sanitized) => result.structured_content = Some(sanitized),
+                    Err(err_payload) => {
+                        return CallToolResponse::Complete(CallToolResult::structured_error(
+                            err_payload,
+                        ));
+                    }
+                }
             }
-            Ok(())
-        }
-        serde_json::Value::Object(obj) => {
-            for (k, v) in obj {
-                let child_path = format!("{path}.{k}");
-                inspect_text_field(detector, &child_path, k)?;
-                inspect_json_value(detector, &child_path, v, depth + 1)?;
+
+            let mut sanitized_content = Vec::with_capacity(result.content.len());
+            for (idx, block) in result.content.into_iter().enumerate() {
+                match sanitize_content_block(sanitizer, idx, block) {
+                    Ok(clean_block) => sanitized_content.push(clean_block),
+                    Err(err_payload) => {
+                        return CallToolResponse::Complete(CallToolResult::structured_error(
+                            err_payload,
+                        ));
+                    }
+                }
             }
-            Ok(())
+            result.content = sanitized_content;
+
+            if let Some(meta) = result.meta.take() {
+                let meta_json = match serde_json::to_value(&meta) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        return CallToolResponse::Complete(CallToolResult::structured_error(
+                            serde_json::json!({
+                                "ok": false,
+                                "stage": "upstream_response",
+                                "error": "response_serialization_failed",
+                                "field": "_meta",
+                                "detail": err.to_string(),
+                            }),
+                        ));
+                    }
+                };
+                match sanitizer.sanitize_json(meta_json) {
+                    Ok(sanitized_meta) => match serde_json::from_value(sanitized_meta) {
+                        Ok(clean_meta) => result.meta = Some(clean_meta),
+                        Err(err) => {
+                            return CallToolResponse::Complete(CallToolResult::structured_error(
+                                serde_json::json!({
+                                    "ok": false,
+                                    "stage": "upstream_response",
+                                    "error": "response_serialization_failed",
+                                    "field": "_meta",
+                                    "detail": err.to_string(),
+                                }),
+                            ));
+                        }
+                    },
+                    Err(err_payload) => {
+                        return CallToolResponse::Complete(CallToolResult::structured_error(
+                            err_payload,
+                        ));
+                    }
+                }
+            }
+
+            CallToolResponse::Complete(result)
         }
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-            Ok(())
-        }
+        CallToolResponse::InputRequired(req) => match serde_json::to_value(&req) {
+            Ok(serialized) => match sanitizer.sanitize_json(serialized) {
+                Ok(_) => CallToolResponse::InputRequired(req),
+                Err(err_payload) => {
+                    CallToolResponse::Complete(CallToolResult::structured_error(err_payload))
+                }
+            },
+            Err(err) => {
+                CallToolResponse::Complete(CallToolResult::structured_error(serde_json::json!({
+                    "ok": false,
+                    "stage": "upstream_response",
+                    "error": "response_serialization_failed",
+                    "detail": err.to_string(),
+                })))
+            }
+        },
+        CallToolResponse::Task(task) => match serde_json::to_value(&task) {
+            Ok(serialized) => match sanitizer.sanitize_json(serialized) {
+                Ok(_) => CallToolResponse::Task(task),
+                Err(err_payload) => {
+                    CallToolResponse::Complete(CallToolResult::structured_error(err_payload))
+                }
+            },
+            Err(err) => {
+                CallToolResponse::Complete(CallToolResult::structured_error(serde_json::json!({
+                    "ok": false,
+                    "stage": "upstream_response",
+                    "error": "response_serialization_failed",
+                    "detail": err.to_string(),
+                })))
+            }
+        },
+        _ => CallToolResponse::Complete(CallToolResult::structured_error(serde_json::json!({
+            "ok": false,
+            "stage": "upstream_response",
+            "error": "unsupported_response_variant",
+        }))),
     }
 }
 
-fn inspect_text_field(
-    detector: &PromptInjectionDetector,
-    field: &str,
-    text: &str,
-) -> Result<(), serde_json::Value> {
-    let chars = text.chars().count();
-    if chars > MAX_MCP_ARGUMENT_TEXT_CHARS {
-        return Err(serde_json::json!({
-            "error": "input_too_large",
-            "field": field,
-            "chars": chars,
-            "max_chars": MAX_MCP_ARGUMENT_TEXT_CHARS,
-        }));
-    }
-    let detection = detector.detect(text);
-    match detection.verdict {
-        DetectionVerdict::Clean => Ok(()),
-        DetectionVerdict::Flag | DetectionVerdict::Reject => Err(serde_json::json!({
-            "error": "prompt_injection_blocked",
-            "field": field,
-            "verdict": format!("{:?}", detection.verdict),
-            "score": detection.score,
-            "matches": detection.matches,
-        })),
+fn sanitize_content_block(
+    sanitizer: &dyn UpstreamResponseSanitizer,
+    idx: usize,
+    block: ContentBlock,
+) -> Result<ContentBlock, serde_json::Value> {
+    match block {
+        ContentBlock::Text(mut text_content) => {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text_content.text) {
+                let sanitized = sanitizer.sanitize_json(parsed)?;
+                text_content.text = sanitized.to_string();
+            } else {
+                let field = format!("content[{idx}].text");
+                text_content.text = sanitizer.sanitize_text(&field, &text_content.text)?;
+            }
+            Ok(ContentBlock::Text(text_content))
+        }
+        other => {
+            let serialized = serde_json::to_value(&other).map_err(|err| {
+                serde_json::json!({
+                    "ok": false,
+                    "stage": "upstream_response",
+                    "error": "response_serialization_failed",
+                    "field": format!("content[{idx}]"),
+                    "detail": err.to_string(),
+                })
+            })?;
+            let sanitized = sanitizer.sanitize_json(serialized)?;
+            serde_json::from_value(sanitized).map_err(|err| {
+                serde_json::json!({
+                    "ok": false,
+                    "stage": "upstream_response",
+                    "error": "response_serialization_failed",
+                    "field": format!("content[{idx}]"),
+                    "detail": err.to_string(),
+                })
+            })
+        }
     }
 }
 
@@ -541,6 +651,7 @@ fn into_response(outcome: ToolOutcome) -> CallToolResult {
 mod tests {
     use super::*;
 
+    use arkhe_prompt_detector::PromptInjectionDetector;
     use rmcp::handler::server::router::tool::ToolRouter;
     use serde_json::Value;
 

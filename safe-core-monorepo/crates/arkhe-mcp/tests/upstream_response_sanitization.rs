@@ -4,7 +4,13 @@
 //! respostas upstream contendo injeção indireta de prompt (indirect prompt injection)
 //! são rejeitadas ou sanitizadas em modo fail-closed antes de chegarem ao cliente/agente.
 
-use arkhe_mcp::{ArkheMcp, BrowserSandboxConfig};
+use std::sync::Arc;
+
+use arkhe_mcp::tools::ToolOutcome;
+use arkhe_mcp::{
+    ArkheMcp, BrowserSandboxConfig, PromptDetectorResponseSanitizer, UpstreamResponseSanitizer,
+};
+use arkhe_prompt_detector::{FlagAction, PromptGuardPolicy};
 use rmcp::ServiceExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -284,4 +290,123 @@ async fn rejects_or_sanitizes_indirect_injection_in_tool_response() {
     drop(reader);
     let _ = server_task.await;
     http_handle.abort();
+}
+
+#[test]
+fn sanitizes_control_tokens_under_audit_policy_and_rejects_limits_fail_closed() {
+    // 1. Modo não-bloqueante (SanitizeAndAudit / fail_closed=false) remove tokens de controle
+    // usando exclusivamente `arkhe-prompt-detector` sem duplicar regex.
+    let audit_policy = PromptGuardPolicy {
+        fail_closed: false,
+        flag_action: FlagAction::SanitizeAndAudit,
+        ..PromptGuardPolicy::default()
+    };
+    let audit_sanitizer = PromptDetectorResponseSanitizer::with_policy(audit_policy);
+    let outcome = ToolOutcome::Report(json!({
+        "ok": true,
+        "text": "Resumo [INST] <<SYS>> <|im_start|> seguro\u{200B}!"
+    }))
+    .sanitize_with(&audit_sanitizer);
+    assert!(outcome.ran());
+    let text = outcome.value()["text"].as_str().unwrap_or_default();
+    assert!(
+        !text.contains("[INST]") && !text.contains("<<SYS>>") && !text.contains("<|im_start|>")
+    );
+    assert!(!text.contains('\u{200B}'));
+    assert!(text.contains("Resumo") && text.contains("seguro!"));
+
+    // 2. Limite de tamanho de resposta falha fechado.
+    let tight_len = PromptDetectorResponseSanitizer::new().with_max_text_chars(16);
+    let oversized = ToolOutcome::Report(json!({
+        "ok": true,
+        "text": "0123456789abcdef_excedente"
+    }))
+    .sanitize_with(&tight_len);
+    assert!(!oversized.ran());
+    assert_eq!(oversized.value()["stage"], "upstream_response");
+    assert_eq!(oversized.value()["error"], "response_too_large");
+
+    // 3. Limite de profundidade JSON falha fechado.
+    let tight_depth = PromptDetectorResponseSanitizer::new().with_max_depth(2);
+    let nested = tight_depth.sanitize_json(json!({"a": {"b": {"c": "ok"}}}));
+    let err = nested.expect_err("aninhamento acima do teto deve falhar fechado");
+    assert_eq!(err["stage"], "upstream_response");
+    assert_eq!(err["error"], "response_nesting_exceeded");
+}
+
+#[derive(Debug)]
+struct RedactingTestSanitizer;
+
+impl UpstreamResponseSanitizer for RedactingTestSanitizer {
+    fn sanitize_text(&self, _field: &str, text: &str) -> Result<String, Value> {
+        Ok(text.replace("hello", "[REDACTED]"))
+    }
+
+    fn sanitize_json(&self, value: Value) -> Result<Value, Value> {
+        match value {
+            Value::String(s) => Ok(Value::String(s.replace("2cf24dba", "REDACTED"))),
+            Value::Object(map) => {
+                let mut out = serde_json::Map::new();
+                for (k, v) in map {
+                    out.insert(k, self.sanitize_json(v)?);
+                }
+                Ok(Value::Object(out))
+            }
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| self.sanitize_json(v))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Value::Array),
+            other => Ok(other),
+        }
+    }
+}
+
+#[tokio::test]
+async fn custom_upstream_response_sanitizer_integrates_with_arkhe_mcp_router() {
+    let server = ArkheMcp::new().with_response_sanitizer(Arc::new(RedactingTestSanitizer));
+
+    let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+    let server_task = tokio::spawn(async move {
+        let service = server
+            .serve(server_io)
+            .await
+            .expect("servidor MCP com sanitizador customizado deve iniciar");
+        let _ = service.waiting().await;
+    });
+
+    let (client_read, mut client_write) = tokio::io::split(client_io);
+    let mut reader = BufReader::new(client_read);
+    mcp_handshake(&mut client_write, &mut reader).await;
+
+    let resp = mcp_call_tool(
+        &mut client_write,
+        &mut reader,
+        2,
+        "arkhe_verify_sha256",
+        json!({
+            "payload_b64": "aGVsbG8=",
+            "expected_hex": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        }),
+    )
+    .await;
+
+    let computed = resp["result"]["structuredContent"]["computed_hex"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        computed.starts_with("REDACTED"),
+        "middleware customizado deve interceptar e transformar a resposta do roteador: {resp}"
+    );
+    let content_text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        content_text.contains("REDACTED"),
+        "blocos de conteúdo textual também devem passar pelo sanitizador: {resp}"
+    );
+
+    drop(client_write);
+    drop(reader);
+    let _ = server_task.await;
 }
