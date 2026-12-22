@@ -97,7 +97,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: 11px 13px;
   margin-top: 8px;
-  color: #0f172a;
+  color: var(--color-text-primary);
   min-height: 44px;
 }
 input::placeholder,
@@ -519,7 +519,7 @@ input[type="checkbox"] {
   border: 1px solid #e2e8f0;
   border-radius: var(--radius-md);
   padding: 22px;
-  color: #0f172a;
+  color: var(--color-text-primary);
   transition:
     border-color 0.15s,
     transform 0.15s;
@@ -631,7 +631,7 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  color: #0f172a;
+  color: var(--color-text-primary);
   padding: 14px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
@@ -1205,7 +1205,7 @@ footer {
   color: #64748b;
 }
 footer strong {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 13px;
 }
 footer a {
@@ -1794,7 +1794,7 @@ button:disabled {
   height: 76px;
   padding: 0 32px;
   gap: 18px;
-  box-shadow: 0 1px 0 #0f172a03;
+  box-shadow: 0 1px 0 var(--color-border);
 }
 .brand {
   font-size: 21px;

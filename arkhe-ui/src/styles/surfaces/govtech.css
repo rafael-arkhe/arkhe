@@ -1261,7 +1261,9 @@
   display: block;
   background: var(--arkhe-primary-container);
   height: 100%;
-  transition: width 0.3s;
+  transition:
+    transform var(--motion-duration-base) var(--motion-ease-standard),
+    opacity var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .gov-pilot-controls {

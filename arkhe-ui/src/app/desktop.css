@@ -725,7 +725,9 @@
 .app-update__progress::-webkit-progress-value {
   background-color: var(--brand);
   border-radius: 9999px;
-  transition: width 150ms ease;
+  transition:
+    transform var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .app-update__progress::-moz-progress-bar {
