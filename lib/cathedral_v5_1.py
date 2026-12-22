@@ -32,9 +32,11 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import hmac
 import json
 import math
 import os
+import re
 import subprocess
 import threading
 import time
@@ -513,6 +515,8 @@ class LoraAdapter:
     adapter_id: str
     model_path: str
     config: LoraConfig
+    revision_sha: str | None = None
+    model_sha256: str | None = None
     train_loss: float | None = None
     eval_loss: float | None = None
     train_steps: int = 0
@@ -520,11 +524,73 @@ class LoraAdapter:
     active: bool = True
 
 
+REVISION_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ArtifactIntegrityError(RuntimeError):
+    """Levantado em modo fail-closed quando revision_sha (40-hex) ou digest SHA-256 está ausente ou diverge."""
+
+
 class LoRAFineTuningUnavailableError(RuntimeError):
     """Levantado quando o backend real de fine-tuning LoRA/PEFT não está disponível (fail-closed)."""
 
 
 LoRAFineTunerUnavailableError = LoRAFineTuningUnavailableError
+
+
+def validate_revision_sha(revision_sha: str | None) -> str:
+    """Contrato fail-closed: exige SHA de commit imutável de 40 caracteres hexadecimais."""
+    if not isinstance(revision_sha, str):
+        raise ArtifactIntegrityError(
+            "FAIL_CLOSED: revision_sha obrigatório (40 hex imutável) ausente."
+        )
+    cleaned = revision_sha.strip().lower()
+    if not REVISION_SHA40_RE.match(cleaned) or cleaned == "0" * 40:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: revision_sha inválido (exige 40 hex não nulo): {revision_sha!r}"
+        )
+    return cleaned
+
+
+def validate_sha256_hex(digest: str | None, field_name: str = "expected_sha256") -> str:
+    """Contrato fail-closed: exige digest SHA-256 hexadecimal de 64 caracteres não nulo."""
+    if not isinstance(digest, str):
+        raise ArtifactIntegrityError(f"FAIL_CLOSED: {field_name} obrigatório (64 hex) ausente.")
+    cleaned = digest.strip().lower()
+    if cleaned.startswith("0x"):
+        cleaned = cleaned[2:]
+    if not SHA256_HEX_RE.match(cleaned) or cleaned == "0" * 64:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {field_name} inválido (exige 64 hex não nulo): {digest!r}"
+        )
+    return cleaned
+
+
+def verify_file_sha256(
+    file_path: str | os.PathLike[str],
+    expected_sha256: str | None,
+    *,
+    field_name: str = "expected_sha256",
+) -> str:
+    """Contrato fail-closed para verificação de digest SHA-256 de artefato local."""
+    expected = validate_sha256_hex(expected_sha256, field_name=field_name)
+    path = Path(file_path)
+    if not path.is_file():
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: artefato ausente para verificação {field_name}: {file_path}"
+        )
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    actual = hasher.hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: divergência de {field_name} para {file_path} "
+            f"(esperado={expected}, obtido={actual})."
+        )
+    return actual
 
 
 class LoRAFineTuner1098:
@@ -543,13 +609,25 @@ class LoRAFineTuner1098:
             for pkg in ("torch", "peft", "transformers", "datasets")
         )
 
-    def create_adapter(self, model_path: str, config: LoraConfig | None = None) -> LoraAdapter:
+    def create_adapter(
+        self,
+        model_path: str,
+        config: LoraConfig | None = None,
+        *,
+        revision_sha: str | None = None,
+        model_sha256: str | None = None,
+    ) -> LoraAdapter:
         cfg = config or LoraConfig()
         adapter_id = (
             f"LORA-{hashlib.sha3_256(model_path.encode()).hexdigest()[:16]}-{int(time.time())}"
         )
         adapter = LoraAdapter(
-            adapter_id=adapter_id, model_path=model_path, config=cfg, timestamp=time.time()
+            adapter_id=adapter_id,
+            model_path=model_path,
+            config=cfg,
+            revision_sha=revision_sha,
+            model_sha256=model_sha256,
+            timestamp=time.time(),
         )
         self.adapters.append(adapter)
         return adapter
@@ -561,6 +639,10 @@ class LoRAFineTuner1098:
         num_epochs: int = 3,
         batch_size: int = 4,
         learning_rate: float = 2e-4,
+        *,
+        revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
+        model_sha256: str | None = None,
     ) -> dict[str, Any]:
         if not self._peft_available:
             raise LoRAFineTuningUnavailableError(
@@ -570,14 +652,38 @@ class LoRAFineTuner1098:
                 "(arkhe_runtime.finetuning_pipeline.RayFineTuningPipeline)."
             )
         try:
-            return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
+            if revision_sha is None and dataset_sha256 is None and model_sha256 is None:
+                return self._train_real(
+                    adapter, dataset_path, num_epochs, batch_size, learning_rate
+                )
+            return self._train_real(
+                adapter,
+                dataset_path,
+                num_epochs,
+                batch_size,
+                learning_rate,
+                revision_sha=revision_sha,
+                dataset_sha256=dataset_sha256,
+                model_sha256=model_sha256,
+            )
         except ImportError as exc:
             raise LoRAFineTuningUnavailableError(
                 "FAIL_CLOSED: Dependências reais de fine-tuning (torch/peft/transformers/datasets) "
                 f"indisponíveis: {exc}"
             ) from exc
 
-    def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
+    def _train_real(
+        self,
+        adapter: LoraAdapter,
+        dataset_path: str,
+        num_epochs: int,
+        batch_size: int,
+        learning_rate: float,
+        *,
+        revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
+        model_sha256: str | None = None,
+    ) -> dict[str, Any]:
         try:
             import torch
             from datasets import load_dataset
@@ -959,7 +1065,7 @@ class CathedralOrchestratorV5_1:
                     pass
         return cfg
 
-    def load_model(self, model_path: str) -> dict[str, Any]:
+    def load_model(self, model_path: str, *, model_sha256: str | None = None) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
         gguf_ok = self.gguf.open(model_path)
