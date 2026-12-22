@@ -21,7 +21,7 @@ pub mod trajectory;
 pub mod workflow;
 
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
-pub use browser_dom::{BrowserAction, BrowserObservation, DomainAllowlistPolicy};
+pub use browser_dom::{BrowserAction, BrowserDomTool, BrowserObservation, DomainAllowlistPolicy};
 pub use compliance::NoUnredactedCpf;
 pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
