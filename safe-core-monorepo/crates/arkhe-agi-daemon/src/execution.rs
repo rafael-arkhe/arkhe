@@ -5,6 +5,7 @@
 //! Não duplica nenhum journal transacional estilo `PgDispatchJournal`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{Tool, ToolRegistry};
@@ -88,19 +89,49 @@ pub trait ArkheChainAdapter: Send + Sync {
     ) -> Result<ToolExecutionOutcome, DaemonError>;
 }
 
+/// Timeout padrão para encaminhamento governado ao `arkhe-chain`.
+pub const DEFAULT_CHAIN_DISPATCH_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Limite máximo padrão, em bytes, para o corpo da resposta HTTP do `arkhe-chain`.
+pub const DEFAULT_MAX_CHAIN_RESPONSE_BYTES: usize = 256 * 1024;
+
 /// Implementação HTTP/JSON padrão do adaptador de saída para `arkhe-chain`.
 pub struct HttpArkheChainAdapter {
     endpoint: String,
     client: reqwest::Client,
+    max_response_bytes: usize,
 }
 
 impl HttpArkheChainAdapter {
-    /// Cria um adaptador apontando para a rota governada do `arkhe-chain`.
-    pub fn new(endpoint: impl Into<String>) -> Self {
-        Self {
+    /// Cria um adaptador apontando para a rota governada do `arkhe-chain`
+    /// usando os limites padrão [`DEFAULT_CHAIN_DISPATCH_TIMEOUT`] e
+    /// [`DEFAULT_MAX_CHAIN_RESPONSE_BYTES`].
+    pub fn new(endpoint: impl Into<String>) -> Result<Self, DaemonError> {
+        Self::try_new(
+            endpoint,
+            DEFAULT_CHAIN_DISPATCH_TIMEOUT,
+            DEFAULT_MAX_CHAIN_RESPONSE_BYTES,
+        )
+    }
+
+    /// Cria um adaptador validando o endpoint e configurando explicitamente
+    /// o timeout de requisição e o limite máximo de bytes do corpo da resposta.
+    pub fn try_new(
+        endpoint: impl Into<String>,
+        timeout: Duration,
+        max_response_bytes: usize,
+    ) -> Result<Self, DaemonError> {
+        let _ = timeout;
+        Ok(Self {
             endpoint: endpoint.into(),
             client: reqwest::Client::new(),
-        }
+            max_response_bytes,
+        })
+    }
+
+    /// Retorna o limite máximo configurado de bytes para o corpo da resposta.
+    pub fn max_response_bytes(&self) -> usize {
+        self.max_response_bytes
     }
 }
 

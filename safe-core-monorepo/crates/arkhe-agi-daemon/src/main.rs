@@ -296,7 +296,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         DeterministicContainment::new(default_tokens, Vec::new(), Duration::from_secs(30))?;
 
     let chain_adapter: Arc<dyn ArkheChainAdapter> = match &cli.arkhe_chain_endpoint {
-        Some(ep) => Arc::new(HttpArkheChainAdapter::new(ep.clone())),
+        Some(ep) => Arc::new(HttpArkheChainAdapter::new(ep.clone())?),
         None => Arc::new(UnconfiguredArkheChainAdapter),
     };
     let execution = ExecutionStage::new(evidence_client, chain_adapter);
