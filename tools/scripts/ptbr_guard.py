@@ -852,7 +852,7 @@ def check_pt_pt_lexicon(
         (
             term,
             replacement,
-            re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE),
+            compile_pt_pt_term_regex(term),
         )
         for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
     ]
