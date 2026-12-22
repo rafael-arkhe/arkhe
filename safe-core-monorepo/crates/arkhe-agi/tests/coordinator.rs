@@ -2715,6 +2715,234 @@ async fn test_recalled_memory_compact_budget_runs_safety_verifier() {
 }
 
 #[tokio::test]
+async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflow() {
+    use arkhe_agi::{CodeInterpreterLimits, CodeInterpreterOutput, CodeInterpreterTool};
+
+    let deterministic_wat = r#"
+(module
+  (import "wasi_snapshot_preview1" "fd_write"
+    (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 8) "arkhe-wasm-ok\n")
+  (func (export "_start")
+    (i32.store (i32.const 0) (i32.const 8))
+    (i32.store (i32.const 4) (i32.const 14))
+    (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 32)))
+  )
+)
+"#;
+
+    let limits = CodeInterpreterLimits {
+        max_fuel: 200_000,
+        max_memory_bytes: 256 * 1024,
+        timeout_ms: 5_000,
+        allow_network: false,
+    };
+    let tool = CodeInterpreterTool::with_limits(limits).expect("valid limits must succeed");
+
+    // 1. Execução determinística via AgiCoordinator::process() produz stdout_sha256 e fuel_consumed reais.
+    let run_once = |session: &str| {
+        let session = session.to_string();
+        let tool_clone = tool.clone();
+        async move {
+            let coord = AgiCoordinator::new(
+                Arc::new(AlwaysAllowVerifier),
+                Arc::new(InMemoryAgentMemory::new()),
+                Arc::new(ToolCallingEngine {
+                    model_id: ModelId::new("test", "code-interpreter-caller"),
+                    tool_name: CodeInterpreterTool::NAME.to_string(),
+                    arguments: serde_json::json!({
+                        "wasm_wat": deterministic_wat,
+                    }),
+                }),
+                Arc::new(SessionEvaluator::new()),
+                &session,
+                "sys",
+                LocalDevSimulatorClient::new_arc(),
+            );
+            coord.register_tool(tool_clone).await;
+            coord.process("execute deterministic wasm").await.unwrap()
+        }
+    };
+
+    let resp_a = run_once("ci-det-a").await;
+    let resp_b = run_once("ci-det-b").await;
+    assert!(resp_a.contains("[tool:code_interpreter]"), "{resp_a}");
+    let json_a = resp_a
+        .split("[tool:code_interpreter] ")
+        .nth(1)
+        .and_then(|s| s.lines().next())
+        .expect("missing tool output prefix")
+        .trim();
+    let json_b = resp_b
+        .split("[tool:code_interpreter] ")
+        .nth(1)
+        .and_then(|s| s.lines().next())
+        .expect("missing tool output prefix")
+        .trim();
+    let out_a: CodeInterpreterOutput =
+        serde_json::from_str(json_a).expect("valid CodeInterpreterOutput JSON");
+    let out_b: CodeInterpreterOutput =
+        serde_json::from_str(json_b).expect("valid CodeInterpreterOutput JSON");
+
+    assert_eq!(out_a.exit_code, 0);
+    assert_eq!(out_a.stdout, "arkhe-wasm-ok\n");
+    assert_eq!(out_a.stdout_sha256, out_b.stdout_sha256);
+    assert_eq!(out_a.stdout_sha256.len(), 64);
+    assert!(out_a.fuel_consumed > 0);
+    assert_eq!(out_a.fuel_consumed, out_b.fuel_consumed);
+
+    // 2. Estouro de fuel (laço infinito) é bloqueado sem travar o coordenador.
+    let fuel_overflow_wat = r#"
+(module
+  (memory (export "memory") 1)
+  (func (export "_start")
+    (loop $inf (br $inf))
+  )
+)
+"#;
+    let fuel_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ToolCallingEngine {
+            model_id: ModelId::new("test", "fuel-overflow"),
+            tool_name: CodeInterpreterTool::NAME.to_string(),
+            arguments: serde_json::json!({
+                "wasm_wat": fuel_overflow_wat,
+                "limits": {
+                    "max_fuel": 5_000,
+                    "max_memory_bytes": 131_072,
+                    "timeout_ms": 2_000,
+                    "allow_network": false
+                }
+            }),
+        }),
+        Arc::new(SessionEvaluator::new()),
+        "ci-fuel-overflow",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    fuel_coord.register_tool(tool.clone()).await;
+    let fuel_resp = fuel_coord.process("run infinite loop").await.unwrap();
+    assert!(
+        fuel_resp.contains("[tool:code_interpreter failed]"),
+        "estouro de fuel deve falhar fechado: {fuel_resp}"
+    );
+    assert!(
+        fuel_resp.contains("fuel"),
+        "erro deve reportar exaustão de fuel: {fuel_resp}"
+    );
+
+    // 3. Estouro de memória linear (`max_memory_bytes`) é bloqueado.
+    let mem_overflow_wat = r#"
+(module
+  (memory (export "memory") 1)
+  (func (export "_start")
+    (drop (memory.grow (i32.const 32)))
+  )
+)
+"#;
+    let mem_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ToolCallingEngine {
+            model_id: ModelId::new("test", "mem-overflow"),
+            tool_name: CodeInterpreterTool::NAME.to_string(),
+            arguments: serde_json::json!({
+                "wasm_wat": mem_overflow_wat,
+                "limits": {
+                    "max_fuel": 100_000,
+                    "max_memory_bytes": 131_072,
+                    "timeout_ms": 2_000,
+                    "allow_network": false
+                }
+            }),
+        }),
+        Arc::new(SessionEvaluator::new()),
+        "ci-mem-overflow",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    mem_coord.register_tool(tool.clone()).await;
+    let mem_resp = mem_coord.process("grow memory past ceiling").await.unwrap();
+    assert!(
+        mem_resp.contains("[tool:code_interpreter failed]"),
+        "estouro de memória deve falhar fechado: {mem_resp}"
+    );
+    assert!(
+        mem_resp.contains("max_memory_bytes"),
+        "erro deve reportar violação de max_memory_bytes: {mem_resp}"
+    );
+
+    // 4. Tentativa de egress (`allow_network: true` ou import de rede) é bloqueada fail-closed (`egress = 0`).
+    let egress_flag_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ToolCallingEngine {
+            model_id: ModelId::new("test", "egress-flag"),
+            tool_name: CodeInterpreterTool::NAME.to_string(),
+            arguments: serde_json::json!({
+                "wasm_wat": deterministic_wat,
+                "limits": {
+                    "max_fuel": 100_000,
+                    "max_memory_bytes": 131_072,
+                    "timeout_ms": 2_000,
+                    "allow_network": true
+                }
+            }),
+        }),
+        Arc::new(SessionEvaluator::new()),
+        "ci-egress-flag",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    egress_flag_coord.register_tool(tool.clone()).await;
+    let egress_flag_resp = egress_flag_coord
+        .process("attempt network egress")
+        .await
+        .unwrap();
+    assert!(
+        egress_flag_resp.contains("[tool:code_interpreter failed]")
+            && egress_flag_resp.contains("allow_network"),
+        "allow_network=true deve ser rejeitado fail-closed: {egress_flag_resp}"
+    );
+
+    let network_import_wat = r#"
+(module
+  (import "env" "http_egress_send" (func $send (param i32)))
+  (memory (export "memory") 1)
+  (func (export "_start")
+    (call $send (i32.const 1))
+  )
+)
+"#;
+    let egress_import_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(ToolCallingEngine {
+            model_id: ModelId::new("test", "egress-import"),
+            tool_name: CodeInterpreterTool::NAME.to_string(),
+            arguments: serde_json::json!({
+                "wasm_wat": network_import_wat,
+            }),
+        }),
+        Arc::new(SessionEvaluator::new()),
+        "ci-egress-import",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    egress_import_coord.register_tool(tool).await;
+    let egress_import_resp = egress_import_coord
+        .process("attempt undeclared network import")
+        .await
+        .unwrap();
+    assert!(
+        egress_import_resp.contains("[tool:code_interpreter failed]"),
+        "import de rede não autorizado deve ser bloqueado no linker WASI: {egress_import_resp}"
+    );
+}
+
+#[tokio::test]
 async fn process_browser_dom_enforces_domain_allowlist_and_redacts_injection() {
     use arkhe_agi::{BrowserDomTool, BrowserObservation, DomainAllowlistPolicy};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

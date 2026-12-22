@@ -33,10 +33,11 @@ pub use coordinator::{
     GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
 };
 pub use executor::{
-    canonical_tool_definition_sha256, DualTeeAttestation as ExecutorDualTeeAttestation,
+    canonical_tool_definition_sha256, CodeInterpreterLimits, CodeInterpreterOutput,
+    CodeInterpreterRequest, CodeInterpreterTool, DualTeeAttestation as ExecutorDualTeeAttestation,
     FetchUrlTool, FinalitySubstrate, FormalAnchorBinding, GateSignature, GateStage,
     HandleLifecycleState, PinnedToolSchema, ReceiptSignatureChain, ReconciliationStatus,
-    Ring3Level, Tool, ToolError, ToolRegistry,
+    Ring3Level, Tool, ToolError, ToolRegistry, CODE_INTERPRETER_CAPABILITY,
 };
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};

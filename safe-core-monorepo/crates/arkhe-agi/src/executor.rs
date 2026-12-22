@@ -652,6 +652,31 @@ impl FinalitySubstrate {
     }
 }
 
+/// Canonical capability identifier required to execute [`CodeInterpreterRequest`]
+/// payloads inside the WASI sandbox (`egress = 0`).
+pub const CODE_INTERPRETER_CAPABILITY: &str = "code_interpreter:exec";
+
+/// Size of a single WebAssembly linear memory page (64 KiB).
+pub const WASM_LINEAR_MEMORY_PAGE_BYTES: usize = 64 * 1024;
+
+/// Default CPU instruction (`fuel`) budget for one sandboxed code interpreter execution.
+pub const DEFAULT_CODE_INTERPRETER_MAX_FUEL: u64 = 1_000_000;
+
+/// Hard upper bound for `max_fuel` accepted by [`CodeInterpreterLimits`].
+pub const MAX_CODE_INTERPRETER_FUEL: u64 = 50_000_000;
+
+/// Default linear memory ceiling (16 MiB) for one sandboxed code interpreter execution.
+pub const DEFAULT_CODE_INTERPRETER_MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Hard upper bound (64 MiB) for `max_memory_bytes` accepted by [`CodeInterpreterLimits`].
+pub const MAX_CODE_INTERPRETER_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Default wall-clock timeout (5 seconds) for one sandboxed code interpreter execution.
+pub const DEFAULT_CODE_INTERPRETER_TIMEOUT_MS: u64 = 5_000;
+
+/// Hard upper bound (30 seconds) for `timeout_ms` accepted by [`CodeInterpreterLimits`].
+pub const MAX_CODE_INTERPRETER_TIMEOUT_MS: u64 = 30_000;
+
 /// How long one [`FetchUrlTool`] fetch may take before it is abandoned.
 ///
 /// A turn waits for its tool calls, so a server that accepts a connection and
@@ -1344,6 +1369,334 @@ fn extract_deterministic_resource_ids(call: &ToolCall) -> Vec<String> {
 impl Default for ToolRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Strict, fail-closed resource and isolation limits for one deterministic
+/// WebAssembly (`wasmtime` WASI) code-interpreter execution.
+///
+/// Network egress is unconditionally disabled (`allow_network` MUST be `false`,
+/// enforcing `egress = 0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeInterpreterLimits {
+    /// Maximum Wasmtime instruction `fuel` units consumable by the execution.
+    pub max_fuel: u64,
+    /// Maximum WebAssembly linear memory allocation in bytes.
+    pub max_memory_bytes: usize,
+    /// Maximum wall-clock execution duration in milliseconds.
+    pub timeout_ms: u64,
+    /// Network egress flag — MUST remain `false` (`egress = 0`); any `true`
+    /// value is rejected fail-closed before invoking the sandbox.
+    #[serde(default)]
+    pub allow_network: bool,
+}
+
+impl Default for CodeInterpreterLimits {
+    fn default() -> Self {
+        Self {
+            max_fuel: DEFAULT_CODE_INTERPRETER_MAX_FUEL,
+            max_memory_bytes: DEFAULT_CODE_INTERPRETER_MAX_MEMORY_BYTES,
+            timeout_ms: DEFAULT_CODE_INTERPRETER_TIMEOUT_MS,
+            allow_network: false,
+        }
+    }
+}
+
+impl CodeInterpreterLimits {
+    /// Validates all resource bounds and enforces `allow_network == false`
+    /// (`egress = 0`) in fail-closed mode.
+    pub fn validate(&self, tool_name: &str) -> Result<(), ToolError> {
+        let invalid = |reason: String| ToolError::InvalidArguments {
+            tool: tool_name.to_string(),
+            reason,
+        };
+
+        if self.allow_network {
+            return Err(invalid(
+                "FAIL_CLOSED: allow_network must be false (egress = 0)".to_string(),
+            ));
+        }
+        if self.max_fuel == 0 || self.max_fuel > MAX_CODE_INTERPRETER_FUEL {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: max_fuel ({}) must be in 1..={MAX_CODE_INTERPRETER_FUEL}",
+                self.max_fuel
+            )));
+        }
+        if self.max_memory_bytes < WASM_LINEAR_MEMORY_PAGE_BYTES
+            || self.max_memory_bytes > MAX_CODE_INTERPRETER_MEMORY_BYTES
+        {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: max_memory_bytes ({}) must be in {WASM_LINEAR_MEMORY_PAGE_BYTES}..={MAX_CODE_INTERPRETER_MEMORY_BYTES}",
+                self.max_memory_bytes
+            )));
+        }
+        if self.timeout_ms == 0 || self.timeout_ms > MAX_CODE_INTERPRETER_TIMEOUT_MS {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: timeout_ms ({}) must be in 1..={MAX_CODE_INTERPRETER_TIMEOUT_MS}",
+                self.timeout_ms
+            )));
+        }
+
+        Ok(())
+    }
+
+    /// Validates that `self` stays strictly within `ceiling` (cannot raise
+    /// `max_fuel`, `max_memory_bytes`, `timeout_ms`, or enable network egress).
+    pub fn enforce_within_ceiling(&self, ceiling: &Self, tool_name: &str) -> Result<(), ToolError> {
+        self.validate(tool_name)?;
+        let invalid = |reason: String| ToolError::InvalidArguments {
+            tool: tool_name.to_string(),
+            reason,
+        };
+
+        if self.max_fuel > ceiling.max_fuel {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: requested max_fuel ({}) exceeds tool ceiling ({})",
+                self.max_fuel, ceiling.max_fuel
+            )));
+        }
+        if self.max_memory_bytes > ceiling.max_memory_bytes {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: requested max_memory_bytes ({}) exceeds tool ceiling ({})",
+                self.max_memory_bytes, ceiling.max_memory_bytes
+            )));
+        }
+        if self.timeout_ms > ceiling.timeout_ms {
+            return Err(invalid(format!(
+                "FAIL_CLOSED: requested timeout_ms ({}) exceeds tool ceiling ({})",
+                self.timeout_ms, ceiling.timeout_ms
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic input contract for executing a WebAssembly module inside the
+/// `wasmtime` WASI sandbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeInterpreterRequest {
+    /// WebAssembly text format (`.wat`) module source. Mutually exclusive with
+    /// [`Self::wasm_hex`].
+    #[serde(default)]
+    pub wasm_wat: Option<String>,
+    /// Hex-encoded binary WebAssembly (`.wasm`) module bytes. Mutually
+    /// exclusive with [`Self::wasm_wat`].
+    #[serde(default)]
+    pub wasm_hex: Option<String>,
+    /// Optional per-request resource limits (must not exceed the tool's
+    /// configured ceiling and must keep `allow_network == false`).
+    #[serde(default)]
+    pub limits: Option<CodeInterpreterLimits>,
+}
+
+impl CodeInterpreterRequest {
+    /// Extracts the raw module bytes (WAT UTF-8 text or decoded `.wasm` binary)
+    /// in fail-closed mode.
+    pub fn decode_module_bytes(&self, tool_name: &str) -> Result<Vec<u8>, ToolError> {
+        let invalid = |reason: String| ToolError::InvalidArguments {
+            tool: tool_name.to_string(),
+            reason,
+        };
+
+        match (&self.wasm_wat, &self.wasm_hex) {
+            (Some(_), Some(_)) => Err(invalid(
+                "FAIL_CLOSED: provide either `wasm_wat` or `wasm_hex`, not both".to_string(),
+            )),
+            (None, None) => Err(invalid(
+                "FAIL_CLOSED: expected a `wasm_wat` or `wasm_hex` module payload".to_string(),
+            )),
+            (Some(wat), None) => {
+                let trimmed = wat.trim();
+                if trimmed.is_empty() {
+                    return Err(invalid(
+                        "FAIL_CLOSED: `wasm_wat` payload must not be empty".to_string(),
+                    ));
+                }
+                Ok(trimmed.as_bytes().to_vec())
+            }
+            (None, Some(hex_str)) => {
+                let trimmed = hex_str.trim();
+                if trimmed.is_empty() {
+                    return Err(invalid(
+                        "FAIL_CLOSED: `wasm_hex` payload must not be empty".to_string(),
+                    ));
+                }
+                hex::decode(trimmed).map_err(|e| {
+                    invalid(format!(
+                        "FAIL_CLOSED: `wasm_hex` is not valid hexadecimal: {e}"
+                    ))
+                })
+            }
+        }
+    }
+}
+
+/// Deterministic output contract produced by a completed sandbox execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeInterpreterOutput {
+    /// Bounded UTF-8 `stdout` captured from the WASI guest.
+    pub stdout: String,
+    /// Lowercase hex `SHA-256` digest of [`Self::stdout`].
+    pub stdout_sha256: String,
+    /// Exact Wasmtime `fuel` units consumed during execution.
+    pub fuel_consumed: u64,
+    /// WASI guest exit code (`0` on normal success).
+    pub exit_code: i32,
+}
+
+/// Deterministic WebAssembly (`wasmtime` WASI) code interpreter tool backed by
+/// `arkhe_rsi::wasm_sandbox` (`arkhe-rsi-wasm-sandbox-runner`).
+///
+/// Security contract (fail-closed):
+///
+/// - **Bounded CPU (`max_fuel`)**: every execution is metered with Wasmtime
+///   fuel and aborts deterministically on `OutOfFuel`.
+/// - **Bounded linear memory (`max_memory_bytes`)**: enforced via a Wasmtime
+///   `ResourceLimiter` on both module instantiation and `memory.grow`.
+/// - **Bounded wall-clock duration (`timeout_ms`)**: enforced by process
+///   timeout (or epoch interruption fallback).
+/// - **Read-only / zero host filesystem**: WASI grants no writable preopened
+///   directories.
+/// - **Zero network egress (`egress = 0`)**: `allow_network` MUST be `false`
+///   and WASI exposes zero network sockets.
+#[derive(Clone, Debug)]
+pub struct CodeInterpreterTool {
+    limits: CodeInterpreterLimits,
+}
+
+impl Default for CodeInterpreterTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CodeInterpreterTool {
+    /// The name this tool advertises and is dispatched by.
+    pub const NAME: &'static str = "code_interpreter";
+
+    /// The capability identifier mirrored in `ToolCapabilityPolicy`.
+    pub const CAPABILITY: &'static str = CODE_INTERPRETER_CAPABILITY;
+
+    /// Creates a [`CodeInterpreterTool`] with default strict limits
+    /// (`allow_network = false`, `egress = 0`).
+    pub fn new() -> Self {
+        Self {
+            limits: CodeInterpreterLimits::default(),
+        }
+    }
+
+    /// Creates a [`CodeInterpreterTool`] with custom resource ceilings,
+    /// failing closed if `limits` violates any safety invariant (including
+    /// `allow_network == true`).
+    pub fn with_limits(limits: CodeInterpreterLimits) -> Result<Self, ToolError> {
+        limits.validate(Self::NAME)?;
+        Ok(Self { limits })
+    }
+
+    /// Returns the configured hard resource ceilings for this tool.
+    pub fn limits(&self) -> &CodeInterpreterLimits {
+        &self.limits
+    }
+
+    /// Validates and executes a [`CodeInterpreterRequest`] inside the
+    /// consolidated `arkhe_rsi::wasm_sandbox` runtime.
+    pub async fn execute_request(
+        &self,
+        request: &CodeInterpreterRequest,
+    ) -> Result<CodeInterpreterOutput, ToolError> {
+        self.limits.validate(Self::NAME)?;
+
+        let effective_limits = match &request.limits {
+            Some(requested) => {
+                requested.enforce_within_ceiling(&self.limits, Self::NAME)?;
+                requested.clone()
+            }
+            None => self.limits.clone(),
+        };
+
+        let wasm_bytes = request.decode_module_bytes(Self::NAME)?;
+        let max_fuel = effective_limits.max_fuel;
+        let max_memory_bytes = effective_limits.max_memory_bytes;
+        let timeout = Duration::from_millis(effective_limits.timeout_ms);
+
+        let outcome = tokio::task::spawn_blocking(move || {
+            arkhe_rsi::wasm_sandbox::execute_wasm_bytes_in_sandbox(
+                &wasm_bytes,
+                max_fuel,
+                max_memory_bytes,
+                timeout,
+            )
+        })
+        .await
+        .map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!("sandbox worker join error: {e}"),
+        })?
+        .map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: e.to_string(),
+        })?;
+
+        Ok(CodeInterpreterOutput {
+            stdout: outcome.stdout,
+            stdout_sha256: outcome.stdout_sha256,
+            fuel_consumed: outcome.fuel_consumed,
+            exit_code: outcome.exit_code,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for CodeInterpreterTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: Self::NAME.to_string(),
+            description: format!(
+                "Executes a deterministic WebAssembly (WAT/WASM) module inside an isolated \
+                 wasmtime WASI sandbox (capability `{}`) with strict fuel ({}), linear memory \
+                 ({} bytes), timeout ({} ms), read-only filesystem, and egress = 0.",
+                Self::CAPABILITY,
+                self.limits.max_fuel,
+                self.limits.max_memory_bytes,
+                self.limits.timeout_ms,
+            ),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "wasm_wat": {
+                        "type": "string",
+                        "description": "WebAssembly text format (WAT) module exporting WASI `_start`.",
+                    },
+                    "wasm_hex": {
+                        "type": "string",
+                        "description": "Hex-encoded binary `.wasm` module exporting WASI `_start`.",
+                    },
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "max_fuel": { "type": "integer", "minimum": 1 },
+                            "max_memory_bytes": { "type": "integer", "minimum": 65536 },
+                            "timeout_ms": { "type": "integer", "minimum": 1 },
+                            "allow_network": { "type": "boolean", "const": false }
+                        }
+                    }
+                },
+            }),
+        }
+    }
+
+    async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
+        let request: CodeInterpreterRequest =
+            serde_json::from_value(arguments.clone()).map_err(|e| ToolError::InvalidArguments {
+                tool: Self::NAME.to_string(),
+                reason: format!("FAIL_CLOSED: invalid code_interpreter request payload: {e}"),
+            })?;
+
+        let output = self.execute_request(&request).await?;
+        serde_json::to_string(&output).map_err(|e| ToolError::Failed {
+            tool: Self::NAME.to_string(),
+            reason: format!("failed to serialize CodeInterpreterOutput: {e}"),
+        })
     }
 }
 

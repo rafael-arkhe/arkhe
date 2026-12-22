@@ -22,13 +22,13 @@
 //! that via `Command`'s exit status, not by expecting this binary to
 //! report it gracefully.
 
-use arkhe_rsi::wasm_sandbox::run_in_sandbox_process;
+use arkhe_rsi::wasm_sandbox::run_in_sandbox_process_with_limits;
 use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (Some(wasm_path), Some(fuel_str)) = (args.get(1), args.get(2)) else {
-        eprintln!("usage: arkhe-rsi-wasm-sandbox-runner <wasm_path> <fuel>");
+        eprintln!("usage: arkhe-rsi-wasm-sandbox-runner <wasm_path> <fuel> [max_memory_bytes]");
         std::process::exit(1);
     };
 
@@ -37,7 +37,18 @@ fn main() {
         std::process::exit(1);
     };
 
-    match run_in_sandbox_process(&PathBuf::from(wasm_path), fuel) {
+    let max_memory_bytes = match args.get(3) {
+        Some(mem_str) => match mem_str.parse::<usize>() {
+            Ok(bytes) => Some(bytes),
+            Err(_) => {
+                eprintln!("invalid max_memory_bytes value: {mem_str}");
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+
+    match run_in_sandbox_process_with_limits(&PathBuf::from(wasm_path), fuel, max_memory_bytes) {
         Ok(outcome) => {
             println!("exit_code={}", outcome.exit_code);
             println!("fuel_consumed={}", outcome.fuel_consumed);
@@ -45,6 +56,14 @@ fn main() {
             println!("tests_failed={}", outcome.tests_failed);
             println!("tests_ignored={}", outcome.tests_ignored);
             println!("saw_test_summary={}", outcome.saw_test_summary);
+            println!("stdout_sha256={}", outcome.stdout_sha256);
+            match serde_json::to_string(&outcome.stdout) {
+                Ok(encoded) => println!("stdout_json={encoded}"),
+                Err(e) => {
+                    eprintln!("sandbox stdout encoding error: {e}");
+                    std::process::exit(1);
+                }
+            }
         }
         Err(e) => {
             eprintln!("sandbox error: {e}");

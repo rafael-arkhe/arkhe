@@ -365,6 +365,7 @@ dependencies = [
  "arkhe-inference",
  "arkhe-orcid",
  "arkhe-prompt-detector",
+ "arkhe-rsi",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
  "async-trait",
@@ -1320,7 +1321,9 @@ version = "0.1.0"
 dependencies = [
  "arkhe-rsi",
  "arkhe-rsi-core",
+ "hex",
  "serde_json",
+ "sha2 0.10.9",
  "sled",
  "tempfile",
  "wasmtime",
