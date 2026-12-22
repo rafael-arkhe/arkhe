@@ -513,11 +513,18 @@ class LoraAdapter:
     adapter_id: str
     model_path: str
     config: LoraConfig
+    revision_sha: str | None = None
+    dataset_sha256: str | None = None
+    model_sha256: str | None = None
     train_loss: float | None = None
     eval_loss: float | None = None
     train_steps: int = 0
     timestamp: float = 0.0
     active: bool = True
+
+
+class SupplyChainPinError(ValueError):
+    """Levantado quando revisão imutável (40-hex) ou digest SHA-256 (64-hex) está ausente ou diverge (fail-closed)."""
 
 
 class LoRAFineTuningUnavailableError(RuntimeError):
@@ -543,13 +550,27 @@ class LoRAFineTuner1098:
             for pkg in ("torch", "peft", "transformers", "datasets")
         )
 
-    def create_adapter(self, model_path: str, config: LoraConfig | None = None) -> LoraAdapter:
+    def create_adapter(
+        self,
+        model_path: str,
+        config: LoraConfig | None = None,
+        *,
+        revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
+        model_sha256: str | None = None,
+    ) -> LoraAdapter:
         cfg = config or LoraConfig()
         adapter_id = (
             f"LORA-{hashlib.sha3_256(model_path.encode()).hexdigest()[:16]}-{int(time.time())}"
         )
         adapter = LoraAdapter(
-            adapter_id=adapter_id, model_path=model_path, config=cfg, timestamp=time.time()
+            adapter_id=adapter_id,
+            model_path=model_path,
+            config=cfg,
+            revision_sha=revision_sha,
+            dataset_sha256=dataset_sha256,
+            model_sha256=model_sha256,
+            timestamp=time.time(),
         )
         self.adapters.append(adapter)
         return adapter
@@ -561,6 +582,10 @@ class LoRAFineTuner1098:
         num_epochs: int = 3,
         batch_size: int = 4,
         learning_rate: float = 2e-4,
+        *,
+        revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
+        model_sha256: str | None = None,
     ) -> dict[str, Any]:
         if not self._peft_available:
             raise LoRAFineTuningUnavailableError(
@@ -569,6 +594,12 @@ class LoRAFineTuner1098:
                 "Ray + MLflow/DVC em arkhe-chain/cognition/arkhe-runtime "
                 "(arkhe_runtime.finetuning_pipeline.RayFineTuningPipeline)."
             )
+        if revision_sha is not None:
+            adapter.revision_sha = revision_sha
+        if dataset_sha256 is not None:
+            adapter.dataset_sha256 = dataset_sha256
+        if model_sha256 is not None:
+            adapter.model_sha256 = model_sha256
         try:
             return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
         except ImportError as exc:
@@ -577,7 +608,18 @@ class LoRAFineTuner1098:
                 f"indisponíveis: {exc}"
             ) from exc
 
-    def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
+    def _train_real(
+        self,
+        adapter: LoraAdapter,
+        dataset_path: str,
+        num_epochs: int,
+        batch_size: int,
+        learning_rate: float,
+        *,
+        revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
+        model_sha256: str | None = None,
+    ) -> dict[str, Any]:
         try:
             import torch
             from datasets import load_dataset
@@ -959,7 +1001,12 @@ class CathedralOrchestratorV5_1:
                     pass
         return cfg
 
-    def load_model(self, model_path: str) -> dict[str, Any]:
+    def load_model(
+        self,
+        model_path: str,
+        *,
+        model_sha256: str | None = None,
+    ) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
         gguf_ok = self.gguf.open(model_path)
