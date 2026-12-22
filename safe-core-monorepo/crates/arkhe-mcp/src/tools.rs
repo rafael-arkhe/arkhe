@@ -22,8 +22,9 @@
 //! [`arkhe_verify::TrustRoot::parse`] rodar. A forma do core é preservada; o que
 //! muda é só não obrigar quem chama a escapar JSON dentro de JSON.
 
+use arkhe_prompt_detector::{PromptGuardPolicy, PromptInjectionDetector};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use arkhe_verify::encoding::{decode_base64, decode_hex};
 use arkhe_verify::{CryptoSuite, TrustRoot};
@@ -192,6 +193,248 @@ impl ToolOutcome {
         match self {
             Self::Report(value) | Self::Invalid(value) => value,
         }
+    }
+
+    /// Aplica um [`UpstreamResponseSanitizer`] em modo fail-closed sobre este resultado.
+    pub fn sanitize_with(self, sanitizer: &dyn UpstreamResponseSanitizer) -> Self {
+        sanitizer.sanitize_outcome(self)
+    }
+}
+
+/// Limite máximo de caracteres por campo textual inspecionado em respostas MCP upstream.
+pub const MAX_MCP_RESPONSE_TEXT_CHARS: usize = 32_000;
+/// Profundidade máxima de aninhamento JSON permitida na inspeção de respostas MCP upstream.
+pub const MAX_MCP_RESPONSE_DEPTH: usize = 32;
+
+/// Middleware fail-closed para validação e sanitização de respostas JSON-RPC upstream
+/// antes da entrega ao cliente/agente MCP.
+pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
+    /// Valida e sanitiza um campo textual individual de uma resposta upstream.
+    ///
+    /// Retorna `Ok(String)` com o texto sanitizado ou `Err(Value)` com um payload
+    /// estruturado de rejeição fail-closed (sem ecoar o texto malicioso).
+    fn sanitize_text(&self, field: &str, text: &str) -> Result<String, Value>;
+
+    /// Valida e sanitiza recursivamente um valor JSON de resposta upstream.
+    ///
+    /// Retorna `Ok(Value)` com chaves e strings sanitizadas ou `Err(Value)` com
+    /// payload estruturado de rejeição fail-closed.
+    fn sanitize_json(&self, value: Value) -> Result<Value, Value>;
+
+    /// Valida e sanitiza um [`ToolOutcome`] em modo fail-closed.
+    fn sanitize_outcome(&self, outcome: ToolOutcome) -> ToolOutcome {
+        match outcome {
+            ToolOutcome::Report(value) => match self.sanitize_json(value) {
+                Ok(sanitized) => ToolOutcome::Report(sanitized),
+                Err(err_payload) => ToolOutcome::Invalid(err_payload),
+            },
+            ToolOutcome::Invalid(value) => match self.sanitize_json(value) {
+                Ok(sanitized) => ToolOutcome::Invalid(sanitized),
+                Err(err_payload) => ToolOutcome::Invalid(err_payload),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct JsonGuardSpec<'a> {
+    stage: Option<&'a str>,
+    too_large_error: &'a str,
+    nesting_error: &'a str,
+    max_text_chars: usize,
+    max_depth: usize,
+}
+
+fn build_guard_error(spec: JsonGuardSpec<'_>, mut payload: Map<String, Value>) -> Value {
+    if let Some(stage) = spec.stage {
+        payload.insert("ok".to_string(), Value::Bool(false));
+        payload.insert("stage".to_string(), Value::String(stage.to_string()));
+    }
+    Value::Object(payload)
+}
+
+fn sanitize_text_with_spec(
+    policy: &PromptGuardPolicy,
+    spec: JsonGuardSpec<'_>,
+    field: &str,
+    text: &str,
+) -> Result<String, Value> {
+    let chars = text.chars().count();
+    if chars > spec.max_text_chars {
+        let mut payload = Map::new();
+        payload.insert(
+            "error".to_string(),
+            Value::String(spec.too_large_error.to_string()),
+        );
+        payload.insert("field".to_string(), Value::String(field.to_string()));
+        payload.insert("chars".to_string(), json!(chars));
+        payload.insert("max_chars".to_string(), json!(spec.max_text_chars));
+        return Err(build_guard_error(spec, payload));
+    }
+    if !policy.enabled {
+        return Ok(text.to_string());
+    }
+    let detector = PromptInjectionDetector::shared();
+    let detection =
+        detector.detect_with_thresholds(text, policy.flag_threshold, policy.reject_threshold);
+    if policy.should_reject(detection.verdict) {
+        let mut payload = Map::new();
+        payload.insert(
+            "error".to_string(),
+            Value::String("prompt_injection_blocked".to_string()),
+        );
+        payload.insert("field".to_string(), Value::String(field.to_string()));
+        payload.insert(
+            "verdict".to_string(),
+            Value::String(format!("{:?}", detection.verdict)),
+        );
+        payload.insert("score".to_string(), json!(detection.score));
+        payload.insert("matches".to_string(), json!(detection.matches));
+        return Err(build_guard_error(spec, payload));
+    }
+    Ok(detector.sanitize(text))
+}
+
+fn sanitize_json_with_spec(
+    policy: &PromptGuardPolicy,
+    spec: JsonGuardSpec<'_>,
+    path: &str,
+    value: Value,
+    depth: usize,
+) -> Result<Value, Value> {
+    if depth > spec.max_depth {
+        let mut payload = Map::new();
+        payload.insert(
+            "error".to_string(),
+            Value::String(spec.nesting_error.to_string()),
+        );
+        payload.insert("field".to_string(), Value::String(path.to_string()));
+        payload.insert("max_depth".to_string(), json!(spec.max_depth));
+        return Err(build_guard_error(spec, payload));
+    }
+    match value {
+        Value::String(s) => sanitize_text_with_spec(policy, spec, path, &s).map(Value::String),
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for (idx, item) in items.into_iter().enumerate() {
+                let item_path = format!("{path}[{idx}]");
+                out.push(sanitize_json_with_spec(
+                    policy,
+                    spec,
+                    &item_path,
+                    item,
+                    depth + 1,
+                )?);
+            }
+            Ok(Value::Array(out))
+        }
+        Value::Object(obj) => {
+            let mut out = Map::with_capacity(obj.len());
+            for (k, v) in obj {
+                let key_path = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                let sanitized_key = sanitize_text_with_spec(policy, spec, &key_path, &k)?;
+                let sanitized_val = sanitize_json_with_spec(policy, spec, &key_path, v, depth + 1)?;
+                out.insert(sanitized_key, sanitized_val);
+            }
+            Ok(Value::Object(out))
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(value),
+    }
+}
+
+/// Inspeciona recursivamente os argumentos MCP recebidos em modo fail-closed,
+/// reutilizando o mesmo motor [`PromptInjectionDetector::shared`] sem duplicar regras.
+pub(crate) fn inspect_mcp_argument_map(
+    arguments: Option<&Map<String, Value>>,
+    max_text_chars: usize,
+    max_depth: usize,
+) -> Result<(), Value> {
+    let Some(map) = arguments else {
+        return Ok(());
+    };
+    let policy = PromptGuardPolicy::default();
+    let spec = JsonGuardSpec {
+        stage: None,
+        too_large_error: "input_too_large",
+        nesting_error: "argument_nesting_exceeded",
+        max_text_chars,
+        max_depth,
+    };
+    for (key, value) in map {
+        sanitize_text_with_spec(&policy, spec, "argument_key", key)?;
+        sanitize_json_with_spec(&policy, spec, key, value.clone(), 0)?;
+    }
+    Ok(())
+}
+
+/// Implementação canônica de [`UpstreamResponseSanitizer`] baseada em
+/// [`PromptInjectionDetector::shared`] e [`PromptGuardPolicy`] de `arkhe-prompt-detector`.
+#[derive(Debug, Clone)]
+pub struct PromptDetectorResponseSanitizer {
+    policy: PromptGuardPolicy,
+    max_text_chars: usize,
+    max_depth: usize,
+}
+
+impl Default for PromptDetectorResponseSanitizer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PromptDetectorResponseSanitizer {
+    /// Cria o sanitizador padrão em modo fail-closed (`PromptGuardPolicy::default`).
+    pub fn new() -> Self {
+        Self {
+            policy: PromptGuardPolicy::default(),
+            max_text_chars: MAX_MCP_RESPONSE_TEXT_CHARS,
+            max_depth: MAX_MCP_RESPONSE_DEPTH,
+        }
+    }
+
+    /// Cria o sanitizador com uma [`PromptGuardPolicy`] explícita.
+    pub fn with_policy(policy: PromptGuardPolicy) -> Self {
+        Self {
+            policy,
+            max_text_chars: MAX_MCP_RESPONSE_TEXT_CHARS,
+            max_depth: MAX_MCP_RESPONSE_DEPTH,
+        }
+    }
+
+    /// Ajusta o limite máximo de caracteres por campo textual inspecionado.
+    pub fn with_max_text_chars(mut self, max_text_chars: usize) -> Self {
+        self.max_text_chars = max_text_chars;
+        self
+    }
+
+    /// Ajusta a profundidade máxima de aninhamento JSON permitida.
+    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    fn guard_spec(&self) -> JsonGuardSpec<'static> {
+        JsonGuardSpec {
+            stage: Some("upstream_response"),
+            too_large_error: "response_too_large",
+            nesting_error: "response_nesting_exceeded",
+            max_text_chars: self.max_text_chars,
+            max_depth: self.max_depth,
+        }
+    }
+}
+
+impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
+    fn sanitize_text(&self, field: &str, text: &str) -> Result<String, Value> {
+        sanitize_text_with_spec(&self.policy, self.guard_spec(), field, text)
+    }
+
+    fn sanitize_json(&self, value: Value) -> Result<Value, Value> {
+        sanitize_json_with_spec(&self.policy, self.guard_spec(), "", value, 0)
     }
 }
 
