@@ -30,11 +30,17 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 RULE_AI_UNPINNED_HF_REF = "ai-unpinned-hf-ref"
 RULE_AI_MISSING_DIGEST_PIN = "ai-missing-digest-pin"
 RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
+RULE_AI_UNSAFE_PICKLE = "ai-unsafe-pickle"
+RULE_AI_CORRUPT_SAFETENSORS = "ai-corrupt-safetensors"
 AI_SUPPLY_CHAIN_VIOLATION_CODES: tuple[str, ...] = (
     RULE_AI_UNPINNED_HF_REF,
     RULE_AI_MISSING_DIGEST_PIN,
     RULE_AI_UNSIGNED_MANIFEST,
+    RULE_AI_UNSAFE_PICKLE,
+    RULE_AI_CORRUPT_SAFETENSORS,
 )
+
+MAX_SAFETENSORS_HEADER_BYTES = 100_000_000
 
 GOVERNANCE_PROMOTION_GATE = "RING2 -> V0 -> H5 -> GOV4"
 OFFLINE_VERIFIER_CHAIN = "H5 -> V2"
@@ -110,6 +116,36 @@ class Finding:
     line: int
     rule: str
     message: str
+
+
+@dataclass(frozen=True)
+class ArtifactScanVerdict:
+    """Veredito imutável de inspeção estrutural estática de artefato de modelo (fail-closed)."""
+
+    artifact_format: str
+    safe: bool
+    reasons: tuple[str, ...] = ()
+    blocked_opcodes: tuple[str, ...] = ()
+    disallowed_globals: tuple[str, ...] = ()
+    tensor_count: int = 0
+
+
+def scan_pickle_bytes(
+    payload: bytes,
+    *,
+    allowed_globals: frozenset[tuple[str, str]] | None = None,
+) -> ArtifactScanVerdict:
+    """Inspeciona estaticamente opcodes pickle sem execução (via `pickletools.genops`)."""
+    raise NotImplementedError("scan_pickle_bytes ainda não implementado")
+
+
+def scan_safetensors_bytes(
+    payload: bytes,
+    *,
+    max_header_bytes: int = MAX_SAFETENSORS_HEADER_BYTES,
+) -> ArtifactScanVerdict:
+    """Valida estaticamente cabeçalho JSON e offsets de artefatos `.safetensors`."""
+    raise NotImplementedError("scan_safetensors_bytes ainda não implementado")
 
 
 @dataclass(frozen=True)

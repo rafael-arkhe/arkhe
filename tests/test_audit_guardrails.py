@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import pickle
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections import OrderedDict
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "tools" / "scripts"
@@ -14,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import audit_guardrails  # noqa: E402
+import ci_supply_chain_guard  # noqa: E402
 
 
 class TestAuditGuardrailsLintCoverage(unittest.TestCase):
@@ -268,6 +273,118 @@ class TestAuditGuardrailsLintCoverage(unittest.TestCase):
                 ),
                 [],
             )
+
+
+def _build_safetensors_bytes(header: dict[str, object], body: bytes) -> bytes:
+    header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    return struct.pack("<Q", len(header_bytes)) + header_bytes + body
+
+
+def test_model_artifact_scanner_blocks_malicious_pickle_opcodes_and_corrupt_safetensors() -> None:
+    """Teste consumidor fail-closed: bloqueia opcodes pickle perigosos e `.safetensors` corrompidos."""
+
+    class _ExploitSystem:
+        def __reduce__(self) -> tuple[object, tuple[str]]:
+            return (os.system, ("echo SHOULD_NEVER_EXECUTE",))
+
+    class _ExploitPopen:
+        def __reduce__(self) -> tuple[object, tuple[list[str]]]:
+            return (subprocess.Popen, (["echo", "SHOULD_NEVER_EXECUTE"],))
+
+    # 1) Pickle malicioso com GLOBAL + REDUCE (protocolo 2) deve ser bloqueado sem execução
+    malicious_proto2 = pickle.dumps(_ExploitSystem(), protocol=2)
+    verdict_p2 = ci_supply_chain_guard.scan_pickle_bytes(malicious_proto2)
+    assert isinstance(verdict_p2, ci_supply_chain_guard.ArtifactScanVerdict)
+    assert verdict_p2.artifact_format == "pickle"
+    assert verdict_p2.safe is False
+    assert "GLOBAL" in verdict_p2.blocked_opcodes
+    assert "REDUCE" in verdict_p2.blocked_opcodes
+    assert any(g.endswith(".system") for g in verdict_p2.disallowed_globals), verdict_p2
+    assert verdict_p2.reasons
+
+    # 2) Pickle malicioso com STACK_GLOBAL + REDUCE (protocolo 4) deve ser bloqueado sem execução
+    malicious_proto4 = pickle.dumps(_ExploitPopen(), protocol=4)
+    verdict_p4 = ci_supply_chain_guard.scan_pickle_bytes(malicious_proto4)
+    assert verdict_p4.safe is False
+    assert "STACK_GLOBAL" in verdict_p4.blocked_opcodes
+    assert "REDUCE" in verdict_p4.blocked_opcodes
+    assert "subprocess.Popen" in verdict_p4.disallowed_globals
+
+    # 3) Pickle truncado/corrompido ou com bytes excedentes após STOP deve falhar fechado
+    truncated_pickle = pickle.dumps({"weights": [1, 2, 3]}, protocol=4)[:-3]
+    verdict_trunc = ci_supply_chain_guard.scan_pickle_bytes(truncated_pickle)
+    assert verdict_trunc.safe is False
+    assert verdict_trunc.reasons
+
+    smuggled_pickle = pickle.dumps({"ok": 1}, protocol=4) + malicious_proto4
+    verdict_smuggled = ci_supply_chain_guard.scan_pickle_bytes(smuggled_pickle)
+    assert verdict_smuggled.safe is False
+
+    # 4) Pickle benigno de dados puros é aceito; OrderedDict só é aceito quando autorizado
+    benign_pickle = pickle.dumps({"weights": [1, 2, 3], "meta": "ok"}, protocol=4)
+    verdict_benign = ci_supply_chain_guard.scan_pickle_bytes(benign_pickle)
+    assert verdict_benign.safe is True
+    assert verdict_benign.reasons == ()
+    assert verdict_benign.blocked_opcodes == ()
+
+    ordered_pickle = pickle.dumps(OrderedDict([("a", 1)]), protocol=4)
+    assert ci_supply_chain_guard.scan_pickle_bytes(ordered_pickle).safe is False
+    verdict_allowed = ci_supply_chain_guard.scan_pickle_bytes(
+        ordered_pickle,
+        allowed_globals=frozenset({("collections", "OrderedDict")}),
+    )
+    assert verdict_allowed.safe is True
+
+    # 5) `.safetensors` válido com 2 tensores e __metadata__ deve passar
+    valid_st = _build_safetensors_bytes(
+        {
+            "__metadata__": {"format": "pt"},
+            "w1": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]},
+            "w2": {"dtype": "I16", "shape": [2, 2], "data_offsets": [8, 16]},
+        },
+        b"\x00" * 16,
+    )
+    verdict_st_ok = ci_supply_chain_guard.scan_safetensors_bytes(valid_st)
+    assert isinstance(verdict_st_ok, ci_supply_chain_guard.ArtifactScanVerdict)
+    assert verdict_st_ok.artifact_format == "safetensors"
+    assert verdict_st_ok.safe is True
+    assert verdict_st_ok.tensor_count == 2
+    assert verdict_st_ok.reasons == ()
+
+    # 6) `.safetensors` com cabeçalho truncado, tamanho inválido ou JSON corrompido falha fechado
+    assert ci_supply_chain_guard.scan_safetensors_bytes(b"\x04\x00").safe is False
+    assert (
+        ci_supply_chain_guard.scan_safetensors_bytes(struct.pack("<Q", 4096) + b"{}").safe is False
+    )
+    bad_json_body = b"{not-valid-json"
+    assert (
+        ci_supply_chain_guard.scan_safetensors_bytes(
+            struct.pack("<Q", len(bad_json_body)) + bad_json_body
+        ).safe
+        is False
+    )
+
+    # 7) `.safetensors` com offsets fora do buffer, sobrepostos ou divergentes de shape*dtype falha fechado
+    oob_st = _build_safetensors_bytes(
+        {"w1": {"dtype": "F32", "shape": [4], "data_offsets": [0, 16]}},
+        b"\x00" * 8,
+    )
+    assert ci_supply_chain_guard.scan_safetensors_bytes(oob_st).safe is False
+
+    overlap_st = _build_safetensors_bytes(
+        {
+            "w1": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]},
+            "w2": {"dtype": "F32", "shape": [2], "data_offsets": [4, 12]},
+        },
+        b"\x00" * 12,
+    )
+    assert ci_supply_chain_guard.scan_safetensors_bytes(overlap_st).safe is False
+
+    mismatch_st = _build_safetensors_bytes(
+        {"w1": {"dtype": "F32", "shape": [3], "data_offsets": [0, 8]}},
+        b"\x00" * 8,
+    )
+    assert ci_supply_chain_guard.scan_safetensors_bytes(mismatch_st).safe is False
 
 
 if __name__ == "__main__":
