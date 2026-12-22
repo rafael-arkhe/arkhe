@@ -1415,7 +1415,9 @@ export function GgufWorkbenchView({
             >
               <div
                 className="gguf-stream-progress__fill"
-                style={{ width: `${streamProgress.percent}%` }}
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(100, streamProgress.percent)) / 100})`,
+                }}
               />
             </div>
           </div>

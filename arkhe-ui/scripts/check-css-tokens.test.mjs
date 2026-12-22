@@ -137,11 +137,9 @@ describe('check-css-tokens static validation', () => {
     const vendorTgz = path.join(rootDir, 'vendor', 'arkhe-tokens-0.1.0.tgz');
 
     // (a) Ausência de --palette-violet- no tarball vendorizado e presença dos tokens canônicos
-    const vendoredTokensCss = execFileSync(
-      'tar',
-      ['-xOzf', vendorTgz, 'package/dist/tokens.css'],
-      { encoding: 'utf8' },
-    );
+    const vendoredTokensCss = execFileSync('tar', ['-xOzf', vendorTgz, 'package/dist/tokens.css'], {
+      encoding: 'utf8',
+    });
     assert.equal(
       vendoredTokensCss.includes('--palette-violet-'),
       false,
@@ -184,7 +182,11 @@ describe('check-css-tokens static validation', () => {
     const slopI2 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I2');
     const slopI8 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I8');
     const slopI11 = strictResult.evaluation.violations.filter((v) => v.invariantId === 'SLOP-I11');
-    assert.deepEqual(slopI2, [], 'Não deve haver falsos-positivos SLOP-I2 após expansão de @import');
+    assert.deepEqual(
+      slopI2,
+      [],
+      'Não deve haver falsos-positivos SLOP-I2 após expansão de @import',
+    );
     assert.deepEqual(slopI8, [], 'Não deve haver violações SLOP-I8 (paleta Tailwind padrão)');
     assert.deepEqual(slopI11, [], 'Não deve haver violações SLOP-I11 (modo escuro)');
     assert.deepEqual(strictResult.hardGatesFailed, []);

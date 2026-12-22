@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -107,13 +108,135 @@ export function resolveCssImport(specifier, fromFile) {
 }
 
 /**
+ * Extracts a single file entry from a `.tgz` archive in pure Node (no external CLI).
+ * @param {string} tarballPath
+ * @param {string} memberPath
+ * @returns {string | null}
+ */
+export function readFileFromTarball(tarballPath, memberPath) {
+  if (!existsSync(tarballPath)) {
+    return null;
+  }
+  const tarBuf = gunzipSync(readFileSync(tarballPath));
+  let offset = 0;
+  while (offset + 512 <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) {
+      break;
+    }
+    const name = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const sizeOctal = header.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+    const size = Number.parseInt(sizeOctal || '0', 8);
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    if (name === memberPath || name === `./${memberPath}`) {
+      return tarBuf.subarray(dataStart, dataEnd).toString('utf8');
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}
+
+/**
+ * Resolves a package CSS `@import` from the vendored `@arkhe/tokens` tarball
+ * when `node_modules` is not mounted.
+ * @param {string} specifier
+ * @param {string} [rootDir]
+ * @returns {{ id: string, css: string } | null}
+ */
+function readVendoredTokensCss(specifier, rootDir = ROOT_DIR) {
+  if (!specifier.startsWith('@arkhe/tokens/')) {
+    return null;
+  }
+  const subPath = specifier.slice('@arkhe/tokens/'.length);
+  const pkgPath = path.join(rootDir, 'package.json');
+  let tarballRel = './vendor/arkhe-tokens-0.1.0.tgz';
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      const depSpec = pkg.dependencies?.['@arkhe/tokens'];
+      if (typeof depSpec === 'string' && depSpec.startsWith('file:')) {
+        tarballRel = depSpec.slice('file:'.length);
+      }
+    } catch {
+      // Fallback to default vendor tarball path
+    }
+  }
+  const tarballPath = path.resolve(rootDir, tarballRel);
+  const memberCandidates = [`package/dist/${subPath}`, `package/${subPath}`];
+  for (const member of memberCandidates) {
+    const css = readFileFromTarball(tarballPath, member);
+    if (css !== null) {
+      return { id: `${tarballPath}!/${member}`, css };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a local relative or package CSS `@import` specifier from `fromFile`,
+ * returning either a filesystem path or inline vendored CSS content.
+ * @param {string} specifier
+ * @param {string} fromFile
+ * @param {string} [rootDir]
+ * @returns {{ id: string, filePath: string | null, css: string }}
+ */
+function loadCssImportTarget(specifier, fromFile, rootDir = ROOT_DIR) {
+  try {
+    const filePath = resolveCssImport(specifier, fromFile);
+    return { id: path.resolve(filePath), filePath, css: readFileSync(filePath, 'utf8') };
+  } catch (error) {
+    const vendored = readVendoredTokensCss(specifier, rootDir);
+    if (vendored) {
+      return { id: vendored.id, filePath: null, css: vendored.css };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Recursively expands all local and package `@import` directives starting from
+ * `entryFile`, returning the concatenated CSS content (with vendor tarball
+ * fallback when `node_modules` is absent).
+ * @param {string} entryFile
+ * @param {Set<string>} [visited]
+ * @param {string} [rootDir]
+ * @returns {string}
+ */
+export function expandCssImports(entryFile, visited = new Set(), rootDir = ROOT_DIR) {
+  const resolved = path.resolve(entryFile);
+  if (visited.has(resolved)) {
+    return '';
+  }
+  visited.add(resolved);
+
+  const css = readFileSync(resolved, 'utf8');
+  const chunks = [];
+  for (const specifier of extractCssImports(css)) {
+    const target = loadCssImportTarget(specifier, resolved, rootDir);
+    if (visited.has(target.id)) {
+      continue;
+    }
+    if (target.filePath) {
+      chunks.push(expandCssImports(target.filePath, visited, rootDir));
+    } else {
+      visited.add(target.id);
+      chunks.push(target.css);
+    }
+  }
+  chunks.push(css);
+  return chunks.join('\n');
+}
+
+/**
  * Recursively extracts all declared CSS custom properties from `entryFile`
  * and every local or package stylesheet it `@import`s.
  * @param {string} entryFile
  * @param {Set<string>} [visited]
+ * @param {string} [rootDir]
  * @returns {Set<string>}
  */
-export function extractDeclaredTokensFromFile(entryFile, visited = new Set()) {
+export function extractDeclaredTokensFromFile(entryFile, visited = new Set(), rootDir = ROOT_DIR) {
   const resolved = path.resolve(entryFile);
   const declared = new Set();
   if (visited.has(resolved)) {
@@ -127,9 +250,16 @@ export function extractDeclaredTokensFromFile(entryFile, visited = new Set()) {
   }
 
   for (const specifier of extractCssImports(css)) {
-    const targetFile = resolveCssImport(specifier, resolved);
-    for (const token of extractDeclaredTokensFromFile(targetFile, visited)) {
-      declared.add(token);
+    const target = loadCssImportTarget(specifier, resolved, rootDir);
+    if (target.filePath) {
+      for (const token of extractDeclaredTokensFromFile(target.filePath, visited, rootDir)) {
+        declared.add(token);
+      }
+    } else if (!visited.has(target.id)) {
+      visited.add(target.id);
+      for (const token of extractDeclaredTokens(target.css)) {
+        declared.add(token);
+      }
     }
   }
 
@@ -285,7 +415,7 @@ export function validateCssFiles(options = {}) {
   const verifierCssFile = options.verifierCssFile ?? VERIFIER_CSS_FILE;
   const runtimeTokens = options.runtimeTokens ?? RUNTIME_CUSTOM_PROPERTIES;
 
-  const declaredTokens = extractDeclaredTokensFromFile(tokensFile);
+  const declaredTokens = extractDeclaredTokensFromFile(tokensFile, new Set(), rootDir);
   const allowedTokens = new Set([...declaredTokens, ...runtimeTokens]);
   const cssFiles = collectCssFiles(srcDir);
 
@@ -336,14 +466,28 @@ function collectTsxFiles(dir) {
   return results.sort();
 }
 
-async function runSlopGateCli(strict) {
-  const craft = await import('../src/tokens/craft.ts');
+/**
+ * Builds the canonical `SlopAuditInput` for `arkhe-ui`, expanding `@import`
+ * chains (including `@arkhe/tokens/tokens.css` with vendor tarball fallback)
+ * and resolving the canonical dark-mode surface hex from the token sheet.
+ * @param {typeof import('../src/tokens/craft.ts')} craft
+ */
+export function buildSlopGateInput(craft) {
   const pkg = JSON.parse(readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const expandedTokensCss = expandCssImports(
+    path.join(SRC_DIR, 'tokens', 'arkhe-tokens.css'),
+    new Set(),
+    ROOT_DIR,
+  );
   const tokensCss = [
-    readFileSync(path.join(SRC_DIR, 'tokens', 'tokens.css'), 'utf8'),
-    readFileSync(path.join(SRC_DIR, 'tokens', 'arkhe-tokens.css'), 'utf8'),
+    expandedTokensCss,
     ':root { --surface: var(--arkhe-bg); --text-primary: var(--arkhe-on-surface); --brand: var(--arkhe-primary); --focus-ring: var(--arkhe-focus-ring); }',
   ].join('\n');
+
+  const canvasHexMatch = stripCssComments(tokensCss).match(
+    /--palette-arkhe-canvas\s*:\s*(#[0-9a-f]{3,8})\b/i,
+  );
+  const darkModeSurfaceHex = canvasHexMatch ? canvasHexMatch[1].toLowerCase() : '#09090b';
 
   const cssFiles = collectCssFiles(SRC_DIR)
     .filter((f) => {
@@ -360,7 +504,7 @@ async function runSlopGateCli(strict) {
     content: readFileSync(f, 'utf8'),
   }));
 
-  const input = {
+  return {
     commit: craft.SLOP_BASELINE.commit,
     buildOk: true,
     tokensCss,
@@ -375,7 +519,7 @@ async function runSlopGateCli(strict) {
       { label: 'anel de foco / canvas', ratio: 4.6, isLargeOrUi: true, theme: 'light' },
     ],
     darkModeHasToggle: true,
-    darkModeSurfaceHex: '#09090b',
+    darkModeSurfaceHex,
     darkModeHasNeonGlow: false,
     designMdJustifiesAiColor: false,
     surfaceRadiiBySurface: {
@@ -389,6 +533,11 @@ async function runSlopGateCli(strict) {
     doNotCreateList: craft.SLOP_DESIGN_SPEC_CONTRACT.doNotCreatePatterns,
     dependencies: Object.keys(pkg.dependencies ?? {}),
   };
+}
+
+async function runSlopGateCli(strict) {
+  const craft = await import('../src/tokens/craft.ts');
+  const input = buildSlopGateInput(craft);
 
   const result = craft.evaluateSlopRatchetGate(input, {
     mode: strict ? 'strict' : 'ratchet',
