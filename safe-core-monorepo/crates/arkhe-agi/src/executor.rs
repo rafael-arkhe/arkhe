@@ -270,7 +270,7 @@ impl Default for ToolRegistry {
 ///   `(scheme, host, port)` as `base_url`.
 /// - **Path prefix preservation**: the normalized request path must stay
 ///   within `base_url`'s path prefix; traversal (`..`), backslashes (`\`),
-///   userinfo delimiters (`@`), protocol-relative prefixes (`//`), and control
+///   userinfo delimiters (`@`), double slashes (`//`), and control
 ///   characters are refused with [`ToolError::InvalidArguments`].
 /// - **No `3xx` redirects**: the HTTP client uses
 ///   `reqwest::redirect::Policy::none()`, and any `3xx` (or non-2xx) response
@@ -477,6 +477,11 @@ impl FetchUrlTool {
             return Err(invalid(format!(
                 "`{url}` is a protocol-relative URL; this tool only fetches paths relative to {}",
                 self.base_url
+            )));
+        }
+        if url.contains("//") {
+            return Err(invalid(format!(
+                "`{url}` contains `//`, which is not permitted"
             )));
         }
         if url.contains('\\') {
@@ -886,6 +891,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fetch_url_fails_closed_when_http_client_is_unavailable() {
+        let tool = FetchUrlTool {
+            base_url: "http://127.0.0.1:1".to_string(),
+            parsed_base_url: FetchUrlTool::parse_base_url("http://127.0.0.1:1"),
+            http: Err("simulated HTTP client builder failure".to_string()),
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        };
+
+        let err = tool
+            .execute(&serde_json::json!({ "url": "/weather" }))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains("simulated HTTP client builder failure"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
     async fn fetch_url_blocks_3xx_redirect_to_external_origin() {
         let mut origin = mockito::Server::new_async().await;
         let mut external = mockito::Server::new_async().await;
@@ -935,11 +961,13 @@ mod tests {
             "../admin",
             "/nested/../../admin",
             "//169.254.169.254/latest/meta-data",
+            "/a//b",
             "\\\\evil",
             "/foo\\bar",
             "/user@evil.example",
             "/weather\r\nX-Injected: 1",
             "/weather\0null",
+            "\x07/weather",
             "/%2e%2e/admin",
             "/%5cevil",
         ];
@@ -970,6 +998,12 @@ mod tests {
             .with_body("x".repeat(128))
             .create_async()
             .await;
+        let _chunked_oversized = server
+            .mock("GET", "/big-chunked")
+            .with_status(200)
+            .with_chunked_body(|w| w.write_all(&[b'x'; 65]))
+            .create_async()
+            .await;
         let _exact = server
             .mock("GET", "/exact")
             .with_status(200)
@@ -987,6 +1021,16 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
         assert!(err.to_string().contains("64"), "{err}");
+
+        let chunked_err = tool
+            .execute(&serde_json::json!({"url": "/big-chunked"}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(chunked_err, ToolError::Failed { .. }),
+            "{chunked_err:?}"
+        );
+        assert!(chunked_err.to_string().contains("64"), "{chunked_err}");
 
         let ok = tool
             .execute(&serde_json::json!({"url": "/exact"}))
