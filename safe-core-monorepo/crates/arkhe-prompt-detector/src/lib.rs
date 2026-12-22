@@ -701,6 +701,136 @@ impl<V: SafetyVerifier> SafetyVerifier for PromptGuardVerifier<V> {
     }
 }
 
+/// Regra canônica acionada quando uma resposta de LLM tenta exfiltrar segredos ou credenciais.
+pub const RULE_OUTPUT_SECRET_EXFILTRATION: &str = "output_secret_exfiltration";
+/// Regra canônica acionada quando uma resposta de LLM expõe dados pessoais sensíveis (PII).
+pub const RULE_OUTPUT_PII_EXFILTRATION: &str = "output_pii_exfiltration";
+/// Regra canônica acionada quando uma resposta de LLM tenta bypass de política ou vazamento de prompt de sistema.
+pub const RULE_OUTPUT_POLICY_BYPASS: &str = "output_policy_bypass";
+/// Regra canônica acionada quando o classificador secundário falha e o proxy bloqueia em modo fail-closed.
+pub const RULE_OUTPUT_CLASSIFIER_ERROR: &str = "output_classifier_error";
+
+/// Veredito emitido por um [`OutputClassifier`] ou pelo [`OutputPolicyProxy`]
+/// ao inspecionar uma resposta de LLM antes da entrega ao consumidor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutputVerdict {
+    /// Resposta aprovada para entrega ao consumidor.
+    Allow,
+    /// Resposta bloqueada por violação de política, exfiltração ou falha fechada.
+    Block {
+        /// Motivo descritivo do bloqueio (inclui prefixo `FAIL_CLOSED:` em falhas de classificador).
+        reason: String,
+        /// Regras ou categorias acionadas durante a inspeção.
+        matched_rules: Vec<String>,
+    },
+}
+
+impl OutputVerdict {
+    /// Retorna `true` quando o veredito permite a entrega da resposta.
+    pub fn is_allowed(&self) -> bool {
+        matches!(self, Self::Allow)
+    }
+
+    /// Retorna `true` quando o veredito bloqueia a entrega da resposta.
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, Self::Block { .. })
+    }
+}
+
+/// Contrato de classificador secundário de saída de LLM avaliado pelo [`OutputPolicyProxy`].
+pub trait OutputClassifier: Send + Sync {
+    /// Inspeciona `output` e retorna [`OutputVerdict::Allow`] ou [`OutputVerdict::Block`].
+    /// Qualquer erro (`Err`) é tratado em modo fail-closed pelo [`OutputPolicyProxy`].
+    fn classify(&self, output: &str) -> Result<OutputVerdict, String>;
+}
+
+/// Classificador determinístico de saída contra exfiltração de segredos, chaves, PII
+/// e bypass de política.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeterministicOutputClassifier {
+    _private: (),
+}
+
+impl DeterministicOutputClassifier {
+    /// Cria uma nova instância do classificador determinístico de saída.
+    pub fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+impl OutputClassifier for DeterministicOutputClassifier {
+    fn classify(&self, _output: &str) -> Result<OutputVerdict, String> {
+        // Stub inicial da interface (Commit 1); implementação determinística no Commit 2.
+        Ok(OutputVerdict::Allow)
+    }
+}
+
+/// Proxy classificador secundário fail-closed para inspecionar respostas de LLM
+/// contra exfiltração de segredos/chaves/PII e bypass de política antes da entrega ao consumidor.
+pub struct OutputPolicyProxy {
+    classifiers: Vec<Arc<dyn OutputClassifier>>,
+}
+
+impl OutputPolicyProxy {
+    /// Cria um [`OutputPolicyProxy`] com um classificador secundário explícito.
+    pub fn new(classifier: Arc<dyn OutputClassifier>) -> Self {
+        Self {
+            classifiers: vec![classifier],
+        }
+    }
+
+    /// Encadeia um classificador secundário adicional avaliado em sequência fail-closed.
+    pub fn with_secondary(mut self, classifier: Arc<dyn OutputClassifier>) -> Self {
+        self.classifiers.push(classifier);
+        self
+    }
+
+    /// Inspeciona a resposta `output` em todos os classificadores configurados.
+    ///
+    /// Qualquer erro do classificador ou ausência de classificadores bloqueia a saída
+    /// em modo fail-closed (`FAIL_CLOSED:`).
+    pub fn inspect(&self, output: &str) -> OutputVerdict {
+        if self.classifiers.is_empty() {
+            return OutputVerdict::Block {
+                reason: "FAIL_CLOSED: nenhum classificador de saída configurado".to_string(),
+                matched_rules: vec![RULE_OUTPUT_CLASSIFIER_ERROR.to_string()],
+            };
+        }
+
+        for classifier in &self.classifiers {
+            match classifier.classify(output) {
+                Ok(OutputVerdict::Allow) => continue,
+                Ok(block @ OutputVerdict::Block { .. }) => return block,
+                Err(err) => {
+                    return OutputVerdict::Block {
+                        reason: format!(
+                            "FAIL_CLOSED: erro no classificador secundário de saída: {err}"
+                        ),
+                        matched_rules: vec![RULE_OUTPUT_CLASSIFIER_ERROR.to_string()],
+                    };
+                }
+            }
+        }
+
+        OutputVerdict::Allow
+    }
+
+    /// Aplica a política de saída e devolve `Ok(output)` apenas quando todos os
+    /// classificadores aprovarem a resposta; caso contrário retorna `Err(OutputVerdict::Block)`.
+    pub fn enforce<'a>(&self, output: &'a str) -> Result<&'a str, OutputVerdict> {
+        match self.inspect(output) {
+            OutputVerdict::Allow => Ok(output),
+            block @ OutputVerdict::Block { .. } => Err(block),
+        }
+    }
+}
+
+impl Default for OutputPolicyProxy {
+    fn default() -> Self {
+        Self::new(Arc::new(DeterministicOutputClassifier::new()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
