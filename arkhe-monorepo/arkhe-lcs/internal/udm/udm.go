@@ -130,17 +130,19 @@ const (
 	http2MaxDrainBytes              = 4096
 )
 
-// HTTP2TransportConfig defines immutable connection-pool settings applied to
-// the cloned http.Transport created by NewHTTP2. Non-positive values fall back
-// to safe defaults.
+// HTTP2TransportConfig define os parâmetros imutáveis do pool de conexões
+// aplicados ao http.Transport clonado criado por NewHTTP2. Valores não
+// positivos usam os padrões seguros.
 type HTTP2TransportConfig struct {
 	MaxIdleConns        int
 	MaxIdleConnsPerHost int
 	IdleConnTimeout     time.Duration
 }
 
-// HTTP2Client talks to a real UDM over 5G SBI (HTTP/2, TS 29.503). It uses the
-// standard library HTTP transport which negotiates HTTP/2 via ALPN on TLS.
+// HTTP2Client comunica-se com um UDM 5G real via SBI HTTP/2 (TS 29.503).
+// O *http.Client e o http.Transport configurados são imutáveis após a
+// construção: timeouts são aplicados por requisição via context.WithTimeout,
+// tornando a instância segura para uso concorrente sem mutação de estado.
 type HTTP2Client struct {
 	baseURL      string
 	apiKey       string
@@ -150,30 +152,34 @@ type HTTP2Client struct {
 	name         string
 }
 
-// HTTP2Option configures an HTTP2Client.
+// HTTP2Option configura um HTTP2Client.
 type HTTP2Option func(*HTTP2Client)
 
-// WithHTTP2Timeout sets the request timeout.
+// WithHTTP2Timeout define o timeout por requisição aplicado via
+// context.WithTimeout, sem mutar o *http.Client subjacente.
 func WithHTTP2Timeout(d time.Duration) HTTP2Option {
 	return func(c *HTTP2Client) { c.timeout = d }
 }
 
-// WithHTTP2APIKey sets an API key header for the SBI northbound.
+// WithHTTP2APIKey define o cabeçalho de chave de API para a interface SBI northbound.
 func WithHTTP2APIKey(k string) HTTP2Option {
 	return func(c *HTTP2Client) { c.apiKey = k }
 }
 
-// WithHTTP2Client overrides the underlying *http.Client.
+// WithHTTP2Client substitui o *http.Client subjacente. A instância fornecida
+// não é mutada pelas chamadas do HTTP2Client.
 func WithHTTP2Client(hc *http.Client) HTTP2Option {
 	return func(c *HTTP2Client) { c.hc = hc }
 }
 
-// WithHTTP2TransportConfig overrides the connection-pool settings used when
-// NewHTTP2 builds its cloned *http.Transport.
+// WithHTTP2TransportConfig sobrescreve os parâmetros de pool de conexões usados
+// quando NewHTTP2 constrói seu *http.Transport clonado.
 func WithHTTP2TransportConfig(cfg HTTP2TransportConfig) HTTP2Option {
 	return func(c *HTTP2Client) { c.transportCfg = cfg }
 }
 
+// newHTTP2Transport clona http.DefaultTransport com parâmetros de pool e
+// suporte a HTTP/2 adequados para chamadas SBI concorrentes com keep-alive.
 func newHTTP2Transport(cfg HTTP2TransportConfig) *http.Transport {
 	var tr *http.Transport
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
@@ -200,23 +206,8 @@ func newHTTP2Transport(cfg HTTP2TransportConfig) *http.Transport {
 	return tr
 }
 
-func (c *HTTP2Client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if c.timeout > 0 {
-		return context.WithTimeout(ctx, c.timeout)
-	}
-	return ctx, func() {}
-}
-
-func drainAndClose(body io.ReadCloser) {
-	if body == nil {
-		return
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(body, http2MaxDrainBytes))
-	_ = body.Close()
-}
-
-// NewHTTP2 returns an SBI client for the given base URL (e.g.
-// "https://udm.example.net:80").
+// NewHTTP2 retorna um cliente SBI para a URL base informada (ex.:
+// "https://udm.example.net:80") com http.Transport clonado e timeout imutável.
 func NewHTTP2(baseURL string, opts ...HTTP2Option) *HTTP2Client {
 	c := &HTTP2Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
@@ -239,6 +230,34 @@ func NewHTTP2(baseURL string, opts ...HTTP2Option) *HTTP2Client {
 		}
 	}
 	return c
+}
+
+// httpClient retorna o *http.Client configurado (ou http.DefaultClient como
+// fallback somente leitura) sem alterar seus campos.
+func (c *HTTP2Client) httpClient() *http.Client {
+	if c.hc != nil {
+		return c.hc
+	}
+	return http.DefaultClient
+}
+
+// withRequestTimeout aplica c.timeout ao contexto da requisição via
+// context.WithTimeout sem mutar c.hc.Timeout.
+func (c *HTTP2Client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.timeout > 0 {
+		return context.WithTimeout(ctx, c.timeout)
+	}
+	return ctx, func() {}
+}
+
+// drainAndClose drena de forma limitada o corpo da resposta antes de fechá-lo,
+// permitindo o reuso de conexões keep-alive sem risco de leitura ilimitada.
+func drainAndClose(body io.ReadCloser) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, http2MaxDrainBytes))
+	_ = body.Close()
 }
 
 // Name reports "udm-http2".
@@ -272,11 +291,7 @@ func (c *HTTP2Client) GetSubscriberData(ctx context.Context, imsi string) (Subsc
 	if c.apiKey != "" {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
-	hc := c.hc
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return SubscriberData{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
@@ -317,11 +332,7 @@ func (c *HTTP2Client) AuthenticationInformation(ctx context.Context, imsi, snNam
 	if c.apiKey != "" {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
-	hc := c.hc
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
