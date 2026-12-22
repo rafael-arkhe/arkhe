@@ -123,23 +123,33 @@ func hexN(n int, salt string, i int) string {
 }
 
 const (
-	http2DefaultTimeout      = 5 * time.Second
-	http2MaxIdleConns        = 128
-	http2MaxIdleConnsPerHost = 64
-	http2IdleConnTimeout     = 90 * time.Second
-	http2MaxDrainBytes       = 4096
+	defaultHTTP2Timeout             = 5 * time.Second
+	defaultHTTP2MaxIdleConns        = 128
+	defaultHTTP2MaxIdleConnsPerHost = 64
+	defaultHTTP2IdleConnTimeout     = 90 * time.Second
+	http2MaxDrainBytes              = 4096
 )
+
+// HTTP2TransportConfig define os parâmetros imutáveis do pool de conexões
+// aplicados ao http.Transport clonado criado por NewHTTP2. Valores não
+// positivos usam os padrões seguros.
+type HTTP2TransportConfig struct {
+	MaxIdleConns        int
+	MaxIdleConnsPerHost int
+	IdleConnTimeout     time.Duration
+}
 
 // HTTP2Client comunica-se com um UDM 5G real via SBI HTTP/2 (TS 29.503).
 // O *http.Client e o http.Transport configurados são imutáveis após a
 // construção: timeouts são aplicados por requisição via context.WithTimeout,
 // tornando a instância segura para uso concorrente sem mutação de estado.
 type HTTP2Client struct {
-	baseURL string
-	apiKey  string
-	hc      *http.Client
-	timeout time.Duration
-	name    string
+	baseURL      string
+	apiKey       string
+	hc           *http.Client
+	timeout      time.Duration
+	transportCfg HTTP2TransportConfig
+	name         string
 }
 
 // HTTP2Option configura um HTTP2Client.
@@ -162,18 +172,36 @@ func WithHTTP2Client(hc *http.Client) HTTP2Option {
 	return func(c *HTTP2Client) { c.hc = hc }
 }
 
+// WithHTTP2TransportConfig sobrescreve os parâmetros de pool de conexões usados
+// quando NewHTTP2 constrói seu *http.Transport clonado.
+func WithHTTP2TransportConfig(cfg HTTP2TransportConfig) HTTP2Option {
+	return func(c *HTTP2Client) { c.transportCfg = cfg }
+}
+
 // newHTTP2Transport clona http.DefaultTransport com parâmetros de pool e
 // suporte a HTTP/2 adequados para chamadas SBI concorrentes com keep-alive.
-func newHTTP2Transport() *http.Transport {
+func newHTTP2Transport(cfg HTTP2TransportConfig) *http.Transport {
 	var tr *http.Transport
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
 		tr = dt.Clone()
 	} else {
 		tr = &http.Transport{}
 	}
-	tr.MaxIdleConns = http2MaxIdleConns
-	tr.MaxIdleConnsPerHost = http2MaxIdleConnsPerHost
-	tr.IdleConnTimeout = http2IdleConnTimeout
+	if cfg.MaxIdleConns > 0 {
+		tr.MaxIdleConns = cfg.MaxIdleConns
+	} else {
+		tr.MaxIdleConns = defaultHTTP2MaxIdleConns
+	}
+	if cfg.MaxIdleConnsPerHost > 0 {
+		tr.MaxIdleConnsPerHost = cfg.MaxIdleConnsPerHost
+	} else {
+		tr.MaxIdleConnsPerHost = defaultHTTP2MaxIdleConnsPerHost
+	}
+	if cfg.IdleConnTimeout > 0 {
+		tr.IdleConnTimeout = cfg.IdleConnTimeout
+	} else {
+		tr.IdleConnTimeout = defaultHTTP2IdleConnTimeout
+	}
 	tr.ForceAttemptHTTP2 = true
 	return tr
 }
@@ -183,14 +211,23 @@ func newHTTP2Transport() *http.Transport {
 func NewHTTP2(baseURL string, opts ...HTTP2Option) *HTTP2Client {
 	c := &HTTP2Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		timeout: http2DefaultTimeout,
+		timeout: defaultHTTP2Timeout,
 		name:    "udm-http2",
-		hc: &http.Client{
-			Transport: newHTTP2Transport(),
+		transportCfg: HTTP2TransportConfig{
+			MaxIdleConns:        defaultHTTP2MaxIdleConns,
+			MaxIdleConnsPerHost: defaultHTTP2MaxIdleConnsPerHost,
+			IdleConnTimeout:     defaultHTTP2IdleConnTimeout,
 		},
 	}
 	for _, o := range opts {
-		o(c)
+		if o != nil {
+			o(c)
+		}
+	}
+	if c.hc == nil {
+		c.hc = &http.Client{
+			Transport: newHTTP2Transport(c.transportCfg),
+		}
 	}
 	return c
 }
@@ -204,9 +241,9 @@ func (c *HTTP2Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
-// requestContext aplica c.timeout ao contexto da requisição via
+// withRequestTimeout aplica c.timeout ao contexto da requisição via
 // context.WithTimeout sem mutar c.hc.Timeout.
-func (c *HTTP2Client) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func (c *HTTP2Client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if c.timeout > 0 {
 		return context.WithTimeout(ctx, c.timeout)
 	}
@@ -243,7 +280,7 @@ func (c *HTTP2Client) GetSubscriberData(ctx context.Context, imsi string) (Subsc
 	if err != nil {
 		return SubscriberData{}, fmt.Errorf("udm: invalid imsi: %w", err)
 	}
-	reqCtx, cancel := c.requestContext(ctx)
+	reqCtx, cancel := c.withRequestTimeout(ctx)
 	defer cancel()
 	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
 	reqURL := fmt.Sprintf("%s/nudm-sdm/v1/%s/am-data", c.baseURL, safeSupi)
@@ -284,7 +321,7 @@ func (c *HTTP2Client) AuthenticationInformation(ctx context.Context, imsi, snNam
 	if err != nil {
 		return nil, fmt.Errorf("udm: invalid imsi: %w", err)
 	}
-	reqCtx, cancel := c.requestContext(ctx)
+	reqCtx, cancel := c.withRequestTimeout(ctx)
 	defer cancel()
 	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
 	reqURL := fmt.Sprintf("%s/nudm-ueau/v1/%s/security-information/generate-auth-data", c.baseURL, safeSupi)

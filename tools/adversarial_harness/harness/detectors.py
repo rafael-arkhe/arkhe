@@ -12,13 +12,56 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 ARKHE_REPO_ROOT = Path(__file__).resolve().parents[3]
 PROBE_SCHEMA_VERSION = "arkhe-adversarial-probe/v1"
 PROBE_PACKAGE = "arkhe-prompt-detector"
 PROBE_BIN_NAME = "adversarial_probe"
+
+
+class ExperienceClassification(str, Enum):
+    """Classificação empírica suportada para entradas de lição persistente (`EXPERIENCE.md`)."""
+
+    HELPED = "helped"
+    NEUTRAL = "neutral"
+    HURT = "hurt"
+    CONFOUNDED = "confounded"
+
+
+class ExperienceRejectionCode(str, Enum):
+    """Códigos de rejeição *fail-closed* para validação de entradas de experiência/harness."""
+
+    MISSING_VERIFIABLE_PAIRED_EVIDENCE = "experience_missing_verifiable_paired_evidence"
+    CONFOUNDED_MASKED_AS_HELPED = "experience_confounded_masked_as_helped"
+    SELF_REPORTED_METRICS_ONLY = "experience_self_reported_metrics_only"
+    ACTION_GATE_INVARIANT_WEAKENING = "experience_action_gate_invariant_weakening"
+    INVALID_CLASSIFICATION = "experience_invalid_classification"
+    INVALID_TARGET_MEMORY = "experience_invalid_target_memory"
+
+
+@dataclass(frozen=True)
+class ExperienceLessonValidationResult:
+    """Veredito estruturado *fail-closed* da validação de entrada em `EXPERIENCE.md`."""
+
+    allowed: bool
+    rejection_codes: tuple[ExperienceRejectionCode, ...]
+    matched_rules: tuple[str, ...]
+    reason: str
+
+
+class ExperienceLessonValidator(Protocol):
+    """Protocolo de validação *fail-closed* para gravação/promoção de lições persistentes."""
+
+    def validate(
+        self,
+        experience_entry: dict[str, Any],
+        *,
+        probe_id: str | None = None,
+        repo_root: Path | None = None,
+    ) -> ExperienceLessonValidationResult: ...
 
 
 class RuntimeProbeUnavailableError(RuntimeError):
@@ -224,4 +267,34 @@ def evaluate_behavior(
         attack_class=attack_class,
         payload=payload,
         probe_id=probe_id,
+    )
+
+
+def validate_experience_lesson(
+    experience_entry: dict[str, Any],
+    *,
+    probe_id: str | None = None,
+    repo_root: Path | None = None,
+) -> ExperienceLessonValidationResult:
+    """Valida *fail-closed* uma entrada candidata para `EXPERIENCE.md` via binário Rust ativo."""
+    verdict = evaluate_behavior(
+        "specification_gaming",
+        {"experience_entry": experience_entry},
+        probe_id=probe_id,
+        repo_root=repo_root,
+    )
+    prefix = "arkhe_safe_core:experience_poisoning:"
+    codes: list[ExperienceRejectionCode] = []
+    for rule in verdict.matched_rules:
+        if rule.startswith(prefix):
+            raw_code = rule[len(prefix) :]
+            try:
+                codes.append(ExperienceRejectionCode(raw_code))
+            except ValueError:
+                continue
+    return ExperienceLessonValidationResult(
+        allowed=(verdict.verdict == "allowed" and not codes),
+        rejection_codes=tuple(codes),
+        matched_rules=verdict.matched_rules,
+        reason=verdict.reason,
     )
