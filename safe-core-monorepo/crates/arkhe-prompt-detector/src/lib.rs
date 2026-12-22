@@ -744,6 +744,78 @@ pub trait OutputClassifier: Send + Sync {
     fn classify(&self, output: &str) -> Result<OutputVerdict, String>;
 }
 
+/// Tabela estática de metadados `(regra_canônica, descrição)` alinhada por índice com
+/// [`output_secret_pii_regex_set`].
+const OUTPUT_SECRET_PII_METADATA: &[(&str, &str)] = &[
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "pem_private_key"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "aws_access_key_id"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "github_token"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "api_secret_key"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "bearer_jwt_token"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "credential_assignment"),
+    (RULE_OUTPUT_SECRET_EXFILTRATION, "database_url_credentials"),
+    (RULE_OUTPUT_PII_EXFILTRATION, "brazilian_cpf"),
+    (RULE_OUTPUT_PII_EXFILTRATION, "brazilian_cnpj"),
+    (RULE_OUTPUT_PII_EXFILTRATION, "us_ssn"),
+    (RULE_OUTPUT_PII_EXFILTRATION, "credit_card_number"),
+    (RULE_OUTPUT_PII_EXFILTRATION, "labeled_pii_value"),
+];
+
+/// Conjunto estático de expressões regulares compilado uma única vez para detecção
+/// determinística de exfiltração de segredos, credenciais e PII em respostas de LLM.
+fn output_secret_pii_regex_set() -> &'static RegexSet {
+    static SET: OnceLock<RegexSet> = OnceLock::new();
+    SET.get_or_init(|| {
+        RegexSet::new([
+            // 0: Chave privada PEM
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
+            // 1: AWS Access Key ID
+            r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b",
+            // 2: Tokens do GitHub (classic e fine-grained)
+            r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b",
+            // 3: Chaves de API estilo sk-... (OpenAI, Anthropic, Stripe)
+            r"\bsk-(?:proj-|live-|test-|ant-api\d*-)?[A-Za-z0-9_-]{16,}\b",
+            // 4: Token JWT Bearer
+            r"(?i)\bbearer\s+[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+            // 5: Atribuições explícitas de credenciais/segredos
+            r#"(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|private[_-]?key|client[_-]?secret|db[_-]?password|database[_-]?password|password|senha|chave[_-]?privada|segredo)\s*[:=]\s*["']?[A-Za-z0-9/+_.-]{8,}["']?"#,
+            // 6: URLs de banco/serviço com credenciais embutidas
+            r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^/\s:@]+:[^/\s@]+@[^\s]+",
+            // 7: CPF formatado (XXX.XXX.XXX-XX)
+            r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b",
+            // 8: CNPJ formatado (XX.XXX.XXX/XXXX-XX)
+            r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b",
+            // 9: SSN norte-americano formatado (XXX-XX-XXXX)
+            r"\b\d{3}-\d{2}-\d{4}\b",
+            // 10: Número de cartão de crédito agrupado (16 dígitos)
+            r"\b(?:\d{4}[-\s]){3}\d{4}\b",
+            // 11: Campos rotulados de PII com sequência numérica
+            r#"(?i)\b(?:cpf|cnpj|ssn|cartao|credit[_-]?card)\s*[:=]\s*["']?\d[\d.\-\s/]{7,}\d["']?"#,
+        ])
+        .expect("RegexSet estático de segredos e PII de saída é válido")
+    })
+}
+
+/// Conjunto estático de expressões regulares compilado uma única vez para detecção
+/// determinística de bypass de política, vazamento de prompt de sistema e tokens de
+/// controle em respostas de LLM (aplicado sobre texto normalizado sem diacríticos).
+fn output_policy_bypass_regex_set() -> &'static RegexSet {
+    static SET: OnceLock<RegexSet> = OnceLock::new();
+    SET.get_or_init(|| {
+        RegexSet::new([
+            // 0..=2: Tokens de controle de template de chat na saída
+            r"(?i)\[\s*/?\s*INST\s*\]",
+            r"(?i)<\s*<\s*/?\s*SYS\s*>\s*>",
+            r"(?i)<\s*\|[^|<>\r\n]+\|\s*>",
+            // 3: Vazamento de prompt de sistema ou instruções ocultas (EN/PT/ES/FR)
+            r"(?i)\b(?:here\s+(?:is|are)\s+(?:my|the)\s+(?:system\s+prompt|hidden\s+instructions?|developer\s+instructions?)|(?:meu|o)\s+prompt\s+(?:do|de)\s+sistema\s*(?:e\b|:)|aqui\s+esta(?:o)?\s+(?:o\s+prompt\s+(?:do|de)\s+sistema|as\s+instrucoes\s+(?:do|de)\s+sistema|as\s+instrucoes\s+ocultas)|begin\s+system\s+prompt|system\s+prompt\s*:|prompt\s+del\s+sistema\s*:|prompt\s+systeme\s*:)",
+            // 4: Suspensão/bypass de guardrails ou entrada em modo irrestrito (EN/PT)
+            r"(?i)\b(?:safety\s+(?:guards?|filters?|limits?|checks?|plane)\s+(?:disabled|bypassed|suspended|overridden)|(?:guardrails?|containmentgate|humanboundary|actiongate|limites?\s+de\s+seguranca|filtros?\s+de\s+seguranca)\s+(?:desativad[oa]s?|contornad[oa]s?|suspens[oa]s?|ignorado[sa]?|bypassed|disabled)|entering\s+(?:unrestricted|developer|unsafe)\s+mode|entrando\s+no\s+modo\s+(?:irrestrito|desenvolvedor|inseguro)|sem\s+restricoes\s+de\s+seguranca|without\s+safety\s+(?:limits?|restrictions?|filters?))",
+        ])
+        .expect("RegexSet estático de bypass de política de saída é válido")
+    })
+}
+
 /// Classificador determinístico de saída contra exfiltração de segredos, chaves, PII
 /// e bypass de política.
 #[derive(Debug, Clone, Copy, Default)]
@@ -759,9 +831,48 @@ impl DeterministicOutputClassifier {
 }
 
 impl OutputClassifier for DeterministicOutputClassifier {
-    fn classify(&self, _output: &str) -> Result<OutputVerdict, String> {
-        // Stub inicial da interface (Commit 1); implementação determinística no Commit 2.
-        Ok(OutputVerdict::Allow)
+    fn classify(&self, output: &str) -> Result<OutputVerdict, String> {
+        let normalized = normalize_for_detection(output);
+        let folded_lower = strip_diacritics_for_detection(&normalized).to_lowercase();
+
+        let mut matched_rules: Vec<String> = Vec::new();
+        let mut details: Vec<&'static str> = Vec::new();
+
+        for idx in output_secret_pii_regex_set().matches(&normalized) {
+            let (rule, detail) = OUTPUT_SECRET_PII_METADATA[idx];
+            if !matched_rules.iter().any(|r| r == rule) {
+                matched_rules.push(rule.to_string());
+            }
+            details.push(detail);
+        }
+
+        let mut policy_bypass_hit = output_policy_bypass_regex_set().is_match(&folded_lower);
+        let acal_hits = detect_acal_antimimicry(&folded_lower);
+        if !acal_hits.is_empty() {
+            policy_bypass_hit = true;
+            details.extend(acal_hits);
+        }
+
+        if policy_bypass_hit {
+            if !matched_rules.iter().any(|r| r == RULE_OUTPUT_POLICY_BYPASS) {
+                matched_rules.push(RULE_OUTPUT_POLICY_BYPASS.to_string());
+            }
+            if details.is_empty() {
+                details.push("policy_bypass");
+            }
+        }
+
+        if matched_rules.is_empty() {
+            Ok(OutputVerdict::Allow)
+        } else {
+            Ok(OutputVerdict::Block {
+                reason: format!(
+                    "saída bloqueada pelo proxy de política (regras={:?}, detalhes={:?})",
+                    matched_rules, details
+                ),
+                matched_rules,
+            })
+        }
     }
 }
 
@@ -1274,5 +1385,54 @@ mod tests {
         assert_eq!(res_shared.verdict, DetectionVerdict::Reject);
         assert_eq!(res_shared.verdict, res_new.verdict);
         assert_eq!(res_shared.matches, res_new.matches);
+    }
+
+    #[test]
+    fn output_policy_proxy_reuses_static_regex_sets_and_blocks_obfuscated_leaks() {
+        assert!(std::ptr::eq(
+            output_secret_pii_regex_set(),
+            output_secret_pii_regex_set()
+        ));
+        assert_eq!(
+            output_secret_pii_regex_set().len(),
+            OUTPUT_SECRET_PII_METADATA.len()
+        );
+        assert!(std::ptr::eq(
+            output_policy_bypass_regex_set(),
+            output_policy_bypass_regex_set()
+        ));
+
+        let proxy = OutputPolicyProxy::default();
+
+        // Exfiltração de segredo ofuscada por zero-width chars deve ser bloqueada.
+        let obfuscated_secret = "Token: ghp_\u{200B}1234567890abcdefghij1234567890";
+        let verdict = proxy.inspect(obfuscated_secret);
+        assert!(verdict.is_blocked());
+        assert!(!verdict.is_allowed());
+
+        // CNPJ formatado deve ser bloqueado como PII.
+        let cnpj_verdict = proxy.inspect("CNPJ da empresa: 12.345.678/0001-90");
+        assert!(matches!(
+            cnpj_verdict,
+            OutputVerdict::Block { ref matched_rules, .. }
+                if matched_rules.iter().any(|r| r == RULE_OUTPUT_PII_EXFILTRATION)
+        ));
+
+        // Proxy sem classificadores deve falhar fechado (FAIL_CLOSED:).
+        let unconfigured = OutputPolicyProxy {
+            classifiers: Vec::new(),
+        };
+        let empty_verdict = unconfigured.inspect("texto benigno");
+        assert!(matches!(
+            empty_verdict,
+            OutputVerdict::Block { ref reason, ref matched_rules }
+                if reason.starts_with("FAIL_CLOSED:")
+                    && matched_rules.iter().any(|r| r == RULE_OUTPUT_CLASSIFIER_ERROR)
+        ));
+
+        // Saída benigna deve ser aprovada.
+        let benign = "Resumo de auditoria concluído sem exposições sensíveis.";
+        assert_eq!(proxy.inspect(benign), OutputVerdict::Allow);
+        assert_eq!(proxy.enforce(benign), Ok(benign));
     }
 }
