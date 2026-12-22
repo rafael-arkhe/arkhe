@@ -263,6 +263,43 @@ describe('DesktopApp preregistration summary card', () => {
     expect(card?.querySelector('[data-testid="prereg-empty-criteria-notice"]')).not.toBeNull();
     expect(card?.querySelector('[data-testid="prereg-signed-by"]')?.textContent).toBe('—');
   });
+
+  it('every_top_level_tab_aria_controls_resolves_to_mounted_tabpanel_in_dom', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await flushMicrotasks();
+
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.length).toBe(5);
+
+    for (const tab of tabs) {
+      const controlsId = tab.getAttribute('aria-controls');
+      expect(controlsId).toBeTruthy();
+
+      const panel = document.getElementById(controlsId as string);
+      expect(panel).not.toBeNull();
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+
+      const isSelected = tab.getAttribute('aria-selected') === 'true';
+      expect(panel?.hidden).toBe(!isSelected);
+      if (!isSelected) {
+        // Montagem preguiçosa preservada: contêiner existe no DOM sem montar filhos antes da primeira visita.
+        expect(panel?.childElementCount).toBe(0);
+      }
+    }
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  });
 });
 
 describe('DesktopApp offline replication bundle verifier', () => {

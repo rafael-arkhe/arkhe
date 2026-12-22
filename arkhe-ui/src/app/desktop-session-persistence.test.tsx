@@ -281,11 +281,11 @@ describe('DesktopApp tab-switch session persistence', () => {
     click(container.querySelector('[data-testid="btn-check-updates"]') as HTMLElement);
     expect(mocks.checkForUpdate).toHaveBeenCalledTimes(1);
 
-    // Switch away to OVB while check is active -> updates DOM unmounts
+    // Switch away to OVB while check is active -> updates panel hides while preserving aria-controls
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('[data-testid="updates-panel"]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
-    // Resolve check while unmounted
+    // Resolve check while hidden
     await act(async () => {
       resolveCheck({ kind: 'available', update: SAMPLE_UPDATE });
       await Promise.resolve();
@@ -308,9 +308,9 @@ describe('DesktopApp tab-switch session persistence', () => {
       '25%',
     );
 
-    // Switch to OVB -> updates DOM unmounts, then resolve install while unmounted
+    // Switch to OVB -> updates panel hides, then resolve install while hidden
     click(ovbTab as HTMLElement);
-    expect(container.querySelector('[data-testid="updates-panel"]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-updates')?.hidden).toBe(true);
 
     await act(async () => {
       emitProgress?.({ phase: 'finished', downloaded: 1024, total: 1024 });
@@ -365,16 +365,16 @@ describe('DesktopApp tab-switch session persistence', () => {
     const activeWorkerCount = ControlledFakeWorker.instances.length;
     expect(activeWorkerCount).toBeGreaterThan(0);
 
-    // Switch to legacy-json while batch workers are active -> ovb DOM unmounts, workers stay alive
+    // Switch to legacy-json while batch workers are active -> ovb panel hides, workers stay alive
     const legacyTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="nav-tab-legacy-json"]',
     );
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     click(legacyTab as HTMLElement);
-    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-ovb')?.hidden).toBe(true);
     expect(ControlledFakeWorker.terminatedCount).toBe(0);
 
-    // Drain all pending worker jobs while OvbVerifierPanel is unmounted
+    // Drain all pending worker jobs while OvbVerifierPanel is hidden
     await waitForCondition(() => {
       while (ControlledFakeWorker.pendingJobs.length > 0) {
         const job = ControlledFakeWorker.pendingJobs.shift();
@@ -421,7 +421,12 @@ describe('DesktopApp tab-switch session persistence', () => {
     const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     click(legacyTab as HTMLElement);
 
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    await waitForCondition(
+      () => container.querySelector('#desktop-shell-panel-legacy-json input[type="file"]') !== null,
+    );
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '#desktop-shell-panel-legacy-json input[type="file"]',
+    );
     expect(fileInput).not.toBeNull();
     const customAttestation = JSON.stringify({
       payload_sha256_hex: 'dd'.repeat(32),
@@ -455,9 +460,11 @@ describe('DesktopApp tab-switch session persistence', () => {
       () => container.querySelector('[data-testid="legacy-attestation-report"]') !== null,
     );
 
-    // Switch to gguf -> legacy DOM unmounts
+    // Switch to gguf -> legacy panel hides while preserving aria-controls
     click(ggufTab as HTMLElement);
-    expect(container.querySelector('form.app-chamber__form')).toBeNull();
+    expect(container.querySelector<HTMLElement>('#desktop-shell-panel-legacy-json')?.hidden).toBe(
+      true,
+    );
 
     // Return to legacy-json -> inputs, attached files, and report are restored
     click(legacyTab as HTMLElement);
