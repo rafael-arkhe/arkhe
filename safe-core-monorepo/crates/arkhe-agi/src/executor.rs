@@ -48,6 +48,13 @@ use thiserror::Error;
 /// seconds is longer than any fetch worth blocking a conversation on.
 pub const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Maximum number of bytes [`FetchUrlTool`] will read from a single HTTP
+/// response body before failing closed.
+///
+/// Bounding response reads prevents an untrusted or misbehaving upstream from
+/// exhausting process memory while a turn is waiting on a tool call.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
 /// One capability the coordinator can advertise and dispatch to.
 ///
 /// Object-safe, `Send + Sync + 'static`, and async by way of `async-trait`:
@@ -259,9 +266,20 @@ impl Default for ToolRegistry {
 ///
 /// The base URL is the tool's whole authority: the argument is concatenated
 /// onto it, never parsed as a URL of its own, so a call can only ever reach
-/// the origin the tool was constructed with. An argument that looks absolute
-/// (it contains `://`) is refused with [`ToolError::InvalidArguments`]
-/// instead of being concatenated into a URL that would not parse.
+/// the origin the tool was constructed with. The tool enforces the following
+/// fail-closed invariants:
+///
+/// - Arguments that look absolute (`://`), contain path traversal (`..`),
+///   double slashes (`//`), backslashes (`\`), or control characters are
+///   refused with [`ToolError::InvalidArguments`].
+/// - HTTP `3xx` redirects are never followed (`reqwest::redirect::Policy::none()`)
+///   and fail closed as non-2xx responses, preventing cross-origin redirect
+///   pivots.
+/// - Response bodies are read incrementally in chunks up to
+///   [`DEFAULT_MAX_RESPONSE_BYTES`] and fail closed if the limit is exceeded.
+/// - If constructing the underlying HTTP client fails, calls fail closed in
+///   [`Tool::execute`] rather than falling back to an unconfigured default
+///   client.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -317,11 +335,10 @@ impl FetchUrlTool {
     /// The same, with an explicit per-request timeout.
     ///
     /// Exists so a test need not wait out the default, and so a caller
-    /// fetching something knowingly slow can say so. If the underlying
-    /// client rejects the configuration, the timeout is dropped and a
-    /// default client is used: this is a constructor that cannot return an
-    /// error, and a misconfigured TLS backend is not a reason to panic
-    /// inside it.
+    /// fetching something knowingly slow can say so. Redirects are disabled
+    /// (`Policy::none()`), and if the underlying client builder rejects the
+    /// configuration, the error is stored so [`Tool::execute`] fails closed
+    /// instead of falling back to an unconfigured default client.
     pub fn with_timeout(url: impl Into<String>, timeout: Duration) -> Self {
         let http = reqwest::Client::builder()
             .timeout(timeout)
