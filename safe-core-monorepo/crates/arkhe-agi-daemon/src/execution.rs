@@ -4,6 +4,7 @@
 //! verificação criptográfica dos digests canônicos dos argumentos atestados no recibo TEE.
 //! Não duplica nenhum journal transacional estilo `PgDispatchJournal`.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -102,6 +103,55 @@ pub struct HttpArkheChainAdapter {
     max_response_bytes: usize,
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let trimmed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn validate_chain_endpoint(raw: &str) -> Result<reqwest::Url, DaemonError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(DaemonError::InvalidRequest(
+            "endpoint do arkhe-chain não pode ser vazio".to_string(),
+        ));
+    }
+
+    let url = reqwest::Url::parse(trimmed).map_err(|e| {
+        DaemonError::InvalidRequest(format!(
+            "endpoint do arkhe-chain inválido ('{trimmed}'): {e}"
+        ))
+    })?;
+
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(DaemonError::InvalidRequest(
+            "endpoint do arkhe-chain não pode conter credenciais embutidas na URL".to_string(),
+        ));
+    }
+
+    let host = url.host_str().ok_or_else(|| {
+        DaemonError::InvalidRequest(format!(
+            "endpoint do arkhe-chain sem host explícito ('{trimmed}')"
+        ))
+    })?;
+
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" if is_loopback_host(host) => Ok(url),
+        "http" => Err(DaemonError::InvalidRequest(format!(
+            "endpoint do arkhe-chain deve usar HTTPS para destinos não-loopback (host '{host}' rejeitado)"
+        ))),
+        scheme => Err(DaemonError::InvalidRequest(format!(
+            "esquema '{scheme}' não permitido para endpoint do arkhe-chain (use https ou http em loopback)"
+        ))),
+    }
+}
+
 impl HttpArkheChainAdapter {
     /// Cria um adaptador apontando para a rota governada do `arkhe-chain`
     /// usando os limites padrão [`DEFAULT_CHAIN_DISPATCH_TIMEOUT`] e
@@ -121,10 +171,34 @@ impl HttpArkheChainAdapter {
         timeout: Duration,
         max_response_bytes: usize,
     ) -> Result<Self, DaemonError> {
-        let _ = timeout;
+        if timeout.is_zero() {
+            return Err(DaemonError::InvalidRequest(
+                "timeout do adaptador arkhe-chain deve ser maior que zero".to_string(),
+            ));
+        }
+        if max_response_bytes == 0 {
+            return Err(DaemonError::InvalidRequest(
+                "limite máximo de bytes da resposta do arkhe-chain deve ser maior que zero"
+                    .to_string(),
+            ));
+        }
+
+        let raw_endpoint = endpoint.into();
+        let validated_url = validate_chain_endpoint(&raw_endpoint)?;
+
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| {
+                DaemonError::Execution(format!(
+                    "falha ao inicializar cliente HTTP endurecido para arkhe-chain: {e}"
+                ))
+            })?;
+
         Ok(Self {
-            endpoint: endpoint.into(),
-            client: reqwest::Client::new(),
+            endpoint: validated_url.to_string(),
+            client,
             max_response_bytes,
         })
     }
@@ -141,7 +215,7 @@ impl ArkheChainAdapter for HttpArkheChainAdapter {
         &self,
         dispatch: ExternalChainDispatch,
     ) -> Result<ToolExecutionOutcome, DaemonError> {
-        let resp = self
+        let mut resp = self
             .client
             .post(&self.endpoint)
             .json(&dispatch)
@@ -154,6 +228,13 @@ impl ArkheChainAdapter for HttpArkheChainAdapter {
                 ))
             })?;
 
+        if resp.status().is_redirection() {
+            return Err(DaemonError::Execution(format!(
+                "arkhe-chain retornou redirecionamento HTTP {} bloqueado (fail-closed)",
+                resp.status()
+            )));
+        }
+
         if !resp.status().is_success() {
             return Err(DaemonError::Execution(format!(
                 "arkhe-chain rejeitou encaminhamento governado com HTTP {}",
@@ -161,7 +242,37 @@ impl ArkheChainAdapter for HttpArkheChainAdapter {
             )));
         }
 
-        let body = resp.text().await.unwrap_or_default();
+        if let Some(content_length) = resp.content_length() {
+            if content_length > self.max_response_bytes as u64 {
+                return Err(DaemonError::Execution(format!(
+                    "corpo da resposta do arkhe-chain excede o limite máximo de {} bytes (Content-Length: {content_length})",
+                    self.max_response_bytes
+                )));
+            }
+        }
+
+        let mut body_bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| {
+            DaemonError::Execution(format!(
+                "falha ao ler corpo da resposta do arkhe-chain '{}': {e}",
+                self.endpoint
+            ))
+        })? {
+            if body_bytes.len().saturating_add(chunk.len()) > self.max_response_bytes {
+                return Err(DaemonError::Execution(format!(
+                    "corpo da resposta do arkhe-chain excedeu o limite máximo de {} bytes",
+                    self.max_response_bytes
+                )));
+            }
+            body_bytes.extend_from_slice(&chunk);
+        }
+
+        let body = String::from_utf8(body_bytes).map_err(|e| {
+            DaemonError::Execution(format!(
+                "corpo da resposta do arkhe-chain contém UTF-8 inválido: {e}"
+            ))
+        })?;
+
         Ok(ToolExecutionOutcome {
             tool_name: dispatch.tool.name,
             output: body,
@@ -608,5 +719,267 @@ mod tests {
         assert_eq!(att.attestation_id, "att-1");
         assert_eq!(raw.tree_size, 1);
         assert!(stage.pinned_trust.is_none());
+    }
+
+    fn make_dispatch() -> ExternalChainDispatch {
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "chain".to_string(),
+        };
+        let args_hash = compute_tool_arguments_hash(&tool);
+        ExternalChainDispatch {
+            intent_id: "intent-1".to_string(),
+            session_id: "sess-1".to_string(),
+            subject: "operator".to_string(),
+            intent_hash_hex: "aa".repeat(32),
+            tool,
+            arguments_hash_hex: args_hash.clone(),
+            attestation_id: "att-1".to_string(),
+            evaluator_key_id: "eval-key-1".to_string(),
+            attestation_digest_hex: "bb".repeat(32),
+            intent_hash: "cc".repeat(32),
+            tool_arguments_hash: args_hash,
+            evidence_record_index: 1,
+            evidence_record_hash_hex: "dd".repeat(32),
+            evidence_timestamp: 1_700_000_001,
+        }
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) {
+        use tokio::io::AsyncReadExt;
+
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        let mut expected_total: Option<usize> = None;
+
+        while let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_millis(500), socket.read(&mut tmp)).await
+        {
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if expected_total.is_none() {
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_end = pos + 4;
+                    let headers_str = String::from_utf8_lossy(&buf[..headers_end]);
+                    let content_len = headers_str
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(headers_end + content_len);
+                }
+            }
+            if let Some(total) = expected_total {
+                if buf.len() >= total {
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn spawn_raw_http_server(
+        raw_response: Vec<u8>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                read_http_request(&mut socket).await;
+                let _ = socket.write_all(&raw_response).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_rejects_redirect_and_non_https_remote_endpoint() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::AsyncWriteExt;
+
+        // Rejeita HTTP não-loopback, credenciais embutidas, esquemas inválidos e limites zero.
+        assert!(HttpArkheChainAdapter::new("http://chain.example.com/dispatch").is_err());
+        assert!(HttpArkheChainAdapter::new("http://192.168.1.10:8080/dispatch").is_err());
+        assert!(HttpArkheChainAdapter::new("http://localhost.evil.com/dispatch").is_err());
+        assert!(
+            HttpArkheChainAdapter::new("https://user:pass@chain.example.com/dispatch").is_err()
+        );
+        assert!(HttpArkheChainAdapter::new("http://user@127.0.0.1:8080/dispatch").is_err());
+        assert!(HttpArkheChainAdapter::new("ftp://chain.example.com/dispatch").is_err());
+        assert!(HttpArkheChainAdapter::new("   ").is_err());
+        assert!(HttpArkheChainAdapter::try_new(
+            "https://chain.example.com/dispatch",
+            Duration::ZERO,
+            1024
+        )
+        .is_err());
+        assert!(HttpArkheChainAdapter::try_new(
+            "https://chain.example.com/dispatch",
+            Duration::from_secs(5),
+            0
+        )
+        .is_err());
+
+        // Aceita HTTPS remoto e HTTP exclusivamente em loopback.
+        assert!(HttpArkheChainAdapter::new("https://chain.example.com/dispatch").is_ok());
+        assert!(HttpArkheChainAdapter::new("http://localhost:8080/dispatch").is_ok());
+        assert!(HttpArkheChainAdapter::new("http://127.0.0.1:8080/dispatch").is_ok());
+        assert!(HttpArkheChainAdapter::new("http://[::1]:8080/dispatch").is_ok());
+
+        // Servidor alvo que nunca deve ser atingido via redirecionamento 307/308.
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_hits_clone = Arc::clone(&target_hits);
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let target_handle = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = target_listener.accept().await {
+                target_hits_clone.fetch_add(1, Ordering::SeqCst);
+                read_http_request(&mut socket).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            }
+        });
+
+        for status_line in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nLocation: http://{target_addr}/hijacked\r\nContent-Length: 0\r\n\r\n"
+            );
+            let (redirect_addr, redirect_handle) =
+                spawn_raw_http_server(response.into_bytes()).await;
+
+            let adapter = HttpArkheChainAdapter::try_new(
+                format!("http://{redirect_addr}/dispatch"),
+                Duration::from_secs(5),
+                1024,
+            )
+            .expect("endpoint loopback válido");
+
+            let err = adapter
+                .forward_governed_execution(make_dispatch())
+                .await
+                .expect_err("redirecionamento 307/308 deve falhar fechado");
+            assert!(
+                matches!(err, DaemonError::Execution(_)),
+                "erro esperado DaemonError::Execution, obtido: {err:?}"
+            );
+            let _ = redirect_handle.await;
+        }
+
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "o cliente HTTP não deve seguir redirecionamentos"
+        );
+        target_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_rejects_oversized_response_and_propagates_read_error() {
+        // 1. Corpo acima do teto com Content-Length explícito -> erro fail-closed.
+        let oversized_body = "x".repeat(128);
+        let oversized_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            oversized_body.len(),
+            oversized_body
+        );
+        let (addr1, h1) = spawn_raw_http_server(oversized_resp.into_bytes()).await;
+        let adapter1 = HttpArkheChainAdapter::try_new(
+            format!("http://{addr1}/dispatch"),
+            Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        let err1 = adapter1
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err("corpo acima do teto com Content-Length deve falhar");
+        assert!(matches!(err1, DaemonError::Execution(_)));
+        let _ = h1.await;
+
+        // 2. Corpo acima do teto via Transfer-Encoding: chunked (sem Content-Length) -> erro fail-closed.
+        let chunk_40 = "a".repeat(40);
+        let chunked_resp = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n28\r\n{chunk_40}\r\n28\r\n{chunk_40}\r\n0\r\n\r\n"
+        );
+        let (addr2, h2) = spawn_raw_http_server(chunked_resp.into_bytes()).await;
+        let adapter2 = HttpArkheChainAdapter::try_new(
+            format!("http://{addr2}/dispatch"),
+            Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        let err2 = adapter2
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err("corpo chunked acima do teto deve falhar");
+        assert!(matches!(err2, DaemonError::Execution(_)));
+        let _ = h2.await;
+
+        // 3. Stream truncado (erro de leitura) -> deve propagar Err, nunca Ok vazio.
+        let truncated_resp = b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\npartial".to_vec();
+        let (addr3, h3) = spawn_raw_http_server(truncated_resp).await;
+        let adapter3 = HttpArkheChainAdapter::try_new(
+            format!("http://{addr3}/dispatch"),
+            Duration::from_secs(5),
+            128,
+        )
+        .unwrap();
+        let err3 = adapter3
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err("erro de leitura de stream deve ser propagado");
+        assert!(matches!(err3, DaemonError::Execution(_)));
+        let _ = h3.await;
+
+        // 4. Corpo com UTF-8 inválido -> erro fail-closed.
+        let mut invalid_utf8_resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n".to_vec();
+        invalid_utf8_resp.extend_from_slice(&[0xff, 0xfe]);
+        let (addr4, h4) = spawn_raw_http_server(invalid_utf8_resp).await;
+        let adapter4 = HttpArkheChainAdapter::try_new(
+            format!("http://{addr4}/dispatch"),
+            Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        let err4 = adapter4
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err("UTF-8 inválido no corpo deve falhar");
+        assert!(matches!(err4, DaemonError::Execution(_)));
+        let _ = h4.await;
+
+        // 5. Resposta válida dentro do limite -> sucesso com corpo preservado.
+        let valid_body = r#"{"status":"ok"}"#;
+        let valid_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            valid_body.len(),
+            valid_body
+        );
+        let (addr5, h5) = spawn_raw_http_server(valid_resp.into_bytes()).await;
+        let adapter5 = HttpArkheChainAdapter::try_new(
+            format!("http://{addr5}/dispatch"),
+            Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        let outcome = adapter5
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect("resposta válida dentro do limite deve ter sucesso");
+        assert_eq!(outcome.output, valid_body);
+        assert_eq!(outcome.tool_name, "echo");
+        let _ = h5.await;
     }
 }
