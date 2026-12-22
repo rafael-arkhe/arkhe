@@ -325,11 +325,20 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       ).includes('bbbb…bbbb'),
     );
 
-    // Delete custom profile falls back to default preset
+    // Delete custom profile requires confirmation modal, then falls back to default preset
     const reloadedDeleteBtn = reloaded.querySelector<HTMLElement>(
       '[data-testid="trust-root-delete-btn"]',
     );
     click(reloadedDeleteBtn as HTMLElement);
+    expect(reloaded.querySelector('[data-testid="trust-root-delete-dialog"]')).not.toBeNull();
+    expect(
+      reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
+    ).not.toBe(DEFAULT_PRESET_ID);
+    const confirmDeleteBtn = reloaded.querySelector<HTMLElement>(
+      '[data-testid="trust-root-delete-dialog-confirm"]',
+    );
+    click(confirmDeleteBtn as HTMLElement);
+    expect(reloaded.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
     expect(
       reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
     ).toBe(DEFAULT_PRESET_ID);

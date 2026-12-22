@@ -36,6 +36,12 @@ const TrustRootDrawer = lazy(() =>
   })),
 );
 
+const TrustRootsView = lazy(() =>
+  import('./TrustRootsView').then((mod) => ({
+    default: mod.TrustRootsView,
+  })),
+);
+
 const GgufWorkbenchView = lazy(() =>
   import('./GgufWorkbenchView').then((mod) => ({
     default: mod.GgufWorkbenchView,
@@ -50,7 +56,7 @@ const UpdatesView = lazy(() =>
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
-type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'updates';
+export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates';
 
 export interface DesktopAppProps {
   /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */
@@ -109,12 +115,18 @@ function DesktopAppShell({
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
       { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
+      {
+        id: 'trust-roots',
+        label: catalog.app.workflows.trustRoots.navLabel,
+        testId: 'nav-tab-trust-roots',
+      },
       { id: 'updates', label: catalog.app.workflows.updates.navLabel, testId: 'nav-tab-updates' },
     ],
     [
       catalog.app.ovb.navSwitchMode,
       catalog.app.ovb.navVerifier,
       catalog.app.workflows.gguf.navLabel,
+      catalog.app.workflows.trustRoots.navLabel,
       catalog.app.workflows.updates.navLabel,
     ],
   );
@@ -125,6 +137,11 @@ function DesktopAppShell({
         return {
           title: catalog.app.workflows.gguf.title,
           subtitle: catalog.app.workflows.gguf.lede,
+        };
+      case 'trust-roots':
+        return {
+          title: catalog.app.workflows.trustRoots.title,
+          subtitle: catalog.app.workflows.trustRoots.lede,
         };
       case 'updates':
         return {
@@ -148,6 +165,8 @@ function DesktopAppShell({
     catalog.app.ovb.title,
     catalog.app.workflows.gguf.lede,
     catalog.app.workflows.gguf.title,
+    catalog.app.workflows.trustRoots.lede,
+    catalog.app.workflows.trustRoots.title,
     catalog.app.workflows.updates.lede,
     catalog.app.workflows.updates.title,
     catalog.app.workflows.verify.lede,
@@ -254,6 +273,12 @@ function DesktopAppShell({
               wasmLoading={wasm.kind === 'loading'}
               onOpenTrustRoots={openTrustRoots}
             />
+          </Suspense>
+        </TabPanel>
+
+        <TabPanel value="trust-roots" keepMounted={false}>
+          <Suspense fallback={tabLoadingFallback}>
+            <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
           </Suspense>
         </TabPanel>
 

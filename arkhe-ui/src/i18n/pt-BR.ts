@@ -223,6 +223,7 @@ export const PT_BR: MessageCatalog = {
       ovb: 'Verificação Offline (.ovb) — Arkhe',
       gguf: 'Modelo GGUF — Arkhe',
       legacy: 'Atestação JSON legada — Arkhe',
+      trustRoots: 'Raízes de Confiança — Arkhe',
       error: 'Erro inesperado — Arkhe',
     },
     shell: {
@@ -1443,6 +1444,18 @@ export const PT_BR: MessageCatalog = {
       sessionNotice:
         'Este perfil temporário fica ativo apenas nesta sessão e suas edições permanecem em memória. Salve-o permanentemente para reutilizá-lo entre sessões.',
       savePermanentlyButton: 'Salvar permanentemente',
+    },
+    deleteDialog: {
+      title: 'Excluir perfil de raiz de confiança?',
+      description: (profileName: string) =>
+        `O perfil "${profileName}" será removido e esta ação não poderá ser desfeita.`,
+      sessionWarning:
+        'Se este perfil temporário estiver ativo, o verificador retornará ao perfil anterior ou à predefinição padrão.',
+      customWarning:
+        'As chaves públicas salvas neste perfil personalizado serão removidas do armazenamento local do dispositivo.',
+      closeAriaLabel: 'Fechar diálogo de confirmação de exclusão',
+      cancelButton: 'Cancelar',
+      confirmButton: 'Excluir perfil',
     },
   },
   errors: {

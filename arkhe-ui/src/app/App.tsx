@@ -33,6 +33,12 @@ const TrustRootDrawer = lazy(() =>
   })),
 );
 
+const TrustRootsView = lazy(() =>
+  import('./TrustRootsView').then((mod) => ({
+    default: mod.TrustRootsView,
+  })),
+);
+
 interface AppShellProps {
   wasm: WasmState;
   onRetryWasm: () => void;
@@ -105,7 +111,9 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         ? catalog.app.documentTitles.gguf
         : mode === 'legacy-json'
           ? catalog.app.documentTitles.legacy
-          : catalog.app.documentTitles.ovb;
+          : mode === 'trust-roots'
+            ? catalog.app.documentTitles.trustRoots
+            : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
@@ -113,11 +121,17 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
       { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
+      {
+        id: 'trust-roots',
+        label: catalog.app.workflows.trustRoots.navLabel,
+        testId: 'nav-tab-trust-roots',
+      },
     ],
     [
       catalog.app.ovb.navSwitchMode,
       catalog.app.ovb.navVerifier,
       catalog.app.workflows.gguf.navLabel,
+      catalog.app.workflows.trustRoots.navLabel,
     ],
   );
 
@@ -133,6 +147,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           title: catalog.app.workflows.verify.title,
           subtitle: catalog.app.workflows.verify.lede,
         };
+      case 'trust-roots':
+        return {
+          title: catalog.app.workflows.trustRoots.title,
+          subtitle: catalog.app.workflows.trustRoots.lede,
+        };
       default:
         return {
           title: catalog.app.ovb.title,
@@ -145,6 +164,8 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
     catalog.app.ovb.title,
     catalog.app.workflows.gguf.lede,
     catalog.app.workflows.gguf.title,
+    catalog.app.workflows.trustRoots.lede,
+    catalog.app.workflows.trustRoots.title,
     catalog.app.workflows.verify.lede,
     catalog.app.workflows.verify.title,
   ]);
@@ -254,6 +275,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
                 }
               }}
             />
+          </Suspense>
+        </TabPanel>
+        <TabPanel value="trust-roots" keepMounted={false}>
+          <Suspense fallback={tabLoadingFallback}>
+            <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
           </Suspense>
         </TabPanel>
       </VerifierShell>

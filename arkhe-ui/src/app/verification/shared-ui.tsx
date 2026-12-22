@@ -29,6 +29,8 @@ export interface ModalFocusTrapOptions {
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   /** Restaura o foco ao elemento acionador (ou fallback) ao fechar. Padrão: `true`. */
   restoreFocusOnClose?: boolean;
+  /** Pausa os ouvintes de teclado (`Tab`/`Escape`) sem fechar ou restaurar foco (ex.: diálogo aninhado). */
+  paused?: boolean;
 }
 
 /**
@@ -61,6 +63,7 @@ export function useModalFocusTrap({
   initialFocusRef,
   fallbackFocusRef,
   restoreFocusOnClose = true,
+  paused = false,
 }: ModalFocusTrapOptions): void {
   const invokerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -110,7 +113,7 @@ export function useModalFocusTrap({
   }, [restoreFocus]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || paused) return;
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -153,7 +156,7 @@ export function useModalFocusTrap({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, containerRef]);
+  }, [open, paused, containerRef]);
 }
 
 export type WasmState =

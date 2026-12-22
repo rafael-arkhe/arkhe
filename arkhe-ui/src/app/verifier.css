@@ -953,6 +953,10 @@
   backdrop-filter: blur(4px);
 }
 
+.ovb-recovery-backdrop--top {
+  z-index: 70;
+}
+
 .ovb-recovery-modal {
   width: 100%;
   max-width: 32rem;

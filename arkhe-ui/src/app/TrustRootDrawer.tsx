@@ -22,6 +22,7 @@ import {
   useState,
 } from 'react';
 
+import { TrustRootDeleteDialog } from './TrustRootDeleteDialog';
 import { useTrustRoots } from './TrustRootProvider';
 import {
   buildExportFilename,
@@ -121,6 +122,7 @@ export function TrustRootDrawer({
   const [importError, setImportError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [pendingDeleteProfile, setPendingDeleteProfile] = useState<TrustRootProfile | null>(null);
 
   const [invalidPrefix, invalidSuffix] = useMemo(
     () => catalog.app.desktop.trustRootUi.invalidError(DIAG_SLOT_MARKER).split(DIAG_SLOT_MARKER),
@@ -133,6 +135,7 @@ export function TrustRootDrawer({
     initialFocusRef: closeBtnRef,
     fallbackFocusRef,
     onClose,
+    paused: pendingDeleteProfile !== null,
   });
 
   // Initialize inspected preset on open and reset transient editor state on close.
@@ -150,6 +153,7 @@ export function TrustRootDrawer({
       setEditorError(null);
       setImportError(null);
       setRenamingId(null);
+      setPendingDeleteProfile(null);
     }
   }, [open, activeProfile.id, activeProfile.readonly]);
 
@@ -361,8 +365,18 @@ export function TrustRootDrawer({
     [editorMode, promoteSessionProfile, renamingId],
   );
 
-  const handleDeleteProfile = useCallback(
+  const handleRequestDeleteProfile = useCallback((profile: TrustRootProfile) => {
+    if (profile.readonly) return;
+    setPendingDeleteProfile(profile);
+  }, []);
+
+  const handleCancelDeleteProfile = useCallback(() => {
+    setPendingDeleteProfile(null);
+  }, []);
+
+  const handleConfirmDeleteProfile = useCallback(
     (profileId: string) => {
+      setPendingDeleteProfile(null);
       if (editorMode?.kind === 'edit' && editorMode.profileId === profileId) {
         setEditorMode(null);
         setEditorError(null);
@@ -598,7 +612,7 @@ export function TrustRootDrawer({
             type="button"
             className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
             data-testid={`trust-root-delete-${profile.id}`}
-            onClick={() => handleDeleteProfile(profile.id)}
+            onClick={() => handleRequestDeleteProfile(profile)}
           >
             <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
             <span>{drawerCopy.deleteButton}</span>
@@ -1003,6 +1017,13 @@ export function TrustRootDrawer({
           <p className="ovb-drawer__scope-note">{drawerCopy.ovbScopeNote}</p>
         </div>
       </div>
+
+      <TrustRootDeleteDialog
+        profile={pendingDeleteProfile}
+        onConfirm={handleConfirmDeleteProfile}
+        onCancel={handleCancelDeleteProfile}
+        fallbackFocusRef={closeBtnRef}
+      />
     </div>
   );
 }

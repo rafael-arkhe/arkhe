@@ -216,6 +216,7 @@ export interface MessageCatalog {
       readonly ovb: string;
       readonly gguf: string;
       readonly legacy: string;
+      readonly trustRoots: string;
       readonly error: string;
     };
     readonly shell: {
@@ -1150,6 +1151,15 @@ export interface MessageCatalog {
       readonly duplicateProfileName: (profileName: string) => string;
       readonly sessionNotice: string;
       readonly savePermanentlyButton: string;
+    };
+    readonly deleteDialog: {
+      readonly title: string;
+      readonly description: (profileName: string) => string;
+      readonly sessionWarning: string;
+      readonly customWarning: string;
+      readonly closeAriaLabel: string;
+      readonly cancelButton: string;
+      readonly confirmButton: string;
     };
   };
   readonly errors: {
