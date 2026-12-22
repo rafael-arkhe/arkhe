@@ -35,7 +35,7 @@ Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e
 
 ## Validação Local de Workflows e Filtros de Caminhos Cargo (`.github/workflows/**`)
 
-O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`. Em conjunto, `tools/scripts/check_workflow_hygiene.py` audita a presença de blocos `concurrency` de nível superior e a política de `strategy.fail-fast` em todos os workflows.
+O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`. Em conjunto, `tools/scripts/check_workflow_hygiene.py` audita a presença de blocos `concurrency` de nível superior, a política de `strategy.fail-fast` e a presença de cache Cargo/Rust fixado por SHA (`missing-rust-cache`) em todos os workflows.
 
 Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
 

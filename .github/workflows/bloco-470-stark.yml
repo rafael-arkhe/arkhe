@@ -77,6 +77,12 @@ jobs:
           path: _stone-cli
           persist-credentials: false
 
+      - name: Cache stone-cli Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: _stone-cli
+          shared-key: stone-cli-0671448b
+
       - name: Build and install stone-cli
         run: |
           set -euo pipefail
