@@ -7,6 +7,10 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <title>Arkhe Desktop — Bancada de verificação</title>
     <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta
       name="description"
       content="Bancada desktop Tauri do Arkhe: verificação local de atestações, inspeção nativa de modelos GGUF, perfis de raízes de confiança e atualizações."
     />
