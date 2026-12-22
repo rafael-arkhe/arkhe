@@ -303,6 +303,153 @@ class TestLoRAFineTuner1098:
         assert t["total_adapters"] == 2
         assert t["active_adapters"] == 2
 
+    def test_train_real_requires_pinned_revision_and_dataset_sha256(self, tmp_path, monkeypatch):
+        """Falha fechado se _train_real() tentar carregar modelo/dataset sem revision 40-hex ou SHA-256 válido."""
+        import hashlib
+        import types
+
+        dataset_file = tmp_path / "train.json"
+        dataset_bytes = b'{"text": "arkhe supply chain test"}\n'
+        dataset_file.write_bytes(dataset_bytes)
+        valid_dataset_sha256 = hashlib.sha256(dataset_bytes).hexdigest()
+        valid_revision = "fc0ef23de33480a2b0a4e9606562f4ddb438aaf4"
+
+        tuner = LoRAFineTuner1098()
+        adapter = tuner.create_adapter("arkhe-os/arkhe")
+
+        # 1) Sem revision_sha -> bloqueado fail-closed antes de qualquer import/loader
+        with pytest.raises(cathedral_v5_1.SupplyChainPinError, match="FAIL_CLOSED:"):
+            tuner._train_real(adapter, str(dataset_file), 1, 2, 1e-4)
+
+        # 2) revision_sha mutável ("main") -> bloqueado fail-closed
+        with pytest.raises(cathedral_v5_1.SupplyChainPinError, match="FAIL_CLOSED:"):
+            tuner._train_real(
+                adapter,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha="main",
+                dataset_sha256=valid_dataset_sha256,
+            )
+
+        # 3) dataset_sha256 ausente ou divergente -> bloqueado fail-closed
+        with pytest.raises(cathedral_v5_1.SupplyChainPinError, match="FAIL_CLOSED:"):
+            tuner._train_real(
+                adapter,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha=valid_revision,
+                dataset_sha256=None,
+            )
+
+        with pytest.raises(cathedral_v5_1.SupplyChainPinError, match="FAIL_CLOSED:"):
+            tuner._train_real(
+                adapter,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha=valid_revision,
+                dataset_sha256="f" * 64,
+            )
+
+        # 4) Controle positivo com revision_sha 40-hex + dataset_sha256 válido -> passa revision aos loaders
+        recorded_revisions: dict[str, str | None] = {}
+
+        class _FakeModel:
+            def save_pretrained(self, output_dir):
+                recorded_revisions["saved_dir"] = output_dir
+
+        class _FakeDataset:
+            def map(self, fn, batched=True):
+                return self
+
+        class _FakeTrainer:
+            def __init__(self, model, args, train_dataset):
+                self.model = model
+
+            def train(self):
+                return types.SimpleNamespace(training_loss=0.12, global_step=4)
+
+        fake_torch = types.SimpleNamespace(float16="fp16")
+        fake_transformers = types.SimpleNamespace(
+            AutoModelForCausalLM=types.SimpleNamespace(
+                from_pretrained=lambda path, **kw: (
+                    recorded_revisions.__setitem__("model", kw.get("revision")) or _FakeModel()
+                )
+            ),
+            AutoTokenizer=types.SimpleNamespace(
+                from_pretrained=lambda path, **kw: (
+                    recorded_revisions.__setitem__("tokenizer", kw.get("revision"))
+                    or (lambda *a, **k: {})
+                )
+            ),
+            Trainer=_FakeTrainer,
+            TrainingArguments=lambda **kw: kw,
+        )
+        fake_peft = types.SimpleNamespace(
+            LoraConfig=lambda **kw: kw,
+            get_peft_model=lambda model, cfg: model,
+        )
+        fake_datasets = types.SimpleNamespace(
+            load_dataset=lambda *a, **kw: (
+                recorded_revisions.__setitem__("dataset", kw.get("revision")) or _FakeDataset()
+            )
+        )
+
+        monkeypatch.setitem(sys.modules, "torch", fake_torch)
+        monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+        monkeypatch.setitem(sys.modules, "peft", fake_peft)
+        monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+
+        res = tuner._train_real(
+            adapter,
+            str(dataset_file),
+            1,
+            2,
+            1e-4,
+            revision_sha=valid_revision,
+            dataset_sha256=valid_dataset_sha256,
+        )
+        assert res["status"] == "TRAINED"
+        assert res["revision_sha"] == valid_revision
+        assert res["dataset_sha256"] == valid_dataset_sha256
+        assert recorded_revisions["model"] == valid_revision
+        assert recorded_revisions["tokenizer"] == valid_revision
+        assert recorded_revisions["dataset"] == valid_revision
+
+    def test_orchestrator_load_model_enforces_sha256_fail_closed(self, tmp_path, monkeypatch):
+        """load_model() rejeita GGUF sem model_sha256 ou com digest divergente antes de abrir o arquivo."""
+        import hashlib
+
+        gguf_file = tmp_path / "pinned.gguf"
+        gguf_bytes = b"GGUF-PINNED-TEST-BYTES"
+        gguf_file.write_bytes(gguf_bytes)
+        valid_sha256 = hashlib.sha256(gguf_bytes).hexdigest()
+
+        o = CathedralOrchestratorV5_1()
+        opened: list[str] = []
+        monkeypatch.setattr(o.gguf, "open", lambda path: opened.append(path) or False)
+
+        # Sem model_sha256 -> fail-closed sem abrir o arquivo
+        res_missing = o.load_model(str(gguf_file))
+        assert res_missing["status"] == "ERROR"
+        assert "FAIL_CLOSED:" in res_missing["error"]
+        assert opened == []
+
+        # Com digest divergente -> fail-closed sem abrir o arquivo
+        res_bad = o.load_model(str(gguf_file), model_sha256="a" * 64)
+        assert res_bad["status"] == "ERROR"
+        assert "FAIL_CLOSED:" in res_bad["error"]
+        assert opened == []
+
+        # Com digest SHA-256 exato -> autoriza abertura do GGUF
+        o.load_model(str(gguf_file), model_sha256=valid_sha256)
+        assert opened == [str(gguf_file)]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5.1
