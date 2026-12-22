@@ -50,7 +50,7 @@ const UpdatesView = lazy(() =>
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
-type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'updates';
+export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates';
 
 export interface DesktopAppProps {
   /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */

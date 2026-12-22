@@ -29,6 +29,8 @@ export interface ModalFocusTrapOptions {
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   /** Restaura o foco ao elemento acionador (ou fallback) ao fechar. Padrão: `true`. */
   restoreFocusOnClose?: boolean;
+  /** Pausa os ouvintes de teclado (`Tab`/`Escape`) sem fechar ou restaurar foco (ex.: diálogo aninhado). */
+  paused?: boolean;
 }
 
 /**

@@ -1,4 +1,4 @@
-export type VerifierMode = 'ovb' | 'gguf' | 'legacy-json';
+export type VerifierMode = 'ovb' | 'gguf' | 'legacy-json' | 'trust-roots';
 
 const DEFAULT_VERIFIER_MODE: VerifierMode = 'ovb';
 const MODE_QUERY_PARAM = 'mode';
