@@ -27,7 +27,8 @@ use rmcp::ServiceExt;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let service = ArkheMcp::new().serve(stdio()).await?;
+    let server = ArkheMcp::from_env()?;
+    let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

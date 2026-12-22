@@ -87,7 +87,10 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod browser;
 pub mod server;
 pub mod tools;
 
+pub use browser::BrowserSandboxManager;
 pub use server::ArkheMcp;
+pub use tools::BrowserSandboxConfig;
