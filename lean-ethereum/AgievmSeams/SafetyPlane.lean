@@ -15,6 +15,28 @@ namespace AgievmSeams
 /-- Hash canônico de uma proposta de ação (`bytes32`). -/
 abbrev ProposalHash := String
 
+/-- Endereço canônico de conta (`address`), usando `""` para `address(0)`. -/
+abbrev Account := String
+
+/-- Papéis tipados na hierarquia de contenção L7 (`IGuardianHierarchy.GuardianRole`). -/
+inductive GuardianRole where
+  | NONE
+  | ALPHA
+  | BETA
+  | GAMMA
+  | WARDEN
+  deriving Repr, DecidableEq, BEq
+
+/-- Domínios de contenção isolados por Guardian AI (`IGuardianHierarchy.ContainmentDomain`). -/
+inductive ContainmentDomain where
+  | EXECUTION_AND_MODEL
+  | PROPOSAL_AND_ATTENDANT
+  | CONSENT_COMPLIANCE
+  deriving Repr, DecidableEq, BEq
+
+/-- Quórum mínimo 2-de-3 do `Warden Triumvirate` (`SafetyPlane.WARDEN_QUORUM`). -/
+def WARDEN_QUORUM : Nat := 2
+
 /-- Estado da política Aegis ativa avaliada pelo `SafetyPlane`. -/
 inductive PolicyStatus where
   | active (boundModelId : Option ModelId)
@@ -47,6 +69,12 @@ structure SafetyPlane where
   rateLimitExceeded : ModelId → Bool
   window_action_count : Nat := 0
   max_actions_per_window : Nat := 0
+  admin : Account := ""
+  guardianAlpha : Account := ""
+  guardianBeta : Account := ""
+  guardianGamma : Account := ""
+  wardens : Account × Account × Account := ("", "", "")
+  triumvirateConfigured : Bool := false
 
 /-- Retorna `true` se existir uma alegação AEGIS registrada e vinculada à política ativa
     (`SafetyPlane.sol:L641-L649`). Falha fechada (`false`) em ausência, `recordedAt = 0` ou divergência de `policyId`. -/
@@ -361,6 +389,158 @@ theorem SafetyPlane.evaluateAction_allowed_iff_approved
       simp [h_ne]
     | true =>
       by_cases h_pos : sp.max_actions_per_window > 0 <;> simp [h_pos]
+
+/-- Retorna `true` se `account` pertence ao `Warden Triumvirate` configurado
+    (`SafetyPlane.isWarden`, `SafetyPlane.sol:L280-L283`). -/
+def SafetyPlane.isWarden (sp : SafetyPlane) (account : Account) : Bool :=
+  if !sp.triumvirateConfigured || account == "" then
+    false
+  else
+    account == sp.wardens.1 || account == sp.wardens.2.1 || account == sp.wardens.2.2
+
+/-- Retorna o papel L7 atribuído a `account`, com precedência de `WARDEN` sobre Guardian AI
+    (`SafetyPlane.getGuardianRole`, `SafetyPlane.sol:L257-L264`). -/
+def SafetyPlane.getGuardianRole (sp : SafetyPlane) (account : Account) : GuardianRole :=
+  if account == "" then
+    .NONE
+  else if sp.isWarden account then
+    .WARDEN
+  else if account == sp.guardianAlpha then
+    .ALPHA
+  else if account == sp.guardianBeta then
+    .BETA
+  else if account == sp.guardianGamma then
+    .GAMMA
+  else
+    .NONE
+
+/-- Matriz L7 de autorização de contenção por domínio (`SafetyPlane.canPerformContainment`,
+    `SafetyPlane.sol:L292-L299`):
+    - `address(0)` (`""`) é sempre rejeitado;
+    - `WARDEN` autoriza todos os 3 domínios;
+    - `ALPHA` autoriza apenas `EXECUTION_AND_MODEL`;
+    - `BETA` autoriza apenas `PROPOSAL_AND_ATTENDANT`;
+    - `GAMMA` autoriza apenas `CONSENT_COMPLIANCE`. -/
+def SafetyPlane.canPerformContainment
+    (sp : SafetyPlane)
+    (account : Account)
+    (domain : ContainmentDomain) : Bool :=
+  if account == "" then
+    false
+  else if sp.isWarden account then
+    true
+  else
+    match domain with
+    | .EXECUTION_AND_MODEL => account == sp.guardianAlpha
+    | .PROPOSAL_AND_ATTENDANT => account == sp.guardianBeta
+    | .CONSENT_COMPLIANCE => account == sp.guardianGamma
+
+/-- Autorização de configuração crítica (`SafetyPlane._authorizeAdminOrQuorum`,
+    `SafetyPlane.sol:L212-L219` e `_consumeRecoveryQuorum`, `SafetyPlane.sol:L738-L761`):
+    - antes do bootstrap (`triumvirateConfigured = false`), aceita apenas `admin` não nulo;
+    - após `triumvirateConfigured = true`, rejeita `admin` unilateral e exige `isWarden` + `approvals >= WARDEN_QUORUM` (2). -/
+def SafetyPlane.authorizeAdminOrQuorum
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat) : Bool :=
+  if !sp.triumvirateConfigured then
+    caller != "" && caller == sp.admin
+  else
+    sp.isWarden caller && approvals >= WARDEN_QUORUM
+
+/-- `address(0)` (`""`) nunca possui autoridade de contenção em nenhum domínio. -/
+theorem SafetyPlane.zero_account_cannot_perform_containment
+    (sp : SafetyPlane)
+    (domain : ContainmentDomain) :
+    sp.canPerformContainment "" domain = false := by
+  sorry
+
+/-- Um `WARDEN` ativo autoriza contenção em todos os 3 domínios (`EXECUTION_AND_MODEL`,
+    `PROPOSAL_AND_ATTENDANT` e `CONSENT_COMPLIANCE`). -/
+theorem SafetyPlane.warden_can_perform_all_containment_domains
+    (sp : SafetyPlane)
+    (account : Account)
+    (domain : ContainmentDomain)
+    (h_warden : sp.isWarden account = true) :
+    sp.canPerformContainment account domain = true := by
+  sorry
+
+/-- Isolamento de domínio L7 para `ALPHA`: quando `account` é exclusivamente `guardianAlpha`,
+    autoriza apenas `EXECUTION_AND_MODEL` e é bloqueado em `PROPOSAL_AND_ATTENDANT` e `CONSENT_COMPLIANCE`. -/
+theorem SafetyPlane.alpha_domain_isolation
+    (sp : SafetyPlane)
+    (account : Account)
+    (h_nonempty : account ≠ "")
+    (h_not_warden : sp.isWarden account = false)
+    (h_alpha : account = sp.guardianAlpha)
+    (h_ne_beta : account ≠ sp.guardianBeta)
+    (h_ne_gamma : account ≠ sp.guardianGamma) :
+    sp.canPerformContainment account .EXECUTION_AND_MODEL = true ∧
+    sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
+    sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
+  sorry
+
+/-- Isolamento de domínio L7 para `BETA`: quando `account` é exclusivamente `guardianBeta`,
+    autoriza apenas `PROPOSAL_AND_ATTENDANT` e é bloqueado em `EXECUTION_AND_MODEL` e `CONSENT_COMPLIANCE`. -/
+theorem SafetyPlane.beta_domain_isolation
+    (sp : SafetyPlane)
+    (account : Account)
+    (h_nonempty : account ≠ "")
+    (h_not_warden : sp.isWarden account = false)
+    (h_ne_alpha : account ≠ sp.guardianAlpha)
+    (h_beta : account = sp.guardianBeta)
+    (h_ne_gamma : account ≠ sp.guardianGamma) :
+    sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
+    sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = true ∧
+    sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
+  sorry
+
+/-- Isolamento de domínio L7 para `GAMMA`: quando `account` é exclusivamente `guardianGamma`,
+    autoriza apenas `CONSENT_COMPLIANCE` e é bloqueado em `EXECUTION_AND_MODEL` e `PROPOSAL_AND_ATTENDANT`. -/
+theorem SafetyPlane.gamma_domain_isolation
+    (sp : SafetyPlane)
+    (account : Account)
+    (h_nonempty : account ≠ "")
+    (h_not_warden : sp.isWarden account = false)
+    (h_ne_alpha : account ≠ sp.guardianAlpha)
+    (h_ne_beta : account ≠ sp.guardianBeta)
+    (h_gamma : account = sp.guardianGamma) :
+    sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
+    sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
+    sp.canPerformContainment account .CONSENT_COMPLIANCE = true := by
+  sorry
+
+/-- Após o bootstrap (`triumvirateConfigured = true`), `admin` unilateral que não pertence ao
+    `Warden Triumvirate` é rejeitado em `authorizeAdminOrQuorum`. -/
+theorem SafetyPlane.post_bootstrap_rejects_unilateral_admin
+    (sp : SafetyPlane)
+    (approvals : Nat)
+    (h_configured : sp.triumvirateConfigured = true)
+    (h_admin_not_warden : sp.isWarden sp.admin = false) :
+    sp.authorizeAdminOrQuorum sp.admin approvals = false := by
+  sorry
+
+/-- Após o bootstrap (`triumvirateConfigured = true`), `authorizeAdminOrQuorum` autoriza
+    se e somente se `caller` for `WARDEN` ativo e `approvals ≥ WARDEN_QUORUM` (2). -/
+theorem SafetyPlane.post_bootstrap_requires_warden_and_quorum
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat)
+    (h_configured : sp.triumvirateConfigured = true) :
+    sp.authorizeAdminOrQuorum caller approvals = true ↔
+      (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
+  sorry
+
+/-- Após o bootstrap (`triumvirateConfigured = true`), quórum insuficiente (`approvals < WARDEN_QUORUM`)
+    é sempre rejeitado, mesmo para um `WARDEN` ativo. -/
+theorem SafetyPlane.post_bootstrap_subquorum_rejected
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat)
+    (h_configured : sp.triumvirateConfigured = true)
+    (h_sub : approvals < WARDEN_QUORUM) :
+    sp.authorizeAdminOrQuorum caller approvals = false := by
+  sorry
 
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
