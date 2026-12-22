@@ -78,6 +78,7 @@ use tokio::sync::broadcast;
 
 use crate::error::{BusError, BusResult};
 use crate::event::Event;
+use crate::invariant::extract_valid_payload_taint;
 pub use crate::invariant::{InterAgentSanitizationPolicy, TaintLevel, TAINT_LEVEL_FIELD};
 use crate::log::{Checkpoint, EventLog, MerkleRoot, SequenceNumber};
 use crate::meta::{now_unix_us, EventId, IdGenerator, SchemaVersion};
@@ -528,7 +529,7 @@ impl EventBus {
     fn publish_internal(
         &self,
         event: Arc<Event>,
-        _boundary_taint: Option<TaintLevel>,
+        boundary_taint: Option<TaintLevel>,
     ) -> BusResult<SequenceNumber> {
         // Gate 1 — structural (§5.2).
         event.validate()?;
@@ -537,7 +538,10 @@ impl EventBus {
         // caller-supplied code and must never run while the bus is locked.
         self.check_signature(&event)?;
 
-        // Gate 3 — uniqueness and append, atomically.
+        // Gate 3 — sanitização inter-agente e propagação obrigatória de TaintLevel.
+        let taint_level = self.check_inter_agent_sanitization(&event, boundary_taint)?;
+
+        // Gate 4 — uniqueness and append, atomically.
         let (sequence, delivery) = {
             let mut log = write_lock(&self.log);
 
@@ -553,13 +557,27 @@ impl EventBus {
                 Arc::new(Delivery {
                     sequence,
                     event: Arc::clone(&event),
-                    taint_level: TaintLevel::Trusted,
+                    taint_level,
                 }),
             )
         };
 
         self.deliver(delivery);
         Ok(sequence)
+    }
+
+    fn check_inter_agent_sanitization(
+        &self,
+        event: &Event,
+        boundary_taint: Option<TaintLevel>,
+    ) -> BusResult<TaintLevel> {
+        if let Some(policy) = self.config.inter_agent_sanitization {
+            return policy.evaluate_event(event, boundary_taint);
+        }
+
+        Ok(boundary_taint
+            .or_else(|| extract_valid_payload_taint(event.payload()))
+            .unwrap_or(TaintLevel::Trusted))
     }
 
     /// Subscribe to one topic.
@@ -805,6 +823,13 @@ mod tests {
                 .with_signature_policy(SignaturePolicy::Required)
                 .signature_policy(),
             SignaturePolicy::Required
+        );
+        assert!(default.inter_agent_sanitization().is_none());
+        assert_eq!(
+            BusConfig::new()
+                .with_inter_agent_sanitization(InterAgentSanitizationPolicy::strict())
+                .inter_agent_sanitization(),
+            Some(InterAgentSanitizationPolicy::strict())
         );
     }
 
