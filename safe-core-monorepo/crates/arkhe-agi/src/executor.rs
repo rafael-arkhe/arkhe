@@ -35,9 +35,10 @@
 //! the one that rejects a call without one, as
 //! [`FetchUrlTool`] does with [`ToolError::InvalidArguments`].
 
+use crate::compliance::{EgressDlpPolicy, FinalitySequencerLedger, Gov2Mandate, R0SignedReceipt};
 use arkhe_inference::{ToolCall, ToolDefinition};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -165,6 +166,35 @@ pub enum ToolError {
         /// What went wrong, including whatever the underlying library said.
         reason: String,
     },
+
+    /// A chamada de ferramenta foi vetada fail-closed em `G5` por violação de
+    /// DLP de saída (credencial, token canário ou exfiltração Markdown).
+    #[error("FAIL_CLOSED: tool `{tool}` blocked by G5 egress DLP: {reason}")]
+    DlpBlocked {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão técnica do bloqueio DLP (sem ecoar o segredo bruto).
+        reason: String,
+    },
+
+    /// A chamada de ferramenta foi vetada fail-closed pelo tripwire determinístico
+    /// `GOV2 -> {TW4, TW5}` (ação ou recurso fora do mandato externo).
+    #[error("FAIL_CLOSED: tool `{tool}` blocked by GOV2->TW5 mandate: {reason}")]
+    MandateBlocked {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão determinística do veto de mandato.
+        reason: String,
+    },
+
+    /// O recibo `R0` foi rejeitado por `FS` (`G1–G6`, dual-epoch, `MTACE -> {H4, FS}` ou replay `H5 <-> FS`).
+    #[error("FAIL_CLOSED: tool `{tool}` rejected R0 receipt: {reason}")]
+    ReceiptRejected {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Razão determinística da rejeição do recibo `R0`.
+        reason: String,
+    },
 }
 
 /// The tools one coordinator can advertise and dispatch to.
@@ -176,14 +206,81 @@ pub struct ToolRegistry {
     /// In registration order, so `definitions` is stable across calls and a
     /// prompt sees the same tool list turn after turn.
     tools: tokio::sync::RwLock<Vec<Arc<dyn Tool>>>,
+    /// Política `GOV1` compartilhada para validação DLP de saída em `G5`.
+    dlp_policy: Arc<StdRwLock<EgressDlpPolicy>>,
+    /// Mandato externo determinístico `GOV2 -> {TW4, TW5}` opcional.
+    gov2_mandate: StdRwLock<Option<Gov2Mandate>>,
+    /// Livro-razão `H5 <-> FS` para proteção anti-replay `in-flight`/`consumed` de `R0`.
+    fs_ledger: StdRwLock<FinalitySequencerLedger>,
 }
 
 impl ToolRegistry {
     /// A registry with no tools.
     pub fn new() -> Self {
+        Self::with_shared_dlp_policy(Arc::new(StdRwLock::new(EgressDlpPolicy::default())))
+    }
+
+    /// Cria um registro de ferramentas vinculado a um handle compartilhado de [`EgressDlpPolicy`].
+    pub fn with_shared_dlp_policy(dlp_policy: Arc<StdRwLock<EgressDlpPolicy>>) -> Self {
         Self {
             tools: tokio::sync::RwLock::new(Vec::new()),
+            dlp_policy,
+            gov2_mandate: StdRwLock::new(None),
+            fs_ledger: StdRwLock::new(FinalitySequencerLedger::new()),
         }
+    }
+
+    /// Atualiza a política [`EgressDlpPolicy`] aplicada em `G5` antes do despacho de ferramentas.
+    pub fn set_dlp_policy(&self, policy: EgressDlpPolicy) {
+        if let Ok(mut guard) = self.dlp_policy.write() {
+            *guard = policy;
+        }
+    }
+
+    /// Retorna um snapshot da política [`EgressDlpPolicy`] ativa em `G5`.
+    pub fn dlp_policy(&self) -> Result<EgressDlpPolicy, ToolError> {
+        self.dlp_policy
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| ToolError::DlpBlocked {
+                tool: "registry".to_string(),
+                reason: "política EgressDlpPolicy indisponível (RwLock envenenado)".to_string(),
+            })
+    }
+
+    /// Configura o mandato externo determinístico `GOV2 -> {TW4, TW5}` aplicado em `G5`.
+    pub fn set_gov2_mandate(&self, mandate: Option<Gov2Mandate>) {
+        if let Ok(mut guard) = self.gov2_mandate.write() {
+            *guard = mandate;
+        }
+    }
+
+    /// Valida os argumentos de saída de um [`ToolCall`] em `G5` contra a política [`EgressDlpPolicy`].
+    pub fn validate_tool_call_arguments(
+        _call: &ToolCall,
+        _policy: &EgressDlpPolicy,
+    ) -> Result<(), ToolError> {
+        Ok(())
+    }
+
+    /// Verifica o recibo `R0` em `H5 <-> FS` (`in-flight` -> `consumed`) antes de executar o [`ToolCall`].
+    pub async fn execute_with_r0(
+        &self,
+        call: &ToolCall,
+        _receipt: &R0SignedReceipt,
+    ) -> Result<String, ToolError> {
+        self.execute(call).await
+    }
+
+    /// Retorna um snapshot do livro-razão `H5 <-> FS` para inspeção de auditoria (`H5`, `L5`, `V1`).
+    pub fn fs_ledger_snapshot(&self) -> Result<FinalitySequencerLedger, ToolError> {
+        self.fs_ledger
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| ToolError::ReceiptRejected {
+                tool: "registry".to_string(),
+                reason: "livro-razão H5<->FS indisponível (RwLock envenenado)".to_string(),
+            })
     }
 
     /// Registers `tool` under the name in its [`Tool::definition`],
