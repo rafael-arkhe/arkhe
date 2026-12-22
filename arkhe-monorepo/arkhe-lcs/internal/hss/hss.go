@@ -63,6 +63,94 @@ func (s *Store) Seed(subs ...Subscriber) {
 	}
 }
 
+const (
+	defaultTimeRingCap    = 64
+	maxInitialTimeRingCap = 4096
+)
+
+// timeWindowBuffer defines the internal circular buffer contract used by
+// HSSStateDaemon and TPSMeter to track sliding-window timestamps in amortized
+// O(1) time without retaining expired backing-array prefixes.
+type timeWindowBuffer interface {
+	Push(t time.Time)
+	TrimBefore(cutoff time.Time)
+	Len() int
+}
+
+// timeRing is a power-of-two circular ring buffer of timestamps.
+type timeRing struct {
+	buf   []time.Time
+	head  int
+	count int
+}
+
+var _ timeWindowBuffer = (*timeRing)(nil)
+
+func nextTimeRingCap(n int) int {
+	if n <= defaultTimeRingCap {
+		return defaultTimeRingCap
+	}
+	c := defaultTimeRingCap
+	for c < n && c < maxInitialTimeRingCap {
+		c <<= 1
+	}
+	return c
+}
+
+func newTimeRing(initialCap int) timeRing {
+	return timeRing{
+		buf: make([]time.Time, nextTimeRingCap(initialCap)),
+	}
+}
+
+func (r *timeRing) Push(t time.Time) {
+	if r.count == len(r.buf) {
+		r.grow()
+	}
+	tail := (r.head + r.count) & (len(r.buf) - 1)
+	r.buf[tail] = t
+	r.count++
+}
+
+func (r *timeRing) TrimBefore(cutoff time.Time) {
+	if r.count == 0 {
+		return
+	}
+	mask := len(r.buf) - 1
+	for r.count > 0 && r.buf[r.head].Before(cutoff) {
+		r.buf[r.head] = time.Time{}
+		r.head = (r.head + 1) & mask
+		r.count--
+	}
+	if r.count == 0 {
+		r.head = 0
+	}
+}
+
+func (r *timeRing) Len() int { return r.count }
+
+func (r *timeRing) Cap() int { return len(r.buf) }
+
+func (r *timeRing) grow() {
+	newCap := len(r.buf) * 2
+	if newCap == 0 {
+		newCap = defaultTimeRingCap
+	}
+	next := make([]time.Time, newCap)
+	if r.count > 0 {
+		first := len(r.buf) - r.head
+		if first > r.count {
+			first = r.count
+		}
+		copy(next, r.buf[r.head:r.head+first])
+		if first < r.count {
+			copy(next[first:], r.buf[:r.count-first])
+		}
+	}
+	r.buf = next
+	r.head = 0
+}
+
 // HSSStateDaemon is the load-aware admission gate for the LCS pipeline.
 // AllowRequest returns false (and therefore sheds load) when the sustained
 // transaction rate crosses the throttle ratio of the configured capacity.
@@ -70,7 +158,7 @@ type HSSStateDaemon struct {
 	maxTPS        float64
 	throttleRatio float64
 	window        time.Duration
-	events        []time.Time
+	events        timeRing
 	mu            sync.Mutex
 	admitted      atomic.Uint64
 	rejected      atomic.Uint64
@@ -85,10 +173,12 @@ func NewHSSStateDaemon(maxTPS, throttleRatio float64) *HSSStateDaemon {
 	if throttleRatio <= 0 || throttleRatio > 1 {
 		throttleRatio = 0.8
 	}
+	initialCap := int(maxTPS*throttleRatio) + 16
 	return &HSSStateDaemon{
 		maxTPS:        maxTPS,
 		throttleRatio: throttleRatio,
 		window:        time.Second,
+		events:        newTimeRing(initialCap),
 	}
 }
 
@@ -96,20 +186,9 @@ func NewHSSStateDaemon(maxTPS, throttleRatio float64) *HSSStateDaemon {
 func (d *HSSStateDaemon) AllowRequest() bool {
 	now := time.Now()
 	d.mu.Lock()
-	d.events = append(d.events, now)
-	cut := now.Add(-d.window)
-	keep := 0
-	for i, t := range d.events {
-		if !t.Before(cut) {
-			keep = i
-			break
-		}
-		if i == len(d.events)-1 {
-			keep = i
-		}
-	}
-	d.events = d.events[keep:]
-	rate := float64(len(d.events)) / d.window.Seconds()
+	d.events.TrimBefore(now.Add(-d.window))
+	d.events.Push(now)
+	rate := float64(d.events.Len()) / d.window.Seconds()
 	d.mu.Unlock()
 
 	if rate > d.maxTPS*d.throttleRatio {
@@ -137,14 +216,8 @@ func (d *HSSStateDaemon) CurrentLoad() float64 {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	cut := now.Add(-d.window)
-	n := 0
-	for _, t := range d.events {
-		if !t.Before(cut) {
-			n++
-		}
-	}
-	return float64(n) / d.window.Seconds()
+	d.events.TrimBefore(now.Add(-d.window))
+	return float64(d.events.Len()) / d.window.Seconds()
 }
 
 // CurrentIntegrity returns a [0,1] health score: 1.0 while nothing is being
@@ -167,7 +240,7 @@ type TPSMeter struct {
 	mu     sync.Mutex
 	daemon *HSSStateDaemon
 	window time.Duration
-	times  []time.Time
+	events timeRing
 }
 
 // NewTPSMeter returns a meter over the given window, driven by the daemon's
@@ -176,26 +249,42 @@ func NewTPSMeter(daemon *HSSStateDaemon, window time.Duration) *TPSMeter {
 	if window <= 0 {
 		window = time.Second
 	}
-	return &TPSMeter{daemon: daemon, window: window}
+	initialCap := defaultTimeRingCap
+	if daemon != nil {
+		initialCap = int(daemon.maxTPS*window.Seconds()) + 16
+	}
+	return &TPSMeter{
+		daemon: daemon,
+		window: window,
+		events: newTimeRing(initialCap),
+	}
 }
 
 // Tick records one transaction at the current time.
 func (m *TPSMeter) Tick() {
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.times = append(m.times, time.Now())
+	m.events.TrimBefore(now.Add(-m.window))
+	m.events.Push(now)
 }
 
 // Run periodically trims the sliding window while ctx is active.
 func (m *TPSMeter) Run(ctx context.Context) {
-	ticker := time.NewTicker(m.window / 4)
+	interval := m.window / 4
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			m.trim(now)
+			m.mu.Lock()
+			m.events.TrimBefore(now.Add(-m.window))
+			m.mu.Unlock()
 		}
 	}
 }
@@ -204,26 +293,14 @@ func (m *TPSMeter) Run(ctx context.Context) {
 func (m *TPSMeter) Rate(now time.Time) float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.trim(now)
-	return float64(len(m.times)) / m.window.Seconds()
+	m.events.TrimBefore(now.Add(-m.window))
+	return float64(m.events.Len()) / m.window.Seconds()
 }
 
 // Inc records one transaction at time now.
 func (m *TPSMeter) Inc(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.times = append(m.times, now)
-	m.trim(now)
-}
-
-func (m *TPSMeter) trim(now time.Time) {
-	cut := now.Add(-m.window)
-	keep := len(m.times)
-	for i, t := range m.times {
-		if !t.Before(cut) {
-			keep = i
-			break
-		}
-	}
-	m.times = m.times[keep:]
+	m.events.TrimBefore(now.Add(-m.window))
+	m.events.Push(now)
 }

@@ -634,6 +634,28 @@ def check_live_arkhe_chain_parity(
     sp_sol = _source_path("SafetyPlane.sol", "contracts/agievm/src/SafetyPlane.sol")
     ag_sol = _source_path("ActionGate.sol", "contracts/agievm/src/ActionGate.sol")
 
+    # Validação bloqueante de paridade dos digests SHA-256 registrados em `seams.sources`.
+    for source_key, sol_path in (
+        ("SafetyPlane.sol", sp_sol),
+        ("ActionGate.sol", ag_sol),
+        ("ReasonCodes.sol", rc_sol),
+        ("IChatModel.sol", cm_sol),
+    ):
+        entry = sources.get(source_key) if isinstance(sources, dict) else None
+        recorded_sha = entry.get("sha256") if isinstance(entry, dict) else None
+        if not isinstance(recorded_sha, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{64}", recorded_sha.strip()
+        ):
+            errors.append(f"manifesto `seams.sources[{source_key!r}].sha256` ausente ou inválido")
+        elif sol_path.is_file():
+            actual_sha = hashlib.sha256(sol_path.read_bytes()).hexdigest()
+            expected_sha = recorded_sha.strip().lower()
+            if actual_sha != expected_sha:
+                errors.append(
+                    f"{sol_path}: digest SHA-256 diverge de `seams.sources[{source_key!r}].sha256` "
+                    f"(atual={actual_sha}, manifesto={expected_sha})"
+                )
+
     expected_codes = list(seams.get("reason_codes", []))
     expected_answer_fields = list(seams.get("answer_fields", []))
 
@@ -713,6 +735,40 @@ def check_live_arkhe_chain_parity(
             errors.append(
                 f"{sp_sol}: incremento de `windowActionCount` ausente tanto em `evaluateAction` quanto em `consumeActionBudget`"
             )
+
+        containment_fn = _extract_solidity_function_block(sp_clean, "canPerformContainment")
+        if containment_fn is None:
+            errors.append(
+                f"{sp_sol}: função L7 `canPerformContainment` não encontrada em `SafetyPlane.sol`"
+            )
+        else:
+            for required_token in (
+                "isWarden",
+                "EXECUTION_AND_MODEL",
+                "PROPOSAL_AND_ATTENDANT",
+                "CONSENT_COMPLIANCE",
+            ):
+                if required_token not in containment_fn:
+                    errors.append(
+                        f"{sp_sol}: `canPerformContainment` deve referenciar `{required_token}`"
+                    )
+
+        authorize_fn = _extract_solidity_function_block(sp_clean, "_authorizeAdminOrQuorum")
+        if authorize_fn is None:
+            errors.append(
+                f"{sp_sol}: função L7 `_authorizeAdminOrQuorum` não encontrada em `SafetyPlane.sol`"
+            )
+        else:
+            for required_token in (
+                "triumvirateConfigured",
+                "_checkAdmin",
+                "_checkWarden",
+                "_consumeRecoveryQuorum",
+            ):
+                if required_token not in authorize_fn:
+                    errors.append(
+                        f"{sp_sol}: `_authorizeAdminOrQuorum` deve referenciar `{required_token}`"
+                    )
 
     if not ag_sol.is_file():
         errors.append(f"contrato Solidity ausente em --arkhe-chain-dir: {ag_sol}")
@@ -1011,6 +1067,137 @@ def check_parity(
             errors.append(
                 f"{safety_plane_path}: campo `require_registered_claim` ausente em `structure SafetyPlane`"
             )
+        elif sp_struct_block is not None:
+            for l7_field in (
+                "guardianAlpha",
+                "guardianBeta",
+                "guardianGamma",
+                "wardens",
+                "triumvirateConfigured",
+            ):
+                if not re.search(rf"\b{l7_field}\b", sp_struct_block):
+                    errors.append(
+                        f"{safety_plane_path}: campo L7 `{l7_field}` ausente em `structure SafetyPlane`"
+                    )
+
+        guardian_role_block = _extract_top_level_block(sp_clean, r"^inductive\s+GuardianRole\b")
+        if guardian_role_block is None:
+            errors.append(f"{safety_plane_path}: tipo indutivo L7 `GuardianRole` não encontrado")
+        else:
+            for ctor in ("NONE", "ALPHA", "BETA", "GAMMA", "WARDEN"):
+                if not re.search(rf"\|\s*{ctor}\b", guardian_role_block):
+                    errors.append(
+                        f"{safety_plane_path}: construtor `{ctor}` ausente em `inductive GuardianRole`"
+                    )
+
+        containment_domain_block = _extract_top_level_block(
+            sp_clean, r"^inductive\s+ContainmentDomain\b"
+        )
+        if containment_domain_block is None:
+            errors.append(
+                f"{safety_plane_path}: tipo indutivo L7 `ContainmentDomain` não encontrado"
+            )
+        else:
+            for ctor in ("EXECUTION_AND_MODEL", "PROPOSAL_AND_ATTENDANT", "CONSENT_COMPLIANCE"):
+                if not re.search(rf"\|\s*{ctor}\b", containment_domain_block):
+                    errors.append(
+                        f"{safety_plane_path}: construtor `{ctor}` ausente em `inductive ContainmentDomain`"
+                    )
+
+        if _extract_top_level_block(sp_clean, r"^def\s+WARDEN_QUORUM\b") is None:
+            errors.append(f"{safety_plane_path}: constante L7 `def WARDEN_QUORUM` não encontrada")
+
+        can_contain_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.canPerformContainment\b"
+        )
+        if can_contain_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.canPerformContainment` não encontrada"
+            )
+        else:
+            for token in (
+                "EXECUTION_AND_MODEL",
+                "PROPOSAL_AND_ATTENDANT",
+                "CONSENT_COMPLIANCE",
+                "guardianAlpha",
+                "guardianBeta",
+                "guardianGamma",
+                "isWarden",
+            ):
+                if token not in can_contain_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.canPerformContainment` deve referenciar `{token}`"
+                    )
+
+        auth_quorum_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.authorizeAdminOrQuorum\b"
+        )
+        if auth_quorum_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.authorizeAdminOrQuorum` não encontrada"
+            )
+        else:
+            for token in ("triumvirateConfigured", "isWarden", "WARDEN_QUORUM"):
+                if token not in auth_quorum_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.authorizeAdminOrQuorum` deve referenciar `{token}`"
+                    )
+
+        l7_required_theorems: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "SafetyPlane.zero_account_cannot_perform_containment",
+                ("canPerformContainment", "false"),
+            ),
+            (
+                "SafetyPlane.warden_can_perform_all_containment_domains",
+                ("isWarden", "canPerformContainment", "true"),
+            ),
+            (
+                "SafetyPlane.alpha_domain_isolation",
+                ("EXECUTION_AND_MODEL", "PROPOSAL_AND_ATTENDANT", "CONSENT_COMPLIANCE"),
+            ),
+            (
+                "SafetyPlane.beta_domain_isolation",
+                ("EXECUTION_AND_MODEL", "PROPOSAL_AND_ATTENDANT", "CONSENT_COMPLIANCE"),
+            ),
+            (
+                "SafetyPlane.gamma_domain_isolation",
+                ("EXECUTION_AND_MODEL", "PROPOSAL_AND_ATTENDANT", "CONSENT_COMPLIANCE"),
+            ),
+            (
+                "SafetyPlane.post_bootstrap_rejects_unilateral_admin",
+                ("triumvirateConfigured", "authorizeAdminOrQuorum", "false"),
+            ),
+            (
+                "SafetyPlane.post_bootstrap_requires_warden_and_quorum",
+                ("triumvirateConfigured", "authorizeAdminOrQuorum", "WARDEN_QUORUM"),
+            ),
+            (
+                "SafetyPlane.post_bootstrap_subquorum_rejected",
+                ("triumvirateConfigured", "WARDEN_QUORUM", "authorizeAdminOrQuorum", "false"),
+            ),
+        )
+        for thm_name, required_tokens in l7_required_theorems:
+            thm_block = _extract_top_level_block(sp_clean, rf"^theorem\s+{re.escape(thm_name)}\b")
+            if thm_block is None:
+                errors.append(f"{safety_plane_path}: teorema L7 `{thm_name}` não encontrado")
+            else:
+                for token in required_tokens:
+                    if token not in thm_block:
+                        errors.append(
+                            f"{safety_plane_path}: teorema L7 `{thm_name}` deve referenciar `{token}`"
+                        )
+
+        sp_example_blocks = [
+            block
+            for kind, _name, block in _iter_lean_top_level_declarations(sp_clean)
+            if kind == "example"
+        ]
+        for witness_token in ("canPerformContainment", "authorizeAdminOrQuorum"):
+            if not any(witness_token in ex_block for ex_block in sp_example_blocks):
+                errors.append(
+                    f"{safety_plane_path}: testemunha executável (`example`) ausente para `{witness_token}`"
+                )
 
         is_allowed_block = _extract_top_level_block(
             sp_clean, r"^def\s+SafetyPlane\.isActionAllowed\b"

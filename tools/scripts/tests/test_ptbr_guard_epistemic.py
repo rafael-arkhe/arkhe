@@ -123,3 +123,70 @@ def test_allows_operational_ood_reports_and_disclaimers(tmp_path: Path) -> None:
     audit = json.loads(report_out.read_text(encoding="utf-8"))
     assert audit["metrics"]["epistemicClarity"]["scannedFiles"] == 2
     assert audit["metrics"]["epistemicClarity"]["totalViolations"] == 0
+
+
+def test_ptbr_verbal_locution_passa_a_auditar_not_flagged_while_ptpt_gerund_is_blocked(
+    tmp_path: Path,
+) -> None:
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True)
+
+    # Locuções verbais de transição legítimas em pt-BR não devem disparar pt-pt-term.
+    (docs_dir / "adr_locucoes_ptbr.md").write_text(
+        "# ADR de Transição de Auditoria\n\n"
+        "- O validador passa a auditar todas as partições filhas.\n"
+        "- O serviço passou a consultar o índice particionado.\n"
+        "- Os nós passam a carregar a configuração validada.\n"
+        "- O agente vai passar a aguardar o recibo assinado.\n"
+        "- O pipeline começa a carregar o catálogo canônico.\n"
+        "- O cliente começou a auditar os manifestos.\n"
+        "- Podemos começar a consultar a trilha de auditoria.\n"
+        "- O botão Tentar novamente volta a consultar o servidor.\n"
+        "- O daemon voltou a aguardar novos blocos.\n"
+        "- O processo deve voltar a carregar o snapshot.\n"
+        "- O sistema continua a aguardar confirmação criptográfica.\n"
+        "- O coletor precisa continuar a auditar as políticas.\n"
+        "- A fila tende a consultar o cache local.\n"
+        "- O módulo pode tender a aguardar o quorum.\n",
+        encoding="utf-8",
+    )
+
+    clean_out = tmp_path / "audit-ptbr-locutions.json"
+    clean_proc = _run_ptbr_guard(tmp_path, clean_out)
+    assert clean_proc.returncode == 0, clean_proc.stdout + clean_proc.stderr
+    clean_audit = json.loads(clean_out.read_text(encoding="utf-8"))
+    assert clean_audit["metrics"]["lexicon"]["totalViolations"] == 0
+
+    # Construções lusitanas (estar/andar/ficar a + infinitivo) e rótulos de UI devem continuar bloqueados.
+    (docs_dir / "guia_ptpt.md").write_text(
+        "# Guia de Operação\n\n"
+        "O serviço passa a auditar corretamente, mas o painel está a auditar os registros.\n"
+        "O verificador estava a carregar o estado anterior.\n"
+        "Estamos a aguardar resposta do servidor.\n"
+        "O processo anda a consultar a API sem permissão.\n",
+        encoding="utf-8",
+    )
+    (docs_dir / "guia_fica_ptpt.md").write_text(
+        "# Guia de Espera\n\n"
+        "O cliente fica a aguardar confirmação.\n"
+        "O limite ultrapassa a auditar registros fora do escopo.\n",
+        encoding="utf-8",
+    )
+    (docs_dir / "ui_label_ptpt.html").write_text(
+        '<!doctype html><html lang="pt-BR"><body><p>A carregar o verificador...</p></body></html>\n',
+        encoding="utf-8",
+    )
+
+    blocked_out = tmp_path / "audit-ptpt-blocked.json"
+    blocked_proc = _run_ptbr_guard(tmp_path, blocked_out)
+    assert blocked_proc.returncode == 1, blocked_proc.stdout + blocked_proc.stderr
+    assert "::error file=docs/guia_ptpt.md,line=3::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/guia_ptpt.md,line=4::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/guia_ptpt.md,line=5::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/guia_ptpt.md,line=6::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/guia_fica_ptpt.md,line=3::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/guia_fica_ptpt.md,line=4::[pt-pt-term]" in blocked_proc.stdout
+    assert "::error file=docs/ui_label_ptpt.html,line=1::[pt-pt-term]" in blocked_proc.stdout
+
+    blocked_audit = json.loads(blocked_out.read_text(encoding="utf-8"))
+    assert blocked_audit["metrics"]["lexicon"]["totalViolations"] == 7

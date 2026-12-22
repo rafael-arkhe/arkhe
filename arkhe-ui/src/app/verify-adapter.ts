@@ -20,6 +20,7 @@ import {
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
+import { createVerifyWorker } from '../lib/trusted-worker';
 import { inspectGgufPrefixBytes } from './gguf-prefix-parser';
 import {
   type AttestationReport,
@@ -192,14 +193,7 @@ function createAbortError(
 }
 
 function createDefaultModuleWorker(): WorkerLike {
-  if (typeof Worker === 'undefined') {
-    throw new Error(
-      'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',
-    );
-  }
-  return new Worker(new URL('./verify-worker.ts', import.meta.url), {
-    type: 'module',
-  });
+  return createVerifyWorker();
 }
 
 function assertVerifierRuntimeSupport(): void {

@@ -188,7 +188,7 @@ fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
         .expect("app.security.csp deve ser uma string CSP não nula");
     assert_eq!(
         csp,
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
 
     let desktop_html_path = manifest_dir().join("../desktop.html");
@@ -197,6 +197,10 @@ fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
     assert!(
         !desktop_html.contains("<script>"),
         "desktop.html não deve conter bloco <script> inline sob CSP estrito"
+    );
+    assert!(
+        desktop_html.contains("http-equiv=\"Content-Security-Policy\""),
+        "desktop.html deve declarar meta tag Content-Security-Policy alinhada ao CSP estrito"
     );
     assert!(
         desktop_html.contains("/src/app/desktop-bootstrap.ts"),

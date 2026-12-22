@@ -5,6 +5,7 @@
  * testado e reutilizado sem acoplar o ciclo de vida do worker ao binário WASM.
  * Re-exportado por `verify-adapter.ts` como contrato público único da aplicação.
  */
+import { createVerifyWorker } from '../lib/trusted-worker';
 import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
@@ -1081,10 +1082,7 @@ export function loadVerify(): Promise<VerifyApi> {
           'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',
         );
       }
-      const createWorker: WorkerFactory = () =>
-        new Worker(new URL('./verify-worker.ts', import.meta.url), {
-          type: 'module',
-        });
+      const createWorker: WorkerFactory = () => createVerifyWorker();
       return createWorkerVerifyApi(createWorker, {
         onDispose: () => {
           if (promise !== null && pendingVerify === promise) {

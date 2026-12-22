@@ -5,6 +5,7 @@
  * can instantiate or mock worker pools without pulling WASM glue onto the main thread.
  * Re-exported from `verify-adapter.ts`.
  */
+import { createVerifyWorker } from '../lib/trusted-worker';
 import {
   type AttestationReport,
   extractTransferableBuffers,
@@ -533,13 +534,9 @@ interface PoolWaiter {
 }
 
 function defaultWorkerFactory(): WorkerLike {
-  if (typeof Worker === 'undefined') {
-    throw new Error(
+  return createVerifyWorker({
+    unavailableMessage:
       'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o pool WASM.',
-    );
-  }
-  return new Worker(new URL('./verify-worker.ts', import.meta.url), {
-    type: 'module',
   });
 }
 

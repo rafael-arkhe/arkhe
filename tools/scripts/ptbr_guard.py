@@ -77,6 +77,51 @@ WILDCARD_CHARS = set("*?[")
 
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
 PT_PT_FILENAME_RE = re.compile(r"(?:^|[/_.-])pt[-_]pt(?:[/_.-]|$)", re.IGNORECASE)
+PT_PT_VERBAL_PERIPHRASIS_TERM_RE = re.compile(
+    r"^a\s+[a-zà-öø-ÿ]+(?:ar|er|ir|or)$",
+    re.IGNORECASE,
+)
+PT_BR_VERBAL_LOCUTION_PREFIXES: tuple[str, ...] = (
+    "passa",
+    "passam",
+    "passou",
+    "passava",
+    "passavam",
+    "passará",
+    "passarão",
+    "passar",
+    "começa",
+    "começam",
+    "começou",
+    "começava",
+    "começavam",
+    "começará",
+    "começarão",
+    "começar",
+    "volta",
+    "voltam",
+    "voltou",
+    "voltava",
+    "voltavam",
+    "voltará",
+    "voltarão",
+    "voltar",
+    "continua",
+    "continuam",
+    "continuou",
+    "continuava",
+    "continuavam",
+    "continuará",
+    "continuarão",
+    "continuar",
+    "tende",
+    "tendem",
+    "tendia",
+    "tendiam",
+    "tenderá",
+    "tenderão",
+    "tender",
+)
 MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
 LOCALE_FORMAT_EXTENSIONS = {".ts", ".tsx", ".js", ".mjs", ".html"}
 LOCALE_FORMAT_TEST_DIRS = {"tests", "__tests__", "test", "e2e"}
@@ -769,6 +814,17 @@ def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
     return mirrors
 
 
+def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
+    """Compila regex para termo pt-PT com lookbehind negativo para locuções pt-BR legítimas."""
+    escaped = re.escape(term)
+    if PT_PT_VERBAL_PERIPHRASIS_TERM_RE.match(term):
+        lookbehinds = "".join(
+            rf"(?<!\b{re.escape(prefix)}\s)" for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES
+        )
+        return re.compile(rf"{lookbehinds}(?<!\w){escaped}(?!\w)", re.IGNORECASE)
+    return re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE)
+
+
 def check_pt_pt_lexicon(
     files: list[Path],
     repo_root: Path,
@@ -796,7 +852,7 @@ def check_pt_pt_lexicon(
         (
             term,
             replacement,
-            re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE),
+            compile_pt_pt_term_regex(term),
         )
         for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
     ]
