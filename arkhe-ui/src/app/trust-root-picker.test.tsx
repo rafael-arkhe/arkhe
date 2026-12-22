@@ -1,5 +1,5 @@
 import axe from 'axe-core';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
@@ -325,11 +325,60 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       ).includes('bbbb…bbbb'),
     );
 
-    // Delete custom profile falls back to default preset
-    const reloadedDeleteBtn = reloaded.querySelector<HTMLElement>(
+    // Delete custom profile requires explicit 2-step inline confirmation
+    const activeCustomId = reloadedSelect?.value;
+    expect(activeCustomId).not.toBe(DEFAULT_PRESET_ID);
+
+    const reloadedDeleteBtn = reloaded.querySelector<HTMLButtonElement>(
       '[data-testid="trust-root-delete-btn"]',
     );
     click(reloadedDeleteBtn as HTMLElement);
+
+    // 1st click does NOT delete the profile; displays inline confirmation with profile name
+    expect(
+      reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
+    ).toBe(activeCustomId);
+    const deleteConfirm = reloaded.querySelector<HTMLElement>(
+      '[data-testid="trust-root-delete-confirm"]',
+    );
+    expect(deleteConfirm).not.toBeNull();
+    expect(deleteConfirm?.textContent).toContain('Auditoria Prod');
+
+    // Cancelling via button preserves the profile and dismisses confirmation
+    const cancelDeleteBtn = reloaded.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-cancel-delete-btn"]',
+    );
+    expect(cancelDeleteBtn).not.toBeNull();
+    click(cancelDeleteBtn as HTMLElement);
+    expect(reloaded.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
+    expect(
+      reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
+    ).toBe(activeCustomId);
+
+    // Pressing Escape also cancels and preserves the profile
+    click(reloadedDeleteBtn as HTMLElement);
+    const deleteConfirmForEscape = reloaded.querySelector<HTMLElement>(
+      '[data-testid="trust-root-delete-confirm"]',
+    );
+    expect(deleteConfirmForEscape).not.toBeNull();
+    act(() => {
+      deleteConfirmForEscape?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(reloaded.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
+    expect(
+      reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
+    ).toBe(activeCustomId);
+
+    // Only clicking trust-root-confirm-delete-btn removes the profile and falls back to default preset
+    click(reloadedDeleteBtn as HTMLElement);
+    const confirmDeleteBtn = reloaded.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-confirm-delete-btn"]',
+    );
+    expect(confirmDeleteBtn).not.toBeNull();
+    click(confirmDeleteBtn as HTMLElement);
+    expect(reloaded.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
     expect(
       reloaded.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')?.value,
     ).toBe(DEFAULT_PRESET_ID);
@@ -431,6 +480,45 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
   });
 });
 
+interface DeleteConfirmTestHarnessProps {
+  readonly customProfile: (typeof BUILT_IN_TRUST_ROOT_PRESETS)[number];
+  readonly onDeleteProfile: (profileId: string) => void;
+  readonly onRegisterSetter: (
+    setter: (profile: (typeof BUILT_IN_TRUST_ROOT_PRESETS)[number]) => void,
+  ) => void;
+}
+
+function DeleteConfirmTestHarness({
+  customProfile,
+  onDeleteProfile,
+  onRegisterSetter,
+}: DeleteConfirmTestHarnessProps) {
+  const [activeProfile, setActiveProfile] = useState(customProfile);
+  onRegisterSetter(setActiveProfile);
+  return (
+    <LocaleProvider defaultLocale="pt-BR">
+      <TrustRootSelector
+        builtInPresets={BUILT_IN_TRUST_ROOT_PRESETS}
+        customProfiles={[customProfile]}
+        activeProfile={activeProfile}
+        trustRootJson={activeProfile.trustRootJson}
+        trustRootInputId="test-delete-confirm-input"
+        validation={{ ok: true, keyCount: 1, fingerprints: ['aaaa…aaaa'], error: null }}
+        validating={false}
+        storageNotice={null}
+        pendingDropzoneProfile={null}
+        onSelectProfile={vi.fn()}
+        onTrustRootJsonChange={vi.fn()}
+        onCreateProfile={vi.fn()}
+        onRenameProfile={vi.fn()}
+        onUpdateProfileJson={vi.fn()}
+        onDeleteProfile={onDeleteProfile}
+        onSaveDropzoneProfile={vi.fn()}
+      />
+    </LocaleProvider>
+  );
+}
+
 describe('TrustRootSelector hidden file input focus exclusion', () => {
   it('excludes the hidden JSON import input from the keyboard tab order and passes axe-core', async () => {
     const activeProfile = BUILT_IN_TRUST_ROOT_PRESETS[0];
@@ -467,6 +555,89 @@ describe('TrustRootSelector hidden file input focus exclusion', () => {
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+
+  it('requires inline confirmation before calling onDeleteProfile, supports Escape/focus restore, resets on profile change, and passes axe-core', async () => {
+    const customProfile = {
+      id: 'custom-audit-1',
+      name: 'Equipe Auditoria',
+      description: 'Perfil customizado de teste',
+      trustRootJson: JSON.stringify(['a'.repeat(64)]),
+      readonly: false,
+    };
+    const otherProfile = BUILT_IN_TRUST_ROOT_PRESETS[0];
+    const onDeleteProfile = vi.fn();
+
+    let setActiveProfileExternally: ((profile: typeof customProfile) => void) | null = null;
+    const { container } = render(
+      <DeleteConfirmTestHarness
+        customProfile={customProfile}
+        onDeleteProfile={onDeleteProfile}
+        onRegisterSetter={(setter) => {
+          setActiveProfileExternally = setter;
+        }}
+      />,
+    );
+
+    const deleteBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-delete-btn"]',
+    );
+    expect(deleteBtn).not.toBeNull();
+    click(deleteBtn as HTMLElement);
+
+    // Does not call onDeleteProfile on 1st click
+    expect(onDeleteProfile).not.toHaveBeenCalled();
+
+    const confirmPanel = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-delete-confirm"]',
+    );
+    expect(confirmPanel).not.toBeNull();
+    expect(confirmPanel?.getAttribute('role')).toBe('alertdialog');
+    expect(confirmPanel?.textContent).toContain(
+      PT_BR.trustRoots.picker.deleteConfirmPrompt(customProfile.name),
+    );
+
+    // Focus moves into the inline confirmation (cancel button) and axe-core passes
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-cancel-delete-btn"]',
+    );
+    expect(document.activeElement).toBe(cancelBtn);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+
+    // Escape closes confirmation and restores focus to delete trigger
+    act(() => {
+      confirmPanel?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
+    expect(document.activeElement).toBe(deleteBtn);
+    expect(onDeleteProfile).not.toHaveBeenCalled();
+
+    // Switching activeProfile.id automatically resets confirmation state
+    click(deleteBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-delete-confirm"]')).not.toBeNull();
+    act(() => {
+      setActiveProfileExternally?.(otherProfile);
+    });
+    expect(container.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
+    act(() => {
+      setActiveProfileExternally?.(customProfile);
+    });
+    expect(container.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
+
+    // Explicit confirmation invokes onDeleteProfile with active profile id
+    click(deleteBtn as HTMLElement);
+    const confirmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-confirm-delete-btn"]',
+    );
+    expect(confirmBtn).not.toBeNull();
+    click(confirmBtn as HTMLElement);
+    expect(onDeleteProfile).toHaveBeenCalledTimes(1);
+    expect(onDeleteProfile).toHaveBeenCalledWith(customProfile.id);
+    expect(container.querySelector('[data-testid="trust-root-delete-confirm"]')).toBeNull();
   });
 });
 

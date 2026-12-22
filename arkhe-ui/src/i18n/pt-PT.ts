@@ -1416,6 +1416,10 @@ export const PT_PT: MessageCatalog = {
       exportButton: 'Exportar .json',
       renameButton: 'Renomear',
       deleteButton: 'Eliminar',
+      deleteConfirmPrompt: (profileName: string) =>
+        `Eliminar o perfil "${profileName}"? Esta operação não pode ser anulada.`,
+      confirmDelete: 'Confirmar eliminação',
+      cancelDelete: 'Cancelar',
       saveAsProfileButton: 'Guardar como perfil',
       updateProfileButton: 'Actualizar perfil',
       saveButton: 'Guardar',

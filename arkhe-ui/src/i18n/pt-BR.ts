@@ -1413,6 +1413,10 @@ export const PT_BR: MessageCatalog = {
       exportButton: 'Exportar .json',
       renameButton: 'Renomear',
       deleteButton: 'Excluir',
+      deleteConfirmPrompt: (profileName: string) =>
+        `Excluir o perfil "${profileName}"? Esta ação não pode ser desfeita.`,
+      confirmDelete: 'Confirmar exclusão',
+      cancelDelete: 'Cancelar',
       saveAsProfileButton: 'Salvar como perfil',
       updateProfileButton: 'Atualizar perfil',
       saveButton: 'Salvar',

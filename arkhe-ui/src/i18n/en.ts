@@ -1384,6 +1384,10 @@ export const EN: MessageCatalog = {
       exportButton: 'Export .json',
       renameButton: 'Rename',
       deleteButton: 'Delete',
+      deleteConfirmPrompt: (profileName: string) =>
+        `Delete profile "${profileName}"? This action cannot be undone.`,
+      confirmDelete: 'Confirm delete',
+      cancelDelete: 'Cancel',
       saveAsProfileButton: 'Save as profile',
       updateProfileButton: 'Update profile',
       saveButton: 'Save',

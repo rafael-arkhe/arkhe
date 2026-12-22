@@ -1126,6 +1126,9 @@ export interface MessageCatalog {
       readonly exportButton: string;
       readonly renameButton: string;
       readonly deleteButton: string;
+      readonly deleteConfirmPrompt: (profileName: string) => string;
+      readonly confirmDelete: string;
+      readonly cancelDelete: string;
       readonly saveAsProfileButton: string;
       readonly updateProfileButton: string;
       readonly saveButton: string;
