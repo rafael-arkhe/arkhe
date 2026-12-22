@@ -318,6 +318,7 @@ jobs:
       - name: Verificar tokens e seletores CSS
         run: |
           npm run check:css
+          npm run slop:gate -- --strict
           node --test scripts/check-css-tokens.test.mjs
 
       - name: Verificar alcançabilidade e código morto (Knip)
