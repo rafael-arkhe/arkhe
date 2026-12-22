@@ -180,6 +180,57 @@ fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
     assert!(desktop_perms.contains(&"process:allow-restart"));
 }
 
+fn assert_strict_trusted_types_csp(csp: &str, source_label: &str) {
+    let mut require_tt: Option<String> = None;
+    let mut trusted_types: Option<String> = None;
+
+    for raw_segment in csp.split(';') {
+        let segment = raw_segment.trim();
+        if segment.is_empty() {
+            continue;
+        }
+        let mut parts = segment.split_whitespace();
+        if let Some(name) = parts.next() {
+            let value = parts.collect::<Vec<_>>().join(" ");
+            match name.to_ascii_lowercase().as_str() {
+                "require-trusted-types-for" => require_tt = Some(value),
+                "trusted-types" => trusted_types = Some(value),
+                _ => {}
+            }
+        }
+    }
+
+    assert_eq!(
+        require_tt.as_deref(),
+        Some("'script'"),
+        "{source_label} deve exigir require-trusted-types-for 'script'"
+    );
+    assert_eq!(
+        trusted_types.as_deref(),
+        Some("arkhe-verify-worker"),
+        "{source_label} deve restringir trusted-types apenas a arkhe-verify-worker"
+    );
+    assert!(
+        !csp.to_ascii_lowercase().contains("allow-duplicates"),
+        "{source_label} não deve permitir allow-duplicates"
+    );
+    assert!(
+        !csp.to_ascii_lowercase().contains("trusted-types-eval"),
+        "{source_label} não deve permitir 'trusted-types-eval'"
+    );
+    let tt_tokens: Vec<&str> = trusted_types
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    assert!(
+        !tt_tokens
+            .iter()
+            .any(|tok| matches!(tok.to_ascii_lowercase().as_str(), "default" | "*")),
+        "{source_label} não deve declarar política wildcard default em trusted-types"
+    );
+}
+
 #[test]
 fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
     let doc = read_json("tauri.conf.json");
@@ -188,8 +239,9 @@ fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
         .expect("app.security.csp deve ser uma string CSP não nula");
     assert_eq!(
         csp,
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"
     );
+    assert_strict_trusted_types_csp(csp, "tauri.conf.json");
 
     let desktop_html_path = manifest_dir().join("../desktop.html");
     let desktop_html = std::fs::read_to_string(&desktop_html_path)
@@ -203,7 +255,30 @@ fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
         "desktop.html deve declarar meta tag Content-Security-Policy alinhada ao CSP estrito"
     );
     assert!(
+        desktop_html
+            .contains("require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"),
+        "desktop.html deve exigir Trusted Types estrito (arkhe-verify-worker)"
+    );
+    assert!(
         desktop_html.contains("/src/app/desktop-bootstrap.ts"),
         "desktop.html deve carregar o módulo estático desktop-bootstrap.ts"
+    );
+
+    let index_html_path = manifest_dir().join("../index.html");
+    let index_html = std::fs::read_to_string(&index_html_path)
+        .unwrap_or_else(|err| panic!("falha ao ler {}: {err}", index_html_path.display()));
+    assert!(
+        index_html
+            .contains("require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"),
+        "index.html deve exigir Trusted Types estrito (arkhe-verify-worker)"
+    );
+
+    let vite_config_path = manifest_dir().join("../vite.config.app.ts");
+    let vite_config = std::fs::read_to_string(&vite_config_path)
+        .unwrap_or_else(|err| panic!("falha ao ler {}: {err}", vite_config_path.display()));
+    assert!(
+        vite_config
+            .contains("require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"),
+        "vite.config.app.ts deve exigir Trusted Types estrito (arkhe-verify-worker)"
     );
 }
