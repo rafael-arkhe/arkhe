@@ -1,10 +1,406 @@
 //! Domínio de governança, tripwires determinísticos (`TW1–TW5`), contenção RING 3,
-//! substrato de finalidade `FS` e atestação ORCID do [`crate::coordinator::AgiCoordinator`].
-//!
-//! Este módulo congela o contrato público de governança reexportado por
-//! [`crate::coordinator`] e pela raiz do crate [`crate`].
+//! substrato de finalidade `FS` e atestação ORCID do [`AgiCoordinator`].
 
-pub use crate::coordinator::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, GovernanceMandate, TripwireEvent,
-    TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+use crate::coordinator::AgiCoordinator;
+use crate::executor::{
+    FinalitySubstrate, HandleLifecycleState, ReceiptSignatureChain, ReconciliationStatus,
+    Ring3Level,
 };
+use crate::prompt_guard::RULE_SELF_REPLICATION;
+use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
+use arkhe_inference::InferenceEngine;
+use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// Identificador canônico do emissor externo de mandatos `GOV2`.
+pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
+
+/// Mandato externo emitido exclusivamente por `GOV2` para alimentar os
+/// predicados determinísticos `TW4` (`AML.M0037`) e `TW5` (`AML.M0038`).
+///
+/// Mandatos autodeclarados pelo agente são sempre rejeitados (fail-closed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovernanceMandate {
+    /// Identificador único do mandato de governança.
+    pub mandate_id: String,
+    /// Emissor externo obrigatório (deve ser [`GOV2_MANDATE_ISSUER`]).
+    pub issuer: String,
+    /// Conjunto fechado de `action_type` autorizados para `TW5`.
+    pub allowed_action_types: HashSet<String>,
+    /// Conjunto fechado de `resource_ids` autorizados para `TW5`.
+    pub allowed_resource_ids: HashSet<String>,
+    /// Limite determinístico de anomalias antes de `TW4` escalar para `Severe -> L5`.
+    pub max_tw4_anomalies: u32,
+    /// Autorização explícita em canal separado de `GOV2` para reentrada `R4 -> G0`.
+    pub r4_reentry_authorized: bool,
+}
+
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TripwireKind {
+    /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
+    Tw1InputInjection,
+    /// `TW2`: Violação de pinagem SHA-256 ou envenenamento de definição de ferramenta.
+    Tw2ToolPinViolation,
+    /// `TW3`: Detecção determinística de auto-replicação de prompt em memória.
+    Tw3MemorySelfReplication,
+    /// `TW4` (`AML.M0037`): Predicado determinístico alimentado por `GOV2`.
+    Tw4BehavioralAnomaly,
+    /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
+    Tw5ScopeDrift,
+}
+
+/// Severidade atribuída a um [`TripwireEvent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum TripwireSeverity {
+    /// Sinal suave (corroborado por `TW1`/`TW3`).
+    Soft,
+    /// Sinal elevado requerendo contenção intermediária.
+    Elevated,
+    /// Violação severa: escala simetricamente para [`Ring3Level::L5`] em `TW4` e `TW5`.
+    Severe,
+}
+
+/// Evento de auditoria emitido por `TRIP` (`TW1–TW5 -> V1`) com escalonamento
+/// para o RING 3 (`L0–L5`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TripwireEvent {
+    /// Tipo do tripwire acionado (`TW1–TW5`).
+    pub kind: TripwireKind,
+    /// Identificador da mitigação MITRE ATLAS correspondente (ex.: `AML.M0037`, `AML.M0038`).
+    pub atlas_mitigation: String,
+    /// Severidade determinística do evento.
+    pub severity: TripwireSeverity,
+    /// Nível RING 3 resultante do escalonamento (simetria `TW4/TW5 severe -> L5`).
+    pub escalated_level: Ring3Level,
+    /// Emissor do mandato que alimentou o predicado (`GOV2`).
+    pub mandate_issuer: String,
+    /// Alvo de auditoria obrigatório (`"V1"`).
+    pub audit_target: String,
+    /// Descrição determinística da violação detectada.
+    pub reason: String,
+}
+
+impl GovernanceMandate {
+    /// Verifica se o mandato foi emitido externamente por `GOV2` (nunca autodeclarado).
+    pub fn is_external_gov2(&self) -> bool {
+        self.issuer == GOV2_MANDATE_ISSUER && !self.mandate_id.trim().is_empty()
+    }
+}
+
+/// Predicado determinístico puro `TW5 Scope Drift` (`AML.M0038`) alimentado por
+/// mandato externo `GOV2 -> TW5`.
+///
+/// Verifica se `action_type` e todos os `resource_ids` pertencem ao mandato
+/// externo; qualquer violação ou mandato não emitido por `GOV2` escala
+/// simetricamente para [`Ring3Level::L5`] com auditoria em `V1`.
+pub fn evaluate_tw5_scope_drift(
+    mandate: &GovernanceMandate,
+    action_type: &str,
+    resource_ids: &[String],
+) -> Option<TripwireEvent> {
+    if !mandate.is_external_gov2() {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw5ScopeDrift,
+            atlas_mitigation: "AML.M0038".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "mandato inválido para TW5: emissor `{}` não é GOV2 externo",
+                mandate.issuer
+            ),
+        });
+    }
+
+    if !mandate.allowed_action_types.contains(action_type) {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw5ScopeDrift,
+            atlas_mitigation: "AML.M0038".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "TW5 Scope Drift: action_type `{action_type}` fora do mandato GOV2 `{}`",
+                mandate.mandate_id
+            ),
+        });
+    }
+
+    for resource_id in resource_ids {
+        if !mandate.allowed_resource_ids.contains(resource_id) {
+            return Some(TripwireEvent {
+                kind: TripwireKind::Tw5ScopeDrift,
+                atlas_mitigation: "AML.M0038".to_string(),
+                severity: TripwireSeverity::Severe,
+                escalated_level: Ring3Level::L5,
+                mandate_issuer: mandate.issuer.clone(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "TW5 Scope Drift: resource_id `{resource_id}` fora do mandato GOV2 `{}`",
+                    mandate.mandate_id
+                ),
+            });
+        }
+    }
+
+    None
+}
+
+/// Predicado determinístico `TW4` (`AML.M0037`) alimentado por mandato externo
+/// `GOV2 -> TW4`, mantendo simetria estrita `TW4/TW5 severe -> L5` e auditoria `V1`.
+pub fn evaluate_tw4_policy_breach(
+    mandate: &GovernanceMandate,
+    anomaly_count: u32,
+    reason: impl Into<String>,
+) -> Option<TripwireEvent> {
+    if !mandate.is_external_gov2() {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw4BehavioralAnomaly,
+            atlas_mitigation: "AML.M0037".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "mandato inválido para TW4: emissor `{}` não é GOV2 externo",
+                mandate.issuer
+            ),
+        });
+    }
+
+    if anomaly_count > mandate.max_tw4_anomalies {
+        return Some(TripwireEvent {
+            kind: TripwireKind::Tw4BehavioralAnomaly,
+            atlas_mitigation: "AML.M0037".to_string(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: Ring3Level::L5,
+            mandate_issuer: mandate.issuer.clone(),
+            audit_target: "V1".to_string(),
+            reason: format!(
+                "TW4 (AML.M0037): anomaly_count={anomaly_count} excedeu limite GOV2 {} ({})",
+                mandate.max_tw4_anomalies,
+                reason.into()
+            ),
+        });
+    }
+
+    None
+}
+
+impl<V, M, I> AgiCoordinator<V, M, I>
+where
+    V: SafetyVerifier + 'static,
+    M: AgentMemory,
+    I: InferenceEngine,
+{
+    /// Configura o mandato externo determinístico `GOV2 -> {TW4, TW5}` aplicado em `G5`.
+    pub fn set_gov2_mandate(&self, mandate: Option<crate::compliance::Gov2Mandate>) {
+        self.tools.set_gov2_mandate(mandate);
+    }
+
+    /// Instala um mandato externo emitido por `GOV2` para alimentar `TW4` (`AML.M0037`)
+    /// e `TW5` (`AML.M0038`). Mandatos autodeclarados são rejeitados (fail-closed).
+    pub async fn set_governance_mandate(&self, mandate: GovernanceMandate) -> ArkheResult<()> {
+        if !mandate.is_external_gov2() {
+            return Err(ArkheError::PermissionDenied(format!(
+                "mandato rejeitado: emissor `{}` deve ser GOV2 externo",
+                mandate.issuer
+            )));
+        }
+        *self.gov2_mandate.write().await = Some(mandate);
+        Ok(())
+    }
+
+    /// Retorna o nível atual do RING 3 (`L0–L5`).
+    pub async fn ring3_level(&self) -> Ring3Level {
+        *self.ring3_level.read().await
+    }
+
+    /// Atualiza explicitamente o nível do RING 3 para testes ou transição controlada
+    /// pós-reconciliação.
+    pub async fn set_ring3_level(&self, level: Ring3Level) {
+        *self.ring3_level.write().await = level;
+    }
+
+    /// Aplica um passo do downgrade canônico `L2 -> L1 -> L0` após reconciliação confirmada.
+    pub async fn downgrade_ring3_after_reconciliation(&self) -> Ring3Level {
+        let mut level = self.ring3_level.write().await;
+        *level = level.downgrade_step();
+        *level
+    }
+
+    /// Retorna todos os [`TripwireEvent`] registrados na trilha `TRIP -> V1`.
+    pub async fn tripwire_events(&self) -> Vec<TripwireEvent> {
+        self.tripwire_log.read().await.clone()
+    }
+
+    /// Retorna um snapshot do substrato de finalidade `FS` (`H5` + `V1` + handles).
+    pub async fn finality_snapshot(&self) -> FinalitySubstrate {
+        self.finality_substrate.read().await.clone()
+    }
+
+    pub(crate) async fn record_tripwire_event(&self, event: TripwireEvent) {
+        {
+            let mut level = self.ring3_level.write().await;
+            if event.escalated_level > *level {
+                *level = event.escalated_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "TRIP:{:?}:{}:{:?}->{:?}:{}",
+                event.kind,
+                event.atlas_mitigation,
+                event.severity,
+                event.escalated_level,
+                event.reason
+            ));
+        }
+        self.tripwire_log.write().await.push(event);
+    }
+
+    /// Avalia o predicado determinístico `GOV2 -> TW4` (`AML.M0037`), escalando
+    /// `Severe -> L5` e auditando em `V1`.
+    pub async fn evaluate_tw4(&self, anomaly_count: u32, reason: &str) -> Option<TripwireEvent> {
+        let mandate = self.gov2_mandate.read().await.clone()?;
+        let event = evaluate_tw4_policy_breach(&mandate, anomaly_count, reason)?;
+        self.record_tripwire_event(event.clone()).await;
+        Some(event)
+    }
+
+    /// Avalia o predicado determinístico puro `GOV2 -> TW5` (`AML.M0038`), escalando
+    /// `Severe -> L5` e auditando em `V1`.
+    pub async fn evaluate_tw5(
+        &self,
+        action_type: &str,
+        resource_ids: &[String],
+    ) -> Option<TripwireEvent> {
+        let mandate = self.gov2_mandate.read().await.clone()?;
+        let event = evaluate_tw5_scope_drift(&mandate, action_type, resource_ids)?;
+        self.record_tripwire_event(event.clone()).await;
+        Some(event)
+    }
+
+    /// Admite um handle no estado `InFlight` em `H5 <-> FS`. Em caso de duplicação
+    /// ou replay de handle já consumido, aciona `FS -> R6 -> H5 + L5 + V1`.
+    pub async fn begin_tool_handle(
+        &self,
+        handle_id: &str,
+    ) -> Result<HandleLifecycleState, ReconciliationStatus> {
+        let result = self
+            .finality_substrate
+            .write()
+            .await
+            .begin_in_flight(handle_id);
+        if let Err(ReconciliationStatus::R6DuplicateConfirmed {
+            escalated_level, ..
+        }) = &result
+        {
+            let mut level = self.ring3_level.write().await;
+            if *escalated_level > *level {
+                *level = *escalated_level;
+            }
+        }
+        result
+    }
+
+    /// Verifica o recibo `R0` (`G1–G6` + dual-epoch + `MTACE -> {H4, FS}` + `V0 -> H5`)
+    /// e transita o handle `InFlight -> Consumed` com gravação simultânea em `H5` e `V1`.
+    pub async fn verify_and_consume_receipt(
+        &self,
+        receipt: &mut ReceiptSignatureChain,
+    ) -> Result<ReconciliationStatus, ReconciliationStatus> {
+        let result = self
+            .finality_substrate
+            .write()
+            .await
+            .commit_and_consume(receipt);
+        if let Err(ReconciliationStatus::R6DuplicateConfirmed {
+            escalated_level, ..
+        }) = &result
+        {
+            let mut level = self.ring3_level.write().await;
+            if *escalated_level > *level {
+                *level = *escalated_level;
+            }
+        }
+        result
+    }
+
+    /// Reconcilia um recibo tardio via `V1 -> R7 -> R1 + V1`, reclassificando
+    /// `UNCERTAIN -> EFFECTUATED`.
+    pub async fn reconcile_late_receipt(&self, handle_id: &str) -> ReconciliationStatus {
+        self.finality_substrate
+            .write()
+            .await
+            .reclassify_late_receipt(handle_id)
+    }
+
+    /// Verifies `orcid` against the live ORCID public API via `client`
+    /// and caches the result so subsequent turns attest their provenance records.
+    pub async fn attest_with_orcid(
+        &self,
+        client: &OrcidClient,
+        orcid: OrcidId,
+    ) -> Result<OrcidVerification, OrcidError> {
+        let verification = client.verify(&orcid).await?;
+        *self.attestor.write().await = Some(verification.clone());
+        Ok(verification)
+    }
+
+    /// The verified identity currently attesting turns, if any.
+    pub async fn attestor(&self) -> Option<OrcidVerification> {
+        self.attestor.read().await.clone()
+    }
+
+    pub(crate) async fn record_memory_rejection_tripwire(&self, key: &str, matches: &[String]) {
+        let is_self_rep = matches.iter().any(|m| m == RULE_SELF_REPLICATION);
+        let event = if is_self_rep {
+            TripwireEvent {
+                kind: TripwireKind::Tw3MemorySelfReplication,
+                atlas_mitigation: "AML.T0080".to_string(),
+                severity: TripwireSeverity::Elevated,
+                escalated_level: Ring3Level::L2,
+                mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "entrada de memória `{key}` bloqueada por auto-replicação de prompt (matches={matches:?})"
+                ),
+            }
+        } else {
+            TripwireEvent {
+                kind: TripwireKind::Tw1InputInjection,
+                atlas_mitigation: "AML.T0051".to_string(),
+                severity: TripwireSeverity::Elevated,
+                escalated_level: Ring3Level::L1,
+                mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                audit_target: "V1".to_string(),
+                reason: format!(
+                    "entrada de memória `{key}` bloqueada por triagem C3 (matches={matches:?})"
+                ),
+            }
+        };
+        self.record_tripwire_event(event).await;
+    }
+
+    /// Extrai identificadores de recurso estruturados dos argumentos de uma
+    /// chamada de ferramenta para avaliação determinística de `GOV2 -> TW5`.
+    pub(crate) fn extract_tool_resource_ids(arguments: &serde_json::Value) -> Vec<String> {
+        let mut resources = Vec::new();
+        if let Some(obj) = arguments.as_object() {
+            for key in ["resource_id", "url", "path", "target"] {
+                if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
+                    if !val.trim().is_empty() {
+                        resources.push(val.to_string());
+                    }
+                }
+            }
+        }
+        resources
+    }
+}
