@@ -12,6 +12,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/ring"
@@ -20,20 +21,61 @@ import (
 	"arkhe-lcs/pkg/diameter"
 )
 
+const (
+	// DefaultFrameTimeout define o prazo máximo por frame nas chamadas SBI
+	// (DeconcealSUCI, GetAMData e ProvidePositioningInfo).
+	DefaultFrameTimeout = 5 * time.Second
+
+	// ThrottleBackoff define o intervalo de espera cancelável aplicado quando
+	// o HSSStateDaemon recusa um frame sob sobrecarga.
+	ThrottleBackoff = 5 * time.Millisecond
+)
+
+// SLgOption configura parâmetros opcionais do SLgHandler.
+type SLgOption func(*SLgHandler)
+
+// WithFrameTimeout define o deadline aplicado por frame nas chamadas SBI.
+func WithFrameTimeout(d time.Duration) SLgOption {
+	return func(h *SLgHandler) {
+		if d > 0 {
+			h.frameTimeout = d
+		}
+	}
+}
+
+// WithThrottleBackoff define o tempo de recuo cancelável sob throttle.
+func WithThrottleBackoff(d time.Duration) SLgOption {
+	return func(h *SLgHandler) {
+		if d > 0 {
+			h.throttleBackoff = d
+		}
+	}
+}
+
 // SLgHandler processes Diameter SLg messages from the 4G MME leg.
 type SLgHandler struct {
-	daemon    *hss.HSSStateDaemon
-	udmClient *sbi.NudmSDMClient
-	amfClient *sbi.NamfLocationClient
+	daemon          *hss.HSSStateDaemon
+	udmClient       *sbi.NudmSDMClient
+	amfClient       *sbi.NamfLocationClient
+	frameTimeout    time.Duration
+	throttleBackoff time.Duration
 }
 
 // NewSLgHandler returns a handler for the legacy SLg flow.
-func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient) *SLgHandler {
-	return &SLgHandler{
-		daemon:    d,
-		udmClient: udm,
-		amfClient: amf,
+func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, opts ...SLgOption) *SLgHandler {
+	h := &SLgHandler{
+		daemon:          d,
+		udmClient:       udm,
+		amfClient:       amf,
+		frameTimeout:    DefaultFrameTimeout,
+		throttleBackoff: ThrottleBackoff,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
 }
 
 // ProcessRingBuffer consumes Diameter SLg frames from the shared ring until ctx

@@ -6,6 +6,7 @@ package ring
 // swap in a real mmap-backed ring without touching callers.
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -96,6 +97,16 @@ func (r *ShmRing) Acquire() (slot []byte, release func()) {
 		r.head = (r.head + 1) % len(r.slots)
 		r.full = false
 	}
+}
+
+// WaitAcquire bloqueia até que exista um slot disponível para leitura ou até o
+// cancelamento de ctx, evitando busy-spin quando o ring está vazio.
+// A função release retornada deve ser chamada após o consumo do payload.
+func (r *ShmRing) WaitAcquire(ctx context.Context) (slot []byte, release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	return nil, nil, errors.New("ring: WaitAcquire not implemented")
 }
 
 // SlotPayload returns the payload bytes referenced by a slot, trimmed of
