@@ -115,6 +115,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@lhci/cli": "0.18.0",
     "@playwright/test": "1.63.0",
     "@storybook/addon-a11y": "10.6.0",
     "@storybook/react": "10.6.0",

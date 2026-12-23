@@ -1565,9 +1565,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "grantConsentScope_rejects_unilateral_admin",
                 ),
                 (
-                    "theorem SafetyPlane.grantConsentScope_pre_bootstrap_rejected",
-                    "theorem SafetyPlane.grantConsentScope_pre_bootstrap_rejected_removed",
-                    "grantConsentScope_pre_bootstrap_rejected",
+                    "theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin",
+                    "theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin_removed",
+                    "grantConsentScope_rejects_pre_bootstrap_admin",
                 ),
                 (
                     "theorem SafetyPlane.grantConsentScope_subquorum_rejected",
@@ -1695,46 +1695,48 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
                     manifest.write_text(original_manifest_text, encoding="utf-8")
 
-            # 7. Regressões em `grantConsentScope` (`onlyAdmin`, ausência de `onlyWarden`, ausência de `_consumeRecoveryQuorum` ou constante) devem falhar com rc=1.
-            grant_fn_idx = original_sp_sol.index("function grantConsentScope(")
-            grant_brace_idx = original_sp_sol.index("{", grant_fn_idx)
-            grant_end_idx = original_sp_sol.index("}", grant_brace_idx)
-            grant_header = original_sp_sol[grant_fn_idx:grant_brace_idx]
+            # 7. Qualquer regressão em `grantConsentScope` (`onlyAdmin`, ausência de `onlyWarden`,
+            #    enfraquecimento para `_authorizeAdminOrQuorum` ou remoção de `_consumeRecoveryQuorum`/constante)
+            #    deve falhar com rc=1.
             grant_mutations = (
                 (
                     "grant_reverted_to_only_admin",
-                    original_sp_sol[:grant_fn_idx]
-                    + grant_header.replace("onlyWarden", "onlyAdmin", 1)
-                    + "{\n        // reverted to onlyAdmin\n    }"
-                    + original_sp_sol[grant_end_idx + 1 :],
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {\n"
+                    "        _consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
+                    "    }",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyAdmin {\n"
+                    "        // reverted to onlyAdmin\n"
+                    "    }",
                     "grantConsentScope",
                 ),
                 (
                     "grant_missing_only_warden",
-                    original_sp_sol[:grant_fn_idx]
-                    + grant_header.replace("onlyWarden", "", 1)
-                    + original_sp_sol[grant_brace_idx:],
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external {",
                     "onlyWarden",
                 ),
                 (
+                    "grant_weakened_to_admin_or_quorum",
+                    "_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "_authorizeAdminOrQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "_consumeRecoveryQuorum",
+                ),
+                (
                     "grant_missing_consume_quorum",
-                    original_sp_sol[:grant_brace_idx]
-                    + "{\n        // removed _consumeRecoveryQuorum\n    }"
-                    + original_sp_sol[grant_end_idx + 1 :],
+                    "_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "// removed _consumeRecoveryQuorum",
                     "_consumeRecoveryQuorum",
                 ),
                 (
                     "grant_missing_recovery_constant",
-                    original_sp_sol.replace(
-                        "constant RECOVERY_SET_CONSENT_SCOPE =",
-                        "constant RECOVERY_SET_CONSENT_SCOPE_REMOVED =",
-                        1,
-                    ),
+                    "constant RECOVERY_SET_CONSENT_SCOPE =",
+                    "constant RECOVERY_SET_CONSENT_SCOPE_REMOVED =",
                     "RECOVERY_SET_CONSENT_SCOPE",
                 ),
             )
-            for label, mutated_sol, expected_err in grant_mutations:
-                with self.subTest(grant_consent_mutation=label):
+            for label, target, replacement, expected_err in grant_mutations:
+                with self.subTest(grant_consent_scope_mutation=label):
+                    mutated_sol = original_sp_sol.replace(target, replacement, 1)
                     self.assertNotEqual(mutated_sol, original_sp_sol)
                     sp_sol_path.write_text(mutated_sol, encoding="utf-8")
                     _sync_synthetic_manifest_sources(manifest, chain_dir)

@@ -866,6 +866,7 @@ export interface MessageCatalog {
         readonly announceExportedJson: (filename: string) => string;
         readonly announceExportedCsv: (filename: string) => string;
         readonly announceExportedSarif: (filename: string) => string;
+        readonly sarifBundleError: string;
       };
     };
     readonly ggufWorkbench: {
@@ -1004,6 +1005,21 @@ export interface MessageCatalog {
       readonly replicationStatusWithinTolerance: string;
       readonly replicationStatusDrift: string;
       readonly replicationSourceLabel: (source: string) => string;
+      readonly sarif: {
+        readonly headerInvalidShortDescription: string;
+        readonly headerInvalidFallback: string;
+        readonly metadataErrorShortDescription: string;
+        readonly digestMismatchShortDescription: string;
+        readonly digestMismatchFallback: (expectedHex: string, computedHex: string) => string;
+        readonly stageFailed: {
+          readonly sha256: string;
+          readonly signature: string;
+          readonly inclusion: string;
+          readonly quorum: string;
+        };
+        readonly attestationFailedShortDescription: string;
+        readonly attestationFailedFallback: string;
+      };
     };
   };
   readonly intake: {

@@ -38,10 +38,9 @@ inductive ContainmentDomain where
 def WARDEN_QUORUM : Nat := 2
 
 /-- Mutações críticas de governança do `SafetyPlane` protegidas por `_authorizeAdminOrQuorum`
-    (`SafetyPlane.sol`), incluindo as 6 mutações migradas pós-`4cd05e414`, as 7 mutações de
-    orçamento/gás e consentimento migradas pós-`#1701` (`setWindowConfig`, `setModelWindowBudget`,
-    `setDefaultMaxGas`, `setModelMaxGas`, `setStrictConsentRegistry`, `setProhibitedPiiScope`,
-    `registerConsentScope`) e a concessão sob quórum estrito (`grantConsentScope`). -/
+    (`SafetyPlane.sol`), incluindo as 6 mutações migradas pós-`4cd05e414` e as 7 mutações de
+    orçamento/gás e consentimento migradas pós-PR `#1701`, além de `grantConsentScope` sob quórum
+    estrito (`onlyWarden` + `_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, ...)`). -/
 inductive CriticalGovernanceAction where
   | setGuardianAi
   | setAuthorizedGate
@@ -497,9 +496,10 @@ def SafetyPlane.authorizeAdminOrQuorum
   else
     sp.isWarden caller && approvals >= WARDEN_QUORUM
 
-/-- Autorização por quórum estrito do `Warden Triumvirate` (`onlyWarden` +
-    `_consumeRecoveryQuorum`, `SafetyPlane.grantConsentScope`): exige `isWarden` ativo e
-    `approvals >= WARDEN_QUORUM` (2) em qualquer estado, inclusive antes do bootstrap. -/
+/-- Autorização estrita de quórum 2-de-3 do `Warden Triumvirate` (`onlyWarden` + `_consumeRecoveryQuorum`,
+    usado em `SafetyPlane.grantConsentScope`, `SafetyPlane.sol:L1189-L1197`):
+    exige `isWarden caller` (o que implica `triumvirateConfigured = true`) e `approvals >= WARDEN_QUORUM` (2),
+    rejeitando `admin` unilateral mesmo antes do bootstrap. -/
 def SafetyPlane.authorizeStrictWardenQuorum
     (sp : SafetyPlane)
     (caller : Account)
@@ -507,10 +507,9 @@ def SafetyPlane.authorizeStrictWardenQuorum
   sp.isWarden caller && approvals >= WARDEN_QUORUM
 
 /-- Contrato de autorização para qualquer mutação crítica de governança (`CriticalGovernanceAction`):
-    `grantConsentScope` exige quórum estrito `authorizeStrictWardenQuorum` (`onlyWarden` +
-    `_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, ...)`); todas as demais mutações críticas
-    delegam exclusivamente a `authorizeAdminOrQuorum`, impondo quórum 2-de-3 de Wardens após o
-    bootstrap (`triumvirateConfigured = true`). -/
+    - `grantConsentScope` impõe quórum estrito 2-de-3 (`authorizeStrictWardenQuorum`, sem fallback para `admin`);
+    - demais mutações críticas delegam exclusivamente a `authorizeAdminOrQuorum`, impondo quórum 2-de-3
+      de Wardens após o bootstrap (`triumvirateConfigured = true`). -/
 def SafetyPlane.canExecuteCriticalAction
     (sp : SafetyPlane)
     (action : CriticalGovernanceAction)
@@ -625,8 +624,7 @@ theorem SafetyPlane.post_bootstrap_subquorum_rejected
   simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, h_dec]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), `admin` unilateral não pode executar
-    nenhuma `CriticalGovernanceAction` (incluindo as 6 mutações pós-`4cd05e414` e as 8 mutações
-    de orçamento/gás e consentimento pós-`#1701`). -/
+    nenhuma `CriticalGovernanceAction` (incluindo as 6 mutações pós-`4cd05e414` e as 8 mutações pós-PR `#1701`). -/
 theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin
     (sp : SafetyPlane)
     (action : CriticalGovernanceAction)
@@ -634,9 +632,12 @@ theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin
     (h_configured : sp.triumvirateConfigured = true)
     (h_admin_not_warden : sp.isWarden sp.admin = false) :
     sp.canExecuteCriticalAction action sp.admin approvals = false := by
-  cases action <;>
-    simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-      SafetyPlane.authorizeAdminOrQuorum, h_configured, h_admin_not_warden]
+  unfold SafetyPlane.canExecuteCriticalAction
+  cases action with
+  | grantConsentScope =>
+    simp [SafetyPlane.authorizeStrictWardenQuorum, h_admin_not_warden]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_rejects_unilateral_admin sp approvals h_configured h_admin_not_warden
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), qualquer `CriticalGovernanceAction`
     só é autorizada se e somente se `caller` for `WARDEN` ativo e `approvals ≥ WARDEN_QUORUM` (2). -/
@@ -648,9 +649,12 @@ theorem SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum
     (h_configured : sp.triumvirateConfigured = true) :
     sp.canExecuteCriticalAction action caller approvals = true ↔
       (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
-  cases action <;>
-    simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-      SafetyPlane.authorizeAdminOrQuorum, h_configured, Bool.and_eq_true, decide_eq_true_eq]
+  unfold SafetyPlane.canExecuteCriticalAction
+  cases action with
+  | grantConsentScope =>
+    simp [SafetyPlane.authorizeStrictWardenQuorum, Bool.and_eq_true, decide_eq_true_eq]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_requires_warden_and_quorum sp caller approvals h_configured
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), sub-quórum (`approvals < WARDEN_QUORUM`)
     é sempre rejeitado para qualquer `CriticalGovernanceAction`, mesmo para um `WARDEN` ativo. -/
@@ -662,23 +666,45 @@ theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected
     (h_configured : sp.triumvirateConfigured = true)
     (h_sub : approvals < WARDEN_QUORUM) :
     sp.canExecuteCriticalAction action caller approvals = false := by
-  have h_not_ge : ¬(approvals ≥ WARDEN_QUORUM) := Nat.not_le.mpr h_sub
-  have h_dec : decide (approvals ≥ WARDEN_QUORUM) = false := decide_eq_false h_not_ge
-  cases action <;>
-    simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-      SafetyPlane.authorizeAdminOrQuorum, h_configured, h_dec]
+  unfold SafetyPlane.canExecuteCriticalAction
+  cases action with
+  | grantConsentScope =>
+    have h_not_ge : ¬(approvals ≥ WARDEN_QUORUM) := Nat.not_le.mpr h_sub
+    have h_dec : decide (approvals ≥ WARDEN_QUORUM) = false := decide_eq_false h_not_ge
+    simp [SafetyPlane.authorizeStrictWardenQuorum, h_dec]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_subquorum_rejected sp caller approvals h_configured h_sub
+
+/-- Se `isWarden account = true`, então `triumvirateConfigured = true`. -/
+theorem SafetyPlane.isWarden_implies_triumvirateConfigured
+    (sp : SafetyPlane)
+    (account : Account)
+    (h_warden : sp.isWarden account = true) :
+    sp.triumvirateConfigured = true := by
+  unfold SafetyPlane.isWarden at h_warden
+  cases h_cfg : sp.triumvirateConfigured with
+  | true => rfl
+  | false => simp [h_cfg] at h_warden
 
 /-- `grantConsentScope` (`onlyWarden` + `_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, ...)`)
-    exige quórum estrito de Wardens (`isWarden` ativo e `approvals ≥ WARDEN_QUORUM`) em qualquer
-    estado do contrato, sem bypass administrativo pré-bootstrap. -/
+    exige quórum estrito 2-de-3 de Wardens (`triumvirateConfigured = true`, `isWarden caller = true`
+    e `approvals ≥ WARDEN_QUORUM`), sem fallback para `admin`. -/
 theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum
     (sp : SafetyPlane)
     (caller : Account)
     (approvals : Nat) :
     sp.canExecuteCriticalAction .grantConsentScope caller approvals = true ↔
-      (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
-  simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-    Bool.and_eq_true, decide_eq_true_eq]
+      (sp.triumvirateConfigured = true ∧ sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
+  constructor
+  · intro h_ok
+    have h_and : sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM := by
+      simpa [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+        Bool.and_eq_true, decide_eq_true_eq] using h_ok
+    exact ⟨SafetyPlane.isWarden_implies_triumvirateConfigured sp caller h_and.1, h_and.1, h_and.2⟩
+  · intro h_req
+    rcases h_req with ⟨_, h_warden, h_quorum⟩
+    simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+      Bool.and_eq_true, decide_eq_true_eq, h_warden, h_quorum]
 
 /-- `grantConsentScope` rejeita `admin` unilateral que não pertence ao `Warden Triumvirate`,
     mesmo antes do bootstrap (`triumvirateConfigured = false`). -/
@@ -690,19 +716,19 @@ theorem SafetyPlane.grantConsentScope_rejects_unilateral_admin
   simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
     h_admin_not_warden]
 
-/-- Antes do bootstrap (`triumvirateConfigured = false`), `grantConsentScope` falha fechado para
-    qualquer chamador (pois `isWarden` exige `triumvirateConfigured = true`). -/
-theorem SafetyPlane.grantConsentScope_pre_bootstrap_rejected
+/-- Antes do bootstrap (`triumvirateConfigured = false`), `grantConsentScope` rejeita até `admin`
+    unilateral, preservando quórum estrito fail-closed sem fallback administrativo. -/
+theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin
     (sp : SafetyPlane)
     (caller : Account)
     (approvals : Nat)
-    (h_not_configured : sp.triumvirateConfigured = false) :
+    (h_unconfigured : sp.triumvirateConfigured = false) :
     sp.canExecuteCriticalAction .grantConsentScope caller approvals = false := by
   simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-    SafetyPlane.isWarden, h_not_configured]
+    SafetyPlane.isWarden, h_unconfigured]
 
-/-- Sub-quórum (`approvals < WARDEN_QUORUM`) é sempre rejeitado em `grantConsentScope`, mesmo para
-    um `WARDEN` ativo. -/
+/-- Quórum insuficiente (`approvals < WARDEN_QUORUM`) é sempre rejeitado em `grantConsentScope`,
+    mesmo para um `WARDEN` ativo. -/
 theorem SafetyPlane.grantConsentScope_subquorum_rejected
     (sp : SafetyPlane)
     (caller : Account)
@@ -870,7 +896,7 @@ example :
       "RECOVERY_SET_HEARTBEAT_RELAYER" := by
   decide
 
--- Testemunhas executáveis L7: quórum 2-de-3 obrigatório nas 7 mutações de orçamento/gás e consentimento pós-#1701
+-- Testemunhas executáveis L7: quórum 2-de-3 obrigatório nas 8 mutações de orçamento/gás e consentimento pós-PR #1701
 example :
     sampleL7Plane.canExecuteCriticalAction .setWindowConfig "admin-0" 2 = false ∧
     sampleL7Plane.canExecuteCriticalAction .setWindowConfig "warden-1" 1 = false ∧

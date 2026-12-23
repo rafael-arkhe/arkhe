@@ -852,26 +852,31 @@ def check_live_arkhe_chain_parity(
             fn_block = _extract_solidity_function_block(sp_clean, fn_name)
             if fn_block is None:
                 errors.append(
-                    f"{sp_sol}: mutação de quórum estrito `{fn_name}` não encontrada em `SafetyPlane.sol`"
+                    f"{sp_sol}: mutação crítica de quórum estrito `{fn_name}` não encontrada em `SafetyPlane.sol`"
                 )
             else:
                 fn_header = fn_block.split("{", 1)[0]
                 if re.search(r"\bonlyAdmin\b", fn_header):
                     errors.append(
-                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` não pode usar `onlyAdmin`; "
-                        f"deve exigir `onlyWarden` e `_consumeRecoveryQuorum({recovery_const}, ...)`"
+                        f"{sp_sol}: mutação crítica `{fn_name}` não pode usar `onlyAdmin`; "
+                        f"deve exigir `onlyWarden` + `_consumeRecoveryQuorum({recovery_const}, ...)`"
                     )
                 if not re.search(r"\bonlyWarden\b", fn_header):
                     errors.append(
-                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` deve declarar modificador `onlyWarden`"
+                        f"{sp_sol}: mutação crítica `{fn_name}` deve exigir modificador `onlyWarden`"
+                    )
+                if re.search(r"\b_authorizeAdminOrQuorum\b", fn_block):
+                    errors.append(
+                        f"{sp_sol}: mutação crítica `{fn_name}` não pode enfraquecer para `_authorizeAdminOrQuorum`; "
+                        f"deve invocar `_consumeRecoveryQuorum({recovery_const}, ...)`"
                     )
                 if not re.search(
                     rf"\b_consumeRecoveryQuorum\s*\(\s*{re.escape(recovery_const)}\b",
                     fn_block,
                 ):
                     errors.append(
-                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` deve invocar "
-                        f"`_consumeRecoveryQuorum({recovery_const}, ...)` (quórum 2-de-3 estrito)"
+                        f"{sp_sol}: mutação crítica `{fn_name}` deve invocar "
+                        f"`_consumeRecoveryQuorum({recovery_const}, ...)` (quórum estrito 2-de-3)"
                     )
 
     if not ag_sol.is_file():
@@ -1247,6 +1252,20 @@ def check_parity(
                         f"{safety_plane_path}: `SafetyPlane.authorizeAdminOrQuorum` deve referenciar `{token}`"
                     )
 
+        strict_quorum_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.authorizeStrictWardenQuorum\b"
+        )
+        if strict_quorum_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.authorizeStrictWardenQuorum` não encontrada"
+            )
+        else:
+            for token in ("isWarden", "WARDEN_QUORUM"):
+                if token not in strict_quorum_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.authorizeStrictWardenQuorum` deve referenciar `{token}`"
+                    )
+
         critical_action_block = _extract_top_level_block(
             sp_clean, r"^inductive\s+CriticalGovernanceAction\b"
         )
@@ -1380,9 +1399,10 @@ def check_parity(
                 "SafetyPlane.grantConsentScope_requires_strict_warden_quorum",
                 (
                     "grantConsentScope",
-                    "canExecuteCriticalAction",
+                    "triumvirateConfigured",
                     "isWarden",
                     "WARDEN_QUORUM",
+                    "canExecuteCriticalAction",
                 ),
             ),
             (
@@ -1394,7 +1414,7 @@ def check_parity(
                 ),
             ),
             (
-                "SafetyPlane.grantConsentScope_pre_bootstrap_rejected",
+                "SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin",
                 (
                     "grantConsentScope",
                     "triumvirateConfigured",
@@ -1433,10 +1453,8 @@ def check_parity(
             "authorizeAdminOrQuorum",
             "authorizeStrictWardenQuorum",
             "canExecuteCriticalAction",
-            *(
-                f".{fn_name}"
-                for fn_name, _const in (*CRITICAL_QUORUM_MUTATIONS, *STRICT_WARDEN_QUORUM_MUTATIONS)
-            ),
+            *(f".{fn_name}" for fn_name, _const in CRITICAL_QUORUM_MUTATIONS),
+            *(f".{fn_name}" for fn_name, _const in STRICT_WARDEN_QUORUM_MUTATIONS),
         ):
             if not any(witness_token in ex_block for ex_block in sp_example_blocks):
                 errors.append(

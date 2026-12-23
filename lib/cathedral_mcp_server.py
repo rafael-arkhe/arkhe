@@ -102,7 +102,7 @@ MAX_MCP_NESTING_DEPTH = 32
 
 _INVISIBLE_CHARS_RE = re.compile(
     r"[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F"
-    r"\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\uFFA0]"
+    r"\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]"
 )
 _CONFUSABLE_MAP = str.maketrans(
     {
@@ -198,9 +198,16 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def _normalize_for_prompt_guard(text: str) -> str:
-    stripped = _INVISIBLE_CHARS_RE.sub("", text)
-    nfkc = unicodedata.normalize("NFKC", stripped).translate(_CONFUSABLE_MAP)
-    nfd = unicodedata.normalize("NFD", nfkc)
+    """Normaliza texto para o portão fail-closed de prompt injection.
+
+    Contrato: após `unicodedata.normalize("NFKC", text)`, todos os caracteres
+    invisíveis e fillers em `_INVISIBLE_CHARS_RE` (incluindo U+2800 e U+3164,
+    além de decomposições NFKC como U+3164 -> U+1160) devem ser removidos antes
+    de `_CONFUSABLE_MAP` e das regex `_PROMPT_INJECTION_PATTERNS`.
+    """
+    nfkc = unicodedata.normalize("NFKC", text)
+    stripped = _INVISIBLE_CHARS_RE.sub("", nfkc).translate(_CONFUSABLE_MAP)
+    nfd = unicodedata.normalize("NFD", stripped)
     return "".join(ch for ch in nfd if not unicodedata.combining(ch))
 
 

@@ -1,3 +1,4 @@
+import { type MessageCatalog, PT_BR } from '../i18n';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
 import { downloadTextFile, type SarifReportingDescriptor } from './ovb-export';
 
@@ -169,7 +170,9 @@ export function formatGgufCsv(
 export function toGgufSarifLog(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): GgufSarifLog {
+  const sarifMessages = catalog.app.ggufWorkbench.sarif;
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: GgufSarifResult[] = [];
   const artifactUri = fileNameFromPath(inspection.path) || 'model.gguf';
@@ -213,9 +216,9 @@ export function toGgufSarifLog(
     addFinding(
       'gguf.header.invalid',
       'gguf_header_invalid',
-      'Invalid GGUF v2/v3 header',
+      sarifMessages.headerInvalidShortDescription,
       'error',
-      inspection.header.error ?? 'Invalid GGUF header.',
+      inspection.header.error ?? sarifMessages.headerInvalidFallback,
       'header',
     );
   }
@@ -224,7 +227,7 @@ export function toGgufSarifLog(
     addFinding(
       'gguf.metadata.error',
       'gguf_metadata_error',
-      'GGUF metadata parsing error',
+      sarifMessages.metadataErrorShortDescription,
       'warning',
       inspection.metadata_error,
       'metadata',
@@ -236,19 +239,22 @@ export function toGgufSarifLog(
       addFinding(
         'gguf.attestation.digest_mismatch',
         'gguf_digest_mismatch',
-        'Model SHA-256 digest does not match attestation',
+        sarifMessages.digestMismatchShortDescription,
         'error',
         attestationReport.link.error ??
-          `Expected ${attestationReport.link.expected_hex}, computed ${attestationReport.link.computed_hex}`,
+          sarifMessages.digestMismatchFallback(
+            attestationReport.link.expected_hex,
+            attestationReport.link.computed_hex,
+          ),
         'link',
       );
     }
 
     const stages: Array<{ key: 'sha256' | 'signature' | 'inclusion' | 'quorum'; desc: string }> = [
-      { key: 'sha256', desc: 'Attestation SHA-256 digest verification failed' },
-      { key: 'signature', desc: 'Attestation cryptographic signature verification failed' },
-      { key: 'inclusion', desc: 'Attestation Merkle inclusion proof verification failed' },
-      { key: 'quorum', desc: 'Attestation witness quorum verification failed' },
+      { key: 'sha256', desc: sarifMessages.stageFailed.sha256 },
+      { key: 'signature', desc: sarifMessages.stageFailed.signature },
+      { key: 'inclusion', desc: sarifMessages.stageFailed.inclusion },
+      { key: 'quorum', desc: sarifMessages.stageFailed.quorum },
     ];
 
     for (const stage of stages) {
@@ -268,9 +274,9 @@ export function toGgufSarifLog(
       addFinding(
         'gguf.attestation.failed',
         'gguf_attestation_failed',
-        'GGUF attestation verification failed',
+        sarifMessages.attestationFailedShortDescription,
         'error',
-        attestationReport.error ?? 'GGUF attestation rejected.',
+        attestationReport.error ?? sarifMessages.attestationFailedFallback,
         'attestation',
       );
     }
@@ -315,8 +321,9 @@ export function toGgufSarifLog(
 export function formatGgufSarif(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): string {
-  return JSON.stringify(toGgufSarifLog(inspection, attestationReport), null, 2);
+  return JSON.stringify(toGgufSarifLog(inspection, attestationReport, catalog), null, 2);
 }
 
 /** Baixa localmente o relatório GGUF em formato JSON sem chamadas de rede. */
@@ -345,8 +352,9 @@ export function downloadGgufCsv(
 export function downloadGgufSarif(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): { filename: string; content: string } {
-  const content = formatGgufSarif(inspection, attestationReport);
+  const content = formatGgufSarif(inspection, attestationReport, catalog);
   const filename = buildGgufExportFilename(inspection.path, 'audit', 'sarif');
   downloadTextFile(filename, content, 'application/sarif+json;charset=utf-8');
   return { filename, content };

@@ -1496,7 +1496,7 @@ function OvbVerifierPanelView({
 
   const onExportBatchSarif = useCallback(() => {
     if (entries.length === 0) return;
-    const { filename } = downloadBatchOvbReportSarif(toExportEntries());
+    const { filename } = downloadBatchOvbReportSarif(toExportEntries(), catalogRef.current);
     announcePolite(catalogRef.current.app.ovb.batch.announceExportedSarif(filename));
   }, [entries.length, toExportEntries, announcePolite]);
 
