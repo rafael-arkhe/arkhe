@@ -35,11 +35,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 import mmap
 import os
 import queue
+import re
 import struct
 import tempfile
 import time
@@ -1297,21 +1299,27 @@ class CathedralOrchestratorV5:
 
     def load_model(self, model_path, *, model_sha256: str | None = None):
         print(f"\n[OrchestratorV5.0] Carregando: {model_path}")
-        if not isinstance(model_sha256, str) or len(model_sha256.strip()) != 64:
+        expected = (model_sha256 or "").strip().lower()
+        if expected.startswith("0x"):
+            expected = expected[2:]
+        if not re.match(r"^[0-9a-f]{64}$", expected) or expected == "0" * 64:
             return {
                 "status": "ERROR",
-                "error": "FAIL_CLOSED: model_sha256 obrigatório (64 hex) ausente ou inválido",
+                "error": "FAIL_CLOSED: model_sha256 obrigatório (digest SHA-256 de 64 caracteres hexadecimais).",
             }
-        expected_sha256 = model_sha256.strip().lower()
-        path = Path(model_path)
-        if not path.is_file():
-            return {"status": "ERROR", "error": "Falha ao parsear GGUF"}
+        file_path = Path(model_path)
+        if not file_path.is_file():
+            return {"status": "ERROR", "error": f"FAIL_CLOSED: modelo ausente: {model_path}"}
         hasher = hashlib.sha256()
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        with file_path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
                 hasher.update(chunk)
-        if hasher.hexdigest() != expected_sha256:
-            return {"status": "ERROR", "error": "FAIL_CLOSED: divergência de digest SHA-256"}
+        actual_sha256 = hasher.hexdigest()
+        if not hmac.compare_digest(actual_sha256, expected):
+            return {
+                "status": "ERROR",
+                "error": f"FAIL_CLOSED: digest SHA-256 divergente (esperado {expected}, obtido {actual_sha256}).",
+            }
         gguf_ok = self.gguf.open(model_path)
         if not gguf_ok:
             return {"status": "ERROR", "error": "Falha ao parsear GGUF"}
@@ -1581,7 +1589,7 @@ def demo_orchestrator_v5():
     orch = CathedralOrchestratorV5(model_path=model_path, n_ctx=2048, dashboard_path=dash_path)
 
     if model_path:
-        orch.load_model(model_path)
+        orch.load_model(model_path, model_sha256=os.environ.get("ARKHE_MODEL_SHA256"))
         prompts = [
             "The horse raced past the barn fell.",
             "Attention is all you need.",

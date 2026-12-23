@@ -151,7 +151,7 @@ MODEL_ARTIFACT_LOAD_RE = re.compile(
     re.IGNORECASE,
 )
 REVISION_SHA40_RE = re.compile(r"""\brevision\s*=\s*["'][0-9a-f]{40}["']""")
-REVISION_VAR_RE = re.compile(r"""\brevision\s*=\s*[A-Za-z_][A-Za-z0-9_.]*""")
+REVISION_VALIDATED_VAR_RE = re.compile(r"""\brevision\s*=\s*[A-Za-z_][A-Za-z0-9_.]*""")
 SHA40_VALIDATOR_RE = re.compile(r"""\[0-9a-f\]\{40\}""")
 SHA256_VERIFY_RE = re.compile(
     r"""\b(?:sha256|sha256sum|expected_sha256|hashlib\.sha256|verify_sha256)\b""",
@@ -920,7 +920,7 @@ def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
         if HF_LOADER_CALL_RE.search(code_part):
             snippet = _collect_call_snippet(lines, lineno - 1)
             has_pinned_revision = bool(REVISION_SHA40_RE.search(snippet)) or (
-                has_sha40_validator and bool(REVISION_VAR_RE.search(snippet))
+                has_sha40_validator and bool(REVISION_VALIDATED_VAR_RE.search(snippet))
             )
             if not has_pinned_revision or not has_sha256_check:
                 missing_parts: list[str] = []

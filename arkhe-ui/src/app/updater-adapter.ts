@@ -1,5 +1,5 @@
 /**
- * A fronteira com o **plugin de actualização** (`tauri-plugin-hashtree-updater`
+ * A fronteira com o **plugin de atualização** (`tauri-plugin-hashtree-updater`
  * 0.2.52) — o único módulo da app que sabe que existe um resolvedor de releases
  * do outro lado, e o único que sabe o que a resposta significa. O resto da app
  * fala só com `checkForUpdate`.
@@ -11,12 +11,12 @@
  * mais:
  *
  * 1. **Outro dono.** O `gguf-adapter` fala com um comando *desta app*
- *    (`inspect_gguf_model`, registado em `src-tauri/src/lib.rs`). Aqui fala-se
+ *    (`inspect_gguf_model`, registrado em `src-tauri/src/lib.rs`). Aqui fala-se
  *    com um comando de um **plugin de terceiros**, cuja superfície é fixada
  *    fora deste repositório. Misturá-los faria com que subir a versão do plugin
  *    implicasse mexer no módulo que descreve o comando local.
- * 2. **O que está em jogo é outro.** Ali lê-se um ficheiro do disco, com os
- *    privilégios do utilizador, e o pior caso é uma leitura falhada. Aqui
+ * 2. **O que está em jogo é outro.** Ali lê-se um arquivo do disco, com os
+ *    privilégios do usuário, e o pior caso é uma leitura falhada. Aqui
  *    resolve-se um manifesto publicado por terceiros e, na continuação desta
  *    API, substitui-se o binário em execução — a interpretação da resposta tem
  *    de ser estrita pelo mesmo motivo, mas o estrago de a aceitar mal é maior.
@@ -38,32 +38,32 @@
  *
  * O caso que interessa separar é o terceiro: o `Ok(None)` é a única resposta em
  * que **não houve comparação de versões nenhuma**, e por isso não pode ser
- * apresentado como "já está actualizado" — que é uma afirmação sobre uma
+ * apresentado como "já está atualizado" — que é uma afirmação sobre uma
  * comparação. O README do plugin recomenda tratá-lo como "sem novidade" e ficar
  * calado; é bom conselho para um banner automático e insuficiente para uma
- * consulta que o utilizador pediu.
+ * consulta que o usuário pediu.
  *
- * # Uma correcção que veio do código, e não do README
+ * # Uma correção que veio do código, e não do README
  *
- * A primeira versão deste ficheiro dava três causas ao `Ok(None)`, incluindo
+ * A primeira versão deste arquivo dava três causas ao `Ok(None)`, incluindo
  * "nenhum asset casou com o alvo" — lido do ramo `let Some(asset) = ..else {
  * return Ok(None) }` do plugin (`updater.rs:109-111`). **Esse ramo é
  * inalcançável.** No core 0.2.85, `check()` obtém o asset por
  * `select_asset(..).ok_or_else(AssetNotFound)?` e devolve sempre
  * `asset: Some(..)` no caminho `Ok` (core `updater.rs:118-127`); o plugin só
  * converte `ReleaseNotFound` e `ManifestNotFound` em `Ok(None)`. Logo um alvo
- * sem asset chega como **`Err(AssetNotFound)`** — o mesmo erro que o controlo
+ * sem asset chega como **`Err(AssetNotFound)`** — o mesmo erro que o controle
  * negativo do CLI produz ("no update asset matched target linux-x86_64", core
  * `error.rs:26`) — e cai em `failed`, não em `no-release`.
  *
  * É por isso que `failed` **não** se chama "erro de rede" na interface: o mesmo
  * caminho de rejeição transporta causas que não são de rede, e rotulá-las todas
- * como rede seria a mesma fusão que este ficheiro recusa, ao contrário. A causa
+ * como rede seria a mesma fusão que este arquivo recusa, ao contrário. A causa
  * vem do plugin, em texto, e é mostrada como veio.
  *
  * E `failed` nunca é `current`: com os relays em baixo o `check()` rejeita, e
- * uma rejeição apresentada como "não há novidade" é a única resposta que este
- * ecrã não pode dar — é a diferença entre "confirmei que está tudo em ordem" e
+ * uma rejeição apresentada como "não há novidade" é a única resposta que esta
+ * tela não pode dar — é a diferença entre "confirmei que está tudo em ordem" e
  * "não consegui perguntar".
  *
  * # Instalação na aplicação
@@ -106,7 +106,7 @@ export interface UpdateInfo {
  *
  * Os três primeiros (`available`, `current`, `no-release`) e o quarto
  * (`failed`) são **estados distintos**, com textos distintos: colapsar "não
- * consegui perguntar" em "não há novidade" é a única coisa que este ecrã não
+ * consegui perguntar" em "não há novidade" é a única coisa que esta tela não
  * pode fazer (ver o cabeçalho). `unavailable` é o quinto, e é o caso normal de
  * um `dist-app` servido no navegador — não um erro.
  */
@@ -363,7 +363,7 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
 }
 
 /**
- * Descarrega e instala uma actualização previamente devolvida por
+ * Descarrega e instala uma atualização previamente devolvida por
  * [`checkForUpdate`].
  *
  * **Nunca lança.** Fora do Tauri devolve `unavailable` sem chamar `invoke`;

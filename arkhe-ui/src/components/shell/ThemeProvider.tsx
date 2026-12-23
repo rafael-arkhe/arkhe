@@ -8,11 +8,11 @@ export const THEME_STORAGE_KEY = 'arkhe-theme';
 const LIGHT_MEDIA_QUERY = '(prefers-color-scheme: light)';
 
 export interface ThemeContextValue {
-  /** Preferência escolhida pelo utilizador (`system`, `light` ou `dark`). */
+  /** Preferência escolhida pelo usuário (`system`, `light` ou `dark`). */
   theme: ThemePreference;
-  /** Tema efectivo aplicado ao documento (`light` ou `dark`). */
+  /** Tema efetivo aplicado ao documento (`light` ou `dark`). */
   resolvedTheme: ResolvedTheme;
-  /** Actualiza a preferência, persiste em localStorage e sincroniza `data-theme`. */
+  /** Atualiza a preferência, persiste em localStorage e sincroniza `data-theme`. */
   setTheme: (theme: ThemePreference) => void;
 }
 

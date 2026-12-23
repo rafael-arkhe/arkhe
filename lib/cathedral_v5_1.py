@@ -516,6 +516,7 @@ class LoraAdapter:
     model_path: str
     config: LoraConfig
     revision_sha: str | None = None
+    dataset_sha256: str | None = None
     model_sha256: str | None = None
     train_loss: float | None = None
     eval_loss: float | None = None
@@ -526,10 +527,64 @@ class LoraAdapter:
 
 REVISION_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA40_RE = REVISION_SHA40_RE
+_SHA256_RE = SHA256_HEX_RE
 
 
-class ArtifactIntegrityError(RuntimeError):
+class SupplyChainPinError(ValueError):
+    """Levantado quando revisão imutável (40-hex) ou digest SHA-256 (64-hex) está ausente ou diverge (fail-closed)."""
+
+
+class ArtifactIntegrityError(SupplyChainPinError, RuntimeError):
     """Levantado em modo fail-closed quando revision_sha (40-hex) ou digest SHA-256 está ausente ou diverge."""
+
+
+def _require_sha40(value: str | None, *, label: str) -> str:
+    if not isinstance(value, str):
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {label} obrigatório (SHA de commit imutável de 40 caracteres hexadecimais)."
+        )
+    cleaned = value.strip().lower()
+    if not _SHA40_RE.match(cleaned) or cleaned == "0" * 40:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {label} inválido ou mutável ({value!r}); exija SHA hexadecimal de 40 caracteres."
+        )
+    return cleaned
+
+
+def _require_sha256(value: str | None, *, label: str) -> str:
+    if not isinstance(value, str):
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {label} obrigatório (digest SHA-256 hexadecimal de 64 caracteres)."
+        )
+    cleaned = value.strip().lower()
+    if cleaned.startswith("0x"):
+        cleaned = cleaned[2:]
+    if not _SHA256_RE.match(cleaned) or cleaned == "0" * 64:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {label} inválido ({value!r}); exija digest SHA-256 hexadecimal de 64 caracteres."
+        )
+    return cleaned
+
+
+def _verify_file_sha256(path: str | Path, expected_sha256: str | None, *, label: str) -> str:
+    expected = _require_sha256(expected_sha256, label=label)
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: artefato ausente para verificação SHA-256 ({label}): {file_path}"
+        )
+    hasher = hashlib.sha256()
+    with file_path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            hasher.update(chunk)
+    actual = hasher.hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: digest SHA-256 divergente para {label} ({file_path}): "
+            f"esperado {expected}, obtido {actual}."
+        )
+    return actual
 
 
 class LoRAFineTuningUnavailableError(RuntimeError):
@@ -615,6 +670,7 @@ class LoRAFineTuner1098:
         config: LoraConfig | None = None,
         *,
         revision_sha: str | None = None,
+        dataset_sha256: str | None = None,
         model_sha256: str | None = None,
     ) -> LoraAdapter:
         cfg = config or LoraConfig()
@@ -626,6 +682,7 @@ class LoRAFineTuner1098:
             model_path=model_path,
             config=cfg,
             revision_sha=revision_sha,
+            dataset_sha256=dataset_sha256,
             model_sha256=model_sha256,
             timestamp=time.time(),
         )
@@ -651,6 +708,12 @@ class LoRAFineTuner1098:
                 "Ray + MLflow/DVC em arkhe-chain/cognition/arkhe-runtime "
                 "(arkhe_runtime.finetuning_pipeline.RayFineTuningPipeline)."
             )
+        if revision_sha is not None:
+            adapter.revision_sha = revision_sha
+        if dataset_sha256 is not None:
+            adapter.dataset_sha256 = dataset_sha256
+        if model_sha256 is not None:
+            adapter.model_sha256 = model_sha256
         try:
             if revision_sha is None and dataset_sha256 is None and model_sha256 is None:
                 return self._train_real(
@@ -684,15 +747,24 @@ class LoRAFineTuner1098:
         dataset_sha256: str | None = None,
         model_sha256: str | None = None,
     ) -> dict[str, Any]:
-        effective_revision = revision_sha if revision_sha is not None else adapter.revision_sha
-        validated_revision = validate_revision_sha(effective_revision)
+        pinned_revision = _require_sha40(
+            revision_sha if revision_sha is not None else adapter.revision_sha,
+            label="revision_sha",
+        )
         effective_model_sha256 = model_sha256 if model_sha256 is not None else adapter.model_sha256
-        validate_sha256_hex(effective_model_sha256, field_name="model_sha256")
         if Path(adapter.model_path).is_file():
-            verify_file_sha256(
-                adapter.model_path, effective_model_sha256, field_name="model_sha256"
+            _verify_file_sha256(
+                adapter.model_path,
+                effective_model_sha256,
+                label="model_sha256",
             )
-        verify_file_sha256(dataset_path, dataset_sha256, field_name="dataset_sha256")
+        elif effective_model_sha256 is not None:
+            _require_sha256(effective_model_sha256, label="model_sha256")
+        verified_dataset_sha256 = _verify_file_sha256(
+            dataset_path,
+            dataset_sha256 if dataset_sha256 is not None else adapter.dataset_sha256,
+            label="dataset_sha256",
+        )
 
         try:
             import torch
@@ -707,13 +779,13 @@ class LoRAFineTuner1098:
 
         model = AutoModelForCausalLM.from_pretrained(
             adapter.model_path,
-            revision=validated_revision,
+            revision=pinned_revision,
             device_map="auto",
             torch_dtype=torch.float16,
         )
         tokenizer = AutoTokenizer.from_pretrained(
             adapter.model_path,
-            revision=validated_revision,
+            revision=pinned_revision,
         )
         peft_config = PefLoraConfig(**adapter.config.to_peft_config())
         model = get_peft_model(model, peft_config)
@@ -721,7 +793,7 @@ class LoRAFineTuner1098:
             "json",
             data_files=dataset_path,
             split="train",
-            revision=validated_revision,
+            revision=pinned_revision,
         )
 
         def tok(examples):
@@ -747,7 +819,13 @@ class LoRAFineTuner1098:
         )
         adapter.train_steps = int(result.global_step) if hasattr(result, "global_step") else 0
         model.save_pretrained(f"./adapters/{adapter.adapter_id}")
-        return {"status": "TRAINED", "loss": adapter.train_loss, "steps": adapter.train_steps}
+        return {
+            "status": "TRAINED",
+            "loss": adapter.train_loss,
+            "steps": adapter.train_steps,
+            "revision_sha": pinned_revision,
+            "dataset_sha256": verified_dataset_sha256,
+        }
 
     def get_telemetry(self) -> dict[str, Any]:
         return {
@@ -1086,14 +1164,19 @@ class CathedralOrchestratorV5_1:
                     pass
         return cfg
 
-    def load_model(self, model_path: str, *, model_sha256: str | None = None) -> dict[str, Any]:
+    def load_model(
+        self,
+        model_path: str,
+        *,
+        model_sha256: str | None = None,
+    ) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
         try:
-            verified_sha256 = verify_file_sha256(
-                model_path, model_sha256, field_name="model_sha256"
+            verified_model_sha256 = _verify_file_sha256(
+                model_path, model_sha256, label="model_sha256"
             )
-        except ArtifactIntegrityError as exc:
+        except SupplyChainPinError as exc:
             return {
                 "status": "ERROR",
                 "error": str(exc),
@@ -1123,7 +1206,7 @@ class CathedralOrchestratorV5_1:
         self.kleros.set_temporal_chain(self.temporal)
         print("  [GARAK] bridge 1099: red-teaming probes")
         print("  [LoRA] tuner 1098: PEFT/QLoRA adapters")
-        return {"status": "LOADED", "embedding_dim": dim, "model_sha256": verified_sha256}
+        return {"status": "LOADED", "embedding_dim": dim, "model_sha256": verified_model_sha256}
 
     def start_cycle(self):
         kleros_quarantined = bool(
@@ -1624,14 +1707,22 @@ class CathedralOrchestratorV5_1:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def demo_orchestrator_v5_1():
+def demo_orchestrator_v5_1(
+    model_path: str | None = None,
+    *,
+    model_sha256: str | None = None,
+):
     print("=" * 76)
     print("  CATHEDRAL ARKHE v5.1.0 — GARAK + LoRA Integration")
     print("  Arquiteto: ORCID 0009-0005-2697-4668")
     print("=" * 76)
 
     o = CathedralOrchestratorV5_1()
-    load_res = o.load_model("simulated.gguf", model_sha256=None)
+    load_res = (
+        o.load_model(model_path, model_sha256=model_sha256)
+        if model_path is not None
+        else {"status": "SKIPPED_NO_PINNED_MODEL"}
+    )
     if not o.garak._garak_available:
         o.garak = GarakBridge1099(model_path=o.model_path, allow_simulated_fallback=True)
     o.start_cycle()
