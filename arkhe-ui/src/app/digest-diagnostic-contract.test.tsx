@@ -686,7 +686,7 @@ describe('Digest clipboard error handling and feedback timer cleanup contract', 
     const onCopyError = vi.fn();
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
 
-    const { container, unmount } = render(
+    const { container } = render(
       <Digest
         value="0123456789abcdef0123456789abcdef"
         feedbackDurationMs={1500}
@@ -704,7 +704,7 @@ describe('Digest clipboard error handling and feedback timer cleanup contract', 
     expect(button?.textContent).toContain('Falha ao copiar');
     expect(onCopyError).toHaveBeenCalledWith(rejection);
 
-    unmount();
+    cleanupAll();
     expect(clearTimeoutSpy).toHaveBeenCalled();
 
     // Advancing timers after unmount must not throw or leak

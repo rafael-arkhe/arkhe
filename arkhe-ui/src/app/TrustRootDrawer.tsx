@@ -22,6 +22,7 @@ import {
   useState,
 } from 'react';
 
+import { downloadTextFile } from './ovb-export';
 import { TrustRootDeleteDialog } from './TrustRootDeleteDialog';
 import { useTrustRoots } from './TrustRootProvider';
 import {
@@ -281,13 +282,7 @@ export function TrustRootDrawer({
   const handleExportProfile = useCallback((profile: TrustRootProfile) => {
     const content = formatTrustRootForExport(profile.trustRootJson);
     const filename = buildExportFilename(profile.name);
-    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(filename, content, 'application/json;charset=utf-8');
   }, []);
 
   const handleSaveEditor = useCallback(async () => {

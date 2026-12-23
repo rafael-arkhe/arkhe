@@ -443,15 +443,23 @@ describe('Tabbed OVB Audit Console', () => {
     expect(parsed.ovb_payload.metadata.computed_mmr_root).toBe(FULL_MMR_ROOT);
 
     // Export JSON + Export CSV + Export SARIF + Print summary from verdict bar
-    click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
+    vi.useFakeTimers();
+    try {
+      click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
 
-    expect(createObjectURL).toHaveBeenCalledTimes(3);
-    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
-    expect(anchorClickSpy).toHaveBeenCalledTimes(3);
-    expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(createObjectURL).toHaveBeenCalledTimes(3);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(anchorClickSpy).toHaveBeenCalledTimes(3);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes axe accessibility checks on the tabbed audit console', async () => {
@@ -621,7 +629,14 @@ describe('Tabbed OVB Audit Console', () => {
     expect(exportBtn?.textContent).toContain('Exportar Diagnóstico Verificável');
     expect(exportBtn?.getAttribute('data-exported')).toBe('false');
 
-    click(exportBtn as HTMLElement);
+    vi.useFakeTimers();
+    try {
+      click(exportBtn as HTMLElement);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
     await waitForCondition(() => exportBtn?.getAttribute('data-exported') === 'true');
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);

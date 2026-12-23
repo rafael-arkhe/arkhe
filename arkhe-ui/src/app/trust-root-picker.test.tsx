@@ -291,9 +291,16 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url');
     const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     const exportBtn = container.querySelector<HTMLElement>('[data-testid="trust-root-export-btn"]');
-    click(exportBtn as HTMLElement);
-    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-url');
+    vi.useFakeTimers();
+    try {
+      click(exportBtn as HTMLElement);
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-url');
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Manual edit + Update profile
     click(

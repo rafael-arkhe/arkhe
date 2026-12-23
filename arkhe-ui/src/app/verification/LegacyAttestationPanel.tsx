@@ -19,6 +19,7 @@ import {
 } from 'react';
 
 import { mapVerificationError } from '../error-mapper';
+import { downloadTextFile } from '../ovb-export';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -611,13 +612,7 @@ function LegacyAttestationPanelView({
     const serialized = serializeReportJson();
     if (!serialized) return;
     const filename = 'arkhe-attestation-report.json';
-    const blob = new Blob([serialized], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(filename, serialized, 'application/json;charset=utf-8');
     const message = catalogRef.current.app.reportCard.downloadJsonAnnouncement(filename);
     setExportAnnouncement(message);
     onAnnounceResult?.(message);

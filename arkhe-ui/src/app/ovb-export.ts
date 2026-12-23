@@ -800,7 +800,11 @@ export function downloadTextFile(
   mimeType: string,
   options?: DownloadTextFileOptions,
 ): void {
-  void options;
+  const rawDelay = options?.revokeDelayMs;
+  const revokeDelayMs =
+    typeof rawDelay === 'number' && Number.isFinite(rawDelay) && rawDelay >= 0
+      ? rawDelay
+      : DEFAULT_OBJECT_URL_REVOKE_DELAY_MS;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -812,7 +816,9 @@ export function downloadTextFile(
     link.click();
   } finally {
     link.remove();
-    URL.revokeObjectURL(url);
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, revokeDelayMs);
   }
 }
 

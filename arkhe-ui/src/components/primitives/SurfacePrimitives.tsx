@@ -1,7 +1,7 @@
 'use client';
 
 import { CheckCircle2, CircleHelp, Copy, FileSearch, XCircle } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 export type VerdictKind = 'PASS' | 'FAIL' | 'INCONCLUSIVE';
 
@@ -42,15 +42,70 @@ export function Digest({
   feedbackDurationMs = DEFAULT_DIGEST_FEEDBACK_MS,
   onCopyError,
 }: DigestProps) {
-  void feedbackDurationMs;
-  void onCopyError;
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<DigestCopyStatus>('idle');
+  const resetTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  const clearResetTimer = useCallback(() => {
+    if (resetTimerRef.current !== null) {
+      globalThis.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleReset = useCallback(() => {
+    clearResetTimer();
+    const delay =
+      Number.isFinite(feedbackDurationMs) && feedbackDurationMs >= 0
+        ? feedbackDurationMs
+        : DEFAULT_DIGEST_FEEDBACK_MS;
+    resetTimerRef.current = globalThis.setTimeout(() => {
+      resetTimerRef.current = null;
+      if (isMountedRef.current) {
+        setStatus('idle');
+      }
+    }, delay);
+  }, [clearResetTimer, feedbackDurationMs]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearResetTimer();
+    };
+  }, [clearResetTimer]);
+
+  const handleCopy = useCallback(async () => {
+    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+      const unavailableError = new Error('Área de transferência indisponível neste navegador.');
+      setStatus('error');
+      scheduleReset();
+      onCopyError?.(unavailableError);
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(value);
+      if (!isMountedRef.current) return;
+      setStatus('copied');
+      scheduleReset();
+    } catch (error: unknown) {
+      if (!isMountedRef.current) return;
+      setStatus('error');
+      scheduleReset();
+      onCopyError?.(error);
+    }
+  }, [onCopyError, scheduleReset, value]);
+
+  const copied = status === 'copied';
+  const failed = status === 'error';
+
   return (
     <button
       className="digest"
       type="button"
       title={value}
+      data-copy-status={status}
       aria-label={
         copied
           ? 'Digest copiado'
@@ -59,25 +114,20 @@ export function Digest({
             : `Copiar digest ${value}`
       }
       onBlur={() => {
-        setCopied(false);
-        setFailed(false);
+        clearResetTimer();
+        setStatus('idle');
       }}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          setFailed(false);
-        } catch {
-          setCopied(false);
-          setFailed(true);
-        }
+      onClick={() => {
+        void handleCopy();
       }}
     >
       <span aria-live="polite">
-        {copied ? 'Copiado' : failed ? 'Tentar copiar' : `${value.slice(0, 10)}…`}
+        {copied ? 'Copiado' : failed ? 'Falha ao copiar' : `${value.slice(0, 10)}…`}
       </span>
       {copied ? (
         <CheckCircle2 size={13} aria-hidden="true" />
+      ) : failed ? (
+        <XCircle size={13} aria-hidden="true" />
       ) : (
         <Copy size={13} aria-hidden="true" />
       )}

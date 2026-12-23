@@ -372,10 +372,17 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
 
     // Export JSON
     const exportJsonBtn = container.querySelector<HTMLElement>('[data-testid="btn-export-json"]');
-    click(exportJsonBtn as HTMLElement);
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(anchorClickSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-export');
+    vi.useFakeTimers();
+    try {
+      click(exportJsonBtn as HTMLElement);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-export');
+    } finally {
+      vi.useRealTimers();
+    }
 
     const exportedJson = await (exportedBlob as unknown as Blob).text();
     const parsedFromExport = JSON.parse(exportedJson) as Record<string, unknown>;
