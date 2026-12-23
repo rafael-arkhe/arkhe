@@ -1973,3 +1973,45 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn federation_proto_resilience_and_quarantine_retry_contract_enforces_fail_closed() {
+    use arkhe_federation_proto::{
+        apply_server_resilience, ContractError, MtlsServerResilienceConfig,
+        QuarantineFanoutRetryPolicy,
+    };
+    use std::time::Duration;
+
+    let cfg = MtlsServerResilienceConfig::default();
+    assert_eq!(cfg.concurrency_limit_per_connection, 64);
+    assert_eq!(cfg.http2_keepalive_interval, Duration::from_secs(30));
+    assert_eq!(cfg.http2_keepalive_timeout, Duration::from_secs(10));
+    assert!(apply_server_resilience(tonic::transport::Server::builder(), &cfg).is_ok());
+
+    let zero_concurrency = MtlsServerResilienceConfig {
+        concurrency_limit_per_connection: 0,
+        ..cfg
+    };
+    assert!(matches!(
+        apply_server_resilience(tonic::transport::Server::builder(), &zero_concurrency),
+        Err(ContractError::Transport(_))
+    ));
+
+    let policy = QuarantineFanoutRetryPolicy::default();
+    assert_eq!(policy.max_retries, 2);
+    assert_eq!(policy.backoff_for_retry(0), Duration::from_millis(20));
+    assert_eq!(policy.backoff_for_retry(1), Duration::from_millis(40));
+    assert!(policy.validate().is_ok());
+    assert!(policy.is_retryable_status(&tonic::Status::unavailable("transitório")));
+    assert!(policy.is_retryable_status(&tonic::Status::deadline_exceeded("timeout")));
+    assert!(!policy.is_retryable_status(&tonic::Status::permission_denied("assinatura inválida")));
+
+    let invalid_policy = QuarantineFanoutRetryPolicy {
+        max_retries: 2,
+        base_backoff: Duration::ZERO,
+    };
+    assert!(matches!(
+        invalid_policy.validate(),
+        Err(ContractError::Transport(_))
+    ));
+}
