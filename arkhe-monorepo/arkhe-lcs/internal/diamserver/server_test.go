@@ -1,6 +1,7 @@
 package diamserver
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,8 +9,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -299,4 +303,261 @@ func TestDiameterAllowsAuthorizedMTLSPeer(t *testing.T) {
 	if rc := msgs[0].Get(diameter.AVPResultCode).Uint32(); rc != 2001 {
 		t.Fatalf("AIA result code: got %d, want 2001", rc)
 	}
+}
+
+type blockingUDMClient struct {
+	ulrSawDeadline atomic.Bool
+	airSawDeadline atomic.Bool
+}
+
+func (b *blockingUDMClient) Name() string { return "blocking-test" }
+
+func (b *blockingUDMClient) GetSubscriberData(ctx context.Context, imsi string) (udm.SubscriberData, error) {
+	if _, ok := ctx.Deadline(); ok {
+		b.ulrSawDeadline.Store(true)
+	}
+	select {
+	case <-ctx.Done():
+		return udm.SubscriberData{}, ctx.Err()
+	case <-time.After(2 * time.Second):
+		return udm.SubscriberData{}, errors.New("blockingUDMClient: context had no deadline")
+	}
+}
+
+func (b *blockingUDMClient) AuthenticationInformation(ctx context.Context, imsi, snName string, numVectors int) ([]udm.AuthVector, error) {
+	if _, ok := ctx.Deadline(); ok {
+		b.airSawDeadline.Store(true)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(2 * time.Second):
+		return nil, errors.New("blockingUDMClient: context had no deadline")
+	}
+}
+
+func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T) {
+	t.Run("concurrent throttle factor and peer eviction", func(t *testing.T) {
+		h := newTestHandler(t, []string{"dra-load.arkhe"})
+		h.SetPeerAuth([]string{"dra-load.arkhe"}, false)
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		defer ln.Close()
+
+		var serveWG sync.WaitGroup
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				serveWG.Add(1)
+				go func(conn net.Conn) {
+					defer serveWG.Done()
+					h.Serve(conn)
+				}(c)
+			}
+		}()
+
+		stopPoll := make(chan struct{})
+		var pollWG sync.WaitGroup
+		pollWG.Add(1)
+		go func() {
+			defer pollWG.Done()
+			for {
+				select {
+				case <-stopPoll:
+					return
+				default:
+					_ = h.ThrottleFactor()
+				}
+			}
+		}()
+
+		const peers = 6
+		var clientWG sync.WaitGroup
+		errCh := make(chan error, peers)
+		deadline := time.Now().Add(1100 * time.Millisecond)
+
+		for p := 0; p < peers; p++ {
+			clientWG.Add(1)
+			go func(id int) {
+				defer clientWG.Done()
+				conn, err := net.Dial("tcp", ln.Addr().String())
+				if err != nil {
+					errCh <- err
+					return
+				}
+				defer conn.Close()
+
+				cer := diameter.NewCER("dra-load.arkhe", "arkhe", uint32(id+1), uint32(id+1))
+				frame, err := cer.Encode()
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if _, err := conn.Write(frame); err != nil {
+					errCh <- err
+					return
+				}
+				parser := diameter.NewFrameParser()
+				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+				msgs, err := parser.Read(conn)
+				if err != nil || len(msgs) == 0 || msgs[0].Get(diameter.AVPResultCode).Uint32() != 2001 {
+					errCh <- errors.New("CER handshake failed")
+					return
+				}
+
+				seq := uint32(100 + id*1000)
+				for time.Now().Before(deadline) {
+					seq++
+					ulr := diameter.NewUpdateLocationRequest("001010000000001", "dra-load.arkhe", "arkhe", "arkhe", seq, seq)
+					b, err := ulr.Encode()
+					if err != nil {
+						errCh <- err
+						return
+					}
+					if _, err := conn.Write(b); err != nil {
+						errCh <- err
+						return
+					}
+					_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+					resp, err := parser.Read(conn)
+					if err != nil || len(resp) == 0 {
+						errCh <- errors.New("read ULA failed")
+						return
+					}
+				}
+			}(p)
+		}
+
+		clientWG.Wait()
+		_ = ln.Close()
+		serveWG.Wait()
+		close(stopPoll)
+		pollWG.Wait()
+		close(errCh)
+
+		for err := range errCh {
+			t.Fatalf("peer error: %v", err)
+		}
+
+		h.mu.Lock()
+		remaining := len(h.tps)
+		h.mu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("expected h.tps to be empty after all peers closed, got %d entries", remaining)
+		}
+		if tf := h.ThrottleFactor(); tf != 0 {
+			t.Fatalf("expected zero-load ThrottleFactor 0 after peer eviction, got %v", tf)
+		}
+	})
+
+	t.Run("enforces UDMTimeout on handleULR and handleAIR", func(t *testing.T) {
+		rb, err := ring.New(16)
+		if err != nil {
+			t.Fatalf("ring.New: %v", err)
+		}
+		blocker := &blockingUDMClient{}
+		h := NewHandler(blocker, rb, 1000, "arkhe-lcs.udm", "arkhe")
+		h.SetPeerAuth([]string{"dra-timeout.arkhe"}, false)
+		h.UDMTimeout = 60 * time.Millisecond
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		defer ln.Close()
+
+		var serveWG sync.WaitGroup
+		serveWG.Add(1)
+		go func() {
+			defer serveWG.Done()
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			h.Serve(c)
+		}()
+
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatalf("net.Dial: %v", err)
+		}
+		defer conn.Close()
+
+		cer := diameter.NewCER("dra-timeout.arkhe", "arkhe", 1, 1)
+		cerBytes, _ := cer.Encode()
+		if _, err := conn.Write(cerBytes); err != nil {
+			t.Fatalf("write CER: %v", err)
+		}
+		parser := diameter.NewFrameParser()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if msgs, err := parser.Read(conn); err != nil || len(msgs) == 0 || msgs[0].Get(diameter.AVPResultCode).Uint32() != 2001 {
+			t.Fatalf("CER failed: msgs=%d err=%v", len(msgs), err)
+		}
+
+		// ULR should time out via UDMTimeout and return 5001 promptly.
+		start := time.Now()
+		ulr := diameter.NewUpdateLocationRequest("001010000000001", "dra-timeout.arkhe", "arkhe", "arkhe", 2, 2)
+		ulrBytes, _ := ulr.Encode()
+		if _, err := conn.Write(ulrBytes); err != nil {
+			t.Fatalf("write ULR: %v", err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+		msgs, err := parser.Read(conn)
+		if err != nil || len(msgs) == 0 {
+			t.Fatalf("read ULA: msgs=%d err=%v", len(msgs), err)
+		}
+		if rc := msgs[0].Get(diameter.AVPResultCode).Uint32(); rc != 5001 {
+			t.Fatalf("ULA result code on timeout: got %d, want 5001", rc)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("handleULR exceeded timeout budget: %v", elapsed)
+		}
+		if !blocker.ulrSawDeadline.Load() {
+			t.Fatal("handleULR did not propagate context deadline to udm.Client")
+		}
+
+		// AIR should also time out via UDMTimeout and return 5001 promptly.
+		start = time.Now()
+		air := &diameter.Message{
+			Header: diameter.Header{
+				Flags:         diameter.FlagRequest | diameter.FlagProxiable,
+				CommandCode:   diameter.CmdAuthenticationInfo,
+				ApplicationID: diameter.AppS6a,
+				HopByHop:      3,
+				EndToEnd:      3,
+			},
+			AVPs: []diameter.AVP{
+				diameter.NewAVP(diameter.AVPOriginHost, "dra-timeout.arkhe"),
+				diameter.NewAVP(diameter.AVPOriginRealm, "arkhe"),
+				diameter.NewAVP(diameter.AVPUserIdentity, "001010000000001"),
+			},
+		}
+		airBytes, _ := air.Encode()
+		if _, err := conn.Write(airBytes); err != nil {
+			t.Fatalf("write AIR: %v", err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+		msgs, err = parser.Read(conn)
+		if err != nil || len(msgs) == 0 {
+			t.Fatalf("read AIA: msgs=%d err=%v", len(msgs), err)
+		}
+		if rc := msgs[0].Get(diameter.AVPResultCode).Uint32(); rc != 5001 {
+			t.Fatalf("AIA result code on timeout: got %d, want 5001", rc)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("handleAIR exceeded timeout budget: %v", elapsed)
+		}
+		if !blocker.airSawDeadline.Load() {
+			t.Fatal("handleAIR did not propagate context deadline to udm.Client")
+		}
+
+		_ = conn.Close()
+		serveWG.Wait()
+	})
 }
