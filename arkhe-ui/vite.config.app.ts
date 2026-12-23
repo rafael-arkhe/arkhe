@@ -93,7 +93,7 @@ function preloadWasmPlugin(): Plugin {
  * resolução em vez de uma mensagem.
  */
 const STRICT_APP_CSP =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types arkhe-verify-worker";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types arkhe-verify-worker";
 
 const APP_SECURITY_HEADERS = {
   'Content-Security-Policy': STRICT_APP_CSP,
