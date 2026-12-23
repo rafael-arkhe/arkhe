@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -219,5 +219,88 @@ describe('check-css-tokens static validation', () => {
     assert.deepEqual(slopI8, [], 'Não deve haver violações SLOP-I8 (paleta Tailwind padrão)');
     assert.deepEqual(slopI11, [], 'Não deve haver violações SLOP-I11 (modo escuro)');
     assert.deepEqual(strictResult.hardGatesFailed, []);
+  });
+});
+
+describe('arkhe-ui SEO & LHCI CI contract', () => {
+  it('declara robots.txt (Sitemap:), sitemap.xml, meta tags SEO em index.html e acopla npm run check:lhci em arkhe-ui-ci.yml', () => {
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const repoRoot = path.resolve(uiRoot, '..');
+
+    const robotsPath = path.join(uiRoot, 'public', 'robots.txt');
+    assert.ok(existsSync(robotsPath), 'arkhe-ui/public/robots.txt ausente');
+    const robotsTxt = readFileSync(robotsPath, 'utf8');
+    assert.match(robotsTxt, /User-agent:/i, 'arkhe-ui/public/robots.txt deve declarar User-agent');
+    assert.match(
+      robotsTxt,
+      /^\s*Sitemap:\s*https?:\/\/\S+/im,
+      'arkhe-ui/public/robots.txt deve declarar diretiva Sitemap:',
+    );
+
+    const sitemapPath = path.join(uiRoot, 'public', 'sitemap.xml');
+    assert.ok(existsSync(sitemapPath), 'arkhe-ui/public/sitemap.xml ausente');
+    const sitemapXml = readFileSync(sitemapPath, 'utf8');
+    assert.match(sitemapXml, /<urlset\b/i, 'arkhe-ui/public/sitemap.xml deve declarar <urlset>');
+    assert.match(
+      sitemapXml,
+      /<loc>https?:\/\/[^<]+<\/loc>/i,
+      'arkhe-ui/public/sitemap.xml deve declarar <loc>',
+    );
+
+    const indexPath = path.join(uiRoot, 'index.html');
+    assert.ok(existsSync(indexPath), 'arkhe-ui/index.html ausente');
+    const indexHtml = readFileSync(indexPath, 'utf8');
+    assert.match(
+      indexHtml,
+      /<link\b[^>]*\brel=["']canonical["'][^>]*\bhref=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar <link rel="canonical">',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar og:title',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:description["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar og:description',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:type["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar og:type',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bname=["']twitter:card["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar twitter:card',
+    );
+
+    const workflowPath = path.join(repoRoot, '.github', 'workflows', 'arkhe-ui-ci.yml');
+    assert.ok(existsSync(workflowPath), '.github/workflows/arkhe-ui-ci.yml ausente');
+    const workflowYaml = readFileSync(workflowPath, 'utf8');
+    const startMatch = workflowYaml.match(/^  verify:\s*$/m);
+    assert.ok(startMatch && startMatch.index !== undefined, 'job verify ausente em arkhe-ui-ci.yml');
+    const afterStart = workflowYaml.slice(startMatch.index + startMatch[0].length);
+    const nextJobMatch = afterStart.match(/\r?\n  [A-Za-z0-9_-]+:\s*(?:\r?\n|$)/);
+    const verifyBlock = (
+      nextJobMatch && nextJobMatch.index !== undefined
+        ? afterStart.slice(0, nextJobMatch.index)
+        : afterStart
+    )
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*#/.test(line))
+      .join('\n');
+
+    assert.match(
+      verifyBlock,
+      /\bnpm\s+run\s+check:bundle-budget\b/,
+      '.github/workflows/arkhe-ui-ci.yml (job verify) deve invocar npm run check:bundle-budget',
+    );
+    assert.match(
+      verifyBlock,
+      /\bnpm\s+run\s+check:lhci\b/,
+      '.github/workflows/arkhe-ui-ci.yml (job verify) deve invocar npm run check:lhci',
+    );
   });
 });
