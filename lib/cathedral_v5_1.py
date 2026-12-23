@@ -525,22 +525,28 @@ class LoraAdapter:
     active: bool = True
 
 
-_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+REVISION_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA40_RE = REVISION_SHA40_RE
+_SHA256_RE = SHA256_HEX_RE
 
 
 class SupplyChainPinError(ValueError):
     """Levantado quando revisão imutável (40-hex) ou digest SHA-256 (64-hex) está ausente ou diverge (fail-closed)."""
 
 
+class ArtifactIntegrityError(SupplyChainPinError, RuntimeError):
+    """Levantado em modo fail-closed quando revision_sha (40-hex) ou digest SHA-256 está ausente ou diverge."""
+
+
 def _require_sha40(value: str | None, *, label: str) -> str:
     if not isinstance(value, str):
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: {label} obrigatório (SHA de commit imutável de 40 caracteres hexadecimais)."
         )
     cleaned = value.strip().lower()
     if not _SHA40_RE.match(cleaned) or cleaned == "0" * 40:
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: {label} inválido ou mutável ({value!r}); exija SHA hexadecimal de 40 caracteres."
         )
     return cleaned
@@ -548,14 +554,14 @@ def _require_sha40(value: str | None, *, label: str) -> str:
 
 def _require_sha256(value: str | None, *, label: str) -> str:
     if not isinstance(value, str):
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: {label} obrigatório (digest SHA-256 hexadecimal de 64 caracteres)."
         )
     cleaned = value.strip().lower()
     if cleaned.startswith("0x"):
         cleaned = cleaned[2:]
     if not _SHA256_RE.match(cleaned) or cleaned == "0" * 64:
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: {label} inválido ({value!r}); exija digest SHA-256 hexadecimal de 64 caracteres."
         )
     return cleaned
@@ -565,7 +571,7 @@ def _verify_file_sha256(path: str | Path, expected_sha256: str | None, *, label:
     expected = _require_sha256(expected_sha256, label=label)
     file_path = Path(path)
     if not file_path.is_file():
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: artefato ausente para verificação SHA-256 ({label}): {file_path}"
         )
     hasher = hashlib.sha256()
@@ -574,7 +580,7 @@ def _verify_file_sha256(path: str | Path, expected_sha256: str | None, *, label:
             hasher.update(chunk)
     actual = hasher.hexdigest()
     if not hmac.compare_digest(actual, expected):
-        raise SupplyChainPinError(
+        raise ArtifactIntegrityError(
             f"FAIL_CLOSED: digest SHA-256 divergente para {label} ({file_path}): "
             f"esperado {expected}, obtido {actual}."
         )
@@ -586,6 +592,60 @@ class LoRAFineTuningUnavailableError(RuntimeError):
 
 
 LoRAFineTunerUnavailableError = LoRAFineTuningUnavailableError
+
+
+def validate_revision_sha(revision_sha: str | None) -> str:
+    """Contrato fail-closed: exige SHA de commit imutável de 40 caracteres hexadecimais."""
+    if not isinstance(revision_sha, str):
+        raise ArtifactIntegrityError(
+            "FAIL_CLOSED: revision_sha obrigatório (40 hex imutável) ausente."
+        )
+    cleaned = revision_sha.strip().lower()
+    if not REVISION_SHA40_RE.match(cleaned) or cleaned == "0" * 40:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: revision_sha inválido (exige 40 hex não nulo): {revision_sha!r}"
+        )
+    return cleaned
+
+
+def validate_sha256_hex(digest: str | None, field_name: str = "expected_sha256") -> str:
+    """Contrato fail-closed: exige digest SHA-256 hexadecimal de 64 caracteres não nulo."""
+    if not isinstance(digest, str):
+        raise ArtifactIntegrityError(f"FAIL_CLOSED: {field_name} obrigatório (64 hex) ausente.")
+    cleaned = digest.strip().lower()
+    if cleaned.startswith("0x"):
+        cleaned = cleaned[2:]
+    if not SHA256_HEX_RE.match(cleaned) or cleaned == "0" * 64:
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: {field_name} inválido (exige 64 hex não nulo): {digest!r}"
+        )
+    return cleaned
+
+
+def verify_file_sha256(
+    file_path: str | os.PathLike[str],
+    expected_sha256: str | None,
+    *,
+    field_name: str = "expected_sha256",
+) -> str:
+    """Contrato fail-closed para verificação de digest SHA-256 de artefato local."""
+    expected = validate_sha256_hex(expected_sha256, field_name=field_name)
+    path = Path(file_path)
+    if not path.is_file():
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: artefato ausente para verificação {field_name}: {file_path}"
+        )
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    actual = hasher.hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ArtifactIntegrityError(
+            f"FAIL_CLOSED: divergência de {field_name} para {file_path} "
+            f"(esperado={expected}, obtido={actual})."
+        )
+    return actual
 
 
 class LoRAFineTuner1098:
@@ -655,7 +715,20 @@ class LoRAFineTuner1098:
         if model_sha256 is not None:
             adapter.model_sha256 = model_sha256
         try:
-            return self._train_real(adapter, dataset_path, num_epochs, batch_size, learning_rate)
+            if revision_sha is None and dataset_sha256 is None and model_sha256 is None:
+                return self._train_real(
+                    adapter, dataset_path, num_epochs, batch_size, learning_rate
+                )
+            return self._train_real(
+                adapter,
+                dataset_path,
+                num_epochs,
+                batch_size,
+                learning_rate,
+                revision_sha=revision_sha,
+                dataset_sha256=dataset_sha256,
+                model_sha256=model_sha256,
+            )
         except ImportError as exc:
             raise LoRAFineTuningUnavailableError(
                 "FAIL_CLOSED: Dependências reais de fine-tuning (torch/peft/transformers/datasets) "
@@ -678,11 +751,6 @@ class LoRAFineTuner1098:
             revision_sha if revision_sha is not None else adapter.revision_sha,
             label="revision_sha",
         )
-        verified_dataset_sha256 = _verify_file_sha256(
-            dataset_path,
-            dataset_sha256 if dataset_sha256 is not None else adapter.dataset_sha256,
-            label="dataset_sha256",
-        )
         effective_model_sha256 = model_sha256 if model_sha256 is not None else adapter.model_sha256
         if Path(adapter.model_path).is_file():
             _verify_file_sha256(
@@ -692,6 +760,11 @@ class LoRAFineTuner1098:
             )
         elif effective_model_sha256 is not None:
             _require_sha256(effective_model_sha256, label="model_sha256")
+        verified_dataset_sha256 = _verify_file_sha256(
+            dataset_path,
+            dataset_sha256 if dataset_sha256 is not None else adapter.dataset_sha256,
+            label="dataset_sha256",
+        )
 
         try:
             import torch
@@ -1104,7 +1177,11 @@ class CathedralOrchestratorV5_1:
                 model_path, model_sha256, label="model_sha256"
             )
         except SupplyChainPinError as exc:
-            return {"status": "ERROR", "error": str(exc)}
+            return {
+                "status": "ERROR",
+                "error": str(exc),
+                "reason": "model_sha256_verification_failed",
+            }
         gguf_ok = self.gguf.open(model_path)
         if not gguf_ok:
             return {"status": "ERROR", "error": "Falha ao parsear GGUF"}

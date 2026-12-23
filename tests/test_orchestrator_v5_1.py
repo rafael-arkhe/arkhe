@@ -10,6 +10,7 @@ import cathedral_v5_1
 import pytest
 from cathedral_orchestrator_v5 import KlerosTrigger1085, VectorTheosis1092
 from cathedral_v5_1 import (
+    ArtifactIntegrityError,
     CathedralOrchestratorV5_1,
     GarakBridge1099,
     GarakFinding,
@@ -1319,3 +1320,169 @@ def test_safety_kernel_gate_saturates_dt_us_above_u32_max():
     assert res["veto_count"] == 1
     assert res["measurement_count"] == 1
     assert gate.veto_count == 1
+
+
+def test_lora_train_real_requires_revision_sha_and_sha256_fail_closed(monkeypatch, tmp_path):
+    """Teste consumidor fail-closed: `_train_real()` exige `revision_sha` (40-hex) e SHA-256 de modelo/dataset."""
+    import hashlib
+    import types
+
+    tuner = LoRAFineTuner1098()
+    dataset_file = tmp_path / "train.json"
+    dataset_bytes = b'{"text": "arkhe supply chain test"}\n'
+    dataset_file.write_bytes(dataset_bytes)
+    dataset_sha256 = hashlib.sha256(dataset_bytes).hexdigest()
+
+    model_file = tmp_path / "base_model.bin"
+    model_bytes = b"arkhe-base-weights-v1"
+    model_file.write_bytes(model_bytes)
+    model_sha256 = hashlib.sha256(model_bytes).hexdigest()
+    valid_rev = "a" * 40
+
+    adapter_unpinned = tuner.create_adapter(str(model_file))
+
+    # 1. Ausência ou mutabilidade de revision_sha -> bloqueado fail-closed antes de carregar modelo/dataset
+    for bad_rev in (None, "", "main", "latest", "0" * 40, "abc123"):
+        with pytest.raises(ArtifactIntegrityError, match="revision_sha"):
+            tuner._train_real(
+                adapter_unpinned,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha=bad_rev,
+                dataset_sha256=dataset_sha256,
+                model_sha256=model_sha256,
+            )
+
+    # 2. Ausência ou divergência de model_sha256 -> bloqueado fail-closed
+    for bad_model_sha in (None, "", "0" * 64, "f" * 64):
+        with pytest.raises(ArtifactIntegrityError, match="model_sha256"):
+            tuner._train_real(
+                adapter_unpinned,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha=valid_rev,
+                dataset_sha256=dataset_sha256,
+                model_sha256=bad_model_sha,
+            )
+
+    # 3. Ausência ou divergência de dataset_sha256 -> bloqueado fail-closed
+    for bad_ds_sha in (None, "", "0" * 64, "e" * 64):
+        with pytest.raises(ArtifactIntegrityError, match="dataset_sha256"):
+            tuner._train_real(
+                adapter_unpinned,
+                str(dataset_file),
+                1,
+                2,
+                1e-4,
+                revision_sha=valid_rev,
+                dataset_sha256=bad_ds_sha,
+                model_sha256=model_sha256,
+            )
+
+    # 4. Controle positivo: passa revision=<40-hex> para from_pretrained (modelo/tokenizer) e load_dataset
+    recorded_revisions: dict[str, str | None] = {}
+
+    class _FakeModel:
+        def save_pretrained(self, _out_dir):
+            return None
+
+    class _FakeDataset:
+        def map(self, _fn, batched=True):
+            return self
+
+    class _FakeTrainer:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def train(self):
+            return types.SimpleNamespace(training_loss=0.12, global_step=4)
+
+    class _FakeAutoModel:
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            recorded_revisions["model"] = kwargs.get("revision")
+            return _FakeModel()
+
+    class _FakeAutoTokenizer:
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            recorded_revisions["tokenizer"] = kwargs.get("revision")
+            return lambda texts, **kw: {"input_ids": [[1, 2]]}
+
+    def _fake_load_dataset(*args, **kwargs):
+        recorded_revisions["dataset"] = kwargs.get("revision")
+        return _FakeDataset()
+
+    fake_torch = types.SimpleNamespace(float16="float16")
+    fake_datasets = types.SimpleNamespace(load_dataset=_fake_load_dataset)
+    fake_peft = types.SimpleNamespace(
+        LoraConfig=lambda **kwargs: kwargs,
+        get_peft_model=lambda model, _cfg: model,
+    )
+    fake_transformers = types.SimpleNamespace(
+        AutoModelForCausalLM=_FakeAutoModel,
+        AutoTokenizer=_FakeAutoTokenizer,
+        Trainer=_FakeTrainer,
+        TrainingArguments=lambda **kwargs: kwargs,
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+    monkeypatch.setitem(sys.modules, "peft", fake_peft)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+
+    adapter_pinned = tuner.create_adapter(
+        str(model_file),
+        revision_sha=valid_rev,
+        model_sha256=model_sha256,
+    )
+    res = tuner._train_real(
+        adapter_pinned,
+        str(dataset_file),
+        1,
+        2,
+        1e-4,
+        dataset_sha256=dataset_sha256,
+    )
+    assert res["status"] == "TRAINED"
+    assert recorded_revisions == {
+        "model": valid_rev,
+        "tokenizer": valid_rev,
+        "dataset": valid_rev,
+    }
+
+
+def test_orchestrator_load_model_requires_matching_sha256_before_opening_gguf(
+    monkeypatch, tmp_path
+):
+    """`CathedralOrchestratorV5_1.load_model()` bloqueia GGUF real sem `model_sha256` exato antes de abrir."""
+    import hashlib
+
+    gguf_file = tmp_path / "pinned.gguf"
+    gguf_bytes = b"GGUF-pinned-payload"
+    gguf_file.write_bytes(gguf_bytes)
+    expected_sha256 = hashlib.sha256(gguf_bytes).hexdigest()
+
+    o = CathedralOrchestratorV5_1()
+    opened: list[str] = []
+    monkeypatch.setattr(o.gguf, "open", lambda path: (opened.append(path), False)[1])
+
+    # Sem model_sha256 ou com digest divergente -> falha fechado sem abrir arquivo GGUF
+    res_missing = o.load_model(str(gguf_file))
+    assert res_missing["status"] == "ERROR"
+    assert res_missing["reason"] == "model_sha256_verification_failed"
+    assert opened == []
+
+    res_wrong = o.load_model(str(gguf_file), model_sha256="b" * 64)
+    assert res_wrong["status"] == "ERROR"
+    assert res_wrong["reason"] == "model_sha256_verification_failed"
+    assert opened == []
+
+    # Com model_sha256 exato -> passa pelo portão SHA-256 e chega ao parser GGUF
+    res_ok_gate = o.load_model(str(gguf_file), model_sha256=expected_sha256)
+    assert opened == [str(gguf_file)]
+    assert res_ok_gate["status"] == "ERROR"
+    assert res_ok_gate["error"] == "Falha ao parsear GGUF"
