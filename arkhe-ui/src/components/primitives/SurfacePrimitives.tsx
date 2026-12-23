@@ -22,7 +22,28 @@ export function VerdictBadge({
   );
 }
 
-export function Digest({ value }: { value: string }) {
+/** Estado visual e acessível da ação de cópia do componente `Digest`. */
+export type DigestCopyStatus = 'idle' | 'copied' | 'error';
+
+/** Duração padrão (ms) do feedback visual de cópia/erro em `Digest`. */
+export const DEFAULT_DIGEST_FEEDBACK_MS = 2000;
+
+export interface DigestProps {
+  /** Valor completo do digest criptográfico a ser copiado. */
+  value: string;
+  /** Duração (em ms) antes de retornar o feedback visual ao estado `idle`. */
+  feedbackDurationMs?: number;
+  /** Callback opcional acionado quando a cópia para a área de transferência falha. */
+  onCopyError?: (error: unknown) => void;
+}
+
+export function Digest({
+  value,
+  feedbackDurationMs = DEFAULT_DIGEST_FEEDBACK_MS,
+  onCopyError,
+}: DigestProps) {
+  void feedbackDurationMs;
+  void onCopyError;
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   return (

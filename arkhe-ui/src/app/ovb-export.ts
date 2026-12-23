@@ -781,11 +781,26 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
   return `${stem}-${suffix}.${ext}`;
 }
 
+/** Atraso padrão (ms) antes de revogar ObjectURL criado para download local. */
+export const DEFAULT_OBJECT_URL_REVOKE_DELAY_MS = 1000;
+
+/** Opções para controle de ciclo de vida do download local em `downloadTextFile`. */
+export interface DownloadTextFileOptions {
+  /** Atraso (em ms) antes de chamar `URL.revokeObjectURL(url)` após `link.click()`. */
+  revokeDelayMs?: number;
+}
+
 /**
  * Baixa um arquivo de texto localmente no navegador usando Blob + ObjectURL,
  * sem qualquer pedido de rede.
  */
-export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType: string,
+  options?: DownloadTextFileOptions,
+): void {
+  void options;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

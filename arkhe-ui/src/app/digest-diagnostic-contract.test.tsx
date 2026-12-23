@@ -1,4 +1,9 @@
-import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import {
+  DEFAULT_DIGEST_FEEDBACK_MS,
+  Digest,
+  LiveAnnouncerProvider,
+  LocaleProvider,
+} from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -631,4 +636,80 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       expect(localizedErrorEl?.querySelector('[lang="en"]')).toBeNull();
     },
   );
+});
+
+describe('Digest clipboard error handling and feedback timer cleanup contract', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('shows visible error state without unhandled rejection when navigator.clipboard is unavailable', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+    const onCopyError = vi.fn();
+
+    const { container } = render(
+      <Digest value="abcdef0123456789abcdef0123456789" onCopyError={onCopyError} />,
+    );
+    const button = container.querySelector<HTMLButtonElement>('button.digest');
+    expect(button).not.toBeNull();
+    expect(button?.getAttribute('data-copy-status')).toBe('idle');
+
+    click(button as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(button?.getAttribute('data-copy-status')).toBe('error');
+    expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
+    expect(button?.textContent).toContain('Falha ao copiar');
+    expect(onCopyError).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_DIGEST_FEEDBACK_MS);
+    });
+    expect(button?.getAttribute('data-copy-status')).toBe('idle');
+    expect(button?.textContent).toContain('abcdef0123…');
+  });
+
+  it('handles rejected navigator.clipboard.writeText with visible error feedback and cleans up timer on unmount', async () => {
+    vi.useFakeTimers();
+    const rejection = new Error('Clipboard permission denied');
+    const writeText = vi.fn().mockRejectedValue(rejection);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const onCopyError = vi.fn();
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+
+    const { container, unmount } = render(
+      <Digest
+        value="0123456789abcdef0123456789abcdef"
+        feedbackDurationMs={1500}
+        onCopyError={onCopyError}
+      />,
+    );
+    const button = container.querySelector<HTMLButtonElement>('button.digest');
+    expect(button).not.toBeNull();
+
+    click(button as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(writeText).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef');
+    expect(button?.getAttribute('data-copy-status')).toBe('error');
+    expect(button?.textContent).toContain('Falha ao copiar');
+    expect(onCopyError).toHaveBeenCalledWith(rejection);
+
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+
+    // Advancing timers after unmount must not throw or leak
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+  });
 });

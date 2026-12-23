@@ -10,9 +10,11 @@ import {
   buildExportFilename,
   buildVerifiableDiagnosticBundle,
   canonicalizeJson,
+  DEFAULT_OBJECT_URL_REVOKE_DELAY_MS,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
   downloadBatchOvbReportSarif,
+  downloadTextFile,
   formatOvbSarif,
   formatReceiptsCsv,
   resolveOvbTau,
@@ -965,6 +967,62 @@ describe('ovb-export utilities', () => {
       expect(ptPtRun?.results.find((r) => r.ruleId === 'bundle.error')?.message.text).toBe(
         PT_PT.app.ovb.batch.sarifBundleError,
       );
+    });
+  });
+
+  describe('downloadTextFile async ObjectURL revocation contract', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('does not revoke ObjectURL synchronously and revokes after default 1000ms timer', () => {
+      vi.useFakeTimers();
+      const createObjectURL = vi.fn(() => 'blob:async-revoke-default');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', {
+        ...URL,
+        createObjectURL,
+        revokeObjectURL,
+      });
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+
+      downloadTextFile('report.json', '{"ok":true}', 'application/json;charset=utf-8');
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(DEFAULT_OBJECT_URL_REVOKE_DELAY_MS - 1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:async-revoke-default');
+    });
+
+    it('respects custom revokeDelayMs option before calling URL.revokeObjectURL', () => {
+      vi.useFakeTimers();
+      const createObjectURL = vi.fn(() => 'blob:async-revoke-custom');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', {
+        ...URL,
+        createObjectURL,
+        revokeObjectURL,
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+      downloadTextFile('custom.txt', 'hello', 'text/plain;charset=utf-8', { revokeDelayMs: 250 });
+
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(249);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:async-revoke-custom');
     });
   });
 });
