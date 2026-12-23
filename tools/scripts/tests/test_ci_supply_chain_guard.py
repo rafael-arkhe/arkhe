@@ -436,8 +436,8 @@ def test_lib_ai_scripts_require_digest_pin() -> None:
         assert GUARD.main(["--repo-root", str(root)]) == 0
 
 
-TestCiSupplyChainGuard.test_lib_ai_scripts_require_digest_pin = (
-    lambda self: test_lib_ai_scripts_require_digest_pin()
+TestCiSupplyChainGuard.test_lib_ai_scripts_require_digest_pin = lambda self: (
+    test_lib_ai_scripts_require_digest_pin()
 )
 
 

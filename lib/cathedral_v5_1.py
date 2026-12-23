@@ -683,9 +683,7 @@ class LoRAFineTuner1098:
             dataset_sha256 if dataset_sha256 is not None else adapter.dataset_sha256,
             label="dataset_sha256",
         )
-        effective_model_sha256 = (
-            model_sha256 if model_sha256 is not None else adapter.model_sha256
-        )
+        effective_model_sha256 = model_sha256 if model_sha256 is not None else adapter.model_sha256
         if Path(adapter.model_path).is_file():
             _verify_file_sha256(
                 adapter.model_path,
