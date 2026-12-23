@@ -69,13 +69,101 @@ export function stripLazyImportReferences(source) {
 }
 
 /**
- * Valida metadados de SEO técnico (`canonical`, OpenGraph, Twitter Cards e
- * `robots.txt`) no diretório de saída web (`dist-app`).
- * @param {string} resolvedDistDir
- * @param {string} indexHtml
+ * Valida o contrato de Lighthouse CI (`lighthouserc.json`) e o script
+ * `check:lhci` em `package.json` do `arkhe-ui`.
+ * @param {string} [rootDir]
  * @returns {string[]}
  */
-export function validateSeoMetadata(resolvedDistDir, indexHtml) {
+export function validateLhciContract(rootDir = ROOT_DIR) {
+  /** @type {string[]} */
+  const lhciErrors = [];
+  const lhciPath = path.join(rootDir, 'lighthouserc.json');
+  if (!existsSync(lhciPath)) {
+    lhciErrors.push(`Arquivo lighthouserc.json ausente em ${rootDir}`);
+  } else {
+    let config;
+    try {
+      config = JSON.parse(readFileSync(lhciPath, 'utf8'));
+    } catch (err) {
+      lhciErrors.push(
+        `lighthouserc.json inválido em ${rootDir}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      config = null;
+    }
+
+    if (config) {
+      const staticDistDir = config?.ci?.collect?.staticDistDir;
+      if (staticDistDir !== './dist-app') {
+        lhciErrors.push(
+          `lighthouserc.json deve declarar ci.collect.staticDistDir === "./dist-app" (atual: ${JSON.stringify(staticDistDir)})`,
+        );
+      }
+
+      const assertions = config?.ci?.assert?.assertions;
+      if (!assertions || typeof assertions !== 'object') {
+        lhciErrors.push('lighthouserc.json deve declarar ci.assert.assertions');
+      } else {
+        const [lcpLevel, lcpOpts] = assertions['largest-contentful-paint'] ?? [];
+        if (lcpLevel !== 'error' || !(lcpOpts?.maxNumericValue <= 2500)) {
+          lhciErrors.push(
+            'lighthouserc.json deve exigir largest-contentful-paint <= 2500ms com nível "error"',
+          );
+        }
+
+        const [clsLevel, clsOpts] = assertions['cumulative-layout-shift'] ?? [];
+        if (clsLevel !== 'error' || !(clsOpts?.maxNumericValue <= 0.1)) {
+          lhciErrors.push(
+            'lighthouserc.json deve exigir cumulative-layout-shift <= 0.1 com nível "error"',
+          );
+        }
+
+        const [fidLevel, fidOpts] = assertions['max-potential-fid'] ?? [];
+        if (fidLevel !== 'error' || !(fidOpts?.maxNumericValue <= 200)) {
+          lhciErrors.push(
+            'lighthouserc.json deve exigir max-potential-fid <= 200ms com nível "error"',
+          );
+        }
+
+        const [seoLevel, seoOpts] = assertions['categories:seo'] ?? [];
+        if (seoLevel !== 'error' || !(seoOpts?.minScore >= 0.9)) {
+          lhciErrors.push('lighthouserc.json deve exigir categories:seo >= 0.9 com nível "error"');
+        }
+      }
+    }
+  }
+
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (!existsSync(pkgPath)) {
+    lhciErrors.push(`Arquivo package.json ausente em ${rootDir}`);
+  } else {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      const checkLhci = pkg?.scripts?.['check:lhci'];
+      if (typeof checkLhci !== 'string' || !checkLhci.includes('lighthouserc.json')) {
+        lhciErrors.push(
+          'package.json deve declarar script "check:lhci" referenciando lighthouserc.json',
+        );
+      }
+    } catch (err) {
+      lhciErrors.push(
+        `package.json inválido em ${rootDir}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  return lhciErrors;
+}
+
+/**
+ * Valida metadados de SEO técnico (`canonical`, OpenGraph, Twitter Cards,
+ * `robots.txt` com `Sitemap:`, `sitemap.xml` e contrato `lighthouserc.json`)
+ * no diretório de saída web (`dist-app`).
+ * @param {string} resolvedDistDir
+ * @param {string} indexHtml
+ * @param {string} [rootDir]
+ * @returns {string[]}
+ */
+export function validateSeoMetadata(resolvedDistDir, indexHtml, rootDir = ROOT_DIR) {
   /** @type {string[]} */
   const seoErrors = [];
   const requiredTags = [
@@ -117,7 +205,27 @@ export function validateSeoMetadata(resolvedDistDir, indexHtml) {
         `Arquivo robots.txt inválido em ${resolvedDistDir}: diretiva User-agent ausente`,
       );
     }
+    if (!/^\s*Sitemap:\s*https?:\/\/\S+/im.test(robotsTxt)) {
+      seoErrors.push(
+        `Arquivo robots.txt inválido em ${resolvedDistDir}: diretiva Sitemap: ausente`,
+      );
+    }
   }
+
+  const sitemapPath = path.join(resolvedDistDir, 'sitemap.xml');
+  if (!existsSync(sitemapPath)) {
+    seoErrors.push(`Arquivo sitemap.xml ausente em ${resolvedDistDir}`);
+  } else {
+    const sitemapXml = readFileSync(sitemapPath, 'utf8');
+    if (!/<urlset\b/i.test(sitemapXml)) {
+      seoErrors.push(`Arquivo sitemap.xml inválido em ${resolvedDistDir}: tag <urlset> ausente`);
+    }
+    if (!/<loc>https?:\/\/[^<]+<\/loc>/i.test(sitemapXml)) {
+      seoErrors.push(`Arquivo sitemap.xml inválido em ${resolvedDistDir}: tag <loc> ausente`);
+    }
+  }
+
+  seoErrors.push(...validateLhciContract(rootDir));
 
   return seoErrors;
 }
@@ -148,7 +256,7 @@ export function validateBundleBudget(distDir, options = {}) {
   /** @type {string[]} */
   const errors = [];
   const resolvedDistDir = path.resolve(distDir);
-  const checkSeo = options.checkSeo ?? path.basename(resolvedDistDir) !== 'dist-desktop';
+  const checkSeo = options.checkSeo ?? path.basename(resolvedDistDir) === 'dist-app';
   const indexHtmlPath = path.join(resolvedDistDir, 'index.html');
   const assetsDir = path.join(resolvedDistDir, 'assets');
 
