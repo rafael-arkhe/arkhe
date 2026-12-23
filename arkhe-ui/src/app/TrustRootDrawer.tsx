@@ -77,6 +77,7 @@ function parseFallbackKeyFingerprints(json: string): string[] {
 }
 
 export function TrustRootDrawer({
+  id = 'trust-root-drawer',
   open,
   onClose,
   verifyApi,
@@ -634,6 +635,7 @@ export function TrustRootDrawer({
       />
       <div
         ref={drawerRef}
+        id={id}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -941,6 +943,7 @@ export function TrustRootDrawer({
 
                     {isInspected && (
                       <div
+                        id={`trust-root-readonly-panel-${preset.id}`}
                         className="ovb-drawer-readonly"
                         data-testid={`trust-root-readonly-viewer-${preset.id}`}
                       >
@@ -976,6 +979,9 @@ export function TrustRootDrawer({
                           className="ovb-drawer-card__link-btn"
                           data-testid={`trust-root-inspect-${preset.id}`}
                           aria-expanded={isInspected}
+                          aria-controls={
+                            isInspected ? `trust-root-readonly-panel-${preset.id}` : undefined
+                          }
                           onClick={() =>
                             setInspectedPresetId((prev) => (prev === preset.id ? null : preset.id))
                           }
