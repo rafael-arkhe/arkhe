@@ -705,15 +705,24 @@ private def allProvenanceCases : List ProvenanceCase :=
   [ { caseId := "in_memory_simulation"
       provenance := .inMemorySimulation
       digestJson := Option.none }
+  , { caseId := "runtime_http_observed"
+      provenance := .runtimeHttpObserved
+      digestJson := Option.none }
   , { caseId := "hardware_attested_empty_digest"
       provenance := .hardwareAttested ""
       digestJson := Option.some "" }
   , { caseId := "hardware_attested_whitespace_digest"
       provenance := .hardwareAttested "   "
       digestJson := Option.some "   " }
-  , { caseId := "hardware_attested_valid_digest"
+  , { caseId := "hardware_attested_truncated_digest"
       provenance := .hardwareAttested "sha256:abcdef0123456789"
       digestJson := Option.some "sha256:abcdef0123456789" }
+  , { caseId := "hardware_attested_zero_digest"
+      provenance := .hardwareAttested "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      digestJson := Option.some "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+  , { caseId := "hardware_attested_valid_digest"
+      provenance := .hardwareAttested "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      digestJson := Option.some "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }
   ]
 
 private def renderVector
