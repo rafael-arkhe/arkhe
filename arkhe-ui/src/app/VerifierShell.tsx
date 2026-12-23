@@ -102,6 +102,7 @@ export function VerifierShell<T extends string = string>({
                   aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfileName)}
                   aria-haspopup="dialog"
                   aria-expanded={trustRootDrawerOpen}
+                  aria-controls={trustRootDrawerOpen ? 'trust-root-drawer' : undefined}
                   onClick={onOpenTrustRoots}
                 >
                   <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
