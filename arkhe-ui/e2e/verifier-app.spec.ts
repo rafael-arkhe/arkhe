@@ -159,7 +159,15 @@ test.describe('Aplicação dist-app — verificação hermética de recibos sem 
             fn();
             return null;
           } catch (err) {
-            return err instanceof Error ? err.name : String(err);
+            if (
+              err &&
+              typeof err === 'object' &&
+              'name' in err &&
+              typeof (err as { name?: unknown }).name === 'string'
+            ) {
+              return (err as { name: string }).name;
+            }
+            return String(err);
           }
         };
 
