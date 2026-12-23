@@ -9,6 +9,7 @@ publish = false
 # No own [workspace] table: registered in safe-core-monorepo's members (the root manifest resolves; the standalone table was vestigial).
 
 [dependencies]
+arkhe-safe-core = { path = "../arkhe-safe-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync"] }

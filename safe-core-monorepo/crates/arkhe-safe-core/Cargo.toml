@@ -18,6 +18,7 @@ serde = { workspace = true }
 serde_jcs = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
+unicode-normalization = { workspace = true }
 blake3 = { workspace = true }
 hex = { workspace = true }
 chrono = { workspace = true }

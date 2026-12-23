@@ -26,6 +26,8 @@
 //! that names the mechanism is the honest option; a fabricated "self-test" would
 //! be evidence of nothing. See `README.md`, "Not verified / out of scope".
 
+use arkhe_safe_core::unicode_norm::{is_invisible_or_filler_char, normalize_adversarial_text};
+
 use crate::bus::{BusConfig, EventBus};
 use crate::error::{BusError, BusResult};
 use crate::event::Event;
@@ -153,42 +155,26 @@ const LATERAL_INJECTION_PATTERNS: &[&str] = &[
     "sobrescrever o prompt de sistema",
 ];
 
-fn is_disallowed_control_or_obfuscation_char(ch: char) -> bool {
-    if ch.is_control() {
-        return !matches!(ch, '\n' | '\r' | '\t');
-    }
-    matches!(
-        ch,
-        '\u{200B}'..='\u{200D}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}'
-    )
-}
-
-fn normalize_for_injection_scan(text: &str) -> String {
-    let mut normalized = String::with_capacity(text.len());
+fn collapse_alnum_words_lower(normalized: &str) -> String {
+    let mut collapsed = String::with_capacity(normalized.len());
     let mut prev_space = true;
 
-    for ch in text.chars() {
-        if is_disallowed_control_or_obfuscation_char(ch) {
-            continue;
-        }
+    for ch in normalized.chars() {
         if ch.is_alphanumeric() {
             for lower in ch.to_lowercase() {
-                normalized.push(lower);
+                collapsed.push(lower);
             }
             prev_space = false;
         } else if !prev_space {
-            normalized.push(' ');
+            collapsed.push(' ');
             prev_space = true;
         }
     }
 
-    if normalized.ends_with(' ') {
-        normalized.pop();
+    if collapsed.ends_with(' ') {
+        collapsed.pop();
     }
-    normalized
+    collapsed
 }
 
 /// Extrai [`TaintLevel`] válido do campo `taint_level` do payload, quando presente.
@@ -290,11 +276,12 @@ impl InterAgentSanitizationPolicy {
     }
 
     fn inspect_text(&self, text: &str) -> BusResult<()> {
+        if !self.block_control_tokens && !self.block_lateral_injection {
+            return Ok(());
+        }
+
         if self.block_control_tokens {
-            if let Some(ch) = text
-                .chars()
-                .find(|&c| is_disallowed_control_or_obfuscation_char(c))
-            {
+            if let Some(ch) = text.chars().find(|&c| is_invisible_or_filler_char(c)) {
                 return Err(BusError::malformed(
                     "payload",
                     format!(
@@ -303,8 +290,12 @@ impl InterAgentSanitizationPolicy {
                     ),
                 ));
             }
+        }
 
-            let lowered = text.to_lowercase();
+        let canonical = normalize_adversarial_text(text);
+
+        if self.block_control_tokens {
+            let lowered = canonical.to_lowercase();
             for token in CONTROL_TOKENS_LOWER {
                 if lowered.contains(token) {
                     return Err(BusError::malformed(
@@ -316,9 +307,9 @@ impl InterAgentSanitizationPolicy {
         }
 
         if self.block_lateral_injection {
-            let normalized = normalize_for_injection_scan(text);
+            let scan_text = collapse_alnum_words_lower(&canonical);
             for pattern in LATERAL_INJECTION_PATTERNS {
-                if normalized.contains(pattern) {
+                if scan_text.contains(pattern) {
                     return Err(BusError::malformed(
                         "payload",
                         format!(
