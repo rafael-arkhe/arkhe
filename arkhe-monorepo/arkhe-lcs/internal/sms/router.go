@@ -10,13 +10,17 @@ import (
 	"time"
 )
 
-// Router caches SMS delivery state and pushes invalidation events to the
+// DefaultMaxSMSCacheEntries define o teto padrão de entradas em cache entre ciclos de invalidação.
+const DefaultMaxSMSCacheEntries = 10000
+
+// SMSRouter caches SMS delivery state and pushes invalidation events to the
 // configured Redis/Kafka endpoints (best-effort, non-blocking).
 type SMSRouter struct {
-	redisAddr string
-	kafkaAddr string
+	redisAddr  string
+	kafkaAddr  string
+	maxEntries int
 
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	cache map[string]string
 
 	closeOnce sync.Once
@@ -26,30 +30,63 @@ type SMSRouter struct {
 // NewSMSRouter returns a cache router bound to the given endpoints. Empty
 // endpoints are tolerated (no-op pipeline).
 func NewSMSRouter(redisAddr, kafkaAddr string) *SMSRouter {
+	return NewSMSRouterWithCapacity(redisAddr, kafkaAddr, DefaultMaxSMSCacheEntries)
+}
+
+// NewSMSRouterWithCapacity retorna um roteador de cache SMS com limite explícito de entradas.
+// Valores menores ou iguais a zero usam DefaultMaxSMSCacheEntries.
+func NewSMSRouterWithCapacity(redisAddr, kafkaAddr string, maxEntries int) *SMSRouter {
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxSMSCacheEntries
+	}
 	return &SMSRouter{
-		redisAddr: redisAddr,
-		kafkaAddr: kafkaAddr,
-		cache:     make(map[string]string),
-		stop:      make(chan struct{}),
+		redisAddr:  redisAddr,
+		kafkaAddr:  kafkaAddr,
+		maxEntries: maxEntries,
+		cache:      make(map[string]string),
+		stop:       make(chan struct{}),
 	}
 }
 
-// Put caches a delivery record keyed by IMSI/MSISDN.
+// Len retorna a quantidade atual de entradas em cache.
+func (r *SMSRouter) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.cache)
+}
+
+// Put caches a delivery record keyed by IMSI/MSISDN, enforcing maxEntries.
 func (r *SMSRouter) Put(key, status string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.cache == nil {
+		r.cache = make(map[string]string)
+	}
+	if _, exists := r.cache[key]; !exists {
+		limit := r.maxEntries
+		if limit <= 0 {
+			limit = DefaultMaxSMSCacheEntries
+		}
+		for len(r.cache) >= limit {
+			for evictKey := range r.cache {
+				delete(r.cache, evictKey)
+				break
+			}
+		}
+	}
 	r.cache[key] = status
 }
 
 // Get returns the cached delivery status.
 func (r *SMSRouter) Get(key string) (string, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	v, ok := r.cache[key]
 	return v, ok
 }
 
-// StartCacheInvalidator periodically expires stale cache entries.
+// StartCacheInvalidator inicia a goroutine em segundo plano que expira entradas
+// antigas a cada 30s até o cancelamento de ctx ou chamada a Close.
 func (r *SMSRouter) StartCacheInvalidator(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(30 * time.Second)
@@ -69,15 +106,20 @@ func (r *SMSRouter) StartCacheInvalidator(ctx context.Context) {
 
 func (r *SMSRouter) invalidate(ctx context.Context) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.cache) == 0 {
+	count := len(r.cache)
+	if count == 0 {
+		r.mu.Unlock()
 		return
 	}
-	// Best-effort pipeline notification.
-	if r.redisAddr != "" || r.kafkaAddr != "" {
-		log.Printf("sms: invalidating %d cache entries -> redis=%q kafka=%q", len(r.cache), r.redisAddr, r.kafkaAddr)
-	}
 	clear(r.cache)
+	redisAddr := r.redisAddr
+	kafkaAddr := r.kafkaAddr
+	r.mu.Unlock()
+
+	// Notificação best-effort fora do lock para não bloquear leitores/escritores durante I/O.
+	if redisAddr != "" || kafkaAddr != "" {
+		log.Printf("sms: invalidating %d cache entries -> redis=%q kafka=%q", count, redisAddr, kafkaAddr)
+	}
 }
 
 // Close stops background workers.
