@@ -701,6 +701,7 @@ describe('ovb-export utilities', () => {
     });
 
     it('downloads batch JSON and CSV locally via Blob without network calls', () => {
+      vi.useFakeTimers();
       const createObjectURL = vi.fn(() => 'blob:mock-batch');
       const revokeObjectURL = vi.fn();
       vi.stubGlobal('URL', {
@@ -712,27 +713,34 @@ describe('ovb-export utilities', () => {
         .spyOn(HTMLAnchorElement.prototype, 'click')
         .mockImplementation(() => undefined);
 
-      const entries: BatchOvbExportEntry[] = [
-        {
-          name: 'bundle-1.ovb',
-          sizeBytes: 2048,
-          status: 'verified',
-          report: makePassingReport(),
-          error: null,
-        },
-      ];
+      try {
+        const entries: BatchOvbExportEntry[] = [
+          {
+            name: 'bundle-1.ovb',
+            sizeBytes: 2048,
+            status: 'verified',
+            report: makePassingReport(),
+            error: null,
+          },
+        ];
 
-      const jsonRes = downloadBatchOvbReportJson(entries);
-      expect(jsonRes.filename).toBe(buildBatchOvbReportFilename('json'));
-      expect(JSON.parse(jsonRes.json).total).toBe(1);
+        const jsonRes = downloadBatchOvbReportJson(entries);
+        expect(jsonRes.filename).toBe(buildBatchOvbReportFilename('json'));
+        expect(JSON.parse(jsonRes.json).total).toBe(1);
 
-      const csvRes = downloadBatchOvbReportCsv(entries);
-      expect(csvRes.filename).toBe(buildBatchOvbReportFilename('csv'));
-      expect(csvRes.csv).toContain('bundle-1.ovb');
+        const csvRes = downloadBatchOvbReportCsv(entries);
+        expect(csvRes.filename).toBe(buildBatchOvbReportFilename('csv'));
+        expect(csvRes.csv).toContain('bundle-1.ovb');
 
-      expect(createObjectURL).toHaveBeenCalledTimes(2);
-      expect(clickSpy).toHaveBeenCalledTimes(2);
-      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+        expect(createObjectURL).toHaveBeenCalledTimes(2);
+        expect(clickSpy).toHaveBeenCalledTimes(2);
+        expect(revokeObjectURL).not.toHaveBeenCalled();
+
+        vi.runAllTimers();
+        expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('combines multi-bundle SARIF v2.1.0 findings with deduplicated rules and relative bundle URIs', () => {
@@ -840,6 +848,7 @@ describe('ovb-export utilities', () => {
     });
 
     it('downloads batch SARIF v2.1.0 locally via Blob without network calls', () => {
+      vi.useFakeTimers();
       const createObjectURL = vi.fn(() => 'blob:mock-batch-sarif');
       const revokeObjectURL = vi.fn();
       vi.stubGlobal('URL', {
@@ -851,28 +860,35 @@ describe('ovb-export utilities', () => {
         .spyOn(HTMLAnchorElement.prototype, 'click')
         .mockImplementation(() => undefined);
 
-      const entries: BatchOvbExportEntry[] = [
-        {
-          name: 'release-2026.12/core/02-billing.ovb',
-          sizeBytes: 2048,
-          status: 'failed',
-          report: SAMPLE_REPORT,
-          error: 'Digest mismatch',
-        },
-      ];
+      try {
+        const entries: BatchOvbExportEntry[] = [
+          {
+            name: 'release-2026.12/core/02-billing.ovb',
+            sizeBytes: 2048,
+            status: 'failed',
+            report: SAMPLE_REPORT,
+            error: 'Digest mismatch',
+          },
+        ];
 
-      const sarifRes = downloadBatchOvbReportSarif(entries);
-      expect(sarifRes.filename).toBe(buildBatchOvbReportFilename('sarif'));
-      expect(sarifRes.filename).toBe('arkhe-ovb-batch-report.sarif');
-      const parsed = JSON.parse(sarifRes.sarif) as SarifLog;
-      expect(parsed.version).toBe('2.1.0');
-      expect(parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
-        'release-2026.12/core/02-billing.ovb',
-      );
+        const sarifRes = downloadBatchOvbReportSarif(entries);
+        expect(sarifRes.filename).toBe(buildBatchOvbReportFilename('sarif'));
+        expect(sarifRes.filename).toBe('arkhe-ovb-batch-report.sarif');
+        const parsed = JSON.parse(sarifRes.sarif) as SarifLog;
+        expect(parsed.version).toBe('2.1.0');
+        expect(
+          parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri,
+        ).toBe('release-2026.12/core/02-billing.ovb');
 
-      expect(createObjectURL).toHaveBeenCalledTimes(1);
-      expect(clickSpy).toHaveBeenCalledTimes(1);
-      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+        expect(createObjectURL).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURL).not.toHaveBeenCalled();
+
+        vi.runAllTimers();
+        expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('localizes bundle.error and propagates MessageCatalog to per-bundle findings in batch SARIF', () => {

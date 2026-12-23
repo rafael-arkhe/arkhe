@@ -28,6 +28,7 @@ import {
   useState,
 } from 'react';
 
+import { downloadTextFile } from './browser-io';
 import { TrustRootDeleteDialog } from './TrustRootDeleteDialog';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './TrustRootSelector.module.css';
@@ -391,13 +392,7 @@ export function TrustRootSelector({
   const handleExport = useCallback(() => {
     const content = formatTrustRootForExport(trustRootJson);
     const filename = buildExportFilename(activeProfile.name);
-    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(filename, content, 'application/json;charset=utf-8');
   }, [activeProfile.name, trustRootJson]);
 
   const openRenameForm = useCallback(() => {

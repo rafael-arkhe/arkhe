@@ -29,7 +29,30 @@ const (
 	// ThrottleBackoff define o intervalo de espera cancelável aplicado quando
 	// o HSSStateDaemon recusa um frame sob sobrecarga.
 	ThrottleBackoff = 5 * time.Millisecond
+
+	// DefaultIdleMinBackoff e DefaultIdleMaxBackoff são mantidos por compatibilidade
+	// com SLgHandlerConfig; o consumidor bloqueia em ShmRing.WaitAcquire sem polling ocioso.
+	DefaultIdleMinBackoff = 1 * time.Millisecond
+	DefaultIdleMaxBackoff = 10 * time.Millisecond
 )
+
+// SLgHandlerConfig define os parâmetros de temporização do SLgHandler.
+type SLgHandlerConfig struct {
+	IdleMinBackoff  time.Duration
+	IdleMaxBackoff  time.Duration
+	FrameTimeout    time.Duration
+	ThrottleBackoff time.Duration
+}
+
+// DefaultSLgHandlerConfig retorna a configuração padrão de temporização do SLgHandler.
+func DefaultSLgHandlerConfig() SLgHandlerConfig {
+	return SLgHandlerConfig{
+		IdleMinBackoff:  DefaultIdleMinBackoff,
+		IdleMaxBackoff:  DefaultIdleMaxBackoff,
+		FrameTimeout:    DefaultFrameTimeout,
+		ThrottleBackoff: ThrottleBackoff,
+	}
+}
 
 // SLgOption configura parâmetros opcionais do SLgHandler.
 type SLgOption func(*SLgHandler)
@@ -63,12 +86,25 @@ type SLgHandler struct {
 
 // NewSLgHandler returns a handler for the legacy SLg flow.
 func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, opts ...SLgOption) *SLgHandler {
+	return NewSLgHandlerWithConfig(d, udm, amf, DefaultSLgHandlerConfig(), opts...)
+}
+
+// NewSLgHandlerWithConfig retorna um handler para o fluxo legado SLg com configuração explícita de temporização.
+func NewSLgHandlerWithConfig(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, cfg SLgHandlerConfig, opts ...SLgOption) *SLgHandler {
+	frameTimeout := cfg.FrameTimeout
+	if frameTimeout <= 0 {
+		frameTimeout = DefaultFrameTimeout
+	}
+	throttleBackoff := cfg.ThrottleBackoff
+	if throttleBackoff <= 0 {
+		throttleBackoff = ThrottleBackoff
+	}
 	h := &SLgHandler{
 		daemon:          d,
 		udmClient:       udm,
 		amfClient:       amf,
-		frameTimeout:    DefaultFrameTimeout,
-		throttleBackoff: ThrottleBackoff,
+		frameTimeout:    frameTimeout,
+		throttleBackoff: throttleBackoff,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -95,6 +131,10 @@ func (h *SLgHandler) effectiveThrottleBackoff() time.Duration {
 // ProcessRingBuffer consumes Diameter SLg frames from the shared ring until ctx
 // is cancelled.
 func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
+	if r == nil {
+		return
+	}
+
 	for {
 		slot, release, err := r.WaitAcquire(ctx)
 		if err != nil {
@@ -107,7 +147,7 @@ func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
 			continue
 		}
 
-		if !h.daemon.AllowRequest() {
+		if h.daemon != nil && !h.daemon.AllowRequest() {
 			release()
 			timer := time.NewTimer(h.effectiveThrottleBackoff())
 			select {

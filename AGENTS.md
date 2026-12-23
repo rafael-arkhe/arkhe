@@ -36,7 +36,7 @@ make verify
 make install
 ```
 
-- `validate`: `preflight`, `ruff check .`, `ci_supply_chain_guard.py`, `workflow_permissions_guard.py`, `validate_workflows.py`, `check_workflow_hygiene.py` e `audit_guardrails.py`.
+- `validate`: `preflight`, `ruff check .`, `ci_supply_chain_guard.py`, `workflow_permissions_guard.py`, `validate_workflows.py`, `check_workflow_hygiene.py`, `audit_guardrails.py` e `unittest discover -s tools/scripts/tests -p 'test_*.py'`.
 - `compile`: `$(SAFETY_LIB)`, `$(SAFETY_SHARED_LIB)` e `safety-check-headers`.
 - `test`: `test-safety` e `pytest tests/ -v --tb=short`.
 - `package`: `test-safety-hardening`.
@@ -326,6 +326,8 @@ Workflows de CI: `.github/workflows/monorepo-ci.yml`, `.github/workflows/workspa
 
 ```bash
 python3 tools/scripts/check_workspace_hygiene.py
+python3 tools/scripts/check_repo_hygiene.py
+uv run --no-project --with pyyaml python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py' -v
 ```
 
 ### 2. Crates Criptográficos ARKHE (`arkhe-crypto`)

@@ -3,10 +3,12 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../../test/render';
+import { copyToClipboardSafe } from '../../app/browser-io';
 import { EN, LocaleProvider, PT_BR, PT_PT } from '../../i18n';
 import { DiagnosticText } from './DiagnosticText';
 import { DigestField } from './DigestField';
 import { LiveAnnouncerProvider } from './LiveAnnouncer';
+import { Digest } from './SurfacePrimitives';
 
 const SAMPLE_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
 
@@ -229,5 +231,72 @@ describe('DiagnosticText', () => {
 
     expect(container.textContent).toBe('invalid GGUF magic bytes');
     expect(container.querySelector('[data-slot="lang-text"]')).toBeNull();
+  });
+});
+
+describe('Digest (SurfacePrimitives) e copyToClipboardSafe', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('copies digest via copyToClipboardSafe and announces copied state on success', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(true);
+    expect(writeText).toHaveBeenCalledWith(SAMPLE_HEX);
+
+    const { container } = render(<Digest value={SAMPLE_HEX} />);
+    const button = container.querySelector<HTMLButtonElement>('button.digest');
+    expect(button).not.toBeNull();
+
+    click(button as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(button?.textContent).toContain('Copiado');
+    expect(button?.getAttribute('aria-label')).toBe('Digest copiado');
+  });
+
+  it('transitions Digest to controlled error state when navigator.clipboard.writeText rejects', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
+
+    const { container } = render(<Digest value={SAMPLE_HEX} />);
+    const button = container.querySelector<HTMLButtonElement>('button.digest');
+    expect(button).not.toBeNull();
+
+    click(button as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(button?.textContent).toContain('Tentar copiar');
+    expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
+  });
+
+  it('handles missing navigator.clipboard without throwing and shows controlled fallback in Digest', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+
+    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
+
+    const { container } = render(<Digest value={SAMPLE_HEX} />);
+    const button = container.querySelector<HTMLButtonElement>('button.digest');
+    expect(button).not.toBeNull();
+
+    click(button as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(button?.textContent).toContain('Tentar copiar');
+    expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
   });
 });

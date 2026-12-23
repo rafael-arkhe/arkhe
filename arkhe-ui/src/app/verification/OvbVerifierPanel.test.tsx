@@ -476,6 +476,7 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     // Export JSON (VerifiableDiagnosticBundle)
     click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
     expect(downloads[0]).toBe('demo-report.json');
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
     const jsonText = await blobs[0]?.text();
     const parsedJson = JSON.parse(jsonText ?? '{}') as Record<string, unknown>;
@@ -494,6 +495,7 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     // Export CSV
     click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
     expect(downloads[1]).toBe('demo-receipts.csv');
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-2');
     const csvText = await blobs[1]?.text();
     const csvLines = (csvText ?? '').split('\r\n');

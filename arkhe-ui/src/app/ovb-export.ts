@@ -1,6 +1,7 @@
 import type { Tau } from '../cockpit/rules';
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
+import { downloadTextFile } from './browser-io';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type {
@@ -779,26 +780,6 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
     .replace(/^-+|-+$/g, '');
   const stem = base || 'arkhe-ovb';
   return `${stem}-${suffix}.${ext}`;
-}
-
-/**
- * Baixa um arquivo de texto localmente no navegador usando Blob + ObjectURL,
- * sem qualquer pedido de rede.
- */
-export function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    URL.revokeObjectURL(url);
-  }
 }
 
 /** Abrevia um digest BLAKE3 para pré-visualização tabular preservando início e fim. */
