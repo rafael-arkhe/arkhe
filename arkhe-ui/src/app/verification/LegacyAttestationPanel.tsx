@@ -18,8 +18,8 @@ import {
   useState,
 } from 'react';
 
+import { downloadTextFile } from '../browser-io';
 import { mapVerificationError } from '../error-mapper';
-import { downloadTextFile } from '../ovb-export';
 import {
   type AttachedFileMeta,
   formatFileSize,

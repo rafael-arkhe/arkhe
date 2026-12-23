@@ -122,7 +122,7 @@ export function Digest({
       }}
     >
       <span aria-live="polite">
-        {copied ? 'Copiado' : failed ? 'Falha ao copiar' : `${value.slice(0, 10)}…`}
+        {copied ? 'Copiado' : failed ? 'Tentar copiar' : `${value.slice(0, 10)}…`}
       </span>
       {copied ? (
         <CheckCircle2 size={13} aria-hidden="true" />

@@ -22,7 +22,7 @@ import {
   useState,
 } from 'react';
 
-import { downloadTextFile } from './ovb-export';
+import { downloadTextFile } from './browser-io';
 import { TrustRootDeleteDialog } from './TrustRootDeleteDialog';
 import { useTrustRoots } from './TrustRootProvider';
 import {

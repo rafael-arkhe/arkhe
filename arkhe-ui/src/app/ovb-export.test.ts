@@ -715,7 +715,6 @@ describe('ovb-export utilities', () => {
         const clickSpy = vi
           .spyOn(HTMLAnchorElement.prototype, 'click')
           .mockImplementation(() => undefined);
-
         const entries: BatchOvbExportEntry[] = [
           {
             name: 'bundle-1.ovb',
@@ -862,7 +861,6 @@ describe('ovb-export utilities', () => {
         const clickSpy = vi
           .spyOn(HTMLAnchorElement.prototype, 'click')
           .mockImplementation(() => undefined);
-
         const entries: BatchOvbExportEntry[] = [
           {
             name: 'release-2026.12/core/02-billing.ovb',

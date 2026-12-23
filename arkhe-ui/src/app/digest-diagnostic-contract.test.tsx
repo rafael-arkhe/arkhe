@@ -665,7 +665,7 @@ describe('Digest clipboard error handling and feedback timer cleanup contract', 
 
     expect(button?.getAttribute('data-copy-status')).toBe('error');
     expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
-    expect(button?.textContent).toContain('Falha ao copiar');
+    expect(button?.textContent).toContain('Tentar copiar');
     expect(onCopyError).toHaveBeenCalledTimes(1);
 
     act(() => {
@@ -701,7 +701,7 @@ describe('Digest clipboard error handling and feedback timer cleanup contract', 
 
     expect(writeText).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef');
     expect(button?.getAttribute('data-copy-status')).toBe('error');
-    expect(button?.textContent).toContain('Falha ao copiar');
+    expect(button?.textContent).toContain('Tentar copiar');
     expect(onCopyError).toHaveBeenCalledWith(rejection);
 
     cleanupAll();
