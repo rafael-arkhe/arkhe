@@ -1,3 +1,4 @@
+import { type MessageCatalog, PT_BR } from '../i18n';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
 import { downloadTextFile, type SarifReportingDescriptor } from './ovb-export';
 
@@ -169,7 +170,9 @@ export function formatGgufCsv(
 export function toGgufSarifLog(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): GgufSarifLog {
+  void catalog;
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: GgufSarifResult[] = [];
   const artifactUri = fileNameFromPath(inspection.path) || 'model.gguf';
@@ -315,8 +318,9 @@ export function toGgufSarifLog(
 export function formatGgufSarif(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): string {
-  return JSON.stringify(toGgufSarifLog(inspection, attestationReport), null, 2);
+  return JSON.stringify(toGgufSarifLog(inspection, attestationReport, catalog), null, 2);
 }
 
 /** Baixa localmente o relatório GGUF em formato JSON sem chamadas de rede. */
@@ -345,8 +349,9 @@ export function downloadGgufCsv(
 export function downloadGgufSarif(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
+  catalog: MessageCatalog = PT_BR,
 ): { filename: string; content: string } {
-  const content = formatGgufSarif(inspection, attestationReport);
+  const content = formatGgufSarif(inspection, attestationReport, catalog);
   const filename = buildGgufExportFilename(inspection.path, 'audit', 'sarif');
   downloadTextFile(filename, content, 'application/sarif+json;charset=utf-8');
   return { filename, content };

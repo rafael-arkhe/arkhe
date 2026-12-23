@@ -1117,6 +1117,7 @@ export const PT_PT: MessageCatalog = {
         announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
         announceExportedSarif: (filename: string) =>
           `Relatório SARIF em lote exportado como ${filename}.`,
+        sarifBundleError: 'Erro na verificação do pacote',
       },
     },
     ggufWorkbench: {
@@ -1275,6 +1276,22 @@ export const PT_PT: MessageCatalog = {
       replicationStatusWithinTolerance: 'Dentro da tolerância',
       replicationStatusDrift: 'Drift',
       replicationSourceLabel: (source: string) => `Pacote externo: ${source}`,
+      sarif: {
+        headerInvalidShortDescription: 'Cabeçalho GGUF v2/v3 inválido',
+        headerInvalidFallback: 'Cabeçalho GGUF inválido.',
+        metadataErrorShortDescription: 'Erro na análise de metadados GGUF',
+        digestMismatchShortDescription: 'O resumo SHA-256 do modelo diverge da atestação',
+        digestMismatchFallback: (expectedHex: string, computedHex: string) =>
+          `Esperado ${expectedHex}, calculado ${computedHex}`,
+        stageFailed: {
+          sha256: 'Falha na verificação do resumo SHA-256 da atestação',
+          signature: 'Falha na verificação da assinatura criptográfica da atestação',
+          inclusion: 'Falha na verificação da prova de inclusão Merkle da atestação',
+          quorum: 'Falha na verificação do quórum de testemunhas da atestação',
+        },
+        attestationFailedShortDescription: 'Falha na verificação da atestação GGUF',
+        attestationFailedFallback: 'Atestação GGUF rejeitada.',
+      },
     },
   },
   intake: {
