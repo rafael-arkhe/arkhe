@@ -14,17 +14,34 @@ import (
 	"arkhe-lcs/pkg/diameter"
 )
 
-// DiameterClient connects to a Diameter peer (HSS/UDM or a DRA fronting one).
+const defaultDiameterTimeout = 10 * time.Second
+
+// DiameterClient conecta-se a um peer Diameter (HSS/UDM ou DRA). As operações
+// de escrita e leitura em GetSubscriberData são serializadas sob ioMu e
+// respeitam o deadline derivado de ctx (ou defaultDiameterTimeout quando ctx
+// não possui deadline).
 type DiameterClient struct {
 	addr        string
 	originHost  string
 	originRealm string
 
+	ioMu  sync.Mutex
 	mu    sync.Mutex
 	conn  net.Conn
 	hbh   uint32
 	ete   uint32
 	ready bool
+}
+
+// ioDeadline retorna o deadline de I/O derivado de ctx ou, na ausência de
+// deadline no contexto, o limite padrão defaultDiameterTimeout.
+func (c *DiameterClient) ioDeadline(ctx context.Context) time.Time {
+	if ctx != nil {
+		if d, ok := ctx.Deadline(); ok {
+			return d
+		}
+	}
+	return time.Now().Add(defaultDiameterTimeout)
 }
 
 // NewDiameter returns a Diameter transport for the given peer address.

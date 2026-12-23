@@ -22,7 +22,10 @@ import (
 	"arkhe-lcs/pkg/throttle"
 )
 
-const diamResultNoCommonSecurity uint32 = 5010
+const (
+	diamResultNoCommonSecurity uint32 = 5010
+	defaultUDMTimeout                 = 10 * time.Second
+)
 
 // Handler resolves subscriber data through a udm.Client.
 type Handler struct {
@@ -33,6 +36,9 @@ type Handler struct {
 	Realm        string
 	AllowedPeers map[string]struct{}
 	RequireMTLS  bool
+	// UDMTimeout limita o tempo máximo das chamadas ao udm.Client em handleULR e
+	// handleAIR. Valores não positivos usam defaultUDMTimeout.
+	UDMTimeout time.Duration
 
 	mu     sync.Mutex
 	tps    map[net.Addr]*meter
@@ -56,8 +62,16 @@ func NewHandler(client udm.Client, rb *ring.Buffer, capacity float64, origin, re
 		Realm:        realm,
 		AllowedPeers: make(map[string]struct{}),
 		RequireMTLS:  true,
+		UDMTimeout:   defaultUDMTimeout,
 		tps:          make(map[net.Addr]*meter),
 	}
+}
+
+func (h *Handler) udmTimeout() time.Duration {
+	if h.UDMTimeout > 0 {
+		return h.UDMTimeout
+	}
+	return defaultUDMTimeout
 }
 
 // SetPeerAuth configures the explicit Diameter peer allowlist and whether
