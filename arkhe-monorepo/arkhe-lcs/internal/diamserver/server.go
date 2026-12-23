@@ -101,6 +101,7 @@ func (h *Handler) Served() int64 { return h.served.Load() }
 // Serve accepts a single Diameter peer connection and answers commands.
 func (h *Handler) Serve(conn net.Conn) {
 	defer conn.Close()
+	defer h.removeMeter(conn.RemoteAddr())
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
 
 	// CER/CEA handshake.
@@ -233,7 +234,9 @@ func (h *Handler) handleULR(conn net.Conn, m *diameter.Message) {
 	}
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "ULR", IMSI: imsi})
 
-	sd, err := h.Client.GetSubscriberData(context.Background(), imsi)
+	ctx, cancel := h.udmContext()
+	defer cancel()
+	sd, err := h.Client.GetSubscriberData(ctx, imsi)
 	rc := uint32(5001) // DIAMETER_ERROR_USER_UNKNOWN
 	msisdn := ""
 	if err == nil {
@@ -266,7 +269,9 @@ func (h *Handler) handleAIR(conn net.Conn, m *diameter.Message) {
 	snName := m.GetString(1465) // Serving-Network
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "AIR", IMSI: imsi})
 
-	vecs, err := h.Client.AuthenticationInformation(context.Background(), imsi, snName, 1)
+	ctx, cancel := h.udmContext()
+	defer cancel()
+	vecs, err := h.Client.AuthenticationInformation(ctx, imsi, snName, 1)
 	rc := uint32(5001)
 	var autn, xres, randv string
 	if err == nil && len(vecs) > 0 {
@@ -287,8 +292,8 @@ func (h *Handler) handleAIR(conn net.Conn, m *diameter.Message) {
 			diameter.NewAVP(diameter.AVPResultCode, itoa(rc)),
 			diameter.NewAVP(diameter.AVPOriginHost, h.Origin),
 			diameter.NewAVP(diameter.AVPOriginRealm, h.Realm),
-			diameter.NewAVP(1413, autn), // Authentication-Info (diag)
-			diameter.NewAVP(1411, xres), // E-UTRAN-Vector (diag)
+			diameter.NewAVP(1413, autn),  // Authentication-Info (diag)
+			diameter.NewAVP(1411, xres),  // E-UTRAN-Vector (diag)
 			diameter.NewAVP(1471, randv), // RES-Sync (diag)
 		},
 	}
@@ -345,6 +350,8 @@ func (h *Handler) removeMeter(addr net.Addr) {
 }
 
 func (m *meter) inc() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	now := time.Now()
 	el := now.Sub(m.t)
 	m.cnt++
@@ -366,7 +373,7 @@ func (h *Handler) ThrottleFactor() float64 {
 	defer h.mu.Unlock()
 	var total float64
 	for _, m := range h.tps {
-		total += m.rate
+		total += m.currentRate()
 	}
 	return throttle.Factor(total, h.Capacity)
 }
