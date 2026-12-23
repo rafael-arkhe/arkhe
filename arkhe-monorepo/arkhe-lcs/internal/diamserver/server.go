@@ -22,7 +22,10 @@ import (
 	"arkhe-lcs/pkg/throttle"
 )
 
-const diamResultNoCommonSecurity uint32 = 5010
+const (
+	diamResultNoCommonSecurity uint32 = 5010
+	defaultUDMTimeout                 = 5 * time.Second
+)
 
 // Handler resolves subscriber data through a udm.Client.
 type Handler struct {
@@ -33,13 +36,19 @@ type Handler struct {
 	Realm        string
 	AllowedPeers map[string]struct{}
 	RequireMTLS  bool
+	// UDMTimeout bounds outbound UDM calls from handleULR/handleAIR.
+	// Values <= 0 fall back to defaultUDMTimeout.
+	UDMTimeout time.Duration
 
 	mu     sync.Mutex
 	tps    map[net.Addr]*meter
 	served atomic.Int64
 }
 
+// meter tracks per-connection request rate. Instances are registered on demand
+// in Handler.tps, evicted when Serve exits, and synchronized via mu.
 type meter struct {
+	mu   sync.Mutex
 	t    time.Time
 	cnt  int
 	rate float64
@@ -56,8 +65,20 @@ func NewHandler(client udm.Client, rb *ring.Buffer, capacity float64, origin, re
 		Realm:        realm,
 		AllowedPeers: make(map[string]struct{}),
 		RequireMTLS:  true,
+		UDMTimeout:   defaultUDMTimeout,
 		tps:          make(map[net.Addr]*meter),
 	}
+}
+
+func (h *Handler) udmTimeout() time.Duration {
+	if h.UDMTimeout > 0 {
+		return h.UDMTimeout
+	}
+	return defaultUDMTimeout
+}
+
+func (h *Handler) udmContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), h.udmTimeout())
 }
 
 // SetPeerAuth configures the explicit Diameter peer allowlist and whether
@@ -306,12 +327,21 @@ func (h *Handler) write(conn net.Conn, m *diameter.Message) {
 func (h *Handler) meter(addr net.Addr) *meter {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.tps == nil {
+		h.tps = make(map[net.Addr]*meter)
+	}
 	m, ok := h.tps[addr]
 	if !ok {
 		m = &meter{t: time.Now()}
 		h.tps[addr] = m
 	}
 	return m
+}
+
+func (h *Handler) removeMeter(addr net.Addr) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.tps, addr)
 }
 
 func (m *meter) inc() {
@@ -322,6 +352,12 @@ func (m *meter) inc() {
 		m.rate = float64(m.cnt) / el.Seconds()
 		m.cnt, m.t = 0, now
 	}
+}
+
+func (m *meter) currentRate() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rate
 }
 
 // ThrottleFactor returns the current pipeline throttle factor.

@@ -14,28 +14,78 @@ import (
 	"arkhe-lcs/pkg/diameter"
 )
 
+const (
+	defaultDiameterTimeout     = 10 * time.Second
+	defaultDiameterDialTimeout = 5 * time.Second
+)
+
+type pendingResponse struct {
+	msg *diameter.Message
+	err error
+}
+
+// DiameterOption configures a DiameterClient.
+type DiameterOption func(*DiameterClient)
+
+// WithDiameterTimeout sets the fallback per-request timeout applied when a
+// caller context does not carry a deadline.
+func WithDiameterTimeout(d time.Duration) DiameterOption {
+	return func(c *DiameterClient) { c.timeout = d }
+}
+
 // DiameterClient connects to a Diameter peer (HSS/UDM or a DRA fronting one).
+// Requests are safe for concurrent use: writes are serialized via writeMu and
+// responses are correlated by HopByHop ID through the pending dispatch map.
 type DiameterClient struct {
 	addr        string
 	originHost  string
 	originRealm string
+	timeout     time.Duration
 
-	mu    sync.Mutex
-	conn  net.Conn
-	hbh   uint32
-	ete   uint32
-	ready bool
+	mu       sync.Mutex
+	writeMu  sync.Mutex
+	conn     net.Conn
+	hbh      uint32
+	ete      uint32
+	ready    bool
+	pending  map[uint32]chan pendingResponse
+	readDone chan struct{}
 }
 
 // NewDiameter returns a Diameter transport for the given peer address.
-func NewDiameter(addr, originHost, originRealm string) *DiameterClient {
-	return &DiameterClient{
+func NewDiameter(addr, originHost, originRealm string, opts ...DiameterOption) *DiameterClient {
+	c := &DiameterClient{
 		addr:        addr,
 		originHost:  originHost,
 		originRealm: originRealm,
+		timeout:     defaultDiameterTimeout,
 		hbh:         uint32(time.Now().UnixNano()),
 		ete:         uint32(time.Now().UnixNano()),
+		pending:     make(map[uint32]chan pendingResponse),
 	}
+	for _, o := range opts {
+		if o != nil {
+			o(c)
+		}
+	}
+	return c
+}
+
+func (c *DiameterClient) effectiveTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return defaultDiameterTimeout
+}
+
+func (c *DiameterClient) withRequestDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.effectiveTimeout())
 }
 
 // Name reports "udm-diameter".
