@@ -1301,6 +1301,20 @@ def check_parity(
                         f"deve mapear `.{fn_name}` para `{recovery_const}`"
                     )
 
+        strict_quorum_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.authorizeStrictWardenQuorum\b"
+        )
+        if strict_quorum_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.authorizeStrictWardenQuorum` não encontrada"
+            )
+        else:
+            for token in ("isWarden", "WARDEN_QUORUM"):
+                if token not in strict_quorum_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.authorizeStrictWardenQuorum` deve referenciar `{token}`"
+                    )
+
         can_exec_critical_block = _extract_top_level_block(
             sp_clean, r"^def\s+SafetyPlane\.canExecuteCriticalAction\b"
         )
@@ -1313,6 +1327,7 @@ def check_parity(
                 "CriticalGovernanceAction",
                 "authorizeAdminOrQuorum",
                 "authorizeStrictWardenQuorum",
+                ".grantConsentScope",
             ):
                 if token not in can_exec_critical_block:
                     errors.append(
@@ -1391,6 +1406,14 @@ def check_parity(
                 ),
             ),
             (
+                "SafetyPlane.grantConsentScope_rejects_unilateral_admin",
+                (
+                    "grantConsentScope",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
+            (
                 "SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin",
                 (
                     "grantConsentScope",
@@ -1428,6 +1451,7 @@ def check_parity(
         for witness_token in (
             "canPerformContainment",
             "authorizeAdminOrQuorum",
+            "authorizeStrictWardenQuorum",
             "canExecuteCriticalAction",
             *(f".{fn_name}" for fn_name, _const in CRITICAL_QUORUM_MUTATIONS),
             *(f".{fn_name}" for fn_name, _const in STRICT_WARDEN_QUORUM_MUTATIONS),
