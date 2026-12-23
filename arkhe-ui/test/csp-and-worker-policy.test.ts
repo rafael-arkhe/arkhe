@@ -235,6 +235,40 @@ describe('Higiene DOM (sem innerHTML) e SRI obrigatório nos templates da Catedr
       'Todo <script src="https://..."> nos templates da Catedral deve declarar integrity (sha384- em p5.js) e crossorigin="anonymous"',
     ).toEqual([]);
   });
+
+  it('exige <meta http-equiv="Content-Security-Policy"> com script-src-attr, object-src e base-uri em none no painel da Catedral', () => {
+    const catedralTemplatePath = join(CATEDRAL_TEMPLATES_DIR, 'catedral_dashboard.tpl.html');
+    const targets: ReadonlyArray<readonly [string, string]> = [
+      [catedralTemplatePath, 'i18n/templates/catedral/catedral_dashboard.tpl.html'],
+      [CATEDRAL_GENERATED_DASHBOARD_PATH, 'arkhe-monorepo/web/catedral_dashboard.html'],
+    ];
+
+    const requiredCatedralDirectives: ReadonlyArray<readonly [string, string]> = [
+      ['default-src', "'self'"],
+      ['script-src-attr', "'none'"],
+      ['object-src', "'none'"],
+      ['base-uri', "'none'"],
+      ['form-action', "'none'"],
+    ];
+
+    const extractedCsps: string[] = [];
+    for (const [filePath, label] of targets) {
+      const csp = extractHtmlMetaCsp(filePath, label);
+      const directives = parseCspDirectives(csp);
+      for (const [directive, expectedValue] of requiredCatedralDirectives) {
+        expect(
+          directives.get(directive),
+          `${label} deve declarar ${directive} ${expectedValue} no <meta http-equiv="Content-Security-Policy">`,
+        ).toBe(expectedValue);
+      }
+      extractedCsps.push(csp);
+    }
+
+    expect(
+      extractedCsps[1],
+      'arkhe-monorepo/web/catedral_dashboard.html deve refletir exatamente o <meta> CSP do template fonte',
+    ).toBe(extractedCsps[0]);
+  });
 });
 
 describe('Centralização de Web Workers fora de chamadas diretas new Worker(', () => {

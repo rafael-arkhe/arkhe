@@ -660,6 +660,7 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]

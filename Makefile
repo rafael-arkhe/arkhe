@@ -22,10 +22,37 @@ SAFETY_HEADERS := $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_atomic
 
 DORA_OUTPUT_JSON ?= dora-report.v1.json
 DORA_ARGS ?=
+PYTHON ?= python3
+UV ?= uv
+YAML_PYTHON := $(shell if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then echo "$(PYTHON)"; elif command -v $(UV) >/dev/null 2>&1; then echo "$(UV) run --no-project --with pyyaml $(PYTHON)"; else echo "$(PYTHON)"; fi)
 
-.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
+.PHONY: validate compile test package verify install pipeline-local \
+	test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
+
+# ==========================================================================
+# PIPELINE LOCAL CANÔNICO (estágios 1–6 + pipeline-local; deploy é remoto)
+# ==========================================================================
+
+validate: preflight
+	ruff check .
+	$(PYTHON) tools/scripts/ci_supply_chain_guard.py --repo-root .
+	$(PYTHON) tools/scripts/workflow_permissions_guard.py --repo-root .
+	$(YAML_PYTHON) tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+	$(YAML_PYTHON) tools/scripts/check_workflow_hygiene.py --workflows-dir .github/workflows
+	$(YAML_PYTHON) tools/scripts/audit_guardrails.py --repo-root .
+
+compile: $(SAFETY_LIB) $(SAFETY_SHARED_LIB) safety-check-headers
+
+package: test-safety-hardening
+
+verify: test-safety-asan test-safety-fuzz
+
+install: bootstrap
+
+pipeline-local: validate compile test package verify install
+	@echo "=== Pipeline local Arkhe (estágios 1–6) concluído com sucesso! ==="
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
@@ -37,8 +64,8 @@ bootstrap:
 dora-report:
 	python3 scripts/dora_metrics.py --output-json $(DORA_OUTPUT_JSON) $(DORA_ARGS)
 
-test: $(SAFETY_SHARED_LIB)
-	python -m pytest tests/ -v --tb=short
+test: $(SAFETY_SHARED_LIB) test-safety
+	$(PYTHON) -m pytest tests/ -v --tb=short
 
 test-v5:
 	python -m pytest tests/test_orchestrator_v5.py -v --tb=short

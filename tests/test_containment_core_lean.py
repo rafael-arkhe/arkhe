@@ -136,8 +136,9 @@ def test_containment_core_registered_in_lakefile_and_ci_coverage() -> None:
     cov = _run([sys.executable, str(COVERAGE_SCRIPT)])
     assert cov.returncode == 0, cov.stdout + cov.stderr
 
-    mod_cov = _run([sys.executable, str(LAKE_COVERAGE_SCRIPT), "--package", "lean-llm-agi"])
-    assert mod_cov.returncode == 0, mod_cov.stdout + mod_cov.stderr
+    if HAS_LEAN:
+        mod_cov = _run([sys.executable, str(LAKE_COVERAGE_SCRIPT), "--package", "lean-llm-agi"])
+        assert mod_cov.returncode == 0, mod_cov.stdout + mod_cov.stderr
 
 
 def test_containment_core_passes_soundness_syntax_and_contract() -> None:

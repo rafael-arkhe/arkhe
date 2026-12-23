@@ -943,7 +943,7 @@ export function TrustRootDrawer({
 
                     {isInspected && (
                       <div
-                        id={`trust-root-readonly-panel-${preset.id}`}
+                        id={`trust-root-readonly-viewer-${preset.id}`}
                         className="ovb-drawer-readonly"
                         data-testid={`trust-root-readonly-viewer-${preset.id}`}
                       >
@@ -980,7 +980,7 @@ export function TrustRootDrawer({
                           data-testid={`trust-root-inspect-${preset.id}`}
                           aria-expanded={isInspected}
                           aria-controls={
-                            isInspected ? `trust-root-readonly-panel-${preset.id}` : undefined
+                            isInspected ? `trust-root-readonly-viewer-${preset.id}` : undefined
                           }
                           onClick={() =>
                             setInspectedPresetId((prev) => (prev === preset.id ? null : preset.id))

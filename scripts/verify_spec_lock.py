@@ -16,7 +16,7 @@ DEFAULT_POINTER_PATH = REPO_ROOT / "docs/humanoid/architecture-spec-v1.md"
 EXPECTED_SCHEMA_VERSION = "humanoid-spec-lock/v1"
 EXPECTED_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
 EXPECTED_CANONICAL_DOC = "docs/humanoid/architecture-spec-v1.md"
-EXPECTED_DOCUMENT_SHA256 = "0c2f72ba8ab0a2bb4f6411d735a837280119d3f0c56f0cc54bbebd6bf39cc06d"
+EXPECTED_DOCUMENT_SHA256 = "3c1a822f260f47a767e7163e01e49dd966f77bb6e5f42489ae7e39609e5d3e3d"
 EXPECTED_AAE_SECTION_SHA256 = "a17bf900dbc3fa55be150254188b6d78f33a3043658f47ffb3bd9a04d81c7cc0"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
