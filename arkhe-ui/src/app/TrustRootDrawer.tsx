@@ -42,6 +42,8 @@ import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface TrustRootDrawerProps {
+  /** Optional DOM id applied to the dialog element (defaults to 'trust-root-drawer'). */
+  id?: string;
   open: boolean;
   onClose: () => void;
   verifyApi: VerifyApi | null;
@@ -75,6 +77,7 @@ function parseFallbackKeyFingerprints(json: string): string[] {
 }
 
 export function TrustRootDrawer({
+  id = 'trust-root-drawer',
   open,
   onClose,
   verifyApi,
@@ -631,8 +634,8 @@ export function TrustRootDrawer({
         onClick={onClose}
       />
       <div
-        id="trust-root-drawer"
         ref={drawerRef}
+        id={id}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -1045,6 +1045,9 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(drawerDialog).not.toBeNull();
     expect(drawerDialog?.getAttribute('role')).toBe('dialog');
     expect(drawerDialog?.getAttribute('id')).toBe('trust-root-drawer');
+    expect(document.getElementById(topbarTrigger?.getAttribute('aria-controls') ?? '')).toBe(
+      drawerDialog,
+    );
 
     // Active built-in preset starts inspected -> inspect button aria-controls matches readonly viewer id
     const inspectDefaultBtn = container.querySelector<HTMLButtonElement>(
@@ -1073,6 +1076,8 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(inspectDevBtn?.getAttribute('aria-controls')).toBe(devViewerId);
     const devViewer = container.querySelector<HTMLElement>(`[data-testid="${devViewerId}"]`);
     expect(devViewer?.getAttribute('id')).toBe(devViewerId);
+    expect(inspectDefaultBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(inspectDefaultBtn?.hasAttribute('aria-controls')).toBe(false);
 
     // Collapsing again removes aria-controls when panel unmounts
     click(inspectDevBtn as HTMLButtonElement);
