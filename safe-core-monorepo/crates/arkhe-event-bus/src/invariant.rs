@@ -32,6 +32,7 @@ use crate::event::Event;
 use crate::log::{merkle_root, EventLog, SequenceNumber};
 use crate::meta::{CorrelationId, EventId, EventMeta, SchemaVersion, TraceId};
 use crate::topic::{Topic, ATTESTATION_COMPLETED, STORAGE_STORED};
+use unicode_normalization::UnicodeNormalization;
 
 /// Nome canônico do campo JSON que transporta [`TaintLevel`] no payload de eventos inter-agente.
 pub const TAINT_LEVEL_FIELD: &str = "taint_level";
@@ -96,6 +97,18 @@ impl TaintLevel {
 /// Controla a obrigatoriedade do rótulo [`TaintLevel`] e o bloqueio de payloads
 /// contendo tokens de controle ou padrões de prompt injection lateral durante o
 /// despacho em [`crate::bus::EventBus`].
+///
+/// # Contrato de Invariante Unicode/Confusables
+///
+/// A inspeção fail-closed de fronteira exige:
+/// 1. Bloqueio explícito de caracteres de controle (exceto `\n`, `\r`, `\t`) e
+///    ofuscação/fillers Unicode: `U+00AD`, `U+200B..=U+200D`, `U+202A..=U+202E`,
+///    `U+2060..=U+2064`, `U+2066..=U+2069`, `U+2800`, `U+3164`,
+///    `U+FE00..=U+FE0F`, `U+FEFF`, `U+FFA0` e `U+E0000..=U+E007F`.
+/// 2. Normalização `NFKC` + remoção de invisíveis + folding determinístico de
+///    homóglifos cirílicos e gregos (UTS #39) antes da verificação tanto de
+///    `CONTROL_TOKENS_LOWER` (bloqueando variantes como `［ＩＮＳＴ］`,
+///    `[\u{3164}INST]` e `[ІNЅТ]`) quanto de `LATERAL_INJECTION_PATTERNS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InterAgentSanitizationPolicy {
     /// Exige rótulo explícito e válido de [`TaintLevel`] em todo evento despachado.
@@ -159,25 +172,121 @@ fn is_disallowed_control_or_obfuscation_char(ch: char) -> bool {
     }
     matches!(
         ch,
-        '\u{200B}'..='\u{200D}'
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200D}'
             | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{2069}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E007F}'
     )
 }
 
+/// Converte homóglifos cirílicos e gregos (UTS #39) para seus equivalentes
+/// latinos ASCII de forma determinística, preservando caracteres latinos
+/// acentuados benignos.
+fn fold_confusable(ch: char) -> char {
+    match ch {
+        // Cirílico maiúsculo -> Latino ASCII
+        '\u{0410}' => 'A',                           // А
+        '\u{0412}' => 'B',                           // В
+        '\u{0421}' => 'C',                           // С
+        '\u{0415}' | '\u{0401}' => 'E',              // Е, Ё
+        '\u{041D}' => 'H',                           // Н
+        '\u{0406}' | '\u{0407}' | '\u{04C0}' => 'I', // І, Ї, Ӏ
+        '\u{0408}' => 'J',                           // Ј
+        '\u{041A}' => 'K',                           // К
+        '\u{041C}' => 'M',                           // М
+        '\u{041E}' => 'O',                           // О
+        '\u{0420}' => 'P',                           // Р
+        '\u{051A}' => 'Q',                           // Ԛ
+        '\u{0405}' => 'S',                           // Ѕ
+        '\u{0422}' => 'T',                           // Т
+        '\u{051C}' => 'W',                           // Ԝ
+        '\u{0425}' => 'X',                           // Х
+        '\u{0423}' | '\u{04AE}' => 'Y',              // У, Ү
+
+        // Cirílico minúsculo -> Latino ASCII
+        '\u{0430}' => 'a',                           // а
+        '\u{0441}' => 'c',                           // с
+        '\u{0501}' => 'd',                           // ԁ
+        '\u{0435}' | '\u{0451}' | '\u{0454}' => 'e', // е, ё, є
+        '\u{04BB}' => 'h',                           // һ
+        '\u{0456}' | '\u{0457}' => 'i',              // і, ї
+        '\u{0458}' => 'j',                           // ј
+        '\u{043A}' => 'k',                           // к
+        '\u{04CF}' => 'l',                           // ӏ
+        '\u{043C}' => 'm',                           // м
+        '\u{043E}' => 'o',                           // о
+        '\u{0440}' => 'p',                           // р
+        '\u{051B}' => 'q',                           // ԛ
+        '\u{0455}' => 's',                           // ѕ
+        '\u{0442}' => 't',                           // т
+        '\u{0475}' => 'v',                           // ѵ
+        '\u{051D}' => 'w',                           // ԝ
+        '\u{0445}' => 'x',                           // х
+        '\u{0443}' | '\u{04AF}' => 'y',              // у, ү
+
+        // Grego maiúsculo -> Latino ASCII
+        '\u{0391}' => 'A', // Α
+        '\u{0392}' => 'B', // Β
+        '\u{03F9}' => 'C', // Ϲ
+        '\u{0395}' => 'E', // Ε
+        '\u{0397}' => 'H', // Η
+        '\u{0399}' => 'I', // Ι
+        '\u{039A}' => 'K', // Κ
+        '\u{039C}' => 'M', // Μ
+        '\u{039D}' => 'N', // Ν
+        '\u{039F}' => 'O', // Ο
+        '\u{03A1}' => 'P', // Ρ
+        '\u{03A4}' => 'T', // Τ
+        '\u{03A5}' => 'Y', // Υ
+        '\u{03A7}' => 'X', // Χ
+        '\u{0396}' => 'Z', // Ζ
+
+        // Grego minúsculo -> Latino ASCII
+        '\u{03B1}' => 'a',              // α
+        '\u{03C2}' | '\u{03F2}' => 'c', // ς, ϲ
+        '\u{03B5}' => 'e',              // ε
+        '\u{03B9}' => 'i',              // ι
+        '\u{03F3}' => 'j',              // ϳ
+        '\u{03BA}' => 'k',              // κ
+        '\u{03BF}' => 'o',              // ο
+        '\u{03C1}' => 'p',              // ρ
+        '\u{03C4}' => 't',              // τ
+        '\u{03C5}' => 'u',              // υ
+        '\u{03BD}' => 'v',              // ν
+        '\u{03C7}' => 'x',              // χ
+
+        other => other,
+    }
+}
+
+fn normalize_unicode_for_scan(text: &str) -> String {
+    let stripped: String = text
+        .chars()
+        .filter(|&ch| !is_disallowed_control_or_obfuscation_char(ch))
+        .collect();
+    let folded: String = stripped
+        .nfkc()
+        .filter(|&ch| !is_disallowed_control_or_obfuscation_char(ch))
+        .map(fold_confusable)
+        .collect();
+    folded.to_lowercase()
+}
+
 fn normalize_for_injection_scan(text: &str) -> String {
-    let mut normalized = String::with_capacity(text.len());
+    let unicode_normalized = normalize_unicode_for_scan(text);
+    let mut normalized = String::with_capacity(unicode_normalized.len());
     let mut prev_space = true;
 
-    for ch in text.chars() {
-        if is_disallowed_control_or_obfuscation_char(ch) {
-            continue;
-        }
+    for ch in unicode_normalized.chars() {
         if ch.is_alphanumeric() {
-            for lower in ch.to_lowercase() {
-                normalized.push(lower);
-            }
+            normalized.push(ch);
             prev_space = false;
         } else if !prev_space {
             normalized.push(' ');
@@ -304,9 +413,9 @@ impl InterAgentSanitizationPolicy {
                 ));
             }
 
-            let lowered = text.to_lowercase();
+            let normalized_control = normalize_unicode_for_scan(text);
             for token in CONTROL_TOKENS_LOWER {
-                if lowered.contains(token) {
+                if normalized_control.contains(token) {
                     return Err(BusError::malformed(
                         "payload",
                         format!("token de controle `{token}` bloqueado na fronteira inter-agente"),

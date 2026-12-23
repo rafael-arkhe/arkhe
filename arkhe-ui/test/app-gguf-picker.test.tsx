@@ -98,7 +98,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     ggufMocks.subscribeGgufFileDrop.mockReturnValue(ggufMocks.unlistenDrop);
   });
 
-  it('clicar em "Escolher ficheiro…" preenche o caminho, mostra o strip e inicia inspecção automaticamente', async () => {
+  it('clicar em "Escolher arquivo…" preenche o caminho, mostra o strip e inicia inspeção automaticamente', async () => {
     const pickedSelection = {
       handle: 'gguf-handle-llama',
       display_name: 'Llama-3.1-8B-Instruct-Q4_K_M.gguf',

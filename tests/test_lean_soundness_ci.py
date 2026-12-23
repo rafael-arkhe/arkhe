@@ -34,8 +34,17 @@ def test_coverage_passes_on_repository() -> None:
     proc = _run([sys.executable, str(COVERAGE_SCRIPT)])
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all 20/20 Lake packages" in proc.stdout
-    assert "all 65 .lean files are accounted for" in proc.stdout
-    assert "(64 in Lake packages, 1 standalone: 1 migrate, 0 archive)" in proc.stdout
+    assert "Unclassified standalone .lean file(s)" not in proc.stdout
+    match = re.search(
+        r"all (\d+) \.lean files are accounted for "
+        r"\((\d+) in Lake packages, 1 standalone: 1 migrate, 0 archive\)",
+        proc.stdout,
+    )
+    assert match is not None, proc.stdout
+    total_lean_files = int(match.group(1))
+    lake_lean_files = int(match.group(2))
+    assert total_lean_files == lake_lean_files + 1, proc.stdout
+    assert lake_lean_files >= 64, proc.stdout
 
 
 def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:

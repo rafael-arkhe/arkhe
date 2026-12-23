@@ -25,7 +25,7 @@ function ShellWorkspace() {
             <CardHeader>
               <CardTitle>Verificação de Integridade</CardTitle>
               <CardDescription>
-                Controlo de foco por teclado e compensação de deslocação sob o cabeçalho fixo.
+                Controle de foco por teclado e compensação de deslocação sob o cabeçalho fixo.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -71,7 +71,7 @@ function ShellWorkspace() {
             <CardHeader>
               <CardTitle>Rodapé de Verificação</CardTitle>
               <CardDescription>
-                Controlo no fundo da página para testar navegação inversa por teclado.
+                Controle no fundo da página para testar navegação inversa por teclado.
               </CardDescription>
             </CardHeader>
             <CardFooter>
@@ -101,7 +101,7 @@ function ShellWorkspace() {
             actions={<Badge status="pending">Aplicação de ambiente de trabalho necessária</Badge>}
           >
             <p className="text-sm text-fg-muted">
-              Cabeçalho multilinha e etiqueta de estado com quebra automática em ecrãs estreitos.
+              Cabeçalho multilinha e etiqueta de estado com quebra automática em telas estreitas.
             </p>
           </Chamber>
         </main>

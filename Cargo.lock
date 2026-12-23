@@ -660,6 +660,7 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -977,7 +978,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099a6e82a0a4f540906187760393b#bb2dbf17abc099a6e82a0a4f540906187760393b"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=230d672c33345c74e6629334532247ffc350f3b6#230d672c33345c74e6629334532247ffc350f3b6"
 
 [[package]]
 name = "arkhe-lean-bridge"

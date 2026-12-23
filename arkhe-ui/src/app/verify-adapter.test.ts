@@ -14,7 +14,7 @@
  *    com isto é concordância entre implementações, não consigo mesmo.
  *
  * `@vitest-environment node`: o ambiente jsdom substitui o `import.meta.url`
- * por um URL `http://`, e este ficheiro precisa de `file:` para localizar o
+ * por um URL `http://`, e este arquivo precisa de `file:` para localizar o
  * `.wasm` no disco (mesmo motivo que `test/contrast.test.ts`).
  */
 import {
@@ -155,7 +155,7 @@ const attestationJson = JSON.stringify(attestation);
 // Testes
 // ---------------------------------------------------------------------------
 describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
-  it('carrega o artefacto do pkg-web: bytes com o magic do WebAssembly', () => {
+  it('carrega o artefato do pkg-web: bytes com o magic do WebAssembly', () => {
     expect(wasmBytes.length).toBeGreaterThan(0);
     expect([...wasmBytes.subarray(0, 4)]).toEqual([0x00, 0x61, 0x73, 0x6d]); // "\0asm"
   });
@@ -361,7 +361,7 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     }
   });
 
-  it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', async () => {
+  it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de arquivos, Recibos AFiR e MMR', async () => {
     const demoBytes = await loadDemoOvbBytes();
     const tampered = verify.tamperOvbReceiptByte(demoBytes, 3);
     expect(tampered.length).toBeGreaterThan(0);
@@ -370,7 +370,7 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(report.ok).toBe(false);
     expect(report.phases[0].ok).toBe(true); // 1. Parse ZIP
     expect(report.phases[2].ok).toBe(true); // 3. Assinatura ML-DSA-65
-    expect(report.phases[4].ok).toBe(false); // 5. Integridade de ficheiros
+    expect(report.phases[4].ok).toBe(false); // 5. Integridade de arquivos
     expect(report.phases[4].error).toContain('receipts/04.cbor');
     expect(report.phases[7].ok).toBe(false); // 8. Recibos AFiR (11/12)
     expect(report.phases[7].passedChecks).toBe(11);

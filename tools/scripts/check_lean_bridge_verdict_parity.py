@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -15,6 +16,10 @@ DISPLAY_ARM_RE = re.compile(
 )
 WASM_CODE_CONST_RE = re.compile(r"^\s*pub\s+const\s+CODE_([A-Z0-9_]+)\s*:\s*u8\s*=\s*(\d+)\s*;\s*$")
 WASM_VERDICT_LABEL_ARM_RE = re.compile(r'^\s*CODE_([A-Z0-9_]+)\s*=>\s*"([^"]+)"\s*,?\s*$')
+HEX_64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ACAL_DIGEST_PREFIXES = ("sha256:", "blake3:", "0x")
+ACAL_RUNTIME_HTTP_ALLOWED_TAU = frozenset({"DERIVADO", "REPORTADO", "HIPÓTESE"})
+ACAL_RUNTIME_HTTP_REJECTED_TAU = frozenset({"CONFIRMADO", "NÃO ENCONTRADO"})
 
 
 def parse_lean_verdict_codes(lean_path: Path) -> dict[int, str]:
@@ -232,6 +237,158 @@ def check_parity(
     return errors
 
 
+def is_valid_attestation_digest_str(raw: str | None) -> bool:
+    """Valida digest hexadecimal de 32 bytes (64 hex) não-zero (paridade com AcalAttestationRef::parse_hex)."""
+    if not isinstance(raw, str):
+        return False
+    trimmed = raw.strip()
+    if not trimmed:
+        return False
+    hex_part = trimmed
+    for prefix in ACAL_DIGEST_PREFIXES:
+        if trimmed.startswith(prefix):
+            hex_part = trimmed[len(prefix) :]
+            break
+    if not HEX_64_RE.match(hex_part):
+        return False
+    return any(ch != "0" for ch in hex_part)
+
+
+def _strip_digest_prefix(raw: str) -> str:
+    trimmed = raw.strip()
+    for prefix in ACAL_DIGEST_PREFIXES:
+        if trimmed.startswith(prefix):
+            return trimmed[len(prefix) :]
+    return trimmed
+
+
+def check_acal_epistemic_vectors_parity(
+    vectors_path: Path,
+    arkhe_chain_dir: Path | None = None,
+) -> list[str]:
+    """Valida invariantes estritos de 64-hex não-zero e `runtime_http_observed` nos vetores ACAL."""
+    errors: list[str] = []
+    if not vectors_path.is_file():
+        return [f"arquivo de vetores ACAL não encontrado: {vectors_path}"]
+
+    try:
+        payload = json.loads(vectors_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{vectors_path}: JSON inválido: {exc}"]
+
+    vectors = payload.get("vectors")
+    if not isinstance(vectors, list) or not vectors:
+        return [f"{vectors_path}: lista 'vectors' ausente ou vazia"]
+
+    if payload.get("vector_count") != len(vectors):
+        errors.append(
+            f"{vectors_path}: vector_count={payload.get('vector_count')} diverge de len(vectors)={len(vectors)}"
+        )
+
+    valid_digest_vectors = 0
+    saw_truncated_16hex = False
+    saw_zero_64hex = False
+    runtime_http_vectors = 0
+    runtime_http_rejected_seen: set[str] = set()
+    runtime_http_allowed_seen: set[str] = set()
+
+    for vec in vectors:
+        name = str(vec.get("name", ""))
+        prov = vec.get("provenance")
+        digest = vec.get("attestation_digest")
+        tau = vec.get("tau_status")
+        lesion = vec.get("lesion_mode")
+        expected_tau_ok = vec.get("expected_tau_ok")
+        expected_coupling_ok = vec.get("expected_coupling_ok")
+
+        if name.startswith("hardware_attested_valid_digest__"):
+            valid_digest_vectors += 1
+            if not is_valid_attestation_digest_str(digest):
+                errors.append(
+                    f"{vectors_path}: vetor '{name}' exige digest 64-hex não-zero, observado {digest!r}"
+                )
+            if expected_tau_ok is not True:
+                errors.append(f"{vectors_path}: vetor '{name}' deve ter expected_tau_ok == true")
+
+        if prov == "hardware_attested" and isinstance(digest, str):
+            hex_part = _strip_digest_prefix(digest)
+            if len(hex_part) == 16 and all(c in "0123456789abcdefABCDEF" for c in hex_part):
+                saw_truncated_16hex = True
+                if expected_tau_ok is not False or expected_coupling_ok is not False:
+                    errors.append(
+                        f"{vectors_path}: vetor de digest truncado (16-hex) '{name}' deve falhar fechado"
+                    )
+            if len(hex_part) == 64 and all(c == "0" for c in hex_part):
+                saw_zero_64hex = True
+                if expected_tau_ok is not False or expected_coupling_ok is not False:
+                    errors.append(
+                        f"{vectors_path}: vetor de digest zerado (64 zeros) '{name}' deve falhar fechado"
+                    )
+            if expected_tau_ok is True and not is_valid_attestation_digest_str(digest):
+                errors.append(
+                    f"{vectors_path}: vetor '{name}' marcou expected_tau_ok=true com digest inválido {digest!r}"
+                )
+
+        if prov == "runtime_http_observed":
+            runtime_http_vectors += 1
+            if tau in ACAL_RUNTIME_HTTP_REJECTED_TAU:
+                runtime_http_rejected_seen.add(str(tau))
+                if expected_tau_ok is not False or expected_coupling_ok is not False:
+                    errors.append(
+                        f"{vectors_path}: runtime_http_observed deve rejeitar '{tau}' em '{name}'"
+                    )
+            elif tau in ACAL_RUNTIME_HTTP_ALLOWED_TAU:
+                runtime_http_allowed_seen.add(str(tau))
+                if expected_tau_ok is not True:
+                    errors.append(
+                        f"{vectors_path}: runtime_http_observed deve aceitar '{tau}' em '{name}'"
+                    )
+                expected_coupling = lesion == "none"
+                if expected_coupling_ok is not expected_coupling:
+                    errors.append(
+                        f"{vectors_path}: coupling inesperado para runtime_http_observed em '{name}'"
+                    )
+
+    if valid_digest_vectors == 0:
+        errors.append(f"{vectors_path}: nenhum vetor hardware_attested_valid_digest__* encontrado")
+    if not saw_truncated_16hex:
+        errors.append(f"{vectors_path}: caso negativo de digest truncado (16-hex) ausente")
+    if not saw_zero_64hex:
+        errors.append(f"{vectors_path}: caso negativo de digest zerado (64 zeros) ausente")
+    if runtime_http_vectors == 0:
+        errors.append(f"{vectors_path}: proveniência runtime_http_observed ausente")
+    missing_rejected = sorted(ACAL_RUNTIME_HTTP_REJECTED_TAU - runtime_http_rejected_seen)
+    if missing_rejected:
+        errors.append(
+            f"{vectors_path}: runtime_http_observed sem cobertura de rejeição para {missing_rejected}"
+        )
+    missing_allowed = sorted(ACAL_RUNTIME_HTTP_ALLOWED_TAU - runtime_http_allowed_seen)
+    if missing_allowed:
+        errors.append(
+            f"{vectors_path}: runtime_http_observed sem cobertura de aceitação para {missing_allowed}"
+        )
+
+    if arkhe_chain_dir is not None:
+        chain_vectors = (
+            arkhe_chain_dir / "cognition" / "conformance" / "acal_epistemic_vectors.v1.json"
+        )
+        if not chain_vectors.is_file():
+            errors.append(f"arquivo espelho em arkhe-chain não encontrado: {chain_vectors}")
+        else:
+            try:
+                chain_payload = json.loads(chain_vectors.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                errors.append(f"{chain_vectors}: JSON inválido: {exc}")
+            else:
+                if chain_payload != payload:
+                    errors.append(
+                        f"drift entre {vectors_path} e {chain_vectors}: "
+                        f"arkhe={len(vectors)} vetores vs arkhe-chain={len(chain_payload.get('vectors', []))} vetores"
+                    )
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
@@ -260,6 +417,18 @@ def main(argv: list[str] | None = None) -> int:
         dest="wasm_invariants_paths",
         help="Caminho para arquivo Rust WASM com CODE_* e verdict_label (pode ser repetido).",
     )
+    parser.add_argument(
+        "--acal-vectors",
+        type=Path,
+        default=repo_root / "lean-llm-agi/acal_epistemic_vectors.json",
+        help="Caminho para lean-llm-agi/acal_epistemic_vectors.json.",
+    )
+    parser.add_argument(
+        "--arkhe-chain-dir",
+        type=Path,
+        default=None,
+        help="Diretório opcional do clone local de rafael-arkhe/arkhe-chain para validar paridade dos vetores ACAL.",
+    )
     args = parser.parse_args(argv)
 
     bridge_paths = args.bridge_paths or [
@@ -274,6 +443,14 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
+
+    if args.acal_vectors is not None:
+        errors.extend(
+            check_acal_epistemic_vectors_parity(
+                args.acal_vectors,
+                arkhe_chain_dir=args.arkhe_chain_dir,
+            )
+        )
 
     if errors:
         for err in errors:

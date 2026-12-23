@@ -429,7 +429,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(ggufHint.isConnected).toBe(true);
     expect(ggufHint.textContent).toBe('');
 
-    // Fluxo 3: Actualizações
+    // Fluxo 3: Atualizações
     click(must(container.querySelector('[data-testid="nav-updates"]')));
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
       button.textContent?.includes('Procurar atualizações'),
@@ -882,7 +882,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     );
   });
 
-  it('selecciona ficheiro .gguf no Tauri, copia digest e verifica atestação ligada', async () => {
+  it('seleciona arquivo .gguf no Tauri, copia digest e verifica atestação ligada', async () => {
     loadVerifyMock.mockResolvedValueOnce(
       makeVerifyApi({
         verifyAttestation: async () => ({
@@ -1148,7 +1148,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(container.querySelector('#attestation-error')?.textContent).toContain('JSON inválido');
   });
 
-  it('fornece botões Tentar novamente e Limpar nos três cartões de falha (verificação, GGUF e actualizações)', async () => {
+  it('fornece botões Tentar novamente e Limpar nos três cartões de falha (verificação, GGUF e atualizações)', async () => {
     const verifyAttestation = vi
       .fn()
       .mockRejectedValueOnce(new Error('erro de parse'))

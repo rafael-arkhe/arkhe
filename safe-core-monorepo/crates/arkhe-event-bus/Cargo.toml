@@ -25,6 +25,7 @@ thiserror = "1"
 # `default-features = false, features = ["pure"]` and accept the `cc` dependency.
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 hex = "0.4"
+unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 # `sync` for `broadcast`, `rt` + `macros` for `#[tokio::test]`. Cargo unifies

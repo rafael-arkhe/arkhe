@@ -28,7 +28,7 @@ const SAMPLE_ATTESTATION = {
 const SAMPLE_TRUST_ROOT = ['1'.repeat(64), '2'.repeat(64)];
 
 describe('intake-parser', () => {
-  it('classifica um ficheiro de atestação e um trust root em conjunto', async () => {
+  it('classifica um arquivo de atestação e um trust root em conjunto', async () => {
     const attestationFile = makeFile('attestation.json', JSON.stringify(SAMPLE_ATTESTATION));
     const trustRootFile = makeFile('trust-root.json', JSON.stringify(SAMPLE_TRUST_ROOT));
 
@@ -73,7 +73,7 @@ describe('intake-parser', () => {
     expect(result.errors[0]).toContain('.json');
   });
 
-  it('rejeita ficheiros com assinatura ZIP mesmo renomeados para .json', async () => {
+  it('rejeita arquivos com assinatura ZIP mesmo renomeados para .json', async () => {
     const zipFile = makeFile('disguised.json', 'PK\u0003\u0004zip-contents');
 
     const result = await parseIntakeFiles([zipFile]);
@@ -83,7 +83,7 @@ describe('intake-parser', () => {
     expect(result.errors[0]).toContain('.ovb');
   });
 
-  it('rejeita ficheiros maiores do que 5 MB', async () => {
+  it('rejeita arquivos maiores do que 5 MB', async () => {
     const oversized = makeFile('enorme.json', 'x'.repeat(MAX_FILE_BYTES + 1));
 
     const result = await parseIntakeFiles([oversized]);
@@ -113,7 +113,7 @@ describe('intake-parser', () => {
     expect(result.errors[0]).toContain('não corresponde');
   });
 
-  it('aceita ficheiros válidos mesmo quando outro ficheiro no mesmo lote falha', async () => {
+  it('aceita arquivos válidos mesmo quando outro arquivo no mesmo lote falha', async () => {
     const valid = makeFile('trust-root.json', JSON.stringify(SAMPLE_TRUST_ROOT));
     const invalid = makeFile('bundle.ovb', 'raw');
 

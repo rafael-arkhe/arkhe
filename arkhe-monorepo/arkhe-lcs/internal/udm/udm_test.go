@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -17,6 +19,7 @@ import (
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/subid"
+	"arkhe-lcs/pkg/diameter"
 )
 
 type failingClient struct{}
@@ -676,4 +679,326 @@ func TestHTTP2ClientDrainsAndLimitsResponseBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDiameterClientConcurrentGetSubscriberDataMatchesResponsesAndHonorsCtx(t *testing.T) {
+	const workers = 16
+	const silentIMSI = "001010000000999"
+	const probeIMSI = "001010000000777"
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	defer ln.Close()
+
+	buildULA := func(req *diameter.Message, imsi string) *diameter.Message {
+		return &diameter.Message{
+			Header: diameter.Header{
+				Flags:         diameter.FlagProxiable,
+				CommandCode:   diameter.CmdUpdateLocation,
+				ApplicationID: diameter.AppS6a,
+				HopByHop:      req.Header.HopByHop,
+				EndToEnd:      req.Header.EndToEnd,
+			},
+			AVPs: []diameter.AVP{
+				diameter.NewUint32AVP(diameter.AVPResultCode, 2001),
+				diameter.NewAVP(diameter.AVPOriginHost, "mock-hss.arkhe"),
+				diameter.NewAVP(diameter.AVPOriginRealm, "arkhe"),
+				diameter.NewAVP(1401, "5511"+imsi),
+			},
+		}
+	}
+
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		parser := diameter.NewFrameParser()
+		var batch []*diameter.Message
+		batchFlushed := false
+
+		for {
+			msgs, err := parser.Read(conn)
+			if err != nil {
+				return
+			}
+			for _, m := range msgs {
+				switch {
+				case m.Header.CommandCode == diameter.CmdCapabilitiesExchange && m.Header.IsRequest():
+					cea, encErr := diameter.NewCEA(m, 2001, "mock-hss.arkhe", "arkhe").Encode()
+					if encErr == nil {
+						_, _ = conn.Write(cea)
+					}
+				case m.Header.CommandCode == diameter.CmdUpdateLocation && m.Header.IsRequest():
+					imsi := m.GetString(diameter.AVPUserIdentity)
+					if imsi == silentIMSI {
+						// Intentionally withhold response to verify ctx timeout/cancellation.
+						continue
+					}
+					if !batchFlushed {
+						batch = append(batch, m)
+						if len(batch) == workers {
+							// Reply out of order (reverse order) to verify HopByHop correlation.
+							for i := len(batch) - 1; i >= 0; i-- {
+								req := batch[i]
+								ulaBytes, encErr := buildULA(req, req.GetString(diameter.AVPUserIdentity)).Encode()
+								if encErr == nil {
+									_, _ = conn.Write(ulaBytes)
+								}
+							}
+							batchFlushed = true
+						}
+						continue
+					}
+					ulaBytes, encErr := buildULA(m, imsi).Encode()
+					if encErr == nil {
+						_, _ = conn.Write(ulaBytes)
+					}
+				}
+			}
+		}
+	}()
+
+	client := NewDiameter(ln.Addr().String(), "arkhe-lcs.dra", "arkhe", WithDiameterTimeout(2*time.Second))
+	defer func() {
+		_ = client.Close()
+		<-serverDone
+	}()
+
+	// 1. Concurrent out-of-order ULR/ULA correlation under -race.
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			imsi := fmt.Sprintf("001010000000%03d", idx+1)
+			wantMSISDN := "5511" + imsi
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			sd, err := client.GetSubscriberData(ctx, imsi)
+			if err != nil {
+				errCh <- fmt.Errorf("worker %d (%s): %w", idx, imsi, err)
+				return
+			}
+			if sd.IMSI != imsi || sd.MSISDN != wantMSISDN || sd.Source != "udm-diameter" {
+				errCh <- fmt.Errorf("worker %d mismatch: got %+v, want IMSI=%s MSISDN=%s", idx, sd, imsi, wantMSISDN)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent GetSubscriberData failed: %v", err)
+	}
+
+	// 2. Context deadline honored when peer withholds ULA.
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer dlCancel()
+	start := time.Now()
+	_, err = client.GetSubscriberData(dlCtx, silentIMSI)
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline ctx: got %v, want ErrUnavailable + DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("deadline ctx took too long: %v", elapsed)
+	}
+
+	// 3. Explicit context cancellation honored promptly.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+	start = time.Now()
+	_, err = client.GetSubscriberData(cancelCtx, silentIMSI)
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled ctx: got %v, want ErrUnavailable + Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("canceled ctx took too long: %v", elapsed)
+	}
+
+	// 4. Connection remains healthy after timed-out/canceled requests and pending map is clean.
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer probeCancel()
+	sd, err := client.GetSubscriberData(probeCtx, probeIMSI)
+	if err != nil {
+		t.Fatalf("post-cancel probe GetSubscriberData: %v", err)
+	}
+	if sd.MSISDN != "5511"+probeIMSI {
+		t.Fatalf("post-cancel probe MSISDN: got %q, want %q", sd.MSISDN, "5511"+probeIMSI)
+	}
+
+	client.mu.Lock()
+	pendingLen := len(client.pending)
+	client.mu.Unlock()
+	if pendingLen != 0 {
+		t.Fatalf("expected 0 pending requests after completion, got %d", pendingLen)
+	}
+}
+
+func startMockDiameterPeer(t *testing.T, stallULR bool) (string, func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				defer c.Close()
+				parser := diameter.NewFrameParser()
+				for {
+					msgs, err := parser.Read(c)
+					if err != nil {
+						return
+					}
+					for _, m := range msgs {
+						switch {
+						case m.Header.CommandCode == diameter.CmdCapabilitiesExchange && m.Header.IsRequest():
+							cea := diameter.NewCEA(m, 2001, "mock-hss.arkhe", "arkhe")
+							b, err := cea.Encode()
+							if err != nil {
+								return
+							}
+							if _, err := c.Write(b); err != nil {
+								return
+							}
+						case m.Header.CommandCode == diameter.CmdUpdateLocation && m.Header.IsRequest():
+							if stallULR {
+								select {
+								case <-stop:
+									return
+								case <-time.After(5 * time.Second):
+									return
+								}
+							}
+							imsi := m.GetString(diameter.AVPUserIdentity)
+							ula := &diameter.Message{
+								Header: diameter.Header{
+									Flags:         diameter.FlagProxiable,
+									CommandCode:   diameter.CmdUpdateLocation,
+									ApplicationID: diameter.AppS6a,
+									HopByHop:      m.Header.HopByHop,
+									EndToEnd:      m.Header.EndToEnd,
+								},
+								AVPs: []diameter.AVP{
+									diameter.NewAVP(diameter.AVPResultCode, "2001"),
+									diameter.NewAVP(diameter.AVPOriginHost, "mock-hss.arkhe"),
+									diameter.NewAVP(diameter.AVPOriginRealm, "arkhe"),
+									diameter.NewAVP(1401, "msisdn-"+imsi),
+								},
+							}
+							b, err := ula.Encode()
+							if err != nil {
+								return
+							}
+							if _, err := c.Write(b); err != nil {
+								return
+							}
+						}
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	cleanup := func() {
+		close(stop)
+		_ = ln.Close()
+		wg.Wait()
+	}
+	return ln.Addr().String(), cleanup
+}
+
+func TestDiameterClientConcurrentGetSubscriberDataNoRaceAndHonorsCtx(t *testing.T) {
+	t.Run("concurrent requests multiplexed without race or response stealing", func(t *testing.T) {
+		addr, cleanup := startMockDiameterPeer(t, false)
+		defer cleanup()
+
+		client := NewDiameter(addr, "arkhe-lcs.dra", "arkhe")
+		defer client.Close()
+
+		const workers = 12
+		const iters = 6
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers*iters)
+
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := 0; i < iters; i++ {
+					imsi := fmt.Sprintf("0010100000%05d", worker*100+i)
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					sd, err := client.GetSubscriberData(ctx, imsi)
+					cancel()
+					if err != nil {
+						errCh <- fmt.Errorf("worker %d iter %d: %w", worker, i, err)
+						return
+					}
+					wantMSISDN := "msisdn-" + imsi
+					if sd.MSISDN != wantMSISDN {
+						errCh <- fmt.Errorf("worker %d iter %d: got MSISDN %q, want %q", worker, i, sd.MSISDN, wantMSISDN)
+						return
+					}
+				}
+			}(w)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent GetSubscriberData failed: %v", err)
+		}
+	})
+
+	t.Run("honors ctx deadline and cancellation on stalling peer", func(t *testing.T) {
+		addr, cleanup := startMockDiameterPeer(t, true)
+		defer cleanup()
+
+		client := NewDiameter(addr, "arkhe-lcs.dra", "arkhe")
+		defer client.Close()
+
+		// Deadline expiration must unblock promptly instead of waiting 10s.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := client.GetSubscriberData(ctx, "001010000000001")
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("expected ErrUnavailable + DeadlineExceeded, got %v", err)
+		}
+		if elapsed > time.Second {
+			t.Fatalf("GetSubscriberData did not honor ctx.Deadline(): took %v", elapsed)
+		}
+
+		// Already-canceled context must fail immediately.
+		canceledCtx, cancelNow := context.WithCancel(context.Background())
+		cancelNow()
+		start = time.Now()
+		_, err = client.GetSubscriberData(canceledCtx, "001010000000002")
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("expected ErrUnavailable + Canceled, got %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+			t.Fatalf("canceled context took too long: %v", elapsed)
+		}
+	})
 }

@@ -627,5 +627,128 @@ class TestAuditGuardrailsCiLocalParity(unittest.TestCase):
             self.assertEqual(discovered, {})
 
 
+class TestMakefileLocalPipelineContract(unittest.TestCase):
+    """Contract test for the canonical 7-stage local pipeline in Makefile."""
+
+    REQUIRED_STAGES: tuple[str, ...] = (
+        "validate",
+        "compile",
+        "test",
+        "package",
+        "verify",
+        "install",
+    )
+
+    @staticmethod
+    def _parse_makefile(makefile_path: Path) -> tuple[set[str], dict[str, tuple[str, list[str]]]]:
+        raw_lines = makefile_path.read_text(encoding="utf-8").splitlines()
+        logical_lines: list[str] = []
+        buf = ""
+        for line in raw_lines:
+            if line.startswith("\t"):
+                if buf:
+                    logical_lines.append(buf)
+                    buf = ""
+                logical_lines.append(line)
+                continue
+            if line.rstrip().endswith("\\"):
+                buf += line.rstrip()[:-1] + " "
+            else:
+                if buf:
+                    logical_lines.append(buf + line)
+                    buf = ""
+                else:
+                    logical_lines.append(line)
+        if buf:
+            logical_lines.append(buf)
+
+        phony: set[str] = set()
+        targets: dict[str, tuple[str, list[str]]] = {}
+        current_target: str | None = None
+
+        for line in logical_lines:
+            if not line or line.lstrip().startswith("#"):
+                continue
+            if line.startswith("\t"):
+                if current_target is not None:
+                    targets[current_target][1].append(line.strip())
+                continue
+            if line.startswith(".PHONY:"):
+                phony.update(line.split(":", 1)[1].split())
+                current_target = None
+                continue
+            if ":" in line and not line.startswith((" ", "\t")):
+                lhs, rhs = line.split(":", 1)
+                if "=" in lhs:
+                    current_target = None
+                    continue
+                target_name = lhs.strip()
+                targets[target_name] = (rhs.strip(), [])
+                current_target = target_name
+            else:
+                current_target = None
+
+        return phony, targets
+
+    def test_makefile_declares_and_wires_seven_stage_local_pipeline(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        makefile_path = repo_root / "Makefile"
+        self.assertTrue(makefile_path.is_file(), "Makefile raiz ausente.")
+
+        phony, targets = self._parse_makefile(makefile_path)
+        expected_targets = (*self.REQUIRED_STAGES, "pipeline-local")
+
+        for name in expected_targets:
+            self.assertIn(name, phony, f"Alvo '{name}' ausente em .PHONY do Makefile.")
+            self.assertIn(name, targets, f"Alvo '{name}' não definido no Makefile.")
+
+        self.assertEqual(
+            targets["pipeline-local"][0].split(),
+            list(self.REQUIRED_STAGES),
+            "pipeline-local deve orquestrar validate compile test package verify install em ordem.",
+        )
+
+        def _combined(target: str) -> str:
+            prereqs, recipe = targets[target]
+            return "\n".join([prereqs, *recipe])
+
+        validate_text = _combined("validate")
+        for token in (
+            "preflight",
+            "ruff",
+            "check",
+            "ci_supply_chain_guard.py",
+            "workflow_permissions_guard.py",
+            "validate_workflows.py",
+            "check_workflow_hygiene.py",
+            "audit_guardrails.py",
+        ):
+            self.assertIn(token, validate_text, f"Estágio 'validate' deve incluir '{token}'.")
+
+        compile_text = _combined("compile")
+        for token in ("$(SAFETY_LIB)", "$(SAFETY_SHARED_LIB)", "safety-check-headers"):
+            self.assertIn(token, compile_text, f"Estágio 'compile' deve incluir '{token}'.")
+
+        test_text = _combined("test")
+        for token in ("test-safety", "pytest"):
+            self.assertIn(token, test_text, f"Estágio 'test' deve incluir '{token}'.")
+
+        self.assertIn(
+            "test-safety-hardening",
+            _combined("package"),
+            "Estágio 'package' deve incluir 'test-safety-hardening'.",
+        )
+
+        verify_text = _combined("verify")
+        for token in ("test-safety-asan", "test-safety-fuzz"):
+            self.assertIn(token, verify_text, f"Estágio 'verify' deve incluir '{token}'.")
+
+        self.assertIn(
+            "bootstrap",
+            _combined("install"),
+            "Estágio 'install' deve incluir 'bootstrap'.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

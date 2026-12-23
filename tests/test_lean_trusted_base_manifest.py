@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,30 @@ import audit_lean_soundness  # noqa: E402
 AUDIT_SCRIPT = SCRIPTS_DIR / "audit_lean_soundness.py"
 TRUSTED_BASE_MANIFEST = SCRIPTS_DIR / "lean_trusted_base_manifest.json"
 LEAN_MATRIX_WORKFLOW = ROOT / ".github" / "workflows" / "lean-matrix.yml"
+REQUIRED_FORMAL_PYTEST_SUITES: tuple[str, ...] = (
+    "tests/test_lean_soundness_ci.py",
+    "tests/test_lean_trusted_base_manifest.py",
+    "tests/test_containment_core_lean.py",
+    "tests/test_distributed_commit_envelope.py",
+)
+
+
+def _missing_formal_pytest_suites(workflow_text: str) -> list[str]:
+    """Return any required formal pytest suite missing from a `pytest --noconftest` call."""
+    normalized = re.sub(r"\\\s*\n\s*", " ", workflow_text)
+    pytest_lines = [
+        line
+        for line in normalized.splitlines()
+        if not line.lstrip().startswith("#") and "pytest" in line and "--noconftest" in line
+    ]
+    if not pytest_lines:
+        return list(REQUIRED_FORMAL_PYTEST_SUITES)
+    joined_calls = "\n".join(pytest_lines)
+    return [
+        suite
+        for suite in REQUIRED_FORMAL_PYTEST_SUITES
+        if not re.search(rf"(?<![\w./-]){re.escape(suite)}(?![\w./-])", joined_calls)
+    ]
 
 
 def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
@@ -204,3 +229,17 @@ class TestTrustedBaseManifest:
         assert captured_input
         assert "`Classical.choice, `Quot.sound, `propext" in captured_input[0]
         assert any("UncataloguedAxiom" in err for err in errors)
+
+    def test_lean_matrix_runs_all_formal_pytest_suites(self) -> None:
+        workflow_text = LEAN_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+        missing = _missing_formal_pytest_suites(workflow_text)
+        assert missing == [], (
+            f".github/workflows/lean-matrix.yml must invoke all formal pytest suites via "
+            f"`pytest --noconftest`; missing: {missing}"
+        )
+
+        # Removing any single suite from the workflow must fail the contract check.
+        for suite in REQUIRED_FORMAL_PYTEST_SUITES:
+            mutated = workflow_text.replace(suite, "")
+            assert mutated != workflow_text
+            assert suite in _missing_formal_pytest_suites(mutated)

@@ -241,6 +241,7 @@ export function validateSeoMetadata(resolvedDistDir, indexHtml, rootDir = ROOT_D
  *   minOvbBytes?: number,
  *   maxOvbBytes?: number,
  *   checkSeo?: boolean,
+ *   rootDir?: string,
  * }} [options]
  */
 export function validateBundleBudget(distDir, options = {}) {
@@ -290,7 +291,7 @@ export function validateBundleBudget(distDir, options = {}) {
 
   const indexHtml = readFileSync(indexHtmlPath, 'utf8');
   if (checkSeo) {
-    errors.push(...validateSeoMetadata(resolvedDistDir, indexHtml));
+    errors.push(...validateSeoMetadata(resolvedDistDir, indexHtml, options.rootDir ?? ROOT_DIR));
   }
   const entryRelPath = extractEntryScriptPath(indexHtml);
   let entryFile = null;

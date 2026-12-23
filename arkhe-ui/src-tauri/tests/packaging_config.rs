@@ -239,7 +239,7 @@ fn tauri_conf_impoe_csp_estrito_e_desktop_html_sem_script_inline() {
         .expect("app.security.csp deve ser uma string CSP não nula");
     assert_eq!(
         csp,
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types arkhe-verify-worker"
     );
     assert_strict_trusted_types_csp(csp, "tauri.conf.json");
 

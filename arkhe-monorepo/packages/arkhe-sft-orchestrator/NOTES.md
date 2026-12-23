@@ -84,7 +84,7 @@ A função retorna `(rótulo, log10_BF)` para transparência total. As entradas
 
 ---
 
-## 5. Reproducibilidade (Seed no dynesty)
+## 5. Reprodutibilidade (Seed no dynesty)
 
 Todos os `NestedSampler` recebem `rng = np.random.default_rng(seed)`. O mesmo
 `seed` (default 42) produz resultados idênticos entre execuções. As três

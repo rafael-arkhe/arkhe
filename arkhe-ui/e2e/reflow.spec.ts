@@ -8,9 +8,9 @@ const SHELL_STORY_URL = '/iframe.html?id=shell-workspace--default&viewMode=story
 
 const EXPECTED_TABS = [
   'Visão Geral',
-  'Artefactos',
+  'Artefatos',
   'Modelos',
-  'Registo',
+  'Registro',
   'Portões',
   'Forense',
   'Grafo',
@@ -100,7 +100,7 @@ test.describe('Reflow responsivo e gaveta modal SideNav (WCAG 2.2 SC 1.4.10)', (
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await expect(trigger).toBeFocused();
 
-    // 7. Seleccionar um separador fecha a gaveta, actualiza o estado e devolve foco ao trigger
+    // 7. Selecionar um separador fecha a gaveta, atualiza o estado e devolve foco ao trigger
     await trigger.click();
     await expect(drawer).toBeVisible();
     await page.getByTestId('nav-drawer-models').click();
