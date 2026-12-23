@@ -1,6 +1,7 @@
 import { type MessageCatalog, PT_BR } from '../i18n';
+import { downloadTextFile } from './browser-io';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
-import { downloadTextFile, type SarifReportingDescriptor } from './ovb-export';
+import type { SarifReportingDescriptor } from './ovb-export';
 
 /** Ocorrência SARIF v2.1.0 para uma verificação GGUF com falha. */
 export interface GgufSarifResult {

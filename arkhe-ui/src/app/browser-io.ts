@@ -12,10 +12,23 @@ export function downloadTextFile(
   content: string,
   mimeType = 'text/plain;charset=utf-8',
 ): void {
-  void filename;
-  void content;
-  void mimeType;
-  throw new Error('downloadTextFile ainda não implementado');
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    }, 0);
+  }
 }
 
 /**
@@ -24,6 +37,13 @@ export function downloadTextFile(
  * Retorna `true` quando a cópia é concluída e `false` caso contrário.
  */
 export async function copyToClipboardSafe(text: string): Promise<boolean> {
-  void text;
-  throw new Error('copyToClipboardSafe ainda não implementado');
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }

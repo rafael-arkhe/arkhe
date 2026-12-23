@@ -31,6 +31,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import { downloadTextFile } from './browser-io';
 import { getOvbDiagnosticDocsUrl } from './docs-links';
 import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { OvbMetadataCard } from './OvbMetadataCard';
@@ -39,7 +40,6 @@ import { resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
   buildExportFilename,
   buildVerifiableDiagnosticBundle,
-  downloadTextFile,
   formatOvbSarif,
   formatReceiptsCsv,
   resolveOvbEpistemicTau,

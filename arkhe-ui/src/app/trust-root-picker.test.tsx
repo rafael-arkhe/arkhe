@@ -293,6 +293,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     const exportBtn = container.querySelector<HTMLElement>('[data-testid="trust-root-export-btn"]');
     click(exportBtn as HTMLElement);
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-url');
 
     // Manual edit + Update profile
