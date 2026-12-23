@@ -42,6 +42,7 @@ validate: preflight
 	$(YAML_PYTHON) tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
 	$(YAML_PYTHON) tools/scripts/check_workflow_hygiene.py --workflows-dir .github/workflows
 	$(YAML_PYTHON) tools/scripts/audit_guardrails.py --repo-root .
+	$(YAML_PYTHON) -m unittest discover -s tools/scripts/tests -p 'test_*.py'
 
 compile: $(SAFETY_LIB) $(SAFETY_SHARED_LIB) safety-check-headers
 
