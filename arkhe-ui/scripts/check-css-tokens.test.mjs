@@ -280,7 +280,7 @@ describe('check-css-tokens static validation', () => {
 
     const workflow = readFileSync(workflowPath, 'utf8');
     const verifyJobMatch = workflow.match(
-      /^  verify:\r?\n([\s\S]*?)(?=^  [a-zA-Z0-9_-]+:\r?\n|(?![\s\S]))/m,
+      /^ {2}verify:\r?\n([\s\S]*?)(?=^ {2}[a-zA-Z0-9_-]+:\r?\n|(?![\s\S]))/m,
     );
     assert.ok(verifyJobMatch, 'Job `verify` não encontrado em .github/workflows/arkhe-ui-ci.yml');
     const verifyBody = verifyJobMatch[1];
