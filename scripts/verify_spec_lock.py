@@ -16,9 +16,53 @@ DEFAULT_POINTER_PATH = REPO_ROOT / "docs/humanoid/architecture-spec-v1.md"
 EXPECTED_SCHEMA_VERSION = "humanoid-spec-lock/v1"
 EXPECTED_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
 EXPECTED_CANONICAL_DOC = "docs/humanoid/architecture-spec-v1.md"
-EXPECTED_DOCUMENT_SHA256 = "3c1a822f260f47a767e7163e01e49dd966f77bb6e5f42489ae7e39609e5d3e3d"
-EXPECTED_AAE_SECTION_SHA256 = "a17bf900dbc3fa55be150254188b6d78f33a3043658f47ffb3bd9a04d81c7cc0"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _load_expected_digests(
+    manifest_path: Path | None = None,
+    reference_lock_path: Path = DEFAULT_LOCK_PATH,
+) -> tuple[str, str]:
+    if manifest_path is not None:
+        if not manifest_path.is_file():
+            raise RuntimeError(f"FAIL_CLOSED: manifesto canônico ausente: {manifest_path}")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"FAIL_CLOSED: manifesto canônico ilegível ou inválido: {exc}"
+            ) from exc
+        if not isinstance(manifest, dict):
+            raise RuntimeError("FAIL_CLOSED: manifesto canônico deve ser objeto JSON")
+        sections = manifest.get("sections")
+        aae_meta = sections.get("AAE-1..AAE-6") if isinstance(sections, dict) else None
+        expected_doc_sha = manifest.get("document_sha256")
+        expected_aae_sha = aae_meta.get("sha256") if isinstance(aae_meta, dict) else None
+    else:
+        if not reference_lock_path.is_file():
+            raise RuntimeError(
+                f"FAIL_CLOSED: spec.lock.json versionado ausente: {reference_lock_path}"
+            )
+        try:
+            ref_lock = json.loads(reference_lock_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"FAIL_CLOSED: spec.lock.json versionado ilegível ou inválido: {exc}"
+            ) from exc
+        if not isinstance(ref_lock, dict):
+            raise RuntimeError("FAIL_CLOSED: spec.lock.json versionado deve ser objeto JSON")
+        expected_doc_sha = ref_lock.get("document_sha256")
+        expected_aae_sha = ref_lock.get("aae_section_sha256")
+
+    if not isinstance(expected_doc_sha, str) or not HEX64_RE.match(expected_doc_sha):
+        raise RuntimeError(
+            f"FAIL_CLOSED: document_sha256 esperado malformado: {expected_doc_sha!r}"
+        )
+    if not isinstance(expected_aae_sha, str) or not HEX64_RE.match(expected_aae_sha):
+        raise RuntimeError(
+            f"FAIL_CLOSED: aae_section_sha256 esperado malformado: {expected_aae_sha!r}"
+        )
+    return expected_doc_sha, expected_aae_sha
 
 
 def verify_spec_lock(
@@ -53,14 +97,10 @@ def verify_spec_lock(
     if not isinstance(aae_sha, str) or not HEX64_RE.match(aae_sha):
         raise RuntimeError(f"FAIL_CLOSED: aae_section_sha256 malformado: {aae_sha!r}")
 
-    expected_doc_sha = EXPECTED_DOCUMENT_SHA256
-    expected_aae_sha = EXPECTED_AAE_SECTION_SHA256
-    if manifest_path is not None:
-        if not manifest_path.is_file():
-            raise RuntimeError(f"FAIL_CLOSED: manifesto canônico ausente: {manifest_path}")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        expected_doc_sha = manifest["document_sha256"]
-        expected_aae_sha = manifest["sections"]["AAE-1..AAE-6"]["sha256"]
+    expected_doc_sha, expected_aae_sha = _load_expected_digests(
+        manifest_path=manifest_path,
+        reference_lock_path=DEFAULT_LOCK_PATH,
+    )
 
     if doc_sha != expected_doc_sha:
         raise RuntimeError(
