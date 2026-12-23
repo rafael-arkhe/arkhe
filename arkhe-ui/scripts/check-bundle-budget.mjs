@@ -146,10 +146,7 @@ export function validateLhciContract(rootDir = ROOT_DIR) {
       }
 
       const lhciDep = pkg?.devDependencies?.['@lhci/cli'];
-      if (
-        typeof lhciDep !== 'string' ||
-        !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(lhciDep)
-      ) {
+      if (typeof lhciDep !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(lhciDep)) {
         lhciErrors.push(
           `package.json deve pinar "@lhci/cli" com versão exata em devDependencies (atual: ${JSON.stringify(lhciDep)})`,
         );
