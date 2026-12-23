@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/lmf"
@@ -18,6 +19,43 @@ import (
 	"arkhe-lcs/internal/sms"
 	"arkhe-lcs/internal/subid"
 )
+
+const (
+	// DefaultGMLCReadHeaderTimeout limita o tempo de leitura de cabeçalhos HTTP (mitiga Slowloris).
+	DefaultGMLCReadHeaderTimeout = 5 * time.Second
+	// DefaultGMLCReadTimeout limita o tempo total de leitura da requisição HTTP.
+	DefaultGMLCReadTimeout = 15 * time.Second
+	// DefaultGMLCWriteTimeout limita o tempo de escrita da resposta HTTP.
+	DefaultGMLCWriteTimeout = 30 * time.Second
+	// DefaultGMLCIdleTimeout limita o tempo de conexões keep-alive ociosas.
+	DefaultGMLCIdleTimeout = 60 * time.Second
+	// DefaultGMLCRequestTimeout define o prazo máximo para as chamadas SBI em ServeHTTP.
+	DefaultGMLCRequestTimeout = 10 * time.Second
+	// MaxProvideLocationBodyBytes define o teto de bytes aceito no corpo JSON de provide-location.
+	MaxProvideLocationBodyBytes int64 = 64 << 10
+)
+
+// GMLCServerConfig define os limites de tempo e tamanho de payload do gateway GMLC.
+type GMLCServerConfig struct {
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	RequestTimeout    time.Duration
+	MaxBodyBytes      int64
+}
+
+// DefaultGMLCServerConfig retorna a configuração padrão endurecida do gateway GMLC.
+func DefaultGMLCServerConfig() GMLCServerConfig {
+	return GMLCServerConfig{
+		ReadHeaderTimeout: DefaultGMLCReadHeaderTimeout,
+		ReadTimeout:       DefaultGMLCReadTimeout,
+		WriteTimeout:      DefaultGMLCWriteTimeout,
+		IdleTimeout:       DefaultGMLCIdleTimeout,
+		RequestTimeout:    DefaultGMLCRequestTimeout,
+		MaxBodyBytes:      MaxProvideLocationBodyBytes,
+	}
+}
 
 // GMLCGateway is the northbound SBI gateway.
 type GMLCGateway struct {
@@ -28,6 +66,7 @@ type GMLCGateway struct {
 
 	udmClient *sbi.NudmSDMClient
 	amfClient *sbi.NamfLocationClient
+	config    GMLCServerConfig
 }
 
 // NewGMLCGateway returns the GMLC gateway wired to the real UDM and AMF.
@@ -46,6 +85,7 @@ func NewGMLCGateway(
 		ring:      r,
 		udmClient: udm,
 		amfClient: amf,
+		config:    DefaultGMLCServerConfig(),
 	}
 }
 

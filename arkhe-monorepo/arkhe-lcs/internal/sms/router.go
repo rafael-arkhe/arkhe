@@ -10,11 +10,15 @@ import (
 	"time"
 )
 
-// Router caches SMS delivery state and pushes invalidation events to the
+// DefaultMaxSMSCacheEntries define o teto padrão de entradas em cache entre ciclos de invalidação.
+const DefaultMaxSMSCacheEntries = 10000
+
+// SMSRouter caches SMS delivery state and pushes invalidation events to the
 // configured Redis/Kafka endpoints (best-effort, non-blocking).
 type SMSRouter struct {
-	redisAddr string
-	kafkaAddr string
+	redisAddr  string
+	kafkaAddr  string
+	maxEntries int
 
 	mu    sync.Mutex
 	cache map[string]string
@@ -26,12 +30,29 @@ type SMSRouter struct {
 // NewSMSRouter returns a cache router bound to the given endpoints. Empty
 // endpoints are tolerated (no-op pipeline).
 func NewSMSRouter(redisAddr, kafkaAddr string) *SMSRouter {
-	return &SMSRouter{
-		redisAddr: redisAddr,
-		kafkaAddr: kafkaAddr,
-		cache:     make(map[string]string),
-		stop:      make(chan struct{}),
+	return NewSMSRouterWithCapacity(redisAddr, kafkaAddr, DefaultMaxSMSCacheEntries)
+}
+
+// NewSMSRouterWithCapacity retorna um roteador de cache SMS com limite explícito de entradas.
+// Valores menores ou iguais a zero usam DefaultMaxSMSCacheEntries.
+func NewSMSRouterWithCapacity(redisAddr, kafkaAddr string, maxEntries int) *SMSRouter {
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxSMSCacheEntries
 	}
+	return &SMSRouter{
+		redisAddr:  redisAddr,
+		kafkaAddr:  kafkaAddr,
+		maxEntries: maxEntries,
+		cache:      make(map[string]string),
+		stop:       make(chan struct{}),
+	}
+}
+
+// Len retorna a quantidade atual de entradas em cache.
+func (r *SMSRouter) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.cache)
 }
 
 // Put caches a delivery record keyed by IMSI/MSISDN.
