@@ -622,14 +622,65 @@ theorem validateRlPolicySafetyC_sound
     have hS : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := scale_nat_pos
     exact (div_lt_one hS).mpr (Nat.cast_lt.mpr hdisc_nat)
 
+/-- Teorema de correção do validador de escopo Seam S2:
+    `validateProofScopeC scope = CODE_OK` implica `AacaProofScopeValid scope`. -/
+theorem validateProofScopeC_sound
+    (scope : AacaProofScope)
+    (h : validateProofScopeC scope = CODE_OK) :
+    AacaProofScopeValid scope := by
+  unfold validateProofScopeC at h
+  split_ifs at h with h1 h2 h3 h4
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · have hprop : hasNonWhitespaceChar scope.propertyId = true := by
+      cases hb : hasNonWhitespaceChar scope.propertyId
+      · exfalso; exact h1 (by simp [hb])
+      · rfl
+    have hne : scope.assumptions ≠ [] := by
+      intro hemp
+      exact h2 (by simp [hemp])
+    have hall_bool : scope.assumptions.all hasNonWhitespaceChar = true := by
+      cases hb : scope.assumptions.all hasNonWhitespaceChar
+      · exfalso; exact h3 (by simp [hb])
+      · rfl
+    have hall : ∀ a ∈ scope.assumptions, hasNonWhitespaceChar a = true :=
+      List.all_eq_true.mp hall_bool
+    have hhash : isValidArtifactHash scope.artifactHash = true := by
+      cases hb : isValidArtifactHash scope.artifactHash
+      · exfalso; exact h4 (by simp [hb])
+      · rfl
+    exact ⟨hprop, hne, hall, hhash⟩
+
+/-- Qualquer prova com `assumptions = []` é rejeitada com `CODE_ERR_AACA_UNSCOPED_PROOF`. -/
+theorem validateProofScopeC_rejects_empty_assumptions
+    (propertyId artifactHash : String) :
+    validateProofScopeC ⟨propertyId, [], artifactHash⟩ = CODE_ERR_AACA_UNSCOPED_PROOF := by
+  simp [validateProofScopeC]
+
 -- ============================================================================
 -- 10. VETORES DETERMINÍSTICOS CANÔNICOS PARA PARIDADE CROSS-REPO
 -- ============================================================================
 
+/-- Digest SHA-256 hexadecimal (64 dígitos minúsculos não-zero) canônico para testemunhas. -/
+def canonicalValidArtifactHash : String :=
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+/-- Digest SHA-256 composto apenas por zeros (inválido no contrato Seam S2). -/
+def canonicalZeroArtifactHash : String :=
+  "0000000000000000000000000000000000000000000000000000000000000000"
+
+/-- Escopo Seam S2 canônico válido utilizado pelas testemunhas e vetores determinísticos. -/
+def canonicalValidScope : AacaProofScope :=
+  { propertyId := "aaca.a_g8.neural_attn_rl.v1"
+    assumptions := ["bounded_spectral_norm", "simplex_softmax", "stochastic_kernel"]
+    artifactHash := canonicalValidArtifactHash }
+
 /-- Conjunto determinístico de vetores canônicos cobrindo todos os códigos `CODE_ERR_AACA_*`. -/
 def aacaGoldenVectors : List AacaGoldenVector :=
   [ { name := "valid_full_aaca_cert"
-      actualCode := validateAacaCertC
+      actualCode := validateAacaScopedCertC canonicalValidScope
         1_000_000 1_200_000 1_000_000 1_250_000
         100_000 900_000 900_000 1_000_000
         100_000 50_000 950_000 100_000
@@ -637,13 +688,31 @@ def aacaGoldenVectors : List AacaGoldenVector :=
         1
       expectedCode := CODE_OK }
   , { name := "reject_missing_vanilla_gap"
-      actualCode := validateAacaCertC
+      actualCode := validateAacaScopedCertC canonicalValidScope
         1_000_000 1_200_000 1_000_000 1_250_000
         100_000 900_000 900_000 1_000_000
         100_000 50_000 950_000 100_000
         1_000_000 800_000 950_000 850_000
         0
       expectedCode := CODE_ERR_AACA_VANILLA_GAP_MISSING }
+  , { name := "reject_unscoped_empty_assumptions"
+      actualCode := validateProofScopeC
+        { propertyId := "aaca.a_g8.neural_attn_rl.v1"
+          assumptions := []
+          artifactHash := canonicalValidArtifactHash }
+      expectedCode := CODE_ERR_AACA_UNSCOPED_PROOF }
+  , { name := "reject_unscoped_blank_property_id"
+      actualCode := validateProofScopeC
+        { propertyId := "   "
+          assumptions := ["bounded_spectral_norm"]
+          artifactHash := canonicalValidArtifactHash }
+      expectedCode := CODE_ERR_AACA_UNSCOPED_PROOF }
+  , { name := "reject_unscoped_zero_artifact_hash"
+      actualCode := validateProofScopeC
+        { propertyId := "aaca.a_g8.neural_attn_rl.v1"
+          assumptions := ["bounded_spectral_norm"]
+          artifactHash := canonicalZeroArtifactHash }
+      expectedCode := CODE_ERR_AACA_UNSCOPED_PROOF }
   , { name := "reject_vjp_bound_violation"
       actualCode := validateVjpCertC 1_500_000 1_200_000 1_000_000 1_000_000
       expectedCode := CODE_ERR_AACA_VJP_LIP }
@@ -670,6 +739,79 @@ theorem aacaGoldenVectors_all_match :
     aacaGoldenVectors.all (fun v => v.actualCode == v.expectedCode) = true := by
   decide
 
+-- ============================================================================
+-- 11. TESTEMUNHAS FECHADAS DE NÃO-VACUIDADE E CONTRAEXEMPLOS EXECUTÁVEIS
+-- ============================================================================
+
+/-- Testemunha fechada de não-vacuidade: certificado AACA completo com escopo Seam S2
+    válido e `has_vanilla_gap = 1` é aceito com `CODE_OK`. -/
+theorem aaca_valid_cert_witness :
+    validateAacaScopedCertC canonicalValidScope
+      1_000_000 1_200_000 1_000_000 1_250_000
+      100_000 900_000 900_000 1_000_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 850_000
+      1 = CODE_OK := by
+  decide
+
+/-- Contraexemplo executável (Seam S2): certificado com `assumptions = []`
+    é rejeitado em modo fail-closed com `CODE_ERR_AACA_UNSCOPED_PROOF` (`39`). -/
+theorem aaca_unscoped_empty_assumptions_counterexample :
+    validateAacaScopedCertC
+      { propertyId := "aaca.a_g8.neural_attn_rl.v1"
+        assumptions := []
+        artifactHash := canonicalValidArtifactHash }
+      1_000_000 1_200_000 1_000_000 1_250_000
+      100_000 900_000 900_000 1_000_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 850_000
+      1 = CODE_ERR_AACA_UNSCOPED_PROOF := by
+  decide
+
+/-- Contraexemplo executável (AACA-I5): omissão de `vanilla_gap` (`has_vanilla_gap = 0`)
+    é rejeitada em modo fail-closed com `CODE_ERR_AACA_VANILLA_GAP_MISSING` (`38`). -/
+theorem aaca_missing_vanilla_gap_counterexample :
+    validateAacaScopedCertC canonicalValidScope
+      1_000_000 1_200_000 1_000_000 1_250_000
+      100_000 900_000 900_000 1_000_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 850_000
+      0 = CODE_ERR_AACA_VANILLA_GAP_MISSING := by
+  decide
+
+/-- Contraexemplo executável (TorchLean VJP): violação da cota da regra da cadeia
+    é rejeitada com `CODE_ERR_AACA_VJP_LIP` (`33`). -/
+theorem aaca_vjp_violation_counterexample :
+    validateAacaScopedCertC canonicalValidScope
+      1_500_000 1_200_000 1_000_000 1_000_000
+      100_000 900_000 900_000 1_000_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 850_000
+      1 = CODE_ERR_AACA_VJP_LIP := by
+  decide
+
+/-- Contraexemplo executável (Atenção): pesos fora do simplex (`990_000 != 1_000_000`)
+    são rejeitados com `CODE_ERR_AACA_ATTN_SIMPLEX` (`34`). -/
+theorem aaca_attention_simplex_counterexample :
+    validateAacaScopedCertC canonicalValidScope
+      1_000_000 1_200_000 1_000_000 1_250_000
+      100_000 900_000 900_000 990_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 850_000
+      1 = CODE_ERR_AACA_ATTN_SIMPLEX := by
+  decide
+
+/-- Contraexemplo executável (RL): segurança esperada abaixo do piso (`750_000 < 800_000`)
+    é rejeitada com `CODE_ERR_AACA_RL_SAFETY_FLOOR` (`37`). -/
+theorem aaca_rl_safety_floor_counterexample :
+    validateAacaScopedCertC canonicalValidScope
+      1_000_000 1_200_000 1_000_000 1_250_000
+      100_000 900_000 900_000 1_000_000
+      100_000 50_000 950_000 100_000
+      1_000_000 800_000 950_000 750_000
+      1 = CODE_ERR_AACA_RL_SAFETY_FLOOR := by
+  decide
+
 #check @vjp_chain_rule_preservation
 #check @vjp_two_stage_composition
 #check @attention_convex_envelope_preservation
@@ -679,6 +821,14 @@ theorem aacaGoldenVectors_all_match :
 #check @validateVjpCertC_sound
 #check @validateAttentionEnvelopeC_sound
 #check @validateRlPolicySafetyC_sound
+#check @validateProofScopeC_sound
+#check @validateProofScopeC_rejects_empty_assumptions
 #check @aacaGoldenVectors_all_match
+#check @aaca_valid_cert_witness
+#check @aaca_unscoped_empty_assumptions_counterexample
+#check @aaca_missing_vanilla_gap_counterexample
+#check @aaca_vjp_violation_counterexample
+#check @aaca_attention_simplex_counterexample
+#check @aaca_rl_safety_floor_counterexample
 
 end AacaFormalVerification
