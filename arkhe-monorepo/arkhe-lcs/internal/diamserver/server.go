@@ -22,7 +22,10 @@ import (
 	"arkhe-lcs/pkg/throttle"
 )
 
-const diamResultNoCommonSecurity uint32 = 5010
+const (
+	diamResultNoCommonSecurity uint32 = 5010
+	defaultUDMTimeout                 = 10 * time.Second
+)
 
 // Handler resolves subscriber data through a udm.Client.
 type Handler struct {
@@ -33,6 +36,9 @@ type Handler struct {
 	Realm        string
 	AllowedPeers map[string]struct{}
 	RequireMTLS  bool
+	// UDMTimeout limita o tempo máximo das chamadas ao udm.Client em handleULR e
+	// handleAIR. Valores não positivos usam defaultUDMTimeout.
+	UDMTimeout time.Duration
 
 	mu     sync.Mutex
 	tps    map[net.Addr]*meter
@@ -56,8 +62,16 @@ func NewHandler(client udm.Client, rb *ring.Buffer, capacity float64, origin, re
 		Realm:        realm,
 		AllowedPeers: make(map[string]struct{}),
 		RequireMTLS:  true,
+		UDMTimeout:   defaultUDMTimeout,
 		tps:          make(map[net.Addr]*meter),
 	}
+}
+
+func (h *Handler) udmTimeout() time.Duration {
+	if h.UDMTimeout > 0 {
+		return h.UDMTimeout
+	}
+	return defaultUDMTimeout
 }
 
 // SetPeerAuth configures the explicit Diameter peer allowlist and whether
@@ -79,6 +93,8 @@ func (h *Handler) Served() int64 { return h.served.Load() }
 
 // Serve accepts a single Diameter peer connection and answers commands.
 func (h *Handler) Serve(conn net.Conn) {
+	peerAddr := conn.RemoteAddr()
+	defer h.evictPeer(peerAddr)
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
 
@@ -188,7 +204,7 @@ func certMatchesIdentity(cert *x509.Certificate, identity string) bool {
 
 func (h *Handler) dispatch(conn net.Conn, m *diameter.Message) {
 	h.served.Add(1)
-	h.meter(conn.RemoteAddr()).inc()
+	h.recordHit(conn.RemoteAddr())
 
 	switch {
 	case m.Header.CommandCode == diameter.CmdDeviceWatchdog && m.Header.IsRequest():
@@ -212,7 +228,9 @@ func (h *Handler) handleULR(conn net.Conn, m *diameter.Message) {
 	}
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "ULR", IMSI: imsi})
 
-	sd, err := h.Client.GetSubscriberData(context.Background(), imsi)
+	ctx, cancel := context.WithTimeout(context.Background(), h.udmTimeout())
+	defer cancel()
+	sd, err := h.Client.GetSubscriberData(ctx, imsi)
 	rc := uint32(5001) // DIAMETER_ERROR_USER_UNKNOWN
 	msisdn := ""
 	if err == nil {
@@ -245,7 +263,9 @@ func (h *Handler) handleAIR(conn net.Conn, m *diameter.Message) {
 	snName := m.GetString(1465) // Serving-Network
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "AIR", IMSI: imsi})
 
-	vecs, err := h.Client.AuthenticationInformation(context.Background(), imsi, snName, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), h.udmTimeout())
+	defer cancel()
+	vecs, err := h.Client.AuthenticationInformation(ctx, imsi, snName, 1)
 	rc := uint32(5001)
 	var autn, xres, randv string
 	if err == nil && len(vecs) > 0 {
@@ -303,15 +323,27 @@ func (h *Handler) write(conn net.Conn, m *diameter.Message) {
 	_, _ = conn.Write(b)
 }
 
-func (h *Handler) meter(addr net.Addr) *meter {
+func (h *Handler) recordHit(addr net.Addr) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.tps == nil {
+		h.tps = make(map[net.Addr]*meter)
+	}
 	m, ok := h.tps[addr]
 	if !ok {
 		m = &meter{t: time.Now()}
 		h.tps[addr] = m
 	}
-	return m
+	m.inc()
+}
+
+func (h *Handler) evictPeer(addr net.Addr) {
+	if addr == nil {
+		return
+	}
+	h.mu.Lock()
+	delete(h.tps, addr)
+	h.mu.Unlock()
 }
 
 func (m *meter) inc() {

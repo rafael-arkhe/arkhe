@@ -631,6 +631,7 @@ export function TrustRootDrawer({
         onClick={onClose}
       />
       <div
+        id="trust-root-drawer"
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
@@ -939,6 +940,7 @@ export function TrustRootDrawer({
 
                     {isInspected && (
                       <div
+                        id={`trust-root-readonly-viewer-${preset.id}`}
                         className="ovb-drawer-readonly"
                         data-testid={`trust-root-readonly-viewer-${preset.id}`}
                       >
@@ -974,6 +976,9 @@ export function TrustRootDrawer({
                           className="ovb-drawer-card__link-btn"
                           data-testid={`trust-root-inspect-${preset.id}`}
                           aria-expanded={isInspected}
+                          aria-controls={
+                            isInspected ? `trust-root-readonly-viewer-${preset.id}` : undefined
+                          }
                           onClick={() =>
                             setInspectedPresetId((prev) => (prev === preset.id ? null : preset.id))
                           }
