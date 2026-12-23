@@ -1637,4 +1637,67 @@ describe('check-bundle-budget.mjs CI gate', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('fails validateLhciContract when @lhci/cli is missing or unpinned in devDependencies', async () => {
+    const scriptUrl = pathToFileURL(
+      path.resolve(import.meta.dirname, '../../scripts/check-bundle-budget.mjs'),
+    ).href;
+    const mod = (await import(/* @vite-ignore */ scriptUrl)) as {
+      validateLhciContract: (rootDir?: string) => string[];
+    };
+    const fakeRoot = mkdtempSync(path.join(os.tmpdir(), 'arkhe-lhci-contract-'));
+    try {
+      writeFileSync(
+        path.join(fakeRoot, 'lighthouserc.json'),
+        JSON.stringify({
+          ci: {
+            collect: { staticDistDir: './dist-app' },
+            assert: {
+              assertions: {
+                'largest-contentful-paint': ['error', { maxNumericValue: 2500 }],
+                'cumulative-layout-shift': ['error', { maxNumericValue: 0.1 }],
+                'max-potential-fid': ['error', { maxNumericValue: 200 }],
+                'categories:seo': ['error', { minScore: 0.9 }],
+              },
+            },
+          },
+        }),
+        'utf8',
+      );
+
+      writeFileSync(
+        path.join(fakeRoot, 'package.json'),
+        JSON.stringify({
+          scripts: { 'check:lhci': 'lhci autorun --config=./lighthouserc.json' },
+          devDependencies: {},
+        }),
+        'utf8',
+      );
+      const missingDepErrors = mod.validateLhciContract(fakeRoot);
+      expect(missingDepErrors.some((err) => err.includes('@lhci/cli'))).toBe(true);
+
+      writeFileSync(
+        path.join(fakeRoot, 'package.json'),
+        JSON.stringify({
+          scripts: { 'check:lhci': 'lhci autorun --config=./lighthouserc.json' },
+          devDependencies: { '@lhci/cli': '^0.18.0' },
+        }),
+        'utf8',
+      );
+      const unpinnedDepErrors = mod.validateLhciContract(fakeRoot);
+      expect(unpinnedDepErrors.some((err) => err.includes('@lhci/cli'))).toBe(true);
+
+      writeFileSync(
+        path.join(fakeRoot, 'package.json'),
+        JSON.stringify({
+          scripts: { 'check:lhci': 'lhci autorun --config=./lighthouserc.json' },
+          devDependencies: { '@lhci/cli': '0.18.0' },
+        }),
+        'utf8',
+      );
+      expect(mod.validateLhciContract(fakeRoot)).toEqual([]);
+    } finally {
+      rmSync(fakeRoot, { recursive: true, force: true });
+    }
+  });
 });
