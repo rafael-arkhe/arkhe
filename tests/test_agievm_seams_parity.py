@@ -138,6 +138,14 @@ def _write_synthetic_arkhe_chain(
         '    bytes32 public constant RECOVERY_ACTIVATE_POLICY_EPOCH = keccak256("ACTIVATE_POLICY_EPOCH");\n'
         '    bytes32 public constant RECOVERY_SET_MODEL_ALLOWED = keccak256("SET_MODEL_ALLOWED");\n'
         '    bytes32 public constant RECOVERY_SET_HEARTBEAT_RELAYER = keccak256("SET_HEARTBEAT_RELAYER");\n'
+        '    bytes32 public constant RECOVERY_SET_WINDOW_CONFIG = keccak256("SET_WINDOW_CONFIG");\n'
+        '    bytes32 public constant RECOVERY_SET_MODEL_WINDOW_BUDGET = keccak256("SET_MODEL_WINDOW_BUDGET");\n'
+        '    bytes32 public constant RECOVERY_SET_DEFAULT_MAX_GAS = keccak256("SET_DEFAULT_MAX_GAS");\n'
+        '    bytes32 public constant RECOVERY_SET_MODEL_MAX_GAS = keccak256("SET_MODEL_MAX_GAS");\n'
+        '    bytes32 public constant RECOVERY_SET_STRICT_CONSENT_REGISTRY = keccak256("SET_STRICT_CONSENT_REGISTRY");\n'
+        '    bytes32 public constant RECOVERY_SET_PROHIBITED_PII_SCOPE = keccak256("SET_PROHIBITED_PII_SCOPE");\n'
+        '    bytes32 public constant RECOVERY_REGISTER_CONSENT_SCOPE = keccak256("REGISTER_CONSENT_SCOPE");\n'
+        '    bytes32 public constant RECOVERY_SET_CONSENT_SCOPE = keccak256("SET_CONSENT_SCOPE");\n'
         "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
         "        if (!triumvirateConfigured) {\n"
         "            _checkAdmin();\n"
@@ -164,6 +172,30 @@ def _write_synthetic_arkhe_chain(
         "    }\n"
         "    function setHeartbeatRelayer(address relayer) external {\n"
         "        _authorizeAdminOrQuorum(RECOVERY_SET_HEARTBEAT_RELAYER, keccak256(abi.encode(relayer)));\n"
+        "    }\n"
+        "    function setWindowConfig(uint64 windowDuration_, uint256 defaultWindowBudget_) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_WINDOW_CONFIG, keccak256(abi.encode(windowDuration_, defaultWindowBudget_)));\n"
+        "    }\n"
+        "    function setModelWindowBudget(bytes32 modelId, uint256 budget) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_WINDOW_BUDGET, keccak256(abi.encode(modelId, budget)));\n"
+        "    }\n"
+        "    function setDefaultMaxGas(uint256 maxGas) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_DEFAULT_MAX_GAS, keccak256(abi.encode(maxGas)));\n"
+        "    }\n"
+        "    function setModelMaxGas(bytes32 modelId, uint256 maxGas) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_MAX_GAS, keccak256(abi.encode(modelId, maxGas)));\n"
+        "    }\n"
+        "    function setStrictConsentRegistry(bool enabled) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_STRICT_CONSENT_REGISTRY, keccak256(abi.encode(enabled)));\n"
+        "    }\n"
+        "    function setProhibitedPiiScope(bytes32 scope, bool prohibited) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_SET_PROHIBITED_PII_SCOPE, keccak256(abi.encode(scope, prohibited)));\n"
+        "    }\n"
+        "    function registerConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external {\n"
+        "        _authorizeAdminOrQuorum(RECOVERY_REGISTER_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
+        "    }\n"
+        "    function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {\n"
+        "        _consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
         "    }\n"
         "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
         "        if (account == address(0)) return false;\n"
@@ -607,6 +639,14 @@ class TestAgievmSeamsParity(unittest.TestCase):
                 '    bytes32 public constant RECOVERY_ACTIVATE_POLICY_EPOCH = keccak256("ACTIVATE_POLICY_EPOCH");\n'
                 '    bytes32 public constant RECOVERY_SET_MODEL_ALLOWED = keccak256("SET_MODEL_ALLOWED");\n'
                 '    bytes32 public constant RECOVERY_SET_HEARTBEAT_RELAYER = keccak256("SET_HEARTBEAT_RELAYER");\n'
+                '    bytes32 public constant RECOVERY_SET_WINDOW_CONFIG = keccak256("SET_WINDOW_CONFIG");\n'
+                '    bytes32 public constant RECOVERY_SET_MODEL_WINDOW_BUDGET = keccak256("SET_MODEL_WINDOW_BUDGET");\n'
+                '    bytes32 public constant RECOVERY_SET_DEFAULT_MAX_GAS = keccak256("SET_DEFAULT_MAX_GAS");\n'
+                '    bytes32 public constant RECOVERY_SET_MODEL_MAX_GAS = keccak256("SET_MODEL_MAX_GAS");\n'
+                '    bytes32 public constant RECOVERY_SET_STRICT_CONSENT_REGISTRY = keccak256("SET_STRICT_CONSENT_REGISTRY");\n'
+                '    bytes32 public constant RECOVERY_SET_PROHIBITED_PII_SCOPE = keccak256("SET_PROHIBITED_PII_SCOPE");\n'
+                '    bytes32 public constant RECOVERY_REGISTER_CONSENT_SCOPE = keccak256("REGISTER_CONSENT_SCOPE");\n'
+                '    bytes32 public constant RECOVERY_SET_CONSENT_SCOPE = keccak256("SET_CONSENT_SCOPE");\n'
                 "    function _authorizeAdminOrQuorum(bytes32 actionType, bytes32 targetId) private {\n"
                 "        if (!triumvirateConfigured) {\n"
                 "            _checkAdmin();\n"
@@ -633,6 +673,30 @@ class TestAgievmSeamsParity(unittest.TestCase):
                 "    }\n"
                 "    function setHeartbeatRelayer(address relayer) external {\n"
                 "        _authorizeAdminOrQuorum(RECOVERY_SET_HEARTBEAT_RELAYER, keccak256(abi.encode(relayer)));\n"
+                "    }\n"
+                "    function setWindowConfig(uint64 windowDuration_, uint256 defaultWindowBudget_) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_WINDOW_CONFIG, keccak256(abi.encode(windowDuration_, defaultWindowBudget_)));\n"
+                "    }\n"
+                "    function setModelWindowBudget(bytes32 modelId, uint256 budget) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_WINDOW_BUDGET, keccak256(abi.encode(modelId, budget)));\n"
+                "    }\n"
+                "    function setDefaultMaxGas(uint256 maxGas) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_DEFAULT_MAX_GAS, keccak256(abi.encode(maxGas)));\n"
+                "    }\n"
+                "    function setModelMaxGas(bytes32 modelId, uint256 maxGas) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_MODEL_MAX_GAS, keccak256(abi.encode(modelId, maxGas)));\n"
+                "    }\n"
+                "    function setStrictConsentRegistry(bool enabled) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_STRICT_CONSENT_REGISTRY, keccak256(abi.encode(enabled)));\n"
+                "    }\n"
+                "    function setProhibitedPiiScope(bytes32 scope, bool prohibited) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_SET_PROHIBITED_PII_SCOPE, keccak256(abi.encode(scope, prohibited)));\n"
+                "    }\n"
+                "    function registerConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external {\n"
+                "        _authorizeAdminOrQuorum(RECOVERY_REGISTER_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
+                "    }\n"
+                "    function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {\n"
+                "        _consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
                 "    }\n"
                 "    function canPerformContainment(address account, ContainmentDomain domain) public view returns (bool) {\n"
                 "        if (account == address(0)) return false;\n"
@@ -1421,6 +1485,51 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "setHeartbeatRelayer",
                 ),
                 (
+                    "  | setWindowConfig\n",
+                    "",
+                    "setWindowConfig",
+                ),
+                (
+                    "  | setModelWindowBudget\n",
+                    "",
+                    "setModelWindowBudget",
+                ),
+                (
+                    "  | setDefaultMaxGas\n",
+                    "",
+                    "setDefaultMaxGas",
+                ),
+                (
+                    "  | setModelMaxGas\n",
+                    "",
+                    "setModelMaxGas",
+                ),
+                (
+                    "  | setStrictConsentRegistry\n",
+                    "",
+                    "setStrictConsentRegistry",
+                ),
+                (
+                    "  | setProhibitedPiiScope\n",
+                    "",
+                    "setProhibitedPiiScope",
+                ),
+                (
+                    "  | registerConsentScope\n",
+                    "",
+                    "registerConsentScope",
+                ),
+                (
+                    "  | grantConsentScope\n",
+                    "",
+                    "grantConsentScope",
+                ),
+                (
+                    "def SafetyPlane.authorizeStrictWardenQuorum",
+                    "def SafetyPlane.authorizeStrictWardenQuorumRemoved",
+                    "authorizeStrictWardenQuorum",
+                ),
+                (
                     "def CriticalGovernanceAction.recoveryActionConstant",
                     "def CriticalGovernanceAction.recoveryActionConstantRemoved",
                     "recoveryActionConstant",
@@ -1444,6 +1553,21 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected",
                     "theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected_removed",
                     "criticalAction_post_bootstrap_subquorum_rejected",
+                ),
+                (
+                    "theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum",
+                    "theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum_removed",
+                    "grantConsentScope_requires_strict_warden_quorum",
+                ),
+                (
+                    "theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin",
+                    "theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin_removed",
+                    "grantConsentScope_rejects_pre_bootstrap_admin",
+                ),
+                (
+                    "theorem SafetyPlane.grantConsentScope_subquorum_rejected",
+                    "theorem SafetyPlane.grantConsentScope_subquorum_rejected_removed",
+                    "grantConsentScope_subquorum_rejected",
                 ),
             )
             for target, replacement, expected_err in l7_lean_mutations:
@@ -1508,7 +1632,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
                     manifest.write_text(original_manifest_text, encoding="utf-8")
 
-            # 6. Reverter qualquer uma das 6 mutações críticas para `onlyAdmin` ou remover sua constante `RECOVERY_*` deve falhar com rc=1.
+            # 6. Reverter qualquer uma das 13 mutações críticas para `onlyAdmin` ou remover sua constante `RECOVERY_*` deve falhar com rc=1.
             critical_mutations = (
                 ("setActiveEnvelopeDigest", "RECOVERY_SET_ACTIVE_ENVELOPE_DIGEST"),
                 ("setAuthorizedAttendant", "RECOVERY_SET_AUTHORIZED_ATTENDANT"),
@@ -1516,6 +1640,13 @@ class TestAgievmSeamsParity(unittest.TestCase):
                 ("activatePolicyEpoch", "RECOVERY_ACTIVATE_POLICY_EPOCH"),
                 ("setModelAllowed", "RECOVERY_SET_MODEL_ALLOWED"),
                 ("setHeartbeatRelayer", "RECOVERY_SET_HEARTBEAT_RELAYER"),
+                ("setWindowConfig", "RECOVERY_SET_WINDOW_CONFIG"),
+                ("setModelWindowBudget", "RECOVERY_SET_MODEL_WINDOW_BUDGET"),
+                ("setDefaultMaxGas", "RECOVERY_SET_DEFAULT_MAX_GAS"),
+                ("setModelMaxGas", "RECOVERY_SET_MODEL_MAX_GAS"),
+                ("setStrictConsentRegistry", "RECOVERY_SET_STRICT_CONSENT_REGISTRY"),
+                ("setProhibitedPiiScope", "RECOVERY_SET_PROHIBITED_PII_SCOPE"),
+                ("registerConsentScope", "RECOVERY_REGISTER_CONSENT_SCOPE"),
             )
             for fn_name, recovery_const in critical_mutations:
                 with self.subTest(reverted_to_only_admin=fn_name):
@@ -1556,6 +1687,53 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     )
                     self.assertEqual(proc_const.returncode, 1)
                     self.assertIn(recovery_const, proc_const.stderr)
+                    sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
+                    manifest.write_text(original_manifest_text, encoding="utf-8")
+
+            # 7. Qualquer regressão em `grantConsentScope` (`onlyAdmin`, ausência de `onlyWarden`,
+            #    enfraquecimento para `_authorizeAdminOrQuorum` ou remoção de `_consumeRecoveryQuorum`/constante)
+            #    deve falhar com rc=1.
+            grant_mutations = (
+                (
+                    "grant_reverted_to_only_admin",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {\n"
+                    "        _consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));\n"
+                    "    }",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyAdmin {\n"
+                    "        // reverted to onlyAdmin\n"
+                    "    }",
+                    "grantConsentScope",
+                ),
+                (
+                    "grant_missing_only_warden",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external onlyWarden {",
+                    "function grantConsentScope(bytes32 scope, bool allowsPii, uint64 expiresAt, bytes32 purposeHash) external {",
+                    "onlyWarden",
+                ),
+                (
+                    "grant_weakened_to_admin_or_quorum",
+                    "_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "_authorizeAdminOrQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "_consumeRecoveryQuorum",
+                ),
+                (
+                    "grant_missing_recovery_constant",
+                    "constant RECOVERY_SET_CONSENT_SCOPE =",
+                    "constant RECOVERY_SET_CONSENT_SCOPE_REMOVED =",
+                    "RECOVERY_SET_CONSENT_SCOPE",
+                ),
+            )
+            for label, target, replacement, expected_err in grant_mutations:
+                with self.subTest(grant_consent_scope_mutation=label):
+                    mutated_sol = original_sp_sol.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated_sol, original_sp_sol)
+                    sp_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    _sync_synthetic_manifest_sources(manifest, chain_dir)
+                    proc_grant = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_grant.returncode, 1)
+                    self.assertIn(expected_err, proc_grant.stderr)
                     sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
                     manifest.write_text(original_manifest_text, encoding="utf-8")
 
