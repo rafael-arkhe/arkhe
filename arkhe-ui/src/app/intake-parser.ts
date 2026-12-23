@@ -56,7 +56,7 @@ function isAttestationObject(value: unknown): value is Record<string, unknown> {
   return ATTESTATION_KEYS.some((key) => key in value);
 }
 
-/** Formata o tamanho do ficheiro em KB ou MB para apresentação compacta. */
+/** Formata o tamanho do arquivo em KB ou MB para apresentação compacta. */
 export function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

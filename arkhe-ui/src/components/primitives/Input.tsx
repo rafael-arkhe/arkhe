@@ -39,7 +39,7 @@ export type InputProps = Omit<React.ComponentPropsWithRef<'input'>, 'size'> &
   VariantProps<typeof inputVariants>;
 
 /**
- * `Input` é o controlo nu. O rótulo acessível tem de vir do consumidor:
+ * `Input` é o controle nu. O rótulo acessível tem de vir do consumidor:
  * ou um `<label htmlFor>` visível, ou `aria-label`. O componente não
  * inventa um nome acessível — inventá-lo produziria um nome enganador.
  */
