@@ -1525,14 +1525,14 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "grantConsentScope",
                 ),
                 (
-                    "def SafetyPlane.authorizeStrictWardenQuorum",
-                    "def SafetyPlane.authorizeStrictWardenQuorumRemoved",
-                    "authorizeStrictWardenQuorum",
-                ),
-                (
                     "def CriticalGovernanceAction.recoveryActionConstant",
                     "def CriticalGovernanceAction.recoveryActionConstantRemoved",
                     "recoveryActionConstant",
+                ),
+                (
+                    "def SafetyPlane.authorizeStrictWardenQuorum",
+                    "def SafetyPlane.authorizeStrictWardenQuorumRemoved",
+                    "authorizeStrictWardenQuorum",
                 ),
                 (
                     "def SafetyPlane.canExecuteCriticalAction",
@@ -1558,6 +1558,11 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum",
                     "theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum_removed",
                     "grantConsentScope_requires_strict_warden_quorum",
+                ),
+                (
+                    "theorem SafetyPlane.grantConsentScope_rejects_unilateral_admin",
+                    "theorem SafetyPlane.grantConsentScope_rejects_unilateral_admin_removed",
+                    "grantConsentScope_rejects_unilateral_admin",
                 ),
                 (
                     "theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin",
@@ -1714,6 +1719,12 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "grant_weakened_to_admin_or_quorum",
                     "_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
                     "_authorizeAdminOrQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "_consumeRecoveryQuorum",
+                ),
+                (
+                    "grant_missing_consume_quorum",
+                    "_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, keccak256(abi.encode(scope, allowsPii, expiresAt, purposeHash)));",
+                    "// removed _consumeRecoveryQuorum",
                     "_consumeRecoveryQuorum",
                 ),
                 (

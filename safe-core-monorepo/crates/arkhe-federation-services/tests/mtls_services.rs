@@ -249,6 +249,32 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     assert!(logical_clock_lt(proposal_clock, vote_clock));
 
     let commit_clock = advance_logical_clock(Some(vote_clock), Some(&coordinator_clock), "commit");
+    let mut cert_missing_binding = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock.clone()),
+        votes: vec![vote.clone()],
+        canonical_digest: vec![],
+        workload_identity: None,
+    };
+    cert_missing_binding.canonical_digest =
+        canonical_commit_certificate_digest(&cert_missing_binding).to_vec();
+    let missing_binding_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_missing_binding),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing_binding_err.code(), tonic::Code::FailedPrecondition);
+    assert!(missing_binding_err
+        .message()
+        .contains("WorkloadIdentityBinding"));
+
     let mut cert = CommitCertificate {
         protocol_version: PROTOCOL_VERSION.into(),
         round: 1,
@@ -260,7 +286,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         votes: vec![vote],
         canonical_digest: vec![],
         workload_identity: Some(WorkloadIdentityBinding {
-            workload_id: "arkhe-verifier:test-node".into(),
+            workload_id: "arkhe-verifier:test-local".into(),
             binary_sha256: vec![0x11; 32],
             trusted_base_manifest_digest: vec![0x22; 32],
             compiler_version: "rustc-1.100.1".into(),
@@ -268,21 +294,6 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     };
     let cert_digest = canonical_commit_certificate_digest(&cert).to_vec();
     cert.canonical_digest = cert_digest.clone();
-
-    // Fail-closed: CommitCertificate without WorkloadIdentityBinding must be rejected.
-    let mut cert_missing_wl = cert.clone();
-    cert_missing_wl.workload_identity = None;
-    cert_missing_wl.canonical_digest =
-        canonical_commit_certificate_digest(&cert_missing_wl).to_vec();
-    let missing_wl_err = ver_client
-        .commit_verdict(CommitVerdictRequest {
-            protocol_version: PROTOCOL_VERSION.into(),
-            certificate: Some(cert_missing_wl),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(missing_wl_err.code(), tonic::Code::FailedPrecondition);
-    assert!(missing_wl_err.message().contains("WorkloadIdentityBinding"));
 
     let commit_resp = ver_client
         .commit_verdict(CommitVerdictRequest {
@@ -756,9 +767,9 @@ async fn mtls_evidence_anchor_enforces_multi_hub_quorum() {
             signer_public_key: vec![],
             signature: vec![],
             workload_identity: Some(WorkloadIdentityBinding {
-                workload_id: format!("arkhe-hub:{hub_id}"),
-                binary_sha256: vec![0x33; 32],
-                trusted_base_manifest_digest: vec![0x44; 32],
+                workload_id: format!("arkhe-verifier:{hub_id}"),
+                binary_sha256: vec![0x11; 32],
+                trusted_base_manifest_digest: vec![0x22; 32],
                 compiler_version: "rustc-1.100.1".into(),
             }),
         };
@@ -768,6 +779,9 @@ async fn mtls_evidence_anchor_enforces_multi_hub_quorum() {
 
     let att1 = make_att("hub-1", "us-east-1", &hub1_key);
     let att2 = make_att("hub-2", "eu-west-1", &hub2_key);
+    let mut att2_missing_binding = att2.clone();
+    att2_missing_binding.workload_identity = None;
+    sign_attestation(&mut att2_missing_binding, &hub2_key);
 
     let anc_ch = connect_mtls_channel(
         &format!("https://{anc_addr}"),
@@ -792,21 +806,18 @@ async fn mtls_evidence_anchor_enforces_multi_hub_quorum() {
     assert_eq!(err_single.code(), tonic::Code::FailedPrecondition);
     assert!(err_single.message().contains("QUORUM_NOT_MET"));
 
-    // Attestation missing WorkloadIdentityBinding must be ignored fail-closed -> QUORUM_NOT_MET.
-    let mut att2_missing_wl = att2.clone();
-    att2_missing_wl.workload_identity = None;
-    sign_attestation(&mut att2_missing_wl, &hub2_key);
-    let err_missing_wl = anc_client
+    // Attestation missing WorkloadIdentityBinding must be rejected fail-closed by verify_attestation.
+    let err_missing_binding = anc_client
         .anchor_receipt(AnchorReceiptRequest {
             protocol_version: PROTOCOL_VERSION.into(),
             envelope: Some(env.clone()),
             receipt: Some(rcpt.clone()),
-            attestations: vec![att1.clone(), att2_missing_wl],
+            attestations: vec![att1.clone(), att2_missing_binding],
         })
         .await
         .unwrap_err();
-    assert_eq!(err_missing_wl.code(), tonic::Code::FailedPrecondition);
-    assert!(err_missing_wl.message().contains("QUORUM_NOT_MET"));
+    assert_eq!(err_missing_binding.code(), tonic::Code::FailedPrecondition);
+    assert!(err_missing_binding.message().contains("QUORUM_NOT_MET"));
 
     // 2 distinct trusted hub attestations satisfy 2-of-3 quorum and succeed.
     let resp = anc_client

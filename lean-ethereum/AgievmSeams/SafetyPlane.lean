@@ -706,6 +706,16 @@ theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum
     simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
       Bool.and_eq_true, decide_eq_true_eq, h_warden, h_quorum]
 
+/-- `grantConsentScope` rejeita `admin` unilateral que não pertence ao `Warden Triumvirate`,
+    mesmo antes do bootstrap (`triumvirateConfigured = false`). -/
+theorem SafetyPlane.grantConsentScope_rejects_unilateral_admin
+    (sp : SafetyPlane)
+    (approvals : Nat)
+    (h_admin_not_warden : sp.isWarden sp.admin = false) :
+    sp.canExecuteCriticalAction .grantConsentScope sp.admin approvals = false := by
+  simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+    h_admin_not_warden]
+
 /-- Antes do bootstrap (`triumvirateConfigured = false`), `grantConsentScope` rejeita até `admin`
     unilateral, preservando quórum estrito fail-closed sem fallback administrativo. -/
 theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin
@@ -943,7 +953,9 @@ example :
       "RECOVERY_REGISTER_CONSENT_SCOPE" := by
   decide
 
+-- Testemunha executável L7: quórum estrito (`onlyWarden` + `_consumeRecoveryQuorum`) em `grantConsentScope`
 example :
+    sampleL7Plane.authorizeStrictWardenQuorum "admin-0" 2 = false ∧
     sampleL7Plane.canExecuteCriticalAction .grantConsentScope "admin-0" 2 = false ∧
     ({ sampleL7Plane with triumvirateConfigured := false }).canExecuteCriticalAction
       .grantConsentScope "admin-0" 2 = false ∧
