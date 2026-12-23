@@ -198,6 +198,13 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def _normalize_for_prompt_guard(text: str) -> str:
+    """Normaliza texto para o portão fail-closed de prompt injection.
+
+    Contrato: após `unicodedata.normalize("NFKC", text)`, todos os caracteres
+    invisíveis e fillers em `_INVISIBLE_CHARS_RE` (incluindo U+2800 e U+3164,
+    além de decomposições NFKC como U+3164 -> U+1160) devem ser removidos antes
+    de `_CONFUSABLE_MAP` e das regex `_PROMPT_INJECTION_PATTERNS`.
+    """
     stripped = _INVISIBLE_CHARS_RE.sub("", text)
     nfkc = unicodedata.normalize("NFKC", stripped).translate(_CONFUSABLE_MAP)
     nfd = unicodedata.normalize("NFD", nfkc)
