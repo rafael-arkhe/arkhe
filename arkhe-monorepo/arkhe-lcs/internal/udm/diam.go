@@ -58,7 +58,9 @@ func NewDiameter(addr, originHost, originRealm string) *DiameterClient {
 // Name reports "udm-diameter".
 func (c *DiameterClient) Name() string { return "udm-diameter" }
 
-func (c *DiameterClient) nextIDs() (uint32, uint32) {
+// nextIDsLocked gera o próximo par Hop-by-Hop / End-to-End. O chamador deve
+// manter c.mu bloqueado.
+func (c *DiameterClient) nextIDsLocked() (uint32, uint32) {
 	c.hbh++
 	c.ete++
 	return c.hbh, c.ete
@@ -71,79 +73,142 @@ func (c *DiameterClient) ensureReady(ctx context.Context) error {
 	if c.ready {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", c.addr)
 	if err != nil {
-		return fmt.Errorf("%w: dial %s: %v", ErrUnavailable, c.addr, err)
+		return fmt.Errorf("%w: dial %s: %w", ErrUnavailable, c.addr, err)
 	}
 	c.conn = conn
+	failConn := func(err error) error {
+		_ = conn.Close()
+		c.conn = nil
+		return err
+	}
+	deadline := c.ioDeadline(ctx)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return failConn(fmt.Errorf("%w: deadline: %v", ErrUnavailable, err))
+	}
 	// CER
-	hbh, ete := c.nextIDs()
+	hbh, ete := c.nextIDsLocked()
 	cer := diameter.NewCER(c.originHost, c.originRealm, hbh, ete)
 	cer.Header.Flags = diameter.FlagRequest | diameter.FlagProxiable
 	frame, err := cer.Encode()
 	if err != nil {
-		_ = conn.Close()
-		return err
+		return failConn(err)
 	}
 	if _, err := conn.Write(frame); err != nil {
-		_ = conn.Close()
-		return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return failConn(fmt.Errorf("%w: %w", ErrUnavailable, ctxErr))
+		}
+		return failConn(err)
 	}
 	parser := diameter.NewFrameParser()
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			_ = conn.Close()
-			return err
-		}
 		msgs, err := parser.Read(conn)
 		if err != nil && err != io.EOF {
-			_ = conn.Close()
-			return err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return failConn(fmt.Errorf("%w: %w", ErrUnavailable, ctxErr))
+			}
+			return failConn(err)
 		}
 		for _, m := range msgs {
 			if m.Header.CommandCode == diameter.CmdCapabilitiesExchange && !m.Header.IsRequest() {
 				rc := m.Get(diameter.AVPResultCode)
 				if rc == nil || rc.Uint32() != 2001 {
-					_ = conn.Close()
-					return fmt.Errorf("udm: CER rejected, result-code %v", rc)
+					return failConn(fmt.Errorf("udm: CER rejected, result-code %v", rc))
 				}
 				c.ready = true
 				return nil
 			}
 		}
 		if err != nil {
-			_ = conn.Close()
-			return fmt.Errorf("%w: no CEA before EOF", ErrUnavailable)
+			return failConn(fmt.Errorf("%w: no CEA before EOF", ErrUnavailable))
 		}
 	}
 }
 
 // GetSubscriberData issues an S6a ULR and parses the ULA.
 func (c *DiameterClient) GetSubscriberData(ctx context.Context, imsi string) (SubscriberData, error) {
+	if err := ctx.Err(); err != nil {
+		return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+
+	c.ioMu.Lock()
+	defer c.ioMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
 	if err := c.ensureReady(ctx); err != nil {
 		return SubscriberData{}, err
 	}
+
 	c.mu.Lock()
 	conn := c.conn
+	if conn == nil {
+		c.mu.Unlock()
+		return SubscriberData{}, fmt.Errorf("%w: connection closed", ErrUnavailable)
+	}
+	hbh, ete := c.nextIDsLocked()
 	c.mu.Unlock()
 
-	hbh, ete := c.nextIDs()
 	ulr := diameter.NewUpdateLocationRequest(imsi, c.originHost, c.originRealm, c.originRealm, hbh, ete)
 	frame, err := ulr.Encode()
 	if err != nil {
 		return SubscriberData{}, err
 	}
+
+	deadline := c.ioDeadline(ctx)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return SubscriberData{}, fmt.Errorf("%w: deadline: %v", ErrUnavailable, err)
+	}
+
+	if ctx.Done() != nil {
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case <-ctx.Done():
+				_ = conn.SetDeadline(time.Now())
+			case <-done:
+			}
+		}()
+		defer func() {
+			close(done)
+			wg.Wait()
+		}()
+	}
+
 	if _, err := conn.Write(frame); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, ctxErr)
+		}
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+				return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, context.DeadlineExceeded)
+			}
+		}
 		return SubscriberData{}, fmt.Errorf("%w: write: %v", ErrUnavailable, err)
 	}
+
 	parser := diameter.NewFrameParser()
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			return SubscriberData{}, err
-		}
 		msgs, err := parser.Read(conn)
 		if err != nil && err != io.EOF {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, ctxErr)
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+					return SubscriberData{}, fmt.Errorf("%w: %w", ErrUnavailable, context.DeadlineExceeded)
+				}
+				return SubscriberData{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+			}
 			return SubscriberData{}, err
 		}
 		for _, m := range msgs {
