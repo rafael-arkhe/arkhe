@@ -112,11 +112,13 @@ structure AttentionAbstractEnvelope where
 def SimplexWeights {n : ℕ} (α : Fin n → ℝ) : Prop :=
   (∀ j : Fin n, 0 ≤ α j) ∧ (∑ j : Fin n, α j = 1)
 
-/-- Predicado de correção do envelope abstrato de atenção. -/
+/-- Predicado de correção do envelope abstrato de atenção (anti-vacuidade:
+    `max |value_lower| |value_upper| ≤ value_max_abs`). -/
 def AttentionEnvelopeSound (env : AttentionAbstractEnvelope) : Prop :=
   env.output_lower ≤ env.value_lower ∧
   env.value_lower ≤ env.value_upper ∧
   env.value_upper ≤ env.output_upper ∧
+  max |env.value_lower| |env.value_upper| ≤ env.value_max_abs ∧
   0 ≤ env.value_max_abs ∧
   0 ≤ env.simplex_l1_perturbation ∧
   env.simplex_l1_perturbation * env.value_max_abs ≤ env.output_lipschitz_radius
@@ -143,11 +145,14 @@ structure RlPolicySafetyBound where
 def StochasticTransitionKernel {S : ℕ} (P : Fin S → ℝ) : Prop :=
   (∀ s : Fin S, 0 ≤ P s) ∧ (∑ s : Fin S, P s = 1)
 
-/-- Predicado de invariante de segurança probabilística da política RL. -/
+/-- Predicado de invariante de segurança probabilística da política RL
+    (anti-vacuidade: `1 ≤ horizon_steps` e `0 ≤ discounted_safety_bound`). -/
 def RlPolicySafetyInvariant (bound : RlPolicySafetyBound) : Prop :=
   0 ≤ bound.safety_floor ∧
   0 ≤ bound.discount_factor ∧
   bound.discount_factor < 1 ∧
+  1 ≤ bound.horizon_steps ∧
+  0 ≤ bound.discounted_safety_bound ∧
   bound.safety_floor ≤ bound.expected_step_safety ∧
   bound.discounted_safety_bound ≤
     bound.safety_floor * (∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k)
@@ -228,7 +233,7 @@ theorem attention_convex_envelope_preservation
     env.output_lower ≤ (∑ j : Fin n, α j * V j) ∧
     (∑ j : Fin n, α j * V j) ≤ env.output_upper := by
   rcases hsimplex with ⟨hα0, hαsum⟩
-  rcases hsound with ⟨hlo_out, _, hhi_out, _, _, _⟩
+  rcases hsound with ⟨hlo_out, _, hhi_out, _, _, _, _⟩
   constructor
   · have hsum_lo : ∑ j : Fin n, α j * env.value_lower ≤ ∑ j : Fin n, α j * V j :=
       Finset.sum_le_sum (fun j _ => mul_le_mul_of_nonneg_left (hV j).1 (hα0 j))
@@ -253,7 +258,7 @@ theorem attention_perturbation_lipschitz_bound
     (hVmax : ∀ j : Fin n, |V j| ≤ env.value_max_abs)
     (hsound : AttentionEnvelopeSound env) :
     |(∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j)| ≤ env.output_lipschitz_radius := by
-  rcases hsound with ⟨_, _, _, hV0, _, hlip⟩
+  rcases hsound with ⟨_, _, _, _, hV0, _, hlip⟩
   have hdiff : (∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j) =
       ∑ j : Fin n, (α' j - α j) * V j := by
     rw [← Finset.sum_sub_distrib]
@@ -309,7 +314,7 @@ theorem rl_policy_discounted_safety_lower_bound
     (hsteps : ∀ k : ℕ, bound.safety_floor ≤ step_safety k) :
     bound.discounted_safety_bound ≤
       ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k := by
-  rcases hinv with ⟨_, hγ0, _, _, hdisc_bound⟩
+  rcases hinv with ⟨_, hγ0, _, _, _, _, hdisc_bound⟩
   have hsum : ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * bound.safety_floor ≤
       ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k :=
     Finset.sum_le_sum (fun k _ => mul_le_mul_of_nonneg_left (hsteps k) (pow_nonneg hγ0 k))
