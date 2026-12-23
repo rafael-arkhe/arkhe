@@ -20,7 +20,7 @@ class TestCheckDocsHygiene(unittest.TestCase):
         self.assertNotIn("evidence-cli", binaries)
         self.assertIn("arkhe-safe-cli", packages)
         self.assertIn("arkhe-verify", packages)
-        self.assertIn("arkhe-policy-verify-wasm", packages)
+        self.assertIn("arkhe-safe-verify-wasm", packages)
 
     def test_rejects_nonexistent_cli_binary_in_fenced_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
