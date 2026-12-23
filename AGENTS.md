@@ -328,6 +328,7 @@ Workflows de CI: `.github/workflows/monorepo-ci.yml`, `.github/workflows/workspa
 
 ```bash
 python3 tools/scripts/check_workspace_hygiene.py
+python3 tools/scripts/check_repo_hygiene.py
 make guardrail-scripts-tests
 ```
 

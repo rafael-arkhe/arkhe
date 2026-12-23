@@ -8,6 +8,8 @@ pub mod browser_dom;
 pub mod builtin_tools;
 pub mod compliance;
 pub mod coordinator;
+pub mod coordinator_governance;
+pub mod coordinator_workflow;
 pub mod executor;
 pub mod finality;
 pub mod geometry;

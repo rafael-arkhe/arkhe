@@ -869,6 +869,7 @@ describe('Legacy trust root draft state & report exports', () => {
 
       expect(createdUrls).toEqual(['blob:legacy-report-test']);
       expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(revokedUrls).toEqual(['blob:legacy-report-test']);
       expect(
         container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
