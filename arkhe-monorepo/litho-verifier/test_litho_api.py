@@ -277,11 +277,27 @@ class TestLithoApiDomXss(unittest.TestCase):
         status, headers, html = self._get_root()
         self.assertEqual(status, 200)
 
-        csp = headers.get("Content-Security-Policy") or headers.get("content-security-policy")
+        normalized_headers = {k.lower(): v for k, v in headers.items()}
+        csp = normalized_headers.get("content-security-policy")
         self.assertIsNotNone(csp, "GET / must return a Content-Security-Policy header")
+        assert csp is not None
         self.assertIn("default-src 'self'", csp)
+        self.assertIn("script-src-attr 'none'", csp)
         self.assertIn("object-src 'none'", csp)
+        self.assertIn("base-uri 'none'", csp)
+        self.assertNotIn("base-uri 'self'", csp)
+        self.assertIn("form-action 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
         self.assertNotIn("'unsafe-inline'", csp)
+
+        self.assertEqual(normalized_headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(normalized_headers.get("cache-control"), "no-store")
+        self.assertEqual(normalized_headers.get("vary"), "Cookie, Authorization")
+
+        with urllib.request.urlopen(f"{self.base_url}/health", timeout=5) as health_resp:
+            self.assertEqual(health_resp.status, 200)
+            health_headers = {k.lower(): v for k, v in health_resp.headers.items()}
+            self.assertEqual(health_headers.get("x-content-type-options"), "nosniff")
 
         script_js = _extract_tag_body(html, "script")
         style_css = _extract_tag_body(html, "style")
