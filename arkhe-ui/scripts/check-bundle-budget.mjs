@@ -144,6 +144,13 @@ export function validateLhciContract(rootDir = ROOT_DIR) {
           'package.json deve declarar script "check:lhci" referenciando lighthouserc.json',
         );
       }
+      const lhciCliVersion = pkg?.devDependencies?.['@lhci/cli'];
+      if (
+        typeof lhciCliVersion !== 'string' ||
+        !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(lhciCliVersion.trim())
+      ) {
+        lhciErrors.push('package.json deve pinar "@lhci/cli" com versão exata em devDependencies');
+      }
     } catch (err) {
       lhciErrors.push(
         `package.json inválido em ${rootDir}: ${err instanceof Error ? err.message : String(err)}`,

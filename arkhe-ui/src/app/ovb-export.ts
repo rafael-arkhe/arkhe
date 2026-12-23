@@ -1,4 +1,5 @@
 import type { Tau } from '../cockpit/rules';
+import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
@@ -936,7 +937,11 @@ export function serializeBatchOvbReportToCsv(entries: readonly BatchOvbExportEnt
  * Combina os achados SARIF de todos os pacotes da sessão em um único documento
  * SARIF v2.1.0, preservando URIs relativos de pacote sem nenhuma chamada de rede.
  */
-export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): SarifLog {
+export function toBatchOvbSarifLog(
+  entries: readonly BatchOvbExportEntry[],
+  catalog: MessageCatalog = PT_BR,
+): SarifLog {
+  const bundleErrorLabel = catalog.app.ovb.batch.sarifBundleError;
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: SarifResult[] = [];
   let passed = 0;
@@ -952,7 +957,7 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
         failed += 1;
       }
 
-      const singleLog = toOvbSarifLog(entry.report, artifactUri);
+      const singleLog = toOvbSarifLog(entry.report, artifactUri, catalog);
       const singleRun = singleLog.runs[0];
       if (!singleRun) continue;
 
@@ -991,14 +996,14 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
         rulesById.set(ruleId, {
           id: ruleId,
           name: 'bundle_error',
-          shortDescription: { text: 'Bundle verification error' },
+          shortDescription: { text: bundleErrorLabel },
           defaultConfiguration: { level: 'error' },
         });
       }
       results.push({
         ruleId,
         level: 'error',
-        message: { text: entry.error?.trim() || 'Bundle verification error' },
+        message: { text: entry.error?.trim() || bundleErrorLabel },
         locations: [
           {
             physicalLocation: {
@@ -1009,7 +1014,7 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
         properties: {
           phaseNumber: 0,
           phaseKey: 'bundle_error',
-          phaseLabel: 'Bundle verification error',
+          phaseLabel: bundleErrorLabel,
           bundlePath: artifactUri,
         },
       });
@@ -1050,8 +1055,11 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
 /**
  * Serializa os achados combinados da sessão em JSON SARIF v2.1.0 indentado.
  */
-export function serializeBatchOvbReportToSarif(entries: readonly BatchOvbExportEntry[]): string {
-  return JSON.stringify(toBatchOvbSarifLog(entries), null, 2);
+export function serializeBatchOvbReportToSarif(
+  entries: readonly BatchOvbExportEntry[],
+  catalog: MessageCatalog = PT_BR,
+): string {
+  return JSON.stringify(toBatchOvbSarifLog(entries, catalog), null, 2);
 }
 
 /**
@@ -1065,11 +1073,14 @@ export function buildBatchOvbReportFilename(ext: 'json' | 'csv' | 'sarif'): stri
  * Baixa localmente o relatório em lote em formato SARIF v2.1.0
  * sem chamadas de rede.
  */
-export function downloadBatchOvbReportSarif(entries: readonly BatchOvbExportEntry[]): {
+export function downloadBatchOvbReportSarif(
+  entries: readonly BatchOvbExportEntry[],
+  catalog: MessageCatalog = PT_BR,
+): {
   filename: string;
   sarif: string;
 } {
-  const sarif = serializeBatchOvbReportToSarif(entries);
+  const sarif = serializeBatchOvbReportToSarif(entries, catalog);
   const filename = buildBatchOvbReportFilename('sarif');
   downloadTextFile(filename, sarif, 'application/sarif+json;charset=utf-8');
   return { filename, sarif };

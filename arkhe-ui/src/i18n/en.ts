@@ -1093,6 +1093,7 @@ export const EN: MessageCatalog = {
         announceExportedJson: (filename: string) => `Exported batch JSON report as ${filename}.`,
         announceExportedCsv: (filename: string) => `Exported batch CSV summary as ${filename}.`,
         announceExportedSarif: (filename: string) => `Exported batch SARIF report as ${filename}.`,
+        sarifBundleError: 'Bundle verification error',
       },
     },
     ggufWorkbench: {
@@ -1247,6 +1248,22 @@ export const EN: MessageCatalog = {
       replicationStatusWithinTolerance: 'Within tolerance',
       replicationStatusDrift: 'Drift',
       replicationSourceLabel: (source: string) => `External bundle: ${source}`,
+      sarif: {
+        headerInvalidShortDescription: 'Invalid GGUF v2/v3 header',
+        headerInvalidFallback: 'Invalid GGUF header.',
+        metadataErrorShortDescription: 'GGUF metadata parsing error',
+        digestMismatchShortDescription: 'Model SHA-256 digest does not match attestation',
+        digestMismatchFallback: (expectedHex: string, computedHex: string) =>
+          `Expected ${expectedHex}, computed ${computedHex}`,
+        stageFailed: {
+          sha256: 'Attestation SHA-256 digest verification failed',
+          signature: 'Attestation cryptographic signature verification failed',
+          inclusion: 'Attestation Merkle inclusion proof verification failed',
+          quorum: 'Attestation witness quorum verification failed',
+        },
+        attestationFailedShortDescription: 'GGUF attestation verification failed',
+        attestationFailedFallback: 'GGUF attestation rejected.',
+      },
     },
   },
   intake: {

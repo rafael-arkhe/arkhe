@@ -664,14 +664,19 @@ def test_cli_resolves_gh_token_fallback_when_github_token_absent(tmp_path: Path)
 
 
 def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> None:
-    """Garante que DEFAULT_REPOSITORIES e reusable-dora-metrics.yml incluem rafael-arkhe/arkhe-solana."""
+    """Garante que DEFAULT_REPOSITORIES e reusable-dora-metrics.yml incluem arkhe-solana."""
     target_repo = "rafael-arkhe/arkhe-solana"
+
     assert target_repo in dora_metrics.DEFAULT_REPOSITORIES
+    assert len(dora_metrics.DEFAULT_REPOSITORIES) == len(set(dora_metrics.DEFAULT_REPOSITORIES))
+
+    parsed_defaults = dora_metrics._build_arg_parser().parse_args([]).repos
+    assert parsed_defaults == list(dora_metrics.DEFAULT_REPOSITORIES)
 
     workflow_path = REPO_ROOT / ".github" / "workflows" / "reusable-dora-metrics.yml"
     workflow_text = workflow_path.read_text(encoding="utf-8")
 
-    # 1) Defaults das entradas `repositories` em workflow_call e workflow_dispatch
+    # 1) inputs.repositories.default em workflow_call e workflow_dispatch
     input_defaults = re.findall(
         r"repositories:\n(?:\s+(?:description|type):.*\n)+\s+default:\s*\"([^\"]+)\"",
         workflow_text,
@@ -680,23 +685,24 @@ def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> No
         f"Esperados 2 defaults de inputs.repositories em {workflow_path.name}, "
         f"encontrados {len(input_defaults)}"
     )
-    for default_value in input_defaults:
-        repos = default_value.split()
+    expected_repos = list(dora_metrics.DEFAULT_REPOSITORIES)
+    for raw_default in input_defaults:
+        repos = raw_default.split()
         assert target_repo in repos, (
-            f"{target_repo} ausente em inputs.repositories.default: {default_value}"
+            f"{target_repo} ausente em inputs.repositories.default: {raw_default}"
         )
-        assert set(repos) == set(dora_metrics.DEFAULT_REPOSITORIES)
+        assert repos == expected_repos
 
-    # 2) Fallback DORA_REPOSITORIES no passo de coleta
-    fallback_match = re.search(
+    # 2) Fallback de DORA_REPOSITORIES no step de coleta
+    env_match = re.search(
         r"DORA_REPOSITORIES:\s*\$\{\{\s*inputs\.repositories\s*\|\|\s*'([^']+)'\s*\}\}",
         workflow_text,
     )
-    assert fallback_match is not None, (
+    assert env_match is not None, (
         "Fallback DORA_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
     )
-    fallback_repos = fallback_match.group(1).split()
-    assert target_repo in fallback_repos, (
-        f"{target_repo} ausente no fallback DORA_REPOSITORIES: {fallback_match.group(1)}"
+    env_repos = env_match.group(1).split()
+    assert target_repo in env_repos, (
+        f"{target_repo} ausente no fallback DORA_REPOSITORIES: {env_match.group(1)}"
     )
-    assert set(fallback_repos) == set(dora_metrics.DEFAULT_REPOSITORIES)
+    assert env_repos == expected_repos
