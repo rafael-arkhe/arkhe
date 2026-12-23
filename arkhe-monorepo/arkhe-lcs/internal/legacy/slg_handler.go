@@ -12,6 +12,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/ring"
@@ -20,20 +21,69 @@ import (
 	"arkhe-lcs/pkg/diameter"
 )
 
+const (
+	// DefaultIdleMinBackoff define o atraso inicial de espera quando o ring buffer está vazio.
+	DefaultIdleMinBackoff = 1 * time.Millisecond
+	// DefaultIdleMaxBackoff define o teto do backoff exponencial quando o ring buffer permanece vazio.
+	DefaultIdleMaxBackoff = 10 * time.Millisecond
+	// DefaultFrameTimeout define o prazo máximo para as chamadas SBI durante o processamento de um frame SLg.
+	DefaultFrameTimeout = 5 * time.Second
+)
+
+// SLgHandlerConfig define os parâmetros de temporização do SLgHandler.
+type SLgHandlerConfig struct {
+	IdleMinBackoff time.Duration
+	IdleMaxBackoff time.Duration
+	FrameTimeout   time.Duration
+}
+
+// DefaultSLgHandlerConfig retorna a configuração padrão de backoff ocioso e timeout de frame do SLgHandler.
+func DefaultSLgHandlerConfig() SLgHandlerConfig {
+	return SLgHandlerConfig{
+		IdleMinBackoff: DefaultIdleMinBackoff,
+		IdleMaxBackoff: DefaultIdleMaxBackoff,
+		FrameTimeout:   DefaultFrameTimeout,
+	}
+}
+
 // SLgHandler processes Diameter SLg messages from the 4G MME leg.
 type SLgHandler struct {
 	daemon    *hss.HSSStateDaemon
 	udmClient *sbi.NudmSDMClient
 	amfClient *sbi.NamfLocationClient
+	config    SLgHandlerConfig
 }
 
 // NewSLgHandler returns a handler for the legacy SLg flow.
 func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient) *SLgHandler {
+	return NewSLgHandlerWithConfig(d, udm, amf, DefaultSLgHandlerConfig())
+}
+
+// NewSLgHandlerWithConfig retorna um handler para o fluxo legado SLg com configuração explícita de temporização.
+func NewSLgHandlerWithConfig(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, cfg SLgHandlerConfig) *SLgHandler {
 	return &SLgHandler{
 		daemon:    d,
 		udmClient: udm,
 		amfClient: amf,
+		config:    cfg,
 	}
+}
+
+func (h *SLgHandler) effectiveConfig() SLgHandlerConfig {
+	cfg := DefaultSLgHandlerConfig()
+	if h.config.IdleMinBackoff > 0 {
+		cfg.IdleMinBackoff = h.config.IdleMinBackoff
+	}
+	if h.config.IdleMaxBackoff > 0 {
+		cfg.IdleMaxBackoff = h.config.IdleMaxBackoff
+	}
+	if cfg.IdleMaxBackoff < cfg.IdleMinBackoff {
+		cfg.IdleMaxBackoff = cfg.IdleMinBackoff
+	}
+	if h.config.FrameTimeout > 0 {
+		cfg.FrameTimeout = h.config.FrameTimeout
+	}
+	return cfg
 }
 
 // ProcessRingBuffer consumes Diameter SLg frames from the shared ring until ctx
