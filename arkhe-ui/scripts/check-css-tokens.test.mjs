@@ -279,10 +279,13 @@ describe('arkhe-ui SEO & LHCI CI contract', () => {
     const workflowPath = path.join(repoRoot, '.github', 'workflows', 'arkhe-ui-ci.yml');
     assert.ok(existsSync(workflowPath), '.github/workflows/arkhe-ui-ci.yml ausente');
     const workflowYaml = readFileSync(workflowPath, 'utf8');
-    const startMatch = workflowYaml.match(/^  verify:\s*$/m);
-    assert.ok(startMatch && startMatch.index !== undefined, 'job verify ausente em arkhe-ui-ci.yml');
+    const startMatch = workflowYaml.match(/^ {2}verify:\s*$/m);
+    assert.ok(
+      startMatch && startMatch.index !== undefined,
+      'job verify ausente em arkhe-ui-ci.yml',
+    );
     const afterStart = workflowYaml.slice(startMatch.index + startMatch[0].length);
-    const nextJobMatch = afterStart.match(/\r?\n  [A-Za-z0-9_-]+:\s*(?:\r?\n|$)/);
+    const nextJobMatch = afterStart.match(/\r?\n {2}[A-Za-z0-9_-]+:\s*(?:\r?\n|$)/);
     const verifyBlock = (
       nextJobMatch && nextJobMatch.index !== undefined
         ? afterStart.slice(0, nextJobMatch.index)

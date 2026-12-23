@@ -376,6 +376,9 @@ jobs:
       - name: Instalar browsers do Playwright
         run: npx playwright install --with-deps
 
+      - name: Auditar Core Web Vitals e SEO (Lighthouse CI)
+        run: npm run check:lhci
+
       - name: Testes e2e
         run: npx playwright test
 
