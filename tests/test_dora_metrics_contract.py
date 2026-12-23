@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -660,3 +661,42 @@ def test_cli_resolves_gh_token_fallback_when_github_token_absent(tmp_path: Path)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> None:
+    """Garante que DEFAULT_REPOSITORIES e reusable-dora-metrics.yml incluem rafael-arkhe/arkhe-solana."""
+    target_repo = "rafael-arkhe/arkhe-solana"
+    assert target_repo in dora_metrics.DEFAULT_REPOSITORIES
+
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "reusable-dora-metrics.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+
+    # 1) Defaults das entradas `repositories` em workflow_call e workflow_dispatch
+    input_defaults = re.findall(
+        r"repositories:\n(?:\s+(?:description|type):.*\n)+\s+default:\s*\"([^\"]+)\"",
+        workflow_text,
+    )
+    assert len(input_defaults) == 2, (
+        f"Esperados 2 defaults de inputs.repositories em {workflow_path.name}, "
+        f"encontrados {len(input_defaults)}"
+    )
+    for default_value in input_defaults:
+        repos = default_value.split()
+        assert target_repo in repos, (
+            f"{target_repo} ausente em inputs.repositories.default: {default_value}"
+        )
+        assert set(repos) == set(dora_metrics.DEFAULT_REPOSITORIES)
+
+    # 2) Fallback DORA_REPOSITORIES no passo de coleta
+    fallback_match = re.search(
+        r"DORA_REPOSITORIES:\s*\$\{\{\s*inputs\.repositories\s*\|\|\s*'([^']+)'\s*\}\}",
+        workflow_text,
+    )
+    assert fallback_match is not None, (
+        "Fallback DORA_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
+    )
+    fallback_repos = fallback_match.group(1).split()
+    assert target_repo in fallback_repos, (
+        f"{target_repo} ausente no fallback DORA_REPOSITORIES: {fallback_match.group(1)}"
+    )
+    assert set(fallback_repos) == set(dora_metrics.DEFAULT_REPOSITORIES)
