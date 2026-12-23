@@ -15,10 +15,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
-      - "tools/scripts/check_workspace_hygiene.py"
-      - "tools/scripts/check_workflow_hygiene.py"
-      - "tools/scripts/check_repo_hygiene.py"
-      - "tools/scripts/tests/test_check_repo_hygiene.py"
+      - "tools/scripts/**"
       - ".github/repo-hygiene-allowlist.txt"
       - ".gitmodules"
       - "**/.github/workflows/**"
@@ -28,10 +25,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
-      - "tools/scripts/check_workspace_hygiene.py"
-      - "tools/scripts/check_workflow_hygiene.py"
-      - "tools/scripts/check_repo_hygiene.py"
-      - "tools/scripts/tests/test_check_repo_hygiene.py"
+      - "tools/scripts/**"
       - ".github/repo-hygiene-allowlist.txt"
       - ".gitmodules"
       - "**/.github/workflows/**"
@@ -59,7 +53,19 @@ jobs:
       - name: Repository hygiene guard (zero-byte files, snapshots, mirrors, submodules)
         run: |
           python3 tools/scripts/check_repo_hygiene.py
-      - name: Workflow and repository hygiene unit tests
-        run: |
-          python3 -m unittest discover -s tools/scripts/tests -p 'test_check_workflow_hygiene.py' -v
-          python3 -m unittest discover -s tools/scripts/tests -p 'test_check_repo_hygiene.py' -v
+
+  guardrail-scripts-tests:
+    name: Guardrail Hub script unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML
+        run: python3 -m pip install --no-cache-dir pyyaml==6.0.2
+      - name: Run Guardrail Hub script unit tests
+        run: python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py' -v

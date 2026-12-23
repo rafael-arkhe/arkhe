@@ -28,6 +28,7 @@ YAML_PYTHON := $(shell if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then echo 
 
 .PHONY: validate compile test package verify install pipeline-local \
 	test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
+	guardrail-scripts-tests \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
 
@@ -35,13 +36,16 @@ YAML_PYTHON := $(shell if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then echo 
 # PIPELINE LOCAL CANÔNICO (estágios 1–6 + pipeline-local; deploy é remoto)
 # ==========================================================================
 
-validate: preflight
+validate: preflight guardrail-scripts-tests
 	ruff check .
 	$(PYTHON) tools/scripts/ci_supply_chain_guard.py --repo-root .
 	$(PYTHON) tools/scripts/workflow_permissions_guard.py --repo-root .
 	$(YAML_PYTHON) tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
 	$(YAML_PYTHON) tools/scripts/check_workflow_hygiene.py --workflows-dir .github/workflows
 	$(YAML_PYTHON) tools/scripts/audit_guardrails.py --repo-root .
+
+guardrail-scripts-tests:
+	$(YAML_PYTHON) -m unittest discover -s tools/scripts/tests -p 'test_*.py' -v
 
 compile: $(SAFETY_LIB) $(SAFETY_SHARED_LIB) safety-check-headers
 
