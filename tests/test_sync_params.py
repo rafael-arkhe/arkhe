@@ -14,6 +14,7 @@ SCRIPTS_DIR = ROOT / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import run_governance_c_matrix  # noqa: E402
 import sync_agi_params  # noqa: E402
 import sync_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
@@ -342,3 +343,20 @@ def test_rsi_package_root_validates_external_package_and_fails_closed_when_missi
         sync_params.main(["--check", "--root", str(ws), "--rsi-package-root", str(external_rsi)])
         == 1
     )
+
+
+def test_governance_lean_workflow_monitors_lakefile_and_build_manifest() -> None:
+    """Garante que governance-lean.yml dispara em alterações de lakefile.toml e build-manifest.json."""
+    workflow_path = ROOT / run_governance_c_matrix.WORKFLOW_REL
+    sections = run_governance_c_matrix._extract_workflow_paths(
+        workflow_path.read_text(encoding="utf-8")
+    )
+    expected_paths = (
+        sync_agi_params.LEAN_LAKEFILE_REL.as_posix(),
+        sync_params.BUILD_MANIFEST_REL.as_posix(),
+    )
+    for event_name in ("push", "pull_request"):
+        for expected in expected_paths:
+            assert expected in sections[event_name], (
+                f"{expected} ausente em {event_name}.paths de {run_governance_c_matrix.WORKFLOW_REL}"
+            )
