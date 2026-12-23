@@ -678,16 +678,19 @@ def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> No
 
     # 1) inputs.repositories.default em workflow_call e workflow_dispatch
     input_defaults = re.findall(
-        r"repositories:\s*\n\s*description:[^\n]*\n\s*type:\s*string\s*\n\s*default:\s*\"([^\"]+)\"",
+        r"repositories:\n(?:\s+(?:description|type):.*\n)+\s+default:\s*\"([^\"]+)\"",
         workflow_text,
     )
     assert len(input_defaults) == 2, (
-        "Esperado encontrar default de inputs.repositories em workflow_call e workflow_dispatch"
+        f"Esperados 2 defaults de inputs.repositories em {workflow_path.name}, "
+        f"encontrados {len(input_defaults)}"
     )
     expected_repos = list(dora_metrics.DEFAULT_REPOSITORIES)
     for raw_default in input_defaults:
         repos = raw_default.split()
-        assert target_repo in repos
+        assert target_repo in repos, (
+            f"{target_repo} ausente em inputs.repositories.default: {raw_default}"
+        )
         assert repos == expected_repos
 
     # 2) Fallback de DORA_REPOSITORIES no step de coleta
@@ -695,7 +698,11 @@ def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> No
         r"DORA_REPOSITORIES:\s*\$\{\{\s*inputs\.repositories\s*\|\|\s*'([^']+)'\s*\}\}",
         workflow_text,
     )
-    assert env_match is not None, "Fallback DORA_REPOSITORIES não encontrado no workflow"
+    assert env_match is not None, (
+        "Fallback DORA_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
+    )
     env_repos = env_match.group(1).split()
-    assert target_repo in env_repos
+    assert target_repo in env_repos, (
+        f"{target_repo} ausente no fallback DORA_REPOSITORIES: {env_match.group(1)}"
+    )
     assert env_repos == expected_repos
