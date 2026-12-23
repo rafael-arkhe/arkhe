@@ -472,5 +472,107 @@ TestCiSupplyChainGuard.test_lib_ai_scripts_require_digest_pin = lambda self: (
 )
 
 
+def test_accepts_verified_offline_local_snapshot_loader_and_rejects_unverified_variants() -> None:
+    """Teste consumidor fail-closed para carregador local estritamente offline."""
+    verified_offline_loader = (
+        "import hashlib\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "from gliner2 import AutoExtractor\n"
+        "\n"
+        "def load_local(args, config):\n"
+        '    for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY"):\n'
+        '        os.environ[name] = "1"\n'
+        '    model_paths = [p for p in args.model_dir.rglob("*") if p.is_file() and ".cache" not in p.parts]\n'
+        "    for path in model_paths:\n"
+        "        metadata_file = (\n"
+        "            args.model_dir\n"
+        '            / ".cache/huggingface/download"\n'
+        '            / Path(str(path.relative_to(args.model_dir)) + ".metadata")\n'
+        "        )\n"
+        "        if (\n"
+        "            not metadata_file.is_file()\n"
+        '            or metadata_file.read_text().splitlines()[0] != config["model_revision"]\n'
+        "        ):\n"
+        '            raise ValueError("local model revision provenance missing or mismatched")\n'
+        '    model = AutoExtractor.from_pretrained(str(args.model_dir), map_location=config["device"])\n'
+        "    model_files = {\n"
+        "        p.relative_to(args.model_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()\n"
+        "        for p in model_paths\n"
+        "    }\n"
+        "    return model, model_files\n"
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        scripts_dir = root / "scripts"
+        scripts_dir.mkdir(parents=True)
+        loader_path = scripts_dir / "offline_local_loader.py"
+
+        # Caso positivo: loader local estritamente offline deve passar com 0 violações.
+        loader_path.write_text(verified_offline_loader, encoding="utf-8")
+        assert GUARD.audit_ai_script(root, loader_path) == [], GUARD.audit_ai_script(
+            root, loader_path
+        )
+        assert GUARD.main(["--repo-root", str(root)]) == 0
+
+        # Caso negativo 1: sem HF_HUB_OFFLINE.
+        missing_offline = verified_offline_loader.replace(
+            '("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY")',
+            '("TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY")',
+        )
+        loader_path.write_text(missing_offline, encoding="utf-8")
+        findings = GUARD.audit_ai_script(root, loader_path)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Caso negativo 2: HF_HUB_OFFLINE definido como "0".
+        offline_zero = verified_offline_loader.replace(
+            'os.environ[name] = "1"',
+            'os.environ["HF_HUB_OFFLINE"] = "0"',
+        )
+        loader_path.write_text(offline_zero, encoding="utf-8")
+        findings = GUARD.audit_ai_script(root, loader_path)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Caso negativo 3: sem cálculo/verificação sha256.
+        missing_sha256 = verified_offline_loader.replace(
+            "hashlib.sha256(p.read_bytes()).hexdigest()",
+            "str(p.stat().st_size)",
+        )
+        loader_path.write_text(missing_sha256, encoding="utf-8")
+        findings = GUARD.audit_ai_script(root, loader_path)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Caso negativo 4: primeiro argumento sendo repositório remoto ("org/model").
+        remote_repo = verified_offline_loader.replace(
+            "str(args.model_dir)",
+            '"org/model"',
+        )
+        loader_path.write_text(remote_repo, encoding="utf-8")
+        findings = GUARD.audit_ai_script(root, loader_path)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Caso negativo 5: sem verificação de model_revision / .metadata.
+        missing_revision_check = verified_offline_loader.replace(
+            'or metadata_file.read_text().splitlines()[0] != config["model_revision"]',
+            "or not metadata_file.read_text().strip()",
+        )
+        loader_path.write_text(missing_revision_check, encoding="utf-8")
+        findings = GUARD.audit_ai_script(root, loader_path)
+        assert any(f.rule == GUARD.RULE_AI_MISSING_DIGEST_PIN for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+
+TestCiSupplyChainGuard.test_accepts_verified_offline_local_snapshot_loader_and_rejects_unverified_variants = (
+    lambda self: (
+        test_accepts_verified_offline_local_snapshot_loader_and_rejects_unverified_variants()
+    )
+)
+
+
 if __name__ == "__main__":
     unittest.main()

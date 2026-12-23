@@ -146,6 +146,27 @@ HF_REF_URL_RE = re.compile(
 HF_LOADER_CALL_RE = re.compile(
     r"""\b(?:from_pretrained|load_dataset|hf_hub_download|snapshot_download)\s*\("""
 )
+FROM_PRETRAINED_CALL_RE = re.compile(r"""\bfrom_pretrained\s*\(""")
+LOCAL_FILES_ONLY_FALSE_RE = re.compile(r"""\blocal_files_only\s*=\s*False\b""")
+HF_HUB_OFFLINE_DIRECT_RE = re.compile(
+    r"""\bos\.environ(?:\.setdefault)?\s*[\[(]\s*["']HF_HUB_OFFLINE["']\s*(?:\]\s*=\s*|,\s*)["']1["']"""
+)
+HF_HUB_OFFLINE_DISABLED_RE = re.compile(
+    r"""\bos\.environ(?:\.setdefault)?\s*[\[(]\s*["']HF_HUB_OFFLINE["']\s*(?:\]\s*=\s*|,\s*)["']0["']"""
+)
+HF_HUB_OFFLINE_TOKEN_RE = re.compile(r"""["']HF_HUB_OFFLINE["']""")
+OS_ENVIRON_SET_ONE_RE = re.compile(r"""\bos\.environ\s*\[[^\]]+\]\s*=\s*["']1["']""")
+HF_DOWNLOAD_METADATA_DIR_RE = re.compile(r"""["']\.cache/huggingface/download["']""")
+HF_METADATA_SUFFIX_RE = re.compile(r"""["']\.metadata["']""")
+MODEL_REVISION_CHECK_RE = re.compile(
+    r"""(?:!=|==)\s*[^\n]*\bmodel_revision\b|\bmodel_revision\b[^\n]*(?:!=|==)"""
+)
+LOCAL_PATH_WRAPPER_RE = re.compile(r"""^(?:str|os\.fspath|Path)\s*\((.*)\)$""", re.DOTALL)
+LOCAL_DIR_IDENT_RE = re.compile(r"""^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$""")
+LOCAL_DIR_HINT_RE = re.compile(
+    r"""(?:^|_)(?:dir|path|snapshot|checkpoint|local)(?:$|_)""",
+    re.IGNORECASE,
+)
 MODEL_ARTIFACT_LOAD_RE = re.compile(
     r"""\b(?:curl|wget|InferenceSession|load_file|load_model|Llama|torch\.load|onnx\.load)\b[^\n]*\.(?:gguf|onnx|safetensors)\b""",
     re.IGNORECASE,
@@ -885,6 +906,105 @@ def _collect_call_snippet(lines: list[str], start_idx: int, max_lines: int = 12)
     return "\n".join(chunks)
 
 
+def _extract_first_from_pretrained_arg(snippet: str) -> str | None:
+    """Extrai o primeiro argumento de `from_pretrained(...)` respeitando aninhamento."""
+    match = FROM_PRETRAINED_CALL_RE.search(snippet)
+    if not match:
+        return None
+
+    start = match.end()
+    depth = 0
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx in range(start, len(snippet)):
+        ch = snippet[idx]
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and (in_single or in_double):
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif not in_single and not in_double:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0 and ch == ")":
+                    return snippet[start:idx].strip()
+                depth -= 1
+            elif ch == "," and depth == 0:
+                return snippet[start:idx].strip()
+    return None
+
+
+def _is_local_path_arg(first_arg: str) -> bool:
+    """Valida que o primeiro argumento de `from_pretrained` referencia um diretório local."""
+    arg = first_arg.strip()
+    if not arg:
+        return False
+
+    if "=" in arg:
+        key, _, value = arg.partition("=")
+        if key.strip() != "pretrained_model_name_or_path":
+            return False
+        arg = value.strip()
+
+    for _ in range(2):
+        wrapper = LOCAL_PATH_WRAPPER_RE.match(arg)
+        if not wrapper:
+            break
+        arg = wrapper.group(1).strip()
+
+    if not arg or "'" in arg or '"' in arg:
+        return False
+    if not LOCAL_DIR_IDENT_RE.match(arg):
+        return False
+
+    leaf = arg.rsplit(".", 1)[-1]
+    return bool(LOCAL_DIR_HINT_RE.search(leaf))
+
+
+def _is_verified_offline_local_loader(full_code: str, snippet: str) -> bool:
+    """Verifica de forma fail-closed se a chamada carrega snapshot local estritamente offline.
+
+    Requer simultaneamente:
+    1. `HF_HUB_OFFLINE` fixado em `"1"` no ambiente (e nunca em `"0"`);
+    2. Validação de `.cache/huggingface/download/*.metadata` contra `model_revision`;
+    3. Verificação de digest `sha256` dos arquivos locais;
+    4. Chamada `from_pretrained(...)` apontando para expressão de diretório local (nunca repo remoto)
+       e sem `local_files_only=False`.
+    """
+    if LOCAL_FILES_ONLY_FALSE_RE.search(snippet):
+        return False
+
+    first_arg = _extract_first_from_pretrained_arg(snippet)
+    if first_arg is None or not _is_local_path_arg(first_arg):
+        return False
+
+    if HF_HUB_OFFLINE_DISABLED_RE.search(full_code):
+        return False
+    has_offline_env = bool(HF_HUB_OFFLINE_DIRECT_RE.search(full_code)) or (
+        bool(HF_HUB_OFFLINE_TOKEN_RE.search(full_code))
+        and bool(OS_ENVIRON_SET_ONE_RE.search(full_code))
+    )
+    if not has_offline_env:
+        return False
+
+    has_metadata_revision_check = (
+        bool(HF_DOWNLOAD_METADATA_DIR_RE.search(full_code))
+        and bool(HF_METADATA_SUFFIX_RE.search(full_code))
+        and bool(MODEL_REVISION_CHECK_RE.search(full_code))
+    )
+    if not has_metadata_revision_check:
+        return False
+
+    return bool(SHA256_VERIFY_RE.search(full_code))
+
+
 def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
     """Audita linhas de workflows ou scripts quanto às regras de supply chain de IA."""
     findings: list[Finding] = []
@@ -919,8 +1039,11 @@ def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
 
         if HF_LOADER_CALL_RE.search(code_part):
             snippet = _collect_call_snippet(lines, lineno - 1)
-            has_pinned_revision = bool(REVISION_SHA40_RE.search(snippet)) or (
-                has_sha40_validator and bool(REVISION_VALIDATED_VAR_RE.search(snippet))
+            is_verified_offline_local = _is_verified_offline_local_loader(full_code, snippet)
+            has_pinned_revision = (
+                is_verified_offline_local
+                or bool(REVISION_SHA40_RE.search(snippet))
+                or (has_sha40_validator and bool(REVISION_VALIDATED_VAR_RE.search(snippet)))
             )
             if not has_pinned_revision or not has_sha256_check:
                 missing_parts: list[str] = []
