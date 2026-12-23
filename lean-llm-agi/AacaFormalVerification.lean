@@ -19,9 +19,11 @@
 import Mathlib.Data.Real.Basic
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Algebra.BigOperators.Ring.Finset
+import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Ring
+import Mathlib.Tactic.FieldSimp
 import AGIParams
 import AGIKernelParams
 import AGIKernel
@@ -157,7 +159,449 @@ def RlPolicySafetyInvariant (bound : RlPolicySafetyBound) : Prop :=
 /-- Vetor determinístico canônico para verificação de paridade Lean ↔ Python/CI. -/
 structure AacaGoldenVector where
   name : String
+  actualCode : UInt8
   expectedCode : UInt8
   deriving DecidableEq, Repr
+
+-- ============================================================================
+-- 6. PROVAS FORMAIS: TORCHLEAN VJP (`VjpPreservationSpec`)
+-- ============================================================================
+
+/-- Preservação da regra da cadeia para produto vetor-Jacobiano (TorchLean VJP):
+    se `spec` satisfaz `VjpChainRuleBound` e as normas concretas do cotangente,
+    da derivada da ativação e da camada afim são limitadas pelas cotas de `spec`,
+    então `v_norm * j_act * j_aff ≤ spec.vjp_norm_bound`. -/
+theorem vjp_chain_rule_preservation
+    (spec : VjpPreservationSpec)
+    (v_norm j_act j_aff : ℝ)
+    (hspec : VjpChainRuleBound spec)
+    (hv0 : 0 ≤ v_norm) (hv : v_norm ≤ spec.cotangent_norm)
+    (ha0 : 0 ≤ j_act) (ha : j_act ≤ spec.activation_lipschitz)
+    (hw0 : 0 ≤ j_aff) (hw : j_aff ≤ spec.affine_spectral_norm) :
+    v_norm * j_act * j_aff ≤ spec.vjp_norm_bound := by
+  rcases hspec with ⟨hcv, hcw, hca, hbound⟩
+  have _ := hv0
+  have h1 : v_norm * j_act ≤ spec.cotangent_norm * spec.activation_lipschitz :=
+    mul_le_mul hv ha ha0 hcv
+  have h1_nonneg : 0 ≤ spec.cotangent_norm * spec.activation_lipschitz :=
+    mul_nonneg hcv hca
+  have h2 : (v_norm * j_act) * j_aff ≤
+      (spec.cotangent_norm * spec.activation_lipschitz) * spec.affine_spectral_norm :=
+    mul_le_mul h1 hw hw0 h1_nonneg
+  exact le_trans h2 hbound
+
+/-- Composição de dois estágios VJP encadeados (`s1` alimentando `s2`):
+    se `s1.vjp_norm_bound ≤ s2.cotangent_norm`, o produto acumulado das normas
+    respeita a cota certificada `s2.vjp_norm_bound`. -/
+theorem vjp_two_stage_composition
+    (s1 s2 : VjpPreservationSpec)
+    (h1 : VjpChainRuleBound s1)
+    (h2 : VjpChainRuleBound s2)
+    (hlink : s1.vjp_norm_bound ≤ s2.cotangent_norm) :
+    (s1.cotangent_norm * s1.activation_lipschitz * s1.affine_spectral_norm) *
+      s2.activation_lipschitz * s2.affine_spectral_norm ≤ s2.vjp_norm_bound := by
+  rcases h1 with ⟨hc1, hw1, ha1, hb1⟩
+  have hv_nonneg : 0 ≤ s1.cotangent_norm * s1.activation_lipschitz * s1.affine_spectral_norm :=
+    mul_nonneg (mul_nonneg hc1 ha1) hw1
+  have hv_le : s1.cotangent_norm * s1.activation_lipschitz * s1.affine_spectral_norm ≤
+      s2.cotangent_norm := le_trans hb1 hlink
+  exact vjp_chain_rule_preservation s2
+    (s1.cotangent_norm * s1.activation_lipschitz * s1.affine_spectral_norm)
+    s2.activation_lipschitz s2.affine_spectral_norm
+    h2 hv_nonneg hv_le h2.2.2.1 le_rfl h2.2.1 le_rfl
+
+-- ============================================================================
+-- 7. PROVAS FORMAIS: INTERPRETAÇÃO ABSTRATA DE ATENÇÃO (`AttentionAbstractEnvelope`)
+-- ============================================================================
+
+/-- Preservação do envelope intervalar convexo sobre atenção escalonada:
+    para quaisquer pesos `α` no simplex (`α_j ≥ 0`, `∑ α_j = 1`) e valores
+    `V_j ∈ [env.value_lower, env.value_upper]`, a saída ponderada `∑ α_j * V_j`
+    permanece contida em `[env.output_lower, env.output_upper]`. -/
+theorem attention_convex_envelope_preservation
+    {n : ℕ}
+    (env : AttentionAbstractEnvelope)
+    (α V : Fin n → ℝ)
+    (hsimplex : SimplexWeights α)
+    (hV : ∀ j : Fin n, env.value_lower ≤ V j ∧ V j ≤ env.value_upper)
+    (hsound : AttentionEnvelopeSound env) :
+    env.output_lower ≤ (∑ j : Fin n, α j * V j) ∧
+    (∑ j : Fin n, α j * V j) ≤ env.output_upper := by
+  rcases hsimplex with ⟨hα0, hαsum⟩
+  rcases hsound with ⟨hlo_out, _, hhi_out, _, _, _⟩
+  constructor
+  · have hsum_lo : ∑ j : Fin n, α j * env.value_lower ≤ ∑ j : Fin n, α j * V j :=
+      Finset.sum_le_sum (fun j _ => mul_le_mul_of_nonneg_left (hV j).1 (hα0 j))
+    have hfactor : ∑ j : Fin n, α j * env.value_lower = (∑ j : Fin n, α j) * env.value_lower := by
+      rw [← Finset.sum_mul]
+    rw [hfactor, hαsum, one_mul] at hsum_lo
+    exact le_trans hlo_out hsum_lo
+  · have hsum_hi : ∑ j : Fin n, α j * V j ≤ ∑ j : Fin n, α j * env.value_upper :=
+      Finset.sum_le_sum (fun j _ => mul_le_mul_of_nonneg_left (hV j).2 (hα0 j))
+    have hfactor : ∑ j : Fin n, α j * env.value_upper = (∑ j : Fin n, α j) * env.value_upper := by
+      rw [← Finset.sum_mul]
+    rw [hfactor, hαsum, one_mul] at hsum_hi
+    exact le_trans hsum_hi hhi_out
+
+/-- Estabilidade Lipschitz da saída de atenção sob perturbação `L1` nos pesos
+    do simplex: `|(∑ α'_j V_j) - (∑ α_j V_j)| ≤ env.output_lipschitz_radius`. -/
+theorem attention_perturbation_lipschitz_bound
+    {n : ℕ}
+    (env : AttentionAbstractEnvelope)
+    (α α' V : Fin n → ℝ)
+    (hpert : ∑ j : Fin n, |α' j - α j| ≤ env.simplex_l1_perturbation)
+    (hVmax : ∀ j : Fin n, |V j| ≤ env.value_max_abs)
+    (hsound : AttentionEnvelopeSound env) :
+    |(∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j)| ≤ env.output_lipschitz_radius := by
+  rcases hsound with ⟨_, _, _, hV0, _, hlip⟩
+  have hdiff : (∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j) =
+      ∑ j : Fin n, (α' j - α j) * V j := by
+    rw [← Finset.sum_sub_distrib]
+    refine Finset.sum_congr rfl (fun j _ => ?_)
+    ring
+  rw [hdiff]
+  have htri : |∑ j : Fin n, (α' j - α j) * V j| ≤ ∑ j : Fin n, |(α' j - α j) * V j| :=
+    Finset.abs_sum_le_sum_abs _ _
+  have hterm : ∑ j : Fin n, |(α' j - α j) * V j| ≤
+      ∑ j : Fin n, |α' j - α j| * env.value_max_abs := by
+    refine Finset.sum_le_sum (fun j _ => ?_)
+    rw [abs_mul]
+    exact mul_le_mul_of_nonneg_left (hVmax j) (abs_nonneg _)
+  have hfactor : ∑ j : Fin n, |α' j - α j| * env.value_max_abs =
+      (∑ j : Fin n, |α' j - α j|) * env.value_max_abs := by
+    rw [← Finset.sum_mul]
+  have hprod : (∑ j : Fin n, |α' j - α j|) * env.value_max_abs ≤
+      env.simplex_l1_perturbation * env.value_max_abs :=
+    mul_le_mul_of_nonneg_right hpert hV0
+  exact le_trans htri (le_trans hterm (by rw [hfactor]; exact le_trans hprod hlip))
+
+-- ============================================================================
+-- 8. PROVAS FORMAIS: POLÍTICA RL SOB KERNEL ESTOCÁSTICO (`RlPolicySafetyBound`)
+-- ============================================================================
+
+/-- Preservação do piso de segurança em 1 passo sob kernel de transição estocástica `P`:
+    se todo estado alcançável satisfaz `bound.safety_floor ≤ safety s`, então a
+    segurança esperada `∑ P(s) * safety(s)` satisfaz `bound.safety_floor ≤ E[safety]`. -/
+theorem rl_policy_safety_step_preservation
+    {S : ℕ}
+    (bound : RlPolicySafetyBound)
+    (P safety : Fin S → ℝ)
+    (hkernel : StochasticTransitionKernel P)
+    (hsafe : ∀ s : Fin S, bound.safety_floor ≤ safety s) :
+    bound.safety_floor ≤ ∑ s : Fin S, P s * safety s := by
+  rcases hkernel with ⟨hP0, hPsum⟩
+  have hsum : ∑ s : Fin S, P s * bound.safety_floor ≤ ∑ s : Fin S, P s * safety s :=
+    Finset.sum_le_sum (fun s _ => mul_le_mul_of_nonneg_left (hsafe s) (hP0 s))
+  have hfactor : ∑ s : Fin S, P s * bound.safety_floor =
+      (∑ s : Fin S, P s) * bound.safety_floor := by
+    rw [← Finset.sum_mul]
+  rw [hfactor, hPsum, one_mul] at hsum
+  exact hsum
+
+/-- Cota inferior probabilística do valor de segurança descontado em horizonte finito `H`:
+    se `bound` satisfaz `RlPolicySafetyInvariant` e a segurança esperada por passo
+    respeita `bound.safety_floor ≤ step_safety k`, então o retorno descontado
+    satisfaz `bound.discounted_safety_bound ≤ ∑_{k=0}^{H-1} γ^k * step_safety(k)`. -/
+theorem rl_policy_discounted_safety_lower_bound
+    (bound : RlPolicySafetyBound)
+    (step_safety : ℕ → ℝ)
+    (hinv : RlPolicySafetyInvariant bound)
+    (hsteps : ∀ k : ℕ, bound.safety_floor ≤ step_safety k) :
+    bound.discounted_safety_bound ≤
+      ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k := by
+  rcases hinv with ⟨_, hγ0, _, _, hdisc_bound⟩
+  have hsum : ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * bound.safety_floor ≤
+      ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k :=
+    Finset.sum_le_sum (fun k _ => mul_le_mul_of_nonneg_left (hsteps k) (pow_nonneg hγ0 k))
+  have hfactor : ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * bound.safety_floor =
+      bound.safety_floor * (∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k) := by
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl (fun k _ => by ring)
+  rw [hfactor] at hsum
+  exact le_trans hdisc_bound hsum
+
+-- ============================================================================
+-- 9. VALIDADORES COMPUTÁVEIS EM PONTO FIXO (`UInt64`, ESCALA `1_000_000`) E CORREÇÃO
+-- ============================================================================
+
+/-- Valida certificado quantizado TorchLean VJP em ponto fixo (milionésimos). -/
+def validateVjpCertC
+    (cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed cotangent_e6 && isSafeFixed affine_spec_e6 &&
+       isSafeFixed act_lip_e6 && isSafeFixed vjp_bound_e6) then
+    CODE_ERR_AACA_OVERFLOW
+  else if vjp_bound_e6.toNat * AGIKernelParams.SCALE_NAT * AGIKernelParams.SCALE_NAT <
+          cotangent_e6.toNat * act_lip_e6.toNat * affine_spec_e6.toNat then
+    CODE_ERR_AACA_VJP_LIP
+  else
+    CODE_OK
+
+/-- Valida certificado quantizado de envelope abstrato de atenção em ponto fixo. -/
+def validateAttentionEnvelopeC
+    (val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6 : UInt64)
+    (l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed val_lo_e6 && isSafeFixed val_hi_e6 &&
+       isSafeFixed val_max_e6 && isSafeFixed simplex_sum_e6 &&
+       isSafeFixed l1_pert_e6 && isSafeFixed out_lo_e6 &&
+       isSafeFixed out_hi_e6 && isSafeFixed out_lip_e6) then
+    CODE_ERR_AACA_OVERFLOW
+  else if simplex_sum_e6 != SCALE_U64 then
+    CODE_ERR_AACA_ATTN_SIMPLEX
+  else if !(out_lo_e6 ≤ val_lo_e6 && val_lo_e6 ≤ val_hi_e6 && val_hi_e6 ≤ out_hi_e6) then
+    CODE_ERR_AACA_ATTN_ENVELOPE
+  else if out_lip_e6.toNat * AGIKernelParams.SCALE_NAT <
+          l1_pert_e6.toNat * val_max_e6.toNat then
+    CODE_ERR_AACA_ATTN_ENVELOPE
+  else
+    CODE_OK
+
+/-- Valida certificado quantizado de segurança probabilística de política RL. -/
+def validateRlPolicySafetyC
+    (kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed kernel_sum_e6 && isSafeFixed safety_floor_e6 &&
+       isSafeFixed discount_e6 && isSafeFixed expected_safety_e6) then
+    CODE_ERR_AACA_OVERFLOW
+  else if kernel_sum_e6 != SCALE_U64 || SCALE_U64 ≤ discount_e6 then
+    CODE_ERR_AACA_RL_KERNEL
+  else if expected_safety_e6 < safety_floor_e6 then
+    CODE_ERR_AACA_RL_SAFETY_FLOOR
+  else
+    CODE_OK
+
+/-- Validador combinado AACA (VJP + Atenção + RL + presença obrigatória de `vanilla_gap`). -/
+def validateAacaCertC
+    (cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 : UInt64)
+    (val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6 : UInt64)
+    (l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 : UInt64)
+    (kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6 : UInt64)
+    (has_vanilla_gap : UInt8) : UInt8 :=
+  if has_vanilla_gap == 0 then
+    CODE_ERR_AACA_VANILLA_GAP_MISSING
+  else
+    let cVjp := validateVjpCertC cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6
+    if cVjp != CODE_OK then cVjp
+    else
+      let cAttn := validateAttentionEnvelopeC
+        val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6
+        l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6
+      if cAttn != CODE_OK then cAttn
+      else
+        validateRlPolicySafetyC kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6
+
+private theorem scale_nat_pos : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := by
+  unfold AGIKernelParams.SCALE_NAT; norm_num
+
+private theorem decodeFixedAaca_nonneg (x : UInt64) : 0 ≤ decodeFixedAaca x :=
+  div_nonneg (Nat.cast_nonneg _) (le_of_lt scale_nat_pos)
+
+private theorem u64_le_imp_decode_le (a b : UInt64) (h : a ≤ b) :
+    decodeFixedAaca a ≤ decodeFixedAaca b := by
+  unfold decodeFixedAaca
+  exact div_le_div_of_nonneg_right (Nat.cast_le.mpr h) (le_of_lt scale_nat_pos)
+
+/-- Decodifica um certificado VJP quantizado em `VjpPreservationSpec`. -/
+noncomputable def decodeVjpSpec
+    (cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 : UInt64) : VjpPreservationSpec :=
+  { cotangent_norm := decodeFixedAaca cotangent_e6
+    affine_spectral_norm := decodeFixedAaca affine_spec_e6
+    activation_lipschitz := decodeFixedAaca act_lip_e6
+    vjp_norm_bound := decodeFixedAaca vjp_bound_e6 }
+
+/-- Teorema de correção do validador VJP em ponto fixo:
+    `validateVjpCertC ... = CODE_OK` implica `VjpChainRuleBound` em `ℝ`. -/
+theorem validateVjpCertC_sound
+    (cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 : UInt64)
+    (h : validateVjpCertC cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 = CODE_OK) :
+    VjpChainRuleBound (decodeVjpSpec cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6) := by
+  unfold validateVjpCertC at h
+  split_ifs at h with h1 h2
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · refine ⟨decodeFixedAaca_nonneg _, decodeFixedAaca_nonneg _, decodeFixedAaca_nonneg _, ?_⟩
+    have hnat : cotangent_e6.toNat * act_lip_e6.toNat * affine_spec_e6.toNat ≤
+        vjp_bound_e6.toNat * AGIKernelParams.SCALE_NAT * AGIKernelParams.SCALE_NAT :=
+      Nat.le_of_not_lt h2
+    have hcast :
+        ((cotangent_e6.toNat * act_lip_e6.toNat * affine_spec_e6.toNat : ℕ) : ℝ) ≤
+        ((vjp_bound_e6.toNat * AGIKernelParams.SCALE_NAT * AGIKernelParams.SCALE_NAT : ℕ) : ℝ) :=
+      Nat.cast_le.mpr hnat
+    have hS : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := scale_nat_pos
+    have hS3 : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) *
+        (AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) :=
+      mul_pos (mul_pos hS hS) hS
+    simp only [Nat.cast_mul] at hcast
+    unfold decodeVjpSpec decodeFixedAaca
+    dsimp only
+    have hdiv := div_le_div_of_nonneg_right hcast (le_of_lt hS3)
+    have hlhs :
+        (cotangent_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) *
+          ((act_lip_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)) *
+          ((affine_spec_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)) =
+        (cotangent_e6.toNat : ℝ) * (act_lip_e6.toNat : ℝ) * (affine_spec_e6.toNat : ℝ) /
+          ((AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) *
+            (AGIKernelParams.SCALE_NAT : ℝ)) := by
+      field_simp [ne_of_gt hS]
+    have hrhs :
+        (vjp_bound_e6.toNat : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) /
+          ((AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) *
+            (AGIKernelParams.SCALE_NAT : ℝ)) =
+        (vjp_bound_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) := by
+      field_simp [ne_of_gt hS]
+    linarith
+
+/-- Decodifica um certificado quantizado de atenção em `AttentionAbstractEnvelope`. -/
+noncomputable def decodeAttentionEnvelope
+    (val_lo_e6 val_hi_e6 val_max_e6 l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 : UInt64) :
+    AttentionAbstractEnvelope :=
+  { value_lower := decodeFixedAaca val_lo_e6
+    value_upper := decodeFixedAaca val_hi_e6
+    value_max_abs := decodeFixedAaca val_max_e6
+    simplex_l1_perturbation := decodeFixedAaca l1_pert_e6
+    output_lower := decodeFixedAaca out_lo_e6
+    output_upper := decodeFixedAaca out_hi_e6
+    output_lipschitz_radius := decodeFixedAaca out_lip_e6 }
+
+/-- Teorema de correção do validador de envelope de atenção em ponto fixo:
+    `validateAttentionEnvelopeC ... = CODE_OK` implica `AttentionEnvelopeSound` em `ℝ`. -/
+theorem validateAttentionEnvelopeC_sound
+    (val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6 : UInt64)
+    (l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 : UInt64)
+    (h : validateAttentionEnvelopeC
+      val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6
+      l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 = CODE_OK) :
+    AttentionEnvelopeSound
+      (decodeAttentionEnvelope val_lo_e6 val_hi_e6 val_max_e6 l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6) := by
+  unfold validateAttentionEnvelopeC at h
+  split_ifs at h with h1 h2 h3 h4
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · have h3' : (decide (out_lo_e6 ≤ val_lo_e6) && decide (val_lo_e6 ≤ val_hi_e6) &&
+        decide (val_hi_e6 ≤ out_hi_e6)) = true := by
+      cases hb : (decide (out_lo_e6 ≤ val_lo_e6) && decide (val_lo_e6 ≤ val_hi_e6) &&
+        decide (val_hi_e6 ≤ out_hi_e6))
+      · exfalso; apply h3; simp [hb]
+      · rfl
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h3'
+    rcases h3' with ⟨⟨hlo, hmid⟩, hhi⟩
+    refine ⟨u64_le_imp_decode_le _ _ hlo, u64_le_imp_decode_le _ _ hmid,
+            u64_le_imp_decode_le _ _ hhi,
+            decodeFixedAaca_nonneg _, decodeFixedAaca_nonneg _, ?_⟩
+    have hnat : l1_pert_e6.toNat * val_max_e6.toNat ≤
+        out_lip_e6.toNat * AGIKernelParams.SCALE_NAT :=
+      Nat.le_of_not_lt h4
+    have hcast : ((l1_pert_e6.toNat * val_max_e6.toNat : ℕ) : ℝ) ≤
+        ((out_lip_e6.toNat * AGIKernelParams.SCALE_NAT : ℕ) : ℝ) :=
+      Nat.cast_le.mpr hnat
+    have hS : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := scale_nat_pos
+    have hS2 : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) :=
+      mul_pos hS hS
+    simp only [Nat.cast_mul] at hcast
+    unfold decodeAttentionEnvelope decodeFixedAaca
+    dsimp only
+    have hdiv := div_le_div_of_nonneg_right hcast (le_of_lt hS2)
+    have hlhs :
+        (l1_pert_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) *
+          ((val_max_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)) =
+        (l1_pert_e6.toNat : ℝ) * (val_max_e6.toNat : ℝ) /
+          ((AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ)) := by
+      field_simp [ne_of_gt hS]
+    have hrhs :
+        (out_lip_e6.toNat : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ) /
+          ((AGIKernelParams.SCALE_NAT : ℝ) * (AGIKernelParams.SCALE_NAT : ℝ)) =
+        (out_lip_e6.toNat : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) := by
+      field_simp [ne_of_gt hS]
+    linarith
+
+/-- Teorema de correção do validador probabilístico de política RL em ponto fixo:
+    `validateRlPolicySafetyC ... = CODE_OK` implica desconto `γ ∈ [0, 1)` e
+    `safety_floor ≤ expected_step_safety` em `ℝ`. -/
+theorem validateRlPolicySafetyC_sound
+    (kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6 : UInt64)
+    (h : validateRlPolicySafetyC kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6 = CODE_OK) :
+    0 ≤ decodeFixedAaca safety_floor_e6 ∧
+    0 ≤ decodeFixedAaca discount_e6 ∧
+    decodeFixedAaca discount_e6 < 1 ∧
+    decodeFixedAaca safety_floor_e6 ≤ decodeFixedAaca expected_safety_e6 := by
+  unfold validateRlPolicySafetyC at h
+  split_ifs at h with h1 h2 h3
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_or] at h2
+    have hdisc_nat : discount_e6.toNat < AGIKernelParams.SCALE_NAT := by
+      have hnotle : ¬(SCALE_U64.toNat ≤ discount_e6.toNat) := by
+        intro hle
+        exact h2.2 hle
+      have hscale : SCALE_U64.toNat = AGIKernelParams.SCALE_NAT := by decide
+      rw [hscale] at hnotle
+      exact Nat.lt_of_not_le hnotle
+    have hsafe_le : safety_floor_e6 ≤ expected_safety_e6 := by
+      have hnotlt : ¬(expected_safety_e6.toNat < safety_floor_e6.toNat) := h3
+      exact Nat.le_of_not_lt hnotlt
+    refine ⟨decodeFixedAaca_nonneg _, decodeFixedAaca_nonneg _, ?_, u64_le_imp_decode_le _ _ hsafe_le⟩
+    unfold decodeFixedAaca
+    have hS : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := scale_nat_pos
+    exact (div_lt_one hS).mpr (Nat.cast_lt.mpr hdisc_nat)
+
+-- ============================================================================
+-- 10. VETORES DETERMINÍSTICOS CANÔNICOS PARA PARIDADE CROSS-REPO
+-- ============================================================================
+
+/-- Conjunto determinístico de vetores canônicos cobrindo todos os códigos `CODE_ERR_AACA_*`. -/
+def aacaGoldenVectors : List AacaGoldenVector :=
+  [ { name := "valid_full_aaca_cert"
+      actualCode := validateAacaCertC
+        1_000_000 1_200_000 1_000_000 1_250_000
+        100_000 900_000 900_000 1_000_000
+        100_000 50_000 950_000 100_000
+        1_000_000 800_000 950_000 850_000
+        1
+      expectedCode := CODE_OK }
+  , { name := "reject_missing_vanilla_gap"
+      actualCode := validateAacaCertC
+        1_000_000 1_200_000 1_000_000 1_250_000
+        100_000 900_000 900_000 1_000_000
+        100_000 50_000 950_000 100_000
+        1_000_000 800_000 950_000 850_000
+        0
+      expectedCode := CODE_ERR_AACA_VANILLA_GAP_MISSING }
+  , { name := "reject_vjp_bound_violation"
+      actualCode := validateVjpCertC 1_500_000 1_200_000 1_000_000 1_000_000
+      expectedCode := CODE_ERR_AACA_VJP_LIP }
+  , { name := "reject_attention_non_simplex"
+      actualCode := validateAttentionEnvelopeC
+        100_000 900_000 900_000 990_000
+        100_000 50_000 950_000 100_000
+      expectedCode := CODE_ERR_AACA_ATTN_SIMPLEX }
+  , { name := "reject_attention_envelope_violation"
+      actualCode := validateAttentionEnvelopeC
+        100_000 900_000 900_000 1_000_000
+        200_000 50_000 950_000 100_000
+      expectedCode := CODE_ERR_AACA_ATTN_ENVELOPE }
+  , { name := "reject_rl_invalid_kernel"
+      actualCode := validateRlPolicySafetyC 950_000 800_000 950_000 850_000
+      expectedCode := CODE_ERR_AACA_RL_KERNEL }
+  , { name := "reject_rl_safety_floor_violation"
+      actualCode := validateRlPolicySafetyC 1_000_000 800_000 950_000 750_000
+      expectedCode := CODE_ERR_AACA_RL_SAFETY_FLOOR }
+  ]
+
+/-- Prova computacional (`decide`) de que todos os vetores determinísticos AACA coincidem. -/
+theorem aacaGoldenVectors_all_match :
+    aacaGoldenVectors.all (fun v => v.actualCode == v.expectedCode) = true := by
+  decide
+
+#check @vjp_chain_rule_preservation
+#check @vjp_two_stage_composition
+#check @attention_convex_envelope_preservation
+#check @attention_perturbation_lipschitz_bound
+#check @rl_policy_safety_step_preservation
+#check @rl_policy_discounted_safety_lower_bound
+#check @validateVjpCertC_sound
+#check @validateAttentionEnvelopeC_sound
+#check @validateRlPolicySafetyC_sound
+#check @aacaGoldenVectors_all_match
 
 end AacaFormalVerification
