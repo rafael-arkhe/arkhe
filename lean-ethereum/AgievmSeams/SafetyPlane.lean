@@ -38,9 +38,9 @@ inductive ContainmentDomain where
 def WARDEN_QUORUM : Nat := 2
 
 /-- Mutações críticas de governança do `SafetyPlane` protegidas por `_authorizeAdminOrQuorum`
-    (`SafetyPlane.sol`), incluindo as 6 mutações migradas pós-`4cd05e414`
-    (`setActiveEnvelopeDigest`, `setAuthorizedAttendant`, `stagePolicyEpoch`,
-    `activatePolicyEpoch`, `setModelAllowed`, `setHeartbeatRelayer`). -/
+    (`SafetyPlane.sol`), incluindo as 6 mutações migradas pós-`4cd05e414` e as 7 mutações de
+    orçamento/gás e consentimento migradas pós-PR `#1701`, além de `grantConsentScope` sob quórum
+    estrito (`onlyWarden` + `_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, ...)`). -/
 inductive CriticalGovernanceAction where
   | setGuardianAi
   | setAuthorizedGate
@@ -53,6 +53,14 @@ inductive CriticalGovernanceAction where
   | activatePolicyEpoch
   | setModelAllowed
   | setHeartbeatRelayer
+  | setWindowConfig
+  | setModelWindowBudget
+  | setDefaultMaxGas
+  | setModelMaxGas
+  | setStrictConsentRegistry
+  | setProhibitedPiiScope
+  | registerConsentScope
+  | grantConsentScope
   deriving Repr, DecidableEq, BEq
 
 /-- Constante `RECOVERY_*` canônica exigida em `SafetyPlane.sol` para cada mutação crítica. -/
@@ -68,6 +76,14 @@ def CriticalGovernanceAction.recoveryActionConstant : CriticalGovernanceAction �
   | .activatePolicyEpoch => "RECOVERY_ACTIVATE_POLICY_EPOCH"
   | .setModelAllowed => "RECOVERY_SET_MODEL_ALLOWED"
   | .setHeartbeatRelayer => "RECOVERY_SET_HEARTBEAT_RELAYER"
+  | .setWindowConfig => "RECOVERY_SET_WINDOW_CONFIG"
+  | .setModelWindowBudget => "RECOVERY_SET_MODEL_WINDOW_BUDGET"
+  | .setDefaultMaxGas => "RECOVERY_SET_DEFAULT_MAX_GAS"
+  | .setModelMaxGas => "RECOVERY_SET_MODEL_MAX_GAS"
+  | .setStrictConsentRegistry => "RECOVERY_SET_STRICT_CONSENT_REGISTRY"
+  | .setProhibitedPiiScope => "RECOVERY_SET_PROHIBITED_PII_SCOPE"
+  | .registerConsentScope => "RECOVERY_REGISTER_CONSENT_SCOPE"
+  | .grantConsentScope => "RECOVERY_SET_CONSENT_SCOPE"
 
 /-- Estado da política Aegis ativa avaliada pelo `SafetyPlane`. -/
 inductive PolicyStatus where
@@ -480,15 +496,28 @@ def SafetyPlane.authorizeAdminOrQuorum
   else
     sp.isWarden caller && approvals >= WARDEN_QUORUM
 
-/-- Contrato de autorização para qualquer mutação crítica de governança (`CriticalGovernanceAction`):
-    toda mutação crítica delega exclusivamente a `authorizeAdminOrQuorum`, impondo quórum 2-de-3
-    de Wardens após o bootstrap (`triumvirateConfigured = true`). -/
-def SafetyPlane.canExecuteCriticalAction
+/-- Autorização estrita de quórum 2-de-3 do `Warden Triumvirate` (`onlyWarden` + `_consumeRecoveryQuorum`,
+    usado em `SafetyPlane.grantConsentScope`, `SafetyPlane.sol:L1189-L1197`):
+    exige `isWarden caller` (o que implica `triumvirateConfigured = true`) e `approvals >= WARDEN_QUORUM` (2),
+    rejeitando `admin` unilateral mesmo antes do bootstrap. -/
+def SafetyPlane.authorizeStrictWardenQuorum
     (sp : SafetyPlane)
-    (_action : CriticalGovernanceAction)
     (caller : Account)
     (approvals : Nat) : Bool :=
-  sp.authorizeAdminOrQuorum caller approvals
+  sp.isWarden caller && approvals >= WARDEN_QUORUM
+
+/-- Contrato de autorização para qualquer mutação crítica de governança (`CriticalGovernanceAction`):
+    - `grantConsentScope` impõe quórum estrito 2-de-3 (`authorizeStrictWardenQuorum`, sem fallback para `admin`);
+    - demais mutações críticas delegam exclusivamente a `authorizeAdminOrQuorum`, impondo quórum 2-de-3
+      de Wardens após o bootstrap (`triumvirateConfigured = true`). -/
+def SafetyPlane.canExecuteCriticalAction
+    (sp : SafetyPlane)
+    (action : CriticalGovernanceAction)
+    (caller : Account)
+    (approvals : Nat) : Bool :=
+  match action with
+  | .grantConsentScope => sp.authorizeStrictWardenQuorum caller approvals
+  | _ => sp.authorizeAdminOrQuorum caller approvals
 
 /-- `address(0)` (`""`) nunca possui autoridade de contenção em nenhum domínio. -/
 theorem SafetyPlane.zero_account_cannot_perform_containment
@@ -595,7 +624,7 @@ theorem SafetyPlane.post_bootstrap_subquorum_rejected
   simp [SafetyPlane.authorizeAdminOrQuorum, h_configured, h_dec]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), `admin` unilateral não pode executar
-    nenhuma `CriticalGovernanceAction` (incluindo as 6 mutações críticas pós-`4cd05e414`). -/
+    nenhuma `CriticalGovernanceAction` (incluindo as 6 mutações pós-`4cd05e414` e as 8 mutações pós-PR `#1701`). -/
 theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin
     (sp : SafetyPlane)
     (action : CriticalGovernanceAction)
@@ -604,7 +633,11 @@ theorem SafetyPlane.criticalAction_post_bootstrap_rejects_unilateral_admin
     (h_admin_not_warden : sp.isWarden sp.admin = false) :
     sp.canExecuteCriticalAction action sp.admin approvals = false := by
   unfold SafetyPlane.canExecuteCriticalAction
-  exact SafetyPlane.post_bootstrap_rejects_unilateral_admin sp approvals h_configured h_admin_not_warden
+  cases action with
+  | grantConsentScope =>
+    simp [SafetyPlane.authorizeStrictWardenQuorum, h_admin_not_warden]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_rejects_unilateral_admin sp approvals h_configured h_admin_not_warden
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), qualquer `CriticalGovernanceAction`
     só é autorizada se e somente se `caller` for `WARDEN` ativo e `approvals ≥ WARDEN_QUORUM` (2). -/
@@ -617,7 +650,11 @@ theorem SafetyPlane.criticalAction_post_bootstrap_requires_warden_and_quorum
     sp.canExecuteCriticalAction action caller approvals = true ↔
       (sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
   unfold SafetyPlane.canExecuteCriticalAction
-  exact SafetyPlane.post_bootstrap_requires_warden_and_quorum sp caller approvals h_configured
+  cases action with
+  | grantConsentScope =>
+    simp [SafetyPlane.authorizeStrictWardenQuorum, Bool.and_eq_true, decide_eq_true_eq]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_requires_warden_and_quorum sp caller approvals h_configured
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), sub-quórum (`approvals < WARDEN_QUORUM`)
     é sempre rejeitado para qualquer `CriticalGovernanceAction`, mesmo para um `WARDEN` ativo. -/
@@ -630,7 +667,13 @@ theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected
     (h_sub : approvals < WARDEN_QUORUM) :
     sp.canExecuteCriticalAction action caller approvals = false := by
   unfold SafetyPlane.canExecuteCriticalAction
-  exact SafetyPlane.post_bootstrap_subquorum_rejected sp caller approvals h_configured h_sub
+  cases action with
+  | grantConsentScope =>
+    have h_not_ge : ¬(approvals ≥ WARDEN_QUORUM) := Nat.not_le.mpr h_sub
+    have h_dec : decide (approvals ≥ WARDEN_QUORUM) = false := decide_eq_false h_not_ge
+    simp [SafetyPlane.authorizeStrictWardenQuorum, h_dec]
+  | _ =>
+    exact SafetyPlane.post_bootstrap_subquorum_rejected sp caller approvals h_configured h_sub
 
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
