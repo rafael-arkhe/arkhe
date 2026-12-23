@@ -13,9 +13,14 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { VerifierShell } from './VerifierShell';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import { getFocusableElements } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(),
+}));
 
 function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -993,5 +998,88 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
     expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).toBeNull();
     expect(onCloseDrawer).not.toHaveBeenCalled();
+  });
+
+  it('binds aria-controls to matching dialog and readonly viewer ids for VerifierShell trigger and preset inspect buttons (WCAG 2.2 SC 4.1.2 / 1.3.1)', async () => {
+    function DrawerAriaControlsHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <TrustRootProvider>
+              <VerifierShell
+                tabs={[{ id: 'ovb', label: 'OVB' }]}
+                activeTab="ovb"
+                onTabChange={vi.fn()}
+                navAriaLabel="Primary navigation"
+                trustRootDrawerOpen={open}
+                onOpenTrustRoots={() => setOpen(true)}
+              >
+                <h1>Verifier</h1>
+              </VerifierShell>
+              <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
+            </TrustRootProvider>
+          </ThemeProvider>
+        </LocaleProvider>
+      );
+    }
+
+    const { container } = render(<DrawerAriaControlsHarness />);
+    await flushMicrotasks();
+
+    const topbarTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(topbarTrigger).not.toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(topbarTrigger?.hasAttribute('aria-controls')).toBe(false);
+    expect(container.querySelector('#trust-root-drawer')).toBeNull();
+
+    // Open drawer via top-bar trigger -> aria-controls resolves to dialog id
+    click(topbarTrigger as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(topbarTrigger?.getAttribute('aria-controls')).toBe('trust-root-drawer');
+    const drawerDialog = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    expect(drawerDialog).not.toBeNull();
+    expect(drawerDialog?.getAttribute('role')).toBe('dialog');
+    expect(drawerDialog?.getAttribute('id')).toBe('trust-root-drawer');
+
+    // Active built-in preset starts inspected -> inspect button aria-controls matches readonly viewer id
+    const inspectDefaultBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-inspect-${DEFAULT_PRESET_ID}"]`,
+    );
+    const defaultViewerId = `trust-root-readonly-viewer-${DEFAULT_PRESET_ID}`;
+    expect(inspectDefaultBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(inspectDefaultBtn?.getAttribute('aria-controls')).toBe(defaultViewerId);
+    const defaultViewer = container.querySelector<HTMLElement>(
+      `[data-testid="${defaultViewerId}"]`,
+    );
+    expect(defaultViewer?.getAttribute('id')).toBe(defaultViewerId);
+
+    // Inactive built-in preset starts collapsed -> no dangling aria-controls until expanded
+    const inspectDevBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-inspect-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    const devViewerId = `trust-root-readonly-viewer-${DEV_LOCAL_PRESET_ID}`;
+    expect(inspectDevBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(inspectDevBtn?.hasAttribute('aria-controls')).toBe(false);
+
+    click(inspectDevBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(inspectDevBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(inspectDevBtn?.getAttribute('aria-controls')).toBe(devViewerId);
+    const devViewer = container.querySelector<HTMLElement>(`[data-testid="${devViewerId}"]`);
+    expect(devViewer?.getAttribute('id')).toBe(devViewerId);
+
+    // Collapsing again removes aria-controls when panel unmounts
+    click(inspectDevBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(inspectDevBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(inspectDevBtn?.hasAttribute('aria-controls')).toBe(false);
+    expect(container.querySelector(`#${devViewerId}`)).toBeNull();
   });
 });
