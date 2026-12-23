@@ -349,6 +349,7 @@ inductive AcalTauLabel where
 /-- Proveniência estrutural obrigatória da telemetria ACAL no envelope `acal-ipc/v2`. -/
 inductive AcalProvenance where
   | inMemorySimulation
+  | runtimeHttpObserved
   | hardwareAttested (attestationDigest : String)
   deriving DecidableEq, Repr
 
@@ -365,7 +366,8 @@ inductive AcalLesionMode where
 inductive AcalVerdict where
   | ok
   | errInMemoryDisallowsTau
-  | errEmptyAttestationDigest
+  | errRuntimeHttpDisallowsTau
+  | errInvalidAttestationDigest
   | errLesionActive
   deriving DecidableEq, Repr
 
@@ -382,6 +384,7 @@ def AcalTauLabel.asStr : AcalTauLabel → String
 
 def AcalProvenance.asStr : AcalProvenance → String
   | .inMemorySimulation => "in_memory_simulation"
+  | .runtimeHttpObserved => "runtime_http_observed"
   | .hardwareAttested _ => "hardware_attested"
 
 def AcalLesionMode.asStr : AcalLesionMode → String
@@ -394,7 +397,8 @@ def AcalLesionMode.asStr : AcalLesionMode → String
 def AcalVerdict.asStr : AcalVerdict → String
   | .ok => "OK"
   | .errInMemoryDisallowsTau => "ERR_IN_MEMORY_DISALLOWS_TAU"
-  | .errEmptyAttestationDigest => "ERR_EMPTY_ATTESTATION_DIGEST"
+  | .errRuntimeHttpDisallowsTau => "ERR_RUNTIME_HTTP_DISALLOWS_TAU"
+  | .errInvalidAttestationDigest => "ERR_INVALID_ATTESTATION_DIGEST"
   | .errLesionActive => "ERR_LESION_ACTIVE"
 
 def AcalVerdict.isOk : AcalVerdict → Bool
@@ -405,10 +409,39 @@ def AcalVerdict.isOk : AcalVerdict → Bool
 -- 3. PREDICADOS COMPUTÁVEIS FAIL-CLOSED
 -- ============================================================================
 
-/-- Verifica se o digest de atestação de hardware possui ao menos um caractere
-    não branco (equivalente a `!attestation_digest.trim().is_empty()` em Rust). -/
-def hasNonEmptyDigest (digest : String) : Bool :=
-  digest.toList.any (fun c => !c.isWhitespace)
+private def trimChars (cs : List Char) : List Char :=
+  ((cs.dropWhile Char.isWhitespace).reverse.dropWhile Char.isWhitespace).reverse
+
+private def stripPrefixChars (pfx cs : List Char) : Option (List Char) :=
+  match pfx, cs with
+  | [], rest => some rest
+  | p :: ps, c :: cs' => if p == c then stripPrefixChars ps cs' else none
+  | _ :: _, [] => none
+
+private def stripDigestPrefix (cs : List Char) : List Char :=
+  match stripPrefixChars "sha256:".toList cs with
+  | some rest => rest
+  | none =>
+    match stripPrefixChars "blake3:".toList cs with
+    | some rest => rest
+    | none =>
+      match stripPrefixChars "0x".toList cs with
+      | some rest => rest
+      | none => cs
+
+private def isHexChar (c : Char) : Bool :=
+  ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+
+/-- Valida estritamente um digest de atestação de hardware de 32 bytes (64 caracteres
+    hexadecimais) não-zero, aceitando opcionalmente os prefixos `sha256:`, `blake3:`
+    ou `0x` após remoção de espaços nas extremidades (paridade 1:1 com
+    `AcalAttestationRef::parse_hex` em `arkhe-chain`). -/
+def isValidAttestationDigest (digest : String) : Bool :=
+  let trimmed := trimChars digest.toList
+  let hexChars := stripDigestPrefix trimmed
+  hexChars.length == 64 &&
+    hexChars.all isHexChar &&
+    hexChars.any (fun c => c != '0')
 
 /-- Retorna `true` quando qualquer um dos 4 modos de lesão controlada ACAL está ativo. -/
 def AcalLesionMode.isLesioned : AcalLesionMode → Bool
@@ -427,11 +460,17 @@ def validateTau (provenance : AcalProvenance) (tauStatus : AcalTauLabel) : AcalV
     | .derivado => .ok
     | .hipotese => .ok
     | _ => .errInMemoryDisallowsTau
+  | .runtimeHttpObserved =>
+    match tauStatus with
+    | .derivado => .ok
+    | .reportado => .ok
+    | .hipotese => .ok
+    | _ => .errRuntimeHttpDisallowsTau
   | .hardwareAttested digest =>
-    if hasNonEmptyDigest digest then
+    if isValidAttestationDigest digest then
       .ok
     else
-      .errEmptyAttestationDigest
+      .errInvalidAttestationDigest
 
 /-- Valida conjuntamente a disciplina epistêmica (`τ`) e a integridade do
     acoplamento ACAL sob ablação: qualquer um dos 4 modos de lesão controlada
@@ -481,43 +520,86 @@ theorem hipotese_not_auto_promoted_in_memory :
   · rfl
   · decide
 
-/-- `HardwareAttested` com digest vazio ou apenas espaços é rejeitado para todo rótulo `τ`. -/
-theorem hardwareAttested_empty_digest_rejected
+/-- `RuntimeHttpObserved` (sem atestação criptográfica TEE/SGX) nunca pode emitir `CONFIRMADO`. -/
+theorem runtimeHttpObserved_rejects_confirmado :
+    validateTau .runtimeHttpObserved .confirmado = .errRuntimeHttpDisallowsTau := by
+  rfl
+
+/-- Testemunha negativa `decide`: `RuntimeHttpObserved` rejeita `CONFIRMADO` (`≠ .ok`). -/
+theorem runtimeHttpObserved_confirmado_not_ok :
+    validateTau .runtimeHttpObserved .confirmado ≠ .ok := by
+  decide
+
+/-- `RuntimeHttpObserved` nunca pode emitir `NÃO ENCONTRADO`. -/
+theorem runtimeHttpObserved_rejects_naoEncontrado :
+    validateTau .runtimeHttpObserved .naoEncontrado = .errRuntimeHttpDisallowsTau := by
+  rfl
+
+/-- Caracterização exata: `RuntimeHttpObserved` aceita exclusivamente
+    `DERIVADO`, `REPORTADO` ou `HIPÓTESE`. -/
+theorem runtimeHttpObserved_only_allows_derivado_reportado_or_hipotese (tauStatus : AcalTauLabel) :
+    validateTau .runtimeHttpObserved tauStatus = .ok ↔
+      (tauStatus = .derivado ∨ tauStatus = .reportado ∨ tauStatus = .hipotese) := by
+  cases tauStatus <;> simp [validateTau]
+
+/-- `HardwareAttested` com digest inválido (vazio, espaços, truncado, não-hex ou zerado)
+    é rejeitado para todo rótulo `τ`. -/
+theorem hardwareAttested_invalid_digest_rejected
     (digest : String)
-    (hEmpty : hasNonEmptyDigest digest = false)
+    (hInvalid : isValidAttestationDigest digest = false)
     (tauStatus : AcalTauLabel) :
-    validateTau (.hardwareAttested digest) tauStatus = .errEmptyAttestationDigest := by
-  simp [validateTau, hEmpty]
+    validateTau (.hardwareAttested digest) tauStatus = .errInvalidAttestationDigest := by
+  simp [validateTau, hInvalid]
 
 /-- Caso concreto de fronteira: string vazia em `HardwareAttested` é sempre rejeitada. -/
 theorem hardwareAttested_literal_empty_rejected (tauStatus : AcalTauLabel) :
-    validateTau (.hardwareAttested "") tauStatus = .errEmptyAttestationDigest := by
-  have h : hasNonEmptyDigest "" = false := by decide
-  exact hardwareAttested_empty_digest_rejected "" h tauStatus
+    validateTau (.hardwareAttested "") tauStatus = .errInvalidAttestationDigest := by
+  have h : isValidAttestationDigest "" = false := by decide
+  exact hardwareAttested_invalid_digest_rejected "" h tauStatus
 
 /-- Caso concreto de fronteira: string contendo apenas espaços em `HardwareAttested` é rejeitada. -/
 theorem hardwareAttested_whitespace_only_rejected (tauStatus : AcalTauLabel) :
-    validateTau (.hardwareAttested "   ") tauStatus = .errEmptyAttestationDigest := by
-  have h : hasNonEmptyDigest "   " = false := by decide
-  exact hardwareAttested_empty_digest_rejected "   " h tauStatus
+    validateTau (.hardwareAttested "   ") tauStatus = .errInvalidAttestationDigest := by
+  have h : isValidAttestationDigest "   " = false := by decide
+  exact hardwareAttested_invalid_digest_rejected "   " h tauStatus
 
-/-- `HardwareAttested` com digest não vazio é aceito para qualquer rótulo `τ`. -/
-theorem hardwareAttested_nonempty_digest_accepted
+/-- Testemunha negativa `decide`: digest truncado (16-hex) `"sha256:abcdef0123456789"`
+    é rejeitado por `isValidAttestationDigest` e bloqueado em `validateTau`. -/
+theorem hardwareAttested_truncated_16hex_rejected :
+    isValidAttestationDigest "sha256:abcdef0123456789" = false ∧
+      validateTau (.hardwareAttested "sha256:abcdef0123456789") .confirmado ≠ .ok := by
+  decide
+
+/-- Testemunha negativa `decide`: digest de 64 zeros `"sha256:0000...0000"`
+    é rejeitado por `isValidAttestationDigest` e bloqueado em `validateTau`. -/
+theorem hardwareAttested_all_zero_64hex_rejected :
+    isValidAttestationDigest "sha256:0000000000000000000000000000000000000000000000000000000000000000" = false ∧
+      validateTau
+        (.hardwareAttested "sha256:0000000000000000000000000000000000000000000000000000000000000000")
+        .confirmado ≠ .ok := by
+  decide
+
+/-- `HardwareAttested` com digest hexadecimal de 64 caracteres não-zero é aceito
+    para qualquer rótulo `τ`. -/
+theorem hardwareAttested_valid_64hex_digest_accepted
     (digest : String)
-    (hNonEmpty : hasNonEmptyDigest digest = true)
+    (hValid : isValidAttestationDigest digest = true)
     (tauStatus : AcalTauLabel) :
     validateTau (.hardwareAttested digest) tauStatus = .ok := by
-  simp [validateTau, hNonEmpty]
+  simp [validateTau, hValid]
 
-/-- `CONFIRMADO` exige obrigatoriamente proveniência `HardwareAttested` com digest não vazio. -/
-theorem confirmado_requires_nonempty_hardware_attestation (provenance : AcalProvenance) :
+/-- `CONFIRMADO` exige obrigatoriamente proveniência `HardwareAttested` com digest
+    hexadecimal de 64 caracteres (32 bytes) não-zero. -/
+theorem confirmado_requires_valid_64hex_hardware_attestation (provenance : AcalProvenance) :
     validateTau provenance .confirmado = .ok ↔
-      ∃ digest, provenance = .hardwareAttested digest ∧ hasNonEmptyDigest digest = true := by
+      ∃ digest, provenance = .hardwareAttested digest ∧ isValidAttestationDigest digest = true := by
   cases provenance with
   | inMemorySimulation =>
     simp [validateTau]
+  | runtimeHttpObserved =>
+    simp [validateTau]
   | hardwareAttested digest =>
-    cases h : hasNonEmptyDigest digest <;> simp [validateTau, h]
+    cases h : isValidAttestationDigest digest <;> simp [validateTau, h]
 
 /-- `isLesioned` é verdadeiro se e somente se o modo de lesão for diferente de `none`. -/
 theorem isLesioned_iff_ne_none (lesionMode : AcalLesionMode) :
@@ -538,7 +620,9 @@ theorem coupling_ok_iff_tau_ok_and_no_lesion
     cases lesionMode <;> simp [AcalLesionMode.isLesioned]
   | errInMemoryDisallowsTau =>
     simp
-  | errEmptyAttestationDigest =>
+  | errRuntimeHttpDisallowsTau =>
+    simp
+  | errInvalidAttestationDigest =>
     simp
   | errLesionActive =>
     simp
@@ -583,14 +667,14 @@ theorem processSelfModel_lesion_rejected
   lesion_blocks_coupling_fail_closed provenance tauStatus .processSelfModel (by decide)
 
 /-- Acoplamento com `CONFIRMADO` só é aceito quando há atestação de hardware
-    com digest não vazio E nenhuma lesão ACAL ativa. -/
+    com digest hexadecimal de 64 caracteres não-zero E nenhuma lesão ACAL ativa. -/
 theorem confirmado_coupling_requires_attested_and_intact
     (provenance : AcalProvenance)
     (lesionMode : AcalLesionMode) :
     validateCoupling provenance .confirmado lesionMode = .ok ↔
-      (∃ digest, provenance = .hardwareAttested digest ∧ hasNonEmptyDigest digest = true) ∧
+      (∃ digest, provenance = .hardwareAttested digest ∧ isValidAttestationDigest digest = true) ∧
         lesionMode = .none := by
-  rw [coupling_ok_iff_tau_ok_and_no_lesion, confirmado_requires_nonempty_hardware_attestation]
+  rw [coupling_ok_iff_tau_ok_and_no_lesion, confirmado_requires_valid_64hex_hardware_attestation]
 
 -- ============================================================================
 -- 5. GERADOR DETERMINÍSTICO DE VETORES CANÔNICOS (CONTRATO LEAN -> RUST)
