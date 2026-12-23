@@ -1659,7 +1659,11 @@ export function GgufWorkbenchView({
                   title={selectedIsStale ? wb.exportStaleHint : undefined}
                   onClick={() => {
                     if (selectedIsStale) return;
-                    downloadGgufSarif(selectedModel.inspection, selectedModel.attestationReport);
+                    downloadGgufSarif(
+                      selectedModel.inspection,
+                      selectedModel.attestationReport,
+                      catalog,
+                    );
                   }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
