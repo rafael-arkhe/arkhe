@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -219,5 +219,91 @@ describe('check-css-tokens static validation', () => {
     assert.deepEqual(slopI8, [], 'Não deve haver violações SLOP-I8 (paleta Tailwind padrão)');
     assert.deepEqual(slopI11, [], 'Não deve haver violações SLOP-I11 (modo escuro)');
     assert.deepEqual(strictResult.hardGatesFailed, []);
+  });
+
+  it('valida metadados SEO em public/{robots.txt,sitemap.xml} e index.html e exige npm run check:lhci em arkhe-ui-ci.yml', () => {
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const repoRoot = path.resolve(uiRoot, '..');
+
+    const robotsPath = path.join(uiRoot, 'public', 'robots.txt');
+    const sitemapPath = path.join(uiRoot, 'public', 'sitemap.xml');
+    const indexPath = path.join(uiRoot, 'index.html');
+    const workflowPath = path.join(repoRoot, '.github', 'workflows', 'arkhe-ui-ci.yml');
+
+    assert.equal(existsSync(robotsPath), true, 'arkhe-ui/public/robots.txt ausente');
+    assert.equal(existsSync(sitemapPath), true, 'arkhe-ui/public/sitemap.xml ausente');
+    assert.equal(existsSync(indexPath), true, 'arkhe-ui/index.html ausente');
+    assert.equal(existsSync(workflowPath), true, '.github/workflows/arkhe-ui-ci.yml ausente');
+
+    const robots = readFileSync(robotsPath, 'utf8');
+    assert.match(robots, /User-agent:/i, 'arkhe-ui/public/robots.txt deve declarar User-agent');
+    assert.match(
+      robots,
+      /^\s*Sitemap:\s*https?:\/\/\S+/im,
+      'arkhe-ui/public/robots.txt deve declarar diretiva Sitemap:',
+    );
+
+    const sitemap = readFileSync(sitemapPath, 'utf8');
+    assert.match(sitemap, /<urlset\b/i, 'arkhe-ui/public/sitemap.xml deve declarar <urlset>');
+    assert.match(
+      sitemap,
+      /<loc>https?:\/\/[^<]+<\/loc>/i,
+      'arkhe-ui/public/sitemap.xml deve declarar <loc>',
+    );
+
+    const indexHtml = readFileSync(indexPath, 'utf8');
+    assert.match(
+      indexHtml,
+      /<link\b[^>]*\brel=["']canonical["'][^>]*\bhref=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar <link rel="canonical">',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar meta property="og:title"',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:description["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar meta property="og:description"',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bproperty=["']og:type["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar meta property="og:type"',
+    );
+    assert.match(
+      indexHtml,
+      /<meta\b[^>]*\bname=["']twitter:card["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar meta name="twitter:card"',
+    );
+
+    const workflow = readFileSync(workflowPath, 'utf8');
+    const verifyJobMatch = workflow.match(
+      /^  verify:\r?\n([\s\S]*?)(?=^  [a-zA-Z0-9_-]+:\r?\n|(?![\s\S]))/m,
+    );
+    assert.ok(verifyJobMatch, 'Job `verify` não encontrado em .github/workflows/arkhe-ui-ci.yml');
+    const verifyBody = verifyJobMatch[1];
+
+    const bundleBudgetMatch = verifyBody.match(/^[ \t]*npm run check:bundle-budget\b/m);
+    const playwrightInstallMatch = verifyBody.match(/^[ \t]*run:[ \t]+npx playwright install\b/m);
+    const lhciMatch = verifyBody.match(/^[ \t]*run:[ \t]+[^\r\n]*\bnpm run check:lhci\b/m);
+
+    assert.ok(
+      bundleBudgetMatch,
+      'Job `verify` em .github/workflows/arkhe-ui-ci.yml deve invocar `npm run check:bundle-budget`',
+    );
+    assert.ok(
+      playwrightInstallMatch,
+      'Job `verify` em .github/workflows/arkhe-ui-ci.yml deve instalar os browsers do Playwright',
+    );
+    assert.ok(
+      lhciMatch,
+      'Job `verify` em .github/workflows/arkhe-ui-ci.yml deve invocar `npm run check:lhci`',
+    );
+    assert.ok(
+      lhciMatch.index > bundleBudgetMatch.index && lhciMatch.index > playwrightInstallMatch.index,
+      'Passo `npm run check:lhci` em .github/workflows/arkhe-ui-ci.yml deve rodar após `npm run check:bundle-budget` e instalação do Playwright',
+    );
   });
 });
