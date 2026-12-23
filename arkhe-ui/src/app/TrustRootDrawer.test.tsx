@@ -13,6 +13,7 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { VerifierShell } from './VerifierShell';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import { getFocusableElements } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
@@ -143,6 +144,31 @@ function ValidationSyncHarness({ verifyApi }: { verifyApi: VerifyApi }) {
             Set unavailable
           </button>
         </TrustRootProvider>
+      </ThemeProvider>
+    </LocaleProvider>
+  );
+}
+
+function ShellDrawerAriaHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <LocaleProvider defaultLocale="en">
+      <ThemeProvider>
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <VerifierShell
+              tabs={[{ id: 'ovb', label: 'OVB' }]}
+              activeTab="ovb"
+              onTabChange={vi.fn()}
+              navAriaLabel="Primary navigation"
+              trustRootDrawerOpen={open}
+              onOpenTrustRoots={() => setOpen((prev) => !prev)}
+            >
+              <h1>Verifier</h1>
+            </VerifierShell>
+            <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
       </ThemeProvider>
     </LocaleProvider>
   );
@@ -993,5 +1019,64 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(container.querySelector('[data-testid="trust-root-delete-dialog"]')).toBeNull();
     expect(container.querySelector(`[data-testid="trust-root-card-${profileId}"]`)).toBeNull();
     expect(onCloseDrawer).not.toHaveBeenCalled();
+  });
+
+  it('binds aria-controls to controlled element ids for trust-root-topbar-trigger and trust-root-inspect-* triggers (WCAG 2.2 SC 4.1.2 / 1.3.1)', async () => {
+    const { container } = render(<ShellDrawerAriaHarness />);
+    await flushMicrotasks();
+
+    const topbarTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(topbarTrigger).not.toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(topbarTrigger?.getAttribute('aria-controls')).toBeNull();
+
+    click(topbarTrigger as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.getAttribute('id')).toBe('trust-root-drawer');
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(topbarTrigger?.getAttribute('aria-controls')).toBe(drawer?.getAttribute('id'));
+    expect(document.getElementById(topbarTrigger?.getAttribute('aria-controls') ?? '')).toBe(
+      drawer,
+    );
+
+    // Active default preset is expanded on drawer open
+    const defaultInspectBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-inspect-${DEFAULT_PRESET_ID}"]`,
+    );
+    const defaultViewer = container.querySelector<HTMLElement>(
+      `[data-testid="trust-root-readonly-viewer-${DEFAULT_PRESET_ID}"]`,
+    );
+    expect(defaultInspectBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(defaultViewer?.getAttribute('id')).toBe(
+      `trust-root-readonly-panel-${DEFAULT_PRESET_ID}`,
+    );
+    expect(defaultInspectBtn?.getAttribute('aria-controls')).toBe(
+      defaultViewer?.getAttribute('id'),
+    );
+
+    // Inactive dev preset is collapsed -> no dangling aria-controls
+    const devInspectBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-inspect-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(devInspectBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(devInspectBtn?.getAttribute('aria-controls')).toBeNull();
+
+    // Expanding dev preset binds its aria-controls to its readonly panel and clears default's
+    click(devInspectBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const devViewer = container.querySelector<HTMLElement>(
+      `[data-testid="trust-root-readonly-viewer-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(devInspectBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(devViewer?.getAttribute('id')).toBe(`trust-root-readonly-panel-${DEV_LOCAL_PRESET_ID}`);
+    expect(devInspectBtn?.getAttribute('aria-controls')).toBe(devViewer?.getAttribute('id'));
+    expect(defaultInspectBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(defaultInspectBtn?.getAttribute('aria-controls')).toBeNull();
   });
 });
