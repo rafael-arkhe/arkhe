@@ -98,6 +98,18 @@ impl TaintLevel {
 /// Controla a obrigatoriedade do rótulo [`TaintLevel`] e o bloqueio de payloads
 /// contendo tokens de controle ou padrões de prompt injection lateral durante o
 /// despacho em [`crate::bus::EventBus`].
+///
+/// # Contrato de Invariante Unicode/Confusables
+///
+/// A inspeção fail-closed de fronteira exige:
+/// 1. Bloqueio explícito de caracteres de controle (exceto `\n`, `\r`, `\t`) e
+///    ofuscação/fillers Unicode: `U+00AD`, `U+200B..=U+200D`, `U+202A..=U+202E`,
+///    `U+2060..=U+2064`, `U+2066..=U+2069`, `U+2800`, `U+3164`,
+///    `U+FE00..=U+FE0F`, `U+FEFF`, `U+FFA0` e `U+E0000..=U+E007F`.
+/// 2. Normalização `NFKC` + remoção de invisíveis + folding determinístico de
+///    homóglifos cirílicos e gregos (UTS #39) antes da verificação tanto de
+///    `CONTROL_TOKENS_LOWER` (bloqueando variantes como `［ＩＮＳＴ］`,
+///    `[\u{3164}INST]` e `[ІNЅТ]`) quanto de `LATERAL_INJECTION_PATTERNS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InterAgentSanitizationPolicy {
     /// Exige rótulo explícito e válido de [`TaintLevel`] em todo evento despachado.

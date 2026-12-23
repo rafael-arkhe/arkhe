@@ -163,6 +163,92 @@ class TestLeanBridgeVerdictParity(unittest.TestCase):
                         f"esperava falha de sync_agi_params ao alterar {const_name}",
                     )
 
+    def test_acal_epistemic_vectors_match_strict_64hex_and_runtime_http_observed(self) -> None:
+        vectors_path = ROOT / "lean-llm-agi" / "acal_epistemic_vectors.json"
+        self.assertTrue(vectors_path.is_file(), f"arquivo de vetores ausente: {vectors_path}")
+
+        errors = parity.check_acal_epistemic_vectors_parity(vectors_path)
+        self.assertEqual(
+            errors,
+            [],
+            f"vetores ACAL epistêmicos violam contrato 64-hex / runtime_http_observed: {errors}",
+        )
+
+        # Quando o repositório irmão arkhe-chain estiver disponível, validar paridade exata
+        # com cognition/conformance/acal_epistemic_vectors.v1.json via --arkhe-chain-dir.
+        sibling_chain_dir = ROOT.parent / "arkhe-chain"
+        if (
+            sibling_chain_dir / "cognition" / "conformance" / "acal_epistemic_vectors.v1.json"
+        ).is_file():
+            chain_errors = parity.check_acal_epistemic_vectors_parity(
+                vectors_path,
+                arkhe_chain_dir=sibling_chain_dir,
+            )
+            self.assertEqual(
+                chain_errors,
+                [],
+                f"drift detectado entre arkhe e arkhe-chain: {chain_errors}",
+            )
+            rc_chain = parity.main(
+                [
+                    "--lean-kernel",
+                    str(LEAN_KERNEL_PATH),
+                    "--bridge-rs",
+                    str(BRIDGE_RS_PATH),
+                    "--wasm-invariants-rs",
+                    str(WASM_INVARIANTS_PATH),
+                    "--acal-vectors",
+                    str(vectors_path),
+                    "--arkhe-chain-dir",
+                    str(sibling_chain_dir),
+                ]
+            )
+            self.assertEqual(rc_chain, 0)
+
+        # Mutação 1: relaxar digest válido para 16-hex deve falhar.
+        original_text = vectors_path.read_text(encoding="utf-8")
+        valid_64hex = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        self.assertIn(valid_64hex, original_text)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir) / "acal_epistemic_vectors.json"
+            tmp_path.write_text(
+                original_text.replace(valid_64hex, "sha256:abcdef0123456789"),
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_acal_epistemic_vectors_parity(tmp_path),
+                "esperava falha ao relaxar digest válido para 16-hex",
+            )
+
+        # Mutação 2: remover proveniência runtime_http_observed deve falhar.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir) / "acal_epistemic_vectors.json"
+            tmp_path.write_text(
+                original_text.replace('"runtime_http_observed"', '"in_memory_simulation"'),
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_acal_epistemic_vectors_parity(tmp_path),
+                "esperava falha ao remover proveniência runtime_http_observed",
+            )
+
+        # Mutação 3: drift no arquivo espelho em --arkhe-chain-dir deve falhar.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_chain = Path(tmpdir) / "arkhe-chain"
+            mirror = fake_chain / "cognition" / "conformance" / "acal_epistemic_vectors.v1.json"
+            mirror.parent.mkdir(parents=True, exist_ok=True)
+            mirror.write_text(
+                original_text.replace(valid_64hex, "sha256:abcdef0123456789"),
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_acal_epistemic_vectors_parity(
+                    vectors_path,
+                    arkhe_chain_dir=fake_chain,
+                ),
+                "esperava falha ao detectar drift em --arkhe-chain-dir",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

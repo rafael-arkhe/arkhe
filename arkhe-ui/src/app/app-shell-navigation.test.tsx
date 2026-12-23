@@ -1488,7 +1488,7 @@ interface BundleBudgetResult {
 
 async function runValidateBundleBudget(
   distDir: string,
-  options?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+  options?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number; checkSeo?: boolean },
 ): Promise<BundleBudgetResult> {
   const scriptUrl = pathToFileURL(
     path.resolve(import.meta.dirname, '../../scripts/check-bundle-budget.mjs'),
@@ -1496,7 +1496,7 @@ async function runValidateBundleBudget(
   const mod = (await import(/* @vite-ignore */ scriptUrl)) as {
     validateBundleBudget: (
       dir: string,
-      opts?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number },
+      opts?: { maxEntryRawBytes?: number; maxEntryGzipBytes?: number; checkSeo?: boolean },
     ) => BundleBudgetResult;
   };
   return mod.validateBundleBudget(distDir, options);
@@ -1592,6 +1592,47 @@ describe('check-bundle-budget.mjs CI gate', () => {
       expect(result.ok).toBe(false);
       expect(result.errors.some((err) => err.includes('DEMO_OVB_BASE64'))).toBe(true);
       expect(result.errors.some((err) => err.includes('demo-*.ovb'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces robots.txt Sitemap, sitemap.xml, and lighthouserc.json staticDistDir when checkSeo is enabled', async () => {
+    const dir = createSyntheticDist();
+    try {
+      const missingResult = await runValidateBundleBudget(dir, { checkSeo: true });
+      expect(missingResult.ok).toBe(false);
+      expect(missingResult.errors.some((err) => err.includes('robots.txt'))).toBe(true);
+      expect(missingResult.errors.some((err) => err.includes('sitemap.xml'))).toBe(true);
+
+      writeFileSync(
+        path.join(dir, 'index.html'),
+        [
+          '<!doctype html><html><head>',
+          '<link rel="canonical" href="https://arkhe.org/" />',
+          '<meta property="og:title" content="Arkhe" />',
+          '<meta property="og:description" content="Arkhe" />',
+          '<meta property="og:type" content="website" />',
+          '<meta name="twitter:card" content="summary" />',
+          '<script type="module" src="/assets/index-abc123.js"></script>',
+          '</head><body></body></html>',
+        ].join(''),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(dir, 'robots.txt'),
+        'User-agent: *\nAllow: /\n\nSitemap: https://arkhe.org/sitemap.xml\n',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(dir, 'sitemap.xml'),
+        '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://arkhe.org/</loc></url></urlset>\n',
+        'utf8',
+      );
+
+      const validResult = await runValidateBundleBudget(dir, { checkSeo: true });
+      expect(validResult.ok).toBe(true);
+      expect(validResult.errors).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
