@@ -412,6 +412,22 @@ fn collect_workspace_pqc_core_consumers(repo_root: &Path) -> BTreeSet<String> {
     consumers
 }
 
+fn expected_pending_satellite_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 crate satélite ainda em `fips204`".to_string()
+    } else {
+        format!("{count} crates satélites ainda em `fips204`")
+    }
+}
+
+fn mismatched_pending_satellite_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 crates satélites ainda em `fips204`".to_string()
+    } else {
+        format!("{count} crate satélite ainda em `fips204`")
+    }
+}
+
 #[test]
 fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -437,6 +453,12 @@ fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
             marker.internal, actual_count, actual_consumers
         );
 
+        assert!(
+            marker.pending_fips204_satellites <= 1,
+            "{rel} must not regress `pending-fips204-satellites` above 1 after arkhe-solana#246 (got {})",
+            marker.pending_fips204_satellites
+        );
+
         if let Some(prev) = reference_pending_satellites {
             assert_eq!(
                 marker.pending_fips204_satellites, prev,
@@ -451,13 +473,17 @@ fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
             content.contains(&expected_internal_phrase),
             "{rel} prose/table must mention `{expected_internal_phrase}` matching the workspace count ({actual_count})"
         );
-        let expected_satellite_phrase = format!(
-            "{} crates satélites ainda em `fips204`",
-            marker.pending_fips204_satellites
-        );
+        let expected_satellite_phrase =
+            expected_pending_satellite_phrase(marker.pending_fips204_satellites);
         assert!(
             content.contains(&expected_satellite_phrase),
             "{rel} must mention `{expected_satellite_phrase}` matching its structured marker"
+        );
+        let mismatched_satellite_phrase =
+            mismatched_pending_satellite_phrase(marker.pending_fips204_satellites);
+        assert!(
+            !content.contains(&mismatched_satellite_phrase),
+            "{rel} contains mismatched singular/plural phrase `{mismatched_satellite_phrase}`"
         );
 
         for consumer in &actual_consumers {

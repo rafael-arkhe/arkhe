@@ -5,7 +5,7 @@
 **Última atualização de estado:** 2026-12-21
 **Relacionada:** [ADR-0001](ADR-0001-two-pqc-crates.md), [`docs/FIPS-204-CONTEXTOS.md`](../../../docs/FIPS-204-CONTEXTOS.md), [`.github/workflows/release-arkhe-pqc-core.yml`](../../../.github/workflows/release-arkhe-pqc-core.yml)
 
-<!-- arkhe-pqc-core-consumers: internal=14; pending-fips204-satellites=2 -->
+<!-- arkhe-pqc-core-consumers: internal=14; pending-fips204-satellites=1 -->
 
 ## Contexto e Auditoria PQC (atualizada em 2026-12-21)
 
