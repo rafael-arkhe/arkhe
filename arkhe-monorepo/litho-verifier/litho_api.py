@@ -17,11 +17,21 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 # Importar do litho_verifier (deve estar no mesmo diretório)
@@ -161,6 +171,16 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def add_security_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
 class ValidateRequest(BaseModel):
     text: str
     equipment_db: dict | None = None
@@ -179,7 +199,7 @@ async def root():
     return HTMLResponse(
         content=HTML_INTERFACE,
         status_code=200,
-        headers={"Content-Security-Policy": CONTENT_SECURITY_POLICY},
+        headers=HTML_SECURITY_HEADERS,
     )
 
 
@@ -571,11 +591,20 @@ SCRIPT_JS = """
 CONTENT_SECURITY_POLICY = (
     f"default-src 'self'; "
     f"script-src 'self' {_csp_sha256(SCRIPT_JS)}; "
+    f"script-src-attr 'none'; "
     f"style-src 'self' {_csp_sha256(STYLE_CSS)}; "
     f"object-src 'none'; "
-    f"base-uri 'self'; "
+    f"base-uri 'none'; "
+    f"form-action 'self'; "
     f"frame-ancestors 'none'"
 )
+
+HTML_SECURITY_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Vary": "Cookie, Authorization",
+}
 
 HTML_INTERFACE = f"""
 <!DOCTYPE html>
