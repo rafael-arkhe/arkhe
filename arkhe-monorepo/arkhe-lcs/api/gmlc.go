@@ -6,10 +6,14 @@ package api
 // subscriber via Nudm_SDM, and requesting positioning via NAmf_Location.
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/lmf"
@@ -18,6 +22,43 @@ import (
 	"arkhe-lcs/internal/sms"
 	"arkhe-lcs/internal/subid"
 )
+
+const (
+	// DefaultGMLCReadHeaderTimeout limita o tempo de leitura de cabeçalhos HTTP (mitiga Slowloris).
+	DefaultGMLCReadHeaderTimeout = 5 * time.Second
+	// DefaultGMLCReadTimeout limita o tempo total de leitura da requisição HTTP.
+	DefaultGMLCReadTimeout = 15 * time.Second
+	// DefaultGMLCWriteTimeout limita o tempo de escrita da resposta HTTP.
+	DefaultGMLCWriteTimeout = 30 * time.Second
+	// DefaultGMLCIdleTimeout limita o tempo de conexões keep-alive ociosas.
+	DefaultGMLCIdleTimeout = 60 * time.Second
+	// DefaultGMLCRequestTimeout define o prazo máximo para as chamadas SBI em ServeHTTP.
+	DefaultGMLCRequestTimeout = 10 * time.Second
+	// MaxProvideLocationBodyBytes define o teto de bytes aceito no corpo JSON de provide-location.
+	MaxProvideLocationBodyBytes int64 = 64 << 10
+)
+
+// GMLCServerConfig define os limites de tempo e tamanho de payload do gateway GMLC.
+type GMLCServerConfig struct {
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	RequestTimeout    time.Duration
+	MaxBodyBytes      int64
+}
+
+// DefaultGMLCServerConfig retorna a configuração padrão endurecida do gateway GMLC.
+func DefaultGMLCServerConfig() GMLCServerConfig {
+	return GMLCServerConfig{
+		ReadHeaderTimeout: DefaultGMLCReadHeaderTimeout,
+		ReadTimeout:       DefaultGMLCReadTimeout,
+		WriteTimeout:      DefaultGMLCWriteTimeout,
+		IdleTimeout:       DefaultGMLCIdleTimeout,
+		RequestTimeout:    DefaultGMLCRequestTimeout,
+		MaxBodyBytes:      MaxProvideLocationBodyBytes,
+	}
+}
 
 // GMLCGateway is the northbound SBI gateway.
 type GMLCGateway struct {
@@ -28,6 +69,7 @@ type GMLCGateway struct {
 
 	udmClient *sbi.NudmSDMClient
 	amfClient *sbi.NamfLocationClient
+	config    GMLCServerConfig
 }
 
 // NewGMLCGateway returns the GMLC gateway wired to the real UDM and AMF.
@@ -46,6 +88,43 @@ func NewGMLCGateway(
 		ring:      r,
 		udmClient: udm,
 		amfClient: amf,
+		config:    DefaultGMLCServerConfig(),
+	}
+}
+
+func (g *GMLCGateway) effectiveConfig() GMLCServerConfig {
+	cfg := DefaultGMLCServerConfig()
+	if g.config.ReadHeaderTimeout > 0 {
+		cfg.ReadHeaderTimeout = g.config.ReadHeaderTimeout
+	}
+	if g.config.ReadTimeout > 0 {
+		cfg.ReadTimeout = g.config.ReadTimeout
+	}
+	if g.config.WriteTimeout > 0 {
+		cfg.WriteTimeout = g.config.WriteTimeout
+	}
+	if g.config.IdleTimeout > 0 {
+		cfg.IdleTimeout = g.config.IdleTimeout
+	}
+	if g.config.RequestTimeout > 0 {
+		cfg.RequestTimeout = g.config.RequestTimeout
+	}
+	if g.config.MaxBodyBytes > 0 {
+		cfg.MaxBodyBytes = g.config.MaxBodyBytes
+	}
+	return cfg
+}
+
+func (g *GMLCGateway) newTLSServer(addr string, tlsConfig *tls.Config) *http.Server {
+	cfg := g.effectiveConfig()
+	return &http.Server{
+		Addr:              addr,
+		Handler:           g,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}
 }
 
@@ -55,11 +134,7 @@ func (g *GMLCGateway) ServeTLS(addr, certFile, keyFile string) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{
-		Addr:      addr,
-		Handler:   g,
-		TLSConfig: tlsConfig,
-	}
+	server := g.newTLSServer(addr, tlsConfig)
 	return server.ListenAndServeTLS(certFile, keyFile)
 }
 
@@ -79,8 +154,16 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfg := g.effectiveConfig()
+	r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+
 	var req provideLocationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
 		return
 	}
@@ -89,7 +172,8 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), cfg.RequestTimeout)
+	defer cancel()
 
 	// 1. Validate caller identifier and deconceal SUCI via Nudm_UECM when needed.
 	supi := req.Supi

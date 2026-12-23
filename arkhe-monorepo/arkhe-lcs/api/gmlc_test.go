@@ -406,3 +406,88 @@ func TestGMLCGatewayServeHTTPRequiresVerifiedPeer(t *testing.T) {
 		}
 	})
 }
+
+func TestGMLCGatewayRejectsOversizedBody(t *testing.T) {
+	bundle := generateMTLSBundle(t)
+	gw := newTestGMLCGateway(t)
+
+	oversizedPadding := bytes.Repeat([]byte("a"), int(MaxProvideLocationBodyBytes)+1024)
+	oversizedPayload := fmt.Sprintf(`{"supi":"imsi-001010000000001","locationType":"%s"}`, string(oversizedPadding))
+
+	req := httptest.NewRequest(http.MethodPost, "/nlmf-lcs/v1/test/provide-location", bytes.NewBufferString(oversizedPayload))
+	req.TLS = &tls.ConnectionState{
+		VerifiedChains: [][]*x509.Certificate{{bundle.validClientLeaf}},
+	}
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected HTTP 413 for oversized body, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGMLCGatewayServerTimeoutsConfigured(t *testing.T) {
+	bundle := generateMTLSBundle(t)
+	gw := newTestGMLCGateway(t)
+
+	srv := gw.newTLSServer("127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS12})
+	if srv.ReadHeaderTimeout != DefaultGMLCReadHeaderTimeout || srv.ReadHeaderTimeout <= 0 {
+		t.Fatalf("expected ReadHeaderTimeout=%v, got %v", DefaultGMLCReadHeaderTimeout, srv.ReadHeaderTimeout)
+	}
+	if srv.ReadTimeout != DefaultGMLCReadTimeout || srv.ReadTimeout <= 0 {
+		t.Fatalf("expected ReadTimeout=%v, got %v", DefaultGMLCReadTimeout, srv.ReadTimeout)
+	}
+	if srv.WriteTimeout != DefaultGMLCWriteTimeout || srv.WriteTimeout <= 0 {
+		t.Fatalf("expected WriteTimeout=%v, got %v", DefaultGMLCWriteTimeout, srv.WriteTimeout)
+	}
+	if srv.IdleTimeout != DefaultGMLCIdleTimeout || srv.IdleTimeout <= 0 {
+		t.Fatalf("expected IdleTimeout=%v, got %v", DefaultGMLCIdleTimeout, srv.IdleTimeout)
+	}
+
+	// Verifica que ServeHTTP aplica deadline nas chamadas SBI downstream.
+	nrf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "test-token",
+			"expires_in":   3600,
+		})
+	}))
+	t.Cleanup(nrf.Close)
+
+	udmSlow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(500 * time.Millisecond):
+			_ = json.NewEncoder(w).Encode(map[string]any{"gpsis": []string{"msisdn-5511999990001"}})
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(udmSlow.Close)
+
+	amf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+	}))
+	t.Cleanup(amf.Close)
+
+	nrfClient := sbi.NewNrfClient(nrf.URL, "nf-gmlc-test", "gmlc", "secret")
+	udmClient := sbi.NewNudmSDMClient(udmSlow.URL, nrfClient)
+	amfClient := sbi.NewNamfLocationClient(amf.URL, nrfClient)
+	daemon := hss.NewHSSStateDaemon(1000, 0.8)
+
+	slowGW := NewGMLCGateway(daemon, nil, nil, nil, udmClient, amfClient)
+	slowGW.config.RequestTimeout = 50 * time.Millisecond
+
+	start := time.Now()
+	req := httptest.NewRequest(http.MethodPost, "/nlmf-lcs/v1/test/provide-location", bytes.NewBufferString(`{"supi":"imsi-001010000000001"}`))
+	req.TLS = &tls.ConnectionState{
+		VerifiedChains: [][]*x509.Certificate{{bundle.validClientLeaf}},
+	}
+	rec := httptest.NewRecorder()
+	slowGW.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected request timeout failure against slow UDM, got HTTP 200")
+	}
+	if elapsed >= 400*time.Millisecond {
+		t.Fatalf("expected ServeHTTP to abort near RequestTimeout (50ms), took %v", elapsed)
+	}
+}

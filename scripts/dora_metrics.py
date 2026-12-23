@@ -3,7 +3,7 @@
 
 Centraliza no hub `rafael-arkhe/arkhe` o cálculo das 4 métricas DORA
 (Deployment Frequency, Lead Time for Changes, Change Failure Rate e MTTR)
-em janelas móveis de 7 e 30 dias para os 5 repositórios canônicos, via API
+em janelas móveis de 7 e 30 dias para os 6 repositórios canônicos, via API
 somente leitura do GitHub ou fixtures JSON offline.
 """
 
@@ -31,6 +31,7 @@ DEFAULT_REPOSITORIES: tuple[str, ...] = (
     "rafael-arkhe/arkhe",
     "rafael-arkhe/arkhe-chain",
     "rafael-arkhe/arkhe-os",
+    "rafael-arkhe/arkhe-solana",
     "rafael-arkhe/quadratic-agi",
     "rafael-arkhe/rbb-arkhe",
 )
@@ -995,7 +996,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Coleta e calcula as 4 métricas DORA em janelas móveis (7d e 30d) para "
-            "os 5 repositórios Arkhe com separação obrigatória entre infra_failure e code_regression."
+            "os 6 repositórios Arkhe com separação obrigatória entre infra_failure e code_regression."
         ),
         epilog="Autenticação GitHub API: utiliza GITHUB_TOKEN com fallback automático para GH_TOKEN.",
     )
@@ -1003,7 +1004,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--repos",
         nargs="+",
         default=list(DEFAULT_REPOSITORIES),
-        help="Lista de repositórios owner/repo a medir (padrão: os 5 repositórios Arkhe).",
+        help="Lista de repositórios owner/repo a medir (padrão: os 6 repositórios Arkhe).",
     )
     parser.add_argument(
         "--windows",
