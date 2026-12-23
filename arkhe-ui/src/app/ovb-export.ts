@@ -941,7 +941,7 @@ export function toBatchOvbSarifLog(
   entries: readonly BatchOvbExportEntry[],
   catalog: MessageCatalog = PT_BR,
 ): SarifLog {
-  void catalog;
+  const bundleErrorLabel = catalog.app.ovb.batch.sarifBundleError;
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: SarifResult[] = [];
   let passed = 0;
@@ -957,7 +957,7 @@ export function toBatchOvbSarifLog(
         failed += 1;
       }
 
-      const singleLog = toOvbSarifLog(entry.report, artifactUri);
+      const singleLog = toOvbSarifLog(entry.report, artifactUri, catalog);
       const singleRun = singleLog.runs[0];
       if (!singleRun) continue;
 
@@ -996,14 +996,14 @@ export function toBatchOvbSarifLog(
         rulesById.set(ruleId, {
           id: ruleId,
           name: 'bundle_error',
-          shortDescription: { text: 'Bundle verification error' },
+          shortDescription: { text: bundleErrorLabel },
           defaultConfiguration: { level: 'error' },
         });
       }
       results.push({
         ruleId,
         level: 'error',
-        message: { text: entry.error?.trim() || 'Bundle verification error' },
+        message: { text: entry.error?.trim() || bundleErrorLabel },
         locations: [
           {
             physicalLocation: {
@@ -1014,7 +1014,7 @@ export function toBatchOvbSarifLog(
         properties: {
           phaseNumber: 0,
           phaseKey: 'bundle_error',
-          phaseLabel: 'Bundle verification error',
+          phaseLabel: bundleErrorLabel,
           bundlePath: artifactUri,
         },
       });

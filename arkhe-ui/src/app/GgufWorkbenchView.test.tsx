@@ -711,6 +711,11 @@ describe('GgufWorkbenchView demo attestation in Tauri & stale export guard', () 
     expect(downloadJsonSpy).toHaveBeenCalledTimes(1);
     expect(downloadCsvSpy).toHaveBeenCalledTimes(1);
     expect(downloadSarifSpy).toHaveBeenCalledTimes(1);
+    expect(downloadSarifSpy).toHaveBeenCalledWith(
+      initialModel.inspection,
+      expect.objectContaining({ ok: true }),
+      PT_BR,
+    );
   });
 });
 

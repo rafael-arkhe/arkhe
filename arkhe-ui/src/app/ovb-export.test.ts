@@ -874,5 +874,97 @@ describe('ovb-export utilities', () => {
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     });
+
+    it('localizes bundle.error and propagates MessageCatalog to per-bundle findings in batch SARIF', () => {
+      const structuredFailReport: OvbVerificationReport = {
+        ...SAMPLE_REPORT,
+        ok: false,
+        verdictKind: 'integrity_violation',
+        phases: [
+          {
+            number: 5,
+            key: 'file_integrity',
+            label: '5. File integrity',
+            ok: false,
+            passedChecks: 3,
+            totalChecks: 4,
+            checks: [
+              {
+                id: '5.4',
+                label: 'All receipt BLAKE3 digests match',
+                ok: false,
+                code: 'OVB_DIGEST_MISMATCH',
+                params: { path: 'receipts/02.cbor' },
+                detail: 'BLAKE3 digest mismatch in receipts/02.cbor',
+              },
+            ],
+            error: null,
+          },
+        ],
+      };
+
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release-2026.12/edge/01-corrupt.ovb',
+          sizeBytes: 1024,
+          status: 'failed',
+          report: structuredFailReport,
+          error: null,
+        },
+        {
+          name: 'release-2026.12/broken/02-unreadable.ovb',
+          sizeBytes: 0,
+          status: 'error',
+          report: null,
+          error: null,
+        },
+      ];
+
+      // Default (PT_BR) and explicit PT_BR
+      const defaultBatch = toBatchOvbSarifLog(entries);
+      const ptBrBatch = JSON.parse(serializeBatchOvbReportToSarif(entries, PT_BR)) as SarifLog;
+      expect(ptBrBatch).toEqual(defaultBatch);
+
+      const ptBrRaw = JSON.stringify(ptBrBatch);
+      expect(ptBrRaw).not.toContain('Bundle verification error');
+
+      const ptBrRun = ptBrBatch.runs[0];
+      const ptBrBundleRule = ptBrRun?.tool.driver.rules.find((r) => r.id === 'bundle.error');
+      expect(ptBrBundleRule?.shortDescription.text).toBe(PT_BR.app.ovb.batch.sarifBundleError);
+
+      const ptBrBundleResult = ptBrRun?.results.find((r) => r.ruleId === 'bundle.error');
+      expect(ptBrBundleResult?.message.text).toBe(PT_BR.app.ovb.batch.sarifBundleError);
+      expect(ptBrBundleResult?.properties.phaseLabel).toBe(PT_BR.app.ovb.batch.sarifBundleError);
+
+      // Catalog propagated to toOvbSarifLog for structured report findings
+      const ptBrCheckResult = ptBrRun?.results.find((r) => r.ruleId === '5.4');
+      expect(ptBrCheckResult?.properties.phaseLabel).toBe(PT_BR.app.ovb.phases.file_integrity);
+      expect(ptBrCheckResult?.message.text).toBe(
+        `${PT_BR.app.ovb.checks['5.4']}: ${PT_BR.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' })}`,
+      );
+
+      // Explicit EN catalog
+      const enBatch = toBatchOvbSarifLog(entries, EN);
+      const enRun = enBatch.runs[0];
+      expect(
+        enRun?.tool.driver.rules.find((r) => r.id === 'bundle.error')?.shortDescription.text,
+      ).toBe(EN.app.ovb.batch.sarifBundleError);
+      expect(enRun?.results.find((r) => r.ruleId === 'bundle.error')?.properties.phaseLabel).toBe(
+        EN.app.ovb.batch.sarifBundleError,
+      );
+      expect(enRun?.results.find((r) => r.ruleId === '5.4')?.properties.phaseLabel).toBe(
+        EN.app.ovb.phases.file_integrity,
+      );
+
+      // Explicit PT_PT catalog
+      const ptPtBatch = toBatchOvbSarifLog(entries, PT_PT);
+      const ptPtRun = ptPtBatch.runs[0];
+      expect(ptPtRun?.results.find((r) => r.ruleId === '5.4')?.properties.phaseLabel).toBe(
+        PT_PT.app.ovb.phases.file_integrity,
+      );
+      expect(ptPtRun?.results.find((r) => r.ruleId === 'bundle.error')?.message.text).toBe(
+        PT_PT.app.ovb.batch.sarifBundleError,
+      );
+    });
   });
 });
