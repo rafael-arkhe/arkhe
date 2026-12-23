@@ -393,5 +393,53 @@ def test_rejects_mutable_hf_main_url_and_unpinned_model_artifact() -> None:
         assert GUARD.main(["--repo-root", str(root)]) == 1
 
 
+def test_lib_ai_scripts_require_digest_pin() -> None:
+    """Teste consumidor fail-closed: falha imediatamente se `'lib'` for removido de `iter_ai_script_files()`."""
+    pinned_sha = "fc0ef23de33480a2b0a4e9606562f4ddb438aaf4"
+    expected_sha256 = "10bf45ab933af59e501b9fa63a0a8a1d26a9ec15adf2f13f7dfbe567dbc07708"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        lib_dir = root / "lib"
+        lib_dir.mkdir(parents=True)
+        unsafe_lib = lib_dir / "unsafe_finetuner.py"
+        unsafe_lib.write_text(
+            "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
+            "from datasets import load_dataset\n"
+            'model = AutoModelForCausalLM.from_pretrained("arkhe-os/arkhe")\n'
+            'tok = AutoTokenizer.from_pretrained("arkhe-os/arkhe")\n'
+            'ds = load_dataset("json", data_files="train.json", split="train")\n'
+            'o.load_model("simulated.gguf")\n',
+            encoding="utf-8",
+        )
+
+        scanned = [p.relative_to(root).as_posix() for p in GUARD.iter_ai_script_files(root)]
+        assert "lib/unsafe_finetuner.py" in scanned, scanned
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # Controle positivo: revisão 40-hex validada + verificação SHA-256 deve passar.
+        unsafe_lib.write_text(
+            "import hashlib, re\n"
+            "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
+            "from datasets import load_dataset\n"
+            'SHA40_RE = re.compile(r"^[0-9a-f]{40}$")\n'
+            f'EXPECTED_SHA256 = "{expected_sha256}"\n'
+            "def load(rev: str):\n"
+            "    assert SHA40_RE.match(rev)\n"
+            "    assert hashlib.sha256(b'ok').hexdigest() == EXPECTED_SHA256\n"
+            '    m = AutoModelForCausalLM.from_pretrained("arkhe-os/arkhe", revision=rev)\n'
+            '    t = AutoTokenizer.from_pretrained("arkhe-os/arkhe", revision=rev)\n'
+            f'    d = load_dataset("json", data_files="train.json", split="train", revision="{pinned_sha}")\n'
+            "    return m, t, d\n",
+            encoding="utf-8",
+        )
+        assert GUARD.main(["--repo-root", str(root)]) == 0
+
+
+TestCiSupplyChainGuard.test_lib_ai_scripts_require_digest_pin = (
+    lambda self: test_lib_ai_scripts_require_digest_pin()
+)
+
+
 if __name__ == "__main__":
     unittest.main()

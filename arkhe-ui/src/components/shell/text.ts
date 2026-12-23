@@ -4,7 +4,7 @@
  * O `DESIGN.md` do blueprint define 14 estilos (headline-*, body-*, code-*,
  * label-*). O design system do repositório não tem tokens de tipografia além
  * de `--font-sans` / `--font-mono`, portanto a escala é escrita aqui UMA vez e
- * consumida pelos ecrãs — em vez de repetida à mão em cada componente.
+ * consumida pelas telas — em vez de repetida à mão em cada componente.
  *
  * Regra do `DESIGN.md` que estes nomes codificam: tudo o que é dado numérico,
  * hash, endereço ou micro-etiqueta vai em `mono` (JetBrains Mono no blueprint,

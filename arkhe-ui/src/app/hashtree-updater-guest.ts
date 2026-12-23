@@ -3,19 +3,19 @@
  * **`tauri-plugin-hashtree-updater` 0.2.52**, em
  * `$CARGO_HOME/registry/src/<registro>/tauri-plugin-hashtree-updater-0.2.52/guest-js/index.ts`.
  *
- * (O caminho fica em `$CARGO_HOME` com o directório do registo elidido, de
- * propósito: um caminho absoluto com o nome do utilizador dentro seria embutido
+ * (O caminho fica em `$CARGO_HOME` com o diretório do registro elidido, de
+ * propósito: um caminho absoluto com o nome do usuário dentro seria embutido
  * no bundle da app e, por ele, no binário — é o que a varredura de sanitização
  * do relatório da Fase 5 procura.)
  *
  * # Porque é uma cópia, e não uma dependência
  *
- * O plugin **não publica pacote npm**. Medido no registo, não presumido:
+ * O plugin **não publica pacote npm**. Medido no registro, não presumido:
  * `npm view <nome> version` devolve 404 em todos os nomes plausíveis —
  * `@hashtree/tauri-plugin-hashtree-updater`, `tauri-plugin-hashtree-updater`,
  * `@hashtree/updater`, `@tauri-apps/plugin-hashtree-updater` e
  * `hashtree-updater`. Não há `import` possível; a única fonte do glue é este
- * ficheiro dentro do crate. O README do próprio plugin diz o mesmo, nas
+ * arquivo dentro do crate. O README do próprio plugin diz o mesmo, nas
  * palavras dele: *"There is no published npm package — copy `guest-js/index.ts`
  * from this crate into your app"*.
  *
@@ -32,7 +32,7 @@
  * Nesta fase **não** estão ligados a interface nenhuma — só o `check()` está.
  * O plugin trata de descarregar e de substituir o binário em disco, e nada
  * nesta app o pede; a superfície fica intacta para que uma fase que a queira
- * usar não tenha de voltar a copiar o ficheiro.
+ * usar não tenha de voltar a copiar o arquivo.
  */
 import { invoke, Channel } from '@tauri-apps/api/core';
 

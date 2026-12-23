@@ -39,39 +39,39 @@ export type FileDropzoneProps = Omit<
   'onDrop' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'children'
 > &
   Omit<VariantProps<typeof fileDropzoneVariants>, 'state'> & {
-    /** Chamado quando o utilizador solta ou selecciona um ou mais ficheiros. */
+    /** Chamado quando o usuário solta ou seleciona um ou mais arquivos. */
     onFilesSelected: (files: File[]) => void;
-    /** Texto principal e nome acessível do controlo. */
+    /** Texto principal e nome acessível do controle. */
     label: string;
     /** Atributo `data-testid` opcional aplicado ao texto principal. */
     labelTestId?: string;
     /** Linha auxiliar por baixo do texto principal (formatos, limite, etc.). */
     description?: string;
-    /** Texto do botão visual de selecção de ficheiros. Passe `null` para ocultar quando houver acções explícitas. */
+    /** Texto do botão visual de seleção de arquivos. Passe `null` para ocultar quando houver ações explícitas. */
     buttonLabel?: string | null;
-    /** Acções complementares renderizadas fora do alvo `role="button"` (evita `nested-interactive`). */
+    /** Ações complementares renderizadas fora do alvo `role="button"` (evita `nested-interactive`). */
     actions?: React.ReactNode | ((controls: { openPicker: () => void }) => React.ReactNode);
     /** Filtro MIME/extensões encaminhado ao `<input type="file">`. */
     accept?: string;
-    /** Permite seleccionar vários ficheiros de uma só vez. Por omissão `true`. */
+    /** Permite selecionar vários arquivos de uma só vez. Por omissão `true`. */
     multiple?: boolean;
-    /** Desactiva o arrasto e o selector de ficheiros. */
+    /** Desativa o arrasto e o seletor de arquivos. */
     disabled?: boolean;
-    /** Marca o controlo como inválido (`aria-invalid` e contorno de erro). */
+    /** Marca o controle como inválido (`aria-invalid` e contorno de erro). */
     invalid?: boolean;
-    /** Anúncio educado (`aria-live="polite"`) para ficheiros carregados/removidos. */
+    /** Anúncio educado (`aria-live="polite"`) para arquivos carregados/removidos. */
     statusAnnouncement?: string;
     /** Anúncio urgente (`role="alert"`) para rejeições ou erros de leitura. */
     errorAnnouncement?: string;
   };
 
 /**
- * `FileDropzone` combina uma zona de arrasto com um selector de ficheiros
+ * `FileDropzone` combina uma zona de arrasto com um seletor de arquivos
  * acessível por teclado (`Enter` / `Space`) e rato.
  *
- * Sem elementos interactivos aninhados: o rótulo visual do botão é um `<span>`
+ * Sem elementos interativos aninhados: o rótulo visual do botão é um `<span>`
  * decorativo dentro de um único alvo com `role="button"`, garantindo uma
- * paragem limpa de `Tab` e conformidade com `nested-interactive`.
+ * parada limpa de `Tab` e conformidade com `nested-interactive`.
  */
 export function FileDropzone({
   className,
@@ -171,7 +171,7 @@ export function FileDropzone({
 
   const handleInputChange: React.ChangeEventHandler<HTMLInputElement> = (event) => {
     handleFiles(event.target.files);
-    // Limpa o valor para permitir voltar a seleccionar o mesmo ficheiro.
+    // Limpa o valor para permitir voltar a selecionar o mesmo arquivo.
     event.target.value = '';
   };
 

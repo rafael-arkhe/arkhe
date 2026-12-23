@@ -5,7 +5,7 @@
  * Princípios:
  * - Zero pedidos de rede: tudo permanece no dispositivo do cliente.
  * - Os perfis predefinidos (`BUILT_IN_TRUST_ROOT_PRESETS`) são só de leitura e
- *   nunca podem ser sobrescritos pelo utilizador.
+ *   nunca podem ser sobrescritos pelo usuário.
  * - Nenhuma decodificação hex ou validação de comprimento de chaves Ed25519 é
  *   reimplementada aqui: essa responsabilidade pertence exclusivamente ao
  *   `TrustRoot::parse` em `arkhe-verify-wasm`.

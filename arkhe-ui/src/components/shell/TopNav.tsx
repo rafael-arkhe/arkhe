@@ -11,13 +11,13 @@ import { TEXT } from './text';
 /**
  * Top nav bar — o componente mais reutilizado do blueprint.
  *
- * Aparece comentado como `SHARED COMPONENT EXECUTION` em todos os 20 ecrãs.
+ * Aparece comentado como `SHARED COMPONENT EXECUTION` em todas as 20 telas.
  * Estrutura, da esquerda para a direita:
  *
  *   identidade    → `ARKHE // OS` + alternador de modo
- *   pesquisa      → consola com o atalho `^K` (inline em `lg+`, expansível abaixo de `lg`)
+ *   pesquisa      → console com o atalho `^K` (inline em `lg+`, expansível abaixo de `lg`)
  *   integridade   → os dois badges: `[ED25519: ROOT VALIDATED]` e `HITL OVERRIDE`
- *   acções        → terminal, shield, lock
+ *   ações         → terminal, shield, lock
  *
  * Os dois badges de integridade **não** são decorativos e não são opcionais no
  * desenho: o `DESIGN.md` põe a autoridade criptográfica à vista, não escondida
@@ -47,7 +47,7 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   statusSlot?: React.ReactNode;
   /** Ícone opcional da marca à esquerda do nome. */
   brandIcon?: React.ReactNode;
-  /** Acções de ícone à direita. Quando omitido, nenhum botão é renderizado. */
+  /** Ações de ícone à direita. Quando omitido, nenhum botão é renderizado. */
   actions?: React.ReactNode;
   /** Exibe o seletor de idioma no cabeçalho. Por padrão `true`. */
   showLocaleSelector?: boolean;
