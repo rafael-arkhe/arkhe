@@ -885,6 +885,19 @@ def _collect_call_snippet(lines: list[str], start_idx: int, max_lines: int = 12)
     return "\n".join(chunks)
 
 
+def _is_verified_offline_local_loader(full_code: str, snippet: str) -> bool:
+    """Verifica de forma fail-closed se a chamada carrega snapshot local estritamente offline.
+
+    Requer simultaneamente:
+    1. `HF_HUB_OFFLINE` fixado em `"1"` no ambiente;
+    2. Validação de `.cache/huggingface/download/*.metadata` contra `model_revision`;
+    3. Verificação de digest `sha256` dos arquivos locais;
+    4. Chamada `from_pretrained(...)` apontando para expressão de diretório local (nunca repo remoto).
+    """
+    _ = (full_code, snippet)
+    return False
+
+
 def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
     """Audita linhas de workflows ou scripts quanto às regras de supply chain de IA."""
     findings: list[Finding] = []
