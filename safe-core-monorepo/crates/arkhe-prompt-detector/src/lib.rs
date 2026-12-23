@@ -135,6 +135,17 @@ pub struct DetectionResult {
     pub warnings: Vec<String>,
 }
 
+/// Retorna `true` para caracteres invisíveis, de largura zero, marcadores bidi,
+/// seletores de variação e fillers Unicode (`U+2800` Braille Pattern Blank,
+/// `U+3164` Hangul Filler, `U+FFA0`, tags `U+E0000..=U+E007F`, etc.).
+///
+/// # Contrato de Invariante Unicode/Confusables
+///
+/// Todo texto não confiável submetido a [`normalize_for_detection`] (consumido por
+/// [`PromptInjectionDetector`], [`OutputPolicyProxy`]/[`DeterministicOutputClassifier`]
+/// e `arkhe_mcp::UpstreamResponseSanitizer`) deve remover explicitamente caracteres
+/// invisíveis e fillers — incluindo `U+2800` e `U+3164` — antes e após `NFKC`,
+/// além de dobrar homóglifos cirílicos/gregos (UTS #39) para ASCII latino.
 fn is_invisible_format_char(c: char) -> bool {
     matches!(
         c,
