@@ -168,7 +168,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(results.violations).toEqual([]);
   });
 
-  it('em modo desktop alterna entre Verificação, Modelo GGUF e Actualizações mantendo <h1>/<h2> e landmarks válidos', async () => {
+  it('em modo desktop alterna entre Verificação, Modelo GGUF e Atualizações mantendo <h1>/<h2> e landmarks válidos', async () => {
     ggufState.nativeAvailable = true;
     updaterState.updaterAvailable = true;
 

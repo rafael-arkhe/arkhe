@@ -141,7 +141,7 @@ describe('trust-root-store', () => {
     expect(saved.notice).toContain('armazenamento local');
   });
 
-  it('permite renomear, actualizar e eliminar perfis personalizados mas protege perfis predefinidos', () => {
+  it('permite renomear, atualizar e eliminar perfis personalizados mas protege perfis predefinidos', () => {
     const custom = createCustomProfile('Inicial', '[]');
     const renamed = renameCustomProfile([custom], custom.id, 'Equipa QA');
     expect(renamed[0].name).toBe('Equipa QA');
@@ -158,7 +158,7 @@ describe('trust-root-store', () => {
     expect(afterDelete).toEqual([]);
   });
 
-  it('gera nomes de exportação e lê ficheiros locais de importação', async () => {
+  it('gera nomes de exportação e lê arquivos locais de importação', async () => {
     expect(buildExportFilename('Equipa Auditoria (PT)')).toBe(
       'equipa-auditoria-pt-trust-root.json',
     );

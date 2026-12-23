@@ -229,7 +229,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       })
       .mockResolvedValueOnce({
         kind: 'failed',
-        message: 'ficheiro acima do limite de 67108864 bytes',
+        message: 'arquivo acima do limite de 67108864 bytes',
       })
       .mockResolvedValueOnce({ kind: 'unavailable' });
 
@@ -278,7 +278,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     expect(container.textContent).toContain('Verificação de modelo indisponível');
   });
 
-  it('oferece botão Copiar acessível também na inspecção autónoma (InspectionReportCard)', async () => {
+  it('oferece botão Copiar acessível também na inspeção autônoma (InspectionReportCard)', async () => {
     mocks.inspectGgufModel.mockResolvedValueOnce({
       kind: 'inspected',
       inspection: {

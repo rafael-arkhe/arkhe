@@ -13,9 +13,9 @@ const meta = {
     multiple: { control: 'boolean' },
   },
   args: {
-    label: 'Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador',
-    description: 'Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro',
-    buttonLabel: 'Selecionar ficheiros',
+    label: 'Arraste os arquivos de atestação e trust root (.json) ou selecione do computador',
+    description: 'Classificação automática de atestação e trust root · Máx. 5 MB por arquivo',
+    buttonLabel: 'Selecionar arquivos',
     accept: '.json,application/json',
     onFilesSelected: () => {},
   },
@@ -43,7 +43,7 @@ export const Invalido: Story = {
   args: {
     invalid: true,
     errorAnnouncement:
-      'Os pacotes .ovb ainda não são suportados no verificador do navegador. Carregue os ficheiros .json.',
+      'Os pacotes .ovb ainda não são suportados no verificador do navegador. Carregue os arquivos .json.',
   },
 };
 

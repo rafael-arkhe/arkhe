@@ -89,7 +89,7 @@ describe('Button', () => {
     expect(cls).not.toContain('focus-visible:ring-2');
   });
 
-  it('usa contorno de controlo opaco na variante secondary (SC 1.4.11)', () => {
+  it('usa contorno de controle opaco na variante secondary (SC 1.4.11)', () => {
     expect(buttonVariants({ variant: 'secondary' })).toContain('border-border-control');
   });
 
@@ -333,7 +333,7 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive mostra foco nativo e contorno de controlo opaco (SC 1.4.11)', () => {
+  it('a variante interactive mostra foco nativo e contorno de controle opaco (SC 1.4.11)', () => {
     const cls = cardVariants({ variant: 'interactive' });
     expect(cls).toContain('border-border-control');
     expect(cls).toContain('hover:border-border-control-strong');
@@ -403,7 +403,7 @@ describe('Card', () => {
         <h1>Painel</h1>
         <Card>
           <CardHeader>
-            <CardTitle as="h2">Secção</CardTitle>
+            <CardTitle as="h2">Seção</CardTitle>
             <CardDescription>Descrição</CardDescription>
           </CardHeader>
           <CardContent>Conteúdo</CardContent>
@@ -455,7 +455,7 @@ describe('FileDropzone', () => {
     const onFilesSelected = vi.fn();
     const { container } = render(
       <FileDropzone
-        label="Arraste ficheiros"
+        label="Arraste arquivos"
         description="Apenas .json"
         onFilesSelected={onFilesSelected}
       />,
@@ -479,14 +479,14 @@ describe('FileDropzone', () => {
     expect(clickSpy).toHaveBeenCalledTimes(3);
   });
 
-  it('encaminha ficheiros soltos, aplica estado dragOver e respeita disabled', () => {
+  it('encaminha arquivos soltos, aplica estado dragOver e respeita disabled', () => {
     const onFilesSelected = vi.fn();
     const { container } = render(
       <FileDropzone
-        label="Arraste ficheiros"
+        label="Arraste arquivos"
         onFilesSelected={onFilesSelected}
-        statusAnnouncement="ficheiro carregado"
-        errorAnnouncement="erro de ficheiro"
+        statusAnnouncement="arquivo carregado"
+        errorAnnouncement="erro de arquivo"
       />,
     );
 

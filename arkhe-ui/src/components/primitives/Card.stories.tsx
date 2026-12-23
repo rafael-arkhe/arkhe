@@ -23,7 +23,7 @@ export const Panel: Story = {
     <Card {...args} className="w-80">
       <CardHeader>
         <CardTitle>arkhe-verify</CardTitle>
-        <CardDescription>Verificação formal do artefacto</CardDescription>
+        <CardDescription>Verificação formal do artefato</CardDescription>
       </CardHeader>
       <CardContent>3 de 4 invariantes provadas.</CardContent>
       <CardFooter>
@@ -39,7 +39,7 @@ export const Surface: Story = {
     <Card {...args} className="w-80">
       <CardHeader>
         <CardTitle>arkhe-verify</CardTitle>
-        <CardDescription>Verificação formal do artefacto</CardDescription>
+        <CardDescription>Verificação formal do artefato</CardDescription>
       </CardHeader>
       <CardContent>3 de 4 invariantes provadas.</CardContent>
       <CardFooter>

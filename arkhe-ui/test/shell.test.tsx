@@ -18,7 +18,7 @@ function must<T>(value: T | null | undefined): T {
 
 /**
  * Testes da fundação do blueprint: os componentes que aparecem em todos os
- * ecrãs. Cada teste verifica o que o componente **afirma**, não a sua forma —
+ * telas. Cada teste verifica o que o componente **afirma**, não a sua forma —
  * as classes mudam, o estado não.
  *
  * Sem `@testing-library/react`, como o resto do repositório: `container` e
@@ -140,7 +140,7 @@ describe('TopNav', () => {
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
 
-  it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
+  it('usa contorno de controle opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
     const desktopWrapper = must(q(container, '[data-testid="topnav-search"]').parentElement);
@@ -470,7 +470,7 @@ describe('Chamber', () => {
       <main>
         <h1>Arkhe OS</h1>
         <Chamber heading="TELEMETRIA">conteúdo</Chamber>
-        <Chamber heading="AUDITORIA">registos</Chamber>
+        <Chamber heading="AUDITORIA">registros</Chamber>
       </main>,
     );
 

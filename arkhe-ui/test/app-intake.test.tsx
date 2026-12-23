@@ -201,7 +201,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(verifyAttestationMock).toHaveBeenCalledWith('{"edited":true}', '["abcd"]');
   });
 
-  it('mostra erro inline em português europeu ao soltar ficheiro .ovb ou JSON malformado', async () => {
+  it('mostra erro inline em português ao soltar arquivo .ovb ou JSON malformado', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
 

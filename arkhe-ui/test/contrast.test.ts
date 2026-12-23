@@ -6,11 +6,11 @@
  * luminância relativa e FALHA se algum par ficar abaixo do mínimo.
  *
  * Cobertura: critério 1.4.3 Contrast (Minimum) e 1.4.11 Non-text Contrast.
- * NÃO é conformidade WCAG completa — ver secção "não feito / não verificado"
+ * NÃO é conformidade WCAG completa — ver seção "não feito / não verificado"
  * no README.
  *
  * @vitest-environment node
- *   Este ficheiro não toca no DOM. Em jsdom o `import.meta.url` deixa de ser
+ *   Este arquivo não toca no DOM. Em jsdom o `import.meta.url` deixa de ser
  *   um URL `file:` e `fileURLToPath` rebentaria.
  */
 import { readFileSync } from 'node:fs';
@@ -220,11 +220,11 @@ interface Pair {
 const TEXT_PAIRS: Pair[] = [
   { label: 'texto primário / canvas', fg: '--text-primary', bg: '--surface', min: TEXT_MIN },
   { label: 'texto primário / painel', fg: '--text-primary', bg: '--panel', min: TEXT_MIN },
-  { label: 'texto primário / controlo', fg: '--text-primary', bg: '--control', min: TEXT_MIN },
+  { label: 'texto primário / controle', fg: '--text-primary', bg: '--control', min: TEXT_MIN },
   { label: 'texto secundário / painel', fg: '--text-secondary', bg: '--panel', min: TEXT_MIN },
   { label: 'texto secundário / canvas', fg: '--text-secondary', bg: '--surface', min: TEXT_MIN },
   { label: 'texto discreto / painel', fg: '--text-muted', bg: '--panel', min: TEXT_MIN },
-  { label: 'texto discreto / controlo', fg: '--text-muted', bg: '--control', min: TEXT_MIN },
+  { label: 'texto discreto / controle', fg: '--text-muted', bg: '--control', min: TEXT_MIN },
   // rótulo sobre o fundo do botão
   { label: 'rótulo primário / fundo da marca', fg: '--on-brand', bg: '--brand', min: TEXT_MIN },
   {
@@ -280,29 +280,29 @@ const UI_PAIRS: Pair[] = [
   { label: 'indicador de erro / painel', fg: '--danger', bg: '--panel', min: UI_MIN },
   { label: 'anel de foco / canvas', fg: '--focus-ring', bg: '--surface', min: UI_MIN },
   { label: 'anel de foco / painel', fg: '--focus-ring', bg: '--panel', min: UI_MIN },
-  // Contornos opacos de controlos interactivos em repouso (SC 1.4.11)
-  { label: 'contorno de controlo / canvas', fg: '--border-control', bg: '--surface', min: UI_MIN },
-  { label: 'contorno de controlo / painel', fg: '--border-control', bg: '--panel', min: UI_MIN },
+  // Contornos opacos de controles interativos em repouso (SC 1.4.11)
+  { label: 'contorno de controle / canvas', fg: '--border-control', bg: '--surface', min: UI_MIN },
+  { label: 'contorno de controle / painel', fg: '--border-control', bg: '--panel', min: UI_MIN },
   {
-    label: 'contorno de controlo / controlo',
+    label: 'contorno de controle / controle',
     fg: '--border-control',
     bg: '--control',
     min: UI_MIN,
   },
   {
-    label: 'contorno de controlo forte / canvas',
+    label: 'contorno de controle forte / canvas',
     fg: '--border-control-strong',
     bg: '--surface',
     min: UI_MIN,
   },
   {
-    label: 'contorno de controlo forte / painel',
+    label: 'contorno de controle forte / painel',
     fg: '--border-control-strong',
     bg: '--panel',
     min: UI_MIN,
   },
   {
-    label: 'contorno de controlo forte / controlo',
+    label: 'contorno de controle forte / controle',
     fg: '--border-control-strong',
     bg: '--control',
     min: UI_MIN,
@@ -440,12 +440,12 @@ describe('contraste WCAG', () => {
   });
 });
 
-describe('contornos de controlo em repouso (SC 1.4.11)', () => {
+describe('contornos de controle em repouso (SC 1.4.11)', () => {
   const surfaces = ['--surface', '--panel', '--control'] as const;
   const controlBorders = ['--border-control', '--border-control-strong'] as const;
 
   for (const theme of THEMES) {
-    it(`contornos de controlo são opacos e cumprem ≥ 3:1 no tema ${theme.name}`, () => {
+    it(`contornos de controle são opacos e cumprem ≥ 3:1 no tema ${theme.name}`, () => {
       for (const border of controlBorders) {
         const borderRgb = rgbFor(theme, border);
         for (const surface of surfaces) {
@@ -474,7 +474,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       b: 30,
     });
 
-    // Contornos decorativos translúcidos ficam abaixo de 3:1 (por isso não servem em controlos interactivos)
+    // Contornos decorativos translúcidos ficam abaixo de 3:1 (por isso não servem em controles interativos)
     const decorativeBorders = ['--border-default', '--border-strong'] as const;
     for (const theme of THEMES) {
       for (const border of decorativeBorders) {

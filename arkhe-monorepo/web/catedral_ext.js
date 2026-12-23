@@ -51,7 +51,7 @@ const CATEDRAL_INVARIANTS = [
  * Popula um elemento DOM com nós de texto e `<span lang="...">` sem usar
  * `innerHTML` (WCAG 2.2 SC 3.1.2 / Technique H58).
  *
- * Limitações de tecnologia de apoio: os leitores de ecrã só alternam para a
+ * Limitações de tecnologia de apoio: os leitores de tela só alternam para a
  * voz inglesa quando existe uma voz instalada para `en`, e a leitura de
  * tooltips `title` varia entre navegadores e tecnologias de apoio.
  */

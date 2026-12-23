@@ -174,7 +174,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     expect(reportCard?.textContent).toContain('desatualizado');
   });
 
-  it('formata bytes, contagens GGUF e mostra progresso + cartão desatualizado durante re-inspecção', async () => {
+  it('formata bytes, contagens GGUF e mostra progresso + cartão desatualizado durante re-inspeção', async () => {
     let resolveSecond!: (result: InspectionResult) => void;
     ggufState.inspectGgufModel
       .mockResolvedValueOnce({
@@ -228,7 +228,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     expect(card?.getAttribute('data-stale')).toBe('true');
     expect(card?.textContent).toContain('desatualizado');
 
-    // Iniciar nova inspecção mostra spinner no botão, progressbar e mantém cartão dimmed
+    // Iniciar nova inspeção mostra spinner no botão, progressbar e mantém cartão dimmed
     act(() => {
       inspectForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
