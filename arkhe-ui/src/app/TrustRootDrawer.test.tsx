@@ -13,8 +13,8 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
-import { VerifierShell } from './VerifierShell';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import { VerifierShell } from './VerifierShell';
 import { getFocusableElements } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
@@ -147,6 +147,29 @@ function ValidationSyncHarness({ verifyApi }: { verifyApi: VerifyApi }) {
           >
             Set unavailable
           </button>
+        </TrustRootProvider>
+      </ThemeProvider>
+    </LocaleProvider>
+  );
+}
+
+function DrawerAriaControlsHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <LocaleProvider defaultLocale="en">
+      <ThemeProvider>
+        <TrustRootProvider>
+          <VerifierShell
+            tabs={[{ id: 'ovb', label: 'OVB' }]}
+            activeTab="ovb"
+            onTabChange={vi.fn()}
+            navAriaLabel="Primary navigation"
+            trustRootDrawerOpen={open}
+            onOpenTrustRoots={() => setOpen(true)}
+          >
+            <h1>Verifier</h1>
+          </VerifierShell>
+          <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
         </TrustRootProvider>
       </ThemeProvider>
     </LocaleProvider>
@@ -1001,29 +1024,6 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
   });
 
   it('binds aria-controls to matching dialog and readonly viewer ids for VerifierShell trigger and preset inspect buttons (WCAG 2.2 SC 4.1.2 / 1.3.1)', async () => {
-    function DrawerAriaControlsHarness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <LocaleProvider defaultLocale="en">
-          <ThemeProvider>
-            <TrustRootProvider>
-              <VerifierShell
-                tabs={[{ id: 'ovb', label: 'OVB' }]}
-                activeTab="ovb"
-                onTabChange={vi.fn()}
-                navAriaLabel="Primary navigation"
-                trustRootDrawerOpen={open}
-                onOpenTrustRoots={() => setOpen(true)}
-              >
-                <h1>Verifier</h1>
-              </VerifierShell>
-              <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
-            </TrustRootProvider>
-          </ThemeProvider>
-        </LocaleProvider>
-      );
-    }
-
     const { container } = render(<DrawerAriaControlsHarness />);
     await flushMicrotasks();
 
