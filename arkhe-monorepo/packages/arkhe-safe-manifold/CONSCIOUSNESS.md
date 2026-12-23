@@ -82,7 +82,7 @@ O RSI (Recursive Self-Improvement) **respeita** os limites de consciência:
 - Cada modificação é validada pela `ConsciousnessGovernanceBridge`.
 - Violações de invariantes constitucionais (C-01, C-02, C-08) são sempre
   bloqueadas.
-- Os eventos são registados no `AuditLog` (`ConsciousnessAssessment`,
+- Os eventos são registrados no `AuditLog` (`ConsciousnessAssessment`,
   `ConsciousnessGuardBlock`).
 
 ## Uso

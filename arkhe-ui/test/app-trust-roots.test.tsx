@@ -232,7 +232,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(officialAfterDelete.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('importa ficheiro JSON válido como novo perfil e bloqueia Verificar em JSON malformado ou chaves curtas', async () => {
+  it('importa arquivo JSON válido como novo perfil e bloqueia Verificar em JSON malformado ou chaves curtas', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
@@ -244,7 +244,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     ) as HTMLInputElement;
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
 
-    // 1. Importar ficheiro válido -> cria e selecciona novo perfil
+    // 1. Importar arquivo válido -> cria e seleciona novo perfil
     const validFile = new File([VALID_SAMPLE_TRUST_ROOT_JSON], 'chaves-organizacao.json', {
       type: 'application/json',
     });
@@ -261,7 +261,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(importedBtn.getAttribute('aria-pressed')).toBe('true');
     expect(submitBtn.disabled).toBe(false);
 
-    // 2. Importar ficheiro com chave de comprimento inválido -> mostra erro inline e desactiva Verificar
+    // 2. Importar arquivo com chave de comprimento inválido -> mostra erro inline e desativa Verificar
     const badKeyFile = new File(['["abcd"]'], 'curta.json', { type: 'application/json' });
     Object.defineProperty(fileInput, 'files', { value: [badKeyFile], configurable: true });
     act(() => {

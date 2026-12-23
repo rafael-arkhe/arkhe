@@ -1,5 +1,5 @@
 /**
- * A fiação do IPC do **plugin de actualização** — o teste que prova que o
+ * A fiação do IPC do **plugin de atualização** — o teste que prova que o
  * `src/app/` chama mesmo `plugin:hashtree-updater|check`, que os cinco estados
  * são cinco, e que fora do Tauri o `invoke` **não** é chamado.
  *
@@ -13,7 +13,7 @@
  * **Não** prova que a consulta real funciona. O mock substitui precisamente a
  * peça que só existe dentro do webview (`window.__TAURI_INTERNALS__`) e, do
  * outro lado, os relays que o plugin precisa de alcançar. Nenhum teste deste
- * ficheiro substitui uma execução a sério — e hoje essa execução **não é
+ * arquivo substitui uma execução a sério — e hoje essa execução **não é
  * possível**: a query de resolução da árvore não é respondida por nenhum dos
  * três relays (ver o relatório). O que estes testes fixam é o que a app mostra
  * quando isso acontecer.
@@ -23,9 +23,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// `vi.hoisted` e não `const` no escopo do ficheiro: as fábricas do `vi.mock` são
+// `vi.hoisted` e não `const` no escopo do arquivo: as fábricas do `vi.mock` são
 // içadas para cima dos `import`, e os `import` são avaliados antes de qualquer
-// `const` deste ficheiro — referenciar um `const` de fora daria
+// `const` deste arquivo — referenciar um `const` de fora daria
 // "Cannot access before initialization".
 const mocks = vi.hoisted(() => {
   class MockChannel<T = unknown> {
@@ -97,7 +97,7 @@ describe('checkForUpdate — dentro do Tauri', () => {
     mocks.isTauri.mockReturnValue(true);
   });
 
-  it('actualização disponível: chama o comando do plugin e devolve `available`', async () => {
+  it('atualização disponível: chama o comando do plugin e devolve `available`', async () => {
     mocks.invoke.mockResolvedValue(ACTUALIZACAO);
 
     const resultado = await checkForUpdate();
@@ -166,7 +166,7 @@ describe('checkForUpdate — dentro do Tauri', () => {
   });
 
   it('sem asset para o alvo é `failed`, e NÃO `no-release`', async () => {
-    // O controlo negativo do CLI, literal: `UpdateError::AssetNotFound`, que o
+    // O controle negativo do CLI, literal: `UpdateError::AssetNotFound`, que o
     // core devolve como `Err` (`error.rs:26` do hashtree-updater). O plugin só
     // converte `ReleaseNotFound`/`ManifestNotFound` em `Ok(None)`, portanto
     // isto chega como rejeição.

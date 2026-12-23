@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
  * Nada aqui foi executado na Fase 1.
  */
 test.describe('Storybook estático', () => {
-  test('a página do Button carrega e expõe o controlo', async ({ page }) => {
+  test('a página do Button carrega e expõe o controle', async ({ page }) => {
     await page.goto('/iframe.html?id=primitivos-button--primary&viewMode=story');
 
     const button = page.getByRole('button', { name: 'Executar' });

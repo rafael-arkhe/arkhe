@@ -26,7 +26,7 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
-// Este setup é global, mas corre também em ficheiros com
+// Este setup é global, mas corre também em arquivos com
 // `@vitest-environment node` (ex.: o teste de contraste). Nada aqui pode
 // assumir que existe DOM.
 const hasDom = typeof document !== 'undefined';

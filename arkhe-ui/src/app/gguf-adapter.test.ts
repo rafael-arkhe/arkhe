@@ -12,7 +12,7 @@
  * Isto **não** prova que o IPC real funciona. Um mock substitui precisamente a
  * peça que só existe dentro de um webview — `window.__TAURI_INTERNALS__` — e
  * portanto não diz nada sobre o runtime. Essa parte exige `npm run tauri:dev`
- * numa sessão gráfica; nenhum teste deste ficheiro a substitui.
+ * numa sessão gráfica; nenhum teste deste arquivo a substitui.
  *
  * Os valores esperados vêm das constantes conhecidas do NIST (`SHA-256("")`),
  * como no lado Rust, para que o teste não seja a implementação a concordar
@@ -20,9 +20,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// `vi.hoisted` e não `const` no escopo do ficheiro: as fábricas do `vi.mock` são
+// `vi.hoisted` e não `const` no escopo do arquivo: as fábricas do `vi.mock` são
 // içadas para cima dos `import`, e os `import` são avaliados antes de qualquer
-// `const` deste ficheiro — referenciar um `const` de fora daria
+// `const` deste arquivo — referenciar um `const` de fora daria
 // "Cannot access before initialization".
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),

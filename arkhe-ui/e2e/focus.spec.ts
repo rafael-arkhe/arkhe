@@ -29,7 +29,7 @@ async function getOutlineStyle(locator: Locator) {
 
 test.describe('Acessibilidade de foco e scroll-padding', () => {
   for (const theme of ['dark', 'light'] as const) {
-    test(`todos os 6 controlos desenham contorno nativo 2px no tema ${theme}`, async ({ page }) => {
+    test(`todos os 6 controles desenham contorno nativo 2px no tema ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(SHELL_STORY_URL);
 
@@ -106,7 +106,7 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     });
   }
 
-  test('forced-colors: active preserva outline-style solid e outline-width 2px nos 6 controlos', async ({
+  test('forced-colors: active preserva outline-style solid e outline-width 2px nos 6 controles', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -156,7 +156,7 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     }
   });
 
-  test('Shift+Tab a partir do fundo da página mantém o controlo focado visível abaixo do TopNav fixo', async ({
+  test('Shift+Tab a partir do fundo da página mantém o controle focado visível abaixo do TopNav fixo', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 600 });
