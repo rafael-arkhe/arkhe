@@ -6,7 +6,10 @@ package api
 // subscriber via Nudm_SDM, and requesting positioning via NAmf_Location.
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -89,17 +92,49 @@ func NewGMLCGateway(
 	}
 }
 
+func (g *GMLCGateway) effectiveConfig() GMLCServerConfig {
+	cfg := DefaultGMLCServerConfig()
+	if g.config.ReadHeaderTimeout > 0 {
+		cfg.ReadHeaderTimeout = g.config.ReadHeaderTimeout
+	}
+	if g.config.ReadTimeout > 0 {
+		cfg.ReadTimeout = g.config.ReadTimeout
+	}
+	if g.config.WriteTimeout > 0 {
+		cfg.WriteTimeout = g.config.WriteTimeout
+	}
+	if g.config.IdleTimeout > 0 {
+		cfg.IdleTimeout = g.config.IdleTimeout
+	}
+	if g.config.RequestTimeout > 0 {
+		cfg.RequestTimeout = g.config.RequestTimeout
+	}
+	if g.config.MaxBodyBytes > 0 {
+		cfg.MaxBodyBytes = g.config.MaxBodyBytes
+	}
+	return cfg
+}
+
+func (g *GMLCGateway) newTLSServer(addr string, tlsConfig *tls.Config) *http.Server {
+	cfg := g.effectiveConfig()
+	return &http.Server{
+		Addr:              addr,
+		Handler:           g,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
+	}
+}
+
 // ServeTLS starts the HTTP/2 + mTLS server (N3).
 func (g *GMLCGateway) ServeTLS(addr, certFile, keyFile string) error {
 	tlsConfig, err := sbi.ServerTLSConfig()
 	if err != nil {
 		return err
 	}
-	server := &http.Server{
-		Addr:      addr,
-		Handler:   g,
-		TLSConfig: tlsConfig,
-	}
+	server := g.newTLSServer(addr, tlsConfig)
 	return server.ListenAndServeTLS(certFile, keyFile)
 }
 
@@ -119,8 +154,16 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfg := g.effectiveConfig()
+	r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+
 	var req provideLocationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
 		return
 	}
@@ -129,7 +172,8 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), cfg.RequestTimeout)
+	defer cancel()
 
 	// 1. Validate caller identifier and deconceal SUCI via Nudm_UECM when needed.
 	supi := req.Supi

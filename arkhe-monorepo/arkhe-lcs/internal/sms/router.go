@@ -20,7 +20,7 @@ type SMSRouter struct {
 	kafkaAddr  string
 	maxEntries int
 
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	cache map[string]string
 
 	closeOnce sync.Once
@@ -50,27 +50,43 @@ func NewSMSRouterWithCapacity(redisAddr, kafkaAddr string, maxEntries int) *SMSR
 
 // Len retorna a quantidade atual de entradas em cache.
 func (r *SMSRouter) Len() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return len(r.cache)
 }
 
-// Put caches a delivery record keyed by IMSI/MSISDN.
+// Put caches a delivery record keyed by IMSI/MSISDN, enforcing maxEntries.
 func (r *SMSRouter) Put(key, status string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.cache == nil {
+		r.cache = make(map[string]string)
+	}
+	if _, exists := r.cache[key]; !exists {
+		limit := r.maxEntries
+		if limit <= 0 {
+			limit = DefaultMaxSMSCacheEntries
+		}
+		for len(r.cache) >= limit {
+			for evictKey := range r.cache {
+				delete(r.cache, evictKey)
+				break
+			}
+		}
+	}
 	r.cache[key] = status
 }
 
 // Get returns the cached delivery status.
 func (r *SMSRouter) Get(key string) (string, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	v, ok := r.cache[key]
 	return v, ok
 }
 
-// StartCacheInvalidator periodically expires stale cache entries.
+// StartCacheInvalidator inicia a goroutine em segundo plano que expira entradas
+// antigas a cada 30s até o cancelamento de ctx ou chamada a Close.
 func (r *SMSRouter) StartCacheInvalidator(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(30 * time.Second)
@@ -90,15 +106,20 @@ func (r *SMSRouter) StartCacheInvalidator(ctx context.Context) {
 
 func (r *SMSRouter) invalidate(ctx context.Context) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.cache) == 0 {
+	count := len(r.cache)
+	if count == 0 {
+		r.mu.Unlock()
 		return
 	}
-	// Best-effort pipeline notification.
-	if r.redisAddr != "" || r.kafkaAddr != "" {
-		log.Printf("sms: invalidating %d cache entries -> redis=%q kafka=%q", len(r.cache), r.redisAddr, r.kafkaAddr)
-	}
 	clear(r.cache)
+	redisAddr := r.redisAddr
+	kafkaAddr := r.kafkaAddr
+	r.mu.Unlock()
+
+	// Notificação best-effort fora do lock para não bloquear leitores/escritores durante I/O.
+	if redisAddr != "" || kafkaAddr != "" {
+		log.Printf("sms: invalidating %d cache entries -> redis=%q kafka=%q", count, redisAddr, kafkaAddr)
+	}
 }
 
 // Close stops background workers.

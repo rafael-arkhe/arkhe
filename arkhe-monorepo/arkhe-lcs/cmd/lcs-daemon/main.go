@@ -95,7 +95,7 @@ func main() {
 
 	smsRouter := sms.NewSMSRouter(*redisAddr, *kafkaAddr)
 	defer smsRouter.Close()
-	go smsRouter.StartCacheInvalidator(ctx)
+	smsRouter.StartCacheInvalidator(ctx)
 
 	lmfEngine := lmf.NewPositioningEngine(lmf.NewMemoryCellDB())
 	safetyKernel := safety.NewMissionSafetyKernel(daemon)
