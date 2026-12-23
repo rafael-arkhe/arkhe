@@ -306,17 +306,25 @@ func TestDiameterAllowsAuthorizedMTLSPeer(t *testing.T) {
 }
 
 type hangingUDMClient struct {
-	ulrCtxErr atomic.Value
-	airCtxErr atomic.Value
+	ulrCtxErr      atomic.Value
+	airCtxErr      atomic.Value
+	ulrSawDeadline atomic.Bool
+	airSawDeadline atomic.Bool
 }
 
 func (c *hangingUDMClient) GetSubscriberData(ctx context.Context, imsi string) (udm.SubscriberData, error) {
+	if _, ok := ctx.Deadline(); ok {
+		c.ulrSawDeadline.Store(true)
+	}
 	<-ctx.Done()
 	c.ulrCtxErr.Store(ctx.Err())
 	return udm.SubscriberData{}, ctx.Err()
 }
 
 func (c *hangingUDMClient) AuthenticationInformation(ctx context.Context, imsi, snName string, numVectors int) ([]udm.AuthVector, error) {
+	if _, ok := ctx.Deadline(); ok {
+		c.airSawDeadline.Store(true)
+	}
 	<-ctx.Done()
 	c.airCtxErr.Store(ctx.Err())
 	return nil, ctx.Err()
@@ -391,7 +399,7 @@ func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T)
 					return
 				}
 				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-				if msgs, err := parser.Read(conn); err != nil || len(msgs) == 0 {
+				if msgs, err := parser.Read(conn); err != nil || len(msgs) == 0 || msgs[0].Get(diameter.AVPResultCode).Uint32() != 2001 {
 					errCh <- errors.New("failed to read CEA")
 					return
 				}
@@ -430,21 +438,24 @@ func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T)
 		}
 
 		peerWG.Wait()
-		close(errCh)
-		for err := range errCh {
-			t.Fatalf("peer error: %v", err)
-		}
-
 		_ = ln.Close()
 		serveWG.Wait()
 		close(stopThrottle)
 		throttleWG.Wait()
+		close(errCh)
+
+		for err := range errCh {
+			t.Fatalf("peer error: %v", err)
+		}
 
 		h.mu.Lock()
 		remaining := len(h.tps)
 		h.mu.Unlock()
 		if remaining != 0 {
 			t.Fatalf("expected all closed peers to be evicted from h.tps, got %d remaining", remaining)
+		}
+		if tf := h.ThrottleFactor(); tf != 0 {
+			t.Fatalf("expected zero-load ThrottleFactor 0 after peer eviction, got %v", tf)
 		}
 	})
 
@@ -465,13 +476,13 @@ func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T)
 		defer ln.Close()
 
 		var serveWG sync.WaitGroup
+		serveWG.Add(1)
 		go func() {
+			defer serveWG.Done()
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			serveWG.Add(1)
-			defer serveWG.Done()
 			h.Serve(c)
 		}()
 
@@ -508,6 +519,9 @@ func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T)
 		if rc := msgs[0].Get(diameter.AVPResultCode).Uint32(); rc != 5001 {
 			t.Fatalf("ULA result code on UDM timeout: got %d, want 5001", rc)
 		}
+		if !mockUDM.ulrSawDeadline.Load() {
+			t.Fatal("handleULR did not propagate context deadline to udm.Client")
+		}
 		if gotErr, _ := mockUDM.ulrCtxErr.Load().(error); !errors.Is(gotErr, context.DeadlineExceeded) {
 			t.Fatalf("mock UDM ULR ctx error: got %v, want context.DeadlineExceeded", gotErr)
 		}
@@ -542,6 +556,9 @@ func TestHandlerThrottleFactorConcurrentNoRaceAndEvictsClosedPeers(t *testing.T)
 		}
 		if rc := msgs[0].Get(diameter.AVPResultCode).Uint32(); rc != 5001 {
 			t.Fatalf("AIA result code on UDM timeout: got %d, want 5001", rc)
+		}
+		if !mockUDM.airSawDeadline.Load() {
+			t.Fatal("handleAIR did not propagate context deadline to udm.Client")
 		}
 		if gotErr, _ := mockUDM.airCtxErr.Load().(error); !errors.Is(gotErr, context.DeadlineExceeded) {
 			t.Fatalf("mock UDM AIR ctx error: got %v, want context.DeadlineExceeded", gotErr)

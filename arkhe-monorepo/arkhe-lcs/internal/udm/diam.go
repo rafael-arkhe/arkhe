@@ -91,6 +91,7 @@ func (c *DiameterClient) withRequestDeadline(ctx context.Context) (context.Conte
 // Name reports "udm-diameter".
 func (c *DiameterClient) Name() string { return "udm-diameter" }
 
+// nextIDsLocked returns the next Hop-by-Hop / End-to-End ID pair. Caller must hold c.mu.
 func (c *DiameterClient) nextIDsLocked() (uint32, uint32) {
 	c.hbh++
 	c.ete++

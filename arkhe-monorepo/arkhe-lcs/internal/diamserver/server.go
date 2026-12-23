@@ -100,8 +100,9 @@ func (h *Handler) Served() int64 { return h.served.Load() }
 
 // Serve accepts a single Diameter peer connection and answers commands.
 func (h *Handler) Serve(conn net.Conn) {
+	peerAddr := conn.RemoteAddr()
+	defer h.removeMeter(peerAddr)
 	defer conn.Close()
-	defer h.removeMeter(conn.RemoteAddr())
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
 
 	// CER/CEA handshake.
@@ -210,7 +211,7 @@ func certMatchesIdentity(cert *x509.Certificate, identity string) bool {
 
 func (h *Handler) dispatch(conn net.Conn, m *diameter.Message) {
 	h.served.Add(1)
-	h.meter(conn.RemoteAddr()).inc()
+	h.recordHit(conn.RemoteAddr())
 
 	switch {
 	case m.Header.CommandCode == diameter.CmdDeviceWatchdog && m.Header.IsRequest():
@@ -329,7 +330,7 @@ func (h *Handler) write(conn net.Conn, m *diameter.Message) {
 	_, _ = conn.Write(b)
 }
 
-func (h *Handler) meter(addr net.Addr) *meter {
+func (h *Handler) recordHit(addr net.Addr) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.tps == nil {
@@ -340,10 +341,13 @@ func (h *Handler) meter(addr net.Addr) *meter {
 		m = &meter{t: time.Now()}
 		h.tps[addr] = m
 	}
-	return m
+	m.inc()
 }
 
 func (h *Handler) removeMeter(addr net.Addr) {
+	if addr == nil {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.tps, addr)

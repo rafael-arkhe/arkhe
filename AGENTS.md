@@ -21,6 +21,28 @@ python3 tools/scripts/check_docs_hygiene.py
 
 Workflows de CI: `.github/workflows/ptbr-governance.yml`, `.github/workflows/docs-hygiene.yml` e hooks locais `ptbr-guard`, `pt-br-locale` e `docs-hygiene` em `.pre-commit-config.yaml`.
 
+## Pipeline Local Canônico (`make pipeline-local`)
+
+O `Makefile` da raiz expõe o pipeline local padronizado de 7 estágios (estágios 1–6 locais + `pipeline-local`; o estágio 7 `deploy` permanece estritamente remoto):
+
+```bash
+make pipeline-local
+# Ou execute estágios individuais:
+make validate
+make compile
+make test
+make package
+make verify
+make install
+```
+
+- `validate`: `preflight`, `ruff check .`, `ci_supply_chain_guard.py`, `workflow_permissions_guard.py`, `validate_workflows.py`, `check_workflow_hygiene.py` e `audit_guardrails.py`.
+- `compile`: `$(SAFETY_LIB)`, `$(SAFETY_SHARED_LIB)` e `safety-check-headers`.
+- `test`: `test-safety` e `pytest tests/ -v --tb=short`.
+- `package`: `test-safety-hardening`.
+- `verify`: `test-safety-asan` e `test-safety-fuzz`.
+- `install`: `bootstrap`.
+
 ## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
 
 Todos os workflows do GitHub Actions devem declarar `permissions: { contents: read }` no nível superior e restringir escopos de escrita (`contents: write`, `packages: write`, `pages: write`, `id-token: write`, etc.) apenas a jobs dedicados que não executam em `pull_request`.
