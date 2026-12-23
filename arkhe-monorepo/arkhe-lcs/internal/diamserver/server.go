@@ -24,7 +24,7 @@ import (
 
 const (
 	diamResultNoCommonSecurity uint32 = 5010
-	defaultUDMTimeout                 = 10 * time.Second
+	defaultUDMTimeout                 = 5 * time.Second
 )
 
 // Handler resolves subscriber data through a udm.Client.
@@ -36,8 +36,8 @@ type Handler struct {
 	Realm        string
 	AllowedPeers map[string]struct{}
 	RequireMTLS  bool
-	// UDMTimeout limita o tempo máximo das chamadas ao udm.Client em handleULR e
-	// handleAIR. Valores não positivos usam defaultUDMTimeout.
+	// UDMTimeout bounds outbound UDM calls from handleULR/handleAIR.
+	// Values <= 0 fall back to defaultUDMTimeout.
 	UDMTimeout time.Duration
 
 	mu     sync.Mutex
@@ -45,7 +45,10 @@ type Handler struct {
 	served atomic.Int64
 }
 
+// meter tracks per-connection request rate. Instances are registered on demand
+// in Handler.tps, evicted when Serve exits, and synchronized via mu.
 type meter struct {
+	mu   sync.Mutex
 	t    time.Time
 	cnt  int
 	rate float64
@@ -74,6 +77,10 @@ func (h *Handler) udmTimeout() time.Duration {
 	return defaultUDMTimeout
 }
 
+func (h *Handler) udmContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), h.udmTimeout())
+}
+
 // SetPeerAuth configures the explicit Diameter peer allowlist and whether
 // mutual TLS is required on peer connections.
 func (h *Handler) SetPeerAuth(allowedPeers []string, requireMTLS bool) {
@@ -94,7 +101,7 @@ func (h *Handler) Served() int64 { return h.served.Load() }
 // Serve accepts a single Diameter peer connection and answers commands.
 func (h *Handler) Serve(conn net.Conn) {
 	peerAddr := conn.RemoteAddr()
-	defer h.evictPeer(peerAddr)
+	defer h.removeMeter(peerAddr)
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
 
@@ -228,7 +235,7 @@ func (h *Handler) handleULR(conn net.Conn, m *diameter.Message) {
 	}
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "ULR", IMSI: imsi})
 
-	ctx, cancel := context.WithTimeout(context.Background(), h.udmTimeout())
+	ctx, cancel := h.udmContext()
 	defer cancel()
 	sd, err := h.Client.GetSubscriberData(ctx, imsi)
 	rc := uint32(5001) // DIAMETER_ERROR_USER_UNKNOWN
@@ -263,7 +270,7 @@ func (h *Handler) handleAIR(conn net.Conn, m *diameter.Message) {
 	snName := m.GetString(1465) // Serving-Network
 	_ = h.Ring.Push(struct{ Command, IMSI string }{Command: "AIR", IMSI: imsi})
 
-	ctx, cancel := context.WithTimeout(context.Background(), h.udmTimeout())
+	ctx, cancel := h.udmContext()
 	defer cancel()
 	vecs, err := h.Client.AuthenticationInformation(ctx, imsi, snName, 1)
 	rc := uint32(5001)
@@ -286,8 +293,8 @@ func (h *Handler) handleAIR(conn net.Conn, m *diameter.Message) {
 			diameter.NewAVP(diameter.AVPResultCode, itoa(rc)),
 			diameter.NewAVP(diameter.AVPOriginHost, h.Origin),
 			diameter.NewAVP(diameter.AVPOriginRealm, h.Realm),
-			diameter.NewAVP(1413, autn), // Authentication-Info (diag)
-			diameter.NewAVP(1411, xres), // E-UTRAN-Vector (diag)
+			diameter.NewAVP(1413, autn),  // Authentication-Info (diag)
+			diameter.NewAVP(1411, xres),  // E-UTRAN-Vector (diag)
 			diameter.NewAVP(1471, randv), // RES-Sync (diag)
 		},
 	}
@@ -337,16 +344,18 @@ func (h *Handler) recordHit(addr net.Addr) {
 	m.inc()
 }
 
-func (h *Handler) evictPeer(addr net.Addr) {
+func (h *Handler) removeMeter(addr net.Addr) {
 	if addr == nil {
 		return
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	delete(h.tps, addr)
-	h.mu.Unlock()
 }
 
 func (m *meter) inc() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	now := time.Now()
 	el := now.Sub(m.t)
 	m.cnt++
@@ -356,13 +365,19 @@ func (m *meter) inc() {
 	}
 }
 
+func (m *meter) currentRate() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rate
+}
+
 // ThrottleFactor returns the current pipeline throttle factor.
 func (h *Handler) ThrottleFactor() float64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var total float64
 	for _, m := range h.tps {
-		total += m.rate
+		total += m.currentRate()
 	}
 	return throttle.Factor(total, h.Capacity)
 }
