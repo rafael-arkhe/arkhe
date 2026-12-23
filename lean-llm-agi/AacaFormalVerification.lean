@@ -44,6 +44,7 @@ def CODE_ERR_AACA_ATTN_ENVELOPE : UInt8 := 35
 def CODE_ERR_AACA_RL_KERNEL : UInt8 := 36
 def CODE_ERR_AACA_RL_SAFETY_FLOOR : UInt8 := 37
 def CODE_ERR_AACA_VANILLA_GAP_MISSING : UInt8 := 38
+def CODE_ERR_AACA_UNSCOPED_PROOF : UInt8 := 39
 
 /-- Versão da ABI formal AACA para verificação de paridade cross-repo. -/
 def AACA_ABI_VERSION_U64 : UInt64 := 1
@@ -151,6 +152,60 @@ def RlPolicySafetyInvariant (bound : RlPolicySafetyBound) : Prop :=
   bound.safety_floor ≤ bound.expected_step_safety ∧
   bound.discounted_safety_bound ≤
     bound.safety_floor * (∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k)
+
+-- ============================================================================
+-- 4.5. INTERFACE FORMAL: ESCOPO DE PROVA SEAM S2 (`AacaProofScope`)
+-- ============================================================================
+
+/-- Escopo formal obrigatório de uma prova AACA (Seam S2 — A → C):
+    toda prova formal deve declarar `propertyId` não vazio, lista não vazia
+    de `assumptions` (todas não vazias) e `artifactHash` SHA-256 hexadecimal
+    de 64 dígitos minúsculos não-zero. -/
+structure AacaProofScope where
+  propertyId : String
+  assumptions : List String
+  artifactHash : String
+  deriving DecidableEq, Repr
+
+/-- Verifica se uma cadeia contém ao menos um caractere não-espaço. -/
+def hasNonWhitespaceChar (s : String) : Bool :=
+  s.toList.any (fun c => !c.isWhitespace)
+
+/-- Verifica se um caractere é dígito hexadecimal minúsculo (`0-9` ou `a-f`). -/
+def isLowerHexChar (c : Char) : Bool :=
+  ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+/-- Verifica se `artifactHash` é um digest SHA-256 hexadecimal de 64 caracteres
+    minúsculos não-zero (paridade 1:1 com `_is_valid_artifact_hash` em Python). -/
+def isValidArtifactHash (artifactHash : String) : Bool :=
+  let chars := artifactHash.toList
+  chars.length == 64 &&
+    chars.all isLowerHexChar &&
+    chars.any (fun c => c != '0')
+
+/-- Predicado proposicional do contrato de escopo da Seam S2 (`propertyId`,
+    `assumptions` não vazias e `artifactHash` SHA-256 64-hex não-zero). -/
+def AacaProofScopeValid (scope : AacaProofScope) : Prop :=
+  hasNonWhitespaceChar scope.propertyId = true ∧
+  scope.assumptions ≠ [] ∧
+  (∀ a ∈ scope.assumptions, hasNonWhitespaceChar a = true) ∧
+  isValidArtifactHash scope.artifactHash = true
+
+/-- Valida o escopo formal da prova (Seam S2) em modo fail-closed.
+    Retorna `CODE_ERR_AACA_UNSCOPED_PROOF` (`39`) se `propertyId` for vazio,
+    `assumptions` for vazia ou contiver entrada em branco, ou `artifactHash`
+    não for SHA-256 64-hex não-zero. -/
+def validateProofScopeC (scope : AacaProofScope) : UInt8 :=
+  if !hasNonWhitespaceChar scope.propertyId then
+    CODE_ERR_AACA_UNSCOPED_PROOF
+  else if scope.assumptions.isEmpty then
+    CODE_ERR_AACA_UNSCOPED_PROOF
+  else if !scope.assumptions.all hasNonWhitespaceChar then
+    CODE_ERR_AACA_UNSCOPED_PROOF
+  else if !isValidArtifactHash scope.artifactHash then
+    CODE_ERR_AACA_UNSCOPED_PROOF
+  else
+    CODE_OK
 
 -- ============================================================================
 -- 5. INTERFACE DE VETORES DETERMINÍSTICOS PARA PARIDADE CROSS-REPO
@@ -387,6 +442,28 @@ def validateAacaCertC
       if cAttn != CODE_OK then cAttn
       else
         validateRlPolicySafetyC kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6
+
+/-- Validador combinado AACA com escopo Seam S2 (`validateProofScopeC`) +
+    presença obrigatória de `vanilla_gap` + VJP + Atenção + RL. -/
+def validateAacaScopedCertC
+    (scope : AacaProofScope)
+    (cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6 : UInt64)
+    (val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6 : UInt64)
+    (l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6 : UInt64)
+    (kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6 : UInt64)
+    (has_vanilla_gap : UInt8) : UInt8 :=
+  if has_vanilla_gap == 0 then
+    CODE_ERR_AACA_VANILLA_GAP_MISSING
+  else
+    let cScope := validateProofScopeC scope
+    if cScope != CODE_OK then cScope
+    else
+      validateAacaCertC
+        cotangent_e6 affine_spec_e6 act_lip_e6 vjp_bound_e6
+        val_lo_e6 val_hi_e6 val_max_e6 simplex_sum_e6
+        l1_pert_e6 out_lo_e6 out_hi_e6 out_lip_e6
+        kernel_sum_e6 safety_floor_e6 discount_e6 expected_safety_e6
+        has_vanilla_gap
 
 private theorem scale_nat_pos : (0 : ℝ) < (AGIKernelParams.SCALE_NAT : ℝ) := by
   unfold AGIKernelParams.SCALE_NAT; norm_num
