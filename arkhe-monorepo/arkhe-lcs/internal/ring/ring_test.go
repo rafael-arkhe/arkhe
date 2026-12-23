@@ -1,6 +1,11 @@
 package ring
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
 
 func TestRingFIFO(t *testing.T) {
 	r, err := New(3)
@@ -66,5 +71,74 @@ func TestShmRingProducerConsumer(t *testing.T) {
 	release()
 	if slot, _ := r.Acquire(); slot != nil {
 		t.Fatalf("expected empty ring after release")
+	}
+}
+
+func TestShmRingWaitAcquireWakesOnWriteAndCancels(t *testing.T) {
+	r, err := OpenShmRing("test-lcs-wait-"+t.Name(), true)
+	if err != nil {
+		t.Fatalf("OpenShmRing: %v", err)
+	}
+	defer r.Close()
+
+	type result struct {
+		payload string
+		release func()
+		err     error
+	}
+
+	gotCh := make(chan result, 1)
+	go func() {
+		slot, release, err := r.WaitAcquire(context.Background())
+		var payload string
+		if slot != nil {
+			payload = string(r.SlotPayload(slot))
+		}
+		gotCh <- result{payload: payload, release: release, err: err}
+	}()
+
+	// Garante que WaitAcquire bloqueia enquanto o ring estiver vazio.
+	select {
+	case res := <-gotCh:
+		t.Fatalf("WaitAcquire retornou prematuramente em ring vazio: %+v", res)
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	const want = "imsi-001010000000099"
+	if err := r.ProducerWrite([]byte(want)); err != nil {
+		t.Fatalf("ProducerWrite: %v", err)
+	}
+
+	select {
+	case res := <-gotCh:
+		if res.err != nil {
+			t.Fatalf("WaitAcquire retornou erro inesperado: %v", res.err)
+		}
+		if res.payload != want {
+			t.Fatalf("payload: got %q, want %q", res.payload, want)
+		}
+		res.release()
+	case <-time.After(time.Second):
+		t.Fatalf("WaitAcquire não acordou após ProducerWrite")
+	}
+
+	// Verifica cancelamento limpo em ctx.Done().
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelCh := make(chan error, 1)
+	go func() {
+		_, _, err := r.WaitAcquire(ctx)
+		cancelCh <- err
+	}()
+
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-cancelCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("erro de cancelamento: got %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("WaitAcquire não retornou após cancelamento do contexto")
 	}
 }

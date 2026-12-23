@@ -78,84 +78,102 @@ func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfL
 	return h
 }
 
+func (h *SLgHandler) effectiveFrameTimeout() time.Duration {
+	if h.frameTimeout > 0 {
+		return h.frameTimeout
+	}
+	return DefaultFrameTimeout
+}
+
+func (h *SLgHandler) effectiveThrottleBackoff() time.Duration {
+	if h.throttleBackoff > 0 {
+		return h.throttleBackoff
+	}
+	return ThrottleBackoff
+}
+
 // ProcessRingBuffer consumes Diameter SLg frames from the shared ring until ctx
 // is cancelled.
 func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
 	for {
-		select {
-		case <-ctx.Done():
+		slot, release, err := r.WaitAcquire(ctx)
+		if err != nil {
 			return
-		default:
-			if !h.daemon.AllowRequest() {
-				continue
-			}
-
-			slot, release := r.Acquire()
-			if slot == nil {
-				continue
-			}
-
-			payload := r.SlotPayload(slot)
-			if payload == nil {
-				release()
-				continue
-			}
-
-			// Extract IMSI/SUCI from the Diameter payload.
-			rawIdentity, err := diameter.ParseIMSI(payload)
-			if err != nil {
-				log.Printf("SLg: parser Diameter falhou: %v", err)
-				release()
-				continue
-			}
-
-			var supi string
-			if strings.HasPrefix(rawIdentity, "suci-") {
-				if err := subid.ValidateSUCI(rawIdentity); err != nil {
-					log.Printf("SLg: SUCI invalido: %v", err)
-					release()
-					continue
-				}
-				s, err := h.udmClient.DeconcealSUCI(ctx, rawIdentity)
-				if err != nil {
-					log.Printf("SLg: deconceal SUCI falhou: %v", err)
-					release()
-					continue
-				}
-				supi = s
-			} else {
-				supi = rawIdentity
-			}
-
-			supi, err = subid.NormalizeSUPI(supi)
-			if err != nil {
-				log.Printf("SLg: SUPI invalido: %v", err)
-				release()
-				continue
-			}
-
-			// Reuse the 5G SBI clients for UDM and AMF.
-			_, err = h.udmClient.GetAMData(ctx, supi, nil)
-			if err != nil {
-				log.Printf("SLg: UDM falhou: %v", err)
-				release()
-				continue
-			}
-
-			locResp, err := h.amfClient.ProvidePositioningInfo(ctx, supi)
-			if err != nil {
-				log.Printf("SLg: AMF falhou: %v", err)
-				release()
-				continue
-			}
-
-			log.Printf("SLg: LOCALIZADO SUPI=%s, CellID=%s", supi, locResp.LocationInfo.CellId)
-
-			// Response path: write the SLg answer back to the ring for the
-			// C DRA to relay to the MME (SAI).
-			_ = r.ProducerWrite([]byte("slg-answer:" + supi + ":" + locResp.LocationInfo.CellId))
-
-			release()
 		}
+
+		payload := r.SlotPayload(slot)
+		if payload == nil {
+			release()
+			continue
+		}
+
+		if !h.daemon.AllowRequest() {
+			release()
+			timer := time.NewTimer(h.effectiveThrottleBackoff())
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
+		}
+
+		h.processFrame(ctx, r, payload, release)
 	}
+}
+
+func (h *SLgHandler) processFrame(ctx context.Context, r *ring.ShmRing, payload []byte, release func()) {
+	defer release()
+
+	// Extract IMSI/SUCI from the Diameter payload.
+	rawIdentity, err := diameter.ParseIMSI(payload)
+	if err != nil {
+		log.Printf("SLg: parser Diameter falhou: %v", err)
+		return
+	}
+
+	frameCtx, cancel := context.WithTimeout(ctx, h.effectiveFrameTimeout())
+	defer cancel()
+
+	var supi string
+	if strings.HasPrefix(rawIdentity, "suci-") {
+		if err := subid.ValidateSUCI(rawIdentity); err != nil {
+			log.Printf("SLg: SUCI invalido: %v", err)
+			return
+		}
+		s, err := h.udmClient.DeconcealSUCI(frameCtx, rawIdentity)
+		if err != nil {
+			log.Printf("SLg: deconceal SUCI falhou: %v", err)
+			return
+		}
+		supi = s
+	} else {
+		supi = rawIdentity
+	}
+
+	supi, err = subid.NormalizeSUPI(supi)
+	if err != nil {
+		log.Printf("SLg: SUPI invalido: %v", err)
+		return
+	}
+
+	// Reuse the 5G SBI clients for UDM and AMF.
+	_, err = h.udmClient.GetAMData(frameCtx, supi, nil)
+	if err != nil {
+		log.Printf("SLg: UDM falhou: %v", err)
+		return
+	}
+
+	locResp, err := h.amfClient.ProvidePositioningInfo(frameCtx, supi)
+	if err != nil {
+		log.Printf("SLg: AMF falhou: %v", err)
+		return
+	}
+
+	log.Printf("SLg: LOCALIZADO SUPI=%s, CellID=%s", supi, locResp.LocationInfo.CellId)
+
+	// Response path: write the SLg answer back to the ring for the
+	// C DRA to relay to the MME (SAI).
+	_ = r.ProducerWrite([]byte("slg-answer:" + supi + ":" + locResp.LocationInfo.CellId))
 }

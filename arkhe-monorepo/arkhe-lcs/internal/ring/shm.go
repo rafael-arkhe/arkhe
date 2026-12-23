@@ -20,6 +20,7 @@ type ShmRing struct {
 	head, tail int
 	full       bool
 	mu         sync.Mutex
+	notify     chan struct{}
 }
 
 var (
@@ -44,7 +45,10 @@ func OpenShmRing(name string, create bool) (*ShmRing, error) {
 	if !create {
 		return nil, errors.New("ring: shm " + name + " not found")
 	}
-	r := &ShmRing{name: name}
+	r := &ShmRing{
+		name:   name,
+		notify: make(chan struct{}, 1),
+	}
 	for i := 0; i < 64; i++ {
 		r.slots = append(r.slots, make([]byte, slotCapacity))
 	}
@@ -74,6 +78,12 @@ func (r *ShmRing) ProducerWrite(payload []byte) error {
 	copy(r.slots[r.tail], payload)
 	r.tail = (r.tail + 1) % len(r.slots)
 	r.full = r.tail == r.head
+	if r.notify != nil {
+		select {
+		case r.notify <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -103,10 +113,19 @@ func (r *ShmRing) Acquire() (slot []byte, release func()) {
 // cancelamento de ctx, evitando busy-spin quando o ring está vazio.
 // A função release retornada deve ser chamada após o consumo do payload.
 func (r *ShmRing) WaitAcquire(ctx context.Context) (slot []byte, release func(), err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if slot, release := r.Acquire(); slot != nil {
+			return slot, release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-r.notify:
+		}
 	}
-	return nil, nil, errors.New("ring: WaitAcquire not implemented")
 }
 
 // SlotPayload returns the payload bytes referenced by a slot, trimmed of
