@@ -54,8 +54,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - name: Validate pt-BR / en-US catalog parity and glossary
-        run: node arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       - name: Cache cargo (safe-core-monorepo)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -66,3 +64,5 @@ jobs:
         run: |
           cargo test -p arkhe-l10n
           ARKHE_LANG=en-US cargo test -p arkhe-l10n
+      - name: Validate pt-BR / en-US catalog parity and glossary
+        run: node arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs

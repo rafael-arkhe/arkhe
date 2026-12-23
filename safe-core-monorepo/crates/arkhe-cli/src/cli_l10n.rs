@@ -358,6 +358,131 @@ fn lookup_cli_fallback(locale: Locale, key: &str) -> Option<&'static str> {
             "Exemplos:\n  arkhe verify-replication ./pacote-replicacao/\n  arkhe verify-replication ./pacote/replication_manifest.json --json\n  arkhe verify replication ./pacote/ --expected-protocol-seal <sha256> --max-cost 50.0",
             "Examples:\n  arkhe verify-replication ./replication-bundle/\n  arkhe verify-replication ./bundle/replication_manifest.json --json\n  arkhe verify replication ./bundle/ --expected-protocol-seal <sha256> --max-cost 50.0",
         ),
+        "cli.err.invalid_filename" => (
+            "caminho sem nome de arquivo válido: `{path}`",
+            "caminho sem nome de ficheiro válido: `{path}`",
+            "path has no valid filename: `{path}`",
+        ),
+        "cli.err.invalid_manifest" => (
+            "manifesto OVB inválido em `{path}`",
+            "manifesto OVB inválido em `{path}`",
+            "invalid OVB manifest at `{path}`",
+        ),
+        "cli.err.invalid_receipt_blake3" => (
+            "hash BLAKE3 inválido para o recibo `{id}`: {error}",
+            "hash BLAKE3 inválido para o recibo `{id}`: {error}",
+            "invalid BLAKE3 hash for receipt `{id}`: {error}",
+        ),
+        "cli.err.keygen_generate" => (
+            "falha ao gerar par de chaves ML-DSA-65: {error}",
+            "falha ao gerar par de chaves ML-DSA-65: {error}",
+            "failed to generate ML-DSA-65 keypair: {error}",
+        ),
+        "cli.err.keygen_save" => (
+            "falha ao salvar par de chaves: {error}",
+            "falha ao guardar par de chaves: {error}",
+            "failed to save keypair: {error}",
+        ),
+        "cli.err.list_dir" => (
+            "falha ao listar diretório `{path}`",
+            "falha ao listar diretório `{path}`",
+            "failed to list directory `{path}`",
+        ),
+        "cli.err.no_ovb_found" => (
+            "nenhum arquivo .ovb encontrado nas entradas informadas",
+            "nenhum ficheiro .ovb encontrado nas entradas indicadas",
+            "no .ovb files found in the provided inputs",
+        ),
+        "cli.err.no_receipts_or_artifacts" => (
+            "nenhum recibo ou artefato informado para empacotar no .ovb",
+            "nenhum recibo ou artefacto indicado para empacotar no .ovb",
+            "no receipts or artifacts provided to pack into .ovb",
+        ),
+        "cli.err.parallel_collect" => (
+            "falha interna ao coletar resultados paralelos da verificação",
+            "falha interna ao recolher resultados paralelos da verificação",
+            "internal error collecting parallel verification results",
+        ),
+        "cli.err.read_artifact" => (
+            "falha ao ler artefato `{path}`",
+            "falha ao ler artefacto `{path}`",
+            "failed to read artifact `{path}`",
+        ),
+        "cli.err.read_dir_entries" => (
+            "falha ao ler entradas do diretório `{path}`",
+            "falha ao ler entradas do diretório `{path}`",
+            "failed to read directory entries in `{path}`",
+        ),
+        "cli.err.read_manifest" => (
+            "falha ao ler manifesto `{path}`",
+            "falha ao ler manifesto `{path}`",
+            "failed to read manifest `{path}`",
+        ),
+        "cli.err.read_receipt_artifact" => (
+            "falha ao ler artefato `{path}` do recibo `{id}`",
+            "falha ao ler artefacto `{path}` do recibo `{id}`",
+            "failed to read artifact `{path}` for receipt `{id}`",
+        ),
+        "cli.err.read_wasm" => (
+            "falha ao ler módulo WASM `{path}`",
+            "falha ao ler módulo WASM `{path}`",
+            "failed to read WASM module `{path}`",
+        ),
+        "cli.err.signer_env_invalid" => (
+            "chave do assinante inválida na variável de ambiente `{var}`: {error}",
+            "chave do assinante inválida na variável de ambiente `{var}`: {error}",
+            "invalid signer key in environment variable `{var}`: {error}",
+        ),
+        "cli.err.signer_env_missing" => (
+            "variável de ambiente do assinante ausente: `{var}`",
+            "variável de ambiente do assinante ausente: `{var}`",
+            "missing signer environment variable: `{var}`",
+        ),
+        "cli.err.signer_external" => (
+            "assinante externo ainda não suportado neste comando: `{spec}`",
+            "assinante externo ainda não suportado neste comando: `{spec}`",
+            "external signer not yet supported in this command: `{spec}`",
+        ),
+        "cli.err.signer_key_file" => (
+            "falha ao carregar arquivo de chave do assinante `{spec}`: {error}",
+            "falha ao carregar ficheiro de chave do assinante `{spec}`: {error}",
+            "failed to load signer key file `{spec}`: {error}",
+        ),
+        "cli.err.signer_load" => (
+            "falha ao carregar assinante `{spec}`: {error}",
+            "falha ao carregar assinante `{spec}`: {error}",
+            "failed to load signer `{spec}`: {error}",
+        ),
+        "cli.err.signer_seed_invalid" => (
+            "semente de demonstração inválida em `{spec}`",
+            "semente de demonstração inválida em `{spec}`",
+            "invalid demo seed in `{spec}`",
+        ),
+        "cli.err.write_bundle" => (
+            "falha ao gravar pacote .ovb em `{path}`",
+            "falha ao gravar pacote .ovb em `{path}`",
+            "failed to write .ovb bundle to `{path}`",
+        ),
+        "cli.out.keygen_fp" => (
+            "Impressão digital: {fp}",
+            "Impressão digital: {fp}",
+            "Fingerprint:       {fp}",
+        ),
+        "cli.out.keygen_priv" => (
+            "Chave privada:     {path}",
+            "Chave privada:     {path}",
+            "Private key:       {path}",
+        ),
+        "cli.out.keygen_pub" => (
+            "Chave pública:     {path}",
+            "Chave pública:     {path}",
+            "Public key:        {path}",
+        ),
+        "cli.out.keygen_title" => (
+            "Par de chaves ML-DSA-65 gerado com sucesso:",
+            "Par de chaves ML-DSA-65 gerado com sucesso:",
+            "Generated ML-DSA-65 keypair successfully:",
+        ),
         _ => return None,
     };
 

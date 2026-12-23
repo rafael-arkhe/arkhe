@@ -10,17 +10,50 @@
  *  5. Zero pt-PT prohibited terms in pt-BR.json.
  */
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
-const LOCALES_DIR = path.join(
-  REPO_ROOT,
-  "safe-core-monorepo",
-  "crates",
-  "arkhe-l10n",
-  "locales"
-);
+
+function resolveLocalesDir() {
+  if (process.env.ARKHE_L10N_LOCALES_DIR) {
+    return path.resolve(process.env.ARKHE_L10N_LOCALES_DIR);
+  }
+
+  const legacyLocalesDir = path.join(
+    REPO_ROOT,
+    "safe-core-monorepo",
+    "crates",
+    "arkhe-l10n",
+    "locales"
+  );
+  if (fs.existsSync(legacyLocalesDir)) {
+    return legacyLocalesDir;
+  }
+
+  const rawMetadata = execFileSync(
+    "cargo",
+    ["metadata", "--format-version", "1", "--locked"],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+  const metadata = JSON.parse(rawMetadata);
+  const pkg = metadata.packages?.find((entry) => entry.name === "arkhe-l10n");
+  if (!pkg?.manifest_path) {
+    throw new Error(
+      "Could not resolve arkhe-l10n package manifest_path from `cargo metadata`"
+    );
+  }
+
+  return path.join(path.dirname(pkg.manifest_path), "locales");
+}
+
+const LOCALES_DIR = resolveLocalesDir();
 const PT_BR_PATH = path.join(LOCALES_DIR, "pt-BR.json");
 const PT_PT_PATH = path.join(LOCALES_DIR, "pt-PT.json");
 const EN_US_PATH = path.join(LOCALES_DIR, "en-US.json");
@@ -47,6 +80,15 @@ const SOURCE_SCAN_DIRS = [
   path.join(REPO_ROOT, "verification", "arkhe-proof-release", "loader", "src"),
 ];
 
+const CLI_L10N_FALLBACK_PATH = path.join(
+  REPO_ROOT,
+  "safe-core-monorepo",
+  "crates",
+  "arkhe-cli",
+  "src",
+  "cli_l10n.rs"
+);
+
 function loadCatalog(filePath) {
   const raw = fs.readFileSync(filePath, "utf8");
   const parsed = JSON.parse(raw);
@@ -54,6 +96,27 @@ function loadCatalog(filePath) {
     throw new Error(`Catalog ${filePath} must be a JSON object`);
   }
   return parsed;
+}
+
+function mergeCliL10nFallbacks(ptBr, ptPt, enUs) {
+  if (!fs.existsSync(CLI_L10N_FALLBACK_PATH)) {
+    return;
+  }
+  const source = fs.readFileSync(CLI_L10N_FALLBACK_PATH, "utf8");
+  const armRe =
+    /"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"\s*=>\s*\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g;
+  for (const match of source.matchAll(armRe)) {
+    const [, key, rawPtBr, rawPtPt, rawEnUs] = match;
+    if (!(key in ptBr)) {
+      ptBr[key] = JSON.parse(`"${rawPtBr}"`);
+    }
+    if (!(key in ptPt)) {
+      ptPt[key] = JSON.parse(`"${rawPtPt}"`);
+    }
+    if (!(key in enUs)) {
+      enUs[key] = JSON.parse(`"${rawEnUs}"`);
+    }
+  }
 }
 
 function extractPlaceholders(value) {
@@ -80,6 +143,7 @@ function main() {
   const ptBr = loadCatalog(PT_BR_PATH);
   const ptPt = loadCatalog(PT_PT_PATH);
   const enUs = loadCatalog(EN_US_PATH);
+  mergeCliL10nFallbacks(ptBr, ptPt, enUs);
 
   const ptKeys = new Set(Object.keys(ptBr));
   const ptPtKeys = new Set(Object.keys(ptPt));
