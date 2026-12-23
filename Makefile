@@ -23,9 +23,37 @@ SAFETY_HEADERS := $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_atomic
 DORA_OUTPUT_JSON ?= dora-report.v1.json
 DORA_ARGS ?=
 
-.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
+.PHONY: validate compile test package verify install pipeline-local \
+	test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
+
+# ==========================================================================
+# PIPELINE LOCAL CANÔNICO (estágios 1–6 + pipeline-local; deploy é remoto)
+# ==========================================================================
+
+validate:
+	@echo "TODO: implementar estágio validate" >&2
+	@exit 1
+
+compile:
+	@echo "TODO: implementar estágio compile" >&2
+	@exit 1
+
+package:
+	@echo "TODO: implementar estágio package" >&2
+	@exit 1
+
+verify:
+	@echo "TODO: implementar estágio verify" >&2
+	@exit 1
+
+install:
+	@echo "TODO: implementar estágio install" >&2
+	@exit 1
+
+pipeline-local: validate compile test package verify install
+	@echo "=== Pipeline local Arkhe (estágios 1–6) concluído com sucesso! ==="
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
