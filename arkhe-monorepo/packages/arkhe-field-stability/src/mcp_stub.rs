@@ -90,12 +90,16 @@ impl McpClient {
     }
 
     /// Cria o cliente apontando para `base_url`.
+    ///
+    /// # Panics
+    ///
+    /// Entra em pânico se `base_url` for inválida ou se a construção do cliente
+    /// HTTP endurecido falhar. Prefira [`Self::try_new`] para tratamento explícito.
     #[must_use]
     pub fn new(base_url: &str) -> Self {
-        Self {
-            client: Client::new(),
-            base_url: base_url.to_string(),
-        }
+        Self::try_new(base_url).expect(
+            "McpClient::new recebeu base_url inválida ou falhou ao construir cliente HTTP endurecido; prefira McpClient::try_new",
+        )
     }
 
     /// Envia um handover via `POST /handover`.
@@ -104,7 +108,8 @@ impl McpClient {
         let response = self.client.post(&url).json(handover).send().await?;
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
+            let bytes = read_bounded_body(response, MAX_RESPONSE_BODY_BYTES).await?;
+            let body = String::from_utf8_lossy(&bytes);
             return Err(McpError::InvalidResponse(format!(
                 "Status: {status}, Body: {body}"
             )));
@@ -118,12 +123,15 @@ impl McpClient {
         let response = self.client.get(&url).send().await?;
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
+            let bytes = read_bounded_body(response, MAX_RESPONSE_BODY_BYTES).await?;
+            let body = String::from_utf8_lossy(&bytes);
             return Err(McpError::InvalidResponse(format!(
                 "Status: {status}, Body: {body}"
             )));
         }
-        Ok(response.json::<QualityReport>().await?)
+        let bytes = read_bounded_body(response, MAX_RESPONSE_BODY_BYTES).await?;
+        serde_json::from_slice::<QualityReport>(&bytes)
+            .map_err(|err| McpError::InvalidResponse(format!("JSON inválido: {err}")))
     }
 }
 
@@ -191,7 +199,7 @@ mod tests {
     #[tokio::test]
     async fn test_submit_handover_success() {
         let mock_server = MockServer::start().await;
-        let client = McpClient::new(&mock_server.uri());
+        let client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
 
         Mock::given(method("POST"))
             .and(path("/handover"))
@@ -212,7 +220,7 @@ mod tests {
     #[tokio::test]
     async fn test_submit_handover_error() {
         let mock_server = MockServer::start().await;
-        let client = McpClient::new(&mock_server.uri());
+        let client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
 
         Mock::given(method("POST"))
             .and(path("/handover"))
@@ -233,7 +241,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_quality_success() {
         let mock_server = MockServer::start().await;
-        let client = McpClient::new(&mock_server.uri());
+        let client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
 
         Mock::given(method("GET"))
             .and(path("/quality"))
