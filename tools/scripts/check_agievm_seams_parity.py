@@ -111,6 +111,17 @@ CRITICAL_QUORUM_MUTATIONS: tuple[tuple[str, str], ...] = (
     ("activatePolicyEpoch", "RECOVERY_ACTIVATE_POLICY_EPOCH"),
     ("setModelAllowed", "RECOVERY_SET_MODEL_ALLOWED"),
     ("setHeartbeatRelayer", "RECOVERY_SET_HEARTBEAT_RELAYER"),
+    ("setWindowConfig", "RECOVERY_SET_WINDOW_CONFIG"),
+    ("setModelWindowBudget", "RECOVERY_SET_MODEL_WINDOW_BUDGET"),
+    ("setDefaultMaxGas", "RECOVERY_SET_DEFAULT_MAX_GAS"),
+    ("setModelMaxGas", "RECOVERY_SET_MODEL_MAX_GAS"),
+    ("setStrictConsentRegistry", "RECOVERY_SET_STRICT_CONSENT_REGISTRY"),
+    ("setProhibitedPiiScope", "RECOVERY_SET_PROHIBITED_PII_SCOPE"),
+    ("registerConsentScope", "RECOVERY_REGISTER_CONSENT_SCOPE"),
+)
+
+STRICT_WARDEN_QUORUM_MUTATIONS: tuple[tuple[str, str], ...] = (
+    ("grantConsentScope", "RECOVERY_SET_CONSENT_SCOPE"),
 )
 
 ALL_CRITICAL_GOVERNANCE_ACTIONS: tuple[str, ...] = (
@@ -125,6 +136,14 @@ ALL_CRITICAL_GOVERNANCE_ACTIONS: tuple[str, ...] = (
     "activatePolicyEpoch",
     "setModelAllowed",
     "setHeartbeatRelayer",
+    "setWindowConfig",
+    "setModelWindowBudget",
+    "setDefaultMaxGas",
+    "setModelMaxGas",
+    "setStrictConsentRegistry",
+    "setProhibitedPiiScope",
+    "registerConsentScope",
+    "grantConsentScope",
 )
 
 EXPERIMENT_CONTRACT_REL_PATH = Path("cognition/arkhe-runtime/arkhe_runtime/experiment_contract.py")
@@ -822,6 +841,39 @@ def check_live_arkhe_chain_parity(
                         f"`_authorizeAdminOrQuorum({recovery_const}, ...)` (quórum 2-de-3 pós-bootstrap)"
                     )
 
+        for fn_name, recovery_const in STRICT_WARDEN_QUORUM_MUTATIONS:
+            if not re.search(
+                rf"\bbytes32\s+public\s+constant\s+{re.escape(recovery_const)}\s*=",
+                sp_clean,
+            ):
+                errors.append(
+                    f"{sp_sol}: constante de quórum estrito `{recovery_const}` ausente em `SafetyPlane.sol`"
+                )
+            fn_block = _extract_solidity_function_block(sp_clean, fn_name)
+            if fn_block is None:
+                errors.append(
+                    f"{sp_sol}: mutação de quórum estrito `{fn_name}` não encontrada em `SafetyPlane.sol`"
+                )
+            else:
+                fn_header = fn_block.split("{", 1)[0]
+                if re.search(r"\bonlyAdmin\b", fn_header):
+                    errors.append(
+                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` não pode usar `onlyAdmin`; "
+                        f"deve exigir `onlyWarden` e `_consumeRecoveryQuorum({recovery_const}, ...)`"
+                    )
+                if not re.search(r"\bonlyWarden\b", fn_header):
+                    errors.append(
+                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` deve declarar modificador `onlyWarden`"
+                    )
+                if not re.search(
+                    rf"\b_consumeRecoveryQuorum\s*\(\s*{re.escape(recovery_const)}\b",
+                    fn_block,
+                ):
+                    errors.append(
+                        f"{sp_sol}: mutação de quórum estrito `{fn_name}` deve invocar "
+                        f"`_consumeRecoveryQuorum({recovery_const}, ...)` (quórum 2-de-3 estrito)"
+                    )
+
     if not ag_sol.is_file():
         errors.append(f"contrato Solidity ausente em --arkhe-chain-dir: {ag_sol}")
     else:
@@ -1217,7 +1269,10 @@ def check_parity(
                 f"{safety_plane_path}: definição L7 `def CriticalGovernanceAction.recoveryActionConstant` não encontrada"
             )
         else:
-            for fn_name, recovery_const in CRITICAL_QUORUM_MUTATIONS:
+            for fn_name, recovery_const in (
+                *CRITICAL_QUORUM_MUTATIONS,
+                *STRICT_WARDEN_QUORUM_MUTATIONS,
+            ):
                 if (
                     f".{fn_name}" not in recovery_const_block
                     or f'"{recovery_const}"' not in recovery_const_block
@@ -1225,6 +1280,20 @@ def check_parity(
                     errors.append(
                         f"{safety_plane_path}: `CriticalGovernanceAction.recoveryActionConstant` "
                         f"deve mapear `.{fn_name}` para `{recovery_const}`"
+                    )
+
+        strict_quorum_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.authorizeStrictWardenQuorum\b"
+        )
+        if strict_quorum_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição L7 `def SafetyPlane.authorizeStrictWardenQuorum` não encontrada"
+            )
+        else:
+            for token in ("isWarden", "WARDEN_QUORUM"):
+                if token not in strict_quorum_block:
+                    errors.append(
+                        f"{safety_plane_path}: `SafetyPlane.authorizeStrictWardenQuorum` deve referenciar `{token}`"
                     )
 
         can_exec_critical_block = _extract_top_level_block(
@@ -1235,7 +1304,12 @@ def check_parity(
                 f"{safety_plane_path}: definição L7 `def SafetyPlane.canExecuteCriticalAction` não encontrada"
             )
         else:
-            for token in ("CriticalGovernanceAction", "authorizeAdminOrQuorum"):
+            for token in (
+                "CriticalGovernanceAction",
+                "authorizeAdminOrQuorum",
+                "authorizeStrictWardenQuorum",
+                ".grantConsentScope",
+            ):
                 if token not in can_exec_critical_block:
                     errors.append(
                         f"{safety_plane_path}: `SafetyPlane.canExecuteCriticalAction` deve referenciar `{token}`"
@@ -1302,6 +1376,41 @@ def check_parity(
                     "false",
                 ),
             ),
+            (
+                "SafetyPlane.grantConsentScope_requires_strict_warden_quorum",
+                (
+                    "grantConsentScope",
+                    "canExecuteCriticalAction",
+                    "isWarden",
+                    "WARDEN_QUORUM",
+                ),
+            ),
+            (
+                "SafetyPlane.grantConsentScope_rejects_unilateral_admin",
+                (
+                    "grantConsentScope",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
+            (
+                "SafetyPlane.grantConsentScope_pre_bootstrap_rejected",
+                (
+                    "grantConsentScope",
+                    "triumvirateConfigured",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
+            (
+                "SafetyPlane.grantConsentScope_subquorum_rejected",
+                (
+                    "grantConsentScope",
+                    "WARDEN_QUORUM",
+                    "canExecuteCriticalAction",
+                    "false",
+                ),
+            ),
         )
         for thm_name, required_tokens in l7_required_theorems:
             thm_block = _extract_top_level_block(sp_clean, rf"^theorem\s+{re.escape(thm_name)}\b")
@@ -1322,8 +1431,12 @@ def check_parity(
         for witness_token in (
             "canPerformContainment",
             "authorizeAdminOrQuorum",
+            "authorizeStrictWardenQuorum",
             "canExecuteCriticalAction",
-            *(f".{fn_name}" for fn_name, _const in CRITICAL_QUORUM_MUTATIONS),
+            *(
+                f".{fn_name}"
+                for fn_name, _const in (*CRITICAL_QUORUM_MUTATIONS, *STRICT_WARDEN_QUORUM_MUTATIONS)
+            ),
         ):
             if not any(witness_token in ex_block for ex_block in sp_example_blocks):
                 errors.append(
