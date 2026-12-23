@@ -675,6 +675,60 @@ theorem SafetyPlane.criticalAction_post_bootstrap_subquorum_rejected
   | _ =>
     exact SafetyPlane.post_bootstrap_subquorum_rejected sp caller approvals h_configured h_sub
 
+/-- Se `isWarden account = true`, então `triumvirateConfigured = true`. -/
+theorem SafetyPlane.isWarden_implies_triumvirateConfigured
+    (sp : SafetyPlane)
+    (account : Account)
+    (h_warden : sp.isWarden account = true) :
+    sp.triumvirateConfigured = true := by
+  unfold SafetyPlane.isWarden at h_warden
+  cases h_cfg : sp.triumvirateConfigured with
+  | true => rfl
+  | false => simp [h_cfg] at h_warden
+
+/-- `grantConsentScope` (`onlyWarden` + `_consumeRecoveryQuorum(RECOVERY_SET_CONSENT_SCOPE, ...)`)
+    exige quórum estrito 2-de-3 de Wardens (`triumvirateConfigured = true`, `isWarden caller = true`
+    e `approvals ≥ WARDEN_QUORUM`), sem fallback para `admin`. -/
+theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat) :
+    sp.canExecuteCriticalAction .grantConsentScope caller approvals = true ↔
+      (sp.triumvirateConfigured = true ∧ sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM) := by
+  constructor
+  · intro h_ok
+    have h_and : sp.isWarden caller = true ∧ approvals ≥ WARDEN_QUORUM := by
+      simpa [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+        Bool.and_eq_true, decide_eq_true_eq] using h_ok
+    exact ⟨SafetyPlane.isWarden_implies_triumvirateConfigured sp caller h_and.1, h_and.1, h_and.2⟩
+  · intro h_req
+    rcases h_req with ⟨_, h_warden, h_quorum⟩
+    simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+      Bool.and_eq_true, decide_eq_true_eq, h_warden, h_quorum]
+
+/-- Antes do bootstrap (`triumvirateConfigured = false`), `grantConsentScope` rejeita até `admin`
+    unilateral, preservando quórum estrito fail-closed sem fallback administrativo. -/
+theorem SafetyPlane.grantConsentScope_rejects_pre_bootstrap_admin
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat)
+    (h_unconfigured : sp.triumvirateConfigured = false) :
+    sp.canExecuteCriticalAction .grantConsentScope caller approvals = false := by
+  simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
+    SafetyPlane.isWarden, h_unconfigured]
+
+/-- Quórum insuficiente (`approvals < WARDEN_QUORUM`) é sempre rejeitado em `grantConsentScope`,
+    mesmo para um `WARDEN` ativo. -/
+theorem SafetyPlane.grantConsentScope_subquorum_rejected
+    (sp : SafetyPlane)
+    (caller : Account)
+    (approvals : Nat)
+    (h_sub : approvals < WARDEN_QUORUM) :
+    sp.canExecuteCriticalAction .grantConsentScope caller approvals = false := by
+  have h_not_ge : ¬(approvals ≥ WARDEN_QUORUM) := Nat.not_le.mpr h_sub
+  have h_dec : decide (approvals ≥ WARDEN_QUORUM) = false := decide_eq_false h_not_ge
+  simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum, h_dec]
+
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
     circuitBreakerTripped := false
@@ -830,6 +884,73 @@ example :
     sampleL7Plane.canExecuteCriticalAction .setHeartbeatRelayer "warden-1" 2 = true ∧
     CriticalGovernanceAction.setHeartbeatRelayer.recoveryActionConstant =
       "RECOVERY_SET_HEARTBEAT_RELAYER" := by
+  decide
+
+-- Testemunhas executáveis L7: quórum 2-de-3 obrigatório nas 8 mutações de orçamento/gás e consentimento pós-PR #1701
+example :
+    sampleL7Plane.canExecuteCriticalAction .setWindowConfig "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setWindowConfig "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setWindowConfig "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setWindowConfig.recoveryActionConstant =
+      "RECOVERY_SET_WINDOW_CONFIG" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setModelWindowBudget "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelWindowBudget "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelWindowBudget "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setModelWindowBudget.recoveryActionConstant =
+      "RECOVERY_SET_MODEL_WINDOW_BUDGET" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setDefaultMaxGas "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setDefaultMaxGas "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setDefaultMaxGas "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setDefaultMaxGas.recoveryActionConstant =
+      "RECOVERY_SET_DEFAULT_MAX_GAS" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setModelMaxGas "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelMaxGas "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setModelMaxGas "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setModelMaxGas.recoveryActionConstant =
+      "RECOVERY_SET_MODEL_MAX_GAS" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setStrictConsentRegistry "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setStrictConsentRegistry "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setStrictConsentRegistry "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setStrictConsentRegistry.recoveryActionConstant =
+      "RECOVERY_SET_STRICT_CONSENT_REGISTRY" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .setProhibitedPiiScope "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setProhibitedPiiScope "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .setProhibitedPiiScope "warden-1" 2 = true ∧
+    CriticalGovernanceAction.setProhibitedPiiScope.recoveryActionConstant =
+      "RECOVERY_SET_PROHIBITED_PII_SCOPE" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .registerConsentScope "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .registerConsentScope "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .registerConsentScope "warden-1" 2 = true ∧
+    CriticalGovernanceAction.registerConsentScope.recoveryActionConstant =
+      "RECOVERY_REGISTER_CONSENT_SCOPE" := by
+  decide
+
+example :
+    sampleL7Plane.canExecuteCriticalAction .grantConsentScope "admin-0" 2 = false ∧
+    ({ sampleL7Plane with triumvirateConfigured := false }).canExecuteCriticalAction
+      .grantConsentScope "admin-0" 2 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .grantConsentScope "warden-1" 1 = false ∧
+    sampleL7Plane.canExecuteCriticalAction .grantConsentScope "warden-1" 2 = true ∧
+    CriticalGovernanceAction.grantConsentScope.recoveryActionConstant =
+      "RECOVERY_SET_CONSENT_SCOPE" := by
   decide
 
 end AgievmSeams
