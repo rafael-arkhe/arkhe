@@ -449,9 +449,10 @@ describe('Tabbed OVB Audit Console', () => {
     click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
 
     expect(createObjectURL).toHaveBeenCalledTimes(3);
-    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
     expect(anchorClickSpy).toHaveBeenCalledTimes(3);
     expect(printSpy).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
   });
 
   it('passes axe accessibility checks on the tabbed audit console', async () => {

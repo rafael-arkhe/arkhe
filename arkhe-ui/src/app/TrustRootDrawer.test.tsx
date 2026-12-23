@@ -1087,4 +1087,58 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     expect(inspectDevBtn?.hasAttribute('aria-controls')).toBe(false);
     expect(container.querySelector(`#${devViewerId}`)).toBeNull();
   });
+
+  it('revokes Blob URL asynchronously when exporting a trust root profile', () => {
+    vi.useFakeTimers();
+    const createObjectURL = vi.fn(() => 'blob:trust-root-drawer-export');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL,
+      revokeObjectURL,
+    });
+    const downloads: string[] = [];
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+
+    try {
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <TrustRootProvider>
+            <ProfileSwitchTrigger />
+            <TrustRootDrawer open={true} onClose={vi.fn()} verifyApi={null} />
+          </TrustRootProvider>
+        </LocaleProvider>,
+      );
+
+      const createBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="activate-empty-session-profile"]',
+      );
+      expect(createBtn).not.toBeNull();
+      click(createBtn as HTMLButtonElement);
+
+      const exportBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid^="trust-root-export-"]',
+      );
+      expect(exportBtn).not.toBeNull();
+
+      click(exportBtn as HTMLButtonElement);
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(downloads[0]).toMatch(/\.json$/);
+      // A revogação não deve ocorrer de forma síncrona no mesmo tick do clique
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      vi.runAllTimers();
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:trust-root-drawer-export');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

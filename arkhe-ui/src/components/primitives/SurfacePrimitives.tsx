@@ -2,6 +2,7 @@
 
 import { CheckCircle2, CircleHelp, Copy, FileSearch, XCircle } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+import { copyToClipboardSafe } from '../../app/browser-io';
 
 export type VerdictKind = 'PASS' | 'FAIL' | 'INCONCLUSIVE';
 
@@ -42,14 +43,9 @@ export function Digest({ value }: { value: string }) {
         setFailed(false);
       }}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          setFailed(false);
-        } catch {
-          setCopied(false);
-          setFailed(true);
-        }
+        const ok = await copyToClipboardSafe(value);
+        setCopied(ok);
+        setFailed(!ok);
       }}
     >
       <span aria-live="polite">

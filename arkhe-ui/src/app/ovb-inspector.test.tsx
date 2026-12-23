@@ -375,6 +375,7 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
     click(exportJsonBtn as HTMLElement);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-export');
 
     const exportedJson = await (exportedBlob as unknown as Blob).text();
