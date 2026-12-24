@@ -119,6 +119,77 @@ class TestCheckRepoHygiene(unittest.TestCase):
             rc = hygiene.main(["--root", str(root)])
             self.assertEqual(rc, 0)
 
+    def test_ast_guard_blocks_unsafe_pickle_calls(self) -> None:
+        unsafe_cases = [
+            ("pickle_load", "import pickle\npickle.load(open('x.pkl', 'rb'))\n", "pickle.load"),
+            ("pickle_loads", "import pickle\npickle.loads(b'data')\n", "pickle.loads"),
+            (
+                "pickle_alias",
+                "import pickle as pkl\npkl.load(open('x.pkl', 'rb'))\n",
+                "pickle.load",
+            ),
+            (
+                "from_pickle_import",
+                "from pickle import loads as ploads\nploads(b'data')\n",
+                "pickle.loads",
+            ),
+            ("joblib_load", "import joblib\njoblib.load('model.joblib')\n", "joblib.load"),
+            (
+                "allow_pickle_true",
+                "import numpy as np\nnp.load('weights.npy', allow_pickle=True)\n",
+                "allow_pickle=True",
+            ),
+            ("torch_load", "import torch\ntorch.load('model.pt')\n", "torch.load"),
+            (
+                "torch_load_weights_only",
+                "import torch\ntorch.load('model.pt', map_location='cpu', weights_only=True)\n",
+                "torch.load",
+            ),
+        ]
+        for case_name, source, expected_rule in unsafe_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                rel = f"src/{case_name}.py"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(source, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_unsafe_pickle_calls(root, [rel])
+                self.assertTrue(
+                    any(v[0] == rel and v[2] == expected_rule for v in violations),
+                    f"expected {expected_rule} violation for {case_name}, got {violations}",
+                )
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"unsafe-pickle:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            safe_rel = "src/safe_loader.py"
+            safe_target = root / safe_rel
+            safe_target.parent.mkdir(parents=True, exist_ok=True)
+            safe_target.write_text(
+                "import json\n"
+                "import numpy as np\n"
+                "DOC = 'pickle.load and torch.load are forbidden outside allowlist'\n"
+                "def load_safe(path: str):\n"
+                "    _ = json.loads('{}')\n"
+                "    return np.load(path, allow_pickle=False)\n",
+                encoding="utf-8",
+            )
+            _git_add(root, safe_rel)
+            self.assertEqual(hygiene.find_unsafe_pickle_calls(root, [safe_rel]), [])
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_real_repository_passes(self) -> None:
+        self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
