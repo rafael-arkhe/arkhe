@@ -229,13 +229,15 @@ jobs:
             --web-ui-dir dist-app \
             --out-dir dist-installers/web-ui \
             --require-targets web-ui \
-            --require-extensions .tar.gz
+            --require-extensions .tar.gz \
+            --require-families web-ui
           node scripts/package-installers.mjs \
             --smoke \
             --web-ui-dir dist-app \
             --manifest-dir dist-installers/web-ui \
             --require-targets web-ui \
-            --require-extensions .tar.gz
+            --require-extensions .tar.gz \
+            --require-families web-ui
           (cd dist-installers/web-ui && sha256sum --check --strict SHA256SUMS)
 
       - name: Enviar artefato Web UI (.tar.gz e SHA256SUMS)
@@ -325,11 +327,13 @@ jobs:
             --input-dir src-tauri/target/release/bundle/appimage \
             --out-dir dist-installers/linux \
             --require-targets deb,appimage \
-            --require-extensions .deb,.appimage
+            --require-extensions .deb,.appimage \
+            --require-families desktop-mobile
           node scripts/package-installers.mjs \
             --verify dist-installers/linux \
             --require-targets deb,appimage \
-            --require-extensions .deb,.appimage
+            --require-extensions .deb,.appimage \
+            --require-families desktop-mobile
           (cd dist-installers/linux && sha256sum --check --strict SHA256SUMS)
 
       - name: Enviar artefatos Linux (.deb, .AppImage e SHA256SUMS)
@@ -675,6 +679,8 @@ jobs:
           sparse-checkout: |
             arkhe-ui/scripts/release-manifest-contract.mjs
             arkhe-ui/scripts/package-installers.mjs
+            arkhe-ui/scripts/package-wasm-artifact.mjs
+            arkhe-ui/scripts/ensure-wasm.mjs
             arkhe-ui/src-tauri/tauri.conf.json
           sparse-checkout-cone-mode: false
 
@@ -718,12 +724,14 @@ jobs:
             --input-dir ../release-staging/android \
             --out-dir dist-installers/release \
             --require-targets msi,exe,deb,appimage,apk,web-ui \
-            --require-extensions .msi,.exe,.deb,.appimage,.apk,.tar.gz
+            --require-extensions .msi,.exe,.apk,.deb,.appimage,.tar.gz \
+            --require-families desktop-mobile,web-ui
           node scripts/package-installers.mjs \
             --smoke \
             --manifest-dir dist-installers/release \
             --require-targets msi,exe,deb,appimage,apk,web-ui \
-            --require-extensions .msi,.exe,.deb,.appimage,.apk,.tar.gz
+            --require-extensions .msi,.exe,.apk,.deb,.appimage,.tar.gz \
+            --require-families desktop-mobile,web-ui
           (cd dist-installers/release && sha256sum --check --strict SHA256SUMS)
 
       - name: Enviar artefato consolidado de release

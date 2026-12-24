@@ -30,6 +30,7 @@ import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -47,7 +48,36 @@ AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
 C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 
+BUILD_MANIFEST_TOP_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "package",
+        "target",
+        "facets",
+        "lean_toolchain",
+        "abi_version",
+        "fixed_point_scale",
+        "max_safe_fixed",
+        "no_mathlib_kernel",
+        "no_sorry",
+        "sources",
+        "exported_symbols",
+        "targets",
+    }
+)
+BUILD_MANIFEST_SOURCE_KEYS: frozenset[str] = frozenset({"sha256"})
+FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
+
 MAX_SAFE_FIXED = 1_000_000_000_000
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"constante JSON não padronizada proibida: {token}")
+
+
+def _parse_strict_json(raw: str) -> Any:
+    """Analisa JSON em modo fail-closed, rejeitando NaN, Infinity e -Infinity."""
+    return json.loads(raw, parse_constant=_reject_json_constant)
 
 
 @dataclass(frozen=True)
@@ -250,6 +280,22 @@ def check_target(
     ]
 
 
+def _find_placeholder_errors(value: Any, path_label: str) -> list[str]:
+    """Procura recursivamente tokens placeholder proibidos em strings de um manifesto."""
+    errors: list[str] = []
+    if isinstance(value, str):
+        ph = FORBIDDEN_PLACEHOLDER_RE.search(value)
+        if ph is not None:
+            errors.append(f"{path_label}: contém placeholder proibido '{ph.group(0)}'")
+    elif isinstance(value, dict):
+        for key, item in sorted(value.items()):
+            errors.extend(_find_placeholder_errors(item, f"{path_label}.{key}"))
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            errors.extend(_find_placeholder_errors(item, f"{path_label}[{idx}]"))
+    return errors
+
+
 def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> list[str]:
     """Valida todos os hashes SHA-256 e símbolos exportados em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
@@ -257,15 +303,28 @@ def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None
         return [f"Manifesto de build ausente: {BUILD_MANIFEST_REL.as_posix()}"]
 
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        manifest = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, ValueError) as exc:
         return [f"JSON inválido em {BUILD_MANIFEST_REL.as_posix()}: {exc}"]
+
+    if not isinstance(manifest, dict):
+        return [f"Raiz de {BUILD_MANIFEST_REL.as_posix()} deve ser um objeto JSON."]
+
+    errors: list[str] = []
+    unknown_top = sorted(set(manifest.keys()) - BUILD_MANIFEST_TOP_KEYS)
+    if unknown_top:
+        errors.append(
+            f"Chaves extras na raiz não permitidas em {BUILD_MANIFEST_REL.as_posix()}: "
+            f"{', '.join(unknown_top)}"
+        )
+
+    errors.extend(_find_placeholder_errors(manifest, BUILD_MANIFEST_REL.as_posix()))
 
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
-        return [f"Campo 'sources' ausente ou inválido em {BUILD_MANIFEST_REL.as_posix()}."]
+        errors.append(f"Campo 'sources' ausente ou inválido em {BUILD_MANIFEST_REL.as_posix()}.")
+        return errors
 
-    errors: list[str] = []
     for required_source in ("AGIKernelParams.lean", "agi_validators.h"):
         if required_source not in sources:
             errors.append(
@@ -277,6 +336,12 @@ def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None
         if not isinstance(meta, dict) or not isinstance(meta.get("sha256"), str):
             errors.append(f"Entrada inválida para '{rel_name}' em {BUILD_MANIFEST_REL.as_posix()}.")
             continue
+        unknown_source_keys = sorted(set(meta.keys()) - BUILD_MANIFEST_SOURCE_KEYS)
+        if unknown_source_keys:
+            errors.append(
+                f"Chaves extras não permitidas em sources['{rel_name}'] de "
+                f"{BUILD_MANIFEST_REL.as_posix()}: {', '.join(unknown_source_keys)}"
+            )
         source_path = lean_dir / rel_name
         if not source_path.is_file():
             errors.append(
@@ -311,7 +376,7 @@ def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = Non
     if not manifest_path.exists():
         return False
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
         return False

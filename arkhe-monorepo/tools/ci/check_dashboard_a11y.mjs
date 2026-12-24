@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Automated WCAG 2.2 Level A/AA + landmark/reflow/contrast verification
- * for the four standalone HTML dashboards in arkhe-monorepo.
+ * for the standalone HTML dashboards in arkhe-monorepo.
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,40 +19,13 @@ const axePath = require.resolve('axe-core/axe.min.js');
 
 const DASHBOARDS = [
   {
-    name: 'catedral_os_v98',
-    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html',
-    hasMotionToggle: true,
-    hasIccidInput: true,
-    hasA11yControls: true,
-    hasDataDisclosure: false,
-    liveRegions: ['#luhn-status', '#manifest-result'],
-  },
-  {
-    name: 'catedral_os_v87',
-    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html',
-    hasMotionToggle: true,
-    hasIccidInput: false,
-    hasA11yControls: true,
-    hasDataDisclosure: false,
-    liveRegions: [],
-  },
-  {
-    name: 'sophia_v5',
-    relPath: 'sophia-v5/dashboard/templates/dashboard.html',
+    name: 'catedral_dashboard',
+    relPath: 'web/catedral_dashboard.html',
     hasMotionToggle: false,
     hasIccidInput: false,
     hasA11yControls: true,
     hasDataDisclosure: false,
-    liveRegions: ['#health', '#ts'],
-  },
-  {
-    name: 'catedral_os_v280',
-    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html',
-    hasMotionToggle: false,
-    hasIccidInput: false,
-    hasA11yControls: false,
-    hasDataDisclosure: true,
-    liveRegions: [],
+    liveRegions: ['#a11y-status-live'],
   },
 ];
 
@@ -87,6 +60,11 @@ function startStaticServer(rootDir) {
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url, 'http://127.0.0.1');
     const cleanPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, '');
+    if (cleanPath === '__axe__/axe.min.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      fs.createReadStream(axePath).pipe(res);
+      return;
+    }
     const fullPath = sharedAssetMap[cleanPath] || path.resolve(rootDir, cleanPath);
     if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -112,15 +90,20 @@ function startStaticServer(rootDir) {
 }
 
 async function run() {
-  const existingDashboards = DASHBOARDS.filter((dash) =>
-    fs.existsSync(path.join(MONOREPO_ROOT, dash.relPath)),
-  );
-  if (existingDashboards.length === 0) {
-    console.log(
-      'No standalone HTML dashboards present in arkhe-monorepo (migrated to rafael-arkhe/arkhe-chain); skipping WCAG 2.2 AA dashboard check.',
-    );
-    return;
+  if (DASHBOARDS.length === 0) {
+    console.error('No standalone HTML dashboards configured for WCAG 2.2 AA audit.');
+    process.exit(1);
   }
+  const missingDashboards = DASHBOARDS.filter(
+    (dash) => !fs.existsSync(path.join(MONOREPO_ROOT, dash.relPath)),
+  );
+  if (missingDashboards.length > 0) {
+    console.error(
+      `Missing standalone HTML dashboard(s) in arkhe-monorepo: ${missingDashboards.map((d) => d.relPath).join(', ')}`,
+    );
+    process.exit(1);
+  }
+  const existingDashboards = DASHBOARDS;
 
   const screenshotDir = process.env.SCREENSHOT_DIR || '';
   if (screenshotDir) {
@@ -166,7 +149,7 @@ async function run() {
       }
 
       // 1. Inject and run axe-core (WCAG 2.0/2.1/2.2 A & AA + landmarks/headings)
-      await page.addScriptTag({ path: axePath });
+      await page.addScriptTag({ url: `${baseUrl}/__axe__/axe.min.js` });
       const axeResults = await page.evaluate(async () => {
         const wcag = await window.axe.run(document, {
           runOnly: {
@@ -436,7 +419,7 @@ async function run() {
     console.error(`\nAccessibility check failed with ${failures} issue(s).`);
     process.exit(1);
   }
-  console.log('\nAll 4 standalone HTML dashboards passed WCAG 2.2 Level A/AA, landmark, contrast, motion, and 320px reflow checks.');
+  console.log(`\nAll ${existingDashboards.length} standalone HTML dashboard(s) passed WCAG 2.2 Level A/AA, landmark, contrast, motion, and 320px reflow checks.`);
 }
 
 run().catch((err) => {

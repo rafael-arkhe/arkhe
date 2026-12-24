@@ -1,24 +1,26 @@
 #!/usr/bin/env node
 /**
- * Coleta artefatos de empacotamento unificado de Web UI (`.tar.gz`) e
+ * Coleta artefatos de empacotamento unificado de Web UI (`.tar.gz`/`.zip`) e
  * Desktop/Mobile Tauri (`.msi`, `.exe`, `.deb`, `.AppImage`, `.apk`), gera
  * `SHA256SUMS` (compatível com `sha256sum --check --strict`) e o manifesto
- * unificado `SHA256SUMS.json`, verifica integridade em modo fail-closed e
- * executa smoke test automatizado da Web UI buildada, alvos Tauri e manifesto.
+ * unificado `SHA256SUMS.json` sob o contrato `arkhe-unified-release-manifest/v1`,
+ * verifica integridade em modo fail-closed e executa smoke test automatizado
+ * da Web UI buildada, alvos Tauri e manifesto.
  *
- * Usa apenas módulos nativos do Node (`node:child_process`, `node:crypto`,
- * `node:fs`, `node:path`) para execução portável em Linux, macOS e Windows.
+ * Usa apenas módulos nativos do Node (`node:crypto`, `node:fs`, `node:path`)
+ * para execução portável em Linux, macOS e Windows.
  *
  * Uso:
  *   node scripts/package-installers.mjs [--input-dir <dir>]... [--web-ui-dir <dir>]
  *     [--out-dir <dir>] [--require-targets msi,exe,deb,appimage,apk,web-ui]
- *     [--require-extensions .msi,.exe,.deb,.appimage,.apk,.tar.gz]
+ *     [--require-extensions .msi,.exe,.apk,.deb,.appimage,.tar.gz]
+ *     [--require-families desktop-mobile,web-ui]
  *   node scripts/package-installers.mjs --verify <dir>
- *     [--require-targets ...] [--require-extensions ...]
+ *     [--require-targets ...] [--require-extensions ...] [--require-families ...]
  *   node scripts/package-installers.mjs --smoke --manifest-dir <dir>
- *     [--web-ui-dir <dir>] [--require-targets ...]
+ *     [--web-ui-dir <dir>] [--require-targets ...] [--require-extensions ...]
+ *     [--require-families ...]
  */
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -30,31 +32,43 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-
+import { createDeterministicTarGz } from './package-wasm-artifact.mjs';
 import {
+  classifyArtifact,
   classifyReleaseArtifact,
+  getArtifactExtension,
   getNormalizedExtension,
+  INTERFACE_FAMILIES,
+  normalizeExtension,
   normalizeRequiredTargets,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
   TARGET_SPECS,
+  UNIFIED_MANIFEST_SCHEMA,
+  validateUnifiedManifestContract,
   validateUnifiedReleaseManifest,
   WEB_UI_ARCHIVE_PREFIX,
 } from './release-manifest-contract.mjs';
 
-const SCRIPT_DIR = import.meta.dirname;
-const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
-const TAURI_CONF_PATH = path.join(UI_ROOT, 'src-tauri', 'tauri.conf.json');
-
 export {
+  classifyArtifact,
   classifyReleaseArtifact,
+  getArtifactExtension,
+  getNormalizedExtension,
+  INTERFACE_FAMILIES,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
   TARGET_SPECS,
+  UNIFIED_MANIFEST_SCHEMA,
+  validateUnifiedManifestContract,
   validateUnifiedReleaseManifest,
 };
+
+const SCRIPT_DIR = import.meta.dirname;
+const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
+const TAURI_CONF_PATH = path.join(UI_ROOT, 'src-tauri', 'tauri.conf.json');
 
 const DEFAULT_INPUT_DIRS = [
   path.join(UI_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'msi'),
@@ -86,10 +100,6 @@ export function sha256FileHex(filePath) {
   return hash.digest('hex');
 }
 
-export function classifyArtifact(fileName) {
-  return classifyReleaseArtifact(fileName);
-}
-
 export function discoverInstallers(inputDirs) {
   const found = [];
   for (const dir of inputDirs) {
@@ -107,7 +117,8 @@ export function discoverInstallers(inputDirs) {
         if (entry.isDirectory()) {
           stack.push(fullPath);
         } else if (entry.isFile()) {
-          if (classifyReleaseArtifact(entry.name) !== null) {
+          const ext = getArtifactExtension(entry.name);
+          if (SUPPORTED_EXTENSIONS.has(ext) && classifyArtifact(entry.name) !== null) {
             found.push(fullPath);
           }
         }
@@ -198,28 +209,82 @@ export function validateWebUiBuildDir(webUiDir) {
  * determinístico nomeado `arkhe-web-ui-<version>.tar.gz`.
  */
 export function packageWebUiBundle({ webUiDir, outDir, version }) {
-  const summary = validateWebUiBuildDir(webUiDir);
-  mkdirSync(outDir, { recursive: true });
-  const archiveName = `${WEB_UI_ARCHIVE_PREFIX}${version}.tar.gz`;
-  const archivePath = path.join(outDir, archiveName);
-
-  execFileSync('tar', ['-czf', archivePath, '-C', webUiDir, '.'], {
-    stdio: 'pipe',
-  });
-
-  if (!existsSync(archivePath) || statSync(archivePath).size === 0) {
-    throw new Error(`Falha ao gerar pacote da Web UI: ${archivePath}`);
+  if (!existsSync(webUiDir) || !statSync(webUiDir).isDirectory()) {
+    throw new Error(`Diretório Web UI ausente ou inválido: ${webUiDir}`);
+  }
+  const indexPath = path.join(webUiDir, 'index.html');
+  if (!existsSync(indexPath) || !statSync(indexPath).isFile()) {
+    throw new Error(`Bundle Web UI inválido: index.html ausente em ${webUiDir}`);
   }
 
-  return { archiveName, archivePath, summary };
+  const relFiles = [];
+  const stack = [webUiDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        const rel = path.relative(webUiDir, fullPath).split(path.sep).join('/');
+        relFiles.push({ rel, fullPath });
+      }
+    }
+  }
+  relFiles.sort((a, b) => a.rel.localeCompare(b.rel));
+  if (relFiles.length === 0) {
+    throw new Error(`Diretório Web UI vazio: ${webUiDir}`);
+  }
+
+  const tarEntries = relFiles.map(({ rel, fullPath }) => ({
+    name: `web-ui/${rel}`,
+    content: readFileSync(fullPath),
+  }));
+
+  mkdirSync(outDir, { recursive: true });
+  const bundleName = `${WEB_UI_ARCHIVE_PREFIX}${version}.tar.gz`;
+  const bundlePath = path.join(outDir, bundleName);
+  writeFileSync(bundlePath, createDeterministicTarGz(tarEntries));
+  return bundlePath;
+}
+
+function buildSmokeTests(artifacts, outDir) {
+  const countsByFamily = new Map();
+  for (const item of artifacts) {
+    const filePath = path.join(outDir, item.file);
+    const buf = readFileSync(filePath);
+    if (buf.length === 0) {
+      throw new Error(`Smoke test falhou: artefato vazio (${item.file}).`);
+    }
+    if (item.extension === '.tar.gz' && !(buf[0] === 0x1f && buf[1] === 0x8b)) {
+      throw new Error(`Smoke test falhou: cabeçalho gzip inválido em ${item.file}.`);
+    }
+    countsByFamily.set(item.family, (countsByFamily.get(item.family) ?? 0) + 1);
+  }
+
+  const smokeTests = {};
+  for (const [family, count] of [...countsByFamily.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    smokeTests[family] = {
+      status: 'pass',
+      command: 'node scripts/package-installers.mjs --verify',
+      artifactsChecked: count,
+    };
+  }
+  return smokeTests;
 }
 
 export function collectAndManifest({
   inputDirs = [],
-  webUiDir = null,
   outDir,
+  webUiDir = null,
   requireExtensions = [],
   requireTargets = [],
+  requireFamilies = [],
   tauriConfPath = TAURI_CONF_PATH,
 }) {
   const tauriMeta = loadTauriMetadata(tauriConfPath);
@@ -227,17 +292,12 @@ export function collectAndManifest({
 
   mkdirSync(outDir, { recursive: true });
   if (webUiDir) {
-    const { archivePath } = packageWebUiBundle({
-      webUiDir,
-      outDir,
-      version: tauriMeta.version,
-    });
-    files.push(archivePath);
+    files.push(packageWebUiBundle({ webUiDir, outDir, version: tauriMeta.version }));
   }
 
   if (files.length === 0) {
     throw new Error(
-      `Nenhum artefato instalável (.msi, .exe, .deb, .AppImage, .apk ou ${WEB_UI_ARCHIVE_PREFIX}*.tar.gz) encontrado nos diretórios: ${inputDirs.join(', ')}`,
+      `Nenhum instalador (.apk, .msi, .exe, .deb, .AppImage) ou bundle web-ui (${WEB_UI_ARCHIVE_PREFIX}*.tar.gz) encontrado nos diretórios: ${inputDirs.join(', ')}`,
     );
   }
 
@@ -256,7 +316,7 @@ export function collectAndManifest({
       copyFileSync(srcPath, destPath);
     }
 
-    const meta = classifyReleaseArtifact(fileName);
+    const meta = classifyArtifact(fileName);
     if (!meta) {
       throw new Error(`Artefato não suportado pelo contrato de release: ${fileName}`);
     }
@@ -268,6 +328,7 @@ export function collectAndManifest({
     artifacts.push({
       file: fileName,
       target: meta.target,
+      family: meta.family,
       platform: meta.platform,
       kind: meta.kind,
       extension: meta.extension,
@@ -280,7 +341,7 @@ export function collectAndManifest({
 
   const presentExtensions = new Set(artifacts.map((a) => a.extension));
   for (const reqExt of requireExtensions) {
-    const normalized = reqExt.startsWith('.') ? reqExt.toLowerCase() : `.${reqExt.toLowerCase()}`;
+    const normalized = normalizeExtension(reqExt);
     if (!presentExtensions.has(normalized)) {
       throw new Error(
         `Extensão obrigatória ausente: ${normalized}. Encontradas: ${[...presentExtensions].join(', ') || 'nenhuma'}`,
@@ -289,16 +350,27 @@ export function collectAndManifest({
   }
 
   const targets = [...new Set(artifacts.map((a) => a.target))].sort();
+  const interfaceFamilies = [...new Set(artifacts.map((a) => a.family))].sort();
+  const smokeTests = buildSmokeTests(artifacts, outDir);
+
   const manifest = {
+    schema: UNIFIED_MANIFEST_SCHEMA,
     schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION,
     productName: tauriMeta.productName,
     version: tauriMeta.version,
     identifier: tauriMeta.identifier,
     targets,
+    interfaceFamilies,
+    smokeTests,
     artifacts,
   };
 
-  validateUnifiedReleaseManifest(manifest, requireTargets);
+  validateUnifiedManifestContract(manifest, {
+    requireExtensions,
+    requireFamilies,
+    requireTargets,
+    requireSmokeTests: true,
+  });
 
   const jsonPath = path.join(outDir, 'SHA256SUMS.json');
   writeFileSync(jsonPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -311,7 +383,12 @@ export function collectAndManifest({
   return { manifest, jsonPath, sumsPath };
 }
 
-export function verifyManifestDir(targetDir, requireExtensions = [], requireTargets = []) {
+export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTargets = {}) {
+  const options = Array.isArray(optionsOrTargets)
+    ? { requireTargets: optionsOrTargets }
+    : (optionsOrTargets ?? {});
+  const { requireTargets = [], requireFamilies = [], requireSmokeTests = false } = options;
+
   const jsonPath = path.join(targetDir, 'SHA256SUMS.json');
   const sumsPath = path.join(targetDir, 'SHA256SUMS');
 
@@ -323,9 +400,13 @@ export function verifyManifestDir(targetDir, requireExtensions = [], requireTarg
   }
 
   const manifest = JSON.parse(readFileSync(jsonPath, 'utf8'));
-  validateUnifiedReleaseManifest(manifest, requireTargets);
+  validateUnifiedManifestContract(manifest, {
+    requireExtensions,
+    requireFamilies,
+    requireTargets,
+    requireSmokeTests,
+  });
 
-  const presentExtensions = new Set();
   const expectedByFile = new Map();
 
   for (const entry of manifest.artifacts) {
@@ -345,7 +426,6 @@ export function verifyManifestDir(targetDir, requireExtensions = [], requireTarg
         `SHA-256 divergente para ${entry.file}: esperado ${entry.sha256}, obtido ${actualSha}`,
       );
     }
-    presentExtensions.add(getNormalizedExtension(entry.file));
     expectedByFile.set(entry.file, entry.sha256);
   }
   expectedByFile.set('SHA256SUMS.json', sha256FileHex(jsonPath));
@@ -369,13 +449,6 @@ export function verifyManifestDir(targetDir, requireExtensions = [], requireTarg
     const [, sha, fileName] = match;
     if (expectedByFile.get(fileName) !== sha) {
       throw new Error(`Divergência em SHA256SUMS para ${fileName}.`);
-    }
-  }
-
-  for (const reqExt of requireExtensions) {
-    const normalized = reqExt.startsWith('.') ? reqExt.toLowerCase() : `.${reqExt.toLowerCase()}`;
-    if (!presentExtensions.has(normalized)) {
-      throw new Error(`Extensão obrigatória ausente na verificação: ${normalized}`);
     }
   }
 
@@ -419,7 +492,7 @@ export function verifyTauriPackagingTargets(tauriConfPath = TAURI_CONF_PATH) {
  * Smoke test automatizado de release unificada:
  * 1. Valida a Web UI buildada (`dist-app/`) quando `webUiDir` for informado;
  * 2. Valida os alvos de empacotamento em `tauri.conf.json`;
- * 3. Valida a integridade SHA-256 e cobertura de alvos do manifesto unificado.
+ * 3. Valida a integridade SHA-256 e cobertura de alvos/famílias do manifesto unificado.
  */
 export function runReleaseSmokeTest({
   webUiDir = null,
@@ -427,11 +500,16 @@ export function runReleaseSmokeTest({
   tauriConfPath = TAURI_CONF_PATH,
   requireTargets = RELEASE_TARGETS,
   requireExtensions = [],
+  requireFamilies = [],
 }) {
   const webUiSummary = webUiDir ? validateWebUiBuildDir(webUiDir) : null;
   const tauriSummary = verifyTauriPackagingTargets(tauriConfPath);
   const normalizedTargets = normalizeRequiredTargets(requireTargets);
-  const manifest = verifyManifestDir(manifestDir, requireExtensions, normalizedTargets);
+  const manifest = verifyManifestDir(manifestDir, requireExtensions, {
+    requireTargets: normalizedTargets,
+    requireFamilies,
+    requireSmokeTests: true,
+  });
 
   return {
     ok: true,
@@ -450,13 +528,14 @@ function parseCsvArg(value) {
 
 function parseArgs(argv) {
   const inputDirs = [];
-  let webUiDir = null;
   let outDir = path.join(UI_ROOT, 'dist-installers');
+  let webUiDir = null;
   let verifyDir = null;
   let smokeMode = false;
   let manifestDir = null;
   let requireExtensions = [];
   let requireTargets = [];
+  let requireFamilies = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -504,13 +583,19 @@ function parseArgs(argv) {
         fail('Faltou valor para --require-targets.');
       }
       requireTargets = parseCsvArg(value);
+    } else if (arg === '--require-families') {
+      const value = argv[++i];
+      if (!value) {
+        fail('Faltou valor para --require-families.');
+      }
+      requireFamilies = parseCsvArg(value);
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         [
           'Uso:',
-          '  node scripts/package-installers.mjs [--input-dir <dir>]... [--web-ui-dir <dir>] [--out-dir <dir>] [--require-targets ...] [--require-extensions ...]',
-          '  node scripts/package-installers.mjs --verify <dir> [--require-targets ...] [--require-extensions ...]',
-          '  node scripts/package-installers.mjs --smoke --manifest-dir <dir> [--web-ui-dir <dir>] [--require-targets ...]',
+          '  node scripts/package-installers.mjs [--input-dir <dir>]... [--web-ui-dir <dir>] [--out-dir <dir>] [--require-targets ...] [--require-extensions ...] [--require-families ...]',
+          '  node scripts/package-installers.mjs --verify <dir> [--require-targets ...] [--require-extensions ...] [--require-families ...]',
+          '  node scripts/package-installers.mjs --smoke --manifest-dir <dir> [--web-ui-dir <dir>] [--require-targets ...] [--require-extensions ...] [--require-families ...]',
         ].join('\n'),
       );
       process.exit(0);
@@ -520,14 +605,15 @@ function parseArgs(argv) {
   }
 
   return {
-    inputDirs: inputDirs.length > 0 ? inputDirs : webUiDir ? [] : DEFAULT_INPUT_DIRS,
-    webUiDir,
+    inputDirs: inputDirs.length > 0 || webUiDir ? inputDirs : DEFAULT_INPUT_DIRS,
     outDir,
+    webUiDir,
     verifyDir,
     smokeMode,
     manifestDir,
     requireExtensions,
     requireTargets,
+    requireFamilies,
   };
 }
 
@@ -541,6 +627,7 @@ function main() {
         manifestDir: targetManifestDir,
         requireTargets: args.requireTargets.length > 0 ? args.requireTargets : RELEASE_TARGETS,
         requireExtensions: args.requireExtensions,
+        requireFamilies: args.requireFamilies,
       });
       console.log(
         `[package:installers] Smoke test OK (${result.manifest.artifacts.length} artefato(s), alvos: ${result.manifest.targets.join(', ')}).`,
@@ -549,11 +636,11 @@ function main() {
     }
 
     if (args.verifyDir) {
-      const manifest = verifyManifestDir(
-        args.verifyDir,
-        args.requireExtensions,
-        args.requireTargets,
-      );
+      const manifest = verifyManifestDir(args.verifyDir, args.requireExtensions, {
+        requireTargets: args.requireTargets,
+        requireFamilies: args.requireFamilies,
+        requireSmokeTests: args.requireFamilies.length > 0,
+      });
       console.log(
         `[package:installers] Verificação OK (${manifest.artifacts.length} artefato(s) em ${args.verifyDir}).`,
       );
@@ -562,10 +649,11 @@ function main() {
 
     const { manifest, jsonPath, sumsPath } = collectAndManifest({
       inputDirs: args.inputDirs,
-      webUiDir: args.webUiDir,
       outDir: args.outDir,
+      webUiDir: args.webUiDir,
       requireExtensions: args.requireExtensions,
       requireTargets: args.requireTargets,
+      requireFamilies: args.requireFamilies,
     });
     console.log(
       `[package:installers] ${manifest.artifacts.length} artefato(s) coletado(s) em ${args.outDir} (alvos: ${manifest.targets.join(', ')}).`,

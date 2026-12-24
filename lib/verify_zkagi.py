@@ -17,6 +17,27 @@ import sys
 import torch
 from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
 
+try:
+    from anti_pickle_guard import (
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from anti_pickle_guard import (
+        assert_not_pickle_artifact as assert_not_pickle_artifact,
+    )
+    from anti_pickle_guard import (
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
+except ImportError:  # pragma: no cover - quando importado via pacote `lib.verify_zkagi`
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        assert_not_pickle_artifact as assert_not_pickle_artifact,
+    )
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
+
 logger = logging.getLogger(__name__)
 
 # =============================================================================
@@ -89,14 +110,10 @@ class TensorCommitmentVerifier:
 
 
 def _load_checkpoint_state(model_path: str) -> dict[str, torch.Tensor]:
-    """Load a model state_dict safely (preferring .safetensors, blocking .pkl/.pickle fail-closed)."""
+    """Load a model state_dict safely (preferring .safetensors, enforcing anti-pickle & weights_only=True)."""
     path_str = os.fspath(model_path)
-    lower_path = str(path_str).lower()
-    if lower_path.endswith((".pkl", ".pickle")):
-        raise ValueError(
-            f"FAIL_CLOSED: formato pickle bloqueado (.pkl/.pickle não permitido): {path_str}"
-        )
-    if lower_path.endswith(".safetensors"):
+    assert_not_pickle_file(path_str)
+    if str(path_str).lower().endswith(".safetensors"):
         try:
             from safetensors.torch import load_file
         except ImportError as exc:
