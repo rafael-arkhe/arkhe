@@ -131,6 +131,75 @@ function resolveTolerance(value: number | undefined): number {
   return DEFAULT_REPLICATION_METRIC_TOLERANCE;
 }
 
+function resolveMaxBundleBytes(maxBytes: number | undefined): number {
+  if (typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0) {
+    return maxBytes;
+  }
+  return MAX_REPLICATION_BUNDLE_BYTES;
+}
+
+function readBlobWithFileReader(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler o arquivo JSON.'));
+    reader.readAsText(file);
+  });
+}
+
+/**
+ * Lê um arquivo JSON local de pacote de replicação independente com validação
+ * fail-closed de tamanho antes de invocar `file.text()` e propagação explícita
+ * de falhas de leitura.
+ */
+export async function readReplicationBundleFile(
+  file: File,
+  maxBytes: number = MAX_REPLICATION_BUNDLE_BYTES,
+): Promise<ReadReplicationBundleFileResult> {
+  const sourceName = file.name;
+  const limit = resolveMaxBundleBytes(maxBytes);
+
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return {
+      ok: false,
+      code: 'EMPTY_FILE',
+      sourceName,
+      error: `O arquivo "${sourceName}" está vazio (0 bytes) e não pode ser lido como pacote de replicação.`,
+    };
+  }
+
+  if (file.size > limit) {
+    const limitMiB = (limit / (1024 * 1024)).toLocaleString('pt-BR', {
+      maximumFractionDigits: 2,
+    });
+    return {
+      ok: false,
+      code: 'FILE_TOO_LARGE',
+      sourceName,
+      error: `O arquivo "${sourceName}" excede o limite de ${limitMiB} MiB (${file.size} bytes) para pacotes de replicação.`,
+    };
+  }
+
+  try {
+    const rawJson =
+      typeof file.text === 'function' ? await file.text() : await readBlobWithFileReader(file);
+    return {
+      ok: true,
+      rawJson,
+      sourceName,
+    };
+  } catch (err) {
+    const detail =
+      err instanceof Error && err.message.trim() !== '' ? ` (${err.message.trim()})` : '';
+    return {
+      ok: false,
+      code: 'READ_FAILED',
+      sourceName,
+      error: `Falha ao ler o arquivo "${sourceName}"${detail}.`,
+    };
+  }
+}
+
 function validateBundleObject(
   raw: unknown,
   fallbackSourceLabel?: string,
