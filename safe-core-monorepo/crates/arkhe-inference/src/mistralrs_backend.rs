@@ -9,9 +9,11 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::InferenceError;
 use crate::{
-    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse,
-    InferenceResult, ModelCapabilities, ModelId, StreamChunk, TokenUsage,
+    verify_model_file_integrity, AgencyThreshold, ChatMessage, ChatRole, FinishReason,
+    InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelCapabilities,
+    ModelEntry, ModelId, StreamChunk, TokenUsage,
 };
+use std::path::Path;
 
 /// Wrapper em torno do motor Mistral.rs.
 pub struct MistralRsEngine {
@@ -19,10 +21,18 @@ pub struct MistralRsEngine {
     pipeline: std::sync::Arc<tokio::sync::RwLock<Option<mistralrs::Pipeline>>>,
     model_path: String,
     capabilities: ModelCapabilities,
+    provenance: Option<String>,
+    integrity_hash: Option<String>,
+    is_open_weight: bool,
+    allowed_interface: AgencyThreshold,
 }
 
 impl MistralRsEngine {
     /// Cria um novo engine Mistral.rs sem carregar modelo.
+    ///
+    /// Por padrão (fail-closed), modelos locais são tratados como `open-weight`
+    /// em modo [`AgencyThreshold::AdvisoryOnly`] e exigem `provenance` e
+    /// `integrity_hash` configurados antes de [`MistralRsEngine::load`].
     pub fn new(model_id: ModelId, model_path: String) -> Self {
         Self {
             model_id,
@@ -31,20 +41,64 @@ impl MistralRsEngine {
             capabilities: ModelCapabilities {
                 chat: true,
                 completion: true,
-                tools: true,
+                tools: false,
                 vision: false,
                 streaming: true,
                 max_context_tokens: 32768,
             },
+            provenance: None,
+            integrity_hash: None,
+            is_open_weight: true,
+            allowed_interface: AgencyThreshold::AdvisoryOnly,
         }
     }
 
-    /// Carrega o modelo (lazy loading).
+    /// Configura proveniência, hash de integridade e limiar de agência antes do carregamento.
+    pub fn with_bundle_verification(
+        mut self,
+        provenance: String,
+        integrity_hash: String,
+        is_open_weight: bool,
+        allowed_interface: AgencyThreshold,
+    ) -> Self {
+        self.provenance = Some(provenance);
+        self.integrity_hash = Some(integrity_hash);
+        self.is_open_weight = is_open_weight;
+        self.allowed_interface = allowed_interface;
+        if allowed_interface.is_advisory_only() {
+            self.capabilities.tools = false;
+        }
+        self
+    }
+
+    /// Constrói o engine a partir de uma entrada validada do [`crate::ModelRegistry`].
+    pub fn from_registry_entry(entry: &ModelEntry) -> InferenceResult<Self> {
+        entry.validate()?;
+        let path = entry.path.clone().ok_or_else(|| {
+            InferenceError::LoadFailed("ModelEntry sem path configurado para MistralRsEngine".into())
+        })?;
+        Ok(Self::new(entry.id.clone(), path).with_bundle_verification(
+            entry.provenance.clone(),
+            entry.integrity_hash.clone(),
+            entry.is_open_weight,
+            entry.allowed_interface,
+        ))
+    }
+
+    /// Carrega o modelo (lazy loading) após validar proveniência, hash SHA-256 e trava `ADVISORY_ONLY`.
     pub async fn load(&self) -> InferenceResult<()> {
         let mut pipeline = self.pipeline.write().await;
         if pipeline.is_some() {
             return Ok(()); // Já carregado
         }
+
+        verify_model_file_integrity(
+            Path::new(&self.model_path),
+            self.provenance.as_deref(),
+            self.integrity_hash.as_deref(),
+            self.is_open_weight,
+            self.allowed_interface,
+        )?;
 
         info!(model = %self.model_id, path = %self.model_path, "Loading Mistral.rs model");
 

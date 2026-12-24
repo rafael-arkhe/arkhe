@@ -48,6 +48,14 @@ pub enum InferenceError {
     #[error("Requisição inválida: {0}")]
     InvalidRequest(String),
 
+    /// Variant `RegistryValidationFailed`.
+    #[error("Validação de registro falhou: {0}")]
+    RegistryValidationFailed(String),
+
+    /// Variant `AdvisoryOnlyViolation`.
+    #[error("Violação de contenção ADVISORY_ONLY: {0}")]
+    AdvisoryOnlyViolation(String),
+
     /// Variant `Internal`.
     #[error("Erro interno de inferência: {0}")]
     Internal(String),

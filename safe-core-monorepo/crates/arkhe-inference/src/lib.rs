@@ -27,8 +27,8 @@ pub use engine::InferenceEngine;
 pub use error::InferenceError;
 pub use null::NullEngine;
 pub use registry::{
-    AgencyThreshold, BackendType, ModelCapabilities, ModelEntry, ModelId, ModelLicense,
-    ModelRegistry,
+    verify_model_file_integrity, AgencyThreshold, BackendType, ModelCapabilities, ModelEntry,
+    ModelId, ModelLicense, ModelRegistry,
 };
 pub use types::{
     ChatMessage, ChatRole, FinishReason, InferenceRequest, InferenceResponse, PromptBuilderError,
