@@ -11,6 +11,9 @@ Regras verificadas em todos os arquivos `.github/workflows/*.{yml,yaml}`:
   3. Em workflows disparados por `pull_request` ou `pull_request_target`, nenhum
      job pode declarar escopos `write` (incluindo `id-token: write`) ou
      `write-all` sem um guarda `if:` explícito que impeça execução em PRs.
+  4. Todo passo `actions/checkout` deve declarar `persist-credentials: false`
+     (fail-closed), com allowlist explícita apenas para jobs com
+     `contents: write` que executem `git push`.
 
 Uso:
   python3 tools/scripts/workflow_permissions_guard.py
@@ -24,7 +27,7 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,6 +46,11 @@ NON_PR_POSITIVE_EVENTS = frozenset(
 )
 
 
+GIT_PUSH_RE = re.compile(
+    r"(?:^|[;&|(\s])git(?:\s+(?:-[A-Za-z0-9_=-]+(?:\s+\S+)?))*\s+push(?:\s|$|[;&|)])"
+)
+
+
 @dataclass(frozen=True)
 class Violation:
     file: str
@@ -53,10 +61,19 @@ class Violation:
 
 
 @dataclass
+class ParsedStep:
+    name: str | None = None
+    uses: str | None = None
+    with_params: dict[str, str] = field(default_factory=dict)
+    run: str | None = None
+
+
+@dataclass
 class ParsedJob:
     name: str
     if_expr: str | None = None
     permissions: dict[str, str] | str | None = None
+    steps: list[ParsedStep] = field(default_factory=list)
 
 
 @dataclass
@@ -208,8 +225,145 @@ def parse_scalar_or_multiline(
     return " ".join(parts), i
 
 
+def parse_run_block(
+    lines: list[str], start_idx: int, base_indent: int, inline_val: str
+) -> tuple[str, int]:
+    """Parse a step `run:` value, preserving newlines for multiline block scalars."""
+    val = inline_val.strip()
+    if val not in {">", ">-", ">+", "|", "|-", "|+"}:
+        return unquote(val), start_idx + 1
+
+    parts: list[str] = []
+    i = start_idx + 1
+    while i < len(lines):
+        raw = lines[i]
+        if not raw.strip():
+            i += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent <= base_indent:
+            break
+        parts.append(raw.strip())
+        i += 1
+    return "\n".join(parts), i
+
+
+def parse_with_block(
+    lines: list[str], start_idx: int, base_indent: int, inline_val: str
+) -> tuple[dict[str, str], int]:
+    """Parse a step `with:` mapping (inline or block, skipping multiline scalar bodies)."""
+    val = inline_val.strip()
+    if val:
+        if val.startswith("{") and val.endswith("}"):
+            return parse_inline_mapping(val), start_idx + 1
+        return {}, start_idx + 1
+
+    params: dict[str, str] = {}
+    child_indent: int | None = None
+    i = start_idx + 1
+    while i < len(lines):
+        cleaned = strip_yaml_comment(lines[i])
+        if not cleaned.strip():
+            i += 1
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        if indent <= base_indent:
+            break
+        if child_indent is None:
+            child_indent = indent
+        stripped = cleaned.strip()
+        if indent == child_indent and ":" in stripped and not stripped.startswith("- "):
+            k, rest = stripped.split(":", 1)
+            key = unquote(k)
+            if rest.strip() in {">", ">-", ">+", "|", "|-", "|+"}:
+                scalar, i = parse_scalar_or_multiline(lines, i, indent, rest)
+                params[key] = scalar
+                continue
+            params[key] = unquote(rest)
+        i += 1
+    return params, i
+
+
+def parse_steps_block(
+    lines: list[str], start_idx: int, steps_indent: int
+) -> tuple[list[ParsedStep], int]:
+    """Parse a job's `steps:` sequence extracting `name`, `uses`, `with`, and `run`."""
+    steps: list[ParsedStep] = []
+    i = start_idx + 1
+    step_indent: int | None = None
+    current_step: ParsedStep | None = None
+    step_key_indent: int | None = None
+
+    while i < len(lines):
+        cleaned = strip_yaml_comment(lines[i])
+        if not cleaned.strip():
+            i += 1
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        stripped = cleaned.strip()
+
+        if indent < steps_indent:
+            break
+        if indent == steps_indent and not stripped.startswith("- "):
+            break
+
+        if stripped.startswith("- ") and (step_indent is None or indent == step_indent):
+            step_indent = indent
+            current_step = ParsedStep()
+            steps.append(current_step)
+            after_dash = stripped[2:].lstrip()
+            step_key_indent = indent + (len(stripped) - len(after_dash))
+            if ":" in after_dash:
+                key, rest = after_dash.split(":", 1)
+                key = unquote(key)
+                if key == "name":
+                    val, i = parse_scalar_or_multiline(lines, i, step_indent, rest)
+                    current_step.name = val
+                    continue
+                if key == "uses":
+                    current_step.uses = unquote(rest)
+                    i += 1
+                    continue
+                if key == "with":
+                    params, i = parse_with_block(lines, i, step_indent, rest)
+                    current_step.with_params.update(params)
+                    continue
+                if key == "run":
+                    cmd, i = parse_run_block(lines, i, step_indent, rest)
+                    current_step.run = cmd
+                    continue
+            i += 1
+            continue
+
+        if current_step is not None and step_indent is not None and indent > step_indent:
+            if step_key_indent is None:
+                step_key_indent = indent
+            if indent == step_key_indent and ":" in stripped and not stripped.startswith("- "):
+                key, rest = stripped.split(":", 1)
+                key = unquote(key)
+                if key == "name":
+                    val, i = parse_scalar_or_multiline(lines, i, indent, rest)
+                    current_step.name = val
+                    continue
+                if key == "uses":
+                    current_step.uses = unquote(rest)
+                    i += 1
+                    continue
+                if key == "with":
+                    params, i = parse_with_block(lines, i, indent, rest)
+                    current_step.with_params.update(params)
+                    continue
+                if key == "run":
+                    cmd, i = parse_run_block(lines, i, indent, rest)
+                    current_step.run = cmd
+                    continue
+        i += 1
+
+    return steps, i
+
+
 def parse_jobs_block(lines: list[str], start_idx: int) -> tuple[list[ParsedJob], int]:
-    """Parse top-level `jobs:` section extracting each job's `if` and `permissions`."""
+    """Parse top-level `jobs:` section extracting each job's `if`, `permissions`, and `steps`."""
     jobs: list[ParsedJob] = []
     i = start_idx + 1
     job_indent: int | None = None
@@ -251,6 +405,11 @@ def parse_jobs_block(lines: list[str], start_idx: int) -> tuple[list[ParsedJob],
                 if key == "if":
                     expr, next_i = parse_scalar_or_multiline(lines, i, indent, rest)
                     current_job.if_expr = expr
+                    i = next_i
+                    continue
+                if key == "steps":
+                    steps, next_i = parse_steps_block(lines, i, indent)
+                    current_job.steps = steps
                     i = next_i
                     continue
         i += 1
@@ -414,6 +573,35 @@ def extract_write_scopes(perms: dict[str, str] | str | None) -> list[str]:
     return [k for k, v in perms.items() if v == "write"]
 
 
+def is_checkout_action(uses: str | None) -> bool:
+    """Return True if a step `uses:` references `actions/checkout`."""
+    if not uses:
+        return False
+    target = uses.strip()
+    return target == "actions/checkout" or target.startswith("actions/checkout@")
+
+
+def job_has_contents_write(job: ParsedJob) -> bool:
+    """Return True if the job explicitly grants `contents: write`."""
+    if isinstance(job.permissions, dict):
+        return job.permissions.get("contents") == "write"
+    return False
+
+
+def job_runs_git_push(job: ParsedJob) -> bool:
+    """Return True if any non-comment shell line in the job executes `git push`."""
+    for step in job.steps:
+        if not step.run:
+            continue
+        for raw_line in step.run.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if GIT_PUSH_RE.search(line):
+                return True
+    return False
+
+
 def validate_workflow(workflow: ParsedWorkflow) -> list[Violation]:
     violations: list[Violation] = []
 
@@ -508,6 +696,33 @@ def validate_workflow(workflow: ParsedWorkflow) -> list[Violation]:
                             ),
                         )
                     )
+
+    # Rule 4: Every actions/checkout step must set `persist-credentials: false` (fail-closed),
+    # with an explicit allowlist ONLY for jobs that declare `contents: write` AND run `git push`.
+    for job in workflow.jobs:
+        allow_persisted = job_has_contents_write(job) and job_runs_git_push(job)
+        for step_idx, step in enumerate(job.steps, start=1):
+            if not is_checkout_action(step.uses):
+                continue
+            persist_val = step.with_params.get("persist-credentials")
+            if persist_val is not None and persist_val.strip().lower() == "false":
+                continue
+            if allow_persisted:
+                continue
+            step_label = f"`{step.name}`" if step.name else f"#{step_idx}"
+            violations.append(
+                Violation(
+                    file=workflow.path,
+                    job=job.name,
+                    permission="persist-credentials: false",
+                    rule="checkout-persist-credentials",
+                    message=(
+                        f"{workflow.path}: job `{job.name}` step {step_label} uses "
+                        "`actions/checkout` without `with: { persist-credentials: false }` "
+                        "(allowed only for jobs with `contents: write` that run `git push`)."
+                    ),
+                )
+            )
 
     return violations
 

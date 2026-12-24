@@ -232,6 +232,49 @@ class TestAssuranceCaseGraph(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertIn("residual_envelope", proc.stderr)
 
+    def test_graph_rejects_unknown_top_level_keys_and_placeholder_envelope(self) -> None:
+        """Fail-closed F0.1/F0.2: rejeita chaves desconhecidas na raiz, placeholders e NaN."""
+        graph = _emit_canonical_graph()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Chave desconhecida na raiz deve falhar com rc=1.
+            extra_top = copy.deepcopy(graph)
+            extra_top["unexpected_top_key"] = "injetada"
+            extra_top_file = tmp_path / "extra_top.json"
+            extra_top_file.write_text(json.dumps(extra_top, indent=2), encoding="utf-8")
+
+            proc_top = _run_checker(graph_path=extra_top_file)
+            self.assertEqual(proc_top.returncode, 1)
+            self.assertIn("unexpected_top_key", proc_top.stderr)
+
+            # 2. Placeholder em residual_envelope deve falhar com rc=1.
+            placeholder_graph = copy.deepcopy(graph)
+            assert isinstance(placeholder_graph["nodes"], list)
+            placeholder_graph["nodes"][0]["residual_envelope"] = "TODO: preencher depois"
+            placeholder_file = tmp_path / "placeholder_envelope.json"
+            placeholder_file.write_text(json.dumps(placeholder_graph, indent=2), encoding="utf-8")
+
+            proc_ph = _run_checker(graph_path=placeholder_file)
+            self.assertEqual(proc_ph.returncode, 1)
+            self.assertIn("residual_envelope", proc_ph.stderr)
+            self.assertIn("TODO", proc_ph.stderr)
+
+            # 3. Constante JSON não padronizada (NaN) deve falhar fechado no parser estrito.
+            raw_valid = json.dumps(graph, indent=2)
+            raw_nan = raw_valid.replace(
+                '"schema_version": "assurance-case-graph-v1",',
+                '"schema_version": "assurance-case-graph-v1", "nan_field": NaN,',
+                1,
+            )
+            self.assertNotEqual(raw_nan, raw_valid)
+            nan_file = tmp_path / "nan_graph.json"
+            nan_file.write_text(raw_nan, encoding="utf-8")
+
+            proc_nan = _run_checker(graph_path=nan_file)
+            self.assertEqual(proc_nan.returncode, 1)
+            self.assertIn("NaN", proc_nan.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
