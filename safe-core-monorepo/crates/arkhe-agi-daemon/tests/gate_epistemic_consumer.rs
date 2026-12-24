@@ -283,3 +283,150 @@ fn daemon_consumer_bloqueia_execucao_quando_human_boundary_nega_ou_escalona_cont
     assert!(audit.epistemic_log().is_empty());
     assert!(strict_boundary.imputations().is_empty());
 }
+
+#[tokio::test]
+async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
+    use arkhe_agi::executor::{
+        AgencyThreshold, DualTeeAttestation, ModelExecutionOrigin, Tool, ToolError, ToolRegistry,
+    };
+    use arkhe_inference::{ToolCall, ToolDefinition};
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct CountingTool {
+        name: &'static str,
+        threshold: AgencyThreshold,
+        hits: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: format!("Ferramenta de teste {}", self.name),
+                parameters: json!({ "type": "object" }),
+            }
+        }
+
+        fn agency_threshold(&self) -> AgencyThreshold {
+            self.threshold
+        }
+
+        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
+            self.hits.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executed:{}", self.name))
+        }
+    }
+
+    let infra_hits = Arc::new(AtomicUsize::new(0));
+    let advisory_hits = Arc::new(AtomicUsize::new(0));
+
+    let registry = ToolRegistry::new();
+    registry
+        .register(CountingTool {
+            name: "drain_cluster_node",
+            threshold: AgencyThreshold::InfrastructuralExecutable,
+            hits: Arc::clone(&infra_hits),
+        })
+        .await;
+    registry
+        .register(CountingTool {
+            name: "explain_cluster_metrics",
+            threshold: AgencyThreshold::EpistemicAdvisory,
+            hits: Arc::clone(&advisory_hits),
+        })
+        .await;
+
+    assert_eq!(
+        registry.agency_threshold_of("drain_cluster_node").await,
+        Some(AgencyThreshold::InfrastructuralExecutable)
+    );
+    assert_eq!(
+        registry
+            .agency_threshold_of("explain_cluster_metrics")
+            .await,
+        Some(AgencyThreshold::EpistemicAdvisory)
+    );
+
+    let infra_call = ToolCall {
+        id: "call-infra-1".to_string(),
+        name: "drain_cluster_node".to_string(),
+        arguments: json!({ "target": "shard-01" }),
+    };
+    let advisory_call = ToolCall {
+        id: "call-advisory-1".to_string(),
+        name: "explain_cluster_metrics".to_string(),
+        arguments: json!({}),
+    };
+
+    // 1. Modelo open-weight sem recibo TEE: ferramenta infraestrutural deve ser bloqueada fail-closed.
+    registry.set_model_origin(Some(ModelExecutionOrigin::open_weight_unattested(
+        "bitllm-open-weight-v1",
+    )));
+    let err_no_tee = registry.execute(&infra_call).await.expect_err(
+        "modelo open-weight sem recibo TEE não pode executar ferramenta infraestrutural",
+    );
+    assert!(
+        matches!(
+            err_no_tee,
+            ToolError::AgencyThresholdDenied {
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                ..
+            }
+        ),
+        "esperado ToolError::AgencyThresholdDenied, obtido: {err_no_tee:?}"
+    );
+    assert_eq!(infra_hits.load(Ordering::SeqCst), 0);
+
+    // 2. Modelo open-weight com atestação TEE não verificada (dual_tee_verified = false): também bloqueado.
+    let unverified_origin = ModelExecutionOrigin::open_weight_with_tee(
+        "bitllm-open-weight-v1",
+        DualTeeAttestation {
+            mtace_root_id: "mtace-root-v1".to_string(),
+            h4_enclave_measurement: "h4-meas-aaa".to_string(),
+            fs_enclave_measurement: "fs-meas-bbb".to_string(),
+            dual_tee_verified: false,
+        },
+    );
+    let err_unverified = registry
+        .execute_with_origin(&infra_call, &unverified_origin)
+        .await
+        .expect_err("recibo TEE não verificado deve falhar fechado");
+    assert!(matches!(
+        err_unverified,
+        ToolError::AgencyThresholdDenied {
+            threshold: AgencyThreshold::InfrastructuralExecutable,
+            ..
+        }
+    ));
+    assert_eq!(infra_hits.load(Ordering::SeqCst), 0);
+
+    // 3. Ferramenta puramente epistêmica (EpistemicAdvisory) continua permitida para modelo open-weight.
+    let advisory_out = registry
+        .execute(&advisory_call)
+        .await
+        .expect("ferramenta EpistemicAdvisory deve ser permitida para modelo open-weight");
+    assert_eq!(advisory_out, "executed:explain_cluster_metrics");
+    assert_eq!(advisory_hits.load(Ordering::SeqCst), 1);
+
+    // 4. Modelo open-weight com recibo TEE verificado pode executar a ferramenta infraestrutural.
+    let verified_origin = ModelExecutionOrigin::open_weight_with_tee(
+        "bitllm-open-weight-v1",
+        DualTeeAttestation {
+            mtace_root_id: "mtace-root-v1".to_string(),
+            h4_enclave_measurement: "h4-meas-aaa".to_string(),
+            fs_enclave_measurement: "fs-meas-bbb".to_string(),
+            dual_tee_verified: true,
+        },
+    );
+    let infra_out = registry
+        .execute_with_origin(&infra_call, &verified_origin)
+        .await
+        .expect(
+            "modelo open-weight com recibo TEE verificado deve executar ferramenta infraestrutural",
+        );
+    assert_eq!(infra_out, "executed:drain_cluster_node");
+    assert_eq!(infra_hits.load(Ordering::SeqCst), 1);
+}

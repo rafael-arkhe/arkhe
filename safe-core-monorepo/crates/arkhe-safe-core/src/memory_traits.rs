@@ -487,6 +487,212 @@ impl AgentMemory for InMemoryAgentMemory {
     }
 }
 
+/// Estado explícito do ciclo de vida de um slot de *working memory* sob
+/// gerenciamento autônomo de estado (ASM, `ASM-G1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AsmLifecycleState {
+    /// Slot ativo e elegível para raciocínio no turno corrente.
+    Active,
+    /// Slot retido explicitamente devido à incerteza epistêmica acima do limiar.
+    UncertainRetained,
+    /// Slot condensado a partir de múltiplos slots anteriores com proveniência rastreável.
+    Compressed,
+    /// Slot aposentado de forma não destrutiva (permanece consultável para auditoria).
+    Retired,
+}
+
+/// Tipo canônico de transição de estado de *working memory* que emite um
+/// `Candidate Act` verificável (`ASM-G3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AsmTransitionKind {
+    /// Admissão de um novo slot ativo em *working memory*.
+    Admit,
+    /// Retenção explícita de um slot sob incerteza epistêmica.
+    RetainUncertain,
+    /// Retropropagação de relevância para slots predecessores causais.
+    BackpropagateRelevance,
+    /// Compressão de múltiplos slots preservando proveniência criptográfica.
+    Compress,
+    /// Aposentadoria não destrutiva de um slot ativo.
+    Retire,
+}
+
+/// Erro fail-closed para violações de invariantes de *working memory* ASM.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AsmError {
+    /// Relevância inválida (`NaN`, infinito ou fora do intervalo `[0.0, 1.0]`).
+    #[error("relevância ASM inválida (esperado valor finito em [0.0, 1.0]): {0}")]
+    InvalidScore(String),
+    /// Incerteza inválida (`NaN`, infinito ou fora do intervalo `[0.0, 1.0]`).
+    #[error("incerteza ASM inválida (esperado valor finito em [0.0, 1.0]): {0}")]
+    InvalidUncertainty(String),
+    /// Identificador de slot vazio ou composto apenas por espaços.
+    #[error("slot_id ASM não pode ser vazio")]
+    EmptySlotId,
+    /// Motivo de transição vazio quando exigido pelo contrato auditável.
+    #[error("motivo de transição ASM não pode ser vazio")]
+    EmptyReason,
+    /// Slot solicitado não existe no controlador ASM.
+    #[error("slot ASM não encontrado: {0}")]
+    SlotNotFound(String),
+    /// Tentativa de aposentar novamente um slot já aposentado.
+    #[error("slot ASM já está aposentado: {0}")]
+    AlreadyRetired(String),
+    /// Tentativa de compressão com menos de dois slots válidos.
+    #[error("compressão ASM requer pelo menos 2 slots elegíveis, recebidos: {0}")]
+    InsufficientSlotsForCompression(usize),
+    /// Tentativa explícita de deleção destrutiva (proibida por `ASM-G1`).
+    #[error("deleção destrutiva de working memory ASM é proibida: {0}")]
+    DestructiveDeletionForbidden(String),
+}
+
+/// Slot auditável de *working memory* gerenciado por [`AutonomousStateController`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AsmSlot {
+    /// Identificador único do slot na *working memory*.
+    pub slot_id: String,
+    /// Conteúdo textual armazenado no slot.
+    pub value: String,
+    /// Relevância validada (finita em `[0.0, 1.0]`).
+    pub relevance: f32,
+    /// Incerteza epistêmica explícita (finita em `[0.0, 1.0]`).
+    pub uncertainty: f32,
+    /// Estado atual no ciclo de vida ASM.
+    pub state: AsmLifecycleState,
+    /// Carimbo temporal UTC da última transição de estado.
+    pub timestamp: DateTime<Utc>,
+    /// Digest criptográfico determinístico da proveniência do slot.
+    pub provenance_hash: String,
+    /// Identificadores de slots predecessores usados na retropropagação de relevância.
+    #[serde(default)]
+    pub causal_parents: Vec<String>,
+    /// Identificadores de slots originais condensados quando `state == AsmLifecycleState::Compressed`.
+    #[serde(default)]
+    pub source_slot_ids: Vec<String>,
+    /// Motivo auditável registrado quando `state == AsmLifecycleState::Retired`.
+    #[serde(default)]
+    pub retired_reason: Option<String>,
+    /// Indica se o conteúdo possui proveniência contaminada.
+    #[serde(default)]
+    pub tainted: bool,
+}
+
+/// `Candidate Act` verificável emitido a cada transição de estado da *working memory* (`ASM-G3`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AsmCandidateAct {
+    /// Identificador único e determinístico do `Candidate Act`.
+    pub act_id: String,
+    /// Tipo de transição executada.
+    pub transition: AsmTransitionKind,
+    /// Slots de entrada afetados pela transição.
+    pub target_slot_ids: Vec<String>,
+    /// Slot resultante (quando aplicável, como admissão ou compressão).
+    pub resulting_slot_id: Option<String>,
+    /// Estados anteriores dos slots afetados.
+    pub from_states: Vec<AsmLifecycleState>,
+    /// Estado de destino da transição.
+    pub to_state: AsmLifecycleState,
+    /// Motivo auditável da decisão de estado.
+    pub reason: String,
+    /// Relevância associada à decisão (finita em `[0.0, 1.0]`).
+    pub relevance: f32,
+    /// Incerteza associada à decisão (finita em `[0.0, 1.0]`).
+    pub uncertainty: f32,
+    /// Digest de proveniência vinculado aos dados afetados.
+    pub provenance_hash: String,
+    /// Recibo determinístico verificável (hex prefixado com `0x`) para auditoria no `ActionGate`.
+    pub receipt_hash: String,
+    /// Garantia explícita de que a transição foi não destrutiva.
+    pub non_destructive: bool,
+    /// Instante UTC de emissão do `Candidate Act`.
+    pub timestamp: DateTime<Utc>,
+}
+
+/// Fotografia imutável do estado atual da *working memory* ASM.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AsmWorkingMemorySnapshot {
+    /// Slots ativos (estados `Active`, `UncertainRetained` e `Compressed`).
+    pub active_slots: Vec<AsmSlot>,
+    /// Slots aposentados de forma não destrutiva (`Retired`).
+    pub retired_slots: Vec<AsmSlot>,
+    /// Histórico append-only de `Candidate Act`s emitidos.
+    pub candidate_acts: Vec<AsmCandidateAct>,
+}
+
+/// Contrato canônico para o controlador autônomo de estado de *working memory* (`ASM-G1..G3`).
+///
+/// Implementações devem garantir:
+/// - validação fail-closed de `relevance` e `uncertainty` finitos em `[0.0, 1.0]`;
+/// - retenção explícita sob incerteza;
+/// - retropropagação de relevância para predecessores causais;
+/// - compressão com proveniência criptográfica;
+/// - aposentadoria estritamente não destrutiva com emissão de [`AsmCandidateAct`].
+pub trait AutonomousStateController: Send + Sync {
+    /// Admite um novo slot na *working memory*, aplicando retenção sob incerteza
+    /// e aposentadoria não destrutiva de excedentes quando necessário.
+    #[allow(clippy::too_many_arguments)]
+    fn admit(
+        &mut self,
+        slot_id: String,
+        value: String,
+        relevance: f32,
+        uncertainty: f32,
+        causal_parents: Vec<String>,
+        tainted: bool,
+        timestamp: DateTime<Utc>,
+    ) -> Result<(AsmSlot, Vec<AsmCandidateAct>), AsmError>;
+
+    /// Retropropaga ajuste de relevância (`delta`) do slot alvo para seus
+    /// predecessores causais, emitindo `Candidate Act`s correspondentes.
+    fn backpropagate_relevance(
+        &mut self,
+        target_slot_id: &str,
+        delta: f32,
+        reason: &str,
+        timestamp: DateTime<Utc>,
+    ) -> Result<Vec<AsmCandidateAct>, AsmError>;
+
+    /// Comprime múltiplos slots em um slot [`AsmLifecycleState::Compressed`] com
+    /// proveniência rastreável, aposentando os originais sem deleção.
+    fn compress(
+        &mut self,
+        slot_ids: &[String],
+        summary_slot_id: String,
+        summary_value: String,
+        reason: &str,
+        timestamp: DateTime<Utc>,
+    ) -> Result<(AsmSlot, Vec<AsmCandidateAct>), AsmError>;
+
+    /// Aposenta um slot de forma estritamente não destrutiva emitindo [`AsmCandidateAct`].
+    fn retire(
+        &mut self,
+        slot_id: &str,
+        reason: &str,
+        timestamp: DateTime<Utc>,
+    ) -> Result<(AsmSlot, AsmCandidateAct), AsmError>;
+
+    /// Recupera um slot por identificador, incluindo slots aposentados ou comprimidos.
+    fn get_slot(&self, slot_id: &str) -> Option<AsmSlot>;
+
+    /// Lista os slots atualmente ativos (`Active`, `UncertainRetained`, `Compressed`).
+    fn active_slots(&self) -> Vec<AsmSlot>;
+
+    /// Lista os slots aposentados de forma não destrutiva (`Retired`).
+    fn retired_slots(&self) -> Vec<AsmSlot>;
+
+    /// Retorna todos os `Candidate Act`s emitidos até o momento.
+    fn candidate_acts(&self) -> Vec<AsmCandidateAct>;
+
+    /// Retorna uma fotografia consolidada do estado atual da *working memory*.
+    fn snapshot(&self) -> AsmWorkingMemorySnapshot {
+        AsmWorkingMemorySnapshot {
+            active_slots: self.active_slots(),
+            retired_slots: self.retired_slots(),
+            candidate_acts: self.candidate_acts(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

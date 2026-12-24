@@ -225,6 +225,29 @@ class TestZkVerification:
         assert observed_kwargs[0].get("weights_only") is True
         assert not marker.exists(), "Untrusted pickle callable must never execute"
 
+    def test_verify_model_blocks_pkl_and_pickle_extensions_fail_closed(
+        self, tmp_path, monkeypatch
+    ):
+        called = False
+
+        def _fail_if_called(*args, **kwargs):
+            nonlocal called
+            called = True
+            raise AssertionError("torch.load não deve ser chamado para .pkl/.pickle")
+
+        monkeypatch.setattr(verify_zkagi.torch, "load", _fail_if_called)
+
+        for name in ("model.pkl", "checkpoint.PICKLE"):
+            bad_path = tmp_path / name
+            bad_path.write_bytes(b"fake-pickle-bytes")
+            with pytest.raises(ValueError, match="FAIL_CLOSED"):
+                verify_model(
+                    model_path=str(bad_path),
+                    validation_mode=False,
+                    check_theosis=False,
+                )
+        assert not called
+
     def test_verify_model_rejects_non_tensor_checkpoint(self, tmp_path):
         invalid_pt = tmp_path / "invalid_state.pt"
         torch.save({"not_a_tensor": 123}, invalid_pt)
