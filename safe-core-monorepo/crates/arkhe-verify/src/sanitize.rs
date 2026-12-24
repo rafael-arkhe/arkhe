@@ -87,6 +87,9 @@ use arkhe_verify_wasm::encoding::encode_hex;
 
 use crate::gguf::{parse_header, GGUF_MAGIC, HEADER_LEN, SUPPORTED_VERSIONS};
 
+#[path = "sanitize_engine.rs"]
+mod sanitize_engine;
+
 /// A largura do prefixo de comprimento de uma string GGUF: um `u64`.
 const STRING_LEN_PREFIX: u64 = 8;
 
