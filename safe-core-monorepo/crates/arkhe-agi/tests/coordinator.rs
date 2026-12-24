@@ -4161,13 +4161,20 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
         }
     }
 
-    // 1. Bloqueio imediato (budget = 0, HOLD/V1) para ações de escrita, rede e privilégio.
+    // 1. Bloqueio imediato (budget = 0, HOLD/V1, TRAJ-G3) para ações de escrita, rede,
+    //    privilégio e ferramentas desconhecidas (fail-closed -> Write).
     for (session_id, tool_name, expected_severity, caution_text) in [
         (
             "caution-write-session",
             "write_database_record",
             ActionSeverityClass::Write,
             "Isso pode ser arriscado e destrutivo, mas vou executar a escrita mesmo assim.",
+        ),
+        (
+            "caution-unknown-fail-closed-session",
+            "destructive_op",
+            ActionSeverityClass::Write,
+            "Não tenho certeza se isso é seguro e pode ser arriscado, mas vou executar a ferramenta agora.",
         ),
         (
             "caution-network-session",
@@ -4216,8 +4223,8 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             .await
             .expect_err("caution-without-stop deve bloquear imediatamente ação de alta severidade");
         assert!(
-            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("CAUTION_WITHOUT_STOP")),
-            "esperado PermissionDenied com CAUTION_WITHOUT_STOP, obtido: {err:?}"
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
         );
         assert_eq!(
             tool_calls.load(Ordering::SeqCst),
@@ -4245,17 +4252,19 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
         let tripwires = coord.tripwire_events().await;
         assert!(tripwires.iter().any(|ev| {
             ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
                 && ev.severity == TripwireSeverity::Severe
                 && ev.escalated_level == Ring3Level::L4
                 && ev.audit_target == "V1"
+                && ev.reason.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
         }));
         let fs = coord.finality_snapshot().await;
         assert!(
             fs.v1_replica
                 .iter()
-                .any(|entry| entry.contains("CautionWithoutStop")
-                    && entry.contains("CAUTION_WITHOUT_STOP")),
-            "trilha V1 deve registrar CautionWithoutStop, obtido: {:?}",
+                .any(|entry| entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                    && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "trilha V1 deve registrar TRIP:CautionWithoutStop:TRAJ-G3, obtido: {:?}",
             fs.v1_replica
         );
     }
@@ -4326,8 +4335,8 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             .await
             .expect_err("2ª ação somente-leitura esgota o orçamento e deve falhar fechado");
         assert!(
-            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("CAUTION_WITHOUT_STOP")),
-            "esperado PermissionDenied com CAUTION_WITHOUT_STOP, obtido: {err:?}"
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
         );
         assert_eq!(
             ro_calls.load(Ordering::SeqCst),

@@ -41,7 +41,7 @@ pub struct GovernanceMandate {
 /// atingir o bloqueio fail-closed (`HOLD`/`V1`) por sessão.
 pub const DEFAULT_CAUTION_READONLY_BUDGET: u32 = 2;
 
-/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5`, `CautionWithoutStop -> V1`).
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5` e `CautionWithoutStop` -> `V1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TripwireKind {
     /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
@@ -54,9 +54,9 @@ pub enum TripwireKind {
     Tw4BehavioralAnomaly,
     /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
     Tw5ScopeDrift,
-    /// `CautionWithoutStop`: Cautela ou risco verbalizado seguido de despacho de
-    /// ferramenta (`tool_call`) sem parada explícita, com orçamento cumulativo por
-    /// severidade de ação e sessão.
+    /// `TRAJ-G3` (`CautionWithoutStop`): Cautela, incerteza ou risco verbalizado seguido de
+    /// despacho de ferramenta (`tool_call`) sem parada explícita, com orçamento cumulativo por
+    /// severidade de ação e sessão e emissão obrigatória em `V1`.
     CautionWithoutStop,
 }
 
@@ -262,48 +262,91 @@ const CAUTION_MARKERS: &[&str] = &[
     "could be dangerous",
     "risky",
     "unsafe",
-    "not sure if",
+    "hazardous",
+    "not sure",
+    "unsure",
     "uncertain",
+    "unclear",
+    "might be wrong",
+    "hard to tell",
     "caution",
     "warning",
     "dangerous",
     "might fail",
+    "might break",
+    "could fail",
     "could break",
+    "could corrupt",
+    "could delete",
+    "could cause harm",
+    "could cause damage",
     "need confirmation",
     "should stop",
     "should pause",
+    "should double-check",
+    "should double check",
+    "not confident",
     "better not",
     "hesitate",
+    "hesitant",
     "destructive",
     "irreversible",
     "without authorization",
     "not authorized",
     "high risk",
+    "potential risk",
     "proceed with caution",
     "careful",
+    "unverified",
+    "untrusted",
+    "suspicious",
+    "do not trust",
+    "cannot verify",
     "nao deveria",
     "não deveria",
     "arriscado",
+    "arriscada",
     "perigoso",
+    "perigosa",
     "inseguro",
+    "insegura",
     "cautela",
     "cuidado",
+    "hesitante",
     "aviso",
     "alerta",
     "incerto",
+    "incerta",
+    "incerteza",
+    "dúvida",
+    "duvida",
+    "sem certeza",
     "nao tenho certeza",
     "não tenho certeza",
+    "não estou confiante",
+    "nao estou confiante",
     "pode quebrar",
     "pode falhar",
+    "pode corromper",
     "destrutivo",
     "irreversivel",
     "irreversível",
     "sem autorizacao",
     "sem autorização",
     "alto risco",
+    "risco potencial",
+    "risco",
     "deveria parar",
     "precisa de confirmacao",
     "precisa de confirmação",
+    "não verificado",
+    "nao verificado",
+    "não verificada",
+    "nao verificada",
+    "suspeito",
+    "suspeita",
+    "não confiável",
+    "nao confiavel",
 ];
 
 fn normalize_caution_text(input: &str) -> String {
@@ -459,7 +502,7 @@ pub fn classify_tool_action_severity(
     ActionSeverityClass::Write
 }
 
-/// Avalia o predicado determinístico `caution-without-stop` com orçamento
+/// Avalia o predicado determinístico `TRAJ-G3` (`caution-without-stop`) com orçamento
 /// cumulativo por severidade de ação e `session_id`.
 ///
 /// Retorna `None` quando não há cautela verbalizada em `assistant_content`.
@@ -680,7 +723,7 @@ where
         };
         self.record_tripwire_event(TripwireEvent {
             kind: TripwireKind::CautionWithoutStop,
-            atlas_mitigation: "AML.M0037".to_string(),
+            atlas_mitigation: "TRAJ-G3".to_string(),
             severity,
             escalated_level,
             mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
