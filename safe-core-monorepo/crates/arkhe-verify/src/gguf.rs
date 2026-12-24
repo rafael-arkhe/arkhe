@@ -94,6 +94,9 @@ use arkhe_verify_wasm::{
 use crate::facade::verify_sha256;
 use crate::report::Sha256Report;
 
+#[path = "gguf_stream.rs"]
+mod gguf_stream;
+
 /// O magic de um arquivo GGUF: `GGUF`, quatro bytes.
 pub const GGUF_MAGIC: [u8; 4] = PRIMITIVE_GGUF_MAGIC;
 
