@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../../test/render';
-import { copyToClipboardSafe } from '../../app/browser-io';
+import * as browserIo from '../../app/browser-io';
 import { EN, LocaleProvider, PT_BR, PT_PT } from '../../i18n';
 import { DiagnosticText } from './DiagnosticText';
 import { DigestField } from './DigestField';
@@ -68,6 +70,7 @@ describe('DigestField', () => {
       value: { writeText },
       configurable: true,
     });
+    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
     const onCopied = vi.fn();
 
     const { container } = render(
@@ -102,6 +105,7 @@ describe('DigestField', () => {
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(copySafeSpy).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
     expect(writeText).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
     expect(onCopied).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
     expect(polite?.textContent).toBe(PT_BR.app.ggufForm.copyDigestAnnouncement);
@@ -115,6 +119,7 @@ describe('DigestField', () => {
       value: { writeText },
       configurable: true,
     });
+    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
     const onCopied = vi.fn();
 
     const { container } = render(
@@ -137,7 +142,44 @@ describe('DigestField', () => {
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(copySafeSpy).toHaveBeenCalledWith(SAMPLE_HEX);
     expect(writeText).toHaveBeenCalledWith(SAMPLE_HEX);
+    expect(onCopied).not.toHaveBeenCalled();
+    expect(polite?.textContent).toBe('');
+  });
+
+  it('delegates to copyToClipboardSafe and stays silent when navigator.clipboard is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
+    const onCopied = vi.fn();
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <DigestField
+            value={SAMPLE_HEX}
+            label="Policy Digest"
+            layout="compact"
+            copyButtonTestId="compact-copy-unavailable"
+            onCopied={onCopied}
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    const copyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="compact-copy-unavailable"]',
+    );
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+
+    click(copyBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(copySafeSpy).toHaveBeenCalledWith(SAMPLE_HEX);
+    await expect(copySafeSpy.mock.results[0]?.value).resolves.toBe(false);
     expect(onCopied).not.toHaveBeenCalled();
     expect(polite?.textContent).toBe('');
   });
@@ -234,22 +276,24 @@ describe('DiagnosticText', () => {
   });
 });
 
-describe('Digest (SurfacePrimitives) e copyToClipboardSafe', () => {
+describe('Digest (SurfacePrimitives) e browser-io clipboard', () => {
   afterEach(() => {
     cleanupAll();
     vi.restoreAllMocks();
   });
 
-  it('copies digest via copyToClipboardSafe and announces copied state on success', async () => {
+  it('copies digest via copyToClipboardResult/copyToClipboardSafe and announces copied state on success', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     });
 
-    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(true);
+    expect(await browserIo.copyToClipboardResult(SAMPLE_HEX)).toEqual({ ok: true });
+    expect(await browserIo.copyToClipboardSafe(SAMPLE_HEX)).toBe(true);
     expect(writeText).toHaveBeenCalledWith(SAMPLE_HEX);
 
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
     const { container } = render(<Digest value={SAMPLE_HEX} />);
     const button = container.querySelector<HTMLButtonElement>('button.digest');
     expect(button).not.toBeNull();
@@ -257,46 +301,95 @@ describe('Digest (SurfacePrimitives) e copyToClipboardSafe', () => {
     click(button as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(copyResultSpy).toHaveBeenCalledWith(SAMPLE_HEX);
     expect(button?.textContent).toContain('Copiado');
     expect(button?.getAttribute('aria-label')).toBe('Digest copiado');
   });
 
-  it('transitions Digest to controlled error state when navigator.clipboard.writeText rejects', async () => {
-    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'));
+  it('transitions Digest to controlled error state via copyToClipboardResult when clipboard write rejects', async () => {
+    const rejection = new Error('Clipboard permission denied');
+    const writeText = vi.fn().mockRejectedValue(rejection);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     });
 
-    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
+    expect(await browserIo.copyToClipboardResult(SAMPLE_HEX)).toEqual({
+      ok: false,
+      reason: 'error',
+      error: rejection,
+    });
+    expect(await browserIo.copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
 
-    const { container } = render(<Digest value={SAMPLE_HEX} />);
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
+    const onCopyError = vi.fn();
+    const { container } = render(<Digest value={SAMPLE_HEX} onCopyError={onCopyError} />);
     const button = container.querySelector<HTMLButtonElement>('button.digest');
     expect(button).not.toBeNull();
 
     click(button as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(copyResultSpy).toHaveBeenCalledWith(SAMPLE_HEX);
+    expect(onCopyError).toHaveBeenCalledWith(rejection);
     expect(button?.textContent).toContain('Tentar copiar');
     expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
   });
 
-  it('handles missing navigator.clipboard without throwing and shows controlled fallback in Digest', async () => {
+  it('handles missing navigator.clipboard via copyToClipboardResult without throwing and shows controlled fallback in Digest', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       value: undefined,
       configurable: true,
     });
 
-    expect(await copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
+    const directResult = await browserIo.copyToClipboardResult(SAMPLE_HEX);
+    expect(directResult.ok).toBe(false);
+    if (!directResult.ok) {
+      expect(directResult.reason).toBe('unavailable');
+      expect(directResult.error).toBeInstanceOf(Error);
+    }
+    expect(await browserIo.copyToClipboardSafe(SAMPLE_HEX)).toBe(false);
 
-    const { container } = render(<Digest value={SAMPLE_HEX} />);
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
+    const onCopyError = vi.fn();
+    const { container } = render(<Digest value={SAMPLE_HEX} onCopyError={onCopyError} />);
     const button = container.querySelector<HTMLButtonElement>('button.digest');
     expect(button).not.toBeNull();
 
     click(button as HTMLButtonElement);
     await flushMicrotasks();
 
+    expect(copyResultSpy).toHaveBeenCalledWith(SAMPLE_HEX);
+    expect(onCopyError).toHaveBeenCalledTimes(1);
+    expect(onCopyError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
     expect(button?.textContent).toContain('Tentar copiar');
     expect(button?.getAttribute('aria-label')).toBe('Falha ao copiar. Tente novamente.');
+  });
+
+  it('enforces absence of direct navigator.clipboard.writeText calls in the 4 migrated components', () => {
+    const srcRoot = resolve(import.meta.dirname, '../..');
+    const migratedComponents = [
+      'app/OvbAuditConsole.tsx',
+      'app/verification/LegacyAttestationPanel.tsx',
+      'components/primitives/DigestField.tsx',
+      'components/primitives/SurfacePrimitives.tsx',
+    ];
+
+    for (const relPath of migratedComponents) {
+      const content = readFileSync(resolve(srcRoot, relPath), 'utf8');
+      expect(
+        content,
+        `${relPath} must not call navigator.clipboard.writeText directly`,
+      ).not.toMatch(/navigator\.clipboard\??\.writeText/);
+      expect(content, `${relPath} must consume browser-io clipboard helper`).toMatch(
+        /from ['"][^'"]*browser-io['"]/,
+      );
+    }
+
+    const digestFieldSource = readFileSync(
+      resolve(srcRoot, 'components/primitives/DigestField.tsx'),
+      'utf8',
+    );
+    expect(digestFieldSource).not.toContain('copyTextToClipboard');
   });
 });
