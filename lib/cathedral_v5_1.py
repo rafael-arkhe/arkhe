@@ -49,23 +49,27 @@ from typing import Any
 
 import numpy as np
 
-try:
-    from anti_pickle_guard import (
-        UnsafePickleArtifactError,
-        assert_not_pickle_file,
-    )
-except ImportError:  # pragma: no cover - quando importado via pacote `lib.cathedral_v5_1`
-    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
-        UnsafePickleArtifactError,
-        assert_not_pickle_file,
-    )
-
 warnings.filterwarnings("ignore")
-
-UNSAFE_PICKLE_FORMAT_REASON = "unsafe_pickle_format"
 
 PHI = (1 + math.sqrt(5)) / 2
 PHI_SQUARED = PHI**2
+
+UNSAFE_PICKLE_FORMAT_REASON = "unsafe_pickle_format"
+
+try:
+    from anti_pickle_guard import (
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from anti_pickle_guard import (
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
+except ImportError:  # pragma: no cover - quando importado via pacote `lib.cathedral_v5_1`
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
 
 # Try to import v5.0.0 components
 try:
