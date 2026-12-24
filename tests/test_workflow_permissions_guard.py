@@ -38,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 """,
     )
     assert guard.main(["--repo-root", str(tmp_path)]) == 0
@@ -277,3 +279,125 @@ jobs:
     assert data["status"] == "fail"
     assert data["violations_count"] == 1
     assert data["violations"][0]["rule"] == "missing-top-level-permissions"
+
+
+def test_checkout_without_persist_credentials_false_fails(tmp_path: Path) -> None:
+    _write_workflow(
+        tmp_path,
+        "missing-persist.yml",
+        """name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: echo ok
+""",
+    )
+    _, violations = guard.audit_repository(tmp_path)
+    assert len(violations) == 1
+    assert violations[0].rule == "checkout-persist-credentials"
+    assert violations[0].job == "test"
+    assert guard.main(["--repo-root", str(tmp_path)]) == 1
+
+
+def test_checkout_with_persist_credentials_true_fails(tmp_path: Path) -> None:
+    _write_workflow(
+        tmp_path,
+        "true-persist.yml",
+        """name: CI
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+""",
+    )
+    assert guard.main(["--repo-root", str(tmp_path)]) == 1
+
+
+def test_checkout_with_inline_and_multiline_with_passes(tmp_path: Path) -> None:
+    _write_workflow(
+        tmp_path,
+        "inline-with.yml",
+        """name: CI
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Sparse checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            tools/scripts
+          persist-credentials: false
+""",
+    )
+    assert guard.main(["--repo-root", str(tmp_path)]) == 0
+
+
+def test_checkout_allowlist_contents_write_with_git_push(tmp_path: Path) -> None:
+    _write_workflow(
+        tmp_path,
+        "git-push-allowlist.yml",
+        """name: Sync
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Push changes
+        run: |
+          set -euo pipefail
+          git push origin main
+""",
+    )
+    assert guard.main(["--repo-root", str(tmp_path)]) == 0
+
+
+def test_checkout_allowlist_rejects_partial_or_commented_git_push(tmp_path: Path) -> None:
+    _write_workflow(
+        tmp_path,
+        "partial-allowlist.yml",
+        """name: Sync
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  push-without-write:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git push origin main
+  commented-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          # git push origin main
+          echo dry-run
+""",
+    )
+    _, violations = guard.audit_repository(tmp_path)
+    assert {v.job for v in violations} == {"push-without-write", "commented-push"}
+    assert guard.main(["--repo-root", str(tmp_path)]) == 1
