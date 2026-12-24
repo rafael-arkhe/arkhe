@@ -18,6 +18,7 @@ import sync_agi_params  # noqa: E402
 
 PARITY_SCRIPT = SCRIPTS_DIR / "check_lean_bridge_verdict_parity.py"
 LEAN_KERNEL_PATH = ROOT / "lean-llm-agi" / "AGIKernel.lean"
+AACA_LEAN_PATH = ROOT / "lean-llm-agi" / "AacaFormalVerification.lean"
 BRIDGE_RS_PATH = ROOT / "safe-core-monorepo" / "crates" / "arkhe-agi-lean-bridge" / "src" / "lib.rs"
 WASM_INVARIANTS_PATH = (
     ROOT / "safe-core-monorepo" / "crates" / "arkhe-verify-wasm" / "src" / "agi_invariants.rs"
@@ -248,6 +249,173 @@ class TestLeanBridgeVerdictParity(unittest.TestCase):
                 ),
                 "esperava falha ao detectar drift em --arkhe-chain-dir",
             )
+
+    def test_aaca_formal_verification_verdict_codes_and_chain_bridge_parity(self) -> None:
+        self.assertTrue(AACA_LEAN_PATH.is_file(), f"arquivo AACA ausente: {AACA_LEAN_PATH}")
+
+        aaca_codes = parity.parse_lean_verdict_codes(AACA_LEAN_PATH)
+        self.assertEqual(aaca_codes, parity.CANONICAL_AACA_VERDICT_CODES)
+        self.assertEqual(sorted(aaca_codes.keys()), [0, 32, 33, 34, 35, 36, 37, 38, 39])
+
+        self.assertEqual(parity.check_aaca_verdict_parity(AACA_LEAN_PATH), [])
+
+        rc_ok = parity.main(
+            [
+                "--lean-kernel",
+                str(LEAN_KERNEL_PATH),
+                "--bridge-rs",
+                str(BRIDGE_RS_PATH),
+                "--wasm-invariants-rs",
+                str(WASM_INVARIANTS_PATH),
+                "--aaca-lean",
+                str(AACA_LEAN_PATH),
+            ]
+        )
+        self.assertEqual(rc_ok, 0)
+
+        sibling_chain_dir = ROOT.parent / "arkhe-chain"
+        sibling_py_bridge = (
+            sibling_chain_dir
+            / "cognition"
+            / "arkhe-runtime"
+            / "arkhe_runtime"
+            / "aaca_formal_bridge.py"
+        )
+        if sibling_py_bridge.is_file():
+            self.assertEqual(
+                parity.check_aaca_verdict_parity(
+                    AACA_LEAN_PATH,
+                    arkhe_chain_dir=sibling_chain_dir,
+                ),
+                [],
+            )
+            rc_chain = parity.main(
+                [
+                    "--lean-kernel",
+                    str(LEAN_KERNEL_PATH),
+                    "--bridge-rs",
+                    str(BRIDGE_RS_PATH),
+                    "--wasm-invariants-rs",
+                    str(WASM_INVARIANTS_PATH),
+                    "--aaca-lean",
+                    str(AACA_LEAN_PATH),
+                    "--arkhe-chain-dir",
+                    str(sibling_chain_dir),
+                ]
+            )
+            self.assertEqual(rc_chain, 0)
+
+        original_aaca = AACA_LEAN_PATH.read_text(encoding="utf-8")
+        unscoped_line = "def CODE_ERR_AACA_UNSCOPED_PROOF : UInt8 := 39"
+        self.assertIn(unscoped_line, original_aaca)
+
+        # Mutação negativa 1: remover CODE_ERR_AACA_UNSCOPED_PROOF := 39 deve falhar fechado (rc=1).
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_aaca = Path(tmpdir) / "AacaFormalVerification.lean"
+            tmp_aaca.write_text(original_aaca.replace(unscoped_line, ""), encoding="utf-8")
+            self.assertTrue(
+                parity.check_aaca_verdict_parity(tmp_aaca),
+                "esperava falha ao remover CODE_ERR_AACA_UNSCOPED_PROOF := 39",
+            )
+            rc_fail = parity.main(
+                [
+                    "--lean-kernel",
+                    str(LEAN_KERNEL_PATH),
+                    "--bridge-rs",
+                    str(BRIDGE_RS_PATH),
+                    "--wasm-invariants-rs",
+                    str(WASM_INVARIANTS_PATH),
+                    "--aaca-lean",
+                    str(tmp_aaca),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+
+        # Mutação negativa 2: adicionar código extra não autorizado deve falhar fechado.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_aaca = Path(tmpdir) / "AacaFormalVerification.lean"
+            tmp_aaca.write_text(
+                original_aaca + "\ndef CODE_ERR_AACA_EXTRA : UInt8 := 40\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_aaca_verdict_parity(tmp_aaca),
+                "esperava falha ao adicionar código AACA extra (40)",
+            )
+
+        # Mutação negativa 3: alterar rótulo de código existente deve falhar fechado.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_aaca = Path(tmpdir) / "AacaFormalVerification.lean"
+            tmp_aaca.write_text(
+                original_aaca.replace(
+                    "def CODE_ERR_AACA_VJP_LIP : UInt8 := 33",
+                    "def CODE_ERR_AACA_VJP_DRIFT : UInt8 := 33",
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_aaca_verdict_parity(tmp_aaca),
+                "esperava falha ao alterar rótulo de código AACA 33",
+            )
+
+        # Mutação negativa 4: arquivo Lean AACA inexistente deve falhar fechado.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_aaca = Path(tmpdir) / "Inexistente.lean"
+            self.assertTrue(
+                parity.check_aaca_verdict_parity(missing_aaca),
+                "esperava falha para arquivo Lean AACA inexistente",
+            )
+
+        # Mutação negativa 5: drift em aaca_formal_bridge.py sob --arkhe-chain-dir deve falhar fechado.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_chain = Path(tmpdir) / "arkhe-chain"
+            fake_py = (
+                fake_chain
+                / "cognition"
+                / "arkhe-runtime"
+                / "arkhe_runtime"
+                / "aaca_formal_bridge.py"
+            )
+            fake_py.parent.mkdir(parents=True, exist_ok=True)
+            fake_py.write_text(
+                "AACA_LEAN_VERDICT_CODES: dict[int, str] = {\n"
+                '    0: "OK",\n'
+                '    32: "ERR_AACA_OVERFLOW",\n'
+                '    33: "ERR_AACA_VJP_LIP",\n'
+                '    34: "ERR_AACA_ATTN_SIMPLEX",\n'
+                '    35: "ERR_AACA_ATTN_ENVELOPE",\n'
+                '    36: "ERR_AACA_RL_KERNEL",\n'
+                '    37: "ERR_AACA_RL_SAFETY_FLOOR",\n'
+                '    38: "ERR_AACA_VANILLA_GAP_MISSING",\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                parity.check_aaca_verdict_parity(AACA_LEAN_PATH, arkhe_chain_dir=fake_chain),
+                "esperava falha ao omitir código 39 em aaca_formal_bridge.py",
+            )
+            # Incluir espelho válido de vetores ACAL para isolar falha apenas na ponte AACA via CLI.
+            vectors_src = ROOT / "lean-llm-agi" / "acal_epistemic_vectors.json"
+            vectors_dst = (
+                fake_chain / "cognition" / "conformance" / "acal_epistemic_vectors.v1.json"
+            )
+            vectors_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(vectors_src, vectors_dst)
+            rc_chain_fail = parity.main(
+                [
+                    "--lean-kernel",
+                    str(LEAN_KERNEL_PATH),
+                    "--bridge-rs",
+                    str(BRIDGE_RS_PATH),
+                    "--wasm-invariants-rs",
+                    str(WASM_INVARIANTS_PATH),
+                    "--aaca-lean",
+                    str(AACA_LEAN_PATH),
+                    "--arkhe-chain-dir",
+                    str(fake_chain),
+                ]
+            )
+            self.assertEqual(rc_chain_fail, 1)
 
 
 if __name__ == "__main__":

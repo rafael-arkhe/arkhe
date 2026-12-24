@@ -360,3 +360,47 @@ def test_governance_lean_workflow_monitors_lakefile_and_build_manifest() -> None
             assert expected in sections[event_name], (
                 f"{expected} ausente em {event_name}.paths de {run_governance_c_matrix.WORKFLOW_REL}"
             )
+
+
+def test_build_manifest_rejects_unknown_fields_and_nan(tmp_path: Path) -> None:
+    """Fail-closed F0.1/F0.2: build-manifest.json rejeita chaves desconhecidas, placeholders e NaN."""
+    # 1. Chave extra na raiz deve falhar fechado.
+    ws_top = _stage_full_workspace(tmp_path / "unknown_top")
+    bm_top = ws_top / sync_params.BUILD_MANIFEST_REL
+    data = json.loads(bm_top.read_text(encoding="utf-8"))
+    data["unexpected_root_key"] = 42
+    bm_top.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    errors_top = sync_params.check_build_manifest_hashes(ws_top)
+    assert any("unexpected_root_key" in err for err in errors_top), errors_top
+    assert sync_params.main(["--check", "--root", str(ws_top)]) == 1
+
+    # 2. Chave extra em entrada de sources deve falhar fechado.
+    ws_src = _stage_full_workspace(tmp_path / "unknown_source_key")
+    bm_src = ws_src / sync_params.BUILD_MANIFEST_REL
+    data_src = json.loads(bm_src.read_text(encoding="utf-8"))
+    data_src["sources"]["AGIKernelParams.lean"]["extra_source_key"] = "rogue"
+    bm_src.write_text(json.dumps(data_src, indent=2) + "\n", encoding="utf-8")
+    errors_src = sync_params.check_build_manifest_hashes(ws_src)
+    assert any("extra_source_key" in err for err in errors_src), errors_src
+    assert sync_params.main(["--check", "--root", str(ws_src)]) == 1
+
+    # 3. Placeholder em campo string do manifesto deve falhar fechado.
+    ws_ph = _stage_full_workspace(tmp_path / "placeholder")
+    bm_ph = ws_ph / sync_params.BUILD_MANIFEST_REL
+    data_ph = json.loads(bm_ph.read_text(encoding="utf-8"))
+    data_ph["lean_toolchain"] = "TODO: fix version"
+    bm_ph.write_text(json.dumps(data_ph, indent=2) + "\n", encoding="utf-8")
+    errors_ph = sync_params.check_build_manifest_hashes(ws_ph)
+    assert any("TODO" in err for err in errors_ph), errors_ph
+    assert sync_params.main(["--check", "--root", str(ws_ph)]) == 1
+
+    # 4. Constante JSON não padronizada (NaN) deve falhar fechado.
+    ws_nan = _stage_full_workspace(tmp_path / "nan_constant")
+    bm_nan = ws_nan / sync_params.BUILD_MANIFEST_REL
+    raw_valid = bm_nan.read_text(encoding="utf-8")
+    raw_nan = raw_valid.replace('"schema_version": 1,', '"schema_version": 1, "bad_num": NaN,', 1)
+    assert raw_nan != raw_valid
+    bm_nan.write_text(raw_nan, encoding="utf-8")
+    errors_nan = sync_params.check_build_manifest_hashes(ws_nan)
+    assert any("NaN" in err for err in errors_nan), errors_nan
+    assert sync_params.main(["--check", "--root", str(ws_nan)]) == 1

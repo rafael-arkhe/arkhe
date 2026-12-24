@@ -81,6 +81,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "tauri:build:windows": "tauri build --bundles msi,nsis",
+    "tauri:build:linux": "tauri build --bundles deb,appimage",
     "tauri:android:init": "tauri android init",
     "tauri:android:build": "tauri android build --apk",
     "package:installers": "node scripts/package-installers.mjs",

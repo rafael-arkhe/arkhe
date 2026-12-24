@@ -1,10 +1,33 @@
 //! Carregamento fail-closed de configuração mTLS, identidades permitidas e chaves Ed25519.
 
-use arkhe_federation_proto::{MtlsMaterials, DEFAULT_RPC_TIMEOUT};
+use arkhe_federation_proto::{
+    apply_server_resilience, MtlsMaterials, MtlsServerResilienceConfig, DEFAULT_RPC_TIMEOUT,
+};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use std::env;
+use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
+use tonic::transport::Server;
+
+/// Erro fail-closed ao construir ou configurar um servidor gRPC mTLS resiliente da federação.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceError {
+    /// Falha ao configurar TLS/mTLS no servidor `tonic`.
+    TlsConfig(String),
+    /// Falha ao validar ou aplicar parâmetros de resiliência HTTP/2 (`MtlsServerResilienceConfig`).
+    Resilience(String),
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TlsConfig(msg) | Self::Resilience(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for ServiceError {}
 
 /// Configuração comum fail-closed para os servidores gRPC da federação.
 #[derive(Debug, Clone)]
@@ -19,6 +42,84 @@ pub struct ServiceRuntimeConfig {
     pub signing_key: SigningKey,
     /// Timeout estrito para operações RPC.
     pub rpc_timeout: Duration,
+    /// Parâmetros canônicos de resiliência HTTP/2 aplicados ao servidor gRPC mTLS.
+    pub resilience: MtlsServerResilienceConfig,
+}
+
+fn parse_optional_env_usize(var: &str, default: usize) -> Result<usize, String> {
+    match env::var(var) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(format!("FAIL_CLOSED: {var} não pode ser vazio"));
+            }
+            trimmed
+                .parse::<usize>()
+                .map_err(|e| format!("FAIL_CLOSED: {var} inválido '{raw}': {e}"))
+        }
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(env::VarError::NotUnicode(_)) => {
+            Err(format!("FAIL_CLOSED: {var} contém UTF-8 inválido"))
+        }
+    }
+}
+
+fn parse_optional_env_secs(var: &str, default: Duration) -> Result<Duration, String> {
+    match env::var(var) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(format!("FAIL_CLOSED: {var} não pode ser vazio"));
+            }
+            let secs = trimmed
+                .parse::<u64>()
+                .map_err(|e| format!("FAIL_CLOSED: {var} inválido '{raw}': {e}"))?;
+            Ok(Duration::from_secs(secs))
+        }
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(env::VarError::NotUnicode(_)) => {
+            Err(format!("FAIL_CLOSED: {var} contém UTF-8 inválido"))
+        }
+    }
+}
+
+/// Carrega e valida [`MtlsServerResilienceConfig`] a partir de variáveis de ambiente em modo fail-closed.
+pub fn load_resilience_config_from_env() -> Result<MtlsServerResilienceConfig, String> {
+    let defaults = MtlsServerResilienceConfig::default();
+    let resilience = MtlsServerResilienceConfig {
+        concurrency_limit_per_connection: parse_optional_env_usize(
+            "ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN",
+            defaults.concurrency_limit_per_connection,
+        )?,
+        http2_keepalive_interval: parse_optional_env_secs(
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS",
+            defaults.http2_keepalive_interval,
+        )?,
+        http2_keepalive_timeout: parse_optional_env_secs(
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS",
+            defaults.http2_keepalive_timeout,
+        )?,
+    };
+    resilience
+        .validate()
+        .map_err(|e| format!("FAIL_CLOSED: configuração de resiliência HTTP/2 inválida: {e}"))?;
+    Ok(resilience)
+}
+
+/// Constrói um [`tonic::transport::Server`] com mTLS obrigatório, timeout RPC e resiliência HTTP/2 fail-closed.
+pub fn build_resilient_mtls_server(cfg: &ServiceRuntimeConfig) -> Result<Server, ServiceError> {
+    let server = Server::builder()
+        .tls_config(cfg.mtls.server_tls_config())
+        .map_err(|e| {
+            ServiceError::TlsConfig(format!("FAIL_CLOSED: falha ao configurar mTLS: {e}"))
+        })?
+        .timeout(cfg.rpc_timeout);
+
+    apply_server_resilience(server, &cfg.resilience).map_err(|e| {
+        ServiceError::Resilience(format!(
+            "FAIL_CLOSED: falha ao aplicar resiliência HTTP/2 no servidor mTLS: {e}"
+        ))
+    })
 }
 
 impl ServiceRuntimeConfig {
@@ -60,6 +161,7 @@ impl ServiceRuntimeConfig {
             .filter(|&ms| ms > 0)
             .map(Duration::from_millis)
             .unwrap_or(DEFAULT_RPC_TIMEOUT);
+        let resilience = load_resilience_config_from_env()?;
 
         Ok(Self {
             listen_addr,
@@ -71,6 +173,7 @@ impl ServiceRuntimeConfig {
             allowed_peers,
             signing_key,
             rpc_timeout,
+            resilience,
         })
     }
 }
@@ -162,5 +265,68 @@ mod tests {
         let loaded = load_verifying_key_env(var).unwrap();
         env::remove_var(var);
         assert_eq!(loaded, expected);
+    }
+
+    static RESILIENCE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn load_resilience_config_from_env_uses_defaults_and_overrides() {
+        let _guard = RESILIENCE_ENV_LOCK.lock().expect("resilience env lock");
+        let vars = [
+            "ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN",
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS",
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS",
+        ];
+        for v in vars {
+            env::remove_var(v);
+        }
+
+        let defaults = load_resilience_config_from_env().expect("defaults devem ser válidos");
+        assert_eq!(defaults, MtlsServerResilienceConfig::default());
+
+        env::set_var("ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN", "64");
+        env::set_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS", "45");
+        env::set_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS", "15");
+        let custom = load_resilience_config_from_env().expect("overrides válidos devem passar");
+        assert_eq!(custom.concurrency_limit_per_connection, 64);
+        assert_eq!(custom.http2_keepalive_interval, Duration::from_secs(45));
+        assert_eq!(custom.http2_keepalive_timeout, Duration::from_secs(15));
+
+        for v in vars {
+            env::remove_var(v);
+        }
+    }
+
+    #[test]
+    fn load_resilience_config_from_env_rejects_zero_and_malformed_fail_closed() {
+        let _guard = RESILIENCE_ENV_LOCK.lock().expect("resilience env lock");
+        let vars = [
+            "ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN",
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS",
+            "ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS",
+        ];
+
+        for bad_var in vars {
+            for v in vars {
+                env::remove_var(v);
+            }
+            env::set_var(bad_var, "0");
+            let err_zero = load_resilience_config_from_env().unwrap_err();
+            assert!(
+                err_zero.contains("FAIL_CLOSED:"),
+                "{bad_var}=0 deve falhar fechado, obtido: {err_zero}"
+            );
+
+            env::set_var(bad_var, "nao-numerico");
+            let err_bad = load_resilience_config_from_env().unwrap_err();
+            assert!(
+                err_bad.contains("FAIL_CLOSED:"),
+                "{bad_var} inválido deve falhar fechado, obtido: {err_bad}"
+            );
+        }
+
+        for v in vars {
+            env::remove_var(v);
+        }
     }
 }

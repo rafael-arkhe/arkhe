@@ -3,12 +3,13 @@
 #![deny(unsafe_code)]
 
 use arkhe_federation_proto::{FederationQuarantineServiceServer, FormalVerificationServiceServer};
-use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
+use arkhe_federation_services::config::{
+    build_resilient_mtls_server, load_verifying_key_env, ServiceRuntimeConfig,
+};
 use arkhe_federation_services::{
     ArkheRuntimeFederationAdapter, FederationQuarantineGrpcService, FormalVerificationGrpcService,
     L10QuarantineState, LeanVerifierBackend,
 };
-use tonic::transport::Server;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -33,10 +34,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let svc = FormalVerificationGrpcService::new(
-        cfg.signing_key,
+        cfg.signing_key.clone(),
         trusted_intent_signer,
         trusted_cognition_signer,
-        cfg.allowed_peers,
+        cfg.allowed_peers.clone(),
         backend,
     )
     .with_runtime_adapter(runtime_adapter)
@@ -50,9 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         quarantine_svc.is_some()
     );
 
-    Server::builder()
-        .tls_config(cfg.mtls.server_tls_config())?
-        .timeout(cfg.rpc_timeout)
+    build_resilient_mtls_server(&cfg)?
         .add_service(FormalVerificationServiceServer::new(svc))
         .add_optional_service(quarantine_svc)
         .serve(cfg.listen_addr)

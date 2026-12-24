@@ -2,6 +2,7 @@
 # Format:
 #   zero-byte:<relative-path>
 #   forbidden-dir:<relative-path>
+#   unsafe-pickle:<relative-path>
 # Standard Python __init__.py files are exempted automatically.
 
 zero-byte:agi_core_v112.pl
@@ -19,3 +20,6 @@ zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-
 zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger.st
 zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger_0.fp
 zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger_1.fp
+
+# Audited torch.load(..., map_location="cpu", weights_only=True) fallback when checkpoint is not .safetensors
+unsafe-pickle:lib/verify_zkagi.py

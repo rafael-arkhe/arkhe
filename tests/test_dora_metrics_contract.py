@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import textwrap
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -693,16 +695,194 @@ def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> No
         )
         assert repos == expected_repos
 
-    # 2) Fallback de DORA_REPOSITORIES no step de coleta
+    # 2) Fallback multi-repo explícito (`DEFAULT_REPOSITORIES`) no step de coleta
     env_match = re.search(
-        r"DORA_REPOSITORIES:\s*\$\{\{\s*inputs\.repositories\s*\|\|\s*'([^']+)'\s*\}\}",
+        r"DEFAULT_REPOSITORIES:\s*[\"']([^\"']+)[\"']",
         workflow_text,
     )
-    assert env_match is not None, (
-        "Fallback DORA_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
-    )
+    assert env_match is not None, "DEFAULT_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
     env_repos = env_match.group(1).split()
     assert target_repo in env_repos, (
-        f"{target_repo} ausente no fallback DORA_REPOSITORIES: {env_match.group(1)}"
+        f"{target_repo} ausente em DEFAULT_REPOSITORIES: {env_match.group(1)}"
     )
     assert env_repos == expected_repos
+
+
+def _extract_collect_step_block(workflow_text: str) -> str:
+    """Extrai o bloco YAML do passo `Collect DORA metrics and publish step summary`."""
+    match = re.search(
+        r"(?ms)^(\s*-\s+name:\s*Collect DORA metrics and publish step summary\n.*?)(?=^\s*-\s+name:|\Z)",
+        workflow_text,
+    )
+    assert match is not None, (
+        "Passo 'Collect DORA metrics and publish step summary' não encontrado "
+        "em reusable-dora-metrics.yml"
+    )
+    return match.group(1)
+
+
+def _extract_collect_step_run_script(step_block: str) -> str:
+    """Extrai o script bash do campo `run: |` do passo de coleta."""
+    match = re.search(r"(?ms)^\s*run:\s*\|\n(.*)\Z", step_block)
+    assert match is not None, "Bloco `run: |` não encontrado no passo de coleta"
+    return textwrap.dedent(match.group(1))
+
+
+def test_reusable_workflow_schedule_scopes_to_current_repo_without_cross_repo_token(
+    tmp_path: Path,
+) -> None:
+    """Garante resolução explícita de escopo no schedule com/sem credencial cross-repo.
+
+    Contrato fechado (AACA/F0.1):
+    - Caso A (`inputs.repositories` informado em `workflow_call`/`workflow_dispatch`):
+      respeita integralmente `inputs.repositories` (fail-closed).
+    - Caso B (`schedule` sem `inputs.repositories` e `HAS_CROSS_REPO_TOKEN == 'true'`):
+      coleta a lista completa de 6 repositórios (`DEFAULT_REPOSITORIES`).
+    - Caso C (`schedule` sem `inputs.repositories` e `HAS_CROSS_REPO_TOKEN == 'false'`):
+      restringe o escopo a `${CURRENT_REPO}`, publica `dora-report.v1.json` e registra
+      aviso explícito (`::warning::...`) no topo do `$GITHUB_STEP_SUMMARY`.
+    """
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "reusable-dora-metrics.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    step_block = _extract_collect_step_block(workflow_text)
+
+    # 1) Variáveis de ambiente obrigatórias no passo de coleta
+    expected_token_expr = (
+        "HAS_CROSS_REPO_TOKEN: ${{ "
+        "(secrets.DORA_METRICS_READ_TOKEN != '' || secrets.GUARDRAIL_HUB_READ_TOKEN != '') "
+        "&& 'true' || 'false' }}"
+    )
+    assert expected_token_expr in step_block, (
+        "HAS_CROSS_REPO_TOKEN ausente ou divergente no passo de coleta"
+    )
+    assert "EVENT_NAME: ${{ github.event_name }}" in step_block
+    assert "CURRENT_REPO: ${{ github.repository }}" in step_block
+    assert "INPUT_REPOSITORIES: ${{ inputs.repositories }}" in step_block
+
+    default_match = re.search(r"DEFAULT_REPOSITORIES:\s*[\"']([^\"']+)[\"']", step_block)
+    assert default_match is not None, "DEFAULT_REPOSITORIES ausente no passo de coleta"
+    default_repos_str = default_match.group(1)
+    assert default_repos_str.split() == list(dora_metrics.DEFAULT_REPOSITORIES)
+
+    # 2) Execução real do bloco `run:` em bash para os 3 casos do contrato
+    run_script = _extract_collect_step_run_script(step_block)
+    stub_bin = tmp_path / "stub_bin"
+    stub_bin.mkdir()
+    stub_python = stub_bin / "python3"
+    stub_python.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            """\
+            import json
+            import os
+            import sys
+            from pathlib import Path
+
+            args = sys.argv[1:]
+            Path(os.environ["STUB_ARGS_FILE"]).write_text(
+                json.dumps(args), encoding="utf-8"
+            )
+            out_idx = args.index("--output-json")
+            Path(args[out_idx + 1]).write_text(
+                json.dumps({"schema_version": "dora-report.v1"}), encoding="utf-8"
+            )
+            sum_idx = args.index("--summary-out")
+            with Path(args[sum_idx + 1]).open("a", encoding="utf-8") as fh:
+                fh.write("# DORA Summary\\n")
+            """
+        ),
+        encoding="utf-8",
+    )
+    stub_python.chmod(stub_python.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def _run_case(
+        case_name: str,
+        *,
+        event_name: str,
+        has_cross_repo_token: str,
+        input_repositories: str,
+        current_repo: str = "rafael-arkhe/arkhe",
+    ) -> tuple[subprocess.CompletedProcess[str], list[str], str, Path]:
+        case_dir = tmp_path / case_name
+        case_dir.mkdir()
+        summary_file = case_dir / "step_summary.md"
+        summary_file.write_text("", encoding="utf-8")
+        args_file = case_dir / "recorded_args.json"
+        env = {
+            "PATH": f"{stub_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "USE_LOCAL": "true",
+            "EVENT_NAME": event_name,
+            "HAS_CROSS_REPO_TOKEN": has_cross_repo_token,
+            "CURRENT_REPO": current_repo,
+            "INPUT_REPOSITORIES": input_repositories,
+            "DEFAULT_REPOSITORIES": default_repos_str,
+            "DORA_WINDOWS": "7 30",
+            "DORA_MAX_PAGES": "5",
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+            "STUB_ARGS_FILE": str(args_file),
+        }
+        proc = subprocess.run(
+            ["bash", "-c", run_script],
+            cwd=case_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, (
+            f"Caso {case_name} falhou (rc={proc.returncode}): stderr={proc.stderr}"
+        )
+        recorded_args = json.loads(args_file.read_text(encoding="utf-8"))
+        repos_start = recorded_args.index("--repos") + 1
+        windows_idx = recorded_args.index("--windows")
+        return (
+            proc,
+            recorded_args[repos_start:windows_idx],
+            summary_file.read_text(encoding="utf-8"),
+            case_dir / "dora-report.v1.json",
+        )
+
+    # Caso A: inputs.repositories informado em workflow_call -> respeitado integralmente
+    proc_a, repos_a, summary_a, report_a = _run_case(
+        "case_a_workflow_call",
+        event_name="workflow_call",
+        has_cross_repo_token="false",
+        input_repositories="rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi",
+    )
+    assert repos_a == ["rafael-arkhe/arkhe-solana", "rafael-arkhe/quadratic-agi"]
+    assert "::warning::" not in proc_a.stdout
+    assert summary_a.startswith("# DORA Summary")
+    assert report_a.is_file()
+
+    # Caso B: schedule sem inputs.repositories COM credencial cross-repo -> 6 repositórios
+    proc_b, repos_b, summary_b, report_b = _run_case(
+        "case_b_schedule_with_token",
+        event_name="schedule",
+        has_cross_repo_token="true",
+        input_repositories="",
+    )
+    assert repos_b == list(dora_metrics.DEFAULT_REPOSITORIES)
+    assert "::warning::" not in proc_b.stdout
+    assert summary_b.startswith("# DORA Summary")
+    assert report_b.is_file()
+
+    # Caso C: schedule sem inputs.repositories SEM credencial cross-repo -> escopo single-repo
+    proc_c, repos_c, summary_c, report_c = _run_case(
+        "case_c_schedule_without_token",
+        event_name="schedule",
+        has_cross_repo_token="false",
+        input_repositories="",
+        current_repo="rafael-arkhe/arkhe",
+    )
+    expected_warning = (
+        "Coleta multi-repo desabilitada no schedule: configure "
+        "DORA_METRICS_READ_TOKEN ou GUARDRAIL_HUB_READ_TOKEN; "
+        "executando escopo single-repo em rafael-arkhe/arkhe"
+    )
+    assert repos_c == ["rafael-arkhe/arkhe"]
+    assert f"::warning::{expected_warning}" in proc_c.stdout
+    assert expected_warning in summary_c
+    assert summary_c.index(expected_warning) < summary_c.index("# DORA Summary"), (
+        "Aviso deve aparecer no topo do $GITHUB_STEP_SUMMARY antes da tabela DORA"
+    )
+    assert report_c.is_file()
