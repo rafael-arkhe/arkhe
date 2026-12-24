@@ -50,6 +50,7 @@ pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};
 pub use memory::{
     ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator, RetrievedMemory,
+    WorkingCycleReport,
 };
 pub use metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 pub use planner::{

@@ -63,6 +63,9 @@ pub struct AgiConfig {
     /// Política `GOV1` de DLP de saída, detecção de canários e anti-exfiltração Markdown
     /// compartilhada entre `G3` (`NoSecretOrExfilPayload`) e `G5` (`ToolRegistry`).
     pub egress_dlp: crate::compliance::EgressDlpPolicy,
+    /// Orçamento máximo de entradas ativas em [`arkhe_core::MemoryLayer::Working`]
+    /// antes de aposentadoria não destrutiva pelo ciclo ASM.
+    pub max_active_working_entries: usize,
 }
 
 impl Default for AgiConfig {
@@ -76,6 +79,7 @@ impl Default for AgiConfig {
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
             egress_dlp: crate::compliance::EgressDlpPolicy::default(),
+            max_active_working_entries: 16,
         }
     }
 }
@@ -298,6 +302,11 @@ where
     /// Returns the append-only [`EvidentialClient`] handle used by this coordinator.
     pub fn evidential_client(&self) -> &Arc<dyn EvidentialClient> {
         &self.evidence
+    }
+
+    /// Returns the layered [`MemoryOrchestrator`] managing active ASM working memory.
+    pub fn memory_orchestrator(&self) -> &Arc<MemoryOrchestrator<M>> {
+        &self.memory
     }
 
     /// Returns the active [`WorkflowConfig`].
@@ -719,6 +728,13 @@ where
                 turn_tainted,
             )
             .await;
+        if let Err(e) = self
+            .memory
+            .evaluate_working_cycle(self.config.max_active_working_entries, 0.55, 0.85)
+            .await
+        {
+            warn!(session = %session_id, error = %e, "ASM working memory cycle evaluation failed");
+        }
         let memory_ms = phase_start.elapsed().as_millis() as u64;
 
         // 5. Atualizar histórico com metadados reais do turno

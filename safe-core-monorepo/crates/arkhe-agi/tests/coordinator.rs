@@ -4151,3 +4151,89 @@ async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing
         assert_all_entrypoints_fail_closed(&coord, &engine, &tool1_calls, "L5").await;
     }
 }
+
+#[tokio::test]
+async fn test_coordinator_working_memory_retires_non_destructively() {
+    use arkhe_core::StateLifecycleStatus;
+
+    let safety = Arc::new(AlwaysAllowVerifier);
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+    let evaluator = Arc::new(SessionEvaluator::new());
+
+    let coord = AgiCoordinator::new(
+        safety,
+        Arc::clone(&memory),
+        inference,
+        evaluator,
+        "asm-working-session",
+        "You are a verifiable cognitive coordinator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_active_working_entries: 2,
+        ..AgiConfig::default()
+    });
+
+    // Executa 3 turnos; com orçamento de 2 entradas ativas em Working, o turno mais antigo
+    // deve ser aposentado de forma não destrutiva (sem remoção do backend).
+    coord
+        .process("Turno 1: calibrar telemetria de borda")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 2: validar assinatura de recibo")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 3: consolidar plano operacional")
+        .await
+        .unwrap();
+
+    let orchestrator = coord.memory_orchestrator();
+    let tracked = orchestrator.tracked_working_keys().await;
+    assert_eq!(
+        tracked.len(),
+        3,
+        "todas as 3 chaves de working devem permanecer rastreadas"
+    );
+
+    // A entrada aposentada NÃO foi deletada do AgentMemory e preserva ponteiro imutável.
+    let retired_entry = memory
+        .get(&tracked[0])
+        .await
+        .expect("entrada aposentada jamais pode ser deletada destrutivamente");
+    assert_eq!(retired_entry.layer, MemoryLayer::Working);
+    assert_eq!(retired_entry.status, StateLifecycleStatus::Retired);
+    assert!(
+        retired_entry
+            .retired_archive_ref
+            .as_deref()
+            .is_some_and(|r| r.starts_with("archive://working/")),
+        "entrada aposentada exige ponteiro de arquivo imutável; obtido {:?}",
+        retired_entry.retired_archive_ref
+    );
+
+    // As 2 entradas mais recentes permanecem ativas e visíveis em retrieve_for_planning.
+    let retrieved = orchestrator
+        .retrieve_for_planning("plano operacional", 5)
+        .await;
+    assert_eq!(
+        retrieved.working.len(),
+        2,
+        "retrieve_for_planning deve incluir entradas Working ativas e excluir Retired"
+    );
+    assert!(retrieved
+        .working
+        .iter()
+        .all(|e| e.status != StateLifecycleStatus::Retired));
+    assert!(retrieved.working.iter().all(|e| e.key != tracked[0]));
+
+    // O grafo de memória FI-124 continua íntegro porque a entrada aposentada não foi apagada.
+    let graph = coord
+        .memory_graph()
+        .await
+        .expect("memory_graph deve continuar íntegro após aposentadoria não destrutiva");
+    assert_eq!(graph.node_count(), 6);
+    assert_eq!(graph.edges().len(), 3);
+}
