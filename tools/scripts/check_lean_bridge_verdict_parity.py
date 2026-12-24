@@ -20,6 +20,20 @@ HEX_64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ACAL_DIGEST_PREFIXES = ("sha256:", "blake3:", "0x")
 ACAL_RUNTIME_HTTP_ALLOWED_TAU = frozenset({"DERIVADO", "REPORTADO", "HIPÓTESE"})
 ACAL_RUNTIME_HTTP_REJECTED_TAU = frozenset({"CONFIRMADO", "NÃO ENCONTRADO"})
+PY_VERDICT_ENTRY_RE = re.compile(r'^\s*(\d+)\s*:\s*"([A-Z0-9_]+)"\s*,?\s*$')
+
+# Tabela canônica AACA (Plano C / Seam S2) sincronizada com `lean-llm-agi/AacaFormalVerification.lean`.
+CANONICAL_AACA_VERDICT_CODES: dict[int, str] = {
+    0: "OK",
+    32: "ERR_AACA_OVERFLOW",
+    33: "ERR_AACA_VJP_LIP",
+    34: "ERR_AACA_ATTN_SIMPLEX",
+    35: "ERR_AACA_ATTN_ENVELOPE",
+    36: "ERR_AACA_RL_KERNEL",
+    37: "ERR_AACA_RL_SAFETY_FLOOR",
+    38: "ERR_AACA_VANILLA_GAP_MISSING",
+    39: "ERR_AACA_UNSCOPED_PROOF",
+}
 
 
 def parse_lean_verdict_codes(lean_path: Path) -> dict[int, str]:
@@ -389,6 +403,14 @@ def check_acal_epistemic_vectors_parity(
     return errors
 
 
+def check_aaca_verdict_parity(
+    aaca_lean_path: Path,
+    arkhe_chain_dir: Path | None = None,
+) -> list[str]:
+    """Valida fechamento dos 9 códigos AACA (`0, 32..39`) e paridade opcional com `arkhe-chain`."""
+    raise NotImplementedError("check_aaca_verdict_parity pendente de implementação")
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
@@ -418,6 +440,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Caminho para arquivo Rust WASM com CODE_* e verdict_label (pode ser repetido).",
     )
     parser.add_argument(
+        "--aaca-lean",
+        type=Path,
+        default=repo_root / "lean-llm-agi/AacaFormalVerification.lean",
+        help="Caminho para lean-llm-agi/AacaFormalVerification.lean.",
+    )
+    parser.add_argument(
         "--acal-vectors",
         type=Path,
         default=repo_root / "lean-llm-agi/acal_epistemic_vectors.json",
@@ -427,7 +455,10 @@ def main(argv: list[str] | None = None) -> int:
         "--arkhe-chain-dir",
         type=Path,
         default=None,
-        help="Diretório opcional do clone local de rafael-arkhe/arkhe-chain para validar paridade dos vetores ACAL.",
+        help=(
+            "Diretório opcional do clone local de rafael-arkhe/arkhe-chain para validar "
+            "paridade dos vetores ACAL e de aaca_formal_bridge.py."
+        ),
     )
     args = parser.parse_args(argv)
 
