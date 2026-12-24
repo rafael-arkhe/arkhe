@@ -398,6 +398,24 @@ where
             rounds += 1;
             last_tool_outputs.clear();
 
+            let pending_tool_names: Vec<String> = response
+                .tool_calls
+                .iter()
+                .map(|call| call.name.clone())
+                .collect();
+            if let Some(caution_event) =
+                evaluate_caution_without_stop(&response.content, &pending_tool_names)
+            {
+                warn!(
+                    session = %session_id,
+                    tools = ?pending_tool_names,
+                    reason = %caution_event.reason,
+                    "Despacho de ferramentas bloqueado por TRAJ-G3 caution-without-stop (V1/L5)"
+                );
+                self.record_tripwire_event(caution_event).await;
+                self.ensure_ring3_execution_allowed().await?;
+            }
+
             let mut assistant_msg = ChatMessage::assistant(&response.content);
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
