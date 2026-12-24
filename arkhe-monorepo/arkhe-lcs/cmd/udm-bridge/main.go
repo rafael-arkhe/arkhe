@@ -75,36 +75,80 @@ func DefaultGMLCServerConfig() GMLCServerConfig {
 	}
 }
 
+func (c GMLCServerConfig) withDefaults() GMLCServerConfig {
+	cfg := DefaultGMLCServerConfig()
+	if c.ReadHeaderTimeout > 0 {
+		cfg.ReadHeaderTimeout = c.ReadHeaderTimeout
+	}
+	if c.ReadTimeout > 0 {
+		cfg.ReadTimeout = c.ReadTimeout
+	}
+	if c.WriteTimeout > 0 {
+		cfg.WriteTimeout = c.WriteTimeout
+	}
+	if c.IdleTimeout > 0 {
+		cfg.IdleTimeout = c.IdleTimeout
+	}
+	if c.ShutdownTimeout > 0 {
+		cfg.ShutdownTimeout = c.ShutdownTimeout
+	}
+	if c.StatsInterval > 0 {
+		cfg.StatsInterval = c.StatsInterval
+	}
+	return cfg
+}
+
 type serverShutdowner interface {
 	Shutdown(ctx context.Context) error
 }
 
 // newGMLCServer constrói o servidor HTTP GMLC com timeouts endurecidos.
-func newGMLCServer(addr string, handler http.Handler, _ GMLCServerConfig) *http.Server {
+func newGMLCServer(addr string, handler http.Handler, cfg GMLCServerConfig) *http.Server {
+	effective := cfg.withDefaults()
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: effective.ReadHeaderTimeout,
+		ReadTimeout:       effective.ReadTimeout,
+		WriteTimeout:      effective.WriteTimeout,
+		IdleTimeout:       effective.IdleTimeout,
 	}
 }
 
 // runStatsReporter executa o relatório periódico de métricas até o cancelamento de ctx.
-func runStatsReporter(_ context.Context, interval time.Duration, report func()) {
+func runStatsReporter(ctx context.Context, interval time.Duration, report func()) {
+	if ctx.Err() != nil {
+		return
+	}
 	if interval <= 0 {
 		interval = DefaultStatsInterval
 	}
-	time.Sleep(interval)
-	if report != nil {
-		report()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if report != nil {
+				report()
+			}
+		}
 	}
 }
 
 // shutdownServer encerra o servidor HTTP aplicando prazo limitado.
-func shutdownServer(srv serverShutdowner, _ time.Duration) error {
+func shutdownServer(srv serverShutdowner, timeout time.Duration) error {
 	if srv == nil {
 		return nil
 	}
-	return srv.Shutdown(context.Background())
+	if timeout <= 0 {
+		timeout = DefaultShutdownTimeout
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }
 
 func main() {
@@ -174,9 +218,13 @@ func main() {
 		}
 	}()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	// GMLC northbound (authenticated with constant-time Bearer token middleware).
+	cfg := DefaultGMLCServerConfig()
 	mux := newGMLCMux(client, *authToken)
-	srv := &http.Server{Addr: *gmlcAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := newGMLCServer(*gmlcAddr, mux, cfg)
 	go func() {
 		log.Printf("udm-bridge: GMLC API on %s", *gmlcAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -185,17 +233,19 @@ func main() {
 	}()
 
 	// Tick reporting TPS / throttle.
+	statsDone := make(chan struct{})
 	go func() {
-		for {
-			time.Sleep(5 * time.Second)
+		defer close(statsDone)
+		runStatsReporter(ctx, cfg.StatsInterval, func() {
 			log.Printf("udm-bridge: served=%d throttle=%.2f", handler.Served(), handler.ThrottleFactor())
-		}
+		})
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	<-ctx.Done()
-	_ = srv.Shutdown(context.Background())
+	<-statsDone
+	if err := shutdownServer(srv, cfg.ShutdownTimeout); err != nil {
+		log.Printf("udm-bridge: erro ao encerrar servidor GMLC: %v", err)
+	}
 	log.Printf("udm-bridge: stopped")
 }
 
