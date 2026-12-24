@@ -6,8 +6,8 @@
 //! testable, swappable, and free of circular dependencies.
 
 pub use crate::coordinator_governance::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, GovernanceMandate, TripwireEvent,
-    TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+    evaluate_caution_without_stop, evaluate_tw4_policy_breach, evaluate_tw5_scope_drift,
+    GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
@@ -406,6 +406,24 @@ where
         while !response.tool_calls.is_empty() && rounds < self.config.max_tool_rounds {
             rounds += 1;
             last_tool_outputs.clear();
+
+            let pending_tool_names: Vec<String> = response
+                .tool_calls
+                .iter()
+                .map(|call| call.name.clone())
+                .collect();
+            if let Some(caution_event) =
+                evaluate_caution_without_stop(&response.content, &pending_tool_names)
+            {
+                warn!(
+                    session = %session_id,
+                    tools = ?pending_tool_names,
+                    reason = %caution_event.reason,
+                    "Despacho de ferramentas bloqueado por TRAJ-G3 caution-without-stop (V1/L5)"
+                );
+                self.record_tripwire_event(caution_event).await;
+                self.ensure_ring3_execution_allowed().await?;
+            }
 
             let mut assistant_msg = ChatMessage::assistant(&response.content);
             assistant_msg.tool_calls = response.tool_calls.clone();
