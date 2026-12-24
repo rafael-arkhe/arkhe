@@ -25,7 +25,10 @@ use crate::attestation::{
 use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
-use crate::provenance::{CanonicalIntentEvidence, ZERO_TRUST_POLICY_V1};
+use crate::provenance::{
+    compute_open_weight_bundle_hash, compute_tee_quote_digest, CanonicalIntentEvidence,
+    ZERO_TRUST_POLICY_V1,
+};
 
 /// Destino de execução da Camada 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,12 +332,23 @@ impl ExecutionStage {
         chain_adapter: Arc<dyn ArkheChainAdapter>,
         pinned_trust: PinnedEnclaveTrust,
     ) -> Self {
+        Self::with_pinned_trust(evidence_client, chain_adapter, Some(pinned_trust))
+    }
+
+    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`].
+    /// Quando `None`, toda chamada a `execute_approved` falha fechado (fail-closed)
+    /// antes de qualquer despacho para [`AAVMManager`] ou [`ArkheChainAdapter`].
+    pub fn with_pinned_trust(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+        pinned_trust: Option<PinnedEnclaveTrust>,
+    ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
-            pinned_trust: Some(pinned_trust),
+            pinned_trust,
         }
     }
 
@@ -452,6 +466,49 @@ impl ExecutionStage {
             return Err(DaemonError::Execution(format!(
                 "FAIL_CLOSED: allowed_interface '{}' diverge do destino de execução autorizado '{expected_interface}'",
                 attested.allowed_interface
+            )));
+        }
+
+        let expected_bundle_hash = compute_open_weight_bundle_hash(
+            &attested.model_id,
+            &attested.integrity_hash,
+            &attested.allowed_interface,
+        );
+        if attested.open_weight_bundle_hash.trim().is_empty()
+            || !bool::from(
+                expected_bundle_hash
+                    .as_bytes()
+                    .ct_eq(attested.open_weight_bundle_hash.as_bytes()),
+            )
+        {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: open_weight_bundle_hash diverge do digest canônico (model_id + integrity_hash + allowed_interface)"
+                    .to_string(),
+            ));
+        }
+
+        let expected_tee_quote_digest = compute_tee_quote_digest(
+            receipt.checkpoint.attestation.platform,
+            &receipt.checkpoint.attestation.enclave_measurement_hex,
+            &receipt.checkpoint.public_key_hex,
+        );
+        if attested.tee_quote_digest.trim().is_empty()
+            || !bool::from(
+                expected_tee_quote_digest
+                    .as_bytes()
+                    .ct_eq(attested.tee_quote_digest.as_bytes()),
+            )
+        {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: tee_quote_digest ausente ou divergente da atestação TEE verificada"
+                    .to_string(),
+            ));
+        }
+
+        if attested.microkernel_policy_verdict != "ALLOW" {
+            return Err(DaemonError::Execution(format!(
+                "FAIL_CLOSED: política zero-trust do microkernel negou a execução (veredito '{}')",
+                attested.microkernel_policy_verdict
             )));
         }
 

@@ -54,6 +54,23 @@ warnings.filterwarnings("ignore")
 PHI = (1 + math.sqrt(5)) / 2
 PHI_SQUARED = PHI**2
 
+UNSAFE_PICKLE_FORMAT_REASON = "unsafe_pickle_format"
+
+try:
+    from anti_pickle_guard import (
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from anti_pickle_guard import (
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
+except ImportError:  # pragma: no cover - quando importado via pacote `lib.cathedral_v5_1`
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        UnsafePickleArtifactError as UnsafePickleArtifactError,
+    )
+    from lib.anti_pickle_guard import (  # type: ignore[no-redef]
+        assert_not_pickle_file as assert_not_pickle_file,
+    )
+
 # Try to import v5.0.0 components
 try:
     from cathedral_orchestrator_v5 import (
@@ -1170,8 +1187,16 @@ class CathedralOrchestratorV5_1:
         *,
         model_sha256: str | None = None,
     ) -> dict[str, Any]:
-        self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
+        try:
+            assert_not_pickle_file(model_path)
+        except UnsafePickleArtifactError as exc:
+            return {
+                "status": "ERROR",
+                "error": str(exc),
+                "reason": UNSAFE_PICKLE_FORMAT_REASON,
+            }
+        self.model_path = model_path
         try:
             verified_model_sha256 = _verify_file_sha256(
                 model_path, model_sha256, label="model_sha256"

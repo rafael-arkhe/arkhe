@@ -8,7 +8,7 @@
 
 use crate::memory::MemoryOrchestrator;
 use arkhe_core::{
-    AgentMemory, AsmActionGate, AsmCandidateAct, AsmGateReceipt, AsmTransitionOp,
+    AgentMemory, AsmActionGate, AsmGateCandidateAct, AsmGateReceipt, AsmTransitionOp,
     LocalAsmActionGate,
 };
 use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
@@ -142,7 +142,7 @@ impl ReflectionController {
             return (Vec::new(), Vec::new());
         }
         let delta_micros = (f64::from(delta) * 1_000_000.0).round() as i64;
-        let Ok(act) = AsmCandidateAct::new(
+        let Ok(act) = AsmGateCandidateAct::new(
             AsmTransitionOp::AsmRetroReweight,
             format!("reflection:{session_id}"),
             contributing_memory_keys.to_vec(),

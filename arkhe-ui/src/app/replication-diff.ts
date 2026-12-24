@@ -6,6 +6,12 @@ import type { Tau } from '@arkhe/ui';
  */
 export const DEFAULT_REPLICATION_METRIC_TOLERANCE = 1e-6;
 
+/**
+ * Limite máximo em bytes (2 MiB) permitido para leitura de um arquivo JSON de
+ * pacote de replicação independente antes de invocar `file.text()`.
+ */
+export const MAX_REPLICATION_BUNDLE_BYTES = 2 * 1024 * 1024;
+
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 export type ReplicationDiffStatus = 'REPLICATED' | 'DRIFT_DETECTED' | 'INVALID_BUNDLE';
@@ -77,6 +83,21 @@ export type ParseReplicationBundleResult =
   | { readonly ok: true; readonly bundle: ReplicationBundleInput }
   | { readonly ok: false; readonly error: string };
 
+export type ReplicationBundleReadErrorCode = 'EMPTY_FILE' | 'FILE_TOO_LARGE' | 'READ_FAILED';
+
+export type ReadReplicationBundleFileResult =
+  | {
+      readonly ok: true;
+      readonly rawJson: string;
+      readonly sourceName: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code: ReplicationBundleReadErrorCode;
+      readonly error: string;
+      readonly sourceName: string;
+    };
+
 export interface LocalGgufInspectionLike {
   readonly digest_hex: string;
   readonly bytes: number;
@@ -108,6 +129,75 @@ function resolveTolerance(value: number | undefined): number {
     return value;
   }
   return DEFAULT_REPLICATION_METRIC_TOLERANCE;
+}
+
+function resolveMaxBundleBytes(maxBytes: number | undefined): number {
+  if (typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0) {
+    return maxBytes;
+  }
+  return MAX_REPLICATION_BUNDLE_BYTES;
+}
+
+function readBlobWithFileReader(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler o arquivo JSON.'));
+    reader.readAsText(file);
+  });
+}
+
+/**
+ * Lê um arquivo JSON local de pacote de replicação independente com validação
+ * fail-closed de tamanho antes de invocar `file.text()` e propagação explícita
+ * de falhas de leitura.
+ */
+export async function readReplicationBundleFile(
+  file: File,
+  maxBytes: number = MAX_REPLICATION_BUNDLE_BYTES,
+): Promise<ReadReplicationBundleFileResult> {
+  const sourceName = file.name;
+  const limit = resolveMaxBundleBytes(maxBytes);
+
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return {
+      ok: false,
+      code: 'EMPTY_FILE',
+      sourceName,
+      error: `O arquivo "${sourceName}" está vazio (0 bytes) e não pode ser lido como pacote de replicação.`,
+    };
+  }
+
+  if (file.size > limit) {
+    const limitMiB = (limit / (1024 * 1024)).toLocaleString('pt-BR', {
+      maximumFractionDigits: 2,
+    });
+    return {
+      ok: false,
+      code: 'FILE_TOO_LARGE',
+      sourceName,
+      error: `O arquivo "${sourceName}" excede o limite de ${limitMiB} MiB (${file.size} bytes) para pacotes de replicação.`,
+    };
+  }
+
+  try {
+    const rawJson =
+      typeof file.text === 'function' ? await file.text() : await readBlobWithFileReader(file);
+    return {
+      ok: true,
+      rawJson,
+      sourceName,
+    };
+  } catch (err) {
+    const detail =
+      err instanceof Error && err.message.trim() !== '' ? ` (${err.message.trim()})` : '';
+    return {
+      ok: false,
+      code: 'READ_FAILED',
+      sourceName,
+      error: `Falha ao ler o arquivo "${sourceName}"${detail}.`,
+    };
+  }
 }
 
 function validateBundleObject(

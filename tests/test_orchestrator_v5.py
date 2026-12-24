@@ -813,3 +813,29 @@ class TestFullCycle:
         ]
         for exp in expected:
             assert exp in seals, f"Missing seal: {exp}"
+
+
+def test_load_model_rejects_pickle_fail_closed(monkeypatch, tmp_path):
+    """`CathedralOrchestratorV5.load_model()` rejeita `.pkl`/`.pickle` e payloads pickle disfarçados antes de SHA-256 e GGUF."""
+    import hashlib
+
+    o = CathedralOrchestratorV5()
+    opened: list[str] = []
+    monkeypatch.setattr(o.gguf, "open", lambda path: (opened.append(path), True)[1])
+
+    cases = [
+        ("modelo.pkl", b"GGUF-fake"),
+        ("modelo.pickle", b"GGUF-fake"),
+        ("modelo.pkl.gguf", b"GGUF-fake"),
+        ("disfarcado_proto4.gguf", b"\x80\x04\x95\x05\x00\x00\x00\x00\x00\x00\x00}\x94."),
+        ("disfarcado_global.gguf", b"cos\nsystem\n(S'id'\ntR."),
+    ]
+    for filename, payload in cases:
+        artifact = tmp_path / filename
+        artifact.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+
+        res = o.load_model(str(artifact), model_sha256=digest)
+        assert res["status"] == "ERROR", f"{filename} deveria falhar fechado"
+        assert res["reason"] == "unsafe_pickle_format", f"motivo inesperado para {filename}: {res}"
+        assert opened == [], f"{filename} não deveria abrir GGUF"

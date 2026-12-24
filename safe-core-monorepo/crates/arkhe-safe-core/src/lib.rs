@@ -24,9 +24,10 @@ pub use canonical_receipt::{
 };
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{
-    AgentMemory, AsmActionGate, AsmCandidateAct, AsmGateError, AsmGateReceipt, AsmGateVerdict,
-    AsmTransitionOp, FailClosedDenyAsmGate, InMemoryAgentMemory, LocalAsmActionGate, MemoryEntry,
-    MemoryLayer, ASM_ACTION_SCOPE,
+    AgentMemory, AsmActionGate, AsmCandidateAct, AsmError, AsmGateCandidateAct, AsmGateError,
+    AsmGateReceipt, AsmGateVerdict, AsmLifecycleState, AsmSlot, AsmTransitionKind, AsmTransitionOp,
+    AsmWorkingMemorySnapshot, AutonomousStateController, FailClosedDenyAsmGate,
+    InMemoryAgentMemory, LocalAsmActionGate, MemoryEntry, MemoryLayer, ASM_ACTION_SCOPE,
 };
 pub use safety::{
     verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,
