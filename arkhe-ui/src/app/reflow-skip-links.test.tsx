@@ -159,4 +159,45 @@ describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', ()
     expect(headerIndex).toBeGreaterThan(skipLinkIndex);
     expect(mainIndex).toBeGreaterThan(headerIndex);
   });
+
+  it('catedral_dashboard não usa aria-label/aria-labelledby em <div>/<span> sem role e check_dashboard_a11y.mjs audita catedral_dashboard.html em modo fail-closed', () => {
+    const dashboardHtml = readFileSync(
+      resolve(import.meta.dirname, '../../../arkhe-monorepo/web/catedral_dashboard.html'),
+      'utf8',
+    );
+
+    // WAI-ARIA 1.2 § generic (Name Prohibited) / WCAG 2.2 SC 4.1.2:
+    // <div> e <span> têm papel implícito `generic` e não podem declarar
+    // aria-label ou aria-labelledby sem um atributo role explícito.
+    const genericNamedTagRegex = /<(div|span)\b([^>]*)>/gi;
+    const prohibitedGenericAttrs: string[] = [];
+    for (const match of dashboardHtml.matchAll(genericNamedTagRegex)) {
+      const attrs = match[2] ?? '';
+      const hasAriaName = /\baria-label(?:ledby)?\s*=/i.test(attrs);
+      const hasExplicitRole = /\brole\s*=\s*["'][^"']+["']/i.test(attrs);
+      if (hasAriaName && !hasExplicitRole) {
+        prohibitedGenericAttrs.push(match[0]);
+      }
+    }
+    expect(prohibitedGenericAttrs).toEqual([]);
+    expect(dashboardHtml).toMatch(
+      /<div\s+class="stats"\s+role="group"\s+aria-label="Resumo de métricas">/,
+    );
+
+    const a11yScript = readFileSync(
+      resolve(import.meta.dirname, '../../../arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs'),
+      'utf8',
+    );
+    expect(a11yScript).toContain("relPath: 'web/catedral_dashboard.html'");
+    expect(a11yScript).not.toContain('packages/catedral_os/');
+    expect(a11yScript).not.toContain('sophia-v5/');
+
+    const emptyGuardMatch = a11yScript.match(
+      /if\s*\(\s*existingDashboards\.length\s*===\s*0\s*\)\s*\{([\s\S]*?)\}/,
+    );
+    expect(emptyGuardMatch).not.toBeNull();
+    const emptyGuardBody = emptyGuardMatch?.[1] ?? '';
+    expect(emptyGuardBody).toContain('process.exit(1)');
+    expect(emptyGuardBody).not.toMatch(/\breturn\s*;/);
+  });
 });
