@@ -332,7 +332,7 @@ def _validate_axiom_list(raw: Any, label: str) -> tuple[list[str], frozenset[str
 
 def load_trusted_base_manifest(manifest_path: Path) -> dict[str, Any]:
     """Load and parse a Lean trusted base manifest JSON file."""
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{manifest_path}: trusted base manifest root must be a JSON object")
     return data
@@ -392,6 +392,24 @@ def validate_trusted_base_manifest(
     errors: list[str] = []
     manifest_label = _display_path(manifest_path, root)
 
+    unknown_top = sorted(set(data.keys()) - TRUSTED_BASE_TOP_KEYS)
+    if unknown_top:
+        errors.append(
+            f"{manifest_label}: unknown top-level key(s) not permitted by closed schema: "
+            f"{', '.join(unknown_top)}"
+        )
+
+    if "description" in data:
+        desc = data.get("description")
+        if not isinstance(desc, str) or not desc.strip():
+            errors.append(f"{manifest_label}: description must be a non-empty string")
+        else:
+            ph = FORBIDDEN_PLACEHOLDER_RE.search(desc)
+            if ph is not None:
+                errors.append(
+                    f"{manifest_label}: description contains forbidden placeholder '{ph.group(0)}'"
+                )
+
     if data.get("schema_version") != TRUSTED_BASE_SCHEMA_VERSION:
         errors.append(
             f"{manifest_label}: unsupported schema_version {data.get('schema_version')!r} "
@@ -415,9 +433,22 @@ def validate_trusted_base_manifest(
             errors.append(f"{prefix}: entry must be a JSON object")
             continue
 
+        unknown_pkg = sorted(set(entry.keys()) - TRUSTED_BASE_PACKAGE_KEYS)
+        if unknown_pkg:
+            errors.append(
+                f"{prefix}: unknown package key(s) not permitted by closed schema: "
+                f"{', '.join(unknown_pkg)}"
+            )
+
         lean_kernel = entry.get("lean_kernel")
         if not isinstance(lean_kernel, str) or not lean_kernel.strip():
             errors.append(f"{prefix}.lean_kernel: must be a non-empty string")
+        else:
+            ph = FORBIDDEN_PLACEHOLDER_RE.search(lean_kernel)
+            if ph is not None:
+                errors.append(
+                    f"{prefix}.lean_kernel: contains forbidden placeholder '{ph.group(0)}'"
+                )
 
         pkg_ax_errors, pkg_allowed = _validate_axiom_list(
             entry.get("allowed_axioms"), f"{prefix}.allowed_axioms"
@@ -447,23 +478,47 @@ def validate_trusted_base_manifest(
             errors.append(
                 f"{prefix}.residual_assumptions: must be a non-empty list of non-empty strings"
             )
+        else:
+            for item in residual:
+                ph = FORBIDDEN_PLACEHOLDER_RE.search(item)
+                if ph is not None:
+                    errors.append(
+                        f"{prefix}.residual_assumptions: contains forbidden placeholder "
+                        f"'{ph.group(0)}' in {item!r}"
+                    )
 
         tc_spec = entry.get("lean_toolchain")
         if not isinstance(tc_spec, dict):
             errors.append(f"{prefix}.lean_toolchain: must be a JSON object")
         else:
+            unknown_tc = sorted(set(tc_spec.keys()) - TRUSTED_BASE_ARTIFACT_KEYS["lean_toolchain"])
+            if unknown_tc:
+                errors.append(
+                    f"{prefix}.lean_toolchain: unknown key(s) not permitted by closed schema: "
+                    f"{', '.join(unknown_tc)}"
+                )
             tc_path_str = tc_spec.get("path")
             tc_expected = tc_spec.get("expected")
             tc_sha256 = tc_spec.get("sha256")
             if not isinstance(tc_path_str, str) or not tc_path_str.strip():
                 errors.append(f"{prefix}.lean_toolchain.path: must be a non-empty string")
+            elif (ph := FORBIDDEN_PLACEHOLDER_RE.search(tc_path_str)) is not None:
+                errors.append(
+                    f"{prefix}.lean_toolchain.path: contains forbidden placeholder '{ph.group(0)}'"
+                )
             if not isinstance(tc_expected, str) or not tc_expected.strip():
                 errors.append(f"{prefix}.lean_toolchain.expected: must be a non-empty string")
-            elif isinstance(lean_kernel, str) and lean_kernel.strip() != tc_expected.strip():
-                errors.append(
-                    f"{prefix}: lean_kernel '{lean_kernel}' does not match "
-                    f"lean_toolchain.expected '{tc_expected}'"
-                )
+            else:
+                if (ph := FORBIDDEN_PLACEHOLDER_RE.search(tc_expected)) is not None:
+                    errors.append(
+                        f"{prefix}.lean_toolchain.expected: contains forbidden placeholder "
+                        f"'{ph.group(0)}'"
+                    )
+                if isinstance(lean_kernel, str) and lean_kernel.strip() != tc_expected.strip():
+                    errors.append(
+                        f"{prefix}: lean_kernel '{lean_kernel}' does not match "
+                        f"lean_toolchain.expected '{tc_expected}'"
+                    )
             if not isinstance(tc_sha256, str) or not SHA256_HEX_RE.match(tc_sha256):
                 errors.append(f"{prefix}.lean_toolchain.sha256: must be a 64-char hex SHA-256")
 
@@ -471,10 +526,20 @@ def validate_trusted_base_manifest(
         if not isinstance(lm_spec, dict):
             errors.append(f"{prefix}.lake_manifest: must be a JSON object")
         else:
+            unknown_lm = sorted(set(lm_spec.keys()) - TRUSTED_BASE_ARTIFACT_KEYS["lake_manifest"])
+            if unknown_lm:
+                errors.append(
+                    f"{prefix}.lake_manifest: unknown key(s) not permitted by closed schema: "
+                    f"{', '.join(unknown_lm)}"
+                )
             lm_path_str = lm_spec.get("path")
             lm_sha256 = lm_spec.get("sha256")
             if not isinstance(lm_path_str, str) or not lm_path_str.strip():
                 errors.append(f"{prefix}.lake_manifest.path: must be a non-empty string")
+            elif (ph := FORBIDDEN_PLACEHOLDER_RE.search(lm_path_str)) is not None:
+                errors.append(
+                    f"{prefix}.lake_manifest.path: contains forbidden placeholder '{ph.group(0)}'"
+                )
             if not isinstance(lm_sha256, str) or not SHA256_HEX_RE.match(lm_sha256):
                 errors.append(f"{prefix}.lake_manifest.sha256: must be a 64-char hex SHA-256")
 
@@ -714,7 +779,7 @@ def audit_kernel_axioms(
 
 def load_manifest_files(manifest_path: Path, root: Path, status: str | None) -> list[Path]:
     """Load file paths from ``lean_standalone_manifest.json`` filtered by ``status``."""
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     entries = data.get("files", [])
     selected: list[Path] = []
     for entry in entries:

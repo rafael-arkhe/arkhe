@@ -146,9 +146,12 @@ def load_canonical_invariant_ids(catalog_path: Path | None = None) -> tuple[str,
         raise ValueError(f"catálogo canônico de invariantes não encontrado: {catalog_path}")
 
     try:
-        payload = json.loads(catalog_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        payload = _parse_strict_json(catalog_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"JSON inválido no catálogo canônico {catalog_path}: {exc}") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"{catalog_path}: raiz do catálogo canônico deve ser um objeto JSON")
 
     invariants = payload.get("invariants")
     if not isinstance(invariants, list) or not invariants:
@@ -180,6 +183,10 @@ def validate_graph_schema(
 
     if not isinstance(graph_payload, dict):
         return nodes, ["grafo inválido: raiz deve ser um objeto JSON"]
+
+    unknown_top_keys = sorted(set(graph_payload.keys()) - ALLOWED_GRAPH_TOP_KEYS)
+    if unknown_top_keys:
+        errors.append(f"chaves extras na raiz não permitidas no schema: {unknown_top_keys}")
 
     if graph_payload.get("schema_version") != SCHEMA_VERSION:
         errors.append(
@@ -214,7 +221,15 @@ def validate_graph_schema(
                 errors.append(f"nodes[{idx}]: campo `{field_name}` deve ser string não vazia")
                 invalid_field = True
             else:
-                field_values[field_name] = val.strip()
+                ph = FORBIDDEN_PLACEHOLDER_RE.search(val)
+                if ph is not None:
+                    errors.append(
+                        f"nodes[{idx}]: campo `{field_name}` contém placeholder proibido "
+                        f"'{ph.group(0)}'"
+                    )
+                    invalid_field = True
+                else:
+                    field_values[field_name] = val.strip()
         if invalid_field:
             continue
 
@@ -727,8 +742,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::arquivo de grafo não encontrado: {args.graph}", file=sys.stderr)
             return 1
         try:
-            graph_payload = json.loads(args.graph.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            graph_payload = _parse_strict_json(args.graph.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, ValueError) as exc:
             print(f"::error::JSON inválido em {args.graph}: {exc}", file=sys.stderr)
             return 1
 
