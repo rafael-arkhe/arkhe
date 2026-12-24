@@ -10,8 +10,12 @@
 //! - score adjustment via [`AgentMemory::update_score`] driven by
 //!   [`crate::reflection::ReflectionController`].
 
+use crate::asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 use crate::prompt_guard::PromptGuard;
-use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier};
+use arkhe_core::{
+    AgentMemory, AsmCandidateAct, AsmError, AsmSlot, AsmWorkingMemorySnapshot,
+    AutonomousStateController, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     TypedGraph,
@@ -117,6 +121,8 @@ pub struct MemoryOrchestrator<M: AgentMemory> {
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
     /// Deterministic prompt-injection guard screening values before persistence.
     prompt_guard: std::sync::RwLock<PromptGuard>,
+    /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`).
+    asm_controller: std::sync::RwLock<WorkingMemoryAsmController>,
 }
 
 impl<M: AgentMemory> MemoryOrchestrator<M> {
@@ -127,11 +133,99 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
 
     /// Creates a new orchestrator over `memory` using a custom [`PromptGuard`].
     pub fn with_prompt_guard(memory: Arc<M>, guard: PromptGuard) -> Self {
+        Self::with_prompt_guard_and_asm(memory, guard, AsmPolicyConfig::default())
+    }
+
+    /// Cria um orquestrador com [`PromptGuard`] e política ASM customizados.
+    pub fn with_prompt_guard_and_asm(
+        memory: Arc<M>,
+        guard: PromptGuard,
+        asm_config: AsmPolicyConfig,
+    ) -> Self {
         Self {
             memory,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
             prompt_guard: std::sync::RwLock::new(guard),
+            asm_controller: std::sync::RwLock::new(WorkingMemoryAsmController::new(asm_config)),
         }
+    }
+
+    /// Atualiza a política do controlador ASM de *working memory*.
+    pub fn set_asm_config(&self, config: AsmPolicyConfig) {
+        let mut ctrl = self
+            .asm_controller
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.set_config(config);
+    }
+
+    /// Retorna uma fotografia consolidada da *working memory* ASM.
+    pub fn working_memory_snapshot(&self) -> AsmWorkingMemorySnapshot {
+        let ctrl = self
+            .asm_controller
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.snapshot()
+    }
+
+    /// Recupera um slot de *working memory* ASM por chave, incluindo aposentados.
+    pub fn working_memory_slot(&self, slot_id: &str) -> Option<AsmSlot> {
+        let ctrl = self
+            .asm_controller
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.get_slot(slot_id)
+    }
+
+    /// Retorna todos os `Candidate Act`s emitidos pela *working memory* ASM.
+    pub fn working_memory_candidate_acts(&self) -> Vec<AsmCandidateAct> {
+        let ctrl = self
+            .asm_controller
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.candidate_acts()
+    }
+
+    /// Aposenta um slot de *working memory* de forma não destrutiva emitindo [`AsmCandidateAct`].
+    pub fn retire_working_slot(
+        &self,
+        slot_id: &str,
+        reason: &str,
+    ) -> Result<(AsmSlot, AsmCandidateAct), AsmError> {
+        let mut ctrl = self
+            .asm_controller
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.retire(slot_id, reason, Utc::now())
+    }
+
+    /// Retropropaga relevância para os predecessores causais de um slot de *working memory*.
+    pub fn backpropagate_working_relevance(
+        &self,
+        target_slot_id: &str,
+        delta: f32,
+        reason: &str,
+    ) -> Result<Vec<AsmCandidateAct>, AsmError> {
+        let mut ctrl = self
+            .asm_controller
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.backpropagate_relevance(target_slot_id, delta, reason, Utc::now())
+    }
+
+    /// Comprime múltiplos slots de *working memory* preservando proveniência criptográfica.
+    pub fn compress_working_slots(
+        &self,
+        slot_ids: &[String],
+        summary_slot_id: String,
+        summary_value: String,
+        reason: &str,
+    ) -> Result<(AsmSlot, Vec<AsmCandidateAct>), AsmError> {
+        let mut ctrl = self
+            .asm_controller
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.compress(slot_ids, summary_slot_id, summary_value, reason, Utc::now())
     }
 
     /// Updates the [`PromptGuard`] used to screen memory writes.
@@ -252,16 +346,51 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         let safe_user_input = self.screen_for_memory("working_memory_user_input", user_input);
         let safe_response = self.screen_for_memory("working_memory_response", response);
 
+        let clamped_score = if score.is_finite() {
+            score.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let working_value = format!("User: {safe_user_input}\nAssistant: {safe_response}");
         let working_entry = MemoryEntry {
             key: turn_key.clone(),
-            value: format!("User: {safe_user_input}\nAssistant: {safe_response}"),
-            score: score.clamp(0.0, 1.0),
+            value: working_value.clone(),
+            score: clamped_score,
             layer: MemoryLayer::Working,
             timestamp: now,
             tainted,
         };
         if let Err(e) = self.memory.store(working_entry).await {
             warn!(error = %e, "Failed to store in working memory");
+        }
+
+        // ASM-G1..G3: admite o slot na working memory autônoma e aposenta excedentes sem deleção.
+        {
+            let mut ctrl = self
+                .asm_controller
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let causal_parents = ctrl
+                .active_slots()
+                .last()
+                .map(|prev| vec![prev.slot_id.clone()])
+                .unwrap_or_default();
+            let uncertainty = if tainted {
+                0.75
+            } else {
+                (1.0 - clamped_score).clamp(0.0, 1.0)
+            };
+            if let Err(e) = ctrl.admit(
+                turn_key.clone(),
+                working_value,
+                clamped_score,
+                uncertainty,
+                causal_parents,
+                tainted,
+                now,
+            ) {
+                warn!(error = %e, "Falha ao admitir slot na working memory ASM");
+            }
         }
 
         let episode_entry = MemoryEntry {

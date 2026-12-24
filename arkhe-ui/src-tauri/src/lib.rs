@@ -67,7 +67,6 @@ pub const ARKHE_GGUF_PATH_NOT_APPROVED: &str = "ARKHE_GGUF_PATH_NOT_APPROVED";
 /// Código estável retornado quando um artefato de modelo usa extensão proibida
 /// `.pkl`/`.pickle` ou contém cabeçalho/opcodes de Pickle (protocolos 0–5).
 pub const ARKHE_UNSAFE_MODEL_FORMAT: &str = "ARKHE_UNSAFE_MODEL_FORMAT";
-
 /// Evento nativo emitido pelo backend Rust durante o arrasto de arquivos GGUF
 /// sobre a janela desktop, entregando apenas identificadores opacos aprovados.
 pub const GGUF_DRAG_DROP_EVENT: &str = "arkhe://gguf-file-drop";
@@ -1193,6 +1192,7 @@ mod tests {
             ("modelo.pkl", b"GGUF-fake"),
             ("modelo.pickle", b"GGUF-fake"),
             ("modelo.PKL", b"GGUF-fake"),
+            ("checkpoint.PICKLE", b"GGUF-fake"),
             ("modelo.pkl.gguf", b"GGUF-fake"),
             ("modelo.pickle.bin", b"GGUF-fake"),
             ("disfarcado-proto2.gguf", b"\x80\x02}q\x00."),
@@ -1227,7 +1227,6 @@ mod tests {
             .approve_path(&valido)
             .expect("GGUF legítimo deve continuar sendo aprovado");
         assert_eq!(selection.display_name, "valido.gguf");
-
         std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 }

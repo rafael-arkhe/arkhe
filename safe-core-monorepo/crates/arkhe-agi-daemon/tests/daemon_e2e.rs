@@ -1846,7 +1846,14 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         .verify_transition(proposal.attestation.measured_metrics, None, None)
         .unwrap();
     let tee_receipt = evidence
-        .commit_verified_transition("intent-exec-1", "op", &proposal, &decision, &formal_receipt)
+        .commit_verified_transition(
+            "intent-exec-1",
+            "op",
+            ExecutionTarget::LocalAavm,
+            &proposal,
+            &decision,
+            &formal_receipt,
+        )
         .await
         .unwrap();
 
@@ -2608,6 +2615,7 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
         .commit_verified_transition(
             "intent-exec-fc-1",
             "op-fc",
+            ExecutionTarget::LocalAavm,
             &proposal,
             &decision,
             &formal_receipt,
@@ -2651,7 +2659,8 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
     assert_eq!(fail_closed_runs.load(Ordering::SeqCst), 0);
 
     // 2. ExecutionStage com PinnedEnclaveTrust DEVE rejeitar qualquer saída open-weight sem
-    //    atestação completa (model_id, integrity_hash, allowed_interface, tee_measurement_hex, zero_trust_policy).
+    //    atestação completa (model_id, integrity_hash, allowed_interface, open_weight_bundle_hash,
+    //    tee_measurement_hex, tee_quote_digest, zero_trust_policy e microkernel_policy_verdict).
     let pinned_runs = Arc::new(AtomicUsize::new(0));
     let stage_with_trust = ExecutionStage::new(
         Arc::clone(&evidence_client),
@@ -2665,7 +2674,7 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
         })
         .await;
 
-    let tampered_cases: [(&str, CanonicalIntentEvidence); 6] = [
+    let tampered_cases: [(&str, CanonicalIntentEvidence); 9] = [
         (
             "model_id vazio",
             CanonicalIntentEvidence {
@@ -2697,6 +2706,13 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
             },
         ),
         (
+            "open_weight_bundle_hash adulterado",
+            CanonicalIntentEvidence {
+                open_weight_bundle_hash: "00".repeat(32),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
             "tee_measurement_hex divergente do PinnedEnclaveTrust",
             CanonicalIntentEvidence {
                 tee_measurement_hex: "medicao-forjada-nao-fixada".to_string(),
@@ -2704,9 +2720,23 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
             },
         ),
         (
+            "tee_quote_digest divergente",
+            CanonicalIntentEvidence {
+                tee_quote_digest: "ff".repeat(32),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
             "zero_trust_policy inválida",
             CanonicalIntentEvidence {
                 zero_trust_policy: "permissive-legacy".to_string(),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "microkernel_policy_verdict != ALLOW",
+            CanonicalIntentEvidence {
+                microkernel_policy_verdict: "DENY".to_string(),
                 ..valid_evidence.clone()
             },
         ),
