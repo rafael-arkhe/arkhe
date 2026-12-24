@@ -30,6 +30,7 @@ import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -47,7 +48,36 @@ AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
 C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 
+BUILD_MANIFEST_TOP_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "package",
+        "target",
+        "facets",
+        "lean_toolchain",
+        "abi_version",
+        "fixed_point_scale",
+        "max_safe_fixed",
+        "no_mathlib_kernel",
+        "no_sorry",
+        "sources",
+        "exported_symbols",
+        "targets",
+    }
+)
+BUILD_MANIFEST_SOURCE_KEYS: frozenset[str] = frozenset({"sha256"})
+FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
+
 MAX_SAFE_FIXED = 1_000_000_000_000
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"constante JSON não padronizada proibida: {token}")
+
+
+def _parse_strict_json(raw: str) -> Any:
+    """Analisa JSON em modo fail-closed, rejeitando NaN, Infinity e -Infinity."""
+    return json.loads(raw, parse_constant=_reject_json_constant)
 
 
 @dataclass(frozen=True)

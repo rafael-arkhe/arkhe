@@ -46,8 +46,35 @@ from verify_lake_module_coverage import (  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TRUSTED_BASE_MANIFEST = _SCRIPT_DIR / "lean_trusted_base_manifest.json"
 TRUSTED_BASE_SCHEMA_VERSION = 1
+TRUSTED_BASE_TOP_KEYS: frozenset[str] = frozenset(
+    {"schema_version", "description", "allowed_axioms", "packages"}
+)
+TRUSTED_BASE_PACKAGE_KEYS: frozenset[str] = frozenset(
+    {
+        "lean_kernel",
+        "lean_toolchain",
+        "lake_manifest",
+        "allowed_axioms",
+        "residual_assumptions",
+    }
+)
+TRUSTED_BASE_ARTIFACT_KEYS: dict[str, frozenset[str]] = {
+    "lean_toolchain": frozenset({"path", "expected", "sha256"}),
+    "lake_manifest": frozenset({"path", "sha256"}),
+}
 UNSOUND_KERNEL_AXIOMS = frozenset({"sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"})
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant is forbidden: {token}")
+
+
+def _parse_strict_json(raw: str) -> Any:
+    """Parse JSON fail-closed, rejecting NaN, Infinity, and -Infinity."""
+    return json.loads(raw, parse_constant=_reject_json_constant)
+
 
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(axiom|sorry|admit)\b")
 THEOREM_HEADER_RE = re.compile(

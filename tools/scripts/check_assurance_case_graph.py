@@ -21,8 +21,21 @@ from pathlib import Path
 from typing import Any, Protocol
 
 SCHEMA_VERSION = "assurance-case-graph-v1"
+ALLOWED_GRAPH_TOP_KEYS: frozenset[str] = frozenset({"schema_version", "nodes"})
 INVARIANT_ID_RE = re.compile(r"^INV-ARKHE-\d{2}$")
+FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
 ALLOWED_LEAN_PREFIXES: tuple[str, ...] = ("lean-llm-agi/", "lean-ethereum/")
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"constante JSON não padronizada proibida: {token}")
+
+
+def _parse_strict_json(raw: str) -> Any:
+    """Analisa JSON em modo fail-closed, rejeitando NaN, Infinity e -Infinity."""
+    return json.loads(raw, parse_constant=_reject_json_constant)
+
+
 REQUIRED_NODE_FIELDS: tuple[str, ...] = (
     "invariant_id",
     "lean_module",
