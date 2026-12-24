@@ -31,6 +31,20 @@ structure ProofSchemePolicy where
   requiresTeeCoAttestation : Bool
   deriving Repr, DecidableEq, BEq
 
+/-- Classe de expressividade teórica alinhada a ARCH-G1/ARCH-G2 em `ModelRegistry.sol`. -/
+inductive ExpressivityClass where
+  | UNSPECIFIED
+  | TC0
+  | TC0_SSM_LINEAR
+  | NC1
+  | HYBRID_EXPLICIT_STATE
+  | OUT_OF_CLASS
+  deriving Repr, DecidableEq, BEq
+
+/-- Predicado indicando se a classe de expressividade reivindica pertencimento a `NC1`. -/
+def ExpressivityClass.claimsNc1 (cls : ExpressivityClass) : Bool :=
+  cls == .NC1
+
 /-- Entrada imutável registrada em `ModelRegistry`. -/
 structure ModelEntry where
   model_id : ModelId
@@ -38,6 +52,8 @@ structure ModelEntry where
   model : ChatModel
   proof_scheme_id : Option ProofSchemeId := none
   refuted : Bool := false
+  expressivityClass : ExpressivityClass := .TC0
+  archExpressivityDigest : String := "sha256:arch-expressivity-default"
 
 /-- Registro append-only de modelos e políticas de esquema de prova. -/
 structure ModelRegistry where
