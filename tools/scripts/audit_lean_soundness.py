@@ -68,6 +68,14 @@ REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
         "acal_in_memory_confirmado_counterexample",
         "acal_insufficient_seeds_counterexample",
     ),
+    "lean-llm-agi/AacaFormalVerification.lean": (
+        "aaca_valid_cert_witness",
+        "aaca_unscoped_empty_assumptions_counterexample",
+        "aaca_missing_vanilla_gap_counterexample",
+        "aaca_vjp_violation_counterexample",
+        "aaca_attention_simplex_counterexample",
+        "aaca_rl_safety_floor_counterexample",
+    ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "envelope_valid_commit_witness",
         "envelope_latency_breach_witness",
@@ -92,6 +100,14 @@ REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
         "Arkhe.AcalTau.acal_claim_valid_witness",
         "Arkhe.AcalTau.acal_in_memory_confirmado_counterexample",
         "Arkhe.AcalTau.acal_insufficient_seeds_counterexample",
+    ),
+    "lean-llm-agi/AacaFormalVerification.lean": (
+        "AacaFormalVerification.aaca_valid_cert_witness",
+        "AacaFormalVerification.aaca_unscoped_empty_assumptions_counterexample",
+        "AacaFormalVerification.aaca_missing_vanilla_gap_counterexample",
+        "AacaFormalVerification.aaca_vjp_violation_counterexample",
+        "AacaFormalVerification.aaca_attention_simplex_counterexample",
+        "AacaFormalVerification.aaca_rl_safety_floor_counterexample",
     ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "Arkhe.DistributedCommit.envelope_valid_commit_witness",

@@ -567,6 +567,20 @@ def test_verify_lake_module_coverage_passes_on_key_repo_packages() -> None:
 
 
 def test_required_anti_vacuity_witnesses_pass_on_repository() -> None:
+    aaca_rel = "lean-llm-agi/AacaFormalVerification.lean"
+    expected_aaca_witnesses = (
+        "aaca_valid_cert_witness",
+        "aaca_unscoped_empty_assumptions_counterexample",
+        "aaca_missing_vanilla_gap_counterexample",
+        "aaca_vjp_violation_counterexample",
+        "aaca_attention_simplex_counterexample",
+        "aaca_rl_safety_floor_counterexample",
+    )
+    assert audit_lean_soundness.REQUIRED_ANTI_VACUITY_WITNESSES[aaca_rel] == expected_aaca_witnesses
+    assert audit_lean_soundness.REQUIRED_KERNEL_WITNESSES[aaca_rel] == tuple(
+        f"AacaFormalVerification.{w}" for w in expected_aaca_witnesses
+    )
+
     files = [str(ROOT / rel) for rel in audit_lean_soundness.REQUIRED_ANTI_VACUITY_WITNESSES]
     proc = _run(
         [

@@ -8,6 +8,9 @@ either from local sibling checkouts or via the GitHub REST API) and verifies:
    (and optional ref input such as `hub_ref` or `glossary_ref`) matches `arkhe` HEAD
    within the allowed lag window (0 commits by default).
 2. `validate_ci_parity` is not set to `false` when parity checking is enabled for the workflow.
+3. All references to `rafael-arkhe/arkhe/.github/actions/*` and
+   `rafael-arkhe/arkhe/.github/workflows/reusable-release-publish.yml` across each linked
+   repository's workflows use a valid 40-char commit SHA and converge on a single SHA per target.
 
 Uses only the Python 3.10+ standard library.
 """
@@ -214,6 +217,159 @@ def _fetch_workflow_github(repo: str, workflow_path: str, branch: str, token: st
     if payload.get("encoding") == "base64" and isinstance(payload.get("content"), str):
         return base64.b64decode(payload["content"]).decode("utf-8")
     raise RuntimeError(f"Unexpected GitHub API content payload for {repo}:{workflow_path}")
+
+
+def _list_workflows_github(repo: str, branch: str, token: str | None) -> list[str]:
+    quoted_ref = urllib.parse.quote(branch, safe="")
+    url = f"https://api.github.com/repos/{repo}/contents/.github/workflows?ref={quoted_ref}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "arkhe-guardrail-hub-drift",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(payload, list):
+        raise RuntimeError(f"Unexpected GitHub API directory payload for {repo}:.github/workflows")
+    paths: list[str] = []
+    for item in payload:
+        if not isinstance(item, dict) or item.get("type") != "file":
+            continue
+        path = str(item.get("path", ""))
+        if path.endswith((".yml", ".yaml")):
+            paths.append(path)
+    return sorted(paths)
+
+
+def _load_all_repo_workflows(
+    repo_entry: dict[str, str],
+    workspace_root: Path,
+    source: str,
+    token: str | None,
+    cached_workflows: dict[str, str],
+) -> tuple[dict[str, str], str | None]:
+    """Load all `.github/workflows/*.{yml,yaml}` files for a linked repository."""
+    repo_full = repo_entry["repo"]
+    repo_name = repo_full.split("/")[-1]
+    branch = repo_entry.get("branch", "main")
+    local_dir = (
+        Path(repo_entry["local_path"])
+        if "local_path" in repo_entry
+        else (workspace_root / repo_name)
+    )
+    local_wf_dir = local_dir / ".github" / "workflows"
+
+    if source in {"local", "auto"} and local_wf_dir.is_dir():
+        workflows: dict[str, str] = {}
+        for wf_file in sorted(local_wf_dir.iterdir()):
+            if wf_file.is_file() and wf_file.suffix in {".yml", ".yaml"}:
+                rel_path = f".github/workflows/{wf_file.name}"
+                workflows[rel_path] = wf_file.read_text(encoding="utf-8")
+        return workflows, None
+
+    if source == "local":
+        return dict(cached_workflows), None
+
+    try:
+        wf_paths = _list_workflows_github(repo_full, branch, token)
+    except (urllib.error.URLError, RuntimeError, OSError) as exc:
+        return {}, f"Failed to list '.github/workflows' from {repo_full}@{branch}: {exc}"
+
+    workflows = dict(cached_workflows)
+    for wf_path in wf_paths:
+        if wf_path in workflows:
+            continue
+        try:
+            workflows[wf_path] = _fetch_workflow_github(repo_full, wf_path, branch, token)
+        except (urllib.error.URLError, RuntimeError, OSError) as exc:
+            return workflows, f"Failed to fetch '{wf_path}' from {repo_full}@{branch}: {exc}"
+    return workflows, None
+
+
+def _is_consistency_audited_target(target: str, hub_repo: str) -> bool:
+    prefix = hub_repo.rstrip("/")
+    return (
+        target.startswith(f"{prefix}/.github/actions/")
+        or target == f"{prefix}/.github/workflows/reusable-release-publish.yml"
+    )
+
+
+def inspect_repo_pin_consistency(
+    repo: str,
+    workflows: dict[str, str],
+    hub_repo: str = "rafael-arkhe/arkhe",
+    hub_sha: str | None = None,
+    hub_repo_root: Path | None = None,
+) -> list[DriftFinding]:
+    """Audit SHA-40 validity and intra-repo consistency of hub actions/* and release publish."""
+    findings: list[DriftFinding] = []
+    pins_by_target: dict[str, list[tuple[str, int, str]]] = {}
+    prefix = f"{hub_repo.rstrip('/')}/"
+
+    for wf_path, text in sorted(workflows.items()):
+        for idx, line in enumerate(text.splitlines(), start=1):
+            uses_match = USES_RE.match(line)
+            if not uses_match:
+                continue
+            target = uses_match.group(1)
+            if not _is_consistency_audited_target(target, hub_repo):
+                continue
+            ref = _strip_scalar(uses_match.group(2))
+            if not SHA40_RE.match(ref):
+                findings.append(
+                    DriftFinding(
+                        repo=repo,
+                        category="non-sha-pin",
+                        file=wf_path,
+                        line=idx,
+                        message=(
+                            f"Repository '{repo}' pins '{target}' to non-40-char ref '{ref}' "
+                            f"in '{wf_path}'."
+                        ),
+                    )
+                )
+                continue
+            pins_by_target.setdefault(target, []).append((wf_path, idx, ref))
+
+    for target, occurrences in sorted(pins_by_target.items()):
+        counts: dict[str, int] = {}
+        for _, _, sha in occurrences:
+            counts[sha] = counts.get(sha, 0) + 1
+        if len(counts) <= 1:
+            continue
+
+        rel_path = target[len(prefix) :] if target.startswith(prefix) else None
+
+        def _sha_rank(sha: str) -> tuple[int, int, int, str]:
+            if hub_repo_root is not None and hub_sha is not None and rel_path:
+                lag = _commit_lag(hub_repo_root, sha, hub_sha, [rel_path])
+                if lag is not None:
+                    return (0, lag, -counts[sha], sha)
+                return (1, 0, -counts[sha], sha)
+            return (0, 0, -counts[sha], sha)
+
+        canonical_sha = min(counts.keys(), key=_sha_rank)
+        for wf_path, line_no, sha in occurrences:
+            if sha == canonical_sha:
+                continue
+            findings.append(
+                DriftFinding(
+                    repo=repo,
+                    category="hub-pin-divergence",
+                    file=wf_path,
+                    line=line_no,
+                    message=(
+                        f"Repository '{repo}' pins '{target}' to divergent SHA '{sha}' in "
+                        f"'{wf_path}' ({len(counts)} distinct SHAs found; expected canonical "
+                        f"pin '{canonical_sha}')."
+                    ),
+                )
+            )
+
+    return findings
 
 
 def _load_workflow_text(
@@ -504,12 +660,15 @@ def main(argv: list[str] | None = None) -> int:
     required_hub_sha = resolved_specs[0][1] if resolved_specs else hub_sha
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    hub_repo = str(manifest.get("hub_repo", "rafael-arkhe/arkhe")).strip() or "rafael-arkhe/arkhe"
     findings: list[DriftFinding] = []
     checked_repos: list[str] = []
 
     for repo_entry in manifest.get("repositories", []):
         repo_full = repo_entry["repo"]
         checked_repos.append(repo_full)
+        cached_workflows: dict[str, str] = {}
+        repo_fetch_failed = False
         for spec, spec_required_sha, spec_filter_active in resolved_specs:
             wf_path = (
                 repo_entry.get("workflow_path", spec.workflow_path)
@@ -524,6 +683,7 @@ def main(argv: list[str] | None = None) -> int:
                 token=token,
             )
             if err is not None or text is None:
+                repo_fetch_failed = True
                 findings.append(
                     DriftFinding(
                         repo=repo_full,
@@ -535,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 continue
 
+            cached_workflows[wf_path] = text
             findings.extend(
                 inspect_workflow_text(
                     repo=repo_full,
@@ -550,6 +711,35 @@ def main(argv: list[str] | None = None) -> int:
                     check_ci_parity=spec.check_ci_parity,
                 )
             )
+
+        if not (args.source == "github" and repo_fetch_failed):
+            all_workflows, list_err = _load_all_repo_workflows(
+                repo_entry=repo_entry,
+                workspace_root=workspace_root,
+                source=args.source,
+                token=token,
+                cached_workflows=cached_workflows,
+            )
+            if list_err is not None:
+                findings.append(
+                    DriftFinding(
+                        repo=repo_full,
+                        category="fetch-error",
+                        file=".github/workflows",
+                        line=1,
+                        message=list_err,
+                    )
+                )
+            else:
+                findings.extend(
+                    inspect_repo_pin_consistency(
+                        repo=repo_full,
+                        workflows=all_workflows,
+                        hub_repo=hub_repo,
+                        hub_sha=hub_sha,
+                        hub_repo_root=hub_repo_root,
+                    )
+                )
 
     report = {
         "hub_sha": hub_sha,

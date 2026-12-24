@@ -750,5 +750,113 @@ class TestMakefileLocalPipelineContract(unittest.TestCase):
         )
 
 
+class TestWorkflowPermissionsGuardPersistCredentials(unittest.TestCase):
+    def test_checkout_without_persist_credentials_false_fails_rc1(self) -> None:
+        import workflow_permissions_guard as wpg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / ".github" / "workflows" / "ci.yml",
+                "\n".join(
+                    [
+                        "name: CI",
+                        "on: [push, pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  test:",
+                        "    runs-on: ubuntu-latest",
+                        "    steps:",
+                        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "      - run: echo test",
+                        "",
+                    ]
+                ),
+            )
+            rc = wpg.main(["--repo-root", str(root)])
+            self.assertEqual(rc, 1)
+            _, violations = wpg.audit_repository(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0].rule, "checkout-persist-credentials")
+            self.assertEqual(violations[0].job, "test")
+
+    def test_checkout_with_persist_credentials_false_passes(self) -> None:
+        import workflow_permissions_guard as wpg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / ".github" / "workflows" / "ci.yml",
+                "\n".join(
+                    [
+                        "name: CI",
+                        "on: [push, pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  test:",
+                        "    runs-on: ubuntu-latest",
+                        "    steps:",
+                        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "        with:",
+                        "          persist-credentials: false",
+                        "      - run: echo test",
+                        "",
+                    ]
+                ),
+            )
+            self.assertEqual(wpg.main(["--repo-root", str(root)]), 0)
+
+    def test_allowlist_requires_both_contents_write_and_git_push(self) -> None:
+        import workflow_permissions_guard as wpg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / ".github" / "workflows" / "sync.yml",
+                "\n".join(
+                    [
+                        "name: Sync",
+                        "on: workflow_dispatch",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  push-job:",
+                        "    runs-on: ubuntu-latest",
+                        "    permissions:",
+                        "      contents: write",
+                        "    steps:",
+                        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "      - run: git push origin main",
+                        "",
+                    ]
+                ),
+            )
+            self.assertEqual(wpg.main(["--repo-root", str(root)]), 0)
+
+            _write(
+                root / ".github" / "workflows" / "sync.yml",
+                "\n".join(
+                    [
+                        "name: Sync",
+                        "on: workflow_dispatch",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  write-no-push:",
+                        "    runs-on: ubuntu-latest",
+                        "    permissions:",
+                        "      contents: write",
+                        "    steps:",
+                        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "      - run: echo no push here",
+                        "",
+                    ]
+                ),
+            )
+            self.assertEqual(wpg.main(["--repo-root", str(root)]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

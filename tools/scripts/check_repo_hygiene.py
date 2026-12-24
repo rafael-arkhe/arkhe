@@ -8,6 +8,9 @@ Checks all git-tracked files in the repository and fails with exit code 1 if:
 3. ``.gitmodules`` contains a submodule URL pointing to a placeholder domain or owner
    such as ``example`` (for example, ``https://github.com/example/lib.git`` or
    ``https://example.com/...``).
+4. Any tracked Python file (``.py``) invokes ``pickle.load``, ``pickle.loads``,
+   ``joblib.load``, ``torch.load``, or passes ``allow_pickle=True`` outside the
+   explicitly audited ``unsafe-pickle:`` allowlist.
 
 Uses only the Python 3 standard library (offline, no external dependencies).
 
@@ -18,6 +21,7 @@ Usage (from repository root):
 from __future__ import annotations
 
 import argparse
+import ast
 import configparser
 import subprocess
 import sys
@@ -48,6 +52,31 @@ PLACEHOLDER_HOSTS: frozenset[str] = frozenset(
 
 PLACEHOLDER_OWNERS: frozenset[str] = frozenset({"example"})
 
+FORBIDDEN_UNSAFE_DESERIALIZATION_CALLS: frozenset[str] = frozenset(
+    {
+        "pickle.load",
+        "pickle.loads",
+        "_pickle.load",
+        "_pickle.loads",
+        "cPickle.load",
+        "cPickle.loads",
+        "cloudpickle.load",
+        "cloudpickle.loads",
+        "dill.load",
+        "dill.loads",
+        "joblib.load",
+        "torch.load",
+        "torch.serialization.load",
+    }
+)
+
+_UNSAFE_DESERIALIZATION_FAST_TOKENS: tuple[str, ...] = (
+    "pickle",
+    "joblib",
+    "torch",
+    "dill",
+)
+
 
 def list_tracked_files(root: Path) -> list[str]:
     """Return sorted repository-relative paths of all git-tracked files."""
@@ -60,12 +89,15 @@ def list_tracked_files(root: Path) -> list[str]:
     return sorted(paths)
 
 
-def load_allowlist(allowlist_path: Path | None) -> tuple[frozenset[str], frozenset[str]]:
-    """Load (zero_byte_allowlist, forbidden_dir_allowlist) from an optional allowlist file."""
+def load_allowlist(
+    allowlist_path: Path | None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Load (zero_byte, forbidden_dir, unsafe_pickle) allowlists from an optional file."""
     zero_byte: set[str] = set()
     forbidden_dir: set[str] = set()
+    unsafe_pickle: set[str] = set()
     if allowlist_path is None or not allowlist_path.is_file():
-        return frozenset(), frozenset()
+        return frozenset(), frozenset(), frozenset()
 
     for raw_line in allowlist_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
@@ -75,10 +107,12 @@ def load_allowlist(allowlist_path: Path | None) -> tuple[frozenset[str], frozens
             zero_byte.add(line.removeprefix("zero-byte:").strip())
         elif line.startswith("forbidden-dir:"):
             forbidden_dir.add(line.removeprefix("forbidden-dir:").strip())
+        elif line.startswith("unsafe-pickle:"):
+            unsafe_pickle.add(line.removeprefix("unsafe-pickle:").strip())
         else:
             zero_byte.add(line)
 
-    return frozenset(zero_byte), frozenset(forbidden_dir)
+    return frozenset(zero_byte), frozenset(forbidden_dir), frozenset(unsafe_pickle)
 
 
 def find_zero_byte_files(
@@ -169,22 +203,128 @@ def find_invalid_gitmodules(root: Path) -> list[tuple[str, str]]:
     return invalid
 
 
+def _resolve_attr_chain(node: ast.AST) -> list[str] | None:
+    """Resolve a dotted Name/Attribute expression into its identifier segments."""
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        base = _resolve_attr_chain(node.value)
+        if base is not None:
+            return [*base, node.attr]
+    return None
+
+
+def find_unsafe_pickle_calls_in_source(
+    source: str,
+    filename: str = "<string>",
+) -> list[tuple[int, str]]:
+    """Return sorted ``(lineno, rule)`` tuples for forbidden unsafe deserialization calls in AST."""
+    lowered = source.lower()
+    if not any(token in lowered for token in _UNSAFE_DESERIALIZATION_FAST_TOKENS):
+        return []
+
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError:
+        return []
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    top = alias.name.split(".", 1)[0]
+                    aliases[top] = top
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local_name = alias.asname or alias.name
+                aliases[local_name] = f"{node.module}.{alias.name}"
+
+    violations: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        lineno = getattr(node, "lineno", 1)
+
+        chain = _resolve_attr_chain(node.func)
+        if chain:
+            resolved_head = aliases.get(chain[0], chain[0])
+            resolved_full = ".".join([resolved_head, *chain[1:]])
+            if resolved_full in FORBIDDEN_UNSAFE_DESERIALIZATION_CALLS:
+                violations.append((lineno, resolved_full))
+
+        for kw in node.keywords:
+            if (
+                kw.arg == "allow_pickle"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is True
+            ):
+                violations.append((lineno, "allow_pickle=True"))
+
+    violations.sort()
+    return violations
+
+
+def find_unsafe_pickle_calls(
+    root: Path,
+    files: list[str],
+    allowlist: frozenset[str] = frozenset(),
+) -> list[tuple[str, int, str]]:
+    """Return ``(rel_path, lineno, rule)`` violations for tracked Python files outside allowlist."""
+    violations: list[tuple[str, int, str]] = []
+    for rel in files:
+        if not rel.endswith(".py") or rel in allowlist:
+            continue
+        full = root / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+        try:
+            source = full.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for lineno, rule in find_unsafe_pickle_calls_in_source(source, filename=rel):
+            violations.append((rel, lineno, rule))
+    return violations
+
+
 def check_repo(
     root: Path,
     allowlist_file: Path | None = None,
-) -> tuple[list[str], list[str], list[tuple[str, str]], int, int]:
+) -> tuple[
+    list[str],
+    list[str],
+    list[tuple[str, str]],
+    list[tuple[str, int, str]],
+    int,
+    int,
+]:
     """Run all hygiene checks and return violations plus scan counts."""
     files = list_tracked_files(root)
-    zero_allow, dir_allow = load_allowlist(allowlist_file)
+    zero_allow, dir_allow, unsafe_pickle_allow = load_allowlist(allowlist_file)
     zero_offending, zero_allowlisted = find_zero_byte_files(root, files, zero_allow)
     dir_offending = find_forbidden_dir_files(files, FORBIDDEN_TOP_LEVEL_DIRS, dir_allow)
     invalid_submodules = find_invalid_gitmodules(root)
-    return zero_offending, dir_offending, invalid_submodules, len(files), len(zero_allowlisted)
+    unsafe_pickle_calls = find_unsafe_pickle_calls(root, files, unsafe_pickle_allow)
+    return (
+        zero_offending,
+        dir_offending,
+        invalid_submodules,
+        unsafe_pickle_calls,
+        len(files),
+        len(zero_allowlisted),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Validate repository hygiene (zero-byte files, forbidden dirs, .gitmodules)."
+        description=(
+            "Validate repository hygiene (zero-byte files, forbidden dirs, "
+            ".gitmodules, unsafe pickle/torch deserialization AST guard)."
+        )
     )
     parser.add_argument(
         "--root",
@@ -202,11 +342,21 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     allowlist_path = args.allowlist.resolve() if args.allowlist else root / DEFAULT_ALLOWLIST_FILE
 
-    zero_offending, dir_offending, invalid_submodules, total_files, total_allowlisted = check_repo(
-        root, allowlist_path
-    )
+    (
+        zero_offending,
+        dir_offending,
+        invalid_submodules,
+        unsafe_pickle_calls,
+        total_files,
+        total_allowlisted,
+    ) = check_repo(root, allowlist_path)
 
-    if not zero_offending and not dir_offending and not invalid_submodules:
+    if (
+        not zero_offending
+        and not dir_offending
+        and not invalid_submodules
+        and not unsafe_pickle_calls
+    ):
         print(
             f"ok: repo hygiene guard passed ({total_files} tracked file(s) scanned; "
             f"{total_allowlisted} allowlisted zero-byte file(s))."
@@ -238,6 +388,21 @@ def main(argv: list[str] | None = None) -> int:
                 f"[{section}]: {url!r}"
             )
             print(f"  - [{section}] url = {url!r}")
+
+    if unsafe_pickle_calls:
+        print(
+            f"repo hygiene FAILED: found {len(unsafe_pickle_calls)} unallowlisted unsafe "
+            "pickle/torch deserialization call(s):"
+        )
+        for rel, lineno, rule in unsafe_pickle_calls[:20]:
+            print(
+                f"::error file={rel},line={lineno}::FAIL_CLOSED: unallowlisted unsafe "
+                f"deserialization call `{rule}` (use safetensors/JSON or audit in "
+                f"{DEFAULT_ALLOWLIST_FILE} with `unsafe-pickle:{rel}`)"
+            )
+            print(f"  - {rel}:{lineno}: {rule}")
+        if len(unsafe_pickle_calls) > 20:
+            print(f"  ... and {len(unsafe_pickle_calls) - 20} more.")
 
     return 1
 
