@@ -6,6 +6,12 @@ import type { Tau } from '@arkhe/ui';
  */
 export const DEFAULT_REPLICATION_METRIC_TOLERANCE = 1e-6;
 
+/**
+ * Limite máximo em bytes (2 MiB) permitido para leitura de um arquivo JSON de
+ * pacote de replicação independente antes de invocar `file.text()`.
+ */
+export const MAX_REPLICATION_BUNDLE_BYTES = 2 * 1024 * 1024;
+
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 export type ReplicationDiffStatus = 'REPLICATED' | 'DRIFT_DETECTED' | 'INVALID_BUNDLE';
@@ -76,6 +82,21 @@ export interface ReplicationDiffOptions {
 export type ParseReplicationBundleResult =
   | { readonly ok: true; readonly bundle: ReplicationBundleInput }
   | { readonly ok: false; readonly error: string };
+
+export type ReplicationBundleReadErrorCode = 'EMPTY_FILE' | 'FILE_TOO_LARGE' | 'READ_FAILED';
+
+export type ReadReplicationBundleFileResult =
+  | {
+      readonly ok: true;
+      readonly rawJson: string;
+      readonly sourceName: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code: ReplicationBundleReadErrorCode;
+      readonly error: string;
+      readonly sourceName: string;
+    };
 
 export interface LocalGgufInspectionLike {
   readonly digest_hex: string;
