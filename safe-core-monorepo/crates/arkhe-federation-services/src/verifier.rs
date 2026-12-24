@@ -4,6 +4,7 @@
 //! Ed25519 de `WorkIntent` e `CognitiveProposal`, avalia o estado AGI no núcleo
 //! `arkhe-agi-lean-bridge` e emite um `FormalVerdict` contendo `AgiVerdictCode` assinado.
 
+use crate::config::validate_production_workload_binding;
 use arkhe_agi_lean_bridge::{
     AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
     AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
@@ -14,11 +15,12 @@ use arkhe_agi_lean_bridge::{FIXED_POINT_SCALE, MAX_SAFE_FIXED};
 use arkhe_federation_proto::{
     advance_logical_clock, canonical_commit_certificate_digest, ensure_protocol_version,
     logical_clock_le, logical_clock_lt, sign_prepare_vote, sign_verdict,
-    validate_request_peer_identity, validate_workload_identity_binding, verify_prepare_vote,
-    verify_proposal, verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal,
-    CommitVerdictRequest, CommitVerdictResponse, FormalVerdict, FormalVerificationService,
-    LogicalClock, PrepareVote, ProposeVerdictRequest, ProposeVerdictResponse,
-    VerifyProposalRequest, VerifyProposalResponse, WorkloadIdentityBinding, PROTOCOL_VERSION,
+    validate_request_peer_identity, validate_workload_identity_against_trusted,
+    verify_prepare_vote, verify_proposal, verify_work_intent, AgiVerdictCode as ProtoVerdictCode,
+    CognitiveProposal, CommitVerdictRequest, CommitVerdictResponse, FormalVerdict,
+    FormalVerificationService, LogicalClock, PrepareVote, ProposeVerdictRequest,
+    ProposeVerdictResponse, VerifyProposalRequest, VerifyProposalResponse, WorkloadIdentityBinding,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -899,8 +901,16 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CommitCertificate"))?;
         ensure_protocol_version(&cert.protocol_version)
             .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
-        validate_workload_identity_binding("CommitCertificate", cert.workload_identity.as_ref())
+        validate_production_workload_binding("CommitCertificate", cert.workload_identity.as_ref())
+            .map_err(Status::failed_precondition)?;
+        if let Some(trusted) = self.trusted_workloads.as_deref() {
+            validate_workload_identity_against_trusted(
+                "CommitCertificate",
+                cert.workload_identity.as_ref(),
+                trusted,
+            )
             .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+        }
 
         let expected_cert_digest = canonical_commit_certificate_digest(&cert);
         if cert.canonical_digest.as_slice() != expected_cert_digest.as_slice() {

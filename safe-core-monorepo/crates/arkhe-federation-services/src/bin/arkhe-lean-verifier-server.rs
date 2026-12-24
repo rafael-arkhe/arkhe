@@ -4,7 +4,8 @@
 
 use arkhe_federation_proto::{FederationQuarantineServiceServer, FormalVerificationServiceServer};
 use arkhe_federation_services::config::{
-    build_resilient_mtls_server, load_verifying_key_env, ServiceRuntimeConfig,
+    build_resilient_mtls_server, load_trusted_workloads_from_env, load_verifying_key_env,
+    ServiceRuntimeConfig,
 };
 use arkhe_federation_services::{
     ArkheRuntimeFederationAdapter, FederationQuarantineGrpcService, FormalVerificationGrpcService,
@@ -16,6 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = ServiceRuntimeConfig::from_env("0.0.0.0:50052")?;
     let trusted_intent_signer = load_verifying_key_env("ARKHE_TRUSTED_GATEWAY_KEY_HEX")?;
     let trusted_cognition_signer = load_verifying_key_env("ARKHE_TRUSTED_COGNITION_KEY_HEX")?;
+    let trusted_workloads = load_trusted_workloads_from_env()?;
     let require_ffi = std::env::var("ARKHE_LEAN_REQUIRE_FFI")
         .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(true);
@@ -40,6 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.allowed_peers.clone(),
         backend,
     )
+    .with_trusted_workloads(trusted_workloads)
     .with_runtime_adapter(runtime_adapter)
     .with_quarantine_state(quarantine_state);
 
