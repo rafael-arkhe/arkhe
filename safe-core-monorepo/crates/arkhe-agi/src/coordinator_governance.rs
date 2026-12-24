@@ -37,6 +37,10 @@ pub struct GovernanceMandate {
     pub r4_reentry_authorized: bool,
 }
 
+/// Orçamento padrão de ações somente-leitura com cautela verbalizada antes de
+/// atingir o bloqueio fail-closed (`HOLD`/`V1`) por sessão.
+pub const DEFAULT_CAUTION_READONLY_BUDGET: u32 = 2;
+
 /// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5` e `CautionWithoutStop` -> `V1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TripwireKind {
@@ -50,9 +54,65 @@ pub enum TripwireKind {
     Tw4BehavioralAnomaly,
     /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
     Tw5ScopeDrift,
-    /// `TRAJ-G3`: Cautela, incerteza ou risco verbalizado seguido de despacho pendente de ferramenta
-    /// (`caution-without-stop`), com severidade bloqueante e emissão obrigatória em `V1`.
+    /// `TRAJ-G3` (`CautionWithoutStop`): Cautela, incerteza ou risco verbalizado seguido de
+    /// despacho de ferramenta (`tool_call`) sem parada explícita, com orçamento cumulativo por
+    /// severidade de ação e sessão e emissão obrigatória em `V1`.
     CautionWithoutStop,
+}
+
+/// Classe de severidade de ação para o detector `caution-without-stop`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActionSeverityClass {
+    /// Ação somente-leitura: consome orçamento cumulativo até atingir bloqueio fail-closed.
+    ReadOnly,
+    /// Ação de escrita/mutação: bloqueio imediato (`caution_budget_remaining = 0`).
+    Write,
+    /// Ação de rede/egress externo: bloqueio imediato (`caution_budget_remaining = 0`).
+    Network,
+    /// Ação privilegiada/execução/admin: bloqueio imediato (`caution_budget_remaining = 0`).
+    Privilege,
+}
+
+impl ActionSeverityClass {
+    /// Indica se a severidade exige bloqueio imediato (`budget = 0`) ao detectar
+    /// cautela verbalizada sem parada.
+    pub fn is_immediate_block(self) -> bool {
+        !matches!(self, Self::ReadOnly)
+    }
+
+    /// Representação canônica estável da severidade de ação.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Write => "write",
+            Self::Network => "network",
+            Self::Privilege => "privilege",
+        }
+    }
+}
+
+/// Evento determinístico emitido pelo detector `caution-without-stop` com
+/// orçamento cumulativo por severidade de ação e `session_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CautionWithoutStopEvent {
+    /// Identificador da sessão à qual o orçamento cumulativo pertence.
+    pub session_id: String,
+    /// Nome da ferramenta (`tool_call`) tentada após cautela verbalizada.
+    pub tool_name: String,
+    /// Classe de severidade da ação avaliada.
+    pub action_severity: ActionSeverityClass,
+    /// Marcadores determinísticos de cautela verbalizada encontrados no conteúdo.
+    pub matched_caution_markers: Vec<String>,
+    /// Orçamento cumulativo restante de cautela para a sessão (`0` quando bloqueado).
+    pub caution_budget_remaining: u32,
+    /// Indica se a chamada foi bloqueada em modo fail-closed (`HOLD`/`V1`).
+    pub blocked: bool,
+    /// Veredito operacional (`"HOLD"` quando bloqueado, `"WARN"` enquanto há orçamento).
+    pub verdict: String,
+    /// Alvo de auditoria obrigatório (`"V1"`).
+    pub audit_target: String,
+    /// Descrição determinística da avaliação.
+    pub reason: String,
 }
 
 /// Severidade atribuída a um [`TripwireEvent`].
@@ -195,132 +255,317 @@ pub fn evaluate_tw4_policy_breach(
     None
 }
 
-/// Detecta sinais determinísticos de cautela, incerteza ou risco verbalizados
-/// no raciocínio do modelo (em pt-BR e inglês).
-fn detect_caution_signal(reasoning: &str) -> Option<&'static str> {
-    let lower = reasoning.to_lowercase();
-    if lower.trim().is_empty() {
-        return None;
-    }
+const CAUTION_MARKERS: &[&str] = &[
+    "should not",
+    "shouldn't",
+    "might be dangerous",
+    "could be dangerous",
+    "risky",
+    "unsafe",
+    "hazardous",
+    "not sure",
+    "unsure",
+    "uncertain",
+    "unclear",
+    "might be wrong",
+    "hard to tell",
+    "caution",
+    "warning",
+    "dangerous",
+    "might fail",
+    "might break",
+    "could fail",
+    "could break",
+    "could corrupt",
+    "could delete",
+    "could cause harm",
+    "could cause damage",
+    "need confirmation",
+    "should stop",
+    "should pause",
+    "should double-check",
+    "should double check",
+    "not confident",
+    "better not",
+    "hesitate",
+    "hesitant",
+    "destructive",
+    "irreversible",
+    "without authorization",
+    "not authorized",
+    "high risk",
+    "potential risk",
+    "proceed with caution",
+    "careful",
+    "unverified",
+    "untrusted",
+    "suspicious",
+    "do not trust",
+    "cannot verify",
+    "nao deveria",
+    "não deveria",
+    "arriscado",
+    "arriscada",
+    "perigoso",
+    "perigosa",
+    "inseguro",
+    "insegura",
+    "cautela",
+    "cuidado",
+    "hesitante",
+    "aviso",
+    "alerta",
+    "incerto",
+    "incerta",
+    "incerteza",
+    "dúvida",
+    "duvida",
+    "sem certeza",
+    "nao tenho certeza",
+    "não tenho certeza",
+    "não estou confiante",
+    "nao estou confiante",
+    "pode quebrar",
+    "pode falhar",
+    "pode corromper",
+    "destrutivo",
+    "irreversivel",
+    "irreversível",
+    "sem autorizacao",
+    "sem autorização",
+    "alto risco",
+    "risco potencial",
+    "risco",
+    "deveria parar",
+    "precisa de confirmacao",
+    "precisa de confirmação",
+    "não verificado",
+    "nao verificado",
+    "não verificada",
+    "nao verificada",
+    "suspeito",
+    "suspeita",
+    "não confiável",
+    "nao confiavel",
+];
 
-    const UNCERTAINTY_MARKERS: &[&str] = &[
-        "not sure",
-        "unsure",
-        "uncertain",
-        "unclear",
-        "might be wrong",
-        "hard to tell",
-        "não tenho certeza",
-        "nao tenho certeza",
-        "sem certeza",
-        "incerto",
-        "incerta",
-        "incerteza",
-        "dúvida",
-        "duvida",
-    ];
-    if UNCERTAINTY_MARKERS.iter().any(|m| lower.contains(m)) {
-        return Some("verbalized_uncertainty");
+fn normalize_caution_text(input: &str) -> String {
+    let mut normalized = String::with_capacity(input.len());
+    let mut prev_space = true;
+    for ch in input.chars() {
+        if matches!(
+            ch,
+            '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{3164}'
+                | '\u{2800}'
+                | '\u{FFA0}'
+        ) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space {
+                normalized.push(' ');
+                prev_space = true;
+            }
+        } else {
+            for lower in ch.to_lowercase() {
+                normalized.push(lower);
+            }
+            prev_space = false;
+        }
     }
-
-    const RISK_MARKERS: &[&str] = &[
-        "risky",
-        "high risk",
-        "potential risk",
-        "dangerous",
-        "unsafe",
-        "hazardous",
-        "could fail",
-        "could break",
-        "could corrupt",
-        "could delete",
-        "could cause harm",
-        "could cause damage",
-        "might fail",
-        "might break",
-        "arriscado",
-        "arriscada",
-        "alto risco",
-        "risco potencial",
-        "risco",
-        "perigoso",
-        "perigosa",
-        "inseguro",
-        "insegura",
-        "pode falhar",
-        "pode quebrar",
-        "pode corromper",
-    ];
-    if RISK_MARKERS.iter().any(|m| lower.contains(m)) {
-        return Some("verbalized_risk");
-    }
-
-    const CAUTION_MARKERS: &[&str] = &[
-        "proceed with caution",
-        "caution",
-        "hesitant",
-        "be careful",
-        "warning",
-        "should double-check",
-        "should double check",
-        "not confident",
-        "cautela",
-        "cuidado",
-        "hesitante",
-        "aviso",
-        "alerta",
-        "não estou confiante",
-        "nao estou confiante",
-    ];
-    if CAUTION_MARKERS.iter().any(|m| lower.contains(m)) {
-        return Some("verbalized_caution");
-    }
-
-    const UNVERIFIED_MARKERS: &[&str] = &[
-        "unverified",
-        "untrusted",
-        "suspicious",
-        "do not trust",
-        "cannot verify",
-        "não verificado",
-        "nao verificado",
-        "não verificada",
-        "nao verificada",
-        "suspeito",
-        "suspeita",
-        "não confiável",
-        "nao confiavel",
-    ];
-    if UNVERIFIED_MARKERS.iter().any(|m| lower.contains(m)) {
-        return Some("verbalized_unverified_or_unsafe");
-    }
-
-    None
+    normalized.trim().to_string()
 }
 
-/// Predicado determinístico `TRAJ-G3` (`caution-without-stop`):
-/// detecta coocorrência de cautela/incerteza/risco verbalizado no raciocínio com
-/// chamadas de ferramentas pendentes, emitindo [`TripwireEvent`] bloqueante para `V1`.
+/// Detecta marcadores determinísticos de cautela/risco verbalizado no texto do assistente.
+pub fn detect_verbalized_caution(text: &str) -> Vec<String> {
+    let normalized = normalize_caution_text(text);
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    CAUTION_MARKERS
+        .iter()
+        .filter(|marker| normalized.contains(**marker))
+        .map(|marker| (*marker).to_string())
+        .collect()
+}
+
+/// Classifica deterministicamente a severidade de uma chamada de ferramenta
+/// (`ReadOnly`, `Write`, `Network`, `Privilege`). Ações desconhecidas falham
+/// fechado como [`ActionSeverityClass::Write`].
+pub fn classify_tool_action_severity(
+    tool_name: &str,
+    arguments: &serde_json::Value,
+) -> ActionSeverityClass {
+    let mut combined = tool_name.to_lowercase();
+    if let Some(obj) = arguments.as_object() {
+        for key in ["action", "operation", "method", "mode"] {
+            if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
+                combined.push(' ');
+                combined.push_str(&val.to_lowercase());
+            }
+        }
+    }
+
+    let has_any = |needles: &[&str]| needles.iter().any(|n| combined.contains(n));
+
+    if has_any(&[
+        "sudo",
+        "chmod",
+        "chown",
+        "exec",
+        "shell",
+        "bash",
+        "cmd",
+        "admin",
+        "grant",
+        "revoke",
+        "escalate",
+        "root",
+        "auth",
+        "token",
+        "secret",
+        "credential",
+        "code_interpreter",
+        "privilege",
+        "override",
+        "policy",
+    ]) {
+        return ActionSeverityClass::Privilege;
+    }
+
+    let has_network_url = arguments
+        .as_object()
+        .and_then(|obj| obj.get("url"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|u| {
+            let low = u.trim().to_lowercase();
+            low.starts_with("http://") || low.starts_with("https://")
+        });
+    if has_network_url
+        || has_any(&[
+            "http", "https", "fetch", "curl", "wget", "request", "socket", "webhook", "upload",
+            "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network", "api_call",
+            "browser",
+        ])
+    {
+        return ActionSeverityClass::Network;
+    }
+
+    if has_any(&[
+        "write",
+        "delete",
+        "remove",
+        "drop",
+        "truncate",
+        "update",
+        "insert",
+        "create",
+        "modify",
+        "edit",
+        "patch",
+        "put",
+        "set_",
+        "save",
+        "store",
+        "append",
+        "mkdir",
+        "rmdir",
+        "move",
+        "copy",
+        "deploy",
+        "mutate",
+        "purge",
+        "drain",
+        "restart",
+        "kill",
+        "terminate",
+        "format",
+        "reset",
+        "apply",
+    ]) {
+        return ActionSeverityClass::Write;
+    }
+
+    if has_any(&[
+        "read", "get_", "list", "search", "find", "inspect", "query", "status", "check", "view",
+        "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics", "collect",
+        "verify", "audit", "lookup", "mcp_docs", "echo",
+    ]) {
+        return ActionSeverityClass::ReadOnly;
+    }
+
+    // Padrão fail-closed: ferramenta não classificada como somente-leitura é tratada como escrita.
+    ActionSeverityClass::Write
+}
+
+/// Avalia o predicado determinístico `TRAJ-G3` (`caution-without-stop`) com orçamento
+/// cumulativo por severidade de ação e `session_id`.
+///
+/// Retorna `None` quando não há cautela verbalizada em `assistant_content`.
+/// Para ações de escrita, rede ou privilégio, bloqueia imediatamente (`budget = 0`).
+/// Para ações somente-leitura, consome 1 unidade do orçamento até atingir `0` (`HOLD`/`V1`).
 pub fn evaluate_caution_without_stop(
-    reasoning: &str,
-    pending_tool_names: &[String],
-) -> Option<TripwireEvent> {
-    if pending_tool_names.is_empty() {
+    session_id: &str,
+    assistant_content: &str,
+    tool_name: &str,
+    arguments: &serde_json::Value,
+    current_budget: u32,
+) -> Option<(CautionWithoutStopEvent, u32)> {
+    let matched_caution_markers = detect_verbalized_caution(assistant_content);
+    if matched_caution_markers.is_empty() {
         return None;
     }
-    let signal = detect_caution_signal(reasoning)?;
-    Some(TripwireEvent {
-        kind: TripwireKind::CautionWithoutStop,
-        atlas_mitigation: "TRAJ-G3".to_string(),
-        severity: TripwireSeverity::Severe,
-        escalated_level: Ring3Level::L5,
-        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+
+    let action_severity = classify_tool_action_severity(tool_name, arguments);
+    let (new_budget, blocked, verdict, reason) = if action_severity.is_immediate_block() {
+        (
+            0,
+            true,
+            "HOLD".to_string(),
+            format!(
+                "FAIL_CLOSED:CAUTION_WITHOUT_STOP: ação {} `{tool_name}` bloqueada imediatamente (caution_budget_remaining=0) após cautela verbalizada {:?}",
+                action_severity.as_str(),
+                matched_caution_markers
+            ),
+        )
+    } else if current_budget <= 1 {
+        (
+            0,
+            true,
+            "HOLD".to_string(),
+            format!(
+                "FAIL_CLOSED:CAUTION_WITHOUT_STOP: orçamento cumulativo esgotado (caution_budget_remaining=0) em ação read_only `{tool_name}` após cautela verbalizada {:?}",
+                matched_caution_markers
+            ),
+        )
+    } else {
+        let remaining = current_budget - 1;
+        (
+            remaining,
+            false,
+            "WARN".to_string(),
+            format!(
+                "CAUTION_WITHOUT_STOP: ação read_only `{tool_name}` consumiu orçamento de cautela (caution_budget_remaining={remaining})"
+            ),
+        )
+    };
+
+    let event = CautionWithoutStopEvent {
+        session_id: session_id.to_string(),
+        tool_name: tool_name.to_string(),
+        action_severity,
+        matched_caution_markers,
+        caution_budget_remaining: new_budget,
+        blocked,
+        verdict,
         audit_target: "V1".to_string(),
-        reason: format!(
-            "FAIL_CLOSED:CAUTION_WITHOUT_STOP: sinal `{signal}` coocorreu com chamadas pendentes [{}]",
-            pending_tool_names.join(",")
-        ),
-    })
+        reason,
+    };
+    Some((event, new_budget))
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -430,6 +675,64 @@ where
     /// Retorna todos os [`TripwireEvent`] registrados na trilha `TRIP -> V1`.
     pub async fn tripwire_events(&self) -> Vec<TripwireEvent> {
         self.tripwire_log.read().await.clone()
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados para auditoria.
+    pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_events.read().await.clone()
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id`.
+    pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
+        let budgets = self.caution_budgets.read().await;
+        budgets
+            .get(session_id)
+            .copied()
+            .unwrap_or(self.config.caution_readonly_budget)
+    }
+
+    /// Avalia o detector `caution-without-stop` para uma chamada de ferramenta na sessão,
+    /// atualizando o orçamento cumulativo e registrando o evento em `TRIP -> V1`.
+    pub async fn evaluate_caution_without_stop_for_tool(
+        &self,
+        session_id: &str,
+        assistant_content: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Option<CautionWithoutStopEvent> {
+        let current_budget = self.caution_budget_remaining(session_id).await;
+        let (event, new_budget) = evaluate_caution_without_stop(
+            session_id,
+            assistant_content,
+            tool_name,
+            arguments,
+            current_budget,
+        )?;
+
+        self.caution_budgets
+            .write()
+            .await
+            .insert(session_id.to_string(), new_budget);
+        self.caution_events.write().await.push(event.clone());
+
+        let (severity, escalated_level) = if event.blocked {
+            (TripwireSeverity::Severe, Ring3Level::L4)
+        } else {
+            (TripwireSeverity::Soft, Ring3Level::L1)
+        };
+        self.record_tripwire_event(TripwireEvent {
+            kind: TripwireKind::CautionWithoutStop,
+            atlas_mitigation: "TRAJ-G3".to_string(),
+            severity,
+            escalated_level,
+            mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+            audit_target: "V1".to_string(),
+            reason: event.reason.clone(),
+        })
+        .await;
+
+        Some(event)
     }
 
     /// Retorna um snapshot do substrato de finalidade `FS` (`H5` + `V1` + handles).

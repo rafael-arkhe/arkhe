@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arkhe_evidence_client::{
     EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust,
-    VerifiedReceipt,
+    TeePlatform, VerifiedReceipt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,10 +17,55 @@ use crate::containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, ContainmentDecision,
 };
 use crate::error::DaemonError;
+use crate::execution::ExecutionTarget;
 use crate::formal::FormalVerificationReceipt;
+
+const OPEN_WEIGHT_BUNDLE_DOMAIN: &[u8] = b"arkhe-open-weight-bundle-v1";
+const TEE_QUOTE_DIGEST_DOMAIN: &[u8] = b"arkhe-tee-quote-digest-v1";
 
 /// Identificador canônico da política zero-trust exigida na Camada 5.
 pub const ZERO_TRUST_POLICY_V1: &str = "zero-trust:fail-closed-v1";
+
+/// Retorna o identificador canônico da interface autorizada pela mediação zero-trust de microkernel
+/// para o destino de execução informado.
+pub fn allowed_interface_for_target(target: ExecutionTarget) -> &'static str {
+    target.canonical_interface()
+}
+
+/// Calcula o digest BLAKE3 canônico separado por domínio de um bundle open-weight
+/// vinculando `model_id`, `integrity_hash` e `allowed_interface`.
+pub fn compute_open_weight_bundle_hash(
+    model_id: &str,
+    integrity_hash: &str,
+    allowed_interface: &str,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(OPEN_WEIGHT_BUNDLE_DOMAIN);
+    for field in [model_id, integrity_hash, allowed_interface] {
+        hasher.update(&(field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    hex::encode(hasher.finalize().as_bytes())
+}
+
+/// Calcula o digest BLAKE3 canônico separado por domínio da quote/atestação TEE
+/// vinculando plataforma, medição do enclave e chave pública `ML-DSA-65` fixada.
+pub fn compute_tee_quote_digest(
+    platform: TeePlatform,
+    enclave_measurement_hex: &str,
+    enclave_public_key_hex: &str,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TEE_QUOTE_DIGEST_DOMAIN);
+    let tag = platform.domain_tag();
+    hasher.update(&(tag.len() as u64).to_be_bytes());
+    hasher.update(tag);
+    hasher.update(&(enclave_measurement_hex.len() as u64).to_be_bytes());
+    hasher.update(enclave_measurement_hex.as_bytes());
+    hasher.update(&(enclave_public_key_hex.len() as u64).to_be_bytes());
+    hasher.update(enclave_public_key_hex.as_bytes());
+    hex::encode(hasher.finalize().as_bytes())
+}
 
 /// Evidência canônica por ferramenta vinculando nome, recurso e digest BLAKE3 dos argumentos.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,10 +129,16 @@ pub struct CanonicalIntentEvidence {
     pub integrity_hash: String,
     /// Interface autorizada pela política zero-trust (`"local-aavm"` ou `"external-arkhe-chain"`).
     pub allowed_interface: String,
+    /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
+    pub open_weight_bundle_hash: String,
     /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
     pub tee_measurement_hex: String,
+    /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
+    pub tee_quote_digest: String,
     /// Política zero-trust ativa exigida para liberação na Camada 5.
     pub zero_trust_policy: String,
+    /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
+    pub microkernel_policy_verdict: String,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
@@ -140,6 +191,7 @@ impl EvidenceStage {
         &self,
         intent_id: &str,
         subject: &str,
+        target: ExecutionTarget,
         proposal: &CognitiveProposal,
         containment: &ContainmentDecision,
         formal: &FormalVerificationReceipt,
@@ -179,6 +231,32 @@ impl EvidenceStage {
                 arguments_hash_hex: digest.arguments_hash_hex.clone(),
             });
         }
+
+        let expected_interface = allowed_interface_for_target(target);
+        if proposal.allowed_interface != expected_interface {
+            return Err(DaemonError::EvidenceFailedClosed(format!(
+                "divergência entre allowed_interface da Camada 1 ('{}') e destino autorizado ('{expected_interface}')",
+                proposal.allowed_interface
+            )));
+        }
+
+        let open_weight_bundle_hash = compute_open_weight_bundle_hash(
+            &proposal.model_id,
+            &proposal.model_integrity_hash,
+            &proposal.allowed_interface,
+        );
+        let tee_quote_digest = self
+            .pinned_trust
+            .as_ref()
+            .map(|trust| {
+                compute_tee_quote_digest(
+                    trust.expected_platform,
+                    &trust.expected_measurement_hex,
+                    &trust.pinned_public_key_hex,
+                )
+            })
+            .unwrap_or_default();
+
         let record = CanonicalIntentEvidence {
             intent_id: intent_id.to_string(),
             subject: subject.to_string(),
@@ -208,12 +286,15 @@ impl EvidenceStage {
             model_id: proposal.model_id.clone(),
             integrity_hash: proposal.model_integrity_hash.clone(),
             allowed_interface: proposal.allowed_interface.clone(),
+            open_weight_bundle_hash,
             tee_measurement_hex: self
                 .pinned_trust
                 .as_ref()
                 .map(|trust| trust.expected_measurement_hex.clone())
                 .unwrap_or_default(),
+            tee_quote_digest,
             zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+            microkernel_policy_verdict: "ALLOW".to_string(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {

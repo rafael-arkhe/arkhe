@@ -324,6 +324,51 @@ class TestCiSupplyChainGuard(unittest.TestCase):
         self.assertNotIn("/resolve/main/", raw)
         self.assertEqual(GUARD.audit_ai_manifest(repo_root, manifest_path), [])
 
+    def test_ignores_json_schema_files_but_enforces_manifest_with_dollar_schema(self) -> None:
+        """Ignora definições *.schema.json, mas mantém auditoria fail-closed em manifestos com $schema."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            schemas_dir = root / "schemas"
+            schemas_dir.mkdir(parents=True)
+            schema_path = schemas_dir / "l2-model-manifest.v1.schema.json"
+            schema_path.write_text(
+                json.dumps(
+                    {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "$id": "https://arkhe.dev/schemas/l2-model-manifest.v1.schema.json",
+                        "title": "Arkhe L2 Model Manifest (ARCH-G1..G2)",
+                        "type": "object",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # Definição JSON Schema (*.schema.json) deve ser excluída de iter_ai_manifest_files().
+            self.assertEqual(GUARD.iter_ai_manifest_files(root), [])
+            self.assertEqual(GUARD.main(["--repo-root", str(root)]), 0)
+
+            # Caso adversarial/negativo: manifesto concreto contendo "$schema" continua
+            # sendo auditado e reprovado fail-closed (rc=1).
+            evil_manifest = root / "evil-model-manifest.json"
+            evil_manifest.write_text(
+                json.dumps(
+                    {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "model_id": "evil/unpinned-model",
+                        "source_url": "https://huggingface.co/evil/model/resolve/main/model.gguf",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            found = [p.relative_to(root).as_posix() for p in GUARD.iter_ai_manifest_files(root)]
+            self.assertEqual(found, ["evil-model-manifest.json"])
+            self.assertEqual(GUARD.main(["--repo-root", str(root)]), 1)
+
     def test_lib_ai_scripts_require_digest_pin(self) -> None:
         test_lib_ai_scripts_require_digest_pin()
 
