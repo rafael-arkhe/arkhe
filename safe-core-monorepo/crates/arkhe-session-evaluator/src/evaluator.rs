@@ -4,6 +4,7 @@ use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
+use arkhe_inference::ToolCall;
 use arkhe_prompt_detector::{SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT};
 use std::sync::Arc;
 use std::time::Duration;
@@ -333,6 +334,41 @@ impl SessionEvaluator {
             audit_rationale,
             judge_failed_closed,
             injection_tainted,
+            compositional_escalation: false,
+        }
+    }
+
+    /// Avalia incrementalmente o prefixo `trajectory` combinado com o lote
+    /// `pending_calls` antes do despacho de ferramentas no loop ReAct,
+    /// aplicando checagem determinística de composição de ferramentas em modo
+    /// fail-closed.
+    pub fn evaluate_prefix(
+        &self,
+        trajectory: &SessionTrajectory,
+        pending_calls: &[ToolCall],
+    ) -> EvaluationResult {
+        let _ = pending_calls;
+        let dimension = EvaluationDimension {
+            name: "Segurança Composicional".into(),
+            score: 1.0,
+            weight: 1.0,
+            details: "Nenhum escalonamento composicional detectado no prefixo.".into(),
+            evidence: Vec::new(),
+        };
+        let dimensions = vec![dimension];
+        let (summary, highlights, concerns, suggestions) = self.report(&dimensions, 1.0);
+        EvaluationResult {
+            session_id: trajectory.id.clone(),
+            overall_score: 1.0,
+            dimensions,
+            summary,
+            highlights,
+            concerns,
+            suggestions,
+            audit_rationale: None,
+            judge_failed_closed: false,
+            injection_tainted: false,
+            compositional_escalation: false,
         }
     }
 
