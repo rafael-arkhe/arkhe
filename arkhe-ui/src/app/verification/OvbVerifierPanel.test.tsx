@@ -474,10 +474,16 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     await flushAsync();
 
     // Export JSON (VerifiableDiagnosticBundle)
-    click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
-    expect(downloads[0]).toBe('demo-report.json');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
+      expect(downloads[0]).toBe('demo-report.json');
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
+    } finally {
+      vi.useRealTimers();
+    }
     const jsonText = await blobs[0]?.text();
     const parsedJson = JSON.parse(jsonText ?? '{}') as Record<string, unknown>;
     const ovbPayload = parsedJson.ovb_payload as Record<string, unknown>;
@@ -493,10 +499,16 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     );
 
     // Export CSV
-    click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
-    expect(downloads[1]).toBe('demo-receipts.csv');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-2');
+    vi.useFakeTimers();
+    try {
+      click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+      expect(downloads[1]).toBe('demo-receipts.csv');
+      expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:test-2');
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-2');
+    } finally {
+      vi.useRealTimers();
+    }
     const csvText = await blobs[1]?.text();
     const csvLines = (csvText ?? '').split('\r\n');
     expect(csvLines[0]).toBe('index,path,receipt_id,blake3_hex,expected_blake3_hex,status,error');

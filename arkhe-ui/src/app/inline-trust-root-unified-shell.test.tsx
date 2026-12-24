@@ -864,13 +864,19 @@ describe('Legacy trust root draft state & report exports', () => {
         '[data-testid="btn-download-legacy-report-json"]',
       );
       expect(downloadBtn).not.toBeNull();
-      click(downloadBtn as HTMLButtonElement);
+      vi.useFakeTimers();
+      try {
+        click(downloadBtn as HTMLButtonElement);
+        expect(createdUrls).toEqual(['blob:legacy-report-test']);
+        expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+        expect(revokedUrls).toEqual([]);
+        vi.advanceTimersByTime(1000);
+        expect(revokedUrls).toEqual(['blob:legacy-report-test']);
+      } finally {
+        vi.useRealTimers();
+      }
       await flushMicrotasks();
 
-      expect(createdUrls).toEqual(['blob:legacy-report-test']);
-      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(revokedUrls).toEqual(['blob:legacy-report-test']);
       expect(
         container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
       ).toBe(EN.app.reportCard.downloadJsonAnnouncement('arkhe-attestation-report.json'));

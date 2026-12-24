@@ -12,7 +12,6 @@ import (
 	"context"
 	"log"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"arkhe-lcs/internal/hss"
@@ -23,70 +22,110 @@ import (
 )
 
 const (
-	// DefaultIdleMinBackoff define o atraso inicial de espera quando o ring buffer está vazio.
-	DefaultIdleMinBackoff = 1 * time.Millisecond
-	// DefaultIdleMaxBackoff define o teto do backoff exponencial quando o ring buffer permanece vazio.
-	DefaultIdleMaxBackoff = 10 * time.Millisecond
-	// DefaultFrameTimeout define o prazo máximo para as chamadas SBI durante o processamento de um frame SLg.
+	// DefaultFrameTimeout define o prazo máximo por frame nas chamadas SBI
+	// (DeconcealSUCI, GetAMData e ProvidePositioningInfo).
 	DefaultFrameTimeout = 5 * time.Second
+
+	// ThrottleBackoff define o intervalo de espera cancelável aplicado quando
+	// o HSSStateDaemon recusa um frame sob sobrecarga.
+	ThrottleBackoff = 5 * time.Millisecond
+
+	// DefaultIdleMinBackoff e DefaultIdleMaxBackoff são mantidos por compatibilidade
+	// com SLgHandlerConfig; o consumidor bloqueia em ShmRing.WaitAcquire sem polling ocioso.
+	DefaultIdleMinBackoff = 1 * time.Millisecond
+	DefaultIdleMaxBackoff = 10 * time.Millisecond
 )
 
 // SLgHandlerConfig define os parâmetros de temporização do SLgHandler.
 type SLgHandlerConfig struct {
-	IdleMinBackoff time.Duration
-	IdleMaxBackoff time.Duration
-	FrameTimeout   time.Duration
+	IdleMinBackoff  time.Duration
+	IdleMaxBackoff  time.Duration
+	FrameTimeout    time.Duration
+	ThrottleBackoff time.Duration
 }
 
-// DefaultSLgHandlerConfig retorna a configuração padrão de backoff ocioso e timeout de frame do SLgHandler.
+// DefaultSLgHandlerConfig retorna a configuração padrão de temporização do SLgHandler.
 func DefaultSLgHandlerConfig() SLgHandlerConfig {
 	return SLgHandlerConfig{
-		IdleMinBackoff: DefaultIdleMinBackoff,
-		IdleMaxBackoff: DefaultIdleMaxBackoff,
-		FrameTimeout:   DefaultFrameTimeout,
+		IdleMinBackoff:  DefaultIdleMinBackoff,
+		IdleMaxBackoff:  DefaultIdleMaxBackoff,
+		FrameTimeout:    DefaultFrameTimeout,
+		ThrottleBackoff: ThrottleBackoff,
+	}
+}
+
+// SLgOption configura parâmetros opcionais do SLgHandler.
+type SLgOption func(*SLgHandler)
+
+// WithFrameTimeout define o deadline aplicado por frame nas chamadas SBI.
+func WithFrameTimeout(d time.Duration) SLgOption {
+	return func(h *SLgHandler) {
+		if d > 0 {
+			h.frameTimeout = d
+		}
+	}
+}
+
+// WithThrottleBackoff define o tempo de recuo cancelável sob throttle.
+func WithThrottleBackoff(d time.Duration) SLgOption {
+	return func(h *SLgHandler) {
+		if d > 0 {
+			h.throttleBackoff = d
+		}
 	}
 }
 
 // SLgHandler processes Diameter SLg messages from the 4G MME leg.
 type SLgHandler struct {
-	daemon      *hss.HSSStateDaemon
-	udmClient   *sbi.NudmSDMClient
-	amfClient   *sbi.NamfLocationClient
-	config      SLgHandlerConfig
-	idlePolls   atomic.Uint64
-	lastBackoff atomic.Int64
+	daemon          *hss.HSSStateDaemon
+	udmClient       *sbi.NudmSDMClient
+	amfClient       *sbi.NamfLocationClient
+	frameTimeout    time.Duration
+	throttleBackoff time.Duration
 }
 
 // NewSLgHandler returns a handler for the legacy SLg flow.
-func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient) *SLgHandler {
-	return NewSLgHandlerWithConfig(d, udm, amf, DefaultSLgHandlerConfig())
+func NewSLgHandler(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, opts ...SLgOption) *SLgHandler {
+	return NewSLgHandlerWithConfig(d, udm, amf, DefaultSLgHandlerConfig(), opts...)
 }
 
 // NewSLgHandlerWithConfig retorna um handler para o fluxo legado SLg com configuração explícita de temporização.
-func NewSLgHandlerWithConfig(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, cfg SLgHandlerConfig) *SLgHandler {
-	return &SLgHandler{
-		daemon:    d,
-		udmClient: udm,
-		amfClient: amf,
-		config:    cfg,
+func NewSLgHandlerWithConfig(d *hss.HSSStateDaemon, udm *sbi.NudmSDMClient, amf *sbi.NamfLocationClient, cfg SLgHandlerConfig, opts ...SLgOption) *SLgHandler {
+	frameTimeout := cfg.FrameTimeout
+	if frameTimeout <= 0 {
+		frameTimeout = DefaultFrameTimeout
 	}
+	throttleBackoff := cfg.ThrottleBackoff
+	if throttleBackoff <= 0 {
+		throttleBackoff = ThrottleBackoff
+	}
+	h := &SLgHandler{
+		daemon:          d,
+		udmClient:       udm,
+		amfClient:       amf,
+		frameTimeout:    frameTimeout,
+		throttleBackoff: throttleBackoff,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
 }
 
-func (h *SLgHandler) effectiveConfig() SLgHandlerConfig {
-	cfg := DefaultSLgHandlerConfig()
-	if h.config.IdleMinBackoff > 0 {
-		cfg.IdleMinBackoff = h.config.IdleMinBackoff
+func (h *SLgHandler) effectiveFrameTimeout() time.Duration {
+	if h.frameTimeout > 0 {
+		return h.frameTimeout
 	}
-	if h.config.IdleMaxBackoff > 0 {
-		cfg.IdleMaxBackoff = h.config.IdleMaxBackoff
+	return DefaultFrameTimeout
+}
+
+func (h *SLgHandler) effectiveThrottleBackoff() time.Duration {
+	if h.throttleBackoff > 0 {
+		return h.throttleBackoff
 	}
-	if cfg.IdleMaxBackoff < cfg.IdleMinBackoff {
-		cfg.IdleMaxBackoff = cfg.IdleMinBackoff
-	}
-	if h.config.FrameTimeout > 0 {
-		cfg.FrameTimeout = h.config.FrameTimeout
-	}
-	return cfg
+	return ThrottleBackoff
 }
 
 // ProcessRingBuffer consumes Diameter SLg frames from the shared ring until ctx
@@ -96,69 +135,36 @@ func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
 		return
 	}
 
-	cfg := h.effectiveConfig()
-	backoff := cfg.IdleMinBackoff
-	h.lastBackoff.Store(int64(backoff))
-
-	var timer *time.Timer
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-	}()
-
 	for {
-		if ctx.Err() != nil {
+		slot, release, err := r.WaitAcquire(ctx)
+		if err != nil {
 			return
 		}
 
-		slot, release := r.Acquire()
-		if slot == nil {
-			h.idlePolls.Add(1)
-			h.lastBackoff.Store(int64(backoff))
+		payload := r.SlotPayload(slot)
+		if payload == nil {
+			release()
+			continue
+		}
 
-			if timer == nil {
-				timer = time.NewTimer(backoff)
-			} else {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(backoff)
-			}
-
+		if h.daemon != nil && !h.daemon.AllowRequest() {
+			release()
+			timer := time.NewTimer(h.effectiveThrottleBackoff())
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
 			case <-timer.C:
-			}
-
-			backoff *= 2
-			if backoff > cfg.IdleMaxBackoff {
-				backoff = cfg.IdleMaxBackoff
 			}
 			continue
 		}
 
-		backoff = cfg.IdleMinBackoff
-		h.lastBackoff.Store(int64(backoff))
-		h.processFrame(ctx, r, slot, release, cfg.FrameTimeout)
+		h.processFrame(ctx, r, payload, release)
 	}
 }
 
-func (h *SLgHandler) processFrame(ctx context.Context, r *ring.ShmRing, slot []byte, release func(), frameTimeout time.Duration) {
+func (h *SLgHandler) processFrame(ctx context.Context, r *ring.ShmRing, payload []byte, release func()) {
 	defer release()
-
-	if h.daemon != nil && !h.daemon.AllowRequest() {
-		return
-	}
-
-	payload := r.SlotPayload(slot)
-	if payload == nil {
-		return
-	}
 
 	// Extract IMSI/SUCI from the Diameter payload.
 	rawIdentity, err := diameter.ParseIMSI(payload)
@@ -167,7 +173,7 @@ func (h *SLgHandler) processFrame(ctx context.Context, r *ring.ShmRing, slot []b
 		return
 	}
 
-	frameCtx, cancel := context.WithTimeout(ctx, frameTimeout)
+	frameCtx, cancel := context.WithTimeout(ctx, h.effectiveFrameTimeout())
 	defer cancel()
 
 	var supi string

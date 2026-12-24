@@ -104,8 +104,12 @@ jobs:
       - name: Collect DORA metrics and publish step summary
         env:
           GITHUB_TOKEN: ${{ secrets.DORA_METRICS_READ_TOKEN || secrets.GUARDRAIL_HUB_READ_TOKEN || github.token }}
+          HAS_CROSS_REPO_TOKEN: ${{ (secrets.DORA_METRICS_READ_TOKEN != '' || secrets.GUARDRAIL_HUB_READ_TOKEN != '') && 'true' || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
+          CURRENT_REPO: ${{ github.repository }}
           USE_LOCAL: ${{ steps.collector_ref.outputs.use_local }}
-          DORA_REPOSITORIES: ${{ inputs.repositories || 'rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe' }}
+          INPUT_REPOSITORIES: ${{ inputs.repositories }}
+          DEFAULT_REPOSITORIES: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
           DORA_WINDOWS: ${{ inputs.windows || '7 30' }}
           DORA_MAX_PAGES: ${{ inputs.max_pages || '5' }}
         run: |
@@ -114,6 +118,20 @@ jobs:
             COLLECTOR="scripts/dora_metrics.py"
           else
             COLLECTOR=".dora-collector-hub/scripts/dora_metrics.py"
+          fi
+
+          if [[ -n "${INPUT_REPOSITORIES//[[:space:]]/}" ]]; then
+            DORA_REPOSITORIES="${INPUT_REPOSITORIES}"
+          elif [[ "${EVENT_NAME}" == "schedule" && "${HAS_CROSS_REPO_TOKEN}" != "true" ]]; then
+            DORA_REPOSITORIES="${CURRENT_REPO}"
+            WARNING_MSG="Coleta multi-repo desabilitada no schedule: configure DORA_METRICS_READ_TOKEN ou GUARDRAIL_HUB_READ_TOKEN; executando escopo single-repo em ${CURRENT_REPO}"
+            echo "::warning::${WARNING_MSG}"
+            {
+              echo "> **Aviso:** ${WARNING_MSG}"
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          else
+            DORA_REPOSITORIES="${DEFAULT_REPOSITORIES}"
           fi
 
           read -r -a REPO_ARGS <<< "${DORA_REPOSITORIES}"

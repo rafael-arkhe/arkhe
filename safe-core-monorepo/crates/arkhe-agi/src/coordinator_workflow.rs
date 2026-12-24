@@ -266,6 +266,7 @@ where
     /// returning the full [`WorkflowOutput`] (node outputs, replan count,
     /// consolidation report, and reflection report).
     pub async fn execute_plan(&self, plan: PlanGraph) -> ArkheResult<WorkflowOutput> {
+        self.ensure_ring3_execution_allowed().await?;
         let retrieved = self
             .memory
             .retrieve_for_planning(&plan.goal, self.runtime.config().memory_limit_per_layer)
@@ -286,6 +287,7 @@ where
     /// [`crate::workflow::WorkflowRuntime`], [`crate::reflection::ReflectionController`],
     /// and [`crate::memory::MemoryOrchestrator`].
     pub async fn process_workflow(&self, goal: &str) -> ArkheResult<WorkflowOutput> {
+        self.ensure_ring3_execution_allowed().await?;
         self.runtime
             .run_goal(goal, &self.history, &self.metrics, &self.attestor, None)
             .await
@@ -296,6 +298,7 @@ where
     /// each step through [`Self::process`] in sequence, returning each step's
     /// response in order.
     pub async fn process_planned(&self, user_input: &str) -> ArkheResult<Vec<String>> {
+        self.ensure_ring3_execution_allowed().await?;
         let plan = self.task_planner.plan(user_input).await;
         let mut responses = Vec::with_capacity(plan.steps.len());
         for step in &plan.steps {
