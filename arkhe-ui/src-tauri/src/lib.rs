@@ -64,6 +64,16 @@ use tauri_plugin_dialog::DialogExt;
 /// pelo backend nativo nesta sessão ou foi revogado.
 pub const ARKHE_GGUF_PATH_NOT_APPROVED: &str = "ARKHE_GGUF_PATH_NOT_APPROVED";
 
+/// Código estável retornado quando um arquivo de modelo usa formato serializado
+/// inseguro bloqueado em modo fail-closed (`.pkl` ou `.pickle`).
+pub const ARKHE_UNSAFE_MODEL_FORMAT: &str = "ARKHE_UNSAFE_MODEL_FORMAT";
+
+fn is_blocked_pickle_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pkl") || ext.eq_ignore_ascii_case("pickle"))
+}
+
 /// Evento nativo emitido pelo backend Rust durante o arrasto de arquivos GGUF
 /// sobre a janela desktop, entregando apenas identificadores opacos aprovados.
 pub const GGUF_DRAG_DROP_EVENT: &str = "arkhe://gguf-file-drop";
@@ -183,12 +193,23 @@ impl ApprovedModelRegistry {
             .unwrap_or("modelo.gguf")
             .to_string();
 
+        if is_blocked_pickle_path(input) {
+            return Err(format!(
+                "[{ARKHE_UNSAFE_MODEL_FORMAT}] formato de modelo bloqueado (fail-closed): {display_fallback} (.pkl/.pickle não são permitidos)"
+            ));
+        }
+
         let canonical_path = std::fs::canonicalize(input).map_err(|err| {
             format!(
                 "[{}] não foi possível ler {display_fallback}: {err}",
                 classify_io_error_code(&err)
             )
         })?;
+        if is_blocked_pickle_path(&canonical_path) {
+            return Err(format!(
+                "[{ARKHE_UNSAFE_MODEL_FORMAT}] formato de modelo bloqueado (fail-closed): {display_fallback} (.pkl/.pickle não são permitidos)"
+            ));
+        }
 
         let metadata = std::fs::metadata(&canonical_path).map_err(|err| {
             format!(
@@ -1020,6 +1041,24 @@ mod tests {
             "erro inesperado: {erro}"
         );
 
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+    }
+
+    #[test]
+    fn aprovar_caminho_rejeita_modelos_pickle_fail_closed() {
+        let registry = ApprovedModelRegistry::default();
+        let raiz = raiz_temporaria("pickle-bloqueado");
+        for nome in ["modelo.pkl", "checkpoint.PICKLE"] {
+            let caminho = raiz.join(nome);
+            std::fs::write(&caminho, b"fake-pickle-bytes").expect("escrever fixture pickle");
+            let erro = registry
+                .approve_path(&caminho)
+                .expect_err("arquivo .pkl/.pickle deve ser rejeitado fail-closed");
+            assert!(
+                erro.contains("[ARKHE_UNSAFE_MODEL_FORMAT]"),
+                "erro inesperado para {nome}: {erro}"
+            );
+        }
         std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }
 }

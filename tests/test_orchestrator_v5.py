@@ -753,6 +753,14 @@ class TestCathedralOrchestratorV5:
         r = o.load_model("nonexistent.gguf")
         assert r["status"] == "ERROR"
 
+    def test_load_model_blocks_pickle_extensions_fail_closed(self):
+        o = CathedralOrchestratorV5()
+        for name in ("unsafe.pkl", "unsafe.PICKLE"):
+            res = o.load_model(name, model_sha256="a" * 64)
+            assert res["status"] == "ERROR"
+            assert res["reason"] == "unsafe_pickle_format_blocked"
+            assert "FAIL_CLOSED:" in res["error"]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # FULL ORCHESTRATOR CYCLE WITH KLEROS TRIGGER

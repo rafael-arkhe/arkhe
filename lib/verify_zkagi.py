@@ -89,9 +89,14 @@ class TensorCommitmentVerifier:
 
 
 def _load_checkpoint_state(model_path: str) -> dict[str, torch.Tensor]:
-    """Load a model state_dict safely (preferring .safetensors, enforcing weights_only=True)."""
+    """Load a model state_dict safely (preferring .safetensors, blocking .pkl/.pickle fail-closed)."""
     path_str = os.fspath(model_path)
-    if str(path_str).lower().endswith(".safetensors"):
+    lower_path = str(path_str).lower()
+    if lower_path.endswith((".pkl", ".pickle")):
+        raise ValueError(
+            f"FAIL_CLOSED: formato pickle bloqueado (.pkl/.pickle não permitido): {path_str}"
+        )
+    if lower_path.endswith(".safetensors"):
         try:
             from safetensors.torch import load_file
         except ImportError as exc:

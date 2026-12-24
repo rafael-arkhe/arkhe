@@ -1,17 +1,24 @@
 #!/usr/bin/env node
 /**
- * Coleta artefatos de empacotamento Tauri (`.apk`, `.msi`, `.exe`), gera
- * `SHA256SUMS` (formato compatível com `sha256sum --check --strict`) e
- * `SHA256SUMS.json`, e verifica a integridade desses artefatos em modo fail-closed.
+ * Coleta artefatos de empacotamento unificado de Web UI (`.tar.gz`) e
+ * Desktop/Mobile Tauri (`.msi`, `.exe`, `.deb`, `.AppImage`, `.apk`), gera
+ * `SHA256SUMS` (compatível com `sha256sum --check --strict`) e o manifesto
+ * unificado `SHA256SUMS.json`, verifica integridade em modo fail-closed e
+ * executa smoke test automatizado da Web UI buildada, alvos Tauri e manifesto.
  *
- * Usa apenas módulos nativos do Node (`node:crypto`, `node:fs`, `node:path`)
- * para execução portável em Linux, macOS e Windows.
+ * Usa apenas módulos nativos do Node (`node:child_process`, `node:crypto`,
+ * `node:fs`, `node:path`) para execução portável em Linux, macOS e Windows.
  *
  * Uso:
- *   node scripts/package-installers.mjs [--input-dir <dir>]... [--out-dir <dir>]
- *     [--require-extensions .msi,.exe]
- *   node scripts/package-installers.mjs --verify <dir> [--require-extensions .apk]
+ *   node scripts/package-installers.mjs [--input-dir <dir>]... [--web-ui-dir <dir>]
+ *     [--out-dir <dir>] [--require-targets msi,exe,deb,appimage,apk,web-ui]
+ *     [--require-extensions .msi,.exe,.deb,.appimage,.apk,.tar.gz]
+ *   node scripts/package-installers.mjs --verify <dir>
+ *     [--require-targets ...] [--require-extensions ...]
+ *   node scripts/package-installers.mjs --smoke --manifest-dir <dir>
+ *     [--web-ui-dir <dir>] [--require-targets ...]
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -24,15 +31,36 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
+import {
+  classifyReleaseArtifact,
+  getNormalizedExtension,
+  normalizeRequiredTargets,
+  RELEASE_MANIFEST_SCHEMA_VERSION,
+  RELEASE_TARGETS,
+  SUPPORTED_EXTENSIONS,
+  TARGET_SPECS,
+  validateUnifiedReleaseManifest,
+  WEB_UI_ARCHIVE_PREFIX,
+} from './release-manifest-contract.mjs';
+
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
 const TAURI_CONF_PATH = path.join(UI_ROOT, 'src-tauri', 'tauri.conf.json');
 
-export const SUPPORTED_EXTENSIONS = new Set(['.apk', '.msi', '.exe']);
+export {
+  classifyReleaseArtifact,
+  RELEASE_MANIFEST_SCHEMA_VERSION,
+  RELEASE_TARGETS,
+  SUPPORTED_EXTENSIONS,
+  TARGET_SPECS,
+  validateUnifiedReleaseManifest,
+};
 
 const DEFAULT_INPUT_DIRS = [
   path.join(UI_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'msi'),
   path.join(UI_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'nsis'),
+  path.join(UI_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'deb'),
+  path.join(UI_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'appimage'),
   path.join(
     UI_ROOT,
     'src-tauri',
@@ -59,17 +87,7 @@ export function sha256FileHex(filePath) {
 }
 
 export function classifyArtifact(fileName) {
-  const ext = path.extname(fileName).toLowerCase();
-  if (ext === '.apk') {
-    return { platform: 'android', kind: 'apk', extension: '.apk' };
-  }
-  if (ext === '.msi') {
-    return { platform: 'windows', kind: 'wix-msi', extension: '.msi' };
-  }
-  if (ext === '.exe') {
-    return { platform: 'windows', kind: 'nsis-exe', extension: '.exe' };
-  }
-  return null;
+  return classifyReleaseArtifact(fileName);
 }
 
 export function discoverInstallers(inputDirs) {
@@ -89,8 +107,7 @@ export function discoverInstallers(inputDirs) {
         if (entry.isDirectory()) {
           stack.push(fullPath);
         } else if (entry.isFile()) {
-          const ext = path.extname(entry.name).toLowerCase();
-          if (SUPPORTED_EXTENSIONS.has(ext)) {
+          if (classifyReleaseArtifact(entry.name) !== null) {
             found.push(fullPath);
           }
         }
@@ -116,20 +133,114 @@ export function loadTauriMetadata(tauriConfPath = TAURI_CONF_PATH) {
   };
 }
 
+/**
+ * Verifica que o diretório de build da Web UI (`dist-app/`) contém uma
+ * entrega válida, não vazia, com `index.html` (`pt-BR`) e assets JS/CSS.
+ */
+export function validateWebUiBuildDir(webUiDir) {
+  if (!existsSync(webUiDir) || !statSync(webUiDir).isDirectory()) {
+    throw new Error(`Diretório da Web UI buildada ausente ou inválido: ${webUiDir}`);
+  }
+
+  const indexPath = path.join(webUiDir, 'index.html');
+  if (!existsSync(indexPath) || !statSync(indexPath).isFile()) {
+    throw new Error(`Entrypoint index.html ausente na Web UI buildada: ${indexPath}`);
+  }
+
+  const indexHtml = readFileSync(indexPath, 'utf8');
+  if (indexHtml.trim().length === 0) {
+    throw new Error(`Entrypoint index.html vazio na Web UI buildada: ${indexPath}`);
+  }
+  if (!/<html\b[^>]*\blang=["']pt-BR["']/i.test(indexHtml)) {
+    throw new Error('Web UI buildada deve declarar <html lang="pt-BR"> em index.html.');
+  }
+
+  const allFiles = [];
+  const stack = [webUiDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        const size = statSync(fullPath).size;
+        if (size === 0) {
+          throw new Error(`Asset vazio detectado na Web UI buildada: ${fullPath}`);
+        }
+        allFiles.push(path.relative(webUiDir, fullPath));
+      }
+    }
+  }
+
+  const hasJs = allFiles.some((file) => /\.(?:m?js)$/i.test(file));
+  const hasCss = allFiles.some((file) => /\.css$/i.test(file));
+  if (!hasJs) {
+    throw new Error(`Web UI buildada em ${webUiDir} não contém assets JavaScript.`);
+  }
+  if (!hasCss) {
+    throw new Error(`Web UI buildada em ${webUiDir} não contém assets CSS.`);
+  }
+
+  return {
+    webUiDir,
+    entrypoint: 'index.html',
+    fileCount: allFiles.length,
+    files: allFiles.sort(),
+  };
+}
+
+/**
+ * Empacota o diretório buildado da Web UI (`dist-app/`) em um arquivo `.tar.gz`
+ * determinístico nomeado `arkhe-web-ui-<version>.tar.gz`.
+ */
+export function packageWebUiBundle({ webUiDir, outDir, version }) {
+  const summary = validateWebUiBuildDir(webUiDir);
+  mkdirSync(outDir, { recursive: true });
+  const archiveName = `${WEB_UI_ARCHIVE_PREFIX}${version}.tar.gz`;
+  const archivePath = path.join(outDir, archiveName);
+
+  execFileSync('tar', ['-czf', archivePath, '-C', webUiDir, '.'], {
+    stdio: 'pipe',
+  });
+
+  if (!existsSync(archivePath) || statSync(archivePath).size === 0) {
+    throw new Error(`Falha ao gerar pacote da Web UI: ${archivePath}`);
+  }
+
+  return { archiveName, archivePath, summary };
+}
+
 export function collectAndManifest({
-  inputDirs,
+  inputDirs = [],
+  webUiDir = null,
   outDir,
   requireExtensions = [],
+  requireTargets = [],
   tauriConfPath = TAURI_CONF_PATH,
 }) {
+  const tauriMeta = loadTauriMetadata(tauriConfPath);
   const files = discoverInstallers(inputDirs);
+
+  mkdirSync(outDir, { recursive: true });
+  if (webUiDir) {
+    const { archivePath } = packageWebUiBundle({
+      webUiDir,
+      outDir,
+      version: tauriMeta.version,
+    });
+    files.push(archivePath);
+  }
+
   if (files.length === 0) {
     throw new Error(
-      `Nenhum instalador (.apk, .msi, .exe) encontrado nos diretórios: ${inputDirs.join(', ')}`,
+      `Nenhum artefato instalável (.msi, .exe, .deb, .AppImage, .apk ou ${WEB_UI_ARCHIVE_PREFIX}*.tar.gz) encontrado nos diretórios: ${inputDirs.join(', ')}`,
     );
   }
 
-  mkdirSync(outDir, { recursive: true });
   const seenNames = new Set();
   const artifacts = [];
 
@@ -145,7 +256,10 @@ export function collectAndManifest({
       copyFileSync(srcPath, destPath);
     }
 
-    const meta = classifyArtifact(fileName);
+    const meta = classifyReleaseArtifact(fileName);
+    if (!meta) {
+      throw new Error(`Artefato não suportado pelo contrato de release: ${fileName}`);
+    }
     const bytes = statSync(destPath).size;
     if (bytes === 0) {
       throw new Error(`Artefato vazio detectado: ${fileName}`);
@@ -153,6 +267,7 @@ export function collectAndManifest({
 
     artifacts.push({
       file: fileName,
+      target: meta.target,
       platform: meta.platform,
       kind: meta.kind,
       extension: meta.extension,
@@ -173,14 +288,17 @@ export function collectAndManifest({
     }
   }
 
-  const tauriMeta = loadTauriMetadata(tauriConfPath);
+  const targets = [...new Set(artifacts.map((a) => a.target))].sort();
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION,
     productName: tauriMeta.productName,
     version: tauriMeta.version,
     identifier: tauriMeta.identifier,
+    targets,
     artifacts,
   };
+
+  validateUnifiedReleaseManifest(manifest, requireTargets);
 
   const jsonPath = path.join(outDir, 'SHA256SUMS.json');
   writeFileSync(jsonPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -193,7 +311,7 @@ export function collectAndManifest({
   return { manifest, jsonPath, sumsPath };
 }
 
-export function verifyManifestDir(targetDir, requireExtensions = []) {
+export function verifyManifestDir(targetDir, requireExtensions = [], requireTargets = []) {
   const jsonPath = path.join(targetDir, 'SHA256SUMS.json');
   const sumsPath = path.join(targetDir, 'SHA256SUMS');
 
@@ -205,9 +323,7 @@ export function verifyManifestDir(targetDir, requireExtensions = []) {
   }
 
   const manifest = JSON.parse(readFileSync(jsonPath, 'utf8'));
-  if (!Array.isArray(manifest.artifacts) || manifest.artifacts.length === 0) {
-    throw new Error('SHA256SUMS.json não contém artefatos.');
-  }
+  validateUnifiedReleaseManifest(manifest, requireTargets);
 
   const presentExtensions = new Set();
   const expectedByFile = new Map();
@@ -229,7 +345,7 @@ export function verifyManifestDir(targetDir, requireExtensions = []) {
         `SHA-256 divergente para ${entry.file}: esperado ${entry.sha256}, obtido ${actualSha}`,
       );
     }
-    presentExtensions.add(path.extname(entry.file).toLowerCase());
+    presentExtensions.add(getNormalizedExtension(entry.file));
     expectedByFile.set(entry.file, entry.sha256);
   }
   expectedByFile.set('SHA256SUMS.json', sha256FileHex(jsonPath));
@@ -266,11 +382,81 @@ export function verifyManifestDir(targetDir, requireExtensions = []) {
   return manifest;
 }
 
+/**
+ * Verifica que `tauri.conf.json` declara todos os alvos de empacotamento
+ * desktop/mobile esperados (Windows `msi`/`nsis`, Linux `deb`/`appimage` e Android).
+ */
+export function verifyTauriPackagingTargets(tauriConfPath = TAURI_CONF_PATH) {
+  if (!existsSync(tauriConfPath)) {
+    throw new Error(`tauri.conf.json ausente: ${tauriConfPath}`);
+  }
+  const conf = JSON.parse(readFileSync(tauriConfPath, 'utf8'));
+  const bundle = conf.bundle ?? {};
+  const targets = Array.isArray(bundle.targets) ? bundle.targets : [];
+
+  for (const requiredBundleTarget of ['msi', 'nsis', 'deb', 'appimage']) {
+    if (!targets.includes(requiredBundleTarget)) {
+      throw new Error(`Alvo Tauri obrigatório ausente em bundle.targets: ${requiredBundleTarget}`);
+    }
+  }
+  if (!bundle.windows?.wix || !bundle.windows?.nsis) {
+    throw new Error('Configuração bundle.windows (wix/nsis) incompleta em tauri.conf.json.');
+  }
+  if (!bundle.linux?.deb || !bundle.linux?.appimage) {
+    throw new Error('Configuração bundle.linux (deb/appimage) incompleta em tauri.conf.json.');
+  }
+  if (!bundle.android?.minSdkVersion) {
+    throw new Error('Configuração bundle.android incompleta em tauri.conf.json.');
+  }
+
+  return {
+    version: conf.version,
+    targets,
+  };
+}
+
+/**
+ * Smoke test automatizado de release unificada:
+ * 1. Valida a Web UI buildada (`dist-app/`) quando `webUiDir` for informado;
+ * 2. Valida os alvos de empacotamento em `tauri.conf.json`;
+ * 3. Valida a integridade SHA-256 e cobertura de alvos do manifesto unificado.
+ */
+export function runReleaseSmokeTest({
+  webUiDir = null,
+  manifestDir,
+  tauriConfPath = TAURI_CONF_PATH,
+  requireTargets = RELEASE_TARGETS,
+  requireExtensions = [],
+}) {
+  const webUiSummary = webUiDir ? validateWebUiBuildDir(webUiDir) : null;
+  const tauriSummary = verifyTauriPackagingTargets(tauriConfPath);
+  const normalizedTargets = normalizeRequiredTargets(requireTargets);
+  const manifest = verifyManifestDir(manifestDir, requireExtensions, normalizedTargets);
+
+  return {
+    ok: true,
+    webUi: webUiSummary,
+    tauri: tauriSummary,
+    manifest,
+  };
+}
+
+function parseCsvArg(value) {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function parseArgs(argv) {
   const inputDirs = [];
+  let webUiDir = null;
   let outDir = path.join(UI_ROOT, 'dist-installers');
   let verifyDir = null;
+  let smokeMode = false;
+  let manifestDir = null;
   let requireExtensions = [];
+  let requireTargets = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -280,6 +466,12 @@ function parseArgs(argv) {
         fail('Faltou valor para --input-dir.');
       }
       inputDirs.push(path.resolve(value));
+    } else if (arg === '--web-ui-dir') {
+      const value = argv[++i];
+      if (!value) {
+        fail('Faltou valor para --web-ui-dir.');
+      }
+      webUiDir = path.resolve(value);
     } else if (arg === '--out-dir') {
       const value = argv[++i];
       if (!value) {
@@ -292,21 +484,33 @@ function parseArgs(argv) {
         fail('Faltou valor para --verify.');
       }
       verifyDir = path.resolve(value);
+    } else if (arg === '--smoke') {
+      smokeMode = true;
+    } else if (arg === '--manifest-dir') {
+      const value = argv[++i];
+      if (!value) {
+        fail('Faltou valor para --manifest-dir.');
+      }
+      manifestDir = path.resolve(value);
     } else if (arg === '--require-extensions') {
       const value = argv[++i];
       if (!value) {
         fail('Faltou valor para --require-extensions.');
       }
-      requireExtensions = value
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean);
+      requireExtensions = parseCsvArg(value);
+    } else if (arg === '--require-targets') {
+      const value = argv[++i];
+      if (!value) {
+        fail('Faltou valor para --require-targets.');
+      }
+      requireTargets = parseCsvArg(value);
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         [
           'Uso:',
-          '  node scripts/package-installers.mjs [--input-dir <dir>]... [--out-dir <dir>] [--require-extensions .msi,.exe]',
-          '  node scripts/package-installers.mjs --verify <dir> [--require-extensions .apk]',
+          '  node scripts/package-installers.mjs [--input-dir <dir>]... [--web-ui-dir <dir>] [--out-dir <dir>] [--require-targets ...] [--require-extensions ...]',
+          '  node scripts/package-installers.mjs --verify <dir> [--require-targets ...] [--require-extensions ...]',
+          '  node scripts/package-installers.mjs --smoke --manifest-dir <dir> [--web-ui-dir <dir>] [--require-targets ...]',
         ].join('\n'),
       );
       process.exit(0);
@@ -316,18 +520,40 @@ function parseArgs(argv) {
   }
 
   return {
-    inputDirs: inputDirs.length > 0 ? inputDirs : DEFAULT_INPUT_DIRS,
+    inputDirs: inputDirs.length > 0 ? inputDirs : webUiDir ? [] : DEFAULT_INPUT_DIRS,
+    webUiDir,
     outDir,
     verifyDir,
+    smokeMode,
+    manifestDir,
     requireExtensions,
+    requireTargets,
   };
 }
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
   try {
+    if (args.smokeMode) {
+      const targetManifestDir = args.manifestDir ?? args.verifyDir ?? args.outDir;
+      const result = runReleaseSmokeTest({
+        webUiDir: args.webUiDir,
+        manifestDir: targetManifestDir,
+        requireTargets: args.requireTargets.length > 0 ? args.requireTargets : RELEASE_TARGETS,
+        requireExtensions: args.requireExtensions,
+      });
+      console.log(
+        `[package:installers] Smoke test OK (${result.manifest.artifacts.length} artefato(s), alvos: ${result.manifest.targets.join(', ')}).`,
+      );
+      return;
+    }
+
     if (args.verifyDir) {
-      const manifest = verifyManifestDir(args.verifyDir, args.requireExtensions);
+      const manifest = verifyManifestDir(
+        args.verifyDir,
+        args.requireExtensions,
+        args.requireTargets,
+      );
       console.log(
         `[package:installers] Verificação OK (${manifest.artifacts.length} artefato(s) em ${args.verifyDir}).`,
       );
@@ -336,11 +562,13 @@ function main() {
 
     const { manifest, jsonPath, sumsPath } = collectAndManifest({
       inputDirs: args.inputDirs,
+      webUiDir: args.webUiDir,
       outDir: args.outDir,
       requireExtensions: args.requireExtensions,
+      requireTargets: args.requireTargets,
     });
     console.log(
-      `[package:installers] ${manifest.artifacts.length} artefato(s) coletado(s) em ${args.outDir}.`,
+      `[package:installers] ${manifest.artifacts.length} artefato(s) coletado(s) em ${args.outDir} (alvos: ${manifest.targets.join(', ')}).`,
     );
     console.log(`[package:installers] Manifesto JSON: ${jsonPath}`);
     console.log(`[package:installers] Checksums: ${sumsPath}`);

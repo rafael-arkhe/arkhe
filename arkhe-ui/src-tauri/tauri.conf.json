@@ -78,6 +78,19 @@
         "startMenuFolder": "Arkhe"
       }
     },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ],
+        "section": "utils",
+        "priority": "optional"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
     "android": {
       "minSdkVersion": 24,
       "versionCode": 2003,

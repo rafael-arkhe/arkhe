@@ -1172,6 +1172,12 @@ class CathedralOrchestratorV5_1:
     ) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
+        if str(model_path).lower().endswith((".pkl", ".pickle")):
+            return {
+                "status": "ERROR",
+                "error": f"FAIL_CLOSED: formato pickle bloqueado (.pkl/.pickle não permitido): {model_path}",
+                "reason": "unsafe_pickle_format_blocked",
+            }
         try:
             verified_model_sha256 = _verify_file_sha256(
                 model_path, model_sha256, label="model_sha256"

@@ -451,6 +451,23 @@ class TestLoRAFineTuner1098:
         o.load_model(str(gguf_file), model_sha256=valid_sha256)
         assert opened == [str(gguf_file)]
 
+    def test_orchestrator_load_model_blocks_pickle_extensions_fail_closed(
+        self, tmp_path, monkeypatch
+    ):
+        """load_model() bloqueia .pkl/.pickle fail-closed antes de ler ou abrir o arquivo."""
+        o = CathedralOrchestratorV5_1()
+        opened: list[str] = []
+        monkeypatch.setattr(o.gguf, "open", lambda path: opened.append(path) or False)
+
+        for name in ("weights.pkl", "checkpoint.PICKLE"):
+            bad_file = tmp_path / name
+            bad_file.write_bytes(b"fake-pickle-data")
+            res = o.load_model(str(bad_file), model_sha256="a" * 64)
+            assert res["status"] == "ERROR"
+            assert res["reason"] == "unsafe_pickle_format_blocked"
+            assert "FAIL_CLOSED:" in res["error"]
+        assert opened == []
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5.1

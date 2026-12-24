@@ -1299,6 +1299,12 @@ class CathedralOrchestratorV5:
 
     def load_model(self, model_path, *, model_sha256: str | None = None):
         print(f"\n[OrchestratorV5.0] Carregando: {model_path}")
+        if str(model_path).lower().endswith((".pkl", ".pickle")):
+            return {
+                "status": "ERROR",
+                "error": f"FAIL_CLOSED: formato pickle bloqueado (.pkl/.pickle não permitido): {model_path}",
+                "reason": "unsafe_pickle_format_blocked",
+            }
         expected = (model_sha256 or "").strip().lower()
         if expected.startswith("0x"):
             expected = expected[2:]

@@ -4,49 +4,91 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { collectAndManifest, sha256FileHex, verifyManifestDir } from './package-installers.mjs';
+import {
+  collectAndManifest,
+  RELEASE_MANIFEST_SCHEMA_VERSION,
+  RELEASE_TARGETS,
+  runReleaseSmokeTest,
+  sha256FileHex,
+  verifyManifestDir,
+} from './package-installers.mjs';
+import { validateUnifiedReleaseManifest } from './release-manifest-contract.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(UI_ROOT, '..');
 
-test('coleta artefatos .apk, .msi e .exe, gera SHA256SUMS/SHA256SUMS.json e valida integridade', () => {
+function createFixtureWebUiDir(baseDir) {
+  const webUiDir = path.join(baseDir, 'dist-app-fixture');
+  const assetsDir = path.join(webUiDir, 'assets');
+  mkdirSync(assetsDir, { recursive: true });
+  writeFileSync(
+    path.join(webUiDir, 'index.html'),
+    '<!doctype html><html lang="pt-BR"><head><title>Arkhe UI</title></head><body><div id="root"></div></body></html>\n',
+    'utf8',
+  );
+  writeFileSync(path.join(assetsDir, 'index-fixture.js'), 'export const arkheReady = true;\n');
+  writeFileSync(path.join(assetsDir, 'index-fixture.css'), 'body { color: #111; }\n');
+  return webUiDir;
+}
+
+test('coleta artefatos Web UI, Windows, Linux e Android, gera SHA256SUMS/SHA256SUMS.json e valida integridade', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-test-'));
   try {
     const msiPath = path.join(root, 'Arkhe_0.2.3_x64_pt-BR.msi');
     const exePath = path.join(root, 'Arkhe_0.2.3_x64-setup.exe');
+    const debPath = path.join(root, 'Arkhe_0.2.3_amd64.deb');
+    const appImagePath = path.join(root, 'Arkhe_0.2.3_amd64.AppImage');
     const apkPath = path.join(root, 'app-universal-release.apk');
+    const webUiDir = createFixtureWebUiDir(root);
     const destDir = path.join(root, 'dist');
 
     writeFileSync(path.join(root, 'ignored.txt'), 'ignorar');
     writeFileSync(msiPath, Buffer.from('fake-msi-payload'));
     writeFileSync(exePath, Buffer.from('fake-nsis-payload'));
+    writeFileSync(debPath, Buffer.from('fake-deb-payload'));
+    writeFileSync(appImagePath, Buffer.from('fake-appimage-payload'));
     writeFileSync(apkPath, Buffer.from('fake-apk-payload'));
 
     const { manifest, jsonPath, sumsPath } = collectAndManifest({
       inputDirs: [root],
+      webUiDir,
       outDir: destDir,
-      requireExtensions: ['.msi', '.exe', '.apk'],
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
     });
 
-    assert.equal(manifest.schemaVersion, 1);
+    assert.equal(manifest.schemaVersion, RELEASE_MANIFEST_SCHEMA_VERSION);
     assert.equal(manifest.productName, 'Arkhe');
     assert.equal(manifest.identifier, 'org.arkhe-os.arkhe');
-    assert.equal(manifest.artifacts.length, 3);
+    assert.equal(manifest.artifacts.length, 6);
+    assert.deepEqual(manifest.targets, [...RELEASE_TARGETS].sort());
     assert.ok(existsSync(jsonPath));
     assert.ok(existsSync(sumsPath));
 
-    const verified = verifyManifestDir(destDir, ['.msi', '.exe', '.apk']);
-    assert.equal(verified.artifacts.length, 3);
+    const verified = verifyManifestDir(
+      destDir,
+      ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+      RELEASE_TARGETS,
+    );
+    assert.equal(verified.artifacts.length, 6);
     assert.equal(
-      verified.artifacts.find((a) => a.extension === '.apk')?.sha256,
+      verified.artifacts.find((a) => a.target === 'apk')?.sha256,
       sha256FileHex(apkPath),
+    );
+    assert.equal(
+      verified.artifacts.find((a) => a.target === 'deb')?.sha256,
+      sha256FileHex(debPath),
+    );
+    assert.equal(
+      verified.artifacts.find((a) => a.target === 'appimage')?.sha256,
+      sha256FileHex(appImagePath),
     );
 
     // Corromper um arquivo deve falhar fechado na verificação
     writeFileSync(path.join(destDir, 'app-universal-release.apk'), Buffer.from('corrupted'));
     assert.throws(
-      () => verifyManifestDir(destDir, ['.apk']),
+      () => verifyManifestDir(destDir, ['.apk'], ['apk']),
       /SHA-256 divergente|Tamanho divergente/,
     );
   } finally {
@@ -78,64 +120,227 @@ test('package.json declara todos os scripts de empacotamento Tauri esperados', (
 
   assert.equal(scripts['tauri:build'], 'tauri build');
   assert.equal(scripts['tauri:build:windows'], 'tauri build --bundles msi,nsis');
+  assert.equal(scripts['tauri:build:linux'], 'tauri build --bundles deb,appimage');
   assert.equal(scripts['tauri:android:init'], 'tauri android init');
   assert.equal(scripts['tauri:android:build'], 'tauri android build --apk');
   assert.equal(scripts['package:installers'], 'node scripts/package-installers.mjs');
 });
 
-test('consolida artefatos de diretórios Windows e Android distintos ignorando manifestos parciais', () => {
+test('consolida artefatos de Web UI, Windows, Linux e Android distintos ignorando manifestos parciais', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-multi-'));
   try {
+    const webDir = path.join(root, 'web-ui');
     const winDir = path.join(root, 'windows');
+    const linuxDir = path.join(root, 'linux');
     const androidDir = path.join(root, 'android');
     const releaseDir = path.join(root, 'release');
 
+    const webUiBuild = createFixtureWebUiDir(root);
+    collectAndManifest({
+      inputDirs: [],
+      webUiDir: webUiBuild,
+      outDir: webDir,
+      requireTargets: ['web-ui'],
+      requireExtensions: ['.tar.gz'],
+    });
+
     const winSrc = path.join(root, 'src-win');
-    const androidSrc = path.join(root, 'src-android');
     mkdirSync(winSrc, { recursive: true });
     writeFileSync(path.join(winSrc, 'Arkhe_0.2.3_x64_pt-BR.msi'), Buffer.from('fake-msi-payload'));
     writeFileSync(path.join(winSrc, 'Arkhe_0.2.3_x64-setup.exe'), Buffer.from('fake-nsis-payload'));
     collectAndManifest({
       inputDirs: [winSrc],
       outDir: winDir,
+      requireTargets: ['msi', 'exe'],
       requireExtensions: ['.msi', '.exe'],
     });
 
+    const linuxSrc = path.join(root, 'src-linux');
+    mkdirSync(linuxSrc, { recursive: true });
+    writeFileSync(path.join(linuxSrc, 'Arkhe_0.2.3_amd64.deb'), Buffer.from('fake-deb-payload'));
+    writeFileSync(
+      path.join(linuxSrc, 'Arkhe_0.2.3_amd64.AppImage'),
+      Buffer.from('fake-appimage-payload'),
+    );
+    collectAndManifest({
+      inputDirs: [linuxSrc],
+      outDir: linuxDir,
+      requireTargets: ['deb', 'appimage'],
+      requireExtensions: ['.deb', '.appimage'],
+    });
+
+    const androidSrc = path.join(root, 'src-android');
     mkdirSync(androidSrc, { recursive: true });
     writeFileSync(path.join(androidSrc, 'app-universal-release.apk'), Buffer.from('fake-apk'));
     collectAndManifest({
       inputDirs: [androidSrc],
       outDir: androidDir,
+      requireTargets: ['apk'],
       requireExtensions: ['.apk'],
     });
 
     const { manifest } = collectAndManifest({
-      inputDirs: [winDir, androidDir],
+      inputDirs: [webDir, winDir, linuxDir, androidDir],
       outDir: releaseDir,
-      requireExtensions: ['.msi', '.exe', '.apk'],
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
     });
 
-    assert.equal(manifest.artifacts.length, 3);
-    const verified = verifyManifestDir(releaseDir, ['.msi', '.exe', '.apk']);
-    assert.deepEqual(verified.artifacts.map((item) => item.extension).sort(), [
-      '.apk',
-      '.exe',
-      '.msi',
+    assert.equal(manifest.artifacts.length, 6);
+    const verified = verifyManifestDir(
+      releaseDir,
+      ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+      RELEASE_TARGETS,
+    );
+    assert.deepEqual(verified.artifacts.map((item) => item.target).sort(), [
+      'apk',
+      'appimage',
+      'deb',
+      'exe',
+      'msi',
+      'web-ui',
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('workflow arkhe-ui-packaging.yml declara jobs Windows, Android, consolidação de manifesto e guardrails', () => {
+test('consumidor: falha fechado se qualquer target unificado (msi, exe, deb, appimage, apk, web-ui) ou verificacao SHA-256 do manifesto for removida', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-consumer-'));
+  try {
+    const srcDir = path.join(root, 'src');
+    mkdirSync(srcDir, { recursive: true });
+    const webUiDir = createFixtureWebUiDir(root);
+
+    const fixtureFiles = {
+      msi: 'Arkhe_0.2.3_x64_pt-BR.msi',
+      exe: 'Arkhe_0.2.3_x64-setup.exe',
+      deb: 'Arkhe_0.2.3_amd64.deb',
+      appimage: 'Arkhe_0.2.3_amd64.AppImage',
+      apk: 'app-universal-release.apk',
+    };
+    for (const [target, fileName] of Object.entries(fixtureFiles)) {
+      writeFileSync(path.join(srcDir, fileName), Buffer.from(`payload-${target}-valid`));
+    }
+
+    const releaseDir = path.join(root, 'release');
+    const { manifest, jsonPath, sumsPath } = collectAndManifest({
+      inputDirs: [srcDir],
+      webUiDir,
+      outDir: releaseDir,
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+    });
+
+    // 1. Contrato completo passa no smoke test integrado
+    const smoke = runReleaseSmokeTest({
+      webUiDir,
+      manifestDir: releaseDir,
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+    });
+    assert.equal(smoke.ok, true);
+    assert.deepEqual(smoke.manifest.targets, [...RELEASE_TARGETS].sort());
+
+    // 2. Remover QUALQUER um dos 6 alvos canônicos deve falhar fechado
+    for (const omittedTarget of RELEASE_TARGETS) {
+      const partialManifest = {
+        ...manifest,
+        targets: manifest.targets.filter((target) => target !== omittedTarget),
+        artifacts: manifest.artifacts.filter((entry) => entry.target !== omittedTarget),
+      };
+      assert.throws(
+        () => validateUnifiedReleaseManifest(partialManifest, RELEASE_TARGETS),
+        new RegExp(`Alvo obrigatório ausente no manifesto: ${omittedTarget}`),
+        `remover alvo ${omittedTarget} deve falhar fechado`,
+      );
+    }
+
+    // 3. Adulteração de SHA-256 em SHA256SUMS.json deve falhar fechado
+    const originalJson = readFileSync(jsonPath, 'utf8');
+    const tamperedManifest = JSON.parse(originalJson);
+    const firstArtifact = tamperedManifest.artifacts[0];
+    const flippedPrefix = firstArtifact.sha256.startsWith('0') ? 'f' : '0';
+    firstArtifact.sha256 = `${flippedPrefix}${firstArtifact.sha256.slice(1)}`;
+    writeFileSync(jsonPath, `${JSON.stringify(tamperedManifest, null, 2)}\n`, 'utf8');
+    assert.throws(
+      () => verifyManifestDir(releaseDir, [], RELEASE_TARGETS),
+      /SHA-256 divergente/,
+      'adulteração de SHA-256 no manifesto deve falhar fechado',
+    );
+    writeFileSync(jsonPath, originalJson, 'utf8');
+
+    // 4. Remover SHA256SUMS deve falhar fechado
+    rmSync(sumsPath);
+    assert.throws(
+      () => verifyManifestDir(releaseDir, [], RELEASE_TARGETS),
+      /Arquivo de checksums ausente/,
+      'ausência de SHA256SUMS deve falhar fechado',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('smoke test automatizado valida Web UI buildada, alvos tauri.conf.json e integridade do manifesto unificado', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-smoke-'));
+  try {
+    const srcDir = path.join(root, 'src');
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_x64_pt-BR.msi'), Buffer.from('msi-bytes'));
+    writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_x64-setup.exe'), Buffer.from('exe-bytes'));
+    writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_amd64.deb'), Buffer.from('deb-bytes'));
+    writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_amd64.AppImage'), Buffer.from('appimage-bytes'));
+    writeFileSync(path.join(srcDir, 'app-universal-release.apk'), Buffer.from('apk-bytes'));
+
+    // Usa dist-app real se já estiver buildado; caso contrário usa fixture válida.
+    const realDistApp = path.join(UI_ROOT, 'dist-app');
+    const webUiDir = existsSync(path.join(realDistApp, 'index.html'))
+      ? realDistApp
+      : createFixtureWebUiDir(root);
+
+    const releaseDir = path.join(root, 'release');
+    collectAndManifest({
+      inputDirs: [srcDir],
+      webUiDir,
+      outDir: releaseDir,
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+    });
+
+    const result = runReleaseSmokeTest({
+      webUiDir,
+      manifestDir: releaseDir,
+      requireTargets: RELEASE_TARGETS,
+      requireExtensions: ['.msi', '.exe', '.deb', '.appimage', '.apk', '.tar.gz'],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.webUi?.entrypoint, 'index.html');
+    assert.ok((result.webUi?.fileCount ?? 0) >= 3);
+    assert.ok(result.tauri.targets.includes('deb'));
+    assert.ok(result.tauri.targets.includes('appimage'));
+    assert.equal(result.manifest.artifacts.length, 6);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('workflow arkhe-ui-packaging.yml declara jobs Web UI, Windows, Linux, Android, consolidacao de manifesto e guardrails', () => {
   const workflowPath = path.join(REPO_ROOT, '.github', 'workflows', 'arkhe-ui-packaging.yml');
   assert.ok(existsSync(workflowPath), 'workflow arkhe-ui-packaging.yml deve existir');
   const raw = readFileSync(workflowPath, 'utf8');
 
   assert.match(raw, /workflow_dispatch:/);
   assert.match(raw, /arkhe-ui-v\*/);
+  assert.match(raw, /package-web-ui:/);
+  assert.match(raw, /package-linux:/);
+  assert.match(raw, /package-windows:/);
+  assert.match(raw, /package-android:/);
   assert.match(raw, /runs-on:\s*windows-latest/);
+  assert.match(raw, /runs-on:\s*ubuntu-24\.04/);
   assert.match(raw, /runs-on:\s*ubuntu-latest/);
+  assert.match(raw, /npm run build:app/);
+  assert.match(raw, /tauri:build:linux/);
   assert.match(raw, /tauri:build:windows/);
   assert.match(raw, /tauri android init --ci/);
   assert.match(raw, /tauri android build --apk/);
@@ -149,13 +354,13 @@ test('workflow arkhe-ui-packaging.yml declara jobs Windows, Android, consolidaç
   const prepareBlock = raw.slice(prepareStart, publishStart);
   const publishBlock = raw.slice(publishStart);
 
+  assert.match(prepareBlock, /name:\s*arkhe-ui-installers-web-ui-\$\{\{\s*github\.sha\s*\}\}/);
   assert.match(prepareBlock, /name:\s*arkhe-ui-installers-windows-\$\{\{\s*github\.sha\s*\}\}/);
+  assert.match(prepareBlock, /name:\s*arkhe-ui-installers-linux-\$\{\{\s*github\.sha\s*\}\}/);
   assert.match(prepareBlock, /name:\s*arkhe-ui-installers-android-\$\{\{\s*github\.sha\s*\}\}/);
-  assert.match(prepareBlock, /--require-extensions\s+\.msi,\.exe,\.apk/);
-  assert.match(
-    prepareBlock,
-    /--verify\s+dist-installers\/release\s+--require-extensions\s+\.msi,\.exe,\.apk/,
-  );
+  assert.match(prepareBlock, /--require-targets\s+msi,exe,deb,appimage,apk,web-ui/);
+  assert.match(prepareBlock, /--require-extensions\s+\.msi,\.exe,\.deb,\.appimage,\.apk,\.tar\.gz/);
+  assert.match(prepareBlock, /--smoke/);
   assert.match(prepareBlock, /name:\s*arkhe-ui-installers-release-\$\{\{\s*github\.sha\s*\}\}/);
   assert.match(prepareBlock, /permissions:\s*\n\s+contents:\s*read/);
   assert.doesNotMatch(prepareBlock, /contents:\s*write/);
@@ -171,6 +376,8 @@ test('workflow arkhe-ui-ci.yml mantém gatilhos de tag WASM disjuntos entre publ
   const workflowPath = path.join(REPO_ROOT, '.github', 'workflows', 'arkhe-ui-ci.yml');
   assert.ok(existsSync(workflowPath), 'workflow arkhe-ui-ci.yml deve existir');
   const raw = readFileSync(workflowPath, 'utf8');
+
+  assert.match(raw, /node --test scripts\/package-installers\.test\.mjs/);
 
   const signedStart = raw.indexOf('  publish-wasm-release:');
   const chromaticStart = raw.indexOf('  chromatic:');

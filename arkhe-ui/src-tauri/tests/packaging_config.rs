@@ -98,6 +98,46 @@ fn tauri_conf_declara_windows_wix_e_nsis_validos() {
 }
 
 #[test]
+fn tauri_conf_declara_linux_deb_e_appimage_validos() {
+    let doc = read_json("tauri.conf.json");
+    let bundle = &doc["bundle"];
+
+    let targets: Vec<&str> = bundle["targets"]
+        .as_array()
+        .expect("bundle.targets deve ser uma lista explícita")
+        .iter()
+        .map(|v| v.as_str().expect("alvo de bundle deve ser string"))
+        .collect();
+    assert!(targets.contains(&"deb"), "bundle.targets deve conter deb");
+    assert!(
+        targets.contains(&"appimage"),
+        "bundle.targets deve conter appimage"
+    );
+
+    let linux = &bundle["linux"];
+    let deb = &linux["deb"];
+    let depends: Vec<&str> = deb["depends"]
+        .as_array()
+        .expect("bundle.linux.deb.depends deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("dependência deb deve ser string"))
+        .collect();
+    assert!(
+        depends.iter().any(|dep| dep.contains("libwebkit2gtk")),
+        "bundle.linux.deb.depends deve declarar libwebkit2gtk"
+    );
+    assert!(
+        depends.iter().any(|dep| dep.contains("libgtk-3")),
+        "bundle.linux.deb.depends deve declarar libgtk-3"
+    );
+    assert_eq!(deb["section"].as_str(), Some("utils"));
+    assert_eq!(deb["priority"].as_str(), Some("optional"));
+
+    let appimage = &linux["appimage"];
+    assert_eq!(appimage["bundleMediaFramework"].as_bool(), Some(false));
+}
+
+#[test]
 fn tauri_conf_declara_android_e_icones_existem_no_disco() {
     let doc = read_json("tauri.conf.json");
     let bundle = &doc["bundle"];
