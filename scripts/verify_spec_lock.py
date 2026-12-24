@@ -17,6 +17,39 @@ EXPECTED_SCHEMA_VERSION = "humanoid-spec-lock/v1"
 EXPECTED_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
 EXPECTED_CANONICAL_DOC = "docs/humanoid/architecture-spec-v1.md"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+ALLOWED_MANIFEST_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "spec_version",
+        "canonical_repository",
+        "document_path",
+        "document_sha256",
+        "sections",
+        "invariants",
+        "release_blockers",
+        "traceability_graph",
+    }
+)
+ALLOWED_TRACEABILITY_ENTRY_KEYS: frozenset[str] = frozenset(
+    {"crate", "test_file", "test_fn", "status"}
+)
+ALLOWED_SPEC_LOCK_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "spec_version",
+        "canonical_repository",
+        "canonical_document_path",
+        "canonical_manifest_path",
+        "document_sha256",
+        "aae_section_range",
+        "aae_section_sha256",
+    }
+)
+
+
+def load_strict_json(raw: str) -> Any:
+    """Contrato AACA/F0.1: parser JSON fail-closed sem NaN/Infinity e sem chaves duplicadas."""
+    raise NotImplementedError("Contrato AACA/F0.1 pendente de implementação")
 
 
 def _load_expected_digests(
