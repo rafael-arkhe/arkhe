@@ -333,6 +333,7 @@ impl SessionEvaluator {
             audit_rationale,
             judge_failed_closed,
             injection_tainted,
+            compositional_safety_verdict: TrajectorySafetyVerdict::Allow,
         }
     }
 

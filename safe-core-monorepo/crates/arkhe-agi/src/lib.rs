@@ -22,6 +22,7 @@ pub mod prompt_guard;
 pub mod reflection;
 pub mod session;
 pub mod trajectory;
+pub mod trajectory_safety;
 pub mod workflow;
 
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
@@ -63,6 +64,7 @@ pub use prompt_guard::{
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
+pub use trajectory_safety::{TrajectorySafetyGate, TrajectorySafetyVerdict};
 pub use workflow::{
     NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime,
     REFLECTION_DISABLED_DEFAULT_SCORE,
