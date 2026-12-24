@@ -4,14 +4,15 @@
 
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_federation_proto::{EvidenceAnchorServiceServer, FederationQuarantineServiceServer};
-use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
+use arkhe_federation_services::config::{
+    build_resilient_mtls_server, load_verifying_key_env, ServiceRuntimeConfig,
+};
 use arkhe_federation_services::{
     ArkheRuntimeFederationAdapter, EvidenceAnchorGrpcService, FederationQuarantineGrpcService,
     L10QuarantineState,
 };
 use ed25519_dalek::VerifyingKey;
 use std::sync::Arc;
-use tonic::transport::Server;
 
 fn load_trusted_hub_signers() -> Result<Vec<VerifyingKey>, String> {
     if let Ok(raw) = std::env::var("ARKHE_TRUSTED_HUB_KEYS_HEX") {
@@ -85,10 +86,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let svc = EvidenceAnchorGrpcService::try_new(
-        cfg.signing_key,
+        cfg.signing_key.clone(),
         trusted_hub_signers,
         min_quorum,
-        cfg.allowed_peers,
+        cfg.allowed_peers.clone(),
         client,
     )?
     .with_runtime_adapter(runtime_adapter)
@@ -103,9 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         quarantine_svc.is_some()
     );
 
-    Server::builder()
-        .tls_config(cfg.mtls.server_tls_config())?
-        .timeout(cfg.rpc_timeout)
+    build_resilient_mtls_server(&cfg)?
         .add_service(EvidenceAnchorServiceServer::new(svc))
         .add_optional_service(quarantine_svc)
         .serve(cfg.listen_addr)
