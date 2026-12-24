@@ -365,10 +365,9 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     registry.set_model_origin(Some(ModelExecutionOrigin::open_weight_unattested(
         "bitllm-open-weight-v1",
     )));
-    let err_no_tee = registry
-        .execute(&infra_call)
-        .await
-        .expect_err("modelo open-weight sem recibo TEE não pode executar ferramenta infraestrutural");
+    let err_no_tee = registry.execute(&infra_call).await.expect_err(
+        "modelo open-weight sem recibo TEE não pode executar ferramenta infraestrutural",
+    );
     assert!(
         matches!(
             err_no_tee,
@@ -425,7 +424,9 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     let infra_out = registry
         .execute_with_origin(&infra_call, &verified_origin)
         .await
-        .expect("modelo open-weight com recibo TEE verificado deve executar ferramenta infraestrutural");
+        .expect(
+            "modelo open-weight com recibo TEE verificado deve executar ferramenta infraestrutural",
+        );
     assert_eq!(infra_out, "executed:drain_cluster_node");
     assert_eq!(infra_hits.load(Ordering::SeqCst), 1);
 }

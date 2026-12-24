@@ -733,11 +733,45 @@ impl ToolRegistry {
     }
 
     fn verify_agency_threshold(
-        _tool_name: &str,
-        _threshold: AgencyThreshold,
-        _origin: Option<&ModelExecutionOrigin>,
+        tool_name: &str,
+        threshold: AgencyThreshold,
+        origin: Option<&ModelExecutionOrigin>,
     ) -> Result<(), ToolError> {
-        Ok(())
+        if threshold == AgencyThreshold::EpistemicAdvisory {
+            return Ok(());
+        }
+        let Some(origin) = origin else {
+            return Ok(());
+        };
+        if !origin.is_open_weight {
+            return Ok(());
+        }
+        match &origin.tee_receipt {
+            Some(att)
+                if att.dual_tee_verified
+                    && !att.mtace_root_id.trim().is_empty()
+                    && !att.h4_enclave_measurement.trim().is_empty()
+                    && !att.fs_enclave_measurement.trim().is_empty() =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(ToolError::AgencyThresholdDenied {
+                tool: tool_name.to_string(),
+                threshold,
+                reason: format!(
+                    "modelo open-weight `{}` sem recibo TEE dual verificado (dual_tee_verified=false ou medições ausentes)",
+                    origin.model_id
+                ),
+            }),
+            None => Err(ToolError::AgencyThresholdDenied {
+                tool: tool_name.to_string(),
+                threshold,
+                reason: format!(
+                    "modelo open-weight `{}` bloqueado em ferramenta infraestrutural sem recibo TEE verificado",
+                    origin.model_id
+                ),
+            }),
+        }
     }
 
     async fn execute_inner(
