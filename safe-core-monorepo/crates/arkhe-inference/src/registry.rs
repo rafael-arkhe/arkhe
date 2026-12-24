@@ -1,8 +1,57 @@
 use crate::error::InferenceError;
 use crate::InferenceResult;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::Path;
+
+const FORBIDDEN_PLACEHOLDERS: &[&str] = &[
+    "todo",
+    "tbd",
+    "n/a",
+    "placeholder",
+    "dummy",
+    "mock",
+    "changeme",
+];
+const TEE_QUOTE_PREFIXES: &[&str] = &["SGX:", "TDX:", "WAVS:"];
+const UNATTESTED_LOCAL_QUOTE: &str = "UNATTESTED_LOCAL";
+
+fn is_valid_non_zero_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && value.bytes().any(|b| b != b'0')
+}
+
+fn is_forbidden_placeholder(value: &str) -> bool {
+    let lower = value.trim().to_ascii_lowercase();
+    FORBIDDEN_PLACEHOLDERS.contains(&lower.as_str())
+}
+
+fn is_valid_tee_quote(raw: &str) -> bool {
+    let quote = raw.trim();
+    if quote.is_empty() || quote.eq_ignore_ascii_case(UNATTESTED_LOCAL_QUOTE) {
+        return false;
+    }
+    for prefix in TEE_QUOTE_PREFIXES {
+        if let Some(rest) = quote.strip_prefix(prefix) {
+            if rest.trim().len() >= 8 {
+                return true;
+            }
+        }
+    }
+    if let Some(hex_body) = quote
+        .strip_prefix("0x")
+        .or_else(|| quote.strip_prefix("0X"))
+    {
+        return hex_body.len() >= 64
+            && hex_body.len().is_multiple_of(2)
+            && hex_body.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    false
+}
 
 /// Limiar de agência que distingue saídas consultivas de efeitos executáveis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,17 +97,44 @@ pub struct OpenWeightBundleSpec {
 impl OpenWeightBundleSpec {
     /// Valida os campos de contrato (`provenance`, `integrity_hash` e `allowed_interface`).
     pub fn validate(&self) -> InferenceResult<()> {
+        let provenance = self.provenance.trim();
+        if provenance.is_empty() || is_forbidden_placeholder(provenance) {
+            return Err(InferenceError::IntegrityViolation(
+                "provenance do bundle open-weight ausente ou placeholder proibido".to_string(),
+            ));
+        }
+        if !is_valid_non_zero_sha256_hex(&self.integrity_hash) {
+            return Err(InferenceError::IntegrityViolation(
+                "integrity_hash deve ser SHA-256 hexadecimal minúsculo (64 chars) não nulo"
+                    .to_string(),
+            ));
+        }
         Ok(())
     }
 
     /// Verifica se o SHA-256 de `weights_bytes` corresponde ao `integrity_hash` declarado.
-    pub fn verify_weights_bytes(&self, _weights_bytes: &[u8]) -> InferenceResult<()> {
+    pub fn verify_weights_bytes(&self, weights_bytes: &[u8]) -> InferenceResult<()> {
+        self.validate()?;
+        let actual = hex::encode(Sha256::digest(weights_bytes));
+        if actual != self.integrity_hash {
+            return Err(InferenceError::IntegrityViolation(format!(
+                "divergência de integrity_hash: esperado {}, calculado {actual}",
+                self.integrity_hash
+            )));
+        }
         Ok(())
     }
 
     /// Lê o arquivo de pesos em `path` e valida seu SHA-256 contra `integrity_hash`.
-    pub fn verify_weights_file(&self, _path: &Path) -> InferenceResult<()> {
-        Ok(())
+    pub fn verify_weights_file(&self, path: &Path) -> InferenceResult<()> {
+        self.validate()?;
+        let bytes = std::fs::read(path).map_err(|err| {
+            InferenceError::LoadFailed(format!(
+                "falha ao ler arquivo de pesos '{}' para verificação de integridade: {err}",
+                path.display()
+            ))
+        })?;
+        self.verify_weights_bytes(&bytes)
     }
 }
 
@@ -75,7 +151,28 @@ pub struct AttestedEvidentiaryAnchoring {
 
 impl AttestedEvidentiaryAnchoring {
     /// Valida a cotação TEE e a vinculação criptográfica com `OpenWeightBundleSpec`.
-    pub fn validate_for_bundle(&self, _spec: &OpenWeightBundleSpec) -> InferenceResult<()> {
+    pub fn validate_for_bundle(&self, spec: &OpenWeightBundleSpec) -> InferenceResult<()> {
+        spec.validate()?;
+        if !is_valid_tee_quote(&self.tee_quote) {
+            return Err(InferenceError::InterfaceContainmentViolation(
+                "efeito executável exige cotação TEE atestada (SGX/TDX/WAVS); UNATTESTED_LOCAL é bloqueado"
+                    .to_string(),
+            ));
+        }
+        if !is_valid_non_zero_sha256_hex(&self.evidence_digest) {
+            return Err(InferenceError::InterfaceContainmentViolation(
+                "evidence_digest da ancoragem TEE deve ser SHA-256 hexadecimal não nulo"
+                    .to_string(),
+            ));
+        }
+        if !is_valid_non_zero_sha256_hex(&self.weights_integrity_hash)
+            || self.weights_integrity_hash != spec.integrity_hash
+        {
+            return Err(InferenceError::IntegrityViolation(format!(
+                "weights_integrity_hash da ancoragem TEE ({}) diverge do integrity_hash do bundle ({})",
+                self.weights_integrity_hash, spec.integrity_hash
+            )));
+        }
         Ok(())
     }
 }
@@ -205,6 +302,20 @@ impl ModelRegistry {
 
     /// Registra um modelo exigindo `OpenWeightBundleSpec` válido para backends locais *open-weight*.
     pub fn register_validated(&mut self, entry: ModelEntry) -> InferenceResult<()> {
+        let is_open_weight_backend = matches!(
+            entry.backend,
+            BackendType::MistralRs | BackendType::Candle | BackendType::LlamaCpp
+        );
+        match entry.open_weight_bundle.as_ref() {
+            Some(spec) => spec.validate()?,
+            None if is_open_weight_backend => {
+                return Err(InferenceError::IntegrityViolation(format!(
+                    "modelo open-weight '{}' exige OpenWeightBundleSpec com provenance, integrity_hash e allowed_interface",
+                    entry.id
+                )));
+            }
+            None => {}
+        }
         self.models.push(entry);
         Ok(())
     }
@@ -212,20 +323,63 @@ impl ModelRegistry {
     /// Verifica a integridade dos pesos carregados contra o `integrity_hash` registrado.
     pub fn verify_bundle_integrity(
         &self,
-        _id: &ModelId,
-        _weights_bytes: &[u8],
+        id: &ModelId,
+        weights_bytes: &[u8],
     ) -> InferenceResult<()> {
-        Ok(())
+        let entry = self
+            .get(id)
+            .ok_or_else(|| InferenceError::ModelNotFound(id.as_str()))?;
+        let spec = entry.open_weight_bundle.as_ref().ok_or_else(|| {
+            InferenceError::IntegrityViolation(format!(
+                "modelo '{}' não possui OpenWeightBundleSpec registrado",
+                id
+            ))
+        })?;
+        spec.verify_weights_bytes(weights_bytes)
     }
 
     /// Autoriza saída do modelo segundo `AgencyThreshold` e `AttestedEvidentiaryAnchoring` TEE.
     pub fn authorize_interface_effect(
         &self,
-        _id: &ModelId,
-        _threshold: AgencyThreshold,
-        _anchoring: Option<&AttestedEvidentiaryAnchoring>,
+        id: &ModelId,
+        threshold: AgencyThreshold,
+        anchoring: Option<&AttestedEvidentiaryAnchoring>,
     ) -> InferenceResult<()> {
-        Ok(())
+        let entry = self
+            .get(id)
+            .ok_or_else(|| InferenceError::ModelNotFound(id.as_str()))?;
+        let is_open_weight_backend = matches!(
+            entry.backend,
+            BackendType::MistralRs | BackendType::Candle | BackendType::LlamaCpp
+        );
+        match entry.open_weight_bundle.as_ref() {
+            Some(spec) => {
+                spec.validate()?;
+                if !spec.allowed_interface.permits(threshold) {
+                    return Err(InferenceError::InterfaceContainmentViolation(format!(
+                        "interface {:?} do modelo '{}' bloqueia limiar de agência {:?}",
+                        spec.allowed_interface, id, threshold
+                    )));
+                }
+                if threshold == AgencyThreshold::Executable {
+                    let anchor = anchoring.ok_or_else(|| {
+                        InferenceError::InterfaceContainmentViolation(format!(
+                            "efeito executável do modelo open-weight '{}' exige AttestedEvidentiaryAnchoring TEE",
+                            id
+                        ))
+                    })?;
+                    anchor.validate_for_bundle(spec)?;
+                }
+                Ok(())
+            }
+            None if is_open_weight_backend && threshold == AgencyThreshold::Executable => {
+                Err(InferenceError::InterfaceContainmentViolation(format!(
+                    "modelo open-weight '{}' sem OpenWeightBundleSpec não pode executar efeitos",
+                    id
+                )))
+            }
+            None => Ok(()),
+        }
     }
 
     /// Method `get`.
@@ -256,7 +410,6 @@ impl Default for ModelRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
     fn entry(family: &str, name: &str, backend: BackendType) -> ModelEntry {
         ModelEntry {
@@ -386,5 +539,47 @@ mod tests {
         };
         reg.authorize_interface_effect(&model_id, AgencyThreshold::Executable, Some(&valid_tee))
             .expect("efeito executável com ancoragem TEE válida deve ser autorizado");
+    }
+
+    #[test]
+    fn open_weight_advisory_only_and_tampered_file_are_blocked() {
+        let dir = tempfile::tempdir().expect("tempdir deve ser criado");
+        let weights_path = dir.path().join("model.gguf");
+        let original = b"open-weight-gguf-payload-v1";
+        std::fs::write(&weights_path, original).expect("gravar pesos");
+        let expected_hash = hex::encode(Sha256::digest(original));
+        let evidence_digest = hex::encode(Sha256::digest(b"evidence-v2"));
+
+        let spec = OpenWeightBundleSpec {
+            provenance: "oci://registry.arkhe.local/models/gemma:v1@sha256:abc".to_string(),
+            integrity_hash: expected_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
+        spec.verify_weights_file(&weights_path)
+            .expect("arquivo íntegro deve ser aceito");
+
+        // Adulterar arquivo em disco deve bloquear carregamento fail-closed.
+        std::fs::write(&weights_path, b"tampered-gguf-payload").expect("adulterar pesos");
+        assert!(matches!(
+            spec.verify_weights_file(&weights_path),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
+
+        // Mesmo com cotação TEE válida, AdvisoryOnly bloqueia AgencyThreshold::Executable.
+        let mut reg = ModelRegistry::new();
+        let model_id = ModelId::new("gemma", "2b-advisory");
+        let mut advisory_entry = entry("gemma", "2b-advisory", BackendType::Candle);
+        advisory_entry.open_weight_bundle = Some(spec);
+        reg.register_validated(advisory_entry)
+            .expect("registro advisory válido");
+        let tee = AttestedEvidentiaryAnchoring {
+            tee_quote: "TDX:quote-enclave-arkhe-fedcba9876543210".to_string(),
+            weights_integrity_hash: expected_hash,
+            evidence_digest,
+        };
+        assert!(matches!(
+            reg.authorize_interface_effect(&model_id, AgencyThreshold::Executable, Some(&tee)),
+            Err(InferenceError::InterfaceContainmentViolation(_))
+        ));
     }
 }
