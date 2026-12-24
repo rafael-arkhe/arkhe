@@ -74,7 +74,9 @@ impl RetrievedMemory {
         for entry in entries {
             buf.push_str(&format!(
                 "- [{:?}] ({:.2}) {}\n",
-                entry.layer, entry.score, entry.value
+                entry.layer,
+                entry.relevance_score(),
+                entry.value
             ));
         }
         Some(buf)
@@ -252,28 +254,35 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         let safe_user_input = self.screen_for_memory("working_memory_user_input", user_input);
         let safe_response = self.screen_for_memory("working_memory_response", response);
 
-        let working_entry = MemoryEntry {
-            key: turn_key.clone(),
-            value: format!("User: {safe_user_input}\nAssistant: {safe_response}"),
-            score: score.clamp(0.0, 1.0),
-            layer: MemoryLayer::Working,
-            timestamp: now,
-            tainted,
+        let safe_score = if score.is_finite() {
+            score.clamp(0.0, 1.0)
+        } else {
+            0.0
         };
-        if let Err(e) = self.memory.store(working_entry).await {
-            warn!(error = %e, "Failed to store in working memory");
+        if let Ok(working_entry) = MemoryEntry::from_relevance_score(
+            turn_key.clone(),
+            format!("User: {safe_user_input}\nAssistant: {safe_response}"),
+            safe_score,
+            MemoryLayer::Working,
+            now,
+            tainted,
+        ) {
+            if let Err(e) = self.memory.store(working_entry).await {
+                warn!(error = %e, "Failed to store in working memory");
+            }
         }
 
-        let episode_entry = MemoryEntry {
-            key: episode_key.clone(),
-            value: format!("Query: {safe_user_input}"),
-            score: 0.7,
-            layer: MemoryLayer::Episodic,
-            timestamp: now,
+        if let Ok(episode_entry) = MemoryEntry::from_relevance_score(
+            episode_key.clone(),
+            format!("Query: {safe_user_input}"),
+            0.7,
+            MemoryLayer::Episodic,
+            now,
             tainted,
-        };
-        if let Err(e) = self.memory.store(episode_entry).await {
-            warn!(error = %e, "Failed to store in episodic memory");
+        ) {
+            if let Err(e) = self.memory.store(episode_entry).await {
+                warn!(error = %e, "Failed to store in episodic memory");
+            }
         }
 
         self.memory_links
@@ -371,18 +380,20 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
                     "Goal: {} | Node {}: {}",
                     safe_goal, candidate.node_id, safe_output
                 );
-                let sem_entry = MemoryEntry {
-                    key: sem_key.clone(),
-                    value: sem_value,
-                    score: ((candidate.confidence + base_score) * 0.5).clamp(0.0, 1.0),
-                    layer: MemoryLayer::Semantic,
-                    timestamp: now,
-                    tainted: false,
-                };
-                if let Err(e) = self.memory.store(sem_entry).await {
-                    warn!(error = %e, "Failed to promote semantic memory");
-                } else {
-                    report.semantic_keys.push(sem_key);
+                let sem_score = ((candidate.confidence + base_score) * 0.5).clamp(0.0, 1.0);
+                if let Ok(sem_entry) = MemoryEntry::from_relevance_score(
+                    sem_key.clone(),
+                    sem_value,
+                    sem_score,
+                    MemoryLayer::Semantic,
+                    now,
+                    false,
+                ) {
+                    if let Err(e) = self.memory.store(sem_entry).await {
+                        warn!(error = %e, "Failed to promote semantic memory");
+                    } else {
+                        report.semantic_keys.push(sem_key);
+                    }
                 }
             }
             for tool in &candidate.tools_used {
@@ -399,18 +410,19 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
                 safe_goal,
                 all_tools.join(" -> ")
             );
-            let proc_entry = MemoryEntry {
-                key: proc_key.clone(),
-                value: proc_value,
-                score: base_score,
-                layer: MemoryLayer::Procedural,
-                timestamp: now,
-                tainted: false,
-            };
-            if let Err(e) = self.memory.store(proc_entry).await {
-                warn!(error = %e, "Failed to promote procedural memory");
-            } else {
-                report.procedural_keys.push(proc_key);
+            if let Ok(proc_entry) = MemoryEntry::from_relevance_score(
+                proc_key.clone(),
+                proc_value,
+                base_score,
+                MemoryLayer::Procedural,
+                now,
+                false,
+            ) {
+                if let Err(e) = self.memory.store(proc_entry).await {
+                    warn!(error = %e, "Failed to promote procedural memory");
+                } else {
+                    report.procedural_keys.push(proc_key);
+                }
             }
         }
 
@@ -422,7 +434,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         let mut updated = Vec::new();
         for key in keys {
             if let Some(entry) = self.memory.get(key).await {
-                let next_score = (entry.score + delta).clamp(0.0, 1.0);
+                let next_score = (entry.relevance_score() + delta).clamp(0.0, 1.0);
                 if self.memory.update_score(key, next_score).await.is_ok() {
                     updated.push((key.clone(), next_score));
                 }
@@ -524,21 +536,24 @@ mod tests {
     async fn adjust_scores_downranks_contributing_entries() {
         let mem = Arc::new(InMemoryAgentMemory::new());
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
-        mem.store(MemoryEntry {
-            key: "sem-1".into(),
-            value: "stale fact".into(),
-            score: 0.8,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "sem-1",
+                "stale fact",
+                0.8,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
         let updated = orchestrator.adjust_scores(&["sem-1".into()], -0.3).await;
         assert_eq!(updated.len(), 1);
         assert!((updated[0].1 - 0.5).abs() < 1e-5);
-        assert!((mem.get("sem-1").await.unwrap().score - 0.5).abs() < 1e-5);
+        assert!((mem.get("sem-1").await.unwrap().relevance_score() - 0.5).abs() < 1e-5);
     }
 
     #[tokio::test]
@@ -644,14 +659,17 @@ mod tests {
                     i % 53
                 )
             };
-            mem.store(MemoryEntry {
-                key: format!("bench-entry-{i}"),
-                value,
-                score: ((i % 100) as f32) / 100.0,
-                layer,
-                timestamp: now,
-                tainted: false,
-            })
+            mem.store(
+                MemoryEntry::from_relevance_score(
+                    format!("bench-entry-{i}"),
+                    value,
+                    ((i % 100) as f32) / 100.0,
+                    layer,
+                    now,
+                    false,
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
         }

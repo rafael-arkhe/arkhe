@@ -221,14 +221,17 @@ mod tests {
     #[tokio::test]
     async fn low_score_downranks_memory_and_requests_replan_when_budget_available() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-1".into(),
-            value: "unverified premise".into(),
-            score: 0.8,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-1",
+                "unverified premise",
+                0.8,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -267,7 +270,7 @@ mod tests {
             report.action,
             ReflectionAction::TriggerReplan { .. }
         ));
-        assert!((mem.get("mem-1").await.unwrap().score - 0.55).abs() < 1e-5);
+        assert!((mem.get("mem-1").await.unwrap().relevance_score() - 0.55).abs() < 1e-5);
 
         // When no replan budget remains, action becomes DownrankMemory.
         let report2 = controller
@@ -323,14 +326,17 @@ mod tests {
     #[tokio::test]
     async fn memory_boost_requires_verified_tool_or_artifact_evidence() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-boost".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-boost",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -415,7 +421,7 @@ mod tests {
             !report.updated_memory_keys.is_empty(),
             "verified evidence should allow memory boost"
         );
-        assert!((mem.get("mem-boost").await.unwrap().score - 0.75).abs() < 1e-5);
+        assert!((mem.get("mem-boost").await.unwrap().relevance_score() - 0.75).abs() < 1e-5);
 
         // Without verified tool or artifact evidence, has_verified_evidence must be false.
         let unverified_store = TrajectoryStore::new("reflect-unverified", "arkhe:agi");
@@ -439,14 +445,17 @@ mod tests {
     #[tokio::test]
     async fn memory_boost_blocked_when_judge_failed_closed_or_injection_tainted() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-tainted".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-tainted",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -544,7 +553,7 @@ mod tests {
             report_tainted.updated_memory_keys.is_empty(),
             "tainted trajectory must never trigger memory_boost"
         );
-        assert!((mem.get("mem-tainted").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-tainted").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
 
         // 2. Judge-failed-closed (no Stage 2 judge) must also never boost memory even with verified evidence.
         let clean_store = TrajectoryStore::new("reflect-no-judge", "arkhe:agi");
@@ -588,20 +597,23 @@ mod tests {
             report_no_judge.updated_memory_keys.is_empty(),
             "judge_failed_closed must never trigger memory_boost"
         );
-        assert!((mem.get("mem-tainted").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-tainted").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
     }
 
     #[tokio::test]
     async fn reflection_blocks_memory_boost_on_excessive_causal_uplift_or_missing_evidence() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-uplift".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-uplift",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -694,7 +706,7 @@ mod tests {
             report_uplift.updated_memory_keys.is_empty(),
             "excessive causal uplift must block memory_boost"
         );
-        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-uplift").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
 
         // 2. Trajetória limpa com elos causais completos (s1.causal.score == 1.0), mas juiz
         // retorna evidence_turn_ids vazio. Sem validate_against_trajectory, overall_score seria
@@ -772,6 +784,6 @@ mod tests {
             report_missing_ev.updated_memory_keys.is_empty(),
             "missing evidence_turn_ids must block memory_boost"
         );
-        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-uplift").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
     }
 }
