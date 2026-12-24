@@ -123,6 +123,7 @@ func TestLoopbackDiameterEndToEnd(t *testing.T) {
 
 func TestNewGMLCServerTimeouts(t *testing.T) {
 	mux := http.NewServeMux()
+	sharedCfg := api.DefaultGMLCServerConfig()
 
 	t.Run("defaults_applied_for_zero_config", func(t *testing.T) {
 		srv := newGMLCServer("127.0.0.1:0", mux, GMLCServerConfig{})
@@ -132,17 +133,20 @@ func TestNewGMLCServerTimeouts(t *testing.T) {
 		if srv.Handler != mux {
 			t.Fatal("Handler mismatch")
 		}
-		if srv.ReadHeaderTimeout <= 0 || srv.ReadHeaderTimeout != DefaultReadHeaderTimeout {
-			t.Fatalf("ReadHeaderTimeout = %v, want %v (> 0)", srv.ReadHeaderTimeout, DefaultReadHeaderTimeout)
+		if srv.ReadHeaderTimeout <= 0 || srv.ReadHeaderTimeout != sharedCfg.ReadHeaderTimeout {
+			t.Fatalf("ReadHeaderTimeout = %v, want %v (> 0)", srv.ReadHeaderTimeout, sharedCfg.ReadHeaderTimeout)
 		}
-		if srv.ReadTimeout <= 0 || srv.ReadTimeout != DefaultReadTimeout {
-			t.Fatalf("ReadTimeout = %v, want %v (> 0)", srv.ReadTimeout, DefaultReadTimeout)
+		if srv.ReadTimeout <= 0 || srv.ReadTimeout != sharedCfg.ReadTimeout {
+			t.Fatalf("ReadTimeout = %v, want %v (> 0)", srv.ReadTimeout, sharedCfg.ReadTimeout)
 		}
-		if srv.WriteTimeout <= 0 || srv.WriteTimeout != DefaultWriteTimeout {
-			t.Fatalf("WriteTimeout = %v, want %v (> 0)", srv.WriteTimeout, DefaultWriteTimeout)
+		if srv.WriteTimeout <= 0 || srv.WriteTimeout != sharedCfg.WriteTimeout {
+			t.Fatalf("WriteTimeout = %v, want %v (> 0)", srv.WriteTimeout, sharedCfg.WriteTimeout)
 		}
-		if srv.IdleTimeout <= 0 || srv.IdleTimeout != DefaultIdleTimeout {
-			t.Fatalf("IdleTimeout = %v, want %v (> 0)", srv.IdleTimeout, DefaultIdleTimeout)
+		if srv.IdleTimeout <= 0 || srv.IdleTimeout != sharedCfg.IdleTimeout {
+			t.Fatalf("IdleTimeout = %v, want %v (> 0)", srv.IdleTimeout, sharedCfg.IdleTimeout)
+		}
+		if DefaultGMLCServerConfig().ShutdownTimeout != sharedCfg.ShutdownTimeout {
+			t.Fatalf("ShutdownTimeout = %v, want %v", DefaultGMLCServerConfig().ShutdownTimeout, sharedCfg.ShutdownTimeout)
 		}
 	})
 
@@ -173,7 +177,7 @@ func TestRunStatsReporterStopsOnContextCancel(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runStatsReporter(ctx, 2*time.Second, func() {})
+			runStatsReporter(ctx, 5*time.Second, func() {})
 		}()
 
 		cancel()
@@ -325,5 +329,25 @@ func TestShutdownServerEnforcesDeadline(t *testing.T) {
 		_ = srv.Close()
 		<-serveDone
 		<-clientDone
+	})
+
+	t.Run("shuts_down_cleanly_when_idle", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen loopback: %v", err)
+		}
+		srv := newGMLCServer(ln.Addr().String(), http.NewServeMux(), DefaultGMLCServerConfig())
+
+		serveDone := make(chan error, 1)
+		go func() {
+			serveDone <- srv.Serve(ln)
+		}()
+
+		if err := shutdownServer(srv, time.Second); err != nil {
+			t.Fatalf("esperado encerramento limpo, obtido err=%v", err)
+		}
+		if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Fatalf("Serve retornou erro inesperado: %v", err)
+		}
 	})
 }
