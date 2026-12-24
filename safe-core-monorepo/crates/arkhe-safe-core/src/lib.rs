@@ -15,6 +15,7 @@ pub mod hash;
 pub mod memory_traits;
 pub mod safety;
 pub mod typed_value;
+pub mod unicode_norm;
 
 pub use canonical_receipt::{
     encode_canonical_jcs, hash_canonical_jcs, sign_canonical_jcs_deterministic,
@@ -32,3 +33,4 @@ pub use safety::{
     SpecificationClaim,
 };
 pub use typed_value::TypedValue;
+pub use unicode_norm::{fold_confusable, is_invisible_or_filler_char, normalize_adversarial_text};

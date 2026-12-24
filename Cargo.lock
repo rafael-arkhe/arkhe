@@ -655,13 +655,13 @@ dependencies = [
 name = "arkhe-event-bus"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
  "blake3",
  "hex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -1391,6 +1391,7 @@ dependencies = [
  "subtle",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
