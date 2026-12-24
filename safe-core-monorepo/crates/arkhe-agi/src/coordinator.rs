@@ -290,6 +290,17 @@ where
         self
     }
 
+    /// Configura o [`crate::reflection::AsmActionGate`] usado pelo [`ReflectionController`]
+    /// para mediar transições de estado ASM (`ActionType.STATE_TRANSITION`).
+    /// Passar `None` ativa bloqueio fail-closed contra mutações silenciosas de memória.
+    pub fn with_asm_action_gate(
+        self,
+        gate: Option<Arc<dyn crate::reflection::AsmActionGate>>,
+    ) -> Self {
+        self.reflection.set_action_gate(gate);
+        self
+    }
+
     /// Returns the active [`AgiConfig`].
     pub fn config(&self) -> &AgiConfig {
         &self.config

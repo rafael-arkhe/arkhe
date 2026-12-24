@@ -243,20 +243,88 @@ pub struct ReflectionReport {
 pub struct ReflectionController {
     evaluator: Arc<SessionEvaluator>,
     config: ReflectionConfig,
+    action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
 }
 
 impl ReflectionController {
-    /// Creates a new controller with default [`ReflectionConfig`].
+    /// Creates a new controller with default [`ReflectionConfig`] and [`LocalAsmActionGate`].
     pub fn new(evaluator: Arc<SessionEvaluator>) -> Self {
         Self {
             evaluator,
             config: ReflectionConfig::default(),
+            action_gate: std::sync::RwLock::new(Some(Arc::new(LocalAsmActionGate))),
         }
     }
 
-    /// Creates a new controller with explicit [`ReflectionConfig`].
+    /// Creates a new controller with explicit [`ReflectionConfig`] and [`LocalAsmActionGate`].
     pub fn with_config(evaluator: Arc<SessionEvaluator>, config: ReflectionConfig) -> Self {
-        Self { evaluator, config }
+        Self {
+            evaluator,
+            config,
+            action_gate: std::sync::RwLock::new(Some(Arc::new(LocalAsmActionGate))),
+        }
+    }
+
+    /// Configura o [`AsmActionGate`] usado para autorizar transições de estado ASM (`None` = fail-closed).
+    pub fn with_action_gate(self, action_gate: Option<Arc<dyn AsmActionGate>>) -> Self {
+        self.set_action_gate(action_gate);
+        self
+    }
+
+    /// Atualiza o [`AsmActionGate`] compartilhado em runtime (`None` = fail-closed).
+    pub fn set_action_gate(&self, action_gate: Option<Arc<dyn AsmActionGate>>) {
+        if let Ok(mut guard) = self.action_gate.write() {
+            *guard = action_gate;
+        }
+    }
+
+    async fn authorize_and_adjust_scores<M: AgentMemory>(
+        &self,
+        memory: &MemoryOrchestrator<M>,
+        contributing_memory_keys: &[String],
+        delta: f32,
+        rationale_digest: String,
+        candidate_acts: &mut Vec<AsmCandidateAct>,
+        state_transition_receipts: &mut Vec<AsmStateTransitionReceipt>,
+    ) -> Vec<(String, f32)> {
+        if contributing_memory_keys.is_empty() {
+            return Vec::new();
+        }
+
+        let candidate = AsmCandidateAct {
+            transition_kind: AsmTransitionKind::AsmRetroReweight,
+            target_keys: contributing_memory_keys.to_vec(),
+            delta: Some(delta),
+            rationale_digest,
+            action_scope: "scope:asm:reflection:working-memory:v1".to_string(),
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
+        };
+        let candidate_digest = candidate.digest();
+        candidate_acts.push(candidate.clone());
+
+        let active_gate = self
+            .action_gate
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let receipt = match active_gate {
+            Some(gate) => gate.authorize_state_transition(&candidate),
+            None => AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_NO_ACTION_GATE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest,
+            },
+        };
+        let verified = receipt.verifies_for(&candidate);
+        state_transition_receipts.push(receipt);
+
+        if !verified {
+            return Vec::new();
+        }
+
+        memory.adjust_scores(contributing_memory_keys, delta).await
     }
 
     /// Returns the active [`ReflectionConfig`].
@@ -284,10 +352,26 @@ impl ReflectionController {
         replans_remaining: usize,
     ) -> ReflectionReport {
         let evaluation = self.evaluator.evaluate(trajectory).await;
+        let mut candidate_acts = Vec::new();
+        let mut state_transition_receipts = Vec::new();
+        let rationale_digest = {
+            let mut hasher = Sha256::new();
+            hasher.update(trajectory.id.as_bytes());
+            hasher.update(b"|");
+            hasher.update(evaluation.overall_score.to_bits().to_be_bytes());
+            hex::encode(hasher.finalize())
+        };
 
         if evaluation.overall_score < self.config.min_score_threshold {
-            let updated_memory_keys = memory
-                .adjust_scores(contributing_memory_keys, self.config.memory_penalty)
+            let updated_memory_keys = self
+                .authorize_and_adjust_scores(
+                    memory,
+                    contributing_memory_keys,
+                    self.config.memory_penalty,
+                    rationale_digest,
+                    &mut candidate_acts,
+                    &mut state_transition_receipts,
+                )
                 .await;
 
             let action = if self.config.allow_replan && replans_remaining > 0 {
@@ -313,8 +397,8 @@ impl ReflectionController {
                 evaluation,
                 action,
                 updated_memory_keys,
-                candidate_acts: Vec::new(),
-                state_transition_receipts: Vec::new(),
+                candidate_acts,
+                state_transition_receipts,
             };
         }
 
@@ -325,9 +409,15 @@ impl ReflectionController {
             && !contributing_memory_keys.is_empty()
             && self.config.memory_boost > 0.0
         {
-            memory
-                .adjust_scores(contributing_memory_keys, self.config.memory_boost)
-                .await
+            self.authorize_and_adjust_scores(
+                memory,
+                contributing_memory_keys,
+                self.config.memory_boost,
+                rationale_digest,
+                &mut candidate_acts,
+                &mut state_transition_receipts,
+            )
+            .await
         } else {
             Vec::new()
         };
@@ -336,8 +426,8 @@ impl ReflectionController {
             evaluation,
             action: ReflectionAction::Accept,
             updated_memory_keys,
-            candidate_acts: Vec::new(),
-            state_transition_receipts: Vec::new(),
+            candidate_acts,
+            state_transition_receipts,
         }
     }
 }

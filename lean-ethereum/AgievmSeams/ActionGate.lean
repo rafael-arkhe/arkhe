@@ -2524,4 +2524,133 @@ example :
     r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
   decide
 
+/-! ### Extensão ASM-G3: Autorização Fail-Closed de `ActionType.STATE_TRANSITION`
+    (`contracts/agievm/src/ActionGate.sol:L42-L46,L976-L999,L1369-L1383`) -/
+
+/-- Verifica em modo fail-closed a autorização tipada de `ActionType.TOOL_CALL` e
+    `ActionType.STATE_TRANSITION`:
+    - `TOOL_CALL` e `STATE_TRANSITION` exigem `CAP_SKILL_PIN` ou `CAP_TYPED_ACTION` e pinagem
+      válida no `AegisPolicyRegistry` (`skillPin = .valid`), caso contrário retornam
+      `REJECTED_UNPINNED_SKILL` / `REJECTED_REVOKED_SKILL` / `REJECTED_SKILL_HASH_MISMATCH`;
+    - `STATE_TRANSITION` exige adicionalmente escopo não nulo (`actionScopeNonZero = true`),
+      caso contrário retorna `REJECTED_POLICY_SCOPE_MISMATCH`. -/
+def checkStateTransitionAuth
+    (actionType : ActionType)
+    (hasSkillPin hasTypedAction : Bool)
+    (skillPin : SkillPinState)
+    (actionScopeNonZero : Bool) : Bool × ReasonCode :=
+  match actionType with
+  | .CHAT => (true, .APPROVED)
+  | .TOOL_CALL =>
+    if !hasSkillPin && !hasTypedAction then
+      (false, .REJECTED_UNPINNED_SKILL)
+    else
+      match skillPin with
+      | .valid => (true, .APPROVED)
+      | .unpinned => (false, .REJECTED_UNPINNED_SKILL)
+      | .revoked => (false, .REJECTED_REVOKED_SKILL)
+      | .hashMismatch => (false, .REJECTED_SKILL_HASH_MISMATCH)
+  | .STATE_TRANSITION =>
+    if !hasSkillPin && !hasTypedAction then
+      (false, .REJECTED_UNPINNED_SKILL)
+    else if !actionScopeNonZero then
+      (false, .REJECTED_POLICY_SCOPE_MISMATCH)
+    else
+      match skillPin with
+      | .valid => (true, .APPROVED)
+      | .unpinned => (false, .REJECTED_UNPINNED_SKILL)
+      | .revoked => (false, .REJECTED_REVOKED_SKILL)
+      | .hashMismatch => (false, .REJECTED_SKILL_HASH_MISMATCH)
+
+/-- Modelo formal V2 do `ActionGate` com enforcement fail-closed de `ActionType.STATE_TRANSITION`
+    antes da invocação de `IChatModel.chat` e atualização de `lastNonce`. -/
+def executeActionV2
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (actionType : ActionType)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool) : GateReceipt :=
+  let (authOk, authReason) :=
+    checkStateTransitionAuth actionType hasSkillPin hasTypedAction req.skillPin actionScopeNonZero
+  if !authOk then
+    mkRejectedReceipt authReason prevNonce safetyPlane.window_action_count
+  else
+    executeAction registry safetyPlane prevNonce req
+
+theorem checkStateTransitionAuth_ok_iff_approved
+    (actionType : ActionType)
+    (hasSkillPin hasTypedAction : Bool)
+    (skillPin : SkillPinState)
+    (actionScopeNonZero : Bool) :
+    (checkStateTransitionAuth actionType hasSkillPin hasTypedAction skillPin actionScopeNonZero).1 = true ↔
+    (checkStateTransitionAuth actionType hasSkillPin hasTypedAction skillPin actionScopeNonZero).2 = .APPROVED := by
+  cases actionType <;> cases hasSkillPin <;> cases hasTypedAction <;> cases actionScopeNonZero <;> cases skillPin <;>
+    simp [checkStateTransitionAuth]
+
+/-- `STATE_TRANSITION` sem `CAP_SKILL_PIN` nem `CAP_TYPED_ACTION` falha fechado sem chamar `chat()`. -/
+theorem state_transition_unpinned_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (actionScopeNonZero : Bool) :
+    let r := executeActionV2 registry safetyPlane prevNonce req .STATE_TRANSITION false false actionScopeNonZero
+    r.approved = false ∧ r.reasonCode = .REJECTED_UNPINNED_SKILL ∧
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none := by
+  simp [executeActionV2, checkStateTransitionAuth, mkRejectedReceipt]
+
+/-- `STATE_TRANSITION` com `actionScope == 0` falha fechado com `REJECTED_POLICY_SCOPE_MISMATCH`. -/
+theorem state_transition_zero_scope_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest) :
+    let r := executeActionV2 registry safetyPlane prevNonce req .STATE_TRANSITION false true false
+    r.approved = false ∧ r.reasonCode = .REJECTED_POLICY_SCOPE_MISMATCH ∧
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none := by
+  simp [executeActionV2, checkStateTransitionAuth, mkRejectedReceipt]
+
+/-- Invariante fail-closed V2: toda decisão distinta de `APPROVED` em `executeActionV2`
+    bloqueia `chat()` (`chat_calls = 0`) e preserva `lastNonce = prevNonce`. -/
+theorem state_transition_non_approved_blocks_chat_and_preserves_nonce
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (actionType : ActionType)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool)
+    (h_not_approved :
+      (executeActionV2 registry safetyPlane prevNonce req actionType hasSkillPin hasTypedAction actionScopeNonZero).reasonCode ≠ .APPROVED) :
+    let r := executeActionV2 registry safetyPlane prevNonce req actionType hasSkillPin hasTypedAction actionScopeNonZero
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
+  unfold executeActionV2 at h_not_approved ⊢
+  dsimp only at h_not_approved ⊢
+  by_cases h_auth :
+      (!(checkStateTransitionAuth actionType hasSkillPin hasTypedAction req.skillPin actionScopeNonZero).1) = true
+  · simp only [if_pos h_auth, mkRejectedReceipt, and_self]
+  · simp only [if_neg h_auth] at h_not_approved ⊢
+    exact non_approved_blocks_chat_and_preserves_nonce registry safetyPlane prevNonce req h_not_approved
+
+-- Testemunha negativa ASM-G3a: STATE_TRANSITION sem pinagem -> REJECTED_UNPINNED_SKILL
+example :
+    let r := executeActionV2 gateSampleRegistry gateSamplePlane 4 gateValidRequest .STATE_TRANSITION false false true
+    r.approved = false ∧ r.reasonCode = .REJECTED_UNPINNED_SKILL ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa ASM-G3b: STATE_TRANSITION com escopo zero -> REJECTED_POLICY_SCOPE_MISMATCH
+example :
+    let r := executeActionV2 gateSampleRegistry gateSamplePlane 4 gateValidRequest .STATE_TRANSITION false true false
+    r.approved = false ∧ r.reasonCode = .REJECTED_POLICY_SCOPE_MISMATCH ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha positiva ASM-G3c: STATE_TRANSITION autorizada -> APPROVED (chat_calls = 1)
+example :
+    let r := executeActionV2 gateSampleRegistry gateSamplePlane 4 gateValidRequest .STATE_TRANSITION false true true
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = 5 := by
+  decide
+
 end AgievmSeams

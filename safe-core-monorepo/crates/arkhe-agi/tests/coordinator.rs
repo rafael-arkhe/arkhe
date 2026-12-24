@@ -4124,3 +4124,192 @@ async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing
         assert_all_entrypoints_fail_closed(&coord, &engine, &tool1_calls, "L5").await;
     }
 }
+
+struct RejectingAsmActionGate;
+
+impl arkhe_agi::AsmActionGate for RejectingAsmActionGate {
+    fn authorize_state_transition(
+        &self,
+        candidate: &arkhe_agi::AsmCandidateAct,
+    ) -> arkhe_agi::AsmStateTransitionReceipt {
+        arkhe_agi::AsmStateTransitionReceipt {
+            approved: false,
+            reason_code: "REJECTED_UNPINNED_SKILL".to_string(),
+            receipt_hash: String::new(),
+            action_type_code: arkhe_agi::ACTION_TYPE_STATE_TRANSITION,
+            candidate_digest: candidate.digest(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn reflect_emits_asm_candidate_act_and_verifiable_receipt_on_score_adjustment() {
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let key = "asm-wm-key-1".to_string();
+    memory
+        .store(MemoryEntry {
+            key: key.clone(),
+            value: "evidência soberana".to_string(),
+            score: 0.5,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+
+    let reflection_cfg = arkhe_agi::ReflectionConfig {
+        min_score_threshold: 0.99,
+        ..arkhe_agi::ReflectionConfig::default()
+    };
+    let coord = AgiCoordinator::with_config(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-reflect-ok-session",
+        "Sistema confiável.",
+        LocalDevSimulatorClient::new_arc(),
+        arkhe_agi::WorkflowConfig::default(),
+        reflection_cfg,
+    );
+
+    coord
+        .process("X porque Y. Portanto, Z com evidência verificada.")
+        .await
+        .unwrap();
+
+    let report = coord.reflect(&[key.clone()]).await;
+    assert!(
+        !report.candidate_acts.is_empty(),
+        "reflexão deve emitir Candidate Act ASM explícito"
+    );
+    assert_eq!(
+        report.candidate_acts[0].transition_kind,
+        arkhe_agi::AsmTransitionKind::AsmRetroReweight
+    );
+    assert_eq!(
+        report.candidate_acts[0].action_type_code,
+        arkhe_agi::ACTION_TYPE_STATE_TRANSITION
+    );
+    assert_eq!(report.candidate_acts[0].target_keys, vec![key.clone()]);
+    assert_eq!(report.state_transition_receipts.len(), 1);
+    assert!(
+        report.state_transition_receipts[0].verifies_for(&report.candidate_acts[0]),
+        "recibo do ActionGate deve ser verificável para o Candidate Act emitido"
+    );
+    assert!(
+        !report.updated_memory_keys.is_empty(),
+        "ajuste de score deve ocorrer apenas após recibo verificável"
+    );
+}
+
+#[tokio::test]
+async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absent() {
+    let reflection_cfg = arkhe_agi::ReflectionConfig {
+        min_score_threshold: 0.99,
+        ..arkhe_agi::ReflectionConfig::default()
+    };
+
+    // (a) ActionGate explicitamente rejeita (REJECTED_UNPINNED_SKILL)
+    {
+        let memory = Arc::new(InMemoryAgentMemory::new());
+        let key = "asm-wm-reject-key".to_string();
+        memory
+            .store(MemoryEntry {
+                key: key.clone(),
+                value: "estado protegido".to_string(),
+                score: 0.5,
+                layer: MemoryLayer::Semantic,
+                timestamp: chrono::Utc::now(),
+                tainted: false,
+            })
+            .await
+            .unwrap();
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::clone(&memory),
+            Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+            Arc::new(SessionEvaluator::new()),
+            "asm-reflect-reject-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            arkhe_agi::WorkflowConfig::default(),
+            reflection_cfg.clone(),
+        )
+        .with_asm_action_gate(Some(Arc::new(RejectingAsmActionGate)));
+
+        coord
+            .process("X porque Y. Portanto, Z com evidência verificada.")
+            .await
+            .unwrap();
+
+        let report = coord.reflect(&[key.clone()]).await;
+        assert_eq!(report.candidate_acts.len(), 1);
+        assert_eq!(report.state_transition_receipts.len(), 1);
+        assert!(!report.state_transition_receipts[0].approved);
+        assert_eq!(
+            report.state_transition_receipts[0].reason_code,
+            "REJECTED_UNPINNED_SKILL"
+        );
+        assert!(
+            report.updated_memory_keys.is_empty(),
+            "mutação de memória deve ser bloqueada quando ActionGate rejeita"
+        );
+        let hits = memory.search("estado protegido", 5).await;
+        let entry = hits.iter().find(|e| e.key == key).expect("entry presente");
+        assert!(
+            (entry.score - 0.5).abs() < 1e-6,
+            "score em memória não pode sofrer mutação silenciosa"
+        );
+    }
+
+    // (b) ActionGate ausente (None) -> fail-closed REJECTED_NO_ACTION_GATE
+    {
+        let memory = Arc::new(InMemoryAgentMemory::new());
+        let key = "asm-wm-none-key".to_string();
+        memory
+            .store(MemoryEntry {
+                key: key.clone(),
+                value: "estado protegido 2".to_string(),
+                score: 0.5,
+                layer: MemoryLayer::Semantic,
+                timestamp: chrono::Utc::now(),
+                tainted: false,
+            })
+            .await
+            .unwrap();
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::clone(&memory),
+            Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+            Arc::new(SessionEvaluator::new()),
+            "asm-reflect-none-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            arkhe_agi::WorkflowConfig::default(),
+            reflection_cfg,
+        )
+        .with_asm_action_gate(None);
+
+        coord
+            .process("X porque Y. Portanto, Z com evidência verificada.")
+            .await
+            .unwrap();
+
+        let report = coord.reflect(&[key.clone()]).await;
+        assert_eq!(report.candidate_acts.len(), 1);
+        assert_eq!(report.state_transition_receipts.len(), 1);
+        assert!(!report.state_transition_receipts[0].approved);
+        assert_eq!(
+            report.state_transition_receipts[0].reason_code,
+            "REJECTED_NO_ACTION_GATE"
+        );
+        assert!(report.updated_memory_keys.is_empty());
+        let hits = memory.search("estado protegido 2", 5).await;
+        let entry = hits.iter().find(|e| e.key == key).expect("entry presente");
+        assert!((entry.score - 0.5).abs() < 1e-6);
+    }
+}
