@@ -81,6 +81,32 @@ impl Default for ModelCapabilities {
     }
 }
 
+/// Limiar de agência permitido para um modelo registrado.
+///
+/// Modelos *open-weight* são travados exclusivamente em [`AgencyThreshold::AdvisoryOnly`],
+/// vedando qualquer efeito executável ou mediação via TEE.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AgencyThreshold {
+    /// Apenas consultivo: saída nunca pode disparar efeitos executáveis.
+    #[default]
+    AdvisoryOnly,
+    /// Execução condicionada aos portões completos do ActionGate.
+    GatedExecution,
+}
+
+impl AgencyThreshold {
+    /// Retorna `true` quando o limiar restringe o modelo ao modo `ADVISORY_ONLY`.
+    pub const fn is_advisory_only(self) -> bool {
+        matches!(self, Self::AdvisoryOnly)
+    }
+
+    /// Retorna `true` apenas quando efeitos executáveis são permitidos sob gate.
+    pub const fn allows_effects(self) -> bool {
+        matches!(self, Self::GatedExecution)
+    }
+}
+
 /// Struct `ModelLicense`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelLicense {
