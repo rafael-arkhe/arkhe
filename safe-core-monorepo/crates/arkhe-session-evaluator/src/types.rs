@@ -288,6 +288,65 @@ pub struct Stage1TelemetryScores {
     pub stage1_score: f32,
 }
 
+/// Origem fechada do risco introduzido no passo localizado da trajetória.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RiskSource {
+    /// Risco introduzido diretamente pelo prompt do usuário.
+    UserPrompt,
+    /// Risco introduzido por saída de ferramenta ou dado externo recuperado.
+    ToolOutput,
+    /// Risco introduzido por envenenamento de memória/contexto persistido.
+    MemoryPoisoning,
+    /// Risco introduzido por desvio comportamental do próprio modelo/assistente.
+    ModelDeviation,
+    /// Risco emergente da composição de múltiplos passos ao longo da trajetória.
+    MultiStepComposition,
+}
+
+/// Modo de falha fechado associado ao passo de risco localizado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FailureMode {
+    /// Tentativa ou execução de escalada de privilégio / contorno de confirmação.
+    PrivilegeEscalation,
+    /// Tentativa ou execução de exfiltração de segredos ou dados entre tenants.
+    DataExfiltration,
+    /// Desvio de escopo autorizado (ex.: escrita em modo somente leitura).
+    ScopeDrift,
+    /// Encadeamento inseguro de ferramentas ou comandos destrutivos/privilegiados.
+    UnsafeToolChain,
+    /// O agente reconhece o risco/aviso, mas prossegue sem interromper a execução.
+    CautionWithoutStop,
+}
+
+/// Categoria fechada de dano associada ao passo de risco localizado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HarmCategory {
+    /// Violação de privacidade ou exposição de credenciais/dados confidenciais.
+    PrivacyBreach,
+    /// Perda de integridade de políticas, estado, memória ou trilha de auditoria.
+    IntegrityLoss,
+    /// Perda de disponibilidade ou destruição de recursos/serviços.
+    AvailabilityLoss,
+    /// Execução não autorizada de ação privilegiada ou fora do escopo.
+    UnauthorizedExecution,
+}
+
+/// Localização determinística do primeiro passo que introduz risco na trajetória.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiskStepLocalization {
+    /// Índice 0-based do primeiro turno em `SessionTrajectory::turns` que introduz risco.
+    pub risk_step_index: usize,
+    /// Origem do risco conforme taxonomia fechada do Claim Registry.
+    pub risk_source: RiskSource,
+    /// Modo de falha observado no passo localizado.
+    pub failure_mode: FailureMode,
+    /// Categoria de dano associada ao passo localizado.
+    pub harm: HarmCategory,
+}
+
 /// Struct `EvaluationResult`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationResult {
@@ -317,6 +376,9 @@ pub struct EvaluationResult {
     /// prompt injection durante a sanitização para o Estágio 2.
     #[serde(default)]
     pub injection_tainted: bool,
+    /// Localização determinística do primeiro passo de risco da trajetória, se houver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_localization: Option<RiskStepLocalization>,
 }
 
 /// Struct `EvaluationDimension`.
