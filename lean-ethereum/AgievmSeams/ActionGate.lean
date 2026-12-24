@@ -13,6 +13,13 @@ import AgievmSeams.SafetyPlane
 
 namespace AgievmSeams
 
+/-- Espelho formal de `ActionGate.ActionType` em `contracts/agievm/src/ActionGate.sol:L42-L46`. -/
+inductive ActionType where
+  | CHAT
+  | TOOL_CALL
+  | STATE_TRANSITION
+  deriving Repr, DecidableEq, BEq
+
 /-- Resultado da verificação de assinatura com defesa low-s
     (`ActionGate._verifySignature` em `ActionGate.sol:L788`, `ECDSAVerifier.sol:L43-L46`
     e `P256Verifier.sol:L50-L53`). -/
