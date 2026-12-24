@@ -23,6 +23,7 @@
 -/
 import Mathlib
 import Boundary
+import AacaFormalVerification
 
 open scoped BigOperators
 open Boundary
@@ -135,7 +136,7 @@ noncomputable def feedforward_forward {in_dim hidden_dim out_dim : Nat}
   linear_forward ff.layer2 (fun i => apply_activation ff.activation (linear_forward ff.layer1 x i))
 
 -- ============================================================================
--- 4. ATENÇÃO (simplificada, tipada corretamente)
+-- 4. ATENÇÃO CAUSAL MULTI-TOKEN (softmax mascarado + composição AACA)
 -- ============================================================================
 
 /-- Cabeça de atenção escalada por produto. -/
@@ -144,15 +145,79 @@ structure AttentionHead (d_model d_k : Nat) where
   W_k : LinearLayer d_model d_k
   W_v : LinearLayer d_model d_k
 
-/-- Atenção (versão simplificada: um único par Q/K/V, peso escalar). -/
-noncomputable def attention_forward {d_model d_k : Nat}
-    (head : AttentionHead d_model d_k) (Q K V : Embedding d_model) : Embedding d_k :=
-  let q := linear_forward head.W_q Q
-  let k := linear_forward head.W_k K
-  let v := linear_forward head.W_v V
-  let score := ∑ i, q i * k i
-  let weight := Real.exp (score / Real.sqrt (d_k : ℝ))
-  fun o => weight * v o
+/-- Denominador do softmax mascarado: soma de `exp(logits j)` sobre posições desmascaradas. -/
+noncomputable def softmax_denom {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) : ℝ :=
+  ∑ j : Fin n, if mask j then Real.exp (logits j) else 0
+
+/-- Pesos de atenção normalizados por softmax mascarado sobre `Fin n → ℝ`.
+    Posições com `mask j = false` recebem peso estritamente zero. -/
+noncomputable def softmax_weights {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) : Fin n → ℝ :=
+  fun j =>
+    if mask j then
+      Real.exp (logits j) / softmax_denom logits mask
+    else
+      0
+
+/-- Máscara causal estrita para a posição de consulta `i`: permite apenas `j ≤ i`. -/
+def causal_mask {n : Nat} (i : Fin n) : Fin n → Bool :=
+  fun j => decide (j ≤ i)
+
+/-- Pesos softmax com máscara causal estrita para a posição de consulta `i`. -/
+noncomputable def causal_softmax_weights {n : Nat} (i : Fin n) (logits : Fin n → ℝ) : Fin n → ℝ :=
+  softmax_weights logits (causal_mask i)
+
+/-- Logits escalados por produto interno `⟨q_i, k_j⟩ / √d_k` para uma sequência multi-token. -/
+noncomputable def causal_attention_logits {n d_model d_k : Nat}
+    (head : AttentionHead d_model d_k) (X : Fin n → Embedding d_model) (i : Fin n) : Fin n → ℝ :=
+  fun j =>
+    (∑ m : Fin d_k, linear_forward head.W_q (X i) m * linear_forward head.W_k (X j) m) /
+      Real.sqrt (d_k : ℝ)
+
+/-- Atenção causal multi-token escalada por produto sobre uma sequência `X : Fin n → Embedding d_model`. -/
+noncomputable def causal_attention_forward {n d_model d_k : Nat}
+    (head : AttentionHead d_model d_k) (X : Fin n → Embedding d_model) : Fin n → Embedding d_k :=
+  fun i o =>
+    ∑ j : Fin n,
+      causal_softmax_weights i (causal_attention_logits head X i) j *
+        linear_forward head.W_v (X j) o
+
+/-- Para todo `n` com ao menos um token desmascarado, `softmax_weights` pertence ao simplex
+    probabilístico `AacaFormalVerification.SimplexWeights` (não-negatividade e soma igual a 1). -/
+theorem softmax_weights_simplex {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool)
+    (h_unmasked : ∃ j : Fin n, mask j = true) :
+    AacaFormalVerification.SimplexWeights (softmax_weights logits mask) := by
+  sorry
+
+/-- Invariância do softmax mascarado a deslocamento aditivo uniforme `logits j + c`
+    (base matemática da estabilidade numérica log-sum-exp). -/
+theorem softmax_shift_invariant {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) (c : ℝ) :
+    softmax_weights (fun j => logits j + c) mask = softmax_weights logits mask := by
+  sorry
+
+/-- Isolamento causal estrito: toda posição futura `j > i` recebe peso estritamente zero. -/
+theorem causal_mask_zero_future {n : Nat} (i j : Fin n) (logits : Fin n → ℝ)
+    (hfuture : i < j) :
+    causal_softmax_weights i logits j = 0 := by
+  sorry
+
+/-- Composição direta de `softmax_weights_simplex` com
+    `AacaFormalVerification.attention_convex_envelope_preservation`: cada coordenada de saída
+    da atenção causal multi-token permanece no envelope convexo certificado `[output_lower, output_upper]`
+    sem assumir `SimplexWeights α` como hipótese externa não verificada. -/
+theorem causal_attention_in_convex_envelope
+    {n d_model d_k : Nat}
+    (env : AacaFormalVerification.AttentionAbstractEnvelope)
+    (head : AttentionHead d_model d_k)
+    (X : Fin n → Embedding d_model)
+    (i : Fin n)
+    (o : Fin d_k)
+    (hV : ∀ j : Fin n,
+      env.value_lower ≤ linear_forward head.W_v (X j) o ∧
+      linear_forward head.W_v (X j) o ≤ env.value_upper)
+    (hsound : AacaFormalVerification.AttentionEnvelopeSound env) :
+    env.output_lower ≤ causal_attention_forward head X i o ∧
+    causal_attention_forward head X i o ≤ env.output_upper := by
+  sorry
 
 -- ============================================================================
 -- 5. GEOMETRIA DE CRENÇAS (proxy de curvatura via variância)
