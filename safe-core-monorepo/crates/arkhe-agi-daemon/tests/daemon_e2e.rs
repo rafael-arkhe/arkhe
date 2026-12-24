@@ -834,6 +834,7 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        evidence.pinned_trust().cloned().expect("pinned trust"),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
 
@@ -1370,6 +1371,10 @@ async fn local_aavm_dry_run_produces_deterministic_metrics_without_side_effects(
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        evidence
+            .pinned_trust()
+            .cloned()
+            .expect("EvidenceStage::from_mtls deve expor PinnedEnclaveTrust"),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
 
@@ -1479,9 +1484,10 @@ async fn fail_closed_client_blocks_execution_before_aavm() {
     }];
     let containment =
         DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
-    let execution = ExecutionStage::new(
+    let execution = ExecutionStage::with_pinned_trust(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        None,
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
 
@@ -1601,7 +1607,11 @@ async fn external_arkhe_chain_requires_signed_attestation_and_forwards_after_tee
     let adapter = Arc::new(RecordingChainAdapter {
         dispatches: Mutex::new(Vec::new()),
     });
-    let execution = ExecutionStage::new(Arc::clone(&evidence_client), adapter.clone());
+    let execution = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        adapter.clone(),
+        evidence.pinned_trust().cloned().expect("pinned trust"),
+    );
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
         containment,
@@ -1856,6 +1866,7 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        evidence.pinned_trust().cloned().expect("pinned trust"),
     );
     let tampered_tools = vec![ProposedToolCall {
         name: "echo".to_string(),
@@ -1921,9 +1932,10 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
     }];
     let containment =
         DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
-    let execution = ExecutionStage::new(
+    let execution = ExecutionStage::with_pinned_trust(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        None,
     );
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
