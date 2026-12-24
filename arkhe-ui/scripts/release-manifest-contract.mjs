@@ -169,14 +169,11 @@ export function validateUnifiedManifestContract(
     if (!manifest.smokeTests || typeof manifest.smokeTests !== 'object') {
       throw new Error('Contrato exige resultados de smokeTests no manifesto.');
     }
-    const familiesToCheck =
-      requireFamilies.length > 0 ? requireFamilies : [...presentFamilies];
+    const familiesToCheck = requireFamilies.length > 0 ? requireFamilies : [...presentFamilies];
     for (const family of familiesToCheck) {
       const smoke = manifest.smokeTests[family];
-      if (!smoke || smoke.status !== 'pass') {
-        throw new Error(
-          `Smoke test obrigatório ausente ou reprovado para família: ${family}`,
-        );
+      if (smoke?.status !== 'pass') {
+        throw new Error(`Smoke test obrigatório ausente ou reprovado para família: ${family}`);
       }
     }
   }
