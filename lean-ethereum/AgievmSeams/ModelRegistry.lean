@@ -31,6 +31,20 @@ structure ProofSchemePolicy where
   requiresTeeCoAttestation : Bool
   deriving Repr, DecidableEq, BEq
 
+/-- Classe de expressividade teórica alinhada a ARCH-G1/ARCH-G2 em `ModelRegistry.sol`. -/
+inductive ExpressivityClass where
+  | UNSPECIFIED
+  | TC0
+  | TC0_SSM_LINEAR
+  | NC1
+  | HYBRID_EXPLICIT_STATE
+  | OUT_OF_CLASS
+  deriving Repr, DecidableEq, BEq
+
+/-- Predicado indicando se a classe de expressividade reivindica pertencimento a `NC1`. -/
+def ExpressivityClass.claimsNc1 (cls : ExpressivityClass) : Bool :=
+  cls == .NC1
+
 /-- Entrada imutável registrada em `ModelRegistry`. -/
 structure ModelEntry where
   model_id : ModelId
@@ -38,7 +52,8 @@ structure ModelEntry where
   model : ChatModel
   proof_scheme_id : Option ProofSchemeId := none
   refuted : Bool := false
-  archExpressivityDigest : String := ""
+  expressivityClass : ExpressivityClass := .TC0
+  archExpressivityDigest : String := "sha256:arch-expressivity-default"
 
 /-- Registro append-only de modelos e políticas de esquema de prova. -/
 structure ModelRegistry where
@@ -115,16 +130,21 @@ def ModelRegistry.refuteModel (registry : ModelRegistry) (model_id : ModelId) : 
       if entry.model_id = model_id then { entry with refuted := true } else entry }
 
 /-- Registra um novo modelo em modo append-only (`_registerAppendOnly`).
-    Se `model_id` já estiver registrado, mantém o registro inalterado (equivalente a revert). -/
+    Rejeita fail-closed entradas com `expressivityClass = .UNSPECIFIED` ou
+    `archExpressivityDigest = ""` (ARCH-G1) e preserva o registro inalterado se
+    `model_id` já estiver registrado (equivalente a revert). -/
 def ModelRegistry.registerModel
     (registry : ModelRegistry)
     (entry : ModelEntry) : ModelRegistry :=
-  match registry.resolve entry.model_id with
-  | some _ => registry
-  | none =>
-    { registry with
-      activeModelId := some entry.model_id
-      entries := entry :: registry.entries }
+  if entry.expressivityClass = .UNSPECIFIED ∨ entry.archExpressivityDigest = "" then
+    registry
+  else
+    match registry.resolve entry.model_id with
+    | some _ => registry
+    | none =>
+      { registry with
+        activeModelId := some entry.model_id
+        entries := entry :: registry.entries }
 
 /-- Registra um novo modelo vinculando explicitamente um `proofSchemeId` em modo append-only. -/
 def ModelRegistry.registerModelWithScheme
@@ -218,6 +238,26 @@ theorem ModelRegistry.resolve_deterministic
   rw [h₁] at h₂
   injection h₂
 
+/-- ARCH-G1 (fail-closed): `registerModel` rejeita qualquer entrada com
+    `expressivityClass = .UNSPECIFIED` ou `archExpressivityDigest = ""`,
+    mantendo o `ModelRegistry` completamente inalterado. -/
+theorem registerModel_rejects_unspecified_expressivity
+    (registry : ModelRegistry)
+    (entry : ModelEntry)
+    (h_invalid : entry.expressivityClass = .UNSPECIFIED ∨ entry.archExpressivityDigest = "") :
+    registry.registerModel entry = registry := by
+  unfold ModelRegistry.registerModel
+  simp [h_invalid]
+
+/-- ARCH-G2: um modelo classificado como `OUT_OF_CLASS` (por falha em composição de
+    permutação ou benchmark negativo) não pode reivindicar expressividade `NC1`. -/
+theorem outOfClass_model_cannot_claim_nc1
+    (entry : ModelEntry)
+    (h_out : entry.expressivityClass = .OUT_OF_CLASS) :
+    entry.expressivityClass ≠ .NC1 ∧ entry.expressivityClass.claimsNc1 = false := by
+  rw [h_out]
+  exact ⟨by decide, by decide⟩
+
 /-- Registrar um novo modelo (rotacionando `activeModelId`) preserva exatamente a resolução
     de todos os `model_id` históricos já registrados (`ModelRegistry.sol:L608-L625`). -/
 theorem registerModel_preserves_historical_resolve
@@ -228,17 +268,19 @@ theorem registerModel_preserves_historical_resolve
     (h_old : registry.resolve old_id = some oldEntry) :
     (registry.registerModel newEntry).resolve old_id = some oldEntry := by
   unfold ModelRegistry.registerModel
-  cases h_dup : registry.resolve newEntry.model_id with
-  | some _ =>
-    exact h_old
-  | none =>
-    simp only [ModelRegistry.resolve, lookupEntries]
-    split
-    · rename_i h_eq
-      rw [h_eq] at h_dup
-      rw [h_old] at h_dup
-      cases h_dup
-    · exact h_old
+  split
+  · exact h_old
+  · cases h_dup : registry.resolve newEntry.model_id with
+    | some _ =>
+      exact h_old
+    | none =>
+      simp only [ModelRegistry.resolve, lookupEntries]
+      split
+      · rename_i h_eq
+        rw [h_eq] at h_dup
+        rw [h_old] at h_dup
+        cases h_dup
+      · exact h_old
 
 /-- Registrar um novo modelo com `proofSchemeId` preserva exatamente a resolução histórica. -/
 theorem registerModelWithScheme_preserves_historical_resolve
@@ -331,7 +373,8 @@ theorem ModelRegistry.isModelRefuted_of_resolve
 example : sampleRegistryV2.activeModelId = some "model-v2" := by decide
 example : sampleRegistryV2.isModelRefuted "model-v1" = false := by decide
 example : sampleRegistryV2.hasArchExpressivityDigest "model-v1" = true := by decide
-example : sampleRegistryV2.hasArchExpressivityDigest "model-v2" = false := by decide
+example : sampleRegistryV2.hasArchExpressivityDigest "model-v2" = true := by decide
+example : sampleRegistryV2.hasArchExpressivityDigest "model-unregistered" = false := by decide
 example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v1" = true := by decide
 example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v2" = false := by decide
 example :
@@ -342,5 +385,22 @@ example :
     ((sampleRegistryV2.revokeProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1").evaluateProofScheme
       "PROOF_SCHEME_BN254_GROTH16_TEE_V1" 1000).2.1 = .REJECTED_DEPRECATED_PROOF_SCHEME := by
   decide
+example :
+    (sampleRegistryV1.registerModel
+      { model_id := "model-unspec"
+        weights_digest := "sha256:ccc"
+        model := sampleModelV2
+        expressivityClass := .UNSPECIFIED
+        archExpressivityDigest := "sha256:arch-ccc" }).activeModelId = some "model-v1" := by
+  decide
+example :
+    (sampleRegistryV1.registerModel
+      { model_id := "model-empty-digest"
+        weights_digest := "sha256:ddd"
+        model := sampleModelV2
+        expressivityClass := .NC1
+        archExpressivityDigest := "" }).activeModelId = some "model-v1" := by
+  decide
+example : ExpressivityClass.OUT_OF_CLASS.claimsNc1 = false := by decide
 
 end AgievmSeams

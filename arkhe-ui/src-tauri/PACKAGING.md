@@ -1,6 +1,6 @@
-# Empacotamento e Release — Android (`.apk`) e Windows (`.msi` / `.exe`)
+# Empacotamento e Release — Web UI, Windows (`.msi` / `.exe`), Linux (`.deb` / `.AppImage`) e Android (`.apk`)
 
-Este guia descreve como compilar, empacotar, assinar (opcionalmente) e verificar os instaladores do aplicativo Tauri v2 (`arkhe-ui/src-tauri/`) para **Windows** (`.msi` via WiX e `.exe` via NSIS) e **Android** (`.apk`).
+Este guia descreve como compilar, empacotar, assinar (opcionalmente) e verificar a entrega unificada do Arkhe UI para **Web UI** (`.tar.gz`), **Windows** (`.msi` via WiX e `.exe` via NSIS), **Linux** (`.deb` e `.AppImage`) e **Android** (`.apk`) a partir de `arkhe-ui/src-tauri/` e `arkhe-ui/scripts/package-installers.mjs`.
 
 ## Visão Geral da Configuração
 
@@ -14,6 +14,9 @@ A configuração principal vive em `arkhe-ui/src-tauri/tauri.conf.json`:
   - `installMode`: `both` (permite instalação por usuário ou para toda a máquina).
   - Idiomas: `PortugueseBR` e `English`, com seletor de idioma habilitado (`displayLanguageSelector: true`).
   - Ícones de instalação e desinstalação apontando para `icons/icon.ico`, compressão `lzma` e pasta `Arkhe` no Menu Iniciar.
+- **Linux (`.deb` e `.AppImage`)** em `bundle.linux`:
+  - `deb`: declara dependências GTK/WebKit2GTK (`libwebkit2gtk-4.1-0`, `libgtk-3-0`), `section: "utils"` e `priority: "optional"`.
+  - `appimage`: `bundleMediaFramework: false` para manter o pacote enxuto e reproduzível.
 - **Android (`.apk`)** em `bundle.android`:
   - `minSdkVersion`: `24` (Android 7.0+).
   - `versionCode`: `2003` (derivado da versão semântica `0.2.3`).
@@ -68,6 +71,27 @@ npm run tauri:build:windows
 Os instaladores gerados ficam em:
 - `arkhe-ui/src-tauri/target/release/bundle/msi/*.msi`
 - `arkhe-ui/src-tauri/target/release/bundle/nsis/*.exe`
+
+### Linux (`.deb` e `.AppImage`)
+
+```bash
+npm run tauri:build:linux
+```
+
+Os instaladores gerados ficam em:
+- `arkhe-ui/src-tauri/target/release/bundle/deb/*.deb`
+- `arkhe-ui/src-tauri/target/release/bundle/appimage/*.AppImage`
+
+### Web UI (`.tar.gz`)
+
+```bash
+npm run build:app
+node scripts/package-installers.mjs \
+  --web-ui-dir dist-app \
+  --out-dir dist-installers/web-ui \
+  --require-targets web-ui \
+  --require-extensions .tar.gz
+```
 
 ### Android (`.apk`)
 
@@ -142,20 +166,44 @@ node scripts/package-installers.mjs \
   --out-dir dist-installers/android \
   --require-extensions .apk
 
+# Coletar instaladores Linux (.deb e .AppImage)
+node scripts/package-installers.mjs \
+  --input-dir src-tauri/target/release/bundle/deb \
+  --input-dir src-tauri/target/release/bundle/appimage \
+  --out-dir dist-installers/linux \
+  --require-targets deb,appimage \
+  --require-extensions .deb,.appimage
+
+# Consolidar manifesto unificado (Web UI + Desktop/Mobile) e executar smoke test
+node scripts/package-installers.mjs \
+  --input-dir dist-installers/web-ui \
+  --input-dir dist-installers/windows \
+  --input-dir dist-installers/linux \
+  --input-dir dist-installers/android \
+  --out-dir dist-installers/release \
+  --require-targets msi,exe,deb,appimage,apk,web-ui \
+  --require-extensions .msi,.exe,.deb,.appimage,.apk,.tar.gz
+node scripts/package-installers.mjs \
+  --smoke \
+  --web-ui-dir dist-app \
+  --manifest-dir dist-installers/release \
+  --require-targets msi,exe,deb,appimage,apk,web-ui
+
 # Verificar integridade dos artefatos coletados
 node scripts/package-installers.mjs --verify dist-installers/windows --require-extensions .msi,.exe
+node scripts/package-installers.mjs --verify dist-installers/linux --require-targets deb,appimage --require-extensions .deb,.appimage
 node scripts/package-installers.mjs --verify dist-installers/android --require-extensions .apk
 ```
 
 Em ambientes Linux/macOS ou Git Bash, também é possível validar diretamente com `sha256sum`:
 
 ```bash
-cd dist-installers/windows && sha256sum --check --strict SHA256SUMS
+cd dist-installers/release && sha256sum --check --strict SHA256SUMS
 ```
 
 ## Workflow de CI/CD e Release
 
 O workflow `.github/workflows/arkhe-ui-packaging.yml` automatiza todo o pipeline:
 
-- **Disparo manual (`workflow_dispatch`)**: gera artefatos `.msi`, `.exe` e `.apk` com `SHA256SUMS` e `SHA256SUMS.json`. Opcionalmente publica uma GitHub Release quando `publish_release: true` e `release_tag` forem informados.
-- **Tags de release (`arkhe-ui-v*`)**: compila Windows (`.msi` + `.exe`) e Android (`.apk`), gera checksums, atesta proveniência SLSA e publica a GitHub Release por meio de `.github/workflows/reusable-release-publish.yml`.
+- **Disparo manual (`workflow_dispatch`)**: gera artefatos de Web UI (`.tar.gz`), Windows (`.msi`, `.exe`), Linux (`.deb`, `.AppImage`) e Android (`.apk`) com manifesto unificado `SHA256SUMS` e `SHA256SUMS.json`. Opcionalmente publica uma GitHub Release quando `publish_release: true` e `release_tag` forem informados.
+- **Tags de release (`arkhe-ui-v*`)**: compila Web UI, Windows (`.msi` + `.exe`), Linux (`.deb` + `.AppImage`) e Android (`.apk`), consolida o manifesto único com smoke test, atesta proveniência SLSA e publica a GitHub Release por meio de `.github/workflows/reusable-release-publish.yml`.

@@ -757,6 +757,8 @@ def iter_ai_manifest_files(repo_root: Path) -> list[Path]:
     for path in repo_root.rglob("*model-manifest*.json"):
         if not path.is_file():
             continue
+        if path.name.endswith(".schema.json"):
+            continue
         rel_parts = path.relative_to(repo_root).parts
         if _is_skipped_path(rel_parts):
             continue
