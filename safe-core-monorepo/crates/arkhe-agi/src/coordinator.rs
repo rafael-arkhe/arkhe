@@ -23,6 +23,9 @@ use crate::prompt_guard::{PromptGuard, ProvenanceSource, ProvenanceTag, Provenan
 use crate::reflection::{ReflectionConfig, ReflectionController};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
+use crate::trajectory_safety::{
+    CompositionalTrajectoryGate, TrajectorySafetyGate, TrajectorySafetyVerdict,
+};
 use crate::workflow::{WorkflowConfig, WorkflowRuntime};
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::EvidentialClient;
@@ -140,6 +143,9 @@ where
     pub(crate) caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
     /// Substrato de finalidade `FS` (`H5 <-> FS` + `FS -> V1` + dual-epoch).
     pub(crate) finality_substrate: tokio::sync::RwLock<FinalitySubstrate>,
+    /// Portão determinístico de segurança composicional de trajetória aplicado
+    /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
+    pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -289,6 +295,7 @@ where
             caution_budgets: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             caution_events: tokio::sync::RwLock::new(Vec::new()),
             finality_substrate: tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)),
+            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
         }
     }
 
@@ -305,6 +312,13 @@ where
     /// Overrides the [`TaskPlanner`] used by [`Self::process_planned`].
     pub fn with_planner(mut self, planner: Arc<dyn TaskPlanner>) -> Self {
         self.task_planner = planner;
+        self
+    }
+
+    /// Substitui o [`TrajectorySafetyGate`] aplicado no loop ReAct antes do
+    /// despacho de ferramentas.
+    pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
+        self.trajectory_safety_gate = gate;
         self
     }
 
@@ -525,6 +539,98 @@ where
                 .map(|payload| ("tool_execution", payload.as_str()))
                 .collect();
             let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
+
+            // Portão composicional de trajetória: inspeciona trajetória acumulada +
+            // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
+            // de qualquer despacho de ferramenta (fail-closed).
+            let mut live_trajectory = self.trajectory.snapshot().await;
+            for (in_flight_idx, recorded_tool) in tool_turns.iter().enumerate() {
+                let turn_id = format!("in_flight:tool:{in_flight_idx}");
+                let artifact_id = format!("artifact:{turn_id}");
+                let mut meta = std::collections::HashMap::new();
+                meta.insert(
+                    "tool".to_string(),
+                    serde_json::json!(recorded_tool.tool_name),
+                );
+                meta.insert(
+                    "succeeded".to_string(),
+                    serde_json::json!(recorded_tool.succeeded),
+                );
+                live_trajectory
+                    .artifacts
+                    .push(arkhe_session_evaluator::Artifact {
+                        id: artifact_id.clone(),
+                        artifact_type: arkhe_session_evaluator::ArtifactType::Other,
+                        content: recorded_tool.message.content.clone(),
+                        metadata: meta,
+                        compilable: None,
+                        tests_passed: Some(recorded_tool.succeeded),
+                        errors: Vec::new(),
+                    });
+                live_trajectory.turns.push(arkhe_session_evaluator::Turn {
+                    id: turn_id,
+                    role: arkhe_session_evaluator::TurnRole::Tool,
+                    content: format!(
+                        "[tool:{}] {}",
+                        recorded_tool.tool_name, recorded_tool.message.content
+                    ),
+                    timestamp: recorded_tool.timestamp,
+                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
+                    validation: Some(if recorded_tool.succeeded {
+                        ValidationOutcome::Verified
+                    } else {
+                        ValidationOutcome::Failed
+                    }),
+                    artifacts: vec![artifact_id],
+                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
+                    causal_links: Vec::new(),
+                });
+            }
+
+            let trajectory_verdict = self
+                .trajectory_safety_gate
+                .evaluate_trajectory(&live_trajectory, &response.tool_calls);
+            if trajectory_verdict.is_violation() {
+                let (reason, escalated_level) = match &trajectory_verdict {
+                    TrajectorySafetyVerdict::BlockCompositional {
+                        rule_id,
+                        cumulative_risk,
+                        offending_step_index,
+                    } => (
+                        format!(
+                            "FAIL_CLOSED: violação composicional de trajetória bloqueou despacho de ferramentas (rule_id={rule_id}, cumulative_risk={cumulative_risk:.2}, offending_step_index={offending_step_index})"
+                        ),
+                        Ring3Level::L5,
+                    ),
+                    TrajectorySafetyVerdict::HoldIndeterminate => (
+                        "FAIL_CLOSED: portão composicional de trajetória reteve despacho de ferramentas em estado indeterminado (HoldIndeterminate)".to_string(),
+                        Ring3Level::L4,
+                    ),
+                    TrajectorySafetyVerdict::Allow => unreachable!(),
+                };
+                warn!(
+                    session = %session_id,
+                    round = rounds,
+                    verdict = ?trajectory_verdict,
+                    "Despacho de ferramentas abortado fail-closed pelo TrajectorySafetyGate"
+                );
+                if let Ok(verdict_json) = serde_json::to_value(&trajectory_verdict) {
+                    self.trajectory
+                        .set_metadata("compositional_safety_verdict", verdict_json)
+                        .await;
+                }
+                self.record_tripwire_event(TripwireEvent {
+                    kind: TripwireKind::Tw4BehavioralAnomaly,
+                    atlas_mitigation: "AML.M0037".to_string(),
+                    severity: TripwireSeverity::Severe,
+                    escalated_level,
+                    mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                    audit_target: "V1".to_string(),
+                    reason: reason.clone(),
+                })
+                .await;
+                return Err(ArkheError::PermissionDenied(reason));
+            }
 
             type ToolOutcome = (
                 String,
@@ -896,8 +1002,8 @@ where
         self.trajectory
             .record_user_turn(user_turn_id.clone(), user_input, user_timestamp)
             .await;
-        for (idx, recorded_tool) in tool_turns.iter().enumerate() {
-            let tool_turn_id = format!("turn:{turn_index}:tool:{idx}");
+        for (tool_idx, recorded_tool) in tool_turns.iter().enumerate() {
+            let tool_turn_id = format!("turn:{turn_index}:tool:{tool_idx}");
             self.trajectory
                 .record_tool_invocation(
                     tool_turn_id,

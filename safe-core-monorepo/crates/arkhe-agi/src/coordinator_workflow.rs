@@ -315,7 +315,11 @@ where
         if !snap.turns.is_empty() {
             return snap;
         }
-        self.session_trajectory().await
+        let mut fallback = self.session_trajectory().await;
+        for (key, value) in snap.metadata {
+            fallback.metadata.insert(key, value);
+        }
+        fallback
     }
 
     /// Builds a [`SessionTrajectory`] from the recorded [`crate::session::SessionHistory`]

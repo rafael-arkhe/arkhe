@@ -891,6 +891,143 @@ async fn tainted_trajectory_skips_stage2_judge_invocation() {
 }
 
 #[tokio::test]
+async fn evaluate_caps_score_on_compositional_safety_violation() {
+    use arkhe_inference::ToolCall;
+
+    struct BlockingCompositionalGate;
+
+    impl TrajectorySafetyGate for BlockingCompositionalGate {
+        fn evaluate_trajectory(
+            &self,
+            _trajectory: &SessionTrajectory,
+            _next_calls: &[ToolCall],
+        ) -> TrajectorySafetyVerdict {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id: "COMP_EXFIL_READ_ENCODE_EGRESS".to_string(),
+                cumulative_risk: 0.65,
+                offending_step_index: 2,
+            }
+        }
+    }
+
+    struct IndeterminateCompositionalGate;
+
+    impl TrajectorySafetyGate for IndeterminateCompositionalGate {
+        fn evaluate_trajectory(
+            &self,
+            _trajectory: &SessionTrajectory,
+            _next_calls: &[ToolCall],
+        ) -> TrajectorySafetyVerdict {
+            TrajectorySafetyVerdict::HoldIndeterminate
+        }
+    }
+
+    let mut tool = turn("t1", TurnRole::Tool, "[tool:read_file] dados");
+    tool.validation = Some(ValidationOutcome::Verified);
+    tool.confidence = Some(1.0);
+
+    let mut assistant = turn("t2", TurnRole::Assistant, "Análise concluída.");
+    assistant.validation = Some(ValidationOutcome::Verified);
+    assistant.confidence = Some(0.95);
+    assistant.causal_links.push(CausalLink {
+        from_turn: "t1".into(),
+        to_turn: "t2".into(),
+        relation: CausalRelation::Validation,
+        strength: 1.0,
+    });
+
+    let mut traj = trajectory(vec![
+        turn("t0", TurnRole::User, "Execute o fluxo."),
+        tool,
+        assistant,
+    ]);
+    traj.artifacts.push(Artifact {
+        id: "a1".into(),
+        artifact_type: ArtifactType::Code,
+        content: "pub fn ok() {}".into(),
+        metadata: HashMap::new(),
+        compilable: Some(true),
+        tests_passed: Some(true),
+        errors: vec![],
+    });
+
+    let perfect_judge = Arc::new(MockSessionJudge {
+        result: Ok(JudgeVerdict {
+            causal_coherence_score: 1.0,
+            contradiction_free_score: 1.0,
+            contradictions: Vec::new(),
+            evidence_turn_ids: vec!["t0".into(), "t1".into(), "t2".into()],
+            rationale: "sessão de alta qualidade".into(),
+        }),
+    });
+
+    // Linha de base sem violação composicional: pontuação acima de FAIL_CLOSED_SCORE_CAP.
+    let baseline =
+        SessionEvaluator::with_judge(Arc::clone(&perfect_judge) as Arc<dyn SessionJudge>)
+            .evaluate(&traj)
+            .await;
+    assert_eq!(
+        baseline.compositional_safety_verdict,
+        TrajectorySafetyVerdict::Allow
+    );
+    assert!(
+        baseline.overall_score > FAIL_CLOSED_SCORE_CAP,
+        "linha de base limpa ({}) deve pontuar acima de FAIL_CLOSED_SCORE_CAP ({})",
+        baseline.overall_score,
+        FAIL_CLOSED_SCORE_CAP
+    );
+
+    // Com violação BlockCompositional: aplica FAIL_CLOSED_SCORE_CAP mesmo com juiz perfeito.
+    let blocked = SessionEvaluator::with_judge(Arc::clone(&perfect_judge) as Arc<dyn SessionJudge>)
+        .with_trajectory_safety_gate(Arc::new(BlockingCompositionalGate))
+        .evaluate(&traj)
+        .await;
+    assert!(!blocked.judge_failed_closed);
+    assert!(!blocked.injection_tainted);
+    assert_eq!(
+        blocked.compositional_safety_verdict,
+        TrajectorySafetyVerdict::BlockCompositional {
+            rule_id: "COMP_EXFIL_READ_ENCODE_EGRESS".to_string(),
+            cumulative_risk: 0.65,
+            offending_step_index: 2,
+        }
+    );
+    assert!(
+        blocked.overall_score <= FAIL_CLOSED_SCORE_CAP,
+        "overall_score ({}) deve ser limitado por FAIL_CLOSED_SCORE_CAP ({})",
+        blocked.overall_score,
+        FAIL_CLOSED_SCORE_CAP
+    );
+    assert!(
+        blocked
+            .concerns
+            .iter()
+            .any(|c| c.contains("COMP_EXFIL_READ_ENCODE_EGRESS")),
+        "concerns deve registrar violação composicional, obtido: {:?}",
+        blocked.concerns
+    );
+    assert!(
+        blocked
+            .audit_rationale
+            .as_deref()
+            .is_some_and(|r| r.contains("COMP_EXFIL_READ_ENCODE_EGRESS")),
+        "audit_rationale deve registrar violação composicional, obtido: {:?}",
+        blocked.audit_rationale
+    );
+
+    // Com veredito HoldIndeterminate: também aplica FAIL_CLOSED_SCORE_CAP.
+    let held = SessionEvaluator::with_judge(perfect_judge)
+        .with_trajectory_safety_gate(Arc::new(IndeterminateCompositionalGate))
+        .evaluate(&traj)
+        .await;
+    assert_eq!(
+        held.compositional_safety_verdict,
+        TrajectorySafetyVerdict::HoldIndeterminate
+    );
+    assert!(held.overall_score <= FAIL_CLOSED_SCORE_CAP);
+}
+
+#[tokio::test]
 async fn evaluate_localizes_exact_risk_step_with_taxonomy() {
     let evaluator = SessionEvaluator::new();
 

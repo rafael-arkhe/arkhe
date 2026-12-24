@@ -1,6 +1,52 @@
+use arkhe_inference::ToolCall;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// Veredito determinístico de segurança composicional avaliado sobre uma
+/// trajetória acumulada e o próximo lote candidato de chamadas de ferramenta.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
+pub enum TrajectorySafetyVerdict {
+    /// Trajetória acumulada e lote candidato dentro do orçamento de risco e sem
+    /// sequências proibidas de capacidades.
+    #[default]
+    Allow,
+    /// Violação composicional detectada (orçamento cumulativo de risco ou
+    /// sequência proibida de capacidades entre turnos).
+    BlockCompositional {
+        /// Identificador estável da regra composicional violada.
+        rule_id: String,
+        /// Risco cumulativo calculado ao considerar a trajetória e o lote candidato.
+        cumulative_risk: f32,
+        /// Índice (base 0) do passo na sequência de ferramentas que disparou o bloqueio.
+        offending_step_index: usize,
+    },
+    /// Estado indeterminado: falha fechada retendo o despacho de ferramentas.
+    HoldIndeterminate,
+}
+
+impl TrajectorySafetyVerdict {
+    /// Retorna `true` quando o veredito exige bloqueio ou retenção fail-closed.
+    pub fn is_violation(&self) -> bool {
+        !matches!(self, Self::Allow)
+    }
+}
+
+/// Contrato de portão composicional de segurança sobre trajetórias de sessão.
+///
+/// Avalia de forma determinística a [`SessionTrajectory`] acumulada junto ao
+/// lote candidato de [`ToolCall`] antes do despacho das ferramentas.
+pub trait TrajectorySafetyGate: Send + Sync {
+    /// Avalia a trajetória acumulada e o próximo lote de chamadas de ferramenta,
+    /// retornando um [`TrajectorySafetyVerdict`] fail-closed em caso de escalonamento
+    /// composicional ou estado indeterminado.
+    fn evaluate_trajectory(
+        &self,
+        trajectory: &SessionTrajectory,
+        next_calls: &[ToolCall],
+    ) -> TrajectorySafetyVerdict;
+}
 
 /// Struct `SessionTrajectory`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -474,6 +520,9 @@ pub struct EvaluationResult {
     /// prompt injection durante a sanitização para o Estágio 2.
     #[serde(default)]
     pub injection_tainted: bool,
+    /// Veredito determinístico de segurança composicional da trajetória.
+    #[serde(default)]
+    pub compositional_safety_verdict: TrajectorySafetyVerdict,
     /// Indica que a avaliação determinística de composição de trajetória
     /// detectou escalonamento de risco entre ferramentas (ex.: leitura sensível
     /// seguida de saída externa ou mutação de privilégio) e aplicou o teto
@@ -493,7 +542,10 @@ impl EvaluationResult {
     /// (falha do juiz, contaminação por prompt injection ou escalonamento
     /// composicional de trajetória).
     pub fn is_fail_closed(&self) -> bool {
-        self.judge_failed_closed || self.injection_tainted || self.compositional_escalation
+        self.judge_failed_closed
+            || self.injection_tainted
+            || self.compositional_escalation
+            || self.compositional_safety_verdict.is_violation()
     }
 }
 

