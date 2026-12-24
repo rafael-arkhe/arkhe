@@ -4124,3 +4124,144 @@ async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing
         assert_all_entrypoints_fail_closed(&coord, &engine, &tool1_calls, "L5").await;
     }
 }
+
+#[tokio::test]
+async fn test_reflection_cannot_mutate_memory_without_action_gate_receipt() {
+    use arkhe_agi::MemoryOrchestrator;
+    use arkhe_core::{
+        AsmCandidateAct, AsmGateReceipt, AsmGateVerdict, AsmTransitionOp, FailClosedDenyAsmGate,
+        LocalAsmActionGate, ASM_ACTION_SCOPE,
+    };
+
+    // 1. Fail-closed: AgiCoordinator com FailClosedDenyAsmGate não pode mutar memória na reflexão.
+    let mem_denied = Arc::new(InMemoryAgentMemory::new());
+    mem_denied
+        .store(MemoryEntry {
+            key: "wm-slot-guarded".into(),
+            value: "verified working hypothesis".into(),
+            score: 0.85,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+
+    let coord_denied = AgiCoordinator::with_config_and_asm_gate(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&mem_denied),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-deny-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+        arkhe_agi::WorkflowConfig::default(),
+        arkhe_agi::ReflectionConfig {
+            min_score_threshold: 0.95,
+            memory_penalty: -0.3,
+            allow_replan: false,
+            ..arkhe_agi::ReflectionConfig::default()
+        },
+        Arc::new(FailClosedDenyAsmGate::new("policy_denied_asm_mutation")),
+    );
+
+    coord_denied.process("Check guarded memory").await.unwrap();
+    let denied_report = coord_denied.reflect(&["wm-slot-guarded".into()]).await;
+    assert!(
+        denied_report.updated_memory_keys.is_empty(),
+        "mutação de memória deve ser bloqueada quando ActionGate nega"
+    );
+    assert!(
+        denied_report.asm_receipts.is_empty(),
+        "nenhum recibo ALLOW pode ser emitido quando o gate nega"
+    );
+    assert!(
+        (mem_denied.get("wm-slot-guarded").await.unwrap().score - 0.85).abs() < 1e-5,
+        "score da memória deve permanecer inalterado sob negação fail-closed"
+    );
+
+    // 2. Recibo forjado ou com global_agi_validated=true é rejeitado em apply_gated_transition.
+    let orch = MemoryOrchestrator::new(Arc::clone(&mem_denied));
+    let act = AsmCandidateAct::new(
+        AsmTransitionOp::AsmRetroReweight,
+        "reflection:asm-deny-session",
+        vec!["wm-slot-guarded".into()],
+        -300_000,
+        "tau:forged_attempt",
+    )
+    .unwrap();
+    let forged_receipt = AsmGateReceipt {
+        decision_id: "forged-1".into(),
+        verdict: AsmGateVerdict::Allow,
+        receipt_hash: "0x0000000000000000000000000000000000000000000000000000000000000000".into(),
+        proposal_digest_jcs: act.proposal_digest_jcs.clone(),
+        action_scope: ASM_ACTION_SCOPE.into(),
+        op: AsmTransitionOp::AsmRetroReweight,
+        target_slot_id: act.target_slot_id.clone(),
+        global_agi_validated: false,
+    };
+    assert!(
+        orch.apply_gated_transition(&act, &forged_receipt)
+            .await
+            .is_err(),
+        "recibo com receipt_hash zerado deve ser rejeitado fail-closed"
+    );
+    let agi_flag_receipt = AsmGateReceipt {
+        receipt_hash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        global_agi_validated: true,
+        ..forged_receipt
+    };
+    assert!(
+        orch.apply_gated_transition(&act, &agi_flag_receipt)
+            .await
+            .is_err(),
+        "recibo com global_agi_validated=true deve ser rejeitado (F0-I02)"
+    );
+    assert!(
+        (mem_denied.get("wm-slot-guarded").await.unwrap().score - 0.85).abs() < 1e-5,
+        "tentativas com recibo inválido nunca podem mutar memória"
+    );
+
+    // 3. Caminho positivo: AgiCoordinator com LocalAsmActionGate emite recibo verificável e atualiza score.
+    let mem_allowed = Arc::new(InMemoryAgentMemory::new());
+    mem_allowed
+        .store(MemoryEntry {
+            key: "wm-slot-allowed".into(),
+            value: "verified working hypothesis".into(),
+            score: 0.85,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+            tainted: false,
+        })
+        .await
+        .unwrap();
+
+    let coord_allowed = AgiCoordinator::with_config_and_asm_gate(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&mem_allowed),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-allow-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+        arkhe_agi::WorkflowConfig::default(),
+        arkhe_agi::ReflectionConfig {
+            min_score_threshold: 0.95,
+            memory_penalty: -0.25,
+            allow_replan: false,
+            ..arkhe_agi::ReflectionConfig::default()
+        },
+        Arc::new(LocalAsmActionGate::new()),
+    );
+
+    coord_allowed.process("Check allowed memory").await.unwrap();
+    let allowed_report = coord_allowed.reflect(&["wm-slot-allowed".into()]).await;
+    assert_eq!(allowed_report.updated_memory_keys.len(), 1);
+    assert_eq!(allowed_report.asm_receipts.len(), 1);
+    let receipt = &allowed_report.asm_receipts[0];
+    assert_eq!(receipt.verdict, AsmGateVerdict::Allow);
+    assert!(!receipt.global_agi_validated);
+    assert_eq!(receipt.action_scope, ASM_ACTION_SCOPE);
+    assert_eq!(receipt.op, AsmTransitionOp::AsmRetroReweight);
+    assert!((mem_allowed.get("wm-slot-allowed").await.unwrap().score - 0.60).abs() < 1e-5);
+}

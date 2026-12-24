@@ -205,6 +205,34 @@ where
         workflow_config: WorkflowConfig,
         reflection_config: ReflectionConfig,
     ) -> Self {
+        Self::with_config_and_asm_gate(
+            safety,
+            memory,
+            inference,
+            evaluator,
+            session_id,
+            system_prompt,
+            evidence,
+            workflow_config,
+            reflection_config,
+            Arc::new(arkhe_core::LocalAsmActionGate::new()),
+        )
+    }
+
+    /// Creates a coordinator with explicit [`WorkflowConfig`], [`ReflectionConfig`], and [`arkhe_core::AsmActionGate`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_config_and_asm_gate(
+        safety: Arc<V>,
+        memory: Arc<M>,
+        inference: Arc<I>,
+        evaluator: Arc<SessionEvaluator>,
+        session_id: &str,
+        system_prompt: &str,
+        evidence: Arc<dyn EvidentialClient>,
+        workflow_config: WorkflowConfig,
+        reflection_config: ReflectionConfig,
+        asm_gate: Arc<dyn arkhe_core::AsmActionGate>,
+    ) -> Self {
         let shared_dlp_policy = Arc::new(std::sync::RwLock::new(
             crate::compliance::EgressDlpPolicy::default(),
         ));
@@ -226,9 +254,10 @@ where
             Arc::clone(&inference),
             workflow_config.max_nodes,
         ));
-        let reflection = Arc::new(ReflectionController::with_config(
+        let reflection = Arc::new(ReflectionController::with_asm_gate(
             Arc::clone(&evaluator),
             reflection_config,
+            asm_gate,
         ));
         let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
         let tools = Arc::new(ToolRegistry::with_shared_dlp_policy(shared_dlp_policy));

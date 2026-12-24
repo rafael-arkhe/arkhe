@@ -11,7 +11,10 @@
 //!   [`crate::reflection::ReflectionController`].
 
 use crate::prompt_guard::PromptGuard;
-use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier};
+use arkhe_core::{
+    AgentMemory, AsmCandidateAct, AsmGateError, AsmGateReceipt, AsmTransitionOp, MemoryEntry,
+    MemoryLayer, SafetyVerdict, SafetyVerifier,
+};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     TypedGraph,
@@ -417,18 +420,37 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         report
     }
 
-    /// Adjusts the score of each existing entry in `keys` by `delta` (clamped to `[0.0, 1.0]`).
-    pub async fn adjust_scores(&self, keys: &[String], delta: f32) -> Vec<(String, f32)> {
-        let mut updated = Vec::new();
-        for key in keys {
-            if let Some(entry) = self.memory.get(key).await {
-                let next_score = (entry.score + delta).clamp(0.0, 1.0);
-                if self.memory.update_score(key, next_score).await.is_ok() {
-                    updated.push((key.clone(), next_score));
+    /// Applies a gated ASM working-memory state transition only after verifying
+    /// `receipt` against `act` in fail-closed mode.
+    ///
+    /// Replaces silent score mutations: any missing, denied, forged, or mismatched
+    /// [`AsmGateReceipt`] aborts the mutation without touching [`AgentMemory`].
+    pub async fn apply_gated_transition(
+        &self,
+        act: &AsmCandidateAct,
+        receipt: &AsmGateReceipt,
+    ) -> Result<Vec<(String, f32)>, AsmGateError> {
+        receipt.verify_for(act)?;
+        match act.op {
+            AsmTransitionOp::AsmRetroReweight => {
+                let delta = (act.delta_micros as f32) / 1_000_000.0;
+                let mut updated = Vec::new();
+                for key in &act.target_keys {
+                    if let Some(entry) = self.memory.get(key).await {
+                        let next_score = (entry.score + delta).clamp(0.0, 1.0);
+                        self.memory
+                            .update_score(key, next_score)
+                            .await
+                            .map_err(AsmGateError::MemoryError)?;
+                        updated.push((key.clone(), next_score));
+                    }
                 }
+                Ok(updated)
             }
+            AsmTransitionOp::AsmRetain
+            | AsmTransitionOp::AsmCompress
+            | AsmTransitionOp::AsmRetire => Ok(Vec::new()),
         }
-        updated
     }
 
     /// Builds the FI-124 memory graph over all recorded working/episodic links.
@@ -521,7 +543,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn adjust_scores_downranks_contributing_entries() {
+    async fn apply_gated_transition_requires_valid_receipt_and_downranks_entries() {
+        use arkhe_core::{AsmActionGate, AsmGateVerdict, LocalAsmActionGate};
+
         let mem = Arc::new(InMemoryAgentMemory::new());
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
         mem.store(MemoryEntry {
@@ -535,7 +559,39 @@ mod tests {
         .await
         .unwrap();
 
-        let updated = orchestrator.adjust_scores(&["sem-1".into()], -0.3).await;
+        let act = AsmCandidateAct::new(
+            AsmTransitionOp::AsmRetroReweight,
+            "reflection:sem-1",
+            vec!["sem-1".into()],
+            -300_000,
+            "tau:low_evaluation_score",
+        )
+        .unwrap();
+
+        // Denied receipt must fail closed without mutating memory.
+        let denied = AsmGateReceipt {
+            decision_id: "deny-1".into(),
+            verdict: AsmGateVerdict::Deny,
+            receipt_hash: "0x00".into(),
+            proposal_digest_jcs: act.proposal_digest_jcs.clone(),
+            action_scope: act.action_scope.clone(),
+            op: act.op,
+            target_slot_id: act.target_slot_id.clone(),
+            global_agi_validated: false,
+        };
+        assert!(orchestrator
+            .apply_gated_transition(&act, &denied)
+            .await
+            .is_err());
+        assert!((mem.get("sem-1").await.unwrap().score - 0.8).abs() < 1e-5);
+
+        // Verified ALLOW receipt applies the transition.
+        let gate = LocalAsmActionGate::new();
+        let receipt = gate.evaluate_asm_candidate_act(&act).await.unwrap();
+        let updated = orchestrator
+            .apply_gated_transition(&act, &receipt)
+            .await
+            .unwrap();
         assert_eq!(updated.len(), 1);
         assert!((updated[0].1 - 0.5).abs() < 1e-5);
         assert!((mem.get("sem-1").await.unwrap().score - 0.5).abs() < 1e-5);

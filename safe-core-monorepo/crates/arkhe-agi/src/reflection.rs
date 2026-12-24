@@ -7,7 +7,10 @@
 //! budget remains, signals a bounded corrective replan.
 
 use crate::memory::MemoryOrchestrator;
-use arkhe_core::AgentMemory;
+use arkhe_core::{
+    AgentMemory, AsmActionGate, AsmCandidateAct, AsmGateReceipt, AsmTransitionOp,
+    LocalAsmActionGate,
+};
 use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
 
@@ -68,26 +71,43 @@ pub struct ReflectionReport {
     pub action: ReflectionAction,
     /// `(key, new_score)` pairs updated in [`AgentMemory`].
     pub updated_memory_keys: Vec<(String, f32)>,
+    /// Verifiable [`AsmGateReceipt`] records emitted for ASM transitions during this pass.
+    pub asm_receipts: Vec<AsmGateReceipt>,
 }
 
 /// Evaluates trajectories and translates scores into memory updates and replanning triggers.
 pub struct ReflectionController {
     evaluator: Arc<SessionEvaluator>,
     config: ReflectionConfig,
+    asm_gate: Arc<dyn AsmActionGate>,
 }
 
 impl ReflectionController {
-    /// Creates a new controller with default [`ReflectionConfig`].
+    /// Creates a new controller with default [`ReflectionConfig`] and [`LocalAsmActionGate`].
     pub fn new(evaluator: Arc<SessionEvaluator>) -> Self {
-        Self {
+        Self::with_asm_gate(
             evaluator,
-            config: ReflectionConfig::default(),
-        }
+            ReflectionConfig::default(),
+            Arc::new(LocalAsmActionGate::new()),
+        )
     }
 
-    /// Creates a new controller with explicit [`ReflectionConfig`].
+    /// Creates a new controller with explicit [`ReflectionConfig`] and [`LocalAsmActionGate`].
     pub fn with_config(evaluator: Arc<SessionEvaluator>, config: ReflectionConfig) -> Self {
-        Self { evaluator, config }
+        Self::with_asm_gate(evaluator, config, Arc::new(LocalAsmActionGate::new()))
+    }
+
+    /// Creates a new controller with an explicit [`AsmActionGate`] mediating all memory mutations.
+    pub fn with_asm_gate(
+        evaluator: Arc<SessionEvaluator>,
+        config: ReflectionConfig,
+        asm_gate: Arc<dyn AsmActionGate>,
+    ) -> Self {
+        Self {
+            evaluator,
+            config,
+            asm_gate,
+        }
     }
 
     /// Returns the active [`ReflectionConfig`].
@@ -100,13 +120,52 @@ impl ReflectionController {
         &self.evaluator
     }
 
+    /// Returns the configured [`AsmActionGate`].
+    pub fn asm_gate(&self) -> &Arc<dyn AsmActionGate> {
+        &self.asm_gate
+    }
+
     /// Returns `true` when a node's confidence is below [`ReflectionConfig::low_confidence_threshold`].
     pub fn should_reflect_node(&self, confidence: f32) -> bool {
         confidence < self.config.low_confidence_threshold
     }
 
-    /// Evaluates `trajectory`, updates contributing memory scores, and decides
-    /// whether to accept, down-rank memory, or trigger a corrective replan.
+    async fn apply_retro_reweight_via_gate<M: AgentMemory>(
+        &self,
+        session_id: &str,
+        contributing_memory_keys: &[String],
+        delta: f32,
+        rationale_tau: &str,
+        memory: &MemoryOrchestrator<M>,
+    ) -> (Vec<(String, f32)>, Vec<AsmGateReceipt>) {
+        if contributing_memory_keys.is_empty() || !delta.is_finite() {
+            return (Vec::new(), Vec::new());
+        }
+        let delta_micros = (f64::from(delta) * 1_000_000.0).round() as i64;
+        let Ok(act) = AsmCandidateAct::new(
+            AsmTransitionOp::AsmRetroReweight,
+            format!("reflection:{session_id}"),
+            contributing_memory_keys.to_vec(),
+            delta_micros,
+            rationale_tau,
+        ) else {
+            return (Vec::new(), Vec::new());
+        };
+
+        let Ok(receipt) = self.asm_gate.evaluate_asm_candidate_act(&act).await else {
+            // Fail-closed: gate denial or unavailability aborts memory mutation.
+            return (Vec::new(), Vec::new());
+        };
+
+        match memory.apply_gated_transition(&act, &receipt).await {
+            Ok(updated) => (updated, vec![receipt]),
+            Err(_) => (Vec::new(), vec![receipt]),
+        }
+    }
+
+    /// Evaluates `trajectory`, mediates contributing memory score updates through
+    /// [`AsmActionGate`], and decides whether to accept, down-rank memory, or trigger a
+    /// corrective replan.
     pub async fn reflect<M: AgentMemory>(
         &self,
         trajectory: &SessionTrajectory,
@@ -117,8 +176,18 @@ impl ReflectionController {
         let evaluation = self.evaluator.evaluate(trajectory).await;
 
         if evaluation.overall_score < self.config.min_score_threshold {
-            let updated_memory_keys = memory
-                .adjust_scores(contributing_memory_keys, self.config.memory_penalty)
+            let rationale_tau = format!(
+                "tau:reflection_penalty:score={:.4}:threshold={:.4}",
+                evaluation.overall_score, self.config.min_score_threshold
+            );
+            let (updated_memory_keys, asm_receipts) = self
+                .apply_retro_reweight_via_gate(
+                    &trajectory.id,
+                    contributing_memory_keys,
+                    self.config.memory_penalty,
+                    &rationale_tau,
+                    memory,
+                )
                 .await;
 
             let action = if self.config.allow_replan && replans_remaining > 0 {
@@ -144,27 +213,38 @@ impl ReflectionController {
                 evaluation,
                 action,
                 updated_memory_keys,
+                asm_receipts,
             };
         }
 
-        let updated_memory_keys = if evaluation.overall_score >= 0.8
+        let (updated_memory_keys, asm_receipts) = if evaluation.overall_score >= 0.8
             && !evaluation.judge_failed_closed
             && !evaluation.injection_tainted
             && has_verified_evidence(trajectory)
             && !contributing_memory_keys.is_empty()
             && self.config.memory_boost > 0.0
         {
-            memory
-                .adjust_scores(contributing_memory_keys, self.config.memory_boost)
-                .await
+            let rationale_tau = format!(
+                "tau:reflection_boost_verified:score={:.4}",
+                evaluation.overall_score
+            );
+            self.apply_retro_reweight_via_gate(
+                &trajectory.id,
+                contributing_memory_keys,
+                self.config.memory_boost,
+                &rationale_tau,
+                memory,
+            )
+            .await
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
 
         ReflectionReport {
             evaluation,
             action: ReflectionAction::Accept,
             updated_memory_keys,
+            asm_receipts,
         }
     }
 }
