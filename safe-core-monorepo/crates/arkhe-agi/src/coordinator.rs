@@ -295,6 +295,20 @@ where
         &self.config
     }
 
+    /// Configura a capacidade máxima de slots ativos na *working memory* ASM.
+    pub fn with_working_memory_capacity(self, max_active_slots: usize) -> Self {
+        self.memory.set_asm_config(crate::AsmPolicyConfig {
+            max_active_slots,
+            ..crate::AsmPolicyConfig::default()
+        });
+        self
+    }
+
+    /// Retorna referência ao [`MemoryOrchestrator`] utilizado pelo coordenador.
+    pub fn memory_orchestrator(&self) -> &Arc<MemoryOrchestrator<M>> {
+        &self.memory
+    }
+
     /// Returns the append-only [`EvidentialClient`] handle used by this coordinator.
     pub fn evidential_client(&self) -> &Arc<dyn EvidentialClient> {
         &self.evidence
