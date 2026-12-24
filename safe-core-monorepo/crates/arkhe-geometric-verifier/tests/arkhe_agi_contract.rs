@@ -179,26 +179,32 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
         let episode_key = format!("{}-ep", now.timestamp_millis());
 
         self.memory
-            .store(MemoryEntry {
-                key: turn_key.clone(),
-                value: format!("User: {user_input}\nAssistant: {response}"),
-                score: 0.9,
-                layer: MemoryLayer::Working,
-                timestamp: now,
-                tainted: false,
-            })
+            .store(
+                MemoryEntry::from_relevance_score(
+                    turn_key.clone(),
+                    format!("User: {user_input}\nAssistant: {response}"),
+                    0.9,
+                    MemoryLayer::Working,
+                    now,
+                    false,
+                )
+                .map_err(|e| ArkheError::Internal(e.to_string()))?,
+            )
             .await
             .map_err(ArkheError::Internal)?;
 
         self.memory
-            .store(MemoryEntry {
-                key: episode_key.clone(),
-                value: format!("Query: {user_input}"),
-                score: 0.7,
-                layer: MemoryLayer::Episodic,
-                timestamp: now,
-                tainted: false,
-            })
+            .store(
+                MemoryEntry::from_relevance_score(
+                    episode_key.clone(),
+                    format!("Query: {user_input}"),
+                    0.7,
+                    MemoryLayer::Episodic,
+                    now,
+                    false,
+                )
+                .map_err(|e| ArkheError::Internal(e.to_string()))?,
+            )
             .await
             .map_err(ArkheError::Internal)?;
 

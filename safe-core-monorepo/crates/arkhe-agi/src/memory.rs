@@ -13,8 +13,9 @@
 use crate::asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 use crate::prompt_guard::PromptGuard;
 use arkhe_core::{
-    AgentMemory, AsmCandidateAct, AsmError, AsmSlot, AsmWorkingMemorySnapshot,
-    AutonomousStateController, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+    validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError, AsmSlot,
+    AsmWorkingMemorySnapshot, AutonomousStateController, MemoryEntry, MemoryLayer, SafetyVerdict,
+    SafetyVerifier, StateLifecycleStatus,
 };
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
@@ -31,6 +32,9 @@ const MAX_FALLBACK_KEYWORDS: usize = 16;
 /// Result of a pre-planning layered memory retrieval pass.
 #[derive(Debug, Clone, Default)]
 pub struct RetrievedMemory {
+    /// Active/compressed working-memory entries from [`MemoryLayer::Working`]
+    /// evaluated by ASM (excluding [`StateLifecycleStatus::Retired`]).
+    pub working: Vec<MemoryEntry>,
     /// Distilled facts and conclusions from [`MemoryLayer::Semantic`].
     pub semantic: Vec<MemoryEntry>,
     /// Reusable tool/workflow sequences from [`MemoryLayer::Procedural`].
@@ -41,10 +45,12 @@ pub struct RetrievedMemory {
 
 impl RetrievedMemory {
     /// Flattens all retrieved entries into a single slice-friendly vector
-    /// ordered semantic → procedural → episodic.
+    /// ordered working → semantic → procedural → episodic.
     pub fn all_entries(&self) -> Vec<MemoryEntry> {
-        let mut out =
-            Vec::with_capacity(self.semantic.len() + self.procedural.len() + self.episodic.len());
+        let mut out = Vec::with_capacity(
+            self.working.len() + self.semantic.len() + self.procedural.len() + self.episodic.len(),
+        );
+        out.extend(self.working.iter().cloned());
         out.extend(self.semantic.iter().cloned());
         out.extend(self.procedural.iter().cloned());
         out.extend(self.episodic.iter().cloned());
@@ -56,8 +62,9 @@ impl RetrievedMemory {
         let mut seen = HashSet::new();
         let mut keys = Vec::new();
         for entry in self
-            .semantic
+            .working
             .iter()
+            .chain(self.semantic.iter())
             .chain(self.procedural.iter())
             .chain(self.episodic.iter())
         {
@@ -78,7 +85,9 @@ impl RetrievedMemory {
         for entry in entries {
             buf.push_str(&format!(
                 "- [{:?}] ({:.2}) {}\n",
-                entry.layer, entry.score, entry.value
+                entry.layer,
+                entry.relevance_score(),
+                entry.value
             ));
         }
         Some(buf)
@@ -114,11 +123,25 @@ pub struct ConsolidationReport {
     pub procedural_keys: Vec<String>,
 }
 
-/// Coordinates layered retrieval, turn persistence, consolidation, and score updates.
+/// Report returned by [`MemoryOrchestrator::evaluate_working_cycle`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkingCycleReport {
+    /// Working-memory keys retained in [`StateLifecycleStatus::Active`].
+    pub retained_keys: Vec<String>,
+    /// Working-memory keys transitioned to [`StateLifecycleStatus::Compressed`] with provenance.
+    pub compressed_keys: Vec<String>,
+    /// Working-memory keys retired non-destructively to [`StateLifecycleStatus::Retired`].
+    pub retired_keys: Vec<String>,
+}
+
+/// Coordinates layered retrieval, turn persistence, consolidation, active ASM
+/// working-memory lifecycle management, and score updates.
 pub struct MemoryOrchestrator<M: AgentMemory> {
     memory: Arc<M>,
     /// `(working_key, episodic_key, weight)` links recorded per turn for FI-124 `memory_graph`.
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
+    /// Ordered keys of [`MemoryLayer::Working`] entries tracked for active ASM cycle evaluation.
+    working_keys: tokio::sync::RwLock<Vec<String>>,
     /// Deterministic prompt-injection guard screening values before persistence.
     prompt_guard: std::sync::RwLock<PromptGuard>,
     /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`).
@@ -145,6 +168,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         Self {
             memory,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
+            working_keys: tokio::sync::RwLock::new(Vec::new()),
             prompt_guard: std::sync::RwLock::new(guard),
             asm_controller: std::sync::RwLock::new(WorkingMemoryAsmController::new(asm_config)),
         }
@@ -250,12 +274,15 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         &self.memory
     }
 
-    /// Queries `Semantic`, `Procedural`, and `Episodic` layers before planning.
+    /// Actively evaluates tracked [`MemoryLayer::Working`] entries (excluding
+    /// [`StateLifecycleStatus::Retired`]) and queries `Semantic`, `Procedural`,
+    /// and `Episodic` layers before planning.
     pub async fn retrieve_for_planning(
         &self,
         query: &str,
         limit_per_layer: usize,
     ) -> RetrievedMemory {
+        let working = self.active_working_entries(limit_per_layer).await;
         let mut cached_keywords: Option<Vec<String>> = None;
         let semantic = self
             .search_layer_with_fallback(
@@ -282,10 +309,190 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             )
             .await;
         RetrievedMemory {
+            working,
             semantic,
             procedural,
             episodic,
         }
+    }
+
+    /// Returns tracked [`MemoryLayer::Working`] entries in [`StateLifecycleStatus::Active`]
+    /// or [`StateLifecycleStatus::Compressed`], ordered by lowest uncertainty first.
+    /// Retired entries remain stored in the backend with their archive pointers
+    /// and are never destructively deleted.
+    pub async fn active_working_entries(&self, limit: usize) -> Vec<MemoryEntry> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let keys = self.working_keys.read().await.clone();
+        let mut active = Vec::new();
+        for key in keys {
+            if let Some(entry) = self.memory.get(&key).await {
+                if entry.layer == MemoryLayer::Working
+                    && entry.status != StateLifecycleStatus::Retired
+                {
+                    active.push(entry);
+                }
+            }
+        }
+        active.sort_by(|a, b| a.uncertainty.total_cmp(&b.uncertainty));
+        active.truncate(limit);
+        active
+    }
+
+    /// Returns the ordered list of tracked [`MemoryLayer::Working`] keys
+    /// (including non-destructively retired keys).
+    pub async fn tracked_working_keys(&self) -> Vec<String> {
+        self.working_keys.read().await.clone()
+    }
+
+    /// Compresses a [`MemoryLayer::Working`] entry in-place while preserving its
+    /// provenance reference and validating uncertainty fail-closed.
+    pub async fn compress_working_entry(
+        &self,
+        key: &str,
+        compressed_summary: &str,
+        new_uncertainty: f32,
+    ) -> Result<MemoryEntry, String> {
+        let validated_uncertainty =
+            validate_uncertainty(new_uncertainty).map_err(|e| e.to_string())?;
+        let Some(mut entry) = self.memory.get(key).await else {
+            return Err(format!("working memory entry not found: {key}"));
+        };
+        if entry.layer != MemoryLayer::Working {
+            return Err(format!("entry '{key}' is not in MemoryLayer::Working"));
+        }
+        if entry.status == StateLifecycleStatus::Retired {
+            return Err(format!(
+                "working memory entry '{key}' is already Retired and cannot be compressed"
+            ));
+        }
+        let summary = compressed_summary.trim();
+        if summary.is_empty() {
+            return Err("compressed_summary must not be empty".to_string());
+        }
+        entry.value = format!("[COMPRESSED origin={key}] {summary}");
+        entry.uncertainty = validated_uncertainty;
+        entry.status = StateLifecycleStatus::Compressed;
+        entry.retired_archive_ref = None;
+        self.memory.store(entry.clone()).await?;
+        Ok(entry)
+    }
+
+    /// Retires a [`MemoryLayer::Working`] entry non-destructively: marks it
+    /// [`StateLifecycleStatus::Retired`], attaches an immutable `archive_ref`,
+    /// and re-stores it without deleting the underlying record.
+    pub async fn retire_working_entry(
+        &self,
+        key: &str,
+        archive_ref: &str,
+    ) -> Result<MemoryEntry, String> {
+        let trimmed_ref = archive_ref.trim();
+        if trimmed_ref.is_empty() {
+            return Err("retired_archive_ref must not be empty".to_string());
+        }
+        let Some(entry) = self.memory.get(key).await else {
+            return Err(format!("working memory entry not found: {key}"));
+        };
+        if entry.layer != MemoryLayer::Working {
+            return Err(format!("entry '{key}' is not in MemoryLayer::Working"));
+        }
+        let retired = entry
+            .with_lifecycle(StateLifecycleStatus::Retired, Some(trimmed_ref.to_string()))
+            .map_err(|e| e.to_string())?;
+        self.memory.store(retired.clone()).await?;
+        Ok(retired)
+    }
+
+    /// Actively evaluates all tracked [`MemoryLayer::Working`] entries in real time:
+    /// - retires entries with `uncertainty >= retire_uncertainty_threshold` non-destructively;
+    /// - compresses entries with `uncertainty >= compress_uncertainty_threshold` with provenance;
+    /// - retires excess active entries above `max_active_entries` non-destructively
+    ///   (highest uncertainty / oldest first), never deleting entries from `AgentMemory`.
+    pub async fn evaluate_working_cycle(
+        &self,
+        max_active_entries: usize,
+        compress_uncertainty_threshold: f32,
+        retire_uncertainty_threshold: f32,
+    ) -> Result<WorkingCycleReport, String> {
+        let compress_thr =
+            validate_uncertainty(compress_uncertainty_threshold).map_err(|e| e.to_string())?;
+        let retire_thr =
+            validate_uncertainty(retire_uncertainty_threshold).map_err(|e| e.to_string())?;
+        if compress_thr > retire_thr {
+            return Err(
+                "compress_uncertainty_threshold cannot exceed retire_uncertainty_threshold"
+                    .to_string(),
+            );
+        }
+
+        let keys = self.working_keys.read().await.clone();
+        let mut active_candidates: Vec<(usize, MemoryEntry)> = Vec::new();
+        let mut compressed_keys = Vec::new();
+        let mut retired_keys = Vec::new();
+
+        for (idx, key) in keys.iter().enumerate() {
+            let Some(entry) = self.memory.get(key).await else {
+                continue;
+            };
+            if entry.layer != MemoryLayer::Working {
+                continue;
+            }
+            match entry.status {
+                StateLifecycleStatus::Retired => {
+                    retired_keys.push(entry.key);
+                }
+                StateLifecycleStatus::Compressed => {
+                    if entry.uncertainty >= retire_thr {
+                        let archive_ref = format!("archive://working/uncertainty/{}", entry.key);
+                        self.retire_working_entry(&entry.key, &archive_ref).await?;
+                        retired_keys.push(entry.key);
+                    } else {
+                        compressed_keys.push(entry.key);
+                    }
+                }
+                StateLifecycleStatus::Active => {
+                    if entry.uncertainty >= retire_thr {
+                        let archive_ref = format!("archive://working/uncertainty/{}", entry.key);
+                        self.retire_working_entry(&entry.key, &archive_ref).await?;
+                        retired_keys.push(entry.key);
+                    } else if entry.uncertainty >= compress_thr {
+                        let snippet: String = entry.value.chars().take(120).collect();
+                        self.compress_working_entry(&entry.key, &snippet, entry.uncertainty)
+                            .await?;
+                        compressed_keys.push(entry.key);
+                    } else {
+                        active_candidates.push((idx, entry));
+                    }
+                }
+            }
+        }
+
+        if active_candidates.len() > max_active_entries {
+            let overflow = active_candidates.len() - max_active_entries;
+            // Prioritize retiring highest-uncertainty, then oldest entries — non-destructively.
+            active_candidates.sort_by(|(idx_a, a), (idx_b, b)| {
+                b.uncertainty
+                    .total_cmp(&a.uncertainty)
+                    .then_with(|| idx_a.cmp(idx_b))
+            });
+            for (_, entry) in active_candidates.drain(..overflow) {
+                let archive_ref = format!("archive://working/capacity/{}", entry.key);
+                self.retire_working_entry(&entry.key, &archive_ref).await?;
+                retired_keys.push(entry.key);
+            }
+        }
+
+        let retained_keys = active_candidates
+            .into_iter()
+            .map(|(_, entry)| entry.key)
+            .collect();
+
+        Ok(WorkingCycleReport {
+            retained_keys,
+            compressed_keys,
+            retired_keys,
+        })
     }
 
     /// Queries the requested `layers` (or `Semantic`, `Procedural`, `Episodic`
@@ -352,16 +559,17 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             0.0
         };
         let working_value = format!("User: {safe_user_input}\nAssistant: {safe_response}");
-        let working_entry = MemoryEntry {
-            key: turn_key.clone(),
-            value: working_value.clone(),
-            score: clamped_score,
-            layer: MemoryLayer::Working,
-            timestamp: now,
+        if let Ok(working_entry) = MemoryEntry::from_relevance_score(
+            turn_key.clone(),
+            working_value.clone(),
+            clamped_score,
+            MemoryLayer::Working,
+            now,
             tainted,
-        };
-        if let Err(e) = self.memory.store(working_entry).await {
-            warn!(error = %e, "Failed to store in working memory");
+        ) {
+            if let Err(e) = self.memory.store(working_entry).await {
+                warn!(error = %e, "Failed to store in working memory");
+            }
         }
 
         // ASM-G1..G3: admite o slot na working memory autônoma e aposenta excedentes sem deleção.
@@ -393,22 +601,24 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             }
         }
 
-        let episode_entry = MemoryEntry {
-            key: episode_key.clone(),
-            value: format!("Query: {safe_user_input}"),
-            score: 0.7,
-            layer: MemoryLayer::Episodic,
-            timestamp: now,
+        if let Ok(episode_entry) = MemoryEntry::from_relevance_score(
+            episode_key.clone(),
+            format!("Query: {safe_user_input}"),
+            0.7,
+            MemoryLayer::Episodic,
+            now,
             tainted,
-        };
-        if let Err(e) = self.memory.store(episode_entry).await {
-            warn!(error = %e, "Failed to store in episodic memory");
+        ) {
+            if let Err(e) = self.memory.store(episode_entry).await {
+                warn!(error = %e, "Failed to store in episodic memory");
+            }
         }
 
         self.memory_links
             .write()
             .await
             .push((turn_key.clone(), episode_key.clone(), 1.0));
+        self.working_keys.write().await.push(turn_key.clone());
 
         (turn_key, episode_key)
     }
@@ -500,18 +710,20 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
                     "Goal: {} | Node {}: {}",
                     safe_goal, candidate.node_id, safe_output
                 );
-                let sem_entry = MemoryEntry {
-                    key: sem_key.clone(),
-                    value: sem_value,
-                    score: ((candidate.confidence + base_score) * 0.5).clamp(0.0, 1.0),
-                    layer: MemoryLayer::Semantic,
-                    timestamp: now,
-                    tainted: false,
-                };
-                if let Err(e) = self.memory.store(sem_entry).await {
-                    warn!(error = %e, "Failed to promote semantic memory");
-                } else {
-                    report.semantic_keys.push(sem_key);
+                let sem_score = ((candidate.confidence + base_score) * 0.5).clamp(0.0, 1.0);
+                if let Ok(sem_entry) = MemoryEntry::from_relevance_score(
+                    sem_key.clone(),
+                    sem_value,
+                    sem_score,
+                    MemoryLayer::Semantic,
+                    now,
+                    false,
+                ) {
+                    if let Err(e) = self.memory.store(sem_entry).await {
+                        warn!(error = %e, "Failed to promote semantic memory");
+                    } else {
+                        report.semantic_keys.push(sem_key);
+                    }
                 }
             }
             for tool in &candidate.tools_used {
@@ -528,18 +740,19 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
                 safe_goal,
                 all_tools.join(" -> ")
             );
-            let proc_entry = MemoryEntry {
-                key: proc_key.clone(),
-                value: proc_value,
-                score: base_score,
-                layer: MemoryLayer::Procedural,
-                timestamp: now,
-                tainted: false,
-            };
-            if let Err(e) = self.memory.store(proc_entry).await {
-                warn!(error = %e, "Failed to promote procedural memory");
-            } else {
-                report.procedural_keys.push(proc_key);
+            if let Ok(proc_entry) = MemoryEntry::from_relevance_score(
+                proc_key.clone(),
+                proc_value,
+                base_score,
+                MemoryLayer::Procedural,
+                now,
+                false,
+            ) {
+                if let Err(e) = self.memory.store(proc_entry).await {
+                    warn!(error = %e, "Failed to promote procedural memory");
+                } else {
+                    report.procedural_keys.push(proc_key);
+                }
             }
         }
 
@@ -551,7 +764,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         let mut updated = Vec::new();
         for key in keys {
             if let Some(entry) = self.memory.get(key).await {
-                let next_score = (entry.score + delta).clamp(0.0, 1.0);
+                let next_score = (entry.relevance_score() + delta).clamp(0.0, 1.0);
                 if self.memory.update_score(key, next_score).await.is_ok() {
                     updated.push((key.clone(), next_score));
                 }
@@ -653,21 +866,24 @@ mod tests {
     async fn adjust_scores_downranks_contributing_entries() {
         let mem = Arc::new(InMemoryAgentMemory::new());
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
-        mem.store(MemoryEntry {
-            key: "sem-1".into(),
-            value: "stale fact".into(),
-            score: 0.8,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "sem-1",
+                "stale fact",
+                0.8,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
         let updated = orchestrator.adjust_scores(&["sem-1".into()], -0.3).await;
         assert_eq!(updated.len(), 1);
         assert!((updated[0].1 - 0.5).abs() < 1e-5);
-        assert!((mem.get("sem-1").await.unwrap().score - 0.5).abs() < 1e-5);
+        assert!((mem.get("sem-1").await.unwrap().relevance_score() - 0.5).abs() < 1e-5);
     }
 
     #[tokio::test]
@@ -773,14 +989,17 @@ mod tests {
                     i % 53
                 )
             };
-            mem.store(MemoryEntry {
-                key: format!("bench-entry-{i}"),
-                value,
-                score: ((i % 100) as f32) / 100.0,
-                layer,
-                timestamp: now,
-                tainted: false,
-            })
+            mem.store(
+                MemoryEntry::from_relevance_score(
+                    format!("bench-entry-{i}"),
+                    value,
+                    ((i % 100) as f32) / 100.0,
+                    layer,
+                    now,
+                    false,
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
         }

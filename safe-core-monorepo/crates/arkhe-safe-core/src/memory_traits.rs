@@ -7,8 +7,62 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-/// Entrada de memória genérica.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Ciclo de vida semântico de uma entrada de memória (ASM).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StateLifecycleStatus {
+    /// Entrada ativa na memória de trabalho / contexto corrente.
+    #[default]
+    Active,
+    /// Entrada comprimida preservando proveniência.
+    Compressed,
+    /// Entrada aposentada de forma não destrutiva com ponteiro de arquivo imutável.
+    Retired,
+}
+
+/// Erro fail-closed na construção ou validação de [`MemoryEntry`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MemoryEntryError {
+    /// Incerteza fora de `[0.0, 1.0]` ou não finita (`NaN`/`Inf`).
+    #[error("invalid uncertainty value (must be finite in [0.0, 1.0]): {value}")]
+    InvalidUncertainty {
+        /// Representação textual do valor inválido.
+        value: String,
+    },
+    /// Relevância fora de `[0.0, 1.0]` ou não finita (`NaN`/`Inf`).
+    #[error("invalid relevance score (must be finite in [0.0, 1.0]): {value}")]
+    InvalidRelevanceScore {
+        /// Representação textual do valor inválido.
+        value: String,
+    },
+    /// Entrada aposentada sem referência de arquivo não vazia.
+    #[error("retired memory entry requires a non-empty retired_archive_ref")]
+    MissingRetiredArchiveRef,
+}
+
+/// Valida fail-closed um valor de incerteza finito no intervalo `[0.0, 1.0]`.
+pub fn validate_uncertainty(value: f32) -> Result<f32, MemoryEntryError> {
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        return Err(MemoryEntryError::InvalidUncertainty {
+            value: value.to_string(),
+        });
+    }
+    Ok(value)
+}
+
+/// Valida fail-closed um valor de relevância finito no intervalo `[0.0, 1.0]`
+/// e o converte em incerteza complementar `1.0 - relevance`.
+pub fn uncertainty_from_relevance(relevance: f32) -> Result<f32, MemoryEntryError> {
+    if !relevance.is_finite() || !(0.0..=1.0).contains(&relevance) {
+        return Err(MemoryEntryError::InvalidRelevanceScore {
+            value: relevance.to_string(),
+        });
+    }
+    Ok((1.0 - relevance).clamp(0.0, 1.0))
+}
+
+/// Entrada de memória genérica com incerteza explícita validada fail-closed e
+/// ciclo de vida não destrutivo (`Active`, `Compressed`, `Retired`).
+#[derive(Debug, Clone, Serialize)]
 pub struct MemoryEntry {
     /// Chave de identidade da entrada, única por loja. É por ela que
     /// [`AgentMemory::get`] procura, com correspondência exata — sem prefixos
@@ -22,22 +76,13 @@ pub struct MemoryEntry {
     /// (`User: …\nAssistant: …`) na camada de trabalho, e só a pergunta
     /// (`Query: …`) no episódio.
     pub value: String,
-    /// Relevância da entrada, por convenção em `[0,1]` — maior é mais
-    /// relevante. Ordena os resultados de [`AgentMemory::search`], por ordem
-    /// descendente, e é o peso mostrado por nó no grafo de memória de
-    /// `arkhe-geometric-verifier`. Não é validado: nada impede um valor fora
-    /// do intervalo, e a ordenação trata `NaN` como empatado.
-    pub score: f32,
-    /// Camada cognitiva a que a entrada pertence. É metadado de classificação,
-    /// não critério de procura: a [`InMemoryAgentMemory`] guarda todas as
-    /// camadas no mesmo mapa, e nem `get` nem `search` filtram por ela. Quem a
-    /// interpreta são os consumidores — por exemplo o grafo de memória, que
-    /// distingue o turno ([`MemoryLayer::Working`]) do episódio que o originou
-    /// ([`MemoryLayer::Episodic`]).
+    /// Incerteza epistêmica explícita da entrada no intervalo fechado `[0.0, 1.0]`
+    /// (validada contra `NaN`/`Inf`/fora de faixa em construtor fail-closed e na
+    /// persistência; menor incerteza implica maior relevância `1.0 - uncertainty`).
+    pub uncertainty: f32,
+    /// Camada cognitiva a que a entrada pertence.
     pub layer: MemoryLayer,
-    /// Instante UTC em que a entrada foi produzida — não o da escrita: o
-    /// `AgiCoordinator` reutiliza o mesmo `now` do turno para todas as entradas
-    /// que dele derivam. Serve para datar e ordenar a evidência.
+    /// Instante UTC em que a entrada foi produzida.
     pub timestamp: DateTime<Utc>,
     /// Indica se a entrada tem proveniência contaminada (por exemplo, derivada
     /// de saída de ferramenta externa ou entrada não confiável) e não pode ser
@@ -45,6 +90,133 @@ pub struct MemoryEntry {
     /// [`MemoryLayer::Procedural`] sem verificação de conteúdo.
     #[serde(default)]
     pub tainted: bool,
+    /// Estado de ciclo de vida ASM (`Active`, `Compressed`, `Retired`).
+    #[serde(default)]
+    pub status: StateLifecycleStatus,
+    /// Ponteiro imutável de arquivo preservado quando `status == StateLifecycleStatus::Retired`.
+    #[serde(default)]
+    pub retired_archive_ref: Option<String>,
+}
+
+impl MemoryEntry {
+    /// Construtor fail-closed: rejeita `uncertainty` não finita (`NaN`/`Inf`) ou fora de `[0.0, 1.0]`.
+    pub fn new(
+        key: impl Into<String>,
+        value: impl Into<String>,
+        uncertainty: f32,
+        layer: MemoryLayer,
+        timestamp: DateTime<Utc>,
+        tainted: bool,
+    ) -> Result<Self, MemoryEntryError> {
+        let uncertainty = validate_uncertainty(uncertainty)?;
+        Ok(Self {
+            key: key.into(),
+            value: value.into(),
+            uncertainty,
+            layer,
+            timestamp,
+            tainted,
+            status: StateLifecycleStatus::Active,
+            retired_archive_ref: None,
+        })
+    }
+
+    /// Construtor fail-closed a partir de relevância em `[0.0, 1.0]`, convertendo
+    /// para `uncertainty = 1.0 - relevance_score`.
+    pub fn from_relevance_score(
+        key: impl Into<String>,
+        value: impl Into<String>,
+        relevance_score: f32,
+        layer: MemoryLayer,
+        timestamp: DateTime<Utc>,
+        tainted: bool,
+    ) -> Result<Self, MemoryEntryError> {
+        let uncertainty = uncertainty_from_relevance(relevance_score)?;
+        Self::new(key, value, uncertainty, layer, timestamp, tainted)
+    }
+
+    /// Valida invariantes fail-closed da entrada (`uncertainty` finita em `[0.0, 1.0]`
+    /// e presença de `retired_archive_ref` não vazio quando `status == Retired`).
+    pub fn validate(&self) -> Result<(), MemoryEntryError> {
+        validate_uncertainty(self.uncertainty)?;
+        if self.status == StateLifecycleStatus::Retired
+            && self
+                .retired_archive_ref
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+        {
+            return Err(MemoryEntryError::MissingRetiredArchiveRef);
+        }
+        Ok(())
+    }
+
+    /// Relevância derivada (`1.0 - uncertainty`) no intervalo `[0.0, 1.0]`.
+    pub fn relevance_score(&self) -> f32 {
+        (1.0 - self.uncertainty).clamp(0.0, 1.0)
+    }
+
+    /// Atualiza `uncertainty` com validação fail-closed contra `NaN`/`Inf`/fora de faixa.
+    pub fn set_uncertainty(&mut self, uncertainty: f32) -> Result<(), MemoryEntryError> {
+        self.uncertainty = validate_uncertainty(uncertainty)?;
+        Ok(())
+    }
+
+    /// Aplica transição de ciclo de vida validada fail-closed.
+    pub fn with_lifecycle(
+        mut self,
+        status: StateLifecycleStatus,
+        retired_archive_ref: Option<String>,
+    ) -> Result<Self, MemoryEntryError> {
+        self.status = status;
+        self.retired_archive_ref = retired_archive_ref;
+        self.validate()?;
+        Ok(self)
+    }
+}
+
+#[derive(Deserialize)]
+struct MemoryEntryWire {
+    key: String,
+    value: String,
+    uncertainty: Option<f32>,
+    score: Option<f32>,
+    layer: MemoryLayer,
+    timestamp: DateTime<Utc>,
+    #[serde(default)]
+    tainted: bool,
+    #[serde(default)]
+    status: StateLifecycleStatus,
+    #[serde(default)]
+    retired_archive_ref: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for MemoryEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = MemoryEntryWire::deserialize(deserializer)?;
+        let uncertainty = match (wire.uncertainty, wire.score) {
+            (Some(u), _) => validate_uncertainty(u).map_err(serde::de::Error::custom)?,
+            (None, Some(s)) => uncertainty_from_relevance(s).map_err(serde::de::Error::custom)?,
+            (None, None) => {
+                return Err(serde::de::Error::missing_field("uncertainty"));
+            }
+        };
+        let entry = MemoryEntry {
+            key: wire.key,
+            value: wire.value,
+            uncertainty,
+            layer: wire.layer,
+            timestamp: wire.timestamp,
+            tainted: wire.tainted,
+            status: wire.status,
+            retired_archive_ref: wire.retired_archive_ref,
+        };
+        entry.validate().map_err(serde::de::Error::custom)?;
+        Ok(entry)
+    }
 }
 
 /// Camada de memória.
@@ -138,29 +310,35 @@ pub trait AgentMemory: Send + Sync {
                 }
             }
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        hits.sort_by(|a, b| a.uncertainty.total_cmp(&b.uncertainty));
         hits.truncate(limit);
         hits
     }
 
-    /// Atualiza o `score` de relevância de uma entrada existente, limitado ao
-    /// intervalo `[0.0, 1.0]`.
-    ///
-    /// A implementação padrão busca a entrada via [`Self::get`] e a regrava via
-    /// [`Self::store`], retornando erro se a chave não existir.
+    /// Atualiza a relevância de uma entrada existente, convertendo para
+    /// `uncertainty = 1.0 - clamped_score` (rejeita `NaN`/`Inf` fail-closed).
     async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+        if !new_score.is_finite() {
+            return Err(format!("invalid non-finite score: {new_score}"));
+        }
         let Some(mut entry) = self.get(key).await else {
             return Err(format!("memory entry not found: {key}"));
         };
-        entry.score = if new_score.is_nan() {
-            0.0
-        } else {
-            new_score.clamp(0.0, 1.0)
+        let clamped_score = new_score.clamp(0.0, 1.0);
+        entry
+            .set_uncertainty((1.0 - clamped_score).clamp(0.0, 1.0))
+            .map_err(|e| e.to_string())?;
+        self.store(entry).await
+    }
+
+    /// Atualiza diretamente a `uncertainty` de uma entrada existente em `[0.0, 1.0]`
+    /// (rejeita `NaN`/`Inf`/fora de faixa fail-closed).
+    async fn update_uncertainty(&self, key: &str, new_uncertainty: f32) -> Result<(), String> {
+        let validated = validate_uncertainty(new_uncertainty).map_err(|e| e.to_string())?;
+        let Some(mut entry) = self.get(key).await else {
+            return Err(format!("memory entry not found: {key}"));
         };
+        entry.uncertainty = validated;
         self.store(entry).await
     }
 }
@@ -396,11 +574,7 @@ impl InMemoryAgentMemory {
             .into_iter()
             .filter_map(|key| store.entries.get(key).map(|stored| &stored.entry))
             .collect();
-        results.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        results.sort_by(|a, b| a.uncertainty.total_cmp(&b.uncertainty));
         results.into_iter().take(limit).cloned().collect()
     }
 }
@@ -408,6 +582,7 @@ impl InMemoryAgentMemory {
 #[async_trait]
 impl AgentMemory for InMemoryAgentMemory {
     async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
+        entry.validate().map_err(|e| e.to_string())?;
         let mut store = self.store.write().await;
         if let Some(prev) = store.entries.remove(&entry.key) {
             let prev_layer_idx = layer_index(prev.entry.layer);
@@ -474,15 +649,25 @@ impl AgentMemory for InMemoryAgentMemory {
     }
 
     async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+        if !new_score.is_finite() {
+            return Err(format!("invalid non-finite score: {new_score}"));
+        }
         let mut store = self.store.write().await;
         let Some(stored) = store.entries.get_mut(key) else {
             return Err(format!("memory entry not found: {key}"));
         };
-        stored.entry.score = if new_score.is_nan() {
-            0.0
-        } else {
-            new_score.clamp(0.0, 1.0)
+        let clamped_score = new_score.clamp(0.0, 1.0);
+        stored.entry.uncertainty = (1.0 - clamped_score).clamp(0.0, 1.0);
+        Ok(())
+    }
+
+    async fn update_uncertainty(&self, key: &str, new_uncertainty: f32) -> Result<(), String> {
+        let validated = validate_uncertainty(new_uncertainty).map_err(|e| e.to_string())?;
+        let mut store = self.store.write().await;
+        let Some(stored) = store.entries.get_mut(key) else {
+            return Err(format!("memory entry not found: {key}"));
         };
+        stored.entry.uncertainty = validated;
         Ok(())
     }
 }
@@ -702,14 +887,8 @@ mod tests {
     }
 
     fn entry_in_layer(key: &str, value: &str, score: f32, layer: MemoryLayer) -> MemoryEntry {
-        MemoryEntry {
-            key: key.to_string(),
-            value: value.to_string(),
-            score,
-            layer,
-            timestamp: Utc::now(),
-            tainted: false,
-        }
+        MemoryEntry::from_relevance_score(key, value, score, layer, Utc::now(), false)
+            .expect("valid test relevance score")
     }
 
     #[test]
@@ -723,6 +902,35 @@ mod tests {
         }"#;
         let parsed: MemoryEntry = serde_json::from_str(json).expect("deserialização legada");
         assert!(!parsed.tainted);
+        assert_eq!(parsed.status, StateLifecycleStatus::Active);
+        assert!(parsed.retired_archive_ref.is_none());
+        assert!((parsed.uncertainty - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn memory_entry_rejects_nan_inf_out_of_range_and_retired_without_pointer() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+            assert!(
+                MemoryEntry::new("k", "v", bad, MemoryLayer::Working, Utc::now(), false).is_err()
+            );
+        }
+        let active =
+            MemoryEntry::new("k", "v", 0.25, MemoryLayer::Working, Utc::now(), false).unwrap();
+        assert!(active
+            .clone()
+            .with_lifecycle(StateLifecycleStatus::Retired, None)
+            .is_err());
+        let retired = active
+            .with_lifecycle(
+                StateLifecycleStatus::Retired,
+                Some("archive://working/k".into()),
+            )
+            .unwrap();
+        assert_eq!(retired.status, StateLifecycleStatus::Retired);
+        assert_eq!(
+            retired.retired_archive_ref.as_deref(),
+            Some("archive://working/k")
+        );
     }
 
     #[tokio::test]
@@ -746,7 +954,7 @@ mod tests {
         mem.store(entry("c", "unrelated note", 0.1)).await.unwrap();
         let hits = mem.search("climate", 10).await;
         assert_eq!(hits.len(), 2);
-        assert!(hits[0].score >= hits[1].score);
+        assert!(hits[0].relevance_score() >= hits[1].relevance_score());
         assert_eq!(mem.search("climate", 1).await.len(), 1);
     }
 
@@ -804,14 +1012,15 @@ mod tests {
             .unwrap();
 
         mem.update_score("s1", 0.35).await.unwrap();
-        assert!((mem.get("s1").await.unwrap().score - 0.35).abs() < f32::EPSILON);
+        assert!((mem.get("s1").await.unwrap().relevance_score() - 0.35).abs() < 1e-5);
 
         mem.update_score("s1", -5.0).await.unwrap();
-        assert_eq!(mem.get("s1").await.unwrap().score, 0.0);
+        assert_eq!(mem.get("s1").await.unwrap().relevance_score(), 0.0);
 
         mem.update_score("s1", 3.0).await.unwrap();
-        assert_eq!(mem.get("s1").await.unwrap().score, 1.0);
+        assert_eq!(mem.get("s1").await.unwrap().relevance_score(), 1.0);
 
+        assert!(mem.update_score("s1", f32::NAN).await.is_err());
         assert!(mem.update_score("missing", 0.5).await.is_err());
     }
 
@@ -961,11 +1170,11 @@ mod tests {
             .await;
         assert_eq!(proc_hits.len(), 1);
         assert_eq!(proc_hits[0].key, "k1");
-        assert!((proc_hits[0].score - 0.95).abs() < f32::EPSILON);
+        assert!((proc_hits[0].relevance_score() - 0.95).abs() < 1e-5);
     }
 
     #[tokio::test]
-    async fn search_by_layer_any_preserves_edge_cases_and_nan_ordering() {
+    async fn search_by_layer_any_preserves_edge_cases_and_rejects_nan_fail_closed() {
         let mem = InMemoryAgentMemory::new();
         mem.store(entry_in_layer(
             "s-high",
@@ -983,14 +1192,20 @@ mod tests {
         ))
         .await
         .unwrap();
-        mem.store(entry_in_layer(
-            "s-nan",
-            "Partial token FETCH_URL telemetry",
-            f32::NAN,
-            MemoryLayer::Semantic,
-        ))
-        .await
-        .unwrap();
+        let bad_nan = MemoryEntry {
+            key: "s-nan".into(),
+            value: "Partial token FETCH_URL telemetry".into(),
+            uncertainty: f32::NAN,
+            layer: MemoryLayer::Semantic,
+            timestamp: Utc::now(),
+            tainted: false,
+            status: StateLifecycleStatus::Active,
+            retired_archive_ref: None,
+        };
+        assert!(
+            mem.store(bad_nan).await.is_err(),
+            "store must reject NaN uncertainty fail-closed"
+        );
 
         // limit == 0 e queries vazio retornam vazio.
         assert!(mem
@@ -1010,9 +1225,9 @@ mod tests {
                 10,
             )
             .await;
-        assert_eq!(hits.len(), 3);
-        let keys: std::collections::HashSet<&str> = hits.iter().map(|e| e.key.as_str()).collect();
-        assert_eq!(keys.len(), 3);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].key, "s-high");
+        assert_eq!(hits[1].key, "s-low");
 
         // Consulta vazia casa todas as entradas da camada e respeita limit.
         let all = mem
