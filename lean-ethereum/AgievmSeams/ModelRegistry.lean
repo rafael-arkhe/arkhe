@@ -107,6 +107,21 @@ def ModelRegistry.isModelRefuted (registry : ModelRegistry) (model_id : ModelId)
   | none => false
   | some entry => entry.refuted
 
+/-- Retorna o digest imutável de expressividade arquitetural (`archExpressivityDigest`)
+    vinculado a `model_id` (`ModelRegistry.modelArchExpressivityDigest`). -/
+def ModelRegistry.modelArchExpressivityDigest
+    (registry : ModelRegistry)
+    (model_id : ModelId) : String :=
+  match registry.resolve model_id with
+  | none => ""
+  | some entry => entry.archExpressivityDigest
+
+/-- Verifica em modo fail-closed se `model_id` possui `archExpressivityDigest` não-vazio. -/
+def ModelRegistry.hasArchExpressivityDigest
+    (registry : ModelRegistry)
+    (model_id : ModelId) : Bool :=
+  !(registry.modelArchExpressivityDigest model_id == "")
+
 /-- Marca um modelo já registrado como refutado (`refuted := true`) preservando
     o histórico de `entries` para auditoria determinística `replay()` S3. -/
 def ModelRegistry.refuteModel (registry : ModelRegistry) (model_id : ModelId) : ModelRegistry :=
@@ -336,7 +351,10 @@ private def sampleRegistryV1 : ModelRegistry :=
         [ ("PROOF_SCHEME_BN254_GROTH16_TEE_V1",
             { status := .ACTIVE, sunsetTimestamp := 0, requiresTeeCoAttestation := true }) ] }
   base.registerModelWithScheme
-    { model_id := "model-v1", weights_digest := "sha256:aaa", model := sampleModelV1 }
+    { model_id := "model-v1"
+      weights_digest := "sha256:aaa"
+      model := sampleModelV1
+      archExpressivityDigest := "sha256:expr-v1" }
     "PROOF_SCHEME_BN254_GROTH16_TEE_V1"
 
 private def sampleRegistryV2 : ModelRegistry :=
@@ -354,6 +372,9 @@ theorem ModelRegistry.isModelRefuted_of_resolve
 
 example : sampleRegistryV2.activeModelId = some "model-v2" := by decide
 example : sampleRegistryV2.isModelRefuted "model-v1" = false := by decide
+example : sampleRegistryV2.hasArchExpressivityDigest "model-v1" = true := by decide
+example : sampleRegistryV2.hasArchExpressivityDigest "model-v2" = true := by decide
+example : sampleRegistryV2.hasArchExpressivityDigest "model-unregistered" = false := by decide
 example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v1" = true := by decide
 example : (sampleRegistryV2.refuteModel "model-v1").isModelRefuted "model-v2" = false := by decide
 example :

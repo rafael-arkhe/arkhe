@@ -1270,6 +1270,17 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertIn("refuted", proc_mr.stderr)
             mr_path.write_text(original_mr, encoding="utf-8")
 
+            # 1b. Remover `archExpressivityDigest` de `ModelEntry` em `ModelRegistry.lean` deve falhar.
+            mutated_expr = original_mr.replace(
+                '  archExpressivityDigest : String := "sha256:arch-expressivity-default"\n', ""
+            )
+            self.assertNotEqual(mutated_expr, original_mr)
+            mr_path.write_text(mutated_expr, encoding="utf-8")
+            proc_expr = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_expr.returncode, 1)
+            self.assertIn("archExpressivityDigest", proc_expr.stderr)
+            mr_path.write_text(original_mr, encoding="utf-8")
+
             # 2. Remover qualquer um dos predicados dos 6 controles em `ActionGate.lean` deve falhar.
             predicate_mutations = (
                 ("def checkPolicyEpoch", "def checkPolicyEpochRemoved", "checkPolicyEpoch"),
