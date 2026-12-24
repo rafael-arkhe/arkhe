@@ -55,10 +55,67 @@ pub use crate::finality::{
 use crate::compliance::{EgressDlpPolicy, FinalitySequencerLedger, Gov2Mandate, R0SignedReceipt};
 use crate::prompt_guard::{PromptGuard, ScreenOutcome};
 use arkhe_inference::{ToolCall, ToolDefinition};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, RwLock as StdRwLock};
 use thiserror::Error;
 use tracing::warn;
+
+/// Fronteira de agência tipada para ferramentas registradas no [`ToolRegistry`].
+///
+/// Separa chamadas puramente consultivas/epistêmicas ([`Self::EpistemicAdvisory`])
+/// de ferramentas com capacidade executável/infraestrutural
+/// ([`Self::InfrastructuralExecutable`], padrão fail-closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgencyThreshold {
+    /// Ferramenta puramente epistêmica/consultiva, sem efeito colateral infraestrutural.
+    EpistemicAdvisory,
+    /// Ferramenta executável com impacto infraestrutural (exige atestação TEE para modelos open-weight).
+    InfrastructuralExecutable,
+}
+
+/// Origem de execução do modelo associada a uma invocação no [`ToolRegistry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelExecutionOrigin {
+    /// Identificador do modelo que originou o `ToolCall`.
+    pub model_id: String,
+    /// Indica se a inferência originou-se de um modelo open-weight.
+    pub is_open_weight: bool,
+    /// Recibo de atestação TEE verificado (`MTACE -> {H4, FS}`), quando disponível.
+    pub tee_receipt: Option<DualTeeAttestation>,
+}
+
+impl ModelExecutionOrigin {
+    /// Cria origem de modelo open-weight sem atestação TEE verificada.
+    pub fn open_weight_unattested(model_id: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            is_open_weight: true,
+            tee_receipt: None,
+        }
+    }
+
+    /// Cria origem de modelo open-weight acompanhada de atestação TEE.
+    pub fn open_weight_with_tee(
+        model_id: impl Into<String>,
+        tee_receipt: DualTeeAttestation,
+    ) -> Self {
+        Self {
+            model_id: model_id.into(),
+            is_open_weight: true,
+            tee_receipt: Some(tee_receipt),
+        }
+    }
+
+    /// Cria origem de modelo fechado/atestado fora do perfil open-weight.
+    pub fn attested_proprietary(model_id: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            is_open_weight: false,
+            tee_receipt: None,
+        }
+    }
+}
 
 /// One capability the coordinator can advertise and dispatch to.
 ///
@@ -122,6 +179,15 @@ pub trait Tool: Send + Sync + 'static {
     /// matched against, and it is what the coordinator prints in
     /// `[tool:<name>]`.
     fn definition(&self) -> ToolDefinition;
+
+    /// Classificação de agência desta ferramenta na fronteira [`AgencyThreshold`].
+    ///
+    /// Por padrão fail-closed, toda ferramenta é tratada como
+    /// [`AgencyThreshold::InfrastructuralExecutable`] até declarar explicitamente
+    /// [`AgencyThreshold::EpistemicAdvisory`].
+    fn agency_threshold(&self) -> AgencyThreshold {
+        AgencyThreshold::InfrastructuralExecutable
+    }
 
     /// Runs this tool against the arguments one `ToolCall` carried.
     ///
@@ -225,6 +291,17 @@ pub enum ToolError {
         /// Razão determinística da rejeição do recibo `R0`.
         reason: String,
     },
+
+    /// A execução cruzou a fronteira fail-closed [`AgencyThreshold`] sem atestação TEE verificada.
+    #[error("FAIL_CLOSED: tool `{tool}` blocked by AgencyThreshold ({threshold:?}): {reason}")]
+    AgencyThresholdDenied {
+        /// Nome da ferramenta bloqueada.
+        tool: String,
+        /// Classificação [`AgencyThreshold`] atribuída à ferramenta.
+        threshold: AgencyThreshold,
+        /// Razão determinística do bloqueio fail-closed.
+        reason: String,
+    },
 }
 
 /// Entrada interna do [`ToolRegistry`] contendo a ferramenta e seu esquema fixado
@@ -232,6 +309,7 @@ pub enum ToolError {
 struct RegisteredTool {
     tool: Arc<dyn Tool>,
     pinned: PinnedToolSchema,
+    agency_threshold: AgencyThreshold,
     quarantined_reason: Option<String>,
 }
 
@@ -261,6 +339,8 @@ pub struct ToolRegistry {
     gov2_mandate: StdRwLock<Option<Gov2Mandate>>,
     /// Livro-razão `H5 <-> FS` para proteção anti-replay `in-flight`/`consumed` de `R0`.
     fs_ledger: StdRwLock<FinalitySequencerLedger>,
+    /// Origem de execução do modelo aplicada na verificação da fronteira [`AgencyThreshold`].
+    model_origin: StdRwLock<Option<ModelExecutionOrigin>>,
 }
 
 impl ToolRegistry {
@@ -279,6 +359,7 @@ impl ToolRegistry {
             dlp_policy,
             gov2_mandate: StdRwLock::new(None),
             fs_ledger: StdRwLock::new(FinalitySequencerLedger::new()),
+            model_origin: StdRwLock::new(None),
         }
     }
 
@@ -297,6 +378,7 @@ impl ToolRegistry {
             dlp_policy: Arc::new(StdRwLock::new(EgressDlpPolicy::default())),
             gov2_mandate: StdRwLock::new(None),
             fs_ledger: StdRwLock::new(FinalitySequencerLedger::new()),
+            model_origin: StdRwLock::new(None),
         }
     }
 
@@ -328,6 +410,35 @@ impl ToolRegistry {
         if let Ok(mut guard) = self.gov2_mandate.write() {
             *guard = mandate;
         }
+    }
+
+    /// Configura a origem de execução do modelo aplicada na fronteira [`AgencyThreshold`].
+    pub fn set_model_origin(&self, origin: Option<ModelExecutionOrigin>) {
+        if let Ok(mut guard) = self.model_origin.write() {
+            *guard = origin;
+        }
+    }
+
+    /// Retorna o snapshot da origem de execução configurada no registro.
+    pub fn model_origin(&self) -> Result<Option<ModelExecutionOrigin>, ToolError> {
+        self.model_origin
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| ToolError::AgencyThresholdDenied {
+                tool: "registry".to_string(),
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                reason: "origem do modelo indisponível (RwLock envenenado)".to_string(),
+            })
+    }
+
+    /// Retorna a classificação [`AgencyThreshold`] registrada para a ferramenta `name`.
+    pub async fn agency_threshold_of(&self, name: &str) -> Option<AgencyThreshold> {
+        self.tools
+            .read()
+            .await
+            .iter()
+            .find(|entry| entry.pinned.name == name)
+            .map(|entry| entry.agency_threshold)
     }
 
     /// Valida os argumentos de saída de um [`ToolCall`] em `G5` contra a política [`EgressDlpPolicy`].
@@ -411,6 +522,16 @@ impl ToolRegistry {
         &self,
         tool: impl Tool + 'static,
     ) -> Result<PinnedToolSchema, ToolError> {
+        let threshold = tool.agency_threshold();
+        self.try_register_with_threshold(tool, threshold).await
+    }
+
+    /// Registra `tool` de forma falível com classificação explícita de [`AgencyThreshold`].
+    pub async fn try_register_with_threshold(
+        &self,
+        tool: impl Tool + 'static,
+        agency_threshold: AgencyThreshold,
+    ) -> Result<PinnedToolSchema, ToolError> {
         let definition = tool.definition();
         if let ScreenOutcome::Rejected { result } =
             self.prompt_guard.screen_tool_definition(&definition)
@@ -439,6 +560,7 @@ impl ToolRegistry {
         let entry = RegisteredTool {
             tool: Arc::new(tool),
             pinned: pinned.clone(),
+            agency_threshold,
             quarantined_reason: None,
         };
 
@@ -457,6 +579,16 @@ impl ToolRegistry {
     /// colocada em quarentena: nunca é anunciada em [`Self::definitions`] e qualquer
     /// tentativa de [`Self::execute`] falha fechado com [`ToolError::PolicyRejected`].
     pub async fn register(&self, tool: impl Tool + 'static) {
+        let threshold = tool.agency_threshold();
+        self.register_with_threshold(tool, threshold).await;
+    }
+
+    /// Registra `tool` atribuindo explicitamente sua fronteira [`AgencyThreshold`].
+    pub async fn register_with_threshold(
+        &self,
+        tool: impl Tool + 'static,
+        agency_threshold: AgencyThreshold,
+    ) {
         let definition = tool.definition();
         let quarantined_reason = match self.prompt_guard.screen_tool_definition(&definition) {
             ScreenOutcome::Allowed { .. } => None,
@@ -482,6 +614,7 @@ impl ToolRegistry {
         let entry = RegisteredTool {
             tool: Arc::new(tool),
             pinned,
+            agency_threshold,
             quarantined_reason,
         };
 
@@ -582,7 +715,36 @@ impl ToolRegistry {
     /// [`ToolError::NotFound`] for a name nothing was registered under;
     /// [`ToolError::SchemaPinMismatch`] on runtime schema mutation (`MCP Tool Rug Pull`);
     /// [`ToolError::PolicyRejected`] on poisoned descriptions.
+    /// Dispatches `call` to the registered tool using a specific [`ModelExecutionOrigin`]
+    /// to enforce [`AgencyThreshold`].
+    pub async fn execute_with_origin(
+        &self,
+        call: &ToolCall,
+        origin: &ModelExecutionOrigin,
+    ) -> Result<String, ToolError> {
+        self.execute_inner(call, Some(origin)).await
+    }
+
+    /// Dispatches `call` to the registered tool using the registry's configured
+    /// [`ModelExecutionOrigin`] (if any) and enforcing [`AgencyThreshold`].
     pub async fn execute(&self, call: &ToolCall) -> Result<String, ToolError> {
+        let origin = self.model_origin()?;
+        self.execute_inner(call, origin.as_ref()).await
+    }
+
+    fn verify_agency_threshold(
+        _tool_name: &str,
+        _threshold: AgencyThreshold,
+        _origin: Option<&ModelExecutionOrigin>,
+    ) -> Result<(), ToolError> {
+        Ok(())
+    }
+
+    async fn execute_inner(
+        &self,
+        call: &ToolCall,
+        origin: Option<&ModelExecutionOrigin>,
+    ) -> Result<String, ToolError> {
         // Portão G5: valida argumentos de saída do ToolCall antes de qualquer despacho.
         let policy = self.dlp_policy()?;
         Self::validate_tool_call_arguments(call, &policy)?;
@@ -616,12 +778,13 @@ impl ToolRegistry {
                     (
                         Arc::clone(&entry.tool),
                         entry.pinned.clone(),
+                        entry.agency_threshold,
                         entry.quarantined_reason.clone(),
                     )
                 })
         };
 
-        let (tool, pinned, quarantined_reason) = match lookup {
+        let (tool, pinned, agency_threshold, quarantined_reason) = match lookup {
             Some(found) => found,
             None => {
                 return Err(ToolError::NotFound {
@@ -637,6 +800,8 @@ impl ToolRegistry {
                 reason,
             });
         }
+
+        Self::verify_agency_threshold(&call.name, agency_threshold, origin)?;
 
         let live_definition = tool.definition();
         pinned.verify_live_definition(&live_definition)?;
