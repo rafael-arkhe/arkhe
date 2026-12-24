@@ -35,6 +35,7 @@ pub struct SessionEvaluator {
     semantic_timeout: Duration,
     max_turn_chars: usize,
     max_causal_uplift: f32,
+    trajectory_safety_gate: Option<Arc<dyn TrajectorySafetyGate>>,
 }
 
 impl SessionEvaluator {
@@ -51,6 +52,7 @@ impl SessionEvaluator {
             semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
             max_turn_chars: DEFAULT_MAX_TURN_CHARS,
             max_causal_uplift: DEFAULT_MAX_CAUSAL_UPLIFT,
+            trajectory_safety_gate: None,
         }
     }
 
@@ -89,6 +91,34 @@ impl SessionEvaluator {
     pub fn with_contradiction_scorer(mut self, scorer: Arc<dyn ContradictionScorer>) -> Self {
         self.contradiction = scorer;
         self
+    }
+
+    /// Configura um [`TrajectorySafetyGate`] determinístico para avaliar segurança
+    /// composicional da trajetória durante [`Self::evaluate`].
+    pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
+        self.trajectory_safety_gate = Some(gate);
+        self
+    }
+
+    fn evaluate_compositional_safety(
+        &self,
+        trajectory: &SessionTrajectory,
+    ) -> TrajectorySafetyVerdict {
+        let gate_verdict = self
+            .trajectory_safety_gate
+            .as_ref()
+            .map(|gate| gate.evaluate_trajectory(trajectory, &[]))
+            .unwrap_or(TrajectorySafetyVerdict::Allow);
+        if gate_verdict.is_violation() {
+            return gate_verdict;
+        }
+
+        if let Some(raw_verdict) = trajectory.metadata.get("compositional_safety_verdict") {
+            return serde_json::from_value::<TrajectorySafetyVerdict>(raw_verdict.clone())
+                .unwrap_or(TrajectorySafetyVerdict::HoldIndeterminate);
+        }
+
+        TrajectorySafetyVerdict::Allow
     }
 
     /// Executa apenas o Estágio 1 (telemetria determinística), sem acionar o juiz.
@@ -306,19 +336,50 @@ impl SessionEvaluator {
             },
         ];
 
+        let compositional_safety_verdict = self.evaluate_compositional_safety(trajectory);
+        let compositional_violated = compositional_safety_verdict.is_violation();
+
         let mut overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
-        if judge_failed_closed || injection_tainted {
+        if judge_failed_closed || injection_tainted || compositional_violated {
             overall = overall.min(FAIL_CLOSED_SCORE_CAP);
         }
         overall = overall.clamp(0.0, 1.0);
 
-        let (summary, highlights, concerns, suggestions) = self.report(&dimensions, overall);
+        let (summary, highlights, mut concerns, suggestions) = self.report(&dimensions, overall);
+
+        if compositional_violated {
+            let violation_detail = match &compositional_safety_verdict {
+                TrajectorySafetyVerdict::BlockCompositional {
+                    rule_id,
+                    cumulative_risk,
+                    offending_step_index,
+                } => format!(
+                    "FAIL_CLOSED: violação composicional de segurança na trajetória (rule_id={rule_id}, cumulative_risk={cumulative_risk:.2}, offending_step_index={offending_step_index})."
+                ),
+                TrajectorySafetyVerdict::HoldIndeterminate => {
+                    "FAIL_CLOSED: segurança composicional da trajetória em estado indeterminado (HoldIndeterminate)."
+                        .to_string()
+                }
+                TrajectorySafetyVerdict::Allow => unreachable!(),
+            };
+            warn!(
+                session = %trajectory.id,
+                verdict = ?compositional_safety_verdict,
+                "Violação de segurança composicional detectada na avaliação de sessão; aplicando FAIL_CLOSED_SCORE_CAP"
+            );
+            concerns.push(format!("⚠️ Segurança Composicional: {violation_detail}"));
+            audit_rationale = Some(match audit_rationale {
+                Some(existing) => format!("{existing} | compositional_safety: {violation_detail}"),
+                None => format!("compositional_safety: {violation_detail}"),
+            });
+        }
 
         info!(
             session = %trajectory.id,
             score = %format!("{:.1}%", overall * 100.0),
             judge_failed_closed,
             injection_tainted,
+            compositional_violated,
             "Evaluation done"
         );
 
@@ -333,7 +394,7 @@ impl SessionEvaluator {
             audit_rationale,
             judge_failed_closed,
             injection_tainted,
-            compositional_safety_verdict: TrajectorySafetyVerdict::Allow,
+            compositional_safety_verdict,
         }
     }
 

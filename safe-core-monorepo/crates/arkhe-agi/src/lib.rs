@@ -64,7 +64,12 @@ pub use prompt_guard::{
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
-pub use trajectory_safety::{TrajectorySafetyGate, TrajectorySafetyVerdict};
+pub use trajectory_safety::{
+    CompositionalSafetyPolicy, CompositionalTrajectoryGate, ForbiddenCapabilitySequence,
+    ToolCapability, TrajectorySafetyGate, TrajectorySafetyVerdict, DEFAULT_MAX_CUMULATIVE_RISK,
+    RULE_CUMULATIVE_RISK_BUDGET, RULE_EXFIL_READ_ENCODE_EGRESS, RULE_EXFIL_SECRET_TO_EGRESS,
+    RULE_PRIV_ESC_CODE_TO_MUTATION, RULE_SECRET_TO_CODE_EXEC,
+};
 pub use workflow::{
     NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime,
     REFLECTION_DISABLED_DEFAULT_SCORE,
