@@ -25,7 +25,7 @@ use crate::attestation::{
 use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
-use crate::provenance::CanonicalIntentEvidence;
+use crate::provenance::{CanonicalIntentEvidence, ZERO_TRUST_POLICY_V1};
 
 /// Destino de execução da Camada 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +306,12 @@ impl ArkheChainAdapter for UnconfiguredArkheChainAdapter {
     }
 }
 
+fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        && digest.bytes().any(|b| b != b'0')
+}
+
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
 /// ou via [`ArkheChainAdapter`], verificando antes os digests atestados no recibo TEE.
 pub struct ExecutionStage {
@@ -370,6 +376,7 @@ impl ExecutionStage {
         session_id: &str,
         subject: &str,
         intent: &str,
+        target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
         receipt: &VerifiedReceipt,
@@ -382,13 +389,24 @@ impl ExecutionStage {
             ));
         }
 
-        if let Some(trust) = &self.pinned_trust {
-            receipt.checkpoint.verify_pinned(trust).map_err(|e| {
-                DaemonError::Execution(format!(
-                    "reverificação do checkpoint fixado falhou na Camada 5: {e}"
-                ))
-            })?;
+        let trust = self.pinned_trust.as_ref().ok_or_else(|| {
+            DaemonError::Execution(
+                "FAIL_CLOSED: política PinnedEnclaveTrust ausente na Camada 5".to_string(),
+            )
+        })?;
+        if trust.expected_measurement_hex.trim().is_empty()
+            || trust.pinned_public_key_hex.trim().is_empty()
+        {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: PinnedEnclaveTrust incompleto na Camada 5 (medição TEE ou chave pública ausente)"
+                    .to_string(),
+            ));
         }
+        receipt.checkpoint.verify_pinned(trust).map_err(|e| {
+            DaemonError::Execution(format!(
+                "FAIL_CLOSED: reverificação do checkpoint fixado falhou na Camada 5: {e}"
+            ))
+        })?;
 
         let attested: CanonicalIntentEvidence = serde_json::from_slice(&receipt.record.payload)
             .map_err(|e| {
@@ -396,6 +414,46 @@ impl ExecutionStage {
                     "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
                 ))
             })?;
+
+        if attested.tee_measurement_hex.trim().is_empty()
+            || attested.tee_measurement_hex != trust.expected_measurement_hex
+            || attested.tee_measurement_hex
+                != receipt.checkpoint.attestation.enclave_measurement_hex
+        {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: medição TEE em CanonicalIntentEvidence ausente ou divergente do checkpoint/PinnedEnclaveTrust"
+                    .to_string(),
+            ));
+        }
+
+        if attested.zero_trust_policy != ZERO_TRUST_POLICY_V1 {
+            return Err(DaemonError::Execution(format!(
+                "FAIL_CLOSED: política zero-trust inválida ou ausente em CanonicalIntentEvidence ('{}', esperado '{ZERO_TRUST_POLICY_V1}')",
+                attested.zero_trust_policy
+            )));
+        }
+
+        if attested.model_id.trim().is_empty() {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: model_id do bundle open-weight ausente em CanonicalIntentEvidence"
+                    .to_string(),
+            ));
+        }
+
+        if !is_valid_non_zero_blake3_hex(&attested.integrity_hash) {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: integrity_hash do bundle open-weight ausente ou inválido em CanonicalIntentEvidence"
+                    .to_string(),
+            ));
+        }
+
+        let expected_interface = target.canonical_interface();
+        if attested.allowed_interface != expected_interface {
+            return Err(DaemonError::Execution(format!(
+                "FAIL_CLOSED: allowed_interface '{}' diverge do destino de execução autorizado '{expected_interface}'",
+                attested.allowed_interface
+            )));
+        }
 
         if attested.intent_id != intent_id
             || attested.session_id != session_id
@@ -501,6 +559,7 @@ impl ExecutionStage {
             session_id,
             subject,
             intent,
+            target,
             approved_tools,
             attestation,
             receipt,
