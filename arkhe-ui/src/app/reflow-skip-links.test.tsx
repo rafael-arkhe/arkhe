@@ -159,4 +159,38 @@ describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', ()
     expect(headerIndex).toBeGreaterThan(skipLinkIndex);
     expect(mainIndex).toBeGreaterThan(headerIndex);
   });
+
+  it('catedral_dashboard não usa aria-label/aria-labelledby em <div>/<span> sem role e check_dashboard_a11y.mjs audita catedral_dashboard.html em modo fail-closed', () => {
+    const dashboardHtml = readFileSync(
+      resolve(import.meta.dirname, '../../../arkhe-monorepo/web/catedral_dashboard.html'),
+      'utf8',
+    );
+    const parsedDoc = new DOMParser().parseFromString(dashboardHtml, 'text/html');
+    const genericWithName = Array.from(
+      parsedDoc.querySelectorAll(
+        'div[aria-label], div[aria-labelledby], span[aria-label], span[aria-labelledby]',
+      ),
+    );
+    const missingRole = genericWithName
+      .filter((el) => !el.getAttribute('role')?.trim())
+      .map((el) => `${el.tagName.toLowerCase()}${el.className ? `.${el.className}` : ''}`);
+
+    expect(missingRole).toEqual([]);
+
+    const statsEl = parsedDoc.querySelector('div.stats');
+    expect(statsEl?.getAttribute('role')).toBe('group');
+    expect(statsEl?.getAttribute('aria-label')?.trim()).toBeTruthy();
+
+    const checkerScript = readFileSync(
+      resolve(import.meta.dirname, '../../../arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs'),
+      'utf8',
+    );
+    expect(checkerScript).toContain("relPath: 'web/catedral_dashboard.html'");
+    expect(checkerScript).toMatch(
+      /if\s*\(\s*existingDashboards\.length\s*===\s*0\s*\)\s*\{[^}]*process\.exit\(1\)/,
+    );
+    expect(checkerScript).not.toMatch(
+      /if\s*\(\s*existingDashboards\.length\s*===\s*0\s*\)\s*\{[^}]*\breturn\s*;/,
+    );
+  });
 });
