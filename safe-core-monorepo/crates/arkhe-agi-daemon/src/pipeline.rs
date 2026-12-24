@@ -164,7 +164,14 @@ impl OrchestrationPipeline {
         // IMPORTANTE: somente após este recibo assinado a Camada 5 pode ser invocada.
         let receipt = self
             .evidence
-            .commit_verified_transition(&intent_id, &subject, &proposal, &containment, &formal)
+            .commit_verified_transition(
+                &intent_id,
+                &subject,
+                req.execution_target,
+                &proposal,
+                &containment,
+                &formal,
+            )
             .await?;
 
         // Camada 5 — Execução confinada (arkhe-agent-vm ou adaptador de saída arkhe-chain)
