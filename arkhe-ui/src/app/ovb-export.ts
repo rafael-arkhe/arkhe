@@ -782,6 +782,12 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
   return `${stem}-${suffix}.${ext}`;
 }
 
+export {
+  DEFAULT_OBJECT_URL_REVOKE_DELAY_MS,
+  type DownloadTextFileOptions,
+  downloadTextFile,
+} from './browser-io';
+
 /** Abrevia um digest BLAKE3 para pré-visualização tabular preservando início e fim. */
 export function shortenReceiptDigest(hex: string | null): string {
   if (!hex) return '—';

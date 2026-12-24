@@ -105,7 +105,10 @@ export {
   statusBadgeVariants,
 } from './StatusBadge';
 export {
+  DEFAULT_DIGEST_FEEDBACK_MS,
   Digest,
+  type DigestCopyStatus,
+  type DigestProps,
   Empty,
   LoadingCards,
   Notice,
