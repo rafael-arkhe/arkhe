@@ -243,3 +243,63 @@ class TestTrustedBaseManifest:
             mutated = workflow_text.replace(suite, "")
             assert mutated != workflow_text
             assert suite in _missing_formal_pytest_suites(mutated)
+
+
+def test_trusted_base_manifest_rejects_unknown_fields_nan_and_placeholders(tmp_path: Path) -> None:
+    """Fail-closed F0.1/F0.2: reject unknown keys, NaN/Infinity constants, and placeholders."""
+    # 1. Unknown top-level key must fail closed.
+    ws_top, manifest_top = _stage_workspace_copy(tmp_path / "unknown_top")
+    data = json.loads(manifest_top.read_text(encoding="utf-8"))
+    mutated_top = copy.deepcopy(data)
+    mutated_top["unexpected_top_key"] = "rogue"
+    manifest_top.write_text(json.dumps(mutated_top, indent=2), encoding="utf-8")
+    errors_top, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+        manifest_top, root=ws_top
+    )
+    assert any("unexpected_top_key" in err for err in errors_top), errors_top
+
+    # 2. Unknown package-level and artifact-level keys must fail closed.
+    ws_pkg, manifest_pkg = _stage_workspace_copy(tmp_path / "unknown_pkg")
+    mutated_pkg = copy.deepcopy(data)
+    mutated_pkg["packages"]["lean-llm-agi"]["extra_pkg_key"] = True
+    mutated_pkg["packages"]["lean-llm-agi"]["lean_toolchain"]["extra_tc_key"] = "x"
+    mutated_pkg["packages"]["lean-llm-agi"]["lake_manifest"]["extra_lm_key"] = "y"
+    manifest_pkg.write_text(json.dumps(mutated_pkg, indent=2), encoding="utf-8")
+    errors_pkg, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+        manifest_pkg, root=ws_pkg
+    )
+    assert any("extra_pkg_key" in err for err in errors_pkg), errors_pkg
+    assert any("extra_tc_key" in err for err in errors_pkg), errors_pkg
+    assert any("extra_lm_key" in err for err in errors_pkg), errors_pkg
+
+    # 3. Placeholder tokens (TODO/TBD/FIXME/XXX/PLACEHOLDER) must fail closed.
+    ws_ph, manifest_ph = _stage_workspace_copy(tmp_path / "placeholder")
+    mutated_ph = copy.deepcopy(data)
+    mutated_ph["packages"]["lean-llm-agi"]["residual_assumptions"].append("TODO: fill later")
+    manifest_ph.write_text(json.dumps(mutated_ph, indent=2), encoding="utf-8")
+    errors_ph, _, _ = audit_lean_soundness.validate_trusted_base_manifest(manifest_ph, root=ws_ph)
+    assert any("TODO" in err and "residual_assumptions" in err for err in errors_ph), errors_ph
+
+    # 4. Non-standard JSON constants (NaN / Infinity) must fail closed in parser and CLI.
+    ws_nan, manifest_nan = _stage_workspace_copy(tmp_path / "nan_constant")
+    raw_valid = manifest_nan.read_text(encoding="utf-8")
+    raw_nan = raw_valid.replace('"schema_version": 1,', '"schema_version": 1, "extra_nan": NaN,', 1)
+    assert raw_nan != raw_valid
+    manifest_nan.write_text(raw_nan, encoding="utf-8")
+    errors_nan, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+        manifest_nan, root=ws_nan
+    )
+    assert any("NaN" in err for err in errors_nan), errors_nan
+
+    cli_proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(ws_nan),
+            "--trusted-base-manifest",
+            str(manifest_nan),
+        ]
+    )
+    assert cli_proc.returncode == 1
+    assert "NaN" in cli_proc.stderr
