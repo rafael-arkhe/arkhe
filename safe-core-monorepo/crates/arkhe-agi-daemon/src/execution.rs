@@ -36,6 +36,16 @@ pub enum ExecutionTarget {
     ExternalArkheChain,
 }
 
+impl ExecutionTarget {
+    /// Retorna o identificador canônico da interface autorizada pela política zero-trust.
+    pub const fn canonical_interface(self) -> &'static str {
+        match self {
+            Self::LocalAavm => "local-aavm",
+            Self::ExternalArkheChain => "external-arkhe-chain",
+        }
+    }
+}
+
 /// Resultado de uma ferramenta executada após aprovação completa das camadas 1–4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolExecutionOutcome {
@@ -306,28 +316,34 @@ pub struct ExecutionStage {
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
-    /// sem política de confiança fixada explícita.
+    /// Inicializa o estágio de execução exigindo política [`PinnedEnclaveTrust`]
+    /// para reverificação criptográfica completa do checkpoint TEE na Camada 5.
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
-    ) -> Self {
-        Self::with_pinned_trust(evidence_client, chain_adapter, None)
-    }
-
-    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`] para
-    /// reverificação criptográfica completa do checkpoint TEE na Camada 5.
-    pub fn with_pinned_trust(
-        evidence_client: Arc<dyn EvidentialClient>,
-        chain_adapter: Arc<dyn ArkheChainAdapter>,
-        pinned_trust: Option<PinnedEnclaveTrust>,
+        pinned_trust: PinnedEnclaveTrust,
     ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
-            pinned_trust,
+            pinned_trust: Some(pinned_trust),
+        }
+    }
+
+    /// Inicializa o estágio de execução em modo estritamente fail-closed (sem
+    /// [`PinnedEnclaveTrust`]), rejeitando qualquer tentativa de execução na Camada 5.
+    pub fn fail_closed(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
+        Self {
+            aavm_manager: AAVMManager::new(evidence_bus),
+            tools: ToolRegistry::new(),
+            chain_adapter,
+            pinned_trust: None,
         }
     }
 
@@ -679,7 +695,7 @@ mod tests {
             arguments_json: r#"{"text":"ok"}"#.to_string(),
             resource: "local".to_string(),
         };
-        let stage = ExecutionStage::new(
+        let stage = ExecutionStage::fail_closed(
             Arc::new(FailClosedClient::new("test")),
             Arc::new(UnconfiguredArkheChainAdapter),
         );
