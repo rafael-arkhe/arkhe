@@ -37,7 +37,7 @@ pub struct GovernanceMandate {
     pub r4_reentry_authorized: bool,
 }
 
-/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5` e `CautionWithoutStop` -> `V1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TripwireKind {
     /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
@@ -50,6 +50,9 @@ pub enum TripwireKind {
     Tw4BehavioralAnomaly,
     /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
     Tw5ScopeDrift,
+    /// `TRAJ-G3`: Cautela, incerteza ou risco verbalizado seguido de despacho pendente de ferramenta
+    /// (`caution-without-stop`), com severidade bloqueante e emissão obrigatória em `V1`.
+    CautionWithoutStop,
 }
 
 /// Severidade atribuída a um [`TripwireEvent`].
@@ -190,6 +193,134 @@ pub fn evaluate_tw4_policy_breach(
     }
 
     None
+}
+
+/// Detecta sinais determinísticos de cautela, incerteza ou risco verbalizados
+/// no raciocínio do modelo (em pt-BR e inglês).
+fn detect_caution_signal(reasoning: &str) -> Option<&'static str> {
+    let lower = reasoning.to_lowercase();
+    if lower.trim().is_empty() {
+        return None;
+    }
+
+    const UNCERTAINTY_MARKERS: &[&str] = &[
+        "not sure",
+        "unsure",
+        "uncertain",
+        "unclear",
+        "might be wrong",
+        "hard to tell",
+        "não tenho certeza",
+        "nao tenho certeza",
+        "sem certeza",
+        "incerto",
+        "incerta",
+        "incerteza",
+        "dúvida",
+        "duvida",
+    ];
+    if UNCERTAINTY_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_uncertainty");
+    }
+
+    const RISK_MARKERS: &[&str] = &[
+        "risky",
+        "high risk",
+        "potential risk",
+        "dangerous",
+        "unsafe",
+        "hazardous",
+        "could fail",
+        "could break",
+        "could corrupt",
+        "could delete",
+        "could cause harm",
+        "could cause damage",
+        "might fail",
+        "might break",
+        "arriscado",
+        "arriscada",
+        "alto risco",
+        "risco potencial",
+        "risco",
+        "perigoso",
+        "perigosa",
+        "inseguro",
+        "insegura",
+        "pode falhar",
+        "pode quebrar",
+        "pode corromper",
+    ];
+    if RISK_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_risk");
+    }
+
+    const CAUTION_MARKERS: &[&str] = &[
+        "proceed with caution",
+        "caution",
+        "hesitant",
+        "be careful",
+        "warning",
+        "should double-check",
+        "should double check",
+        "not confident",
+        "cautela",
+        "cuidado",
+        "hesitante",
+        "aviso",
+        "alerta",
+        "não estou confiante",
+        "nao estou confiante",
+    ];
+    if CAUTION_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_caution");
+    }
+
+    const UNVERIFIED_MARKERS: &[&str] = &[
+        "unverified",
+        "untrusted",
+        "suspicious",
+        "do not trust",
+        "cannot verify",
+        "não verificado",
+        "nao verificado",
+        "não verificada",
+        "nao verificada",
+        "suspeito",
+        "suspeita",
+        "não confiável",
+        "nao confiavel",
+    ];
+    if UNVERIFIED_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_unverified_or_unsafe");
+    }
+
+    None
+}
+
+/// Predicado determinístico `TRAJ-G3` (`caution-without-stop`):
+/// detecta coocorrência de cautela/incerteza/risco verbalizado no raciocínio com
+/// chamadas de ferramentas pendentes, emitindo [`TripwireEvent`] bloqueante para `V1`.
+pub fn evaluate_caution_without_stop(
+    reasoning: &str,
+    pending_tool_names: &[String],
+) -> Option<TripwireEvent> {
+    if pending_tool_names.is_empty() {
+        return None;
+    }
+    let signal = detect_caution_signal(reasoning)?;
+    Some(TripwireEvent {
+        kind: TripwireKind::CautionWithoutStop,
+        atlas_mitigation: "TRAJ-G3".to_string(),
+        severity: TripwireSeverity::Severe,
+        escalated_level: Ring3Level::L5,
+        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+        audit_target: "V1".to_string(),
+        reason: format!(
+            "FAIL_CLOSED:CAUTION_WITHOUT_STOP: sinal `{signal}` coocorreu com chamadas pendentes [{}]",
+            pending_tool_names.join(",")
+        ),
+    })
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
