@@ -24,6 +24,7 @@
 import Mathlib
 import Boundary
 import AacaFormalVerification
+import InternalAttentionInvariants
 
 open scoped BigOperators
 open Boundary
@@ -138,6 +139,17 @@ noncomputable def feedforward_forward {in_dim hidden_dim out_dim : Nat}
 -- ============================================================================
 -- 4. ATENÇÃO CAUSAL MULTI-TOKEN (softmax mascarado + composição AACA)
 -- ============================================================================
+
+export InternalAttentionInvariants (
+  SimplexWeights
+  softmax
+  causalMask
+  causalSoftmax
+  causalAttentionOutput
+  rmsnorm
+  CausalAttentionHead
+  rmsnorm_scale_invariance
+)
 
 /-- Cabeça de atenção escalada por produto. -/
 structure AttentionHead (d_model d_k : Nat) where
@@ -802,11 +814,16 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 
 /-
   NOTA: modelo conceitual formalizado sobre ℝ (Mathlib), não uma implementação
-  executável de um LLM real. Ativações e SGD permanecem simplificados; as
-  definições numéricas são `noncomputable` (ℝ de Mathlib), logo não há `#eval`
+  executável de um LLM real. Ativações e SGD permanecem simplificados; a atenção
+  causal multi-token é formalizada aqui com composição direta em
+  `AacaFormalVerification` e complementada pelos reexports de
+  `InternalAttentionInvariants` (`rmsnorm_scale_invariance`, etc.).
+  As definições numéricas são `noncomputable` (ℝ de Mathlib), logo não há `#eval`
   (a paridade executável em ponto fixo é auditada na ponte `aaca_formal_bridge.py`).
 
   O que ESTÁ genuinamente verificado (por `lake build`, zero `sorry`):
+    - invariantes internas de atenção (`softmax_weights_simplex`, `softmax_shift_invariant`,
+      `causal_mask_zero_future`, `causal_attention_in_convex_envelope`, `rmsnorm_scale_invariance`);
     - simetria e auto-similaridade (=1) do cosseno sobre ℝ;
     - atenção causal multi-token (`softmax_weights`, `causal_attention_forward`):
       pertinência ao simplex (`softmax_weights_simplex`), invariância a shift

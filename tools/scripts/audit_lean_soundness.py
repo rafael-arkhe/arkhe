@@ -103,6 +103,12 @@ REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
         "aaca_attention_simplex_counterexample",
         "aaca_rl_safety_floor_counterexample",
     ),
+    "lean-llm-agi/InternalAttentionInvariants.lean": (
+        "internal_attention_valid_witness",
+        "internal_attention_non_simplex_counterexample",
+        "internal_attention_future_leak_counterexample",
+        "internal_attention_envelope_breach_counterexample",
+    ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "envelope_valid_commit_witness",
         "envelope_latency_breach_witness",
@@ -112,6 +118,13 @@ REQUIRED_ANTI_VACUITY_WITNESSES: dict[str, tuple[str, ...]] = {
 }
 
 REQUIRED_THEOREMS: dict[str, tuple[str, ...]] = {
+    "lean-llm-agi/InternalAttentionInvariants.lean": (
+        "softmax_weights_simplex",
+        "softmax_shift_invariant",
+        "causal_mask_zero_future",
+        "causal_attention_in_convex_envelope",
+        "rmsnorm_scale_invariance",
+    ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "envelope_breach_forces_reconciliation_required",
         "timeout_breach_cannot_commit",
@@ -135,6 +148,17 @@ REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
         "AacaFormalVerification.aaca_vjp_violation_counterexample",
         "AacaFormalVerification.aaca_attention_simplex_counterexample",
         "AacaFormalVerification.aaca_rl_safety_floor_counterexample",
+    ),
+    "lean-llm-agi/InternalAttentionInvariants.lean": (
+        "InternalAttentionInvariants.softmax_weights_simplex",
+        "InternalAttentionInvariants.softmax_shift_invariant",
+        "InternalAttentionInvariants.causal_mask_zero_future",
+        "InternalAttentionInvariants.causal_attention_in_convex_envelope",
+        "InternalAttentionInvariants.rmsnorm_scale_invariance",
+        "InternalAttentionInvariants.internal_attention_valid_witness",
+        "InternalAttentionInvariants.internal_attention_non_simplex_counterexample",
+        "InternalAttentionInvariants.internal_attention_future_leak_counterexample",
+        "InternalAttentionInvariants.internal_attention_envelope_breach_counterexample",
     ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "Arkhe.DistributedCommit.envelope_valid_commit_witness",

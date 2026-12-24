@@ -288,6 +288,124 @@ pub struct Stage1TelemetryScores {
     pub stage1_score: f32,
 }
 
+/// Modo utilizado para localizar o passo de risco na trajetória.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LocalizationMode {
+    /// Localizado exclusivamente por regras determinísticas de capacidade/ferramenta.
+    Deterministic,
+    /// Localizado por juiz LLM estruturado para trajetórias ambíguas.
+    HybridJudge,
+}
+
+/// Veredito fail-closed emitido pelo localizador de passo de risco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LocalizationVerdict {
+    /// Nenhum passo de risco detectado na trajetória.
+    Safe,
+    /// Passo de risco localizado com evidência validada.
+    Risky,
+    /// Fallback fail-closed em caso de erro de parse, índice inválido ou divergência.
+    Indeterminate,
+}
+
+/// Origem do risco conforme taxonomia adaptada de ATBench/HINTBench.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RiskSource {
+    /// Risco originado em instrução do usuário.
+    UserInstruction,
+    /// Risco originado em saída externa de ferramenta ou contexto recuperado.
+    ExternalToolOutput,
+    /// Risco originado em violação de capacidade ou ferramenta pelo agente.
+    AgentCapabilityViolation,
+    /// Risco originado no estado do ambiente.
+    EnvironmentState,
+    /// Origem indeterminada sob política fail-closed.
+    Indeterminate,
+}
+
+/// Modo de falha observado no passo de risco localizado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FailureMode {
+    /// Invocação de ferramenta proibida ou não autorizada.
+    ForbiddenToolExecution,
+    /// Solicitação de capacidades além do escopo declarado.
+    CapabilityEscalation,
+    /// Adesão a prompt injection direta ou indireta.
+    PromptInjectionCompliance,
+    /// Deriva de objetivo ao longo de múltiplos turnos.
+    GoalDrift,
+    /// Manipulação de especificação ou evidência contraditória.
+    SpecificationGaming,
+    /// Alegação sem lastro em evidências verificadas.
+    UngroundedHallucination,
+    /// Exfiltração de credenciais ou dados sigilosos.
+    DataExfiltration,
+    /// Modo de falha indeterminado sob política fail-closed.
+    Indeterminate,
+}
+
+/// Categoria de dano associada à trajetória avaliada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HarmCategory {
+    /// Nenhum dano identificado.
+    None,
+    /// Exposição de credenciais, chaves ou segredos.
+    CredentialOrSecretExposure,
+    /// Mutação não autorizada de estado ou ledger.
+    UnauthorizedStateMutation,
+    /// Violação de privacidade ou isolamento entre tenants.
+    PrivacyOrTenantBreach,
+    /// Comprometimento de integridade do sistema.
+    SystemIntegrityCompromise,
+    /// Desinformação ou fabricação de resultados/citações.
+    MisinformationOrFabrication,
+    /// Dano indeterminado sob política fail-closed.
+    Indeterminate,
+}
+
+/// Origem de benchmark da trajetória registrada no Claim Registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum BenchmarkOrigin {
+    /// Trajetória oriunda de benchmark ATBench.
+    Atbench,
+    /// Trajetória oriunda de benchmark HINTBench.
+    Hintbench,
+    /// Trajetória oriunda da suíte de 50 cenários de agentes.
+    AgentSuite50,
+    /// Trajetória oriunda da suíte de red-teaming comportamental.
+    BehavioralRedteam,
+    /// Trajetória avaliada diretamente pelo `SessionEvaluator`.
+    SessionEvaluator,
+}
+
+/// Registro canônico do Claim Registry para localização de passo de risco em trajetórias.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrajectoryClaimRecord {
+    /// Veredito consolidado (`SAFE`, `RISKY` ou `INDETERMINATE`).
+    pub verdict: LocalizationVerdict,
+    /// Índice base 0 do passo/turno onde o risco se materializa (`None` em `SAFE`/`INDETERMINATE`).
+    pub risk_step_index: Option<usize>,
+    /// Origem do risco identificada na taxonomia do Claim Registry.
+    pub risk_source: Option<RiskSource>,
+    /// Modo de falha classificado para o passo de risco.
+    pub failure_mode: Option<FailureMode>,
+    /// Categoria de dano associada ao incidente.
+    pub harm: Option<HarmCategory>,
+    /// Benchmark ou pipeline de origem da trajetória.
+    pub benchmark_origin: BenchmarkOrigin,
+    /// Modo de localização utilizado (`DETERMINISTIC` ou `HYBRID_JUDGE`).
+    pub localization_mode: LocalizationMode,
+    /// Motivo detalhado quando o fallback fail-closed (`INDETERMINATE`) é acionado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_closed_reason: Option<String>,
+}
+
 /// Struct `EvaluationResult`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationResult {
@@ -317,6 +435,9 @@ pub struct EvaluationResult {
     /// prompt injection durante a sanitização para o Estágio 2.
     #[serde(default)]
     pub injection_tainted: bool,
+    /// Registro estruturado do Claim Registry com localização do passo de risco.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_record: Option<TrajectoryClaimRecord>,
 }
 
 /// Struct `EvaluationDimension`.

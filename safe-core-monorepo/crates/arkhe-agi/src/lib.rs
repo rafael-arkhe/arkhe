@@ -37,10 +37,11 @@ pub use compliance::{
     RecoveryRoute,
 };
 pub use coordinator::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, AgiConfig, AgiCoordinator,
-    GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+    evaluate_caution_without_stop, evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, AgiConfig,
+    AgiCoordinator, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
+    GOV2_MANDATE_ISSUER,
 };
-pub use executor::{Tool, ToolError, ToolRegistry};
+pub use executor::{AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry};
 pub use finality::{
     canonical_tool_definition_sha256, DualTeeAttestation as ExecutorDualTeeAttestation,
     FinalitySubstrate, FormalAnchorBinding, GateSignature, GateStage, HandleLifecycleState,
