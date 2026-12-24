@@ -12,6 +12,7 @@ use arkhe_inference::InferenceEngine;
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use tracing::warn;
 
 /// Identificador canônico do emissor externo de mandatos `GOV2`.
 pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
@@ -263,9 +264,29 @@ where
     }
 
     /// Atualiza explicitamente o nível do RING 3 para testes ou transição controlada
-    /// pós-reconciliação.
+    /// pós-reconciliação, preservando [`Ring3Level::L5`] como estado absorvente
+    /// em produção (no-op com `warn!` e registro em `V1` se já estiver em `L5`).
     pub async fn set_ring3_level(&self, level: Ring3Level) {
-        *self.ring3_level.write().await = level;
+        let blocked_from_l5 = {
+            let mut current = self.ring3_level.write().await;
+            if *current == Ring3Level::L5 && level < Ring3Level::L5 {
+                true
+            } else {
+                *current = level;
+                false
+            }
+        };
+        if blocked_from_l5 {
+            warn!(
+                current = ?Ring3Level::L5,
+                requested = ?level,
+                "FAIL_CLOSED: tentativa de rebaixar RING 3 a partir do estado L5 absorvente bloqueada (no-op)"
+            );
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "RING3:L5_ABSORBING_BLOCKED:requested={level:?}:kept=L5"
+            ));
+        }
     }
 
     /// Aplica um passo do downgrade canônico `L2 -> L1 -> L0` após reconciliação confirmada.

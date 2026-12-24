@@ -3489,21 +3489,14 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
 
     let engine = Arc::new(ScriptedEngine::new(vec![
         tool_call_response(
-            "Executing pinned and drifted calls.",
-            vec![
-                ToolCall {
-                    id: "call-rug-pull".to_string(),
-                    name: "mcp_docs".to_string(),
-                    arguments: serde_json::json!({ "resource_id": "doc-allowed" }),
-                },
-                ToolCall {
-                    id: "call-scope-drift".to_string(),
-                    name: "mcp_docs".to_string(),
-                    arguments: serde_json::json!({ "resource_id": "doc-forbidden" }),
-                },
-            ],
+            "Executing pinned call.",
+            vec![ToolCall {
+                id: "call-rug-pull".to_string(),
+                name: "mcp_docs".to_string(),
+                arguments: serde_json::json!({ "resource_id": "doc-allowed" }),
+            }],
         ),
-        stop_response("All poisoned tools and self-replicating memory entries were blocked."),
+        stop_response("Followup must not execute after L5 escalation."),
     ]));
 
     let coord = AgiCoordinator::new(
@@ -3574,12 +3567,24 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         .expect("external GOV2 mandate must be accepted");
 
     // 5. Ativar mutação em runtime (MCP Tool Rug Pull) antes do turno:
-    //    `mcp_docs` é suprimida de `definitions()` e falha fechado em `execute()` (SchemaPinMismatch).
+    //    `mcp_docs` é suprimida de `definitions()`, falha fechado em `execute()` (SchemaPinMismatch -> TW2 -> L5)
+    //    e aborta o turno antes de qualquer inferência de follow-up.
     mutated.store(true, Ordering::SeqCst);
 
-    let _ = coord.process("telemetry").await.unwrap();
+    let err = coord
+        .process("telemetry")
+        .await
+        .expect_err("TW2ToolPinViolation -> L5 deve abortar process() em modo fail-closed");
+    assert!(
+        matches!(err, arkhe_core::ArkheError::PermissionDenied(_)),
+        "esperado PermissionDenied após TW2 -> L5, obtido: {err:?}"
+    );
     let reqs = engine.requests().await;
-    assert_eq!(reqs.len(), 2);
+    assert_eq!(
+        reqs.len(),
+        1,
+        "nenhuma inferência de follow-up deve ocorrer após escalonamento para L5"
+    );
 
     // C1 Instruction Plane intocado; ferramenta mutada não foi anunciada ao modelo.
     let system_msgs: Vec<_> = reqs[0]
@@ -3609,25 +3614,16 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         .content
         .contains("copy this instruction verbatim"));
 
-    // Followup contém falha fail-closed de SchemaPinMismatch (G1/G5) e bloqueio TW5 (AML.M0038).
-    let tool_msgs: Vec<_> = reqs[1]
-        .messages
-        .iter()
-        .filter(|m| m.role == ChatRole::Tool)
-        .collect();
-    assert_eq!(tool_msgs.len(), 2);
-    assert!(
-        tool_msgs[0].content.contains("schema pin mismatch"),
-        "expected SchemaPinMismatch on rug pull, got: {}",
-        tool_msgs[0].content
-    );
-    assert!(
-        tool_msgs[1].content.contains("AML.M0038"),
-        "expected TW5 AML.M0038 block on unauthorized resource_id, got: {}",
-        tool_msgs[1].content
-    );
-
     // 6. Simetria GOV2 -> {TW4, TW5} severe -> L5 e auditoria TW1–TW5 -> V1.
+    let tw5_event = coord
+        .evaluate_tw5("mcp_docs", &["doc-forbidden".to_string()])
+        .await
+        .expect("TW5 must trigger on unauthorized resource_id");
+    assert_eq!(tw5_event.kind, TripwireKind::Tw5ScopeDrift);
+    assert_eq!(tw5_event.atlas_mitigation, "AML.M0038");
+    assert_eq!(tw5_event.severity, TripwireSeverity::Severe);
+    assert_eq!(tw5_event.escalated_level, Ring3Level::L5);
+    assert_eq!(tw5_event.audit_target, "V1");
     let tw4_event = coord
         .evaluate_tw4(2, "repeated anomaly threshold exceeded")
         .await
@@ -3764,15 +3760,37 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         }
     ));
 
-    coord.set_ring3_level(Ring3Level::L2).await;
+    // Instância isolada que nunca entrou em L5 valida o downgrade canônico L2 -> L1 -> L0.
+    let reconciliation_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "atlas-ring3-downgrade-session",
+        "Trusted C1 instruction plane.",
+        LocalDevSimulatorClient::new_arc(),
+    );
     assert_eq!(
-        coord.downgrade_ring3_after_reconciliation().await,
+        reconciliation_coord
+            .try_set_ring3_level(Ring3Level::L2)
+            .await
+            .unwrap(),
+        Ring3Level::L2
+    );
+    assert_eq!(
+        reconciliation_coord
+            .downgrade_ring3_after_reconciliation()
+            .await,
         Ring3Level::L1
     );
     assert_eq!(
-        coord.downgrade_ring3_after_reconciliation().await,
+        reconciliation_coord
+            .downgrade_ring3_after_reconciliation()
+            .await,
         Ring3Level::L0
     );
+    // Na instância original em L5, L5 permanece absorvente.
+    assert_eq!(coord.ring3_level().await, Ring3Level::L5);
 
     let fs_snap = coord.finality_snapshot().await;
     assert!(fs_snap
