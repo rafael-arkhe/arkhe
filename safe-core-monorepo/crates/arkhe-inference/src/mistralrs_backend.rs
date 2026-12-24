@@ -9,9 +9,9 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::InferenceError;
 use crate::{
-    verify_model_file_integrity, AgencyThreshold, ChatMessage, ChatRole, FinishReason,
-    InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelCapabilities,
-    ModelEntry, ModelId, StreamChunk, TokenUsage,
+    verify_model_file_integrity, AgencyThreshold, AllowedInterface, ChatMessage, ChatRole,
+    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
+    ModelCapabilities, ModelEntry, ModelId, OpenWeightBundleSpec, StreamChunk, TokenUsage,
 };
 use std::path::Path;
 
@@ -25,6 +25,7 @@ pub struct MistralRsEngine {
     integrity_hash: Option<String>,
     is_open_weight: bool,
     allowed_interface: AgencyThreshold,
+    open_weight_bundle: Option<OpenWeightBundleSpec>,
 }
 
 impl MistralRsEngine {
@@ -50,6 +51,7 @@ impl MistralRsEngine {
             integrity_hash: None,
             is_open_weight: true,
             allowed_interface: AgencyThreshold::AdvisoryOnly,
+            open_weight_bundle: None,
         }
     }
 
@@ -71,18 +73,42 @@ impl MistralRsEngine {
         self
     }
 
+    /// Vincula uma especificação `OpenWeightBundleSpec` para verificação fail-closed em `load()`.
+    pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
+        self.provenance = Some(bundle.provenance.clone());
+        self.integrity_hash = Some(bundle.integrity_hash.clone());
+        self.is_open_weight = true;
+        self.allowed_interface = match bundle.allowed_interface {
+            AllowedInterface::ExecutableWithTee => AgencyThreshold::GatedExecution,
+            AllowedInterface::AdvisoryOnly | AllowedInterface::ReadOnlyQuery => {
+                AgencyThreshold::AdvisoryOnly
+            }
+        };
+        if self.allowed_interface.is_advisory_only() {
+            self.capabilities.tools = false;
+        }
+        self.open_weight_bundle = Some(bundle);
+        self
+    }
+
     /// Constrói o engine a partir de uma entrada validada do [`crate::ModelRegistry`].
     pub fn from_registry_entry(entry: &ModelEntry) -> InferenceResult<Self> {
         entry.validate()?;
         let path = entry.path.clone().ok_or_else(|| {
-            InferenceError::LoadFailed("ModelEntry sem path configurado para MistralRsEngine".into())
+            InferenceError::LoadFailed(
+                "ModelEntry sem path configurado para MistralRsEngine".into(),
+            )
         })?;
-        Ok(Self::new(entry.id.clone(), path).with_bundle_verification(
+        let mut engine = Self::new(entry.id.clone(), path).with_bundle_verification(
             entry.provenance.clone(),
             entry.integrity_hash.clone(),
             entry.is_open_weight,
             entry.allowed_interface,
-        ))
+        );
+        if let Some(ref bundle) = entry.open_weight_bundle {
+            engine.open_weight_bundle = Some(bundle.clone());
+        }
+        Ok(engine)
     }
 
     /// Carrega o modelo (lazy loading) após validar proveniência, hash SHA-256 e trava `ADVISORY_ONLY`.
@@ -92,13 +118,17 @@ impl MistralRsEngine {
             return Ok(()); // Já carregado
         }
 
-        verify_model_file_integrity(
-            Path::new(&self.model_path),
-            self.provenance.as_deref(),
-            self.integrity_hash.as_deref(),
-            self.is_open_weight,
-            self.allowed_interface,
-        )?;
+        if let Some(ref bundle) = self.open_weight_bundle {
+            bundle.verify_weights_file(Path::new(&self.model_path))?;
+        } else {
+            verify_model_file_integrity(
+                Path::new(&self.model_path),
+                self.provenance.as_deref(),
+                self.integrity_hash.as_deref(),
+                self.is_open_weight,
+                self.allowed_interface,
+            )?;
+        }
 
         info!(model = %self.model_id, path = %self.model_path, "Loading Mistral.rs model");
 

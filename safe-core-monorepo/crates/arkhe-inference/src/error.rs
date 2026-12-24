@@ -56,6 +56,14 @@ pub enum InferenceError {
     #[error("Violação de contenção ADVISORY_ONLY: {0}")]
     AdvisoryOnlyViolation(String),
 
+    /// Violação de integridade criptográfica de pesos open-weight.
+    #[error("Violação de integridade de pesos open-weight: {0}")]
+    IntegrityViolation(String),
+
+    /// Violação de contenção de interface ou ausência de ancoragem TEE para efeito executável.
+    #[error("Violação de contenção de interface open-weight: {0}")]
+    InterfaceContainmentViolation(String),
+
     /// Variant `Internal`.
     #[error("Erro interno de inferência: {0}")]
     Internal(String),

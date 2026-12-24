@@ -18,7 +18,7 @@ import {
   useState,
 } from 'react';
 
-import { downloadTextFile } from '../browser-io';
+import { copyToClipboardSafe, downloadTextFile } from '../browser-io';
 import { mapVerificationError } from '../error-mapper';
 import {
   type AttachedFileMeta,
@@ -593,19 +593,13 @@ function LegacyAttestationPanelView({
       }, 1500);
     };
 
-    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
-      announceFailure();
-      return;
-    }
-
-    try {
-      void Promise.resolve(navigator.clipboard.writeText(serialized)).then(
-        announceSuccess,
-        announceFailure,
-      );
-    } catch {
-      announceFailure();
-    }
+    void copyToClipboardSafe(serialized).then((copied) => {
+      if (copied) {
+        announceSuccess();
+      } else {
+        announceFailure();
+      }
+    });
   }, [serializeReportJson, onAnnounceResult]);
 
   const onDownloadReportJson = useCallback(() => {

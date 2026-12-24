@@ -97,6 +97,12 @@ pub struct CognitiveProposal {
     pub attestation: VerifiedAttestation,
     /// Hash hexadecimal do registro RSI, quando uma proposta RSI atestada foi avaliada.
     pub rsi_record_hash_hex: Option<String>,
+    /// Identificador canônico do modelo open-weight utilizado na Camada 1.
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub model_integrity_hash: String,
+    /// Interface permitida pela política zero-trust para a saída deste plano.
+    pub allowed_interface: String,
 }
 
 pub use crate::cognition_verifiers::{
@@ -375,6 +381,28 @@ impl InferenceEngine for DaemonInferenceEngine {
     }
 }
 
+/// Calcula o digest BLAKE3 canônico de integridade do bundle open-weight.
+fn compute_model_integrity_hash(model_id: &str, model_path: Option<&Path>) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"arkhe:open-weight-bundle:v1:");
+    hasher.update(model_id.as_bytes());
+    if let Some(path) = model_path {
+        hasher.update(b":");
+        if path.is_file() {
+            if let Ok(mut file) = std::fs::File::open(path) {
+                if std::io::copy(&mut file, &mut hasher).is_err() {
+                    hasher.update(path.to_string_lossy().as_bytes());
+                }
+            } else {
+                hasher.update(path.to_string_lossy().as_bytes());
+            }
+        } else {
+            hasher.update(path.to_string_lossy().as_bytes());
+        }
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
 /// Estágio cognitivo integrando [`AgiCoordinator`], [`PromptSafetyVerifier`],
 /// [`AttestedDryRunVerifier`] e [`arkhe_rsi::Registry`].
 pub struct CognitiveStage {
@@ -384,6 +412,8 @@ pub struct CognitiveStage {
     tool_definitions: Arc<RwLock<HashMap<String, ToolDefinition>>>,
     task_planner: Arc<dyn TaskPlanner>,
     rsi_registry: Arc<Mutex<RsiState>>,
+    model_id: String,
+    model_integrity_hash: String,
 }
 
 struct RsiState {
@@ -431,7 +461,15 @@ impl CognitiveStage {
         inference_config: &InferenceEngineConfig,
     ) -> Result<Self, DaemonError> {
         let inference = DaemonInferenceEngine::resolve(inference_config)?;
-        Self::with_inference_engine(session_id, attestation_verifier, registry_path, inference)
+        let mut stage = Self::with_inference_engine(
+            session_id,
+            attestation_verifier,
+            registry_path,
+            inference,
+        )?;
+        stage.model_integrity_hash =
+            compute_model_integrity_hash(&stage.model_id, inference_config.model_path.as_deref());
+        Ok(stage)
     }
 
     /// Inicializa o estágio cognitivo com um [`DaemonInferenceEngine`] explícito
@@ -475,6 +513,8 @@ impl CognitiveStage {
         registry: Registry,
         inference: DaemonInferenceEngine,
     ) -> Self {
+        let model_id = inference.model_id().as_str().to_string();
+        let model_integrity_hash = compute_model_integrity_hash(&model_id, None);
         let inference = Arc::new(inference);
         let semantic_classifier: Arc<dyn SemanticInjectionClassifier> = Arc::new(
             InferenceSemanticClassifier::new(Arc::clone(&inference) as Arc<dyn InferenceEngine>),
@@ -524,6 +564,8 @@ impl CognitiveStage {
                 last_hash,
                 baseline_id,
             })),
+            model_id,
+            model_integrity_hash,
         }
     }
 
@@ -669,6 +711,9 @@ impl CognitiveStage {
             measured_metrics,
             attestation,
             rsi_record_hash_hex,
+            model_id: self.model_id.clone(),
+            model_integrity_hash: self.model_integrity_hash.clone(),
+            allowed_interface: execution_target.canonical_interface().to_string(),
         })
     }
 }
