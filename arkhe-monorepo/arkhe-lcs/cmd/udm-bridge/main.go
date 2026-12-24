@@ -48,7 +48,7 @@ const (
 	// DefaultIdleTimeout limita o tempo de conexões keep-alive ociosas.
 	DefaultIdleTimeout = api.DefaultGMLCIdleTimeout
 	// DefaultShutdownTimeout define o prazo máximo para encerramento gracioso do servidor HTTP.
-	DefaultShutdownTimeout = 10 * time.Second
+	DefaultShutdownTimeout = api.DefaultGMLCShutdownTimeout
 	// DefaultStatsInterval define o intervalo padrão de relatório de TPS e throttle.
 	DefaultStatsInterval = 5 * time.Second
 )
@@ -63,14 +63,16 @@ type GMLCServerConfig struct {
 	StatsInterval     time.Duration
 }
 
-// DefaultGMLCServerConfig retorna a configuração padrão endurecida do udm-bridge.
+// DefaultGMLCServerConfig retorna a configuração padrão endurecida do udm-bridge,
+// reutilizando o contrato compartilhado de api.DefaultGMLCServerConfig().
 func DefaultGMLCServerConfig() GMLCServerConfig {
+	shared := api.DefaultGMLCServerConfig()
 	return GMLCServerConfig{
-		ReadHeaderTimeout: DefaultReadHeaderTimeout,
-		ReadTimeout:       DefaultReadTimeout,
-		WriteTimeout:      DefaultWriteTimeout,
-		IdleTimeout:       DefaultIdleTimeout,
-		ShutdownTimeout:   DefaultShutdownTimeout,
+		ReadHeaderTimeout: shared.ReadHeaderTimeout,
+		ReadTimeout:       shared.ReadTimeout,
+		WriteTimeout:      shared.WriteTimeout,
+		IdleTimeout:       shared.IdleTimeout,
+		ShutdownTimeout:   shared.ShutdownTimeout,
 		StatsInterval:     DefaultStatsInterval,
 	}
 }
@@ -102,17 +104,17 @@ type serverShutdowner interface {
 	Shutdown(ctx context.Context) error
 }
 
-// newGMLCServer constrói o servidor HTTP GMLC com timeouts endurecidos.
+// newGMLCServer constrói o servidor HTTP GMLC com timeouts endurecidos,
+// delegando ao contrato compartilhado (api.GMLCServerConfig).NewHTTPServer.
 func newGMLCServer(addr string, handler http.Handler, cfg GMLCServerConfig) *http.Server {
 	effective := cfg.withDefaults()
-	return &http.Server{
-		Addr:              addr,
-		Handler:           handler,
+	return api.GMLCServerConfig{
 		ReadHeaderTimeout: effective.ReadHeaderTimeout,
 		ReadTimeout:       effective.ReadTimeout,
 		WriteTimeout:      effective.WriteTimeout,
 		IdleTimeout:       effective.IdleTimeout,
-	}
+		ShutdownTimeout:   effective.ShutdownTimeout,
+	}.NewHTTPServer(addr, handler)
 }
 
 // runStatsReporter executa o relatório periódico de métricas até o cancelamento de ctx.

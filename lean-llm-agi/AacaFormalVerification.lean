@@ -113,11 +113,13 @@ structure AttentionAbstractEnvelope where
 def SimplexWeights {n : ℕ} (α : Fin n → ℝ) : Prop :=
   (∀ j : Fin n, 0 ≤ α j) ∧ (∑ j : Fin n, α j = 1)
 
-/-- Predicado de correção do envelope abstrato de atenção. -/
+/-- Predicado de correção do envelope abstrato de atenção (anti-vacuidade:
+    `max |value_lower| |value_upper| ≤ value_max_abs`). -/
 def AttentionEnvelopeSound (env : AttentionAbstractEnvelope) : Prop :=
   env.output_lower ≤ env.value_lower ∧
   env.value_lower ≤ env.value_upper ∧
   env.value_upper ≤ env.output_upper ∧
+  max |env.value_lower| |env.value_upper| ≤ env.value_max_abs ∧
   0 ≤ env.value_max_abs ∧
   0 ≤ env.simplex_l1_perturbation ∧
   env.simplex_l1_perturbation * env.value_max_abs ≤ env.output_lipschitz_radius
@@ -144,11 +146,14 @@ structure RlPolicySafetyBound where
 def StochasticTransitionKernel {S : ℕ} (P : Fin S → ℝ) : Prop :=
   (∀ s : Fin S, 0 ≤ P s) ∧ (∑ s : Fin S, P s = 1)
 
-/-- Predicado de invariante de segurança probabilística da política RL. -/
+/-- Predicado de invariante de segurança probabilística da política RL
+    (anti-vacuidade: `1 ≤ horizon_steps` e `0 ≤ discounted_safety_bound`). -/
 def RlPolicySafetyInvariant (bound : RlPolicySafetyBound) : Prop :=
   0 ≤ bound.safety_floor ∧
   0 ≤ bound.discount_factor ∧
   bound.discount_factor < 1 ∧
+  1 ≤ bound.horizon_steps ∧
+  0 ≤ bound.discounted_safety_bound ∧
   bound.safety_floor ≤ bound.expected_step_safety ∧
   bound.discounted_safety_bound ≤
     bound.safety_floor * (∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k)
@@ -283,7 +288,7 @@ theorem attention_convex_envelope_preservation
     env.output_lower ≤ (∑ j : Fin n, α j * V j) ∧
     (∑ j : Fin n, α j * V j) ≤ env.output_upper := by
   rcases hsimplex with ⟨hα0, hαsum⟩
-  rcases hsound with ⟨hlo_out, _, hhi_out, _, _, _⟩
+  rcases hsound with ⟨hlo_out, _, hhi_out, _, _, _, _⟩
   constructor
   · have hsum_lo : ∑ j : Fin n, α j * env.value_lower ≤ ∑ j : Fin n, α j * V j :=
       Finset.sum_le_sum (fun j _ => mul_le_mul_of_nonneg_left (hV j).1 (hα0 j))
@@ -308,7 +313,7 @@ theorem attention_perturbation_lipschitz_bound
     (hVmax : ∀ j : Fin n, |V j| ≤ env.value_max_abs)
     (hsound : AttentionEnvelopeSound env) :
     |(∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j)| ≤ env.output_lipschitz_radius := by
-  rcases hsound with ⟨_, _, _, hV0, _, hlip⟩
+  rcases hsound with ⟨_, _, _, _, hV0, _, hlip⟩
   have hdiff : (∑ j : Fin n, α' j * V j) - (∑ j : Fin n, α j * V j) =
       ∑ j : Fin n, (α' j - α j) * V j := by
     rw [← Finset.sum_sub_distrib]
@@ -364,7 +369,7 @@ theorem rl_policy_discounted_safety_lower_bound
     (hsteps : ∀ k : ℕ, bound.safety_floor ≤ step_safety k) :
     bound.discounted_safety_bound ≤
       ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k := by
-  rcases hinv with ⟨_, hγ0, _, _, hdisc_bound⟩
+  rcases hinv with ⟨_, hγ0, _, _, _, _, hdisc_bound⟩
   have hsum : ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * bound.safety_floor ≤
       ∑ k ∈ Finset.range bound.horizon_steps, bound.discount_factor ^ k * step_safety k :=
     Finset.sum_le_sum (fun k _ => mul_le_mul_of_nonneg_left (hsteps k) (pow_nonneg hγ0 k))
@@ -402,7 +407,8 @@ def validateAttentionEnvelopeC
     CODE_ERR_AACA_OVERFLOW
   else if simplex_sum_e6 != SCALE_U64 then
     CODE_ERR_AACA_ATTN_SIMPLEX
-  else if !(out_lo_e6 ≤ val_lo_e6 && val_lo_e6 ≤ val_hi_e6 && val_hi_e6 ≤ out_hi_e6) then
+  else if !(out_lo_e6 ≤ val_lo_e6 && val_lo_e6 ≤ val_hi_e6 &&
+            val_hi_e6 ≤ out_hi_e6 && val_hi_e6 ≤ val_max_e6) then
     CODE_ERR_AACA_ATTN_ENVELOPE
   else if out_lip_e6.toNat * AGIKernelParams.SCALE_NAT <
           l1_pert_e6.toNat * val_max_e6.toNat then
@@ -555,15 +561,23 @@ theorem validateAttentionEnvelopeC_sound
   · exact absurd h (by decide)
   · exact absurd h (by decide)
   · have h3' : (decide (out_lo_e6 ≤ val_lo_e6) && decide (val_lo_e6 ≤ val_hi_e6) &&
-        decide (val_hi_e6 ≤ out_hi_e6)) = true := by
+        decide (val_hi_e6 ≤ out_hi_e6) && decide (val_hi_e6 ≤ val_max_e6)) = true := by
       cases hb : (decide (out_lo_e6 ≤ val_lo_e6) && decide (val_lo_e6 ≤ val_hi_e6) &&
-        decide (val_hi_e6 ≤ out_hi_e6))
+        decide (val_hi_e6 ≤ out_hi_e6) && decide (val_hi_e6 ≤ val_max_e6))
       · exfalso; apply h3; simp [hb]
       · rfl
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h3'
-    rcases h3' with ⟨⟨hlo, hmid⟩, hhi⟩
+    rcases h3' with ⟨⟨⟨hlo, hmid⟩, hhi⟩, hmax⟩
+    have hval_lo_le : |decodeFixedAaca val_lo_e6| ≤ decodeFixedAaca val_max_e6 := by
+      rw [abs_of_nonneg (decodeFixedAaca_nonneg _)]
+      exact le_trans (u64_le_imp_decode_le _ _ hmid) (u64_le_imp_decode_le _ _ hmax)
+    have hval_hi_le : |decodeFixedAaca val_hi_e6| ≤ decodeFixedAaca val_max_e6 := by
+      rw [abs_of_nonneg (decodeFixedAaca_nonneg _)]
+      exact u64_le_imp_decode_le _ _ hmax
+    have hmax_abs : max |decodeFixedAaca val_lo_e6| |decodeFixedAaca val_hi_e6| ≤
+        decodeFixedAaca val_max_e6 := max_le hval_lo_le hval_hi_le
     refine ⟨u64_le_imp_decode_le _ _ hlo, u64_le_imp_decode_le _ _ hmid,
-            u64_le_imp_decode_le _ _ hhi,
+            u64_le_imp_decode_le _ _ hhi, hmax_abs,
             decodeFixedAaca_nonneg _, decodeFixedAaca_nonneg _, ?_⟩
     have hnat : l1_pert_e6.toNat * val_max_e6.toNat ≤
         out_lip_e6.toNat * AGIKernelParams.SCALE_NAT :=
@@ -726,6 +740,16 @@ def aacaGoldenVectors : List AacaGoldenVector :=
         100_000 900_000 900_000 1_000_000
         200_000 50_000 950_000 100_000
       expectedCode := CODE_ERR_AACA_ATTN_ENVELOPE }
+  , { name := "reject_attention_vacuous_value_max_abs"
+      actualCode := validateAttentionEnvelopeC
+        100_000 900_000 0 1_000_000
+        100_000 50_000 950_000 0
+      expectedCode := CODE_ERR_AACA_ATTN_ENVELOPE }
+  , { name := "reject_attention_value_max_below_upper"
+      actualCode := validateAttentionEnvelopeC
+        100_000 900_000 500_000 1_000_000
+        100_000 50_000 950_000 100_000
+      expectedCode := CODE_ERR_AACA_ATTN_ENVELOPE }
   , { name := "reject_rl_invalid_kernel"
       actualCode := validateRlPolicySafetyC 950_000 800_000 950_000 850_000
       expectedCode := CODE_ERR_AACA_RL_KERNEL }
@@ -733,6 +757,27 @@ def aacaGoldenVectors : List AacaGoldenVector :=
       actualCode := validateRlPolicySafetyC 1_000_000 800_000 950_000 750_000
       expectedCode := CODE_ERR_AACA_RL_SAFETY_FLOOR }
   ]
+
+/-- Anti-vacuidade: envelope de atenção com `value_max_abs < max |value_lower| |value_upper|`
+    não satisfaz `AttentionEnvelopeSound`. -/
+theorem attention_envelope_rejects_vacuous_max_abs
+    (env : AttentionAbstractEnvelope)
+    (hvac : env.value_max_abs < max |env.value_lower| |env.value_upper|) :
+    ¬ AttentionEnvelopeSound env := by
+  intro hsound
+  exact not_lt_of_ge hsound.2.2.2.1 hvac
+
+/-- Anti-vacuidade: política RL com `horizon_steps = 0` ou `discounted_safety_bound < 0`
+    não satisfaz `RlPolicySafetyInvariant`. -/
+theorem rl_policy_rejects_vacuous_horizon_or_negative_bound
+    (bound : RlPolicySafetyBound)
+    (hvac : bound.horizon_steps = 0 ∨ bound.discounted_safety_bound < 0) :
+    ¬ RlPolicySafetyInvariant bound := by
+  intro hinv
+  rcases hinv with ⟨_, _, _, hH, hB, _, _⟩
+  rcases hvac with h0 | hneg
+  · omega
+  · exact not_lt_of_ge hB hneg
 
 /-- Prova computacional (`decide`) de que todos os vetores determinísticos AACA coincidem. -/
 theorem aacaGoldenVectors_all_match :
@@ -823,6 +868,8 @@ theorem aaca_rl_safety_floor_counterexample :
 #check @validateRlPolicySafetyC_sound
 #check @validateProofScopeC_sound
 #check @validateProofScopeC_rejects_empty_assumptions
+#check @attention_envelope_rejects_vacuous_max_abs
+#check @rl_policy_rejects_vacuous_horizon_or_negative_bound
 #check @aacaGoldenVectors_all_match
 #check @aaca_valid_cert_witness
 #check @aaca_unscoped_empty_assumptions_counterexample

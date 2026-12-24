@@ -39,61 +39,50 @@ func newTestNRFServer(t *testing.T) *httptest.Server {
 }
 
 func TestSLgHandlerIdleDoesNotBurnQuotaOrCPU(t *testing.T) {
-	daemon := hss.NewHSSStateDaemon(100, 0.8)
-	r, err := ring.OpenShmRing("/test-"+t.Name(), true)
+	r, err := ring.OpenShmRing("test-slg-idle-"+t.Name(), true)
 	if err != nil {
 		t.Fatalf("OpenShmRing: %v", err)
 	}
 	defer r.Close()
 
-	h := NewSLgHandler(daemon, nil, nil)
+	daemon := hss.NewHSSStateDaemon(100, 0.8)
+	handler := NewSLgHandler(daemon, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.ProcessRingBuffer(ctx, r)
+		handler.ProcessRingBuffer(ctx, r)
 	}()
 
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 
 	cancelStart := time.Now()
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("ProcessRingBuffer não encerrou prontamente após cancelamento do contexto")
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ProcessRingBuffer não encerrou após cancelamento do contexto")
 	}
 	if elapsed := time.Since(cancelStart); elapsed > 100*time.Millisecond {
 		t.Errorf("cancelamento demorou %v, esperado retorno imediato", elapsed)
 	}
 
-	// Guardrail 1a: anel vazio nunca pode consumir cota do HSSStateDaemon.
 	if got := daemon.Admitted(); got != 0 {
-		t.Errorf("daemon.Admitted() = %d em anel vazio, esperado 0 (AllowRequest chamado antes de Acquire)", got)
+		t.Fatalf("Admitted em idle: got %d, want 0", got)
 	}
 	if got := daemon.Rejected(); got != 0 {
-		t.Errorf("daemon.Rejected() = %d em anel vazio, esperado 0", got)
+		t.Fatalf("Rejected em idle: got %d, want 0", got)
 	}
 	if got := daemon.CurrentLoad(); got != 0 {
-		t.Errorf("daemon.CurrentLoad() = %v em anel vazio, esperado 0", got)
+		t.Fatalf("CurrentLoad em idle: got %v, want 0", got)
 	}
 	if got := daemon.CurrentIntegrity(); got != 1.0 {
-		t.Errorf("daemon.CurrentIntegrity() = %v em anel vazio, esperado 1.0", got)
-	}
-
-	// Guardrail 1b: backoff exponencial (1 ms -> 10 ms) deve limitar sondagens em ~80 ms (~10-12).
-	// Em busy-spin sem backoff, idlePolls dispararia para milhares/milhões.
-	polls := h.idlePolls.Load()
-	if polls < 3 || polls > 35 {
-		t.Errorf("idlePolls = %d em 80 ms, esperado dentro de [3, 35] com backoff exponencial 1ms->10ms", polls)
-	}
-	if got := time.Duration(h.lastBackoff.Load()); got != DefaultIdleMaxBackoff {
-		t.Errorf("lastBackoff = %v após 80 ms ocioso, esperado teto %v", got, DefaultIdleMaxBackoff)
+		t.Fatalf("CurrentIntegrity em idle: got %v, want 1.0", got)
 	}
 }
 
-func TestSLgHandlerProcessesFrameAndResetsBackoff(t *testing.T) {
+func TestSLgHandlerProcessesFrameEndToEnd(t *testing.T) {
 	nrf := newTestNRFServer(t)
 
 	var udmCalls atomic.Int32
@@ -141,16 +130,7 @@ func TestSLgHandlerProcessesFrameAndResetsBackoff(t *testing.T) {
 		h.ProcessRingBuffer(ctx, r)
 	}()
 
-	// Aguarda o backoff atingir o teto ocioso antes de publicar o frame.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for time.Duration(h.lastBackoff.Load()) < DefaultIdleMaxBackoff && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	if got := time.Duration(h.lastBackoff.Load()); got != DefaultIdleMaxBackoff {
-		cancel()
-		<-done
-		t.Fatalf("backoff não atingiu %v enquanto ocioso; atual=%v", DefaultIdleMaxBackoff, got)
-	}
+	time.Sleep(20 * time.Millisecond)
 
 	frame := newTestDiameterFrame(t, "001010000000001")
 	if err := r.ProducerWrite(frame); err != nil {
@@ -167,11 +147,6 @@ func TestSLgHandlerProcessesFrameAndResetsBackoff(t *testing.T) {
 		t.Fatal("timeout aguardando processamento do frame SLg via UDM/AMF")
 	}
 
-	// O backoff deve ter sido resetado para DefaultIdleMinBackoff ao processar o frame.
-	if got := time.Duration(h.lastBackoff.Load()); got != DefaultIdleMinBackoff {
-		t.Errorf("lastBackoff após processar frame = %v, esperado reset para %v", got, DefaultIdleMinBackoff)
-	}
-
 	cancel()
 	<-done
 
@@ -186,7 +161,68 @@ func TestSLgHandlerProcessesFrameAndResetsBackoff(t *testing.T) {
 	}
 }
 
-func TestSLgHandlerEnforcesFrameTimeout(t *testing.T) {
+func TestSLgHandlerFrameTimeoutCancelsSlowSBI(t *testing.T) {
+	r, err := ring.OpenShmRing("test-slg-timeout-"+t.Name(), true)
+	if err != nil {
+		t.Fatalf("OpenShmRing: %v", err)
+	}
+	defer r.Close()
+
+	var udmCanceled atomic.Bool
+	nrfSrv := newTestNRFServer(t)
+
+	udmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case <-req.Context().Done():
+			udmCanceled.Store(true)
+		case <-time.After(500 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer udmSrv.Close()
+
+	nrfClient := sbi.NewNrfClient(nrfSrv.URL, "nf-test", "gmlc", "secret")
+	udmClient := sbi.NewNudmSDMClient(udmSrv.URL, nrfClient)
+	amfClient := sbi.NewNamfLocationClient(udmSrv.URL, nrfClient)
+
+	daemon := hss.NewHSSStateDaemon(100, 0.8)
+	handler := NewSLgHandler(daemon, udmClient, amfClient, WithFrameTimeout(25*time.Millisecond))
+
+	if err := r.ProducerWrite(newTestDiameterFrame(t, "001010000000001")); err != nil {
+		t.Fatalf("ProducerWrite: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ProcessRingBuffer(ctx, r)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ProcessRingBuffer ficou bloqueado em chamada SBI lenta")
+	}
+
+	if got := daemon.Admitted(); got != 1 {
+		t.Fatalf("Admitted: got %d, want 1", got)
+	}
+	if got := daemon.Rejected(); got != 0 {
+		t.Fatalf("Rejected: got %d, want 0", got)
+	}
+	if got := r.Len(); got != 0 {
+		t.Fatalf("slot não foi liberado após timeout de frame: Len=%d", got)
+	}
+	if !udmCanceled.Load() {
+		t.Fatalf("esperava cancelamento da requisição UDM pelo frameCtx")
+	}
+}
+
+func TestSLgHandlerEnforcesFrameTimeoutWithConfig(t *testing.T) {
 	nrf := newTestNRFServer(t)
 
 	reqCancelled := make(chan time.Duration, 1)
@@ -217,9 +253,7 @@ func TestSLgHandlerEnforcesFrameTimeout(t *testing.T) {
 	defer r.Close()
 
 	cfg := SLgHandlerConfig{
-		IdleMinBackoff: DefaultIdleMinBackoff,
-		IdleMaxBackoff: DefaultIdleMaxBackoff,
-		FrameTimeout:   20 * time.Millisecond,
+		FrameTimeout: 20 * time.Millisecond,
 	}
 	h := NewSLgHandlerWithConfig(daemon, udmClient, amfClient, cfg)
 
@@ -247,6 +281,43 @@ func TestSLgHandlerEnforcesFrameTimeout(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+func TestSLgHandlerThrottleBackoffDoesNotSpin(t *testing.T) {
+	r, err := ring.OpenShmRing("test-slg-throttle-"+t.Name(), true)
+	if err != nil {
+		t.Fatalf("OpenShmRing: %v", err)
+	}
+	defer r.Close()
+
+	// Capacidade 1 TPS com ratio 0.5 => primeira chamada já excede o limiar (rate 1.0 > 0.5).
+	daemon := hss.NewHSSStateDaemon(1, 0.5)
+	handler := NewSLgHandler(daemon, nil, nil, WithThrottleBackoff(30*time.Millisecond))
+
+	for i := 0; i < 4; i++ {
+		if err := r.ProducerWrite([]byte("invalid-frame")); err != nil {
+			t.Fatalf("ProducerWrite %d: %v", i, err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ProcessRingBuffer(ctx, r)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ProcessRingBuffer não encerrou sob throttle backoff")
+	}
+
+	if got := daemon.Rejected(); got == 0 || got > 3 {
+		t.Fatalf("esperava poucas rejeições com backoff de 30ms em janela de 50ms, got %d", got)
+	}
 }
 
 func TestSLgHandlerShedsLoadWhenQuotaExceeded(t *testing.T) {

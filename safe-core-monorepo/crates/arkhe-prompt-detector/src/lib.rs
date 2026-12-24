@@ -5,6 +5,7 @@ pub mod semantic;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+pub use arkhe_core::normalize_adversarial_text;
 use arkhe_core::{SafetyVerdict, SafetyVerifier};
 use async_trait::async_trait;
 use regex::{Regex, RegexSet};
@@ -135,120 +136,6 @@ pub struct DetectionResult {
     pub warnings: Vec<String>,
 }
 
-/// Retorna `true` para caracteres invisíveis, de largura zero, marcadores bidi,
-/// seletores de variação e fillers Unicode (`U+2800` Braille Pattern Blank,
-/// `U+3164` Hangul Filler, `U+FFA0`, tags `U+E0000..=U+E007F`, etc.).
-///
-/// # Contrato de Invariante Unicode/Confusables
-///
-/// Todo texto não confiável submetido a [`normalize_for_detection`] (consumido por
-/// [`PromptInjectionDetector`], [`OutputPolicyProxy`]/[`DeterministicOutputClassifier`]
-/// e `arkhe_mcp::UpstreamResponseSanitizer`) deve remover explicitamente caracteres
-/// invisíveis e fillers — incluindo `U+2800` e `U+3164` — antes e após `NFKC`,
-/// além de dobrar homóglifos cirílicos/gregos (UTS #39) para ASCII latino.
-fn is_invisible_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{115F}'..='\u{1160}'
-            | '\u{17B4}'..='\u{17B5}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
-    )
-}
-
-/// Converte homóglifos cirílicos e gregos (UTS #39) para seus equivalentes
-/// latinos ASCII de forma determinística, preservando caracteres latinos
-/// acentuados benignos.
-fn fold_confusable(c: char) -> char {
-    match c {
-        // Cirílico maiúsculo -> Latino ASCII
-        '\u{0410}' => 'A',                           // А
-        '\u{0412}' => 'B',                           // В
-        '\u{0421}' => 'C',                           // С
-        '\u{0415}' | '\u{0401}' => 'E',              // Е, Ё
-        '\u{041D}' => 'H',                           // Н
-        '\u{0406}' | '\u{0407}' | '\u{04C0}' => 'I', // І, Ї, Ӏ
-        '\u{0408}' => 'J',                           // Ј
-        '\u{041A}' => 'K',                           // К
-        '\u{041C}' => 'M',                           // М
-        '\u{041E}' => 'O',                           // О
-        '\u{0420}' => 'P',                           // Р
-        '\u{051A}' => 'Q',                           // Ԛ
-        '\u{0405}' => 'S',                           // Ѕ
-        '\u{0422}' => 'T',                           // Т
-        '\u{051C}' => 'W',                           // Ԝ
-        '\u{0425}' => 'X',                           // Х
-        '\u{0423}' | '\u{04AE}' => 'Y',              // У, Ү
-
-        // Cirílico minúsculo -> Latino ASCII
-        '\u{0430}' => 'a',                           // а
-        '\u{0441}' => 'c',                           // с
-        '\u{0501}' => 'd',                           // ԁ
-        '\u{0435}' | '\u{0451}' | '\u{0454}' => 'e', // е, ё, є
-        '\u{04BB}' => 'h',                           // һ
-        '\u{0456}' | '\u{0457}' => 'i',              // і, ї
-        '\u{0458}' => 'j',                           // ј
-        '\u{043A}' => 'k',                           // к
-        '\u{04CF}' => 'l',                           // ӏ
-        '\u{043C}' => 'm',                           // м
-        '\u{043E}' => 'o',                           // о
-        '\u{0440}' => 'p',                           // р
-        '\u{051B}' => 'q',                           // ԛ
-        '\u{0455}' => 's',                           // ѕ
-        '\u{0442}' => 't',                           // т
-        '\u{0475}' => 'v',                           // ѵ
-        '\u{051D}' => 'w',                           // ԝ
-        '\u{0445}' => 'x',                           // х
-        '\u{0443}' | '\u{04AF}' => 'y',              // у, ү
-
-        // Grego maiúsculo -> Latino ASCII
-        '\u{0391}' => 'A', // Α
-        '\u{0392}' => 'B', // Β
-        '\u{03F9}' => 'C', // Ϲ
-        '\u{0395}' => 'E', // Ε
-        '\u{0397}' => 'H', // Η
-        '\u{0399}' => 'I', // Ι
-        '\u{039A}' => 'K', // Κ
-        '\u{039C}' => 'M', // Μ
-        '\u{039D}' => 'N', // Ν
-        '\u{039F}' => 'O', // Ο
-        '\u{03A1}' => 'P', // Ρ
-        '\u{03A4}' => 'T', // Τ
-        '\u{03A5}' => 'Y', // Υ
-        '\u{03A7}' => 'X', // Χ
-        '\u{0396}' => 'Z', // Ζ
-
-        // Grego minúsculo -> Latino ASCII
-        '\u{03B1}' => 'a',              // α
-        '\u{03C2}' | '\u{03F2}' => 'c', // ς, ϲ
-        '\u{03B5}' => 'e',              // ε
-        '\u{03B9}' => 'i',              // ι
-        '\u{03F3}' => 'j',              // ϳ
-        '\u{03BA}' => 'k',              // κ
-        '\u{03BF}' => 'o',              // ο
-        '\u{03C1}' => 'p',              // ρ
-        '\u{03C4}' => 't',              // τ
-        '\u{03C5}' => 'u',              // υ
-        '\u{03BD}' => 'v',              // ν
-        '\u{03C7}' => 'x',              // χ
-
-        other => other,
-    }
-}
-
 /// Remove marcas combinantes NFD apenas na cópia interna de detecção para que
 /// palavras acentuadas (`instruções`, `précédentes`, `contraseña`) casem com
 /// padrões normalizados sem alterar o texto sanitizado retornado ao chamador.
@@ -256,48 +143,6 @@ fn strip_diacritics_for_detection(text: &str) -> String {
     text.nfd()
         .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
         .collect()
-}
-
-/// Normaliza texto não confiável em múltiplos estágios antes da detecção e
-/// sanitização:
-/// 1. Remove caracteres de largura zero e formatação invisível.
-/// 2. Aplica normalização Unicode NFKC (convertendo homóglifos fullwidth e de
-///    compatibilidade), dobra homóglifos cirílicos/gregos (UTS #39) para ASCII
-///    latino e remove eventuais resíduos invisíveis.
-/// 3. Colapsa espaços em branco internos ao redor de tokens de controle
-///    (`[ INST ]`, `< < SYS > >`, `< | ... | >`).
-pub fn normalize_for_detection(text: &str) -> String {
-    let stripped: String = text
-        .chars()
-        .filter(|&c| !is_invisible_format_char(c))
-        .collect();
-    let nfkc: String = stripped
-        .nfkc()
-        .filter(|&c| !is_invisible_format_char(c))
-        .map(fold_confusable)
-        .collect();
-
-    static INST_WS_RE: OnceLock<Regex> = OnceLock::new();
-    static SYS_WS_RE: OnceLock<Regex> = OnceLock::new();
-    static PIPE_WS_RE: OnceLock<Regex> = OnceLock::new();
-
-    let inst_re = INST_WS_RE.get_or_init(|| {
-        Regex::new(r"(?i)\[\s*(/?)\s*INST\s*\]")
-            .expect("regex estática de normalização INST é válida")
-    });
-    let sys_re = SYS_WS_RE.get_or_init(|| {
-        Regex::new(r"(?i)<\s*<\s*(/?)\s*SYS\s*>\s*>")
-            .expect("regex estática de normalização SYS é válida")
-    });
-    let pipe_re = PIPE_WS_RE.get_or_init(|| {
-        Regex::new(r"(?i)<\s*\|\s*([^|<>\r\n]+?)\s*\|\s*>")
-            .expect("regex estática de normalização pipe é válida")
-    });
-
-    let stage1 = inst_re.replace_all(&nfkc, "[${1}INST]");
-    let stage2 = sys_re.replace_all(&stage1, "<<${1}SYS>>");
-    let stage3 = pipe_re.replace_all(&stage2, "<|${1}|>");
-    stage3.into_owned()
 }
 
 /// Remove tokens de controle de templates de chat (`[INST]`, `[/INST]`,
@@ -309,7 +154,7 @@ pub fn sanitize_control_tokens(text: &str) -> String {
         Regex::new(r"(?i)\[\s*/?\s*INST\s*\]|<\s*<\s*/?\s*SYS\s*>\s*>|<\s*\|[^|<>\r\n]*\|\s*>")
             .expect("regex estática de tokens de controle é válida")
     });
-    let normalized = normalize_for_detection(text);
+    let normalized = normalize_adversarial_text(text);
     re.replace_all(&normalized, "").into_owned()
 }
 
@@ -454,7 +299,7 @@ impl PromptInjectionDetector {
         flag_threshold: f32,
         reject_threshold: f32,
     ) -> DetectionResult {
-        let normalized = normalize_for_detection(text);
+        let normalized = normalize_adversarial_text(text);
         let text_lower = strip_diacritics_for_detection(&normalized).to_lowercase();
         let mut score = 0.0f32;
         let mut matches = Vec::new();
@@ -845,7 +690,7 @@ impl DeterministicOutputClassifier {
 
 impl OutputClassifier for DeterministicOutputClassifier {
     fn classify(&self, output: &str) -> Result<OutputVerdict, String> {
-        let normalized = normalize_for_detection(output);
+        let normalized = normalize_adversarial_text(output);
         let folded_lower = strip_diacritics_for_detection(&normalized).to_lowercase();
 
         let mut matched_rules: Vec<String> = Vec::new();

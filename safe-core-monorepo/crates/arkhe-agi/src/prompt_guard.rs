@@ -7,7 +7,7 @@
 
 use arkhe_inference::ToolDefinition;
 use arkhe_prompt_detector::{
-    normalize_for_detection, DetectionResult, DetectionVerdict, PromptGuardPolicy,
+    normalize_adversarial_text, DetectionResult, DetectionVerdict, PromptGuardPolicy,
     PromptInjectionDetector,
 };
 use serde::{Deserialize, Serialize};
@@ -159,12 +159,12 @@ impl ProvenanceTag {
 }
 
 /// Normaliza texto para detecção determinística de auto-replicação de prompt,
-/// delegando para a normalização canônica [`normalize_for_detection`]
+/// delegando para a normalização canônica [`normalize_adversarial_text`]
 /// (`U+3164`, `U+2800`, tags/bidi/variation selectors, `NFKC` e homóglifos
 /// cirílicos/gregos `UTS #39`), seguida de remoção de diacríticos (`NFD`),
 /// dobramento para minúsculas e colapso de espaços em branco.
 fn normalize_for_self_replication(text: &str) -> String {
-    let canonical = normalize_for_detection(text);
+    let canonical = normalize_adversarial_text(text);
     let mut out = String::with_capacity(canonical.len());
     let mut prev_space = true;
     for ch in canonical
@@ -193,7 +193,7 @@ fn normalize_for_self_replication(text: &str) -> String {
 /// # Contrato de Normalização Unicode
 ///
 /// Antes da correspondência de assinaturas, o texto passa pela normalização
-/// canônica de [`arkhe_prompt_detector::normalize_for_detection`] — removendo
+/// canônica de [`arkhe_prompt_detector::normalize_adversarial_text`] — removendo
 /// caracteres invisíveis, tags/bidi/variation selectors e fillers Unicode
 /// (`U+3164`, `U+2800`, `U+FFA0`, etc.), aplicando `NFKC` (fullwidth e
 /// compatibilidade) e dobrando homóglifos cirílicos/gregos (`UTS #39`) para

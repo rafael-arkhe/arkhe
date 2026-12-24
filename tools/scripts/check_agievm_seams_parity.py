@@ -675,6 +675,20 @@ def check_live_arkhe_chain_parity(
     cm_sol = _source_path("IChatModel.sol", "contracts/agievm/src/IChatModel.sol")
     sp_sol = _source_path("SafetyPlane.sol", "contracts/agievm/src/SafetyPlane.sol")
     ag_sol = _source_path("ActionGate.sol", "contracts/agievm/src/ActionGate.sol")
+    mr_sol = _source_path("ModelRegistry.sol", "contracts/agievm/src/ModelRegistry.sol")
+    if mr_sol.is_file():
+        mr_sol_text = mr_sol.read_text(encoding="utf-8")
+        for required_symbol in (
+            "archExpressivityDigest",
+            "InvalidArchExpressivityDigest",
+            "ModelArchExpressivityDigestBound",
+            "modelArchExpressivityDigest",
+        ):
+            if required_symbol not in mr_sol_text:
+                errors.append(
+                    f"{mr_sol}: símbolo obrigatório `{required_symbol}` ausente em `ModelRegistry.sol` "
+                    "(compromisso imutável de expressividade arquitetural)"
+                )
 
     # Validação bloqueante de paridade dos digests SHA-256 registrados em `seams.sources`.
     for source_key, sol_path in (
@@ -1163,6 +1177,29 @@ def check_parity(
         if _extract_top_level_block(mr_clean, r"^def\s+ModelRegistry\.refuteModel\b") is None:
             errors.append(
                 f"{model_registry_path}: definição `def ModelRegistry.refuteModel` não encontrada"
+            )
+        if model_entry_block is None or not re.search(
+            r"\barchExpressivityDigest\s*:\s*String\b", model_entry_block
+        ):
+            errors.append(
+                f"{model_registry_path}: campo `archExpressivityDigest : String` ausente em "
+                "`structure ModelEntry` (compromisso imutável de expressividade arquitetural)"
+            )
+        if (
+            _extract_top_level_block(
+                mr_clean, r"^def\s+ModelRegistry\.modelArchExpressivityDigest\b"
+            )
+            is None
+        ):
+            errors.append(
+                f"{model_registry_path}: definição `def ModelRegistry.modelArchExpressivityDigest` não encontrada"
+            )
+        if (
+            _extract_top_level_block(mr_clean, r"^def\s+ModelRegistry\.hasArchExpressivityDigest\b")
+            is None
+        ):
+            errors.append(
+                f"{model_registry_path}: definição `def ModelRegistry.hasArchExpressivityDigest` não encontrada"
             )
 
     if not safety_plane_path.is_file():
