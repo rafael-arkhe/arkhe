@@ -283,7 +283,10 @@ describe('check-css-tokens static validation', () => {
       /^ {2}verify:\r?\n([\s\S]*?)(?=^ {2}[a-zA-Z0-9_-]+:\r?\n|(?![\s\S]))/m,
     );
     assert.ok(verifyJobMatch, 'Job `verify` não encontrado em .github/workflows/arkhe-ui-ci.yml');
-    const verifyBody = verifyJobMatch[1];
+    const verifyBody = verifyJobMatch[1]
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*#/.test(line))
+      .join('\n');
 
     const bundleBudgetMatch = verifyBody.match(/^[ \t]*npm run check:bundle-budget\b/m);
     const playwrightInstallMatch = verifyBody.match(/^[ \t]*run:[ \t]+npx playwright install\b/m);
