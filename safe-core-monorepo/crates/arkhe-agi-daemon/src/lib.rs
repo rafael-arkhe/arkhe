@@ -72,4 +72,7 @@ pub use grpc::{
 pub use pipeline::{
     IntentOutcome, IntentRequest, OrchestrationPipeline, PipelineHealth, SharedPipeline,
 };
-pub use provenance::{CanonicalIntentEvidence, EvidenceStage, ZERO_TRUST_POLICY_V1};
+pub use provenance::{
+    allowed_interface_for_target, compute_open_weight_bundle_hash, compute_tee_quote_digest,
+    AttestedToolEvidence, CanonicalIntentEvidence, EvidenceStage, ZERO_TRUST_POLICY_V1,
+};

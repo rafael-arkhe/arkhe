@@ -303,6 +303,12 @@ jobs:
           node --check scripts/ensure-wasm.mjs
           node --test scripts/ensure-wasm.test.mjs
 
+      - name: Verificar contrato e testes de empacotamento unificado
+        run: |
+          node --check scripts/release-manifest-contract.mjs
+          node --check scripts/package-installers.mjs
+          node --test scripts/package-installers.test.mjs
+
       - name: Validar e extrair bundle WASM via SHA-256 em @arkhe/verify-wasm (sem Cargo)
         env:
           ARKHE_WASM_ARTIFACT_URL: file://${{ github.workspace }}/wasm-artifact/${{ needs.toolchain.outputs.artifact-archive }}

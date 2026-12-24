@@ -80,8 +80,10 @@ import {
   DEFAULT_REPLICATION_METRIC_TOLERANCE,
   parseReplicationBundle,
   type ReplicationBundleInput,
+  type ReplicationBundleReadErrorCode,
   type ReplicationDiffProps,
   type ReplicationDiffVerdict,
+  readReplicationBundleFile,
 } from './replication-diff';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -332,18 +334,6 @@ function typeBadgeTone(valueType: string): string {
   return 'gguf-type-badge--int';
 }
 
-function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler o arquivo JSON.'));
-    reader.readAsText(file);
-  });
-}
-
 function formatMetricNumber(value: number | null, locale: SupportedLocale): string {
   if (value === null || !Number.isFinite(value)) return '—';
   if (Number.isInteger(value)) {
@@ -377,23 +367,42 @@ function ReplicationDiffPanel({
   const { catalog } = useLocale();
   const wb = catalog.app.ggufWorkbench;
   const replicationFileInputRef = useRef<HTMLInputElement | null>(null);
+  const readRequestIdRef = useRef(0);
+  const [readError, setReadError] = useState<{
+    readonly code: ReplicationBundleReadErrorCode;
+    readonly error: string;
+    readonly sourceName: string;
+  } | null>(null);
 
   const handleReplicationFileChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
       event.target.value = '';
       if (!file) return;
-      void readFileAsText(file).then(
-        (rawJson) => {
-          onImportBundle(rawJson, file.name);
-        },
-        () => {
-          onImportBundle('', file.name);
-        },
-      );
+      const requestId = ++readRequestIdRef.current;
+      void readReplicationBundleFile(file).then((result) => {
+        if (requestId !== readRequestIdRef.current) return;
+        if (!result.ok) {
+          onClearBundle?.();
+          setReadError({
+            code: result.code,
+            error: result.error,
+            sourceName: result.sourceName,
+          });
+          return;
+        }
+        setReadError(null);
+        onImportBundle(result.rawJson, result.sourceName);
+      });
     },
-    [onImportBundle],
+    [onClearBundle, onImportBundle],
   );
+
+  const handleClear = useCallback(() => {
+    readRequestIdRef.current += 1;
+    setReadError(null);
+    onClearBundle?.();
+  }, [onClearBundle]);
 
   const verdictSummary =
     verdict === null
@@ -445,13 +454,13 @@ function ReplicationDiffPanel({
             <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
             <span>{wb.replicationVerifyButton}</span>
           </Button>
-          {verdict !== null && onClearBundle && (
+          {(verdict !== null || readError !== null) && onClearBundle && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               data-testid="btn-clear-replication-diff"
-              onClick={onClearBundle}
+              onClick={handleClear}
             >
               <X size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{wb.replicationClearButton}</span>
@@ -486,6 +495,20 @@ function ReplicationDiffPanel({
           <dd className="gguf-stat-card__value">{localStats.bindingMode}</dd>
         </div>
       </dl>
+
+      {readError !== null && (
+        <div
+          className="ovb-error-banner"
+          role="alert"
+          data-testid="gguf-replication-read-error"
+          data-error-code={readError.code}
+        >
+          <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+          <div className="ovb-error-banner__body">
+            <p className="ovb-error-banner__summary">{readError.error}</p>
+          </div>
+        </div>
+      )}
 
       {verdict !== null && (
         <div
@@ -1919,6 +1942,7 @@ export function GgufWorkbenchView({
 
                   {localReplicationRun !== null && (
                     <ReplicationDiffPanel
+                      key={selectedModel.id}
                       localRun={localReplicationRun}
                       bundle={activeReplication.bundle}
                       verdict={activeReplication.verdict}

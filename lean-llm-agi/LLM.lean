@@ -141,8 +141,13 @@ noncomputable def feedforward_forward {in_dim hidden_dim out_dim : Nat}
 -- ============================================================================
 
 export InternalAttentionInvariants (
-  CausalAttentionHead
+  SimplexWeights
+  softmax
+  causalMask
+  causalSoftmax
+  causalAttentionOutput
   rmsnorm
+  CausalAttentionHead
   rmsnorm_scale_invariance
 )
 
@@ -811,11 +816,12 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 /-
   NOTA: modelo conceitual formalizado sobre ℝ (Mathlib), não uma implementação
   executável de um LLM real. Ativações e SGD permanecem simplificados; a atenção
-  causal foi formalizada em `LLM.lean` (multi-token composta com `AacaFormalVerification`)
-  e na biblioteca dedicada `InternalAttentionInvariants` (incluindo `rmsnorm` e
-  vetores golden em ponto fixo). As definições numéricas são `noncomputable`
-  (ℝ de Mathlib), logo não há `#eval` (a paridade executável em ponto fixo é
-  auditada na ponte `aaca_formal_bridge.py`).
+  causal multi-token é formalizada aqui com composição direta em
+  `AacaFormalVerification` e complementada pelos reexports de
+  `InternalAttentionInvariants` (`rmsnorm`, `rmsnorm_scale_invariance`, vetores
+  golden em ponto fixo). As definições numéricas são `noncomputable` (ℝ de
+  Mathlib), logo não há `#eval` (a paridade executável em ponto fixo é auditada
+  na ponte `aaca_formal_bridge.py`).
 
   O que ESTÁ genuinamente verificado (por `lake build`, zero `sorry`):
     - simetria e auto-similaridade (=1) do cosseno sobre ℝ;

@@ -80,7 +80,11 @@
     },
     "linux": {
       "deb": {
-        "section": "devel",
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ],
+        "section": "utils",
         "priority": "optional"
       },
       "appimage": {
