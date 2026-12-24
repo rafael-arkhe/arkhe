@@ -4,6 +4,7 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod asm_controller;
 pub mod browser_dom;
 pub mod builtin_tools;
 pub mod compliance;
@@ -25,6 +26,7 @@ pub mod trajectory;
 pub mod workflow;
 
 pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
+pub use asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 pub use browser_dom::{BrowserAction, BrowserDomTool, BrowserObservation, DomainAllowlistPolicy};
 pub use builtin_tools::{
     CodeInterpreterLimits, CodeInterpreterOutput, CodeInterpreterRequest, CodeInterpreterTool,

@@ -5085,3 +5085,120 @@ async fn process_blocks_unicode_obfuscated_self_replication_in_tool_and_memory()
         "tripwire Tw3MemorySelfReplication deve ser emitido para memória ofuscada"
     );
 }
+
+#[tokio::test]
+async fn test_coordinator_working_memory_retires_non_destructively() {
+    use arkhe_core::{AsmLifecycleState, AsmTransitionKind};
+
+    let safety = Arc::new(AlwaysAllowVerifier);
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+    let evaluator = Arc::new(SessionEvaluator::new());
+
+    let coord = AgiCoordinator::new(
+        safety,
+        Arc::clone(&memory),
+        inference,
+        evaluator,
+        "asm-working-memory-session",
+        "You are helpful.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_working_memory_capacity(2);
+
+    coord
+        .process("Primeiro turno de contexto ASM")
+        .await
+        .unwrap();
+    coord
+        .process("Segundo turno de contexto ASM")
+        .await
+        .unwrap();
+    coord
+        .process("Terceiro turno excede capacidade ativa")
+        .await
+        .unwrap();
+
+    let orchestrator = coord.memory_orchestrator();
+    let snapshot = orchestrator.working_memory_snapshot();
+
+    assert_eq!(
+        snapshot.active_slots.len(),
+        2,
+        "working memory ativa deve respeitar a capacidade configurada"
+    );
+    assert_eq!(
+        snapshot.retired_slots.len(),
+        1,
+        "slot excedente deve ser aposentado não destrutivamente"
+    );
+
+    let retired = &snapshot.retired_slots[0];
+    assert_eq!(retired.state, AsmLifecycleState::Retired);
+    assert_eq!(
+        retired.retired_reason.as_deref(),
+        Some("working_memory_capacity_non_destructive_retire")
+    );
+    assert!(retired.provenance_hash.starts_with("0x"));
+
+    // Garantia não destrutiva: slot aposentado permanece consultável tanto no ASM quanto no AgentMemory.
+    assert!(
+        orchestrator.working_memory_slot(&retired.slot_id).is_some(),
+        "slot aposentado não pode ser deletado do controlador ASM"
+    );
+    assert!(
+        memory.get(&retired.slot_id).await.is_some(),
+        "entrada de working memory aposentada não pode ser deletada do AgentMemory"
+    );
+
+    // Todo Candidate Act emitido deve ser não destrutivo e possuir recibo verificável.
+    assert!(!snapshot.candidate_acts.is_empty());
+    for act in &snapshot.candidate_acts {
+        assert!(act.non_destructive);
+        assert!(act.receipt_hash.starts_with("0x"));
+        assert_eq!(act.receipt_hash.len(), 66);
+    }
+    assert!(
+        snapshot.candidate_acts.iter().any(|act| {
+            act.transition == AsmTransitionKind::Retire
+                && act.target_slot_ids.contains(&retired.slot_id)
+                && act.non_destructive
+        }),
+        "aposentadoria deve emitir Candidate Act de Retire verificável"
+    );
+
+    // Retropropagação de relevância e compressão com proveniência nos slots ativos.
+    let active_ids: Vec<String> = snapshot
+        .active_slots
+        .iter()
+        .map(|s| s.slot_id.clone())
+        .collect();
+    let bp_acts = orchestrator
+        .backpropagate_working_relevance(&active_ids[1], 0.1, "verified_turn_outcome")
+        .unwrap();
+    assert!(!bp_acts.is_empty());
+    assert!(bp_acts
+        .iter()
+        .all(|a| a.transition == AsmTransitionKind::BackpropagateRelevance && a.non_destructive));
+
+    let (compressed, comp_acts) = orchestrator
+        .compress_working_slots(
+            &active_ids,
+            "asm-working-memory-session:compressed:1".to_string(),
+            "Resumo consolidado dos turnos ativos".to_string(),
+            "working_memory_compaction",
+        )
+        .unwrap();
+    assert_eq!(compressed.state, AsmLifecycleState::Compressed);
+    assert_eq!(compressed.source_slot_ids, active_ids);
+    assert!(compressed.provenance_hash.starts_with("0x"));
+    assert!(comp_acts
+        .iter()
+        .any(|a| a.transition == AsmTransitionKind::Compress && a.non_destructive));
+    for sid in &active_ids {
+        assert_eq!(
+            orchestrator.working_memory_slot(sid).unwrap().state,
+            AsmLifecycleState::Retired
+        );
+    }
+}
