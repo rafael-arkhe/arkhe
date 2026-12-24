@@ -3,6 +3,8 @@
 import { CheckCircle2, CircleHelp, Copy, FileSearch, XCircle } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
+import { copyToClipboardResult } from '../../app/browser-io';
+
 export type VerdictKind = 'PASS' | 'FAIL' | 'INCONCLUSIVE';
 
 export function VerdictBadge({
@@ -76,25 +78,16 @@ export function Digest({
   }, [clearResetTimer]);
 
   const handleCopy = useCallback(async () => {
-    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
-      const unavailableError = new Error('Área de transferência indisponível neste navegador.');
-      setStatus('error');
-      scheduleReset();
-      onCopyError?.(unavailableError);
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(value);
-      if (!isMountedRef.current) return;
+    const result = await copyToClipboardResult(value);
+    if (!isMountedRef.current) return;
+    if (result.ok) {
       setStatus('copied');
       scheduleReset();
-    } catch (error: unknown) {
-      if (!isMountedRef.current) return;
-      setStatus('error');
-      scheduleReset();
-      onCopyError?.(error);
+      return;
     }
+    setStatus('error');
+    scheduleReset();
+    onCopyError?.(result.error);
   }, [onCopyError, scheduleReset, value]);
 
   const copied = status === 'copied';
