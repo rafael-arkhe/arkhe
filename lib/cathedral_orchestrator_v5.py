@@ -1316,6 +1316,14 @@ class CathedralOrchestratorV5:
 
     def load_model(self, model_path, *, model_sha256: str | None = None):
         print(f"\n[OrchestratorV5.0] Carregando: {model_path}")
+        try:
+            assert_not_pickle_file(model_path)
+        except UnsafePickleArtifactError as exc:
+            return {
+                "status": "ERROR",
+                "error": str(exc),
+                "reason": UNSAFE_PICKLE_FORMAT_REASON,
+            }
         expected = (model_sha256 or "").strip().lower()
         if expected.startswith("0x"):
             expected = expected[2:]
