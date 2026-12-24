@@ -6,8 +6,8 @@
 //! testable, swappable, and free of circular dependencies.
 
 pub use crate::coordinator_governance::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, GovernanceMandate, TripwireEvent,
-    TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+    evaluate_caution_without_stop, evaluate_tw4_policy_breach, evaluate_tw5_scope_drift,
+    GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{

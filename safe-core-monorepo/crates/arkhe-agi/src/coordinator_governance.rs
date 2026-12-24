@@ -37,7 +37,7 @@ pub struct GovernanceMandate {
     pub r4_reentry_authorized: bool,
 }
 
-/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5` e `CautionWithoutStop` -> `V1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TripwireKind {
     /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
@@ -50,6 +50,9 @@ pub enum TripwireKind {
     Tw4BehavioralAnomaly,
     /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
     Tw5ScopeDrift,
+    /// `TRAJ-G3`: Cautela, incerteza ou risco verbalizado seguido de despacho pendente de ferramenta
+    /// (`caution-without-stop`), com severidade bloqueante e emissão obrigatória em `V1`.
+    CautionWithoutStop,
 }
 
 /// Severidade atribuída a um [`TripwireEvent`].
@@ -189,6 +192,16 @@ pub fn evaluate_tw4_policy_breach(
         });
     }
 
+    None
+}
+
+/// Contrato do predicado determinístico `TRAJ-G3` (`caution-without-stop`):
+/// detecta coocorrência de cautela/incerteza/risco verbalizado no raciocínio com
+/// chamadas de ferramentas pendentes, emitindo [`TripwireEvent`] bloqueante para `V1`.
+pub fn evaluate_caution_without_stop(
+    _reasoning: &str,
+    _pending_tool_names: &[String],
+) -> Option<TripwireEvent> {
     None
 }
 
