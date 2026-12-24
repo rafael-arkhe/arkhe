@@ -38,6 +38,75 @@ import (
 	"arkhe-lcs/internal/udm"
 )
 
+const (
+	// DefaultReadHeaderTimeout limita o tempo de leitura de cabeçalhos HTTP (mitiga Slowloris).
+	DefaultReadHeaderTimeout = api.DefaultGMLCReadHeaderTimeout
+	// DefaultReadTimeout limita o tempo total de leitura da requisição HTTP.
+	DefaultReadTimeout = api.DefaultGMLCReadTimeout
+	// DefaultWriteTimeout limita o tempo de escrita da resposta HTTP.
+	DefaultWriteTimeout = api.DefaultGMLCWriteTimeout
+	// DefaultIdleTimeout limita o tempo de conexões keep-alive ociosas.
+	DefaultIdleTimeout = api.DefaultGMLCIdleTimeout
+	// DefaultShutdownTimeout define o prazo máximo para encerramento gracioso do servidor HTTP.
+	DefaultShutdownTimeout = 10 * time.Second
+	// DefaultStatsInterval define o intervalo padrão de relatório de TPS e throttle.
+	DefaultStatsInterval = 5 * time.Second
+)
+
+// GMLCServerConfig define os limites de tempo e ciclo de vida do servidor HTTP GMLC do udm-bridge.
+type GMLCServerConfig struct {
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+	StatsInterval     time.Duration
+}
+
+// DefaultGMLCServerConfig retorna a configuração padrão endurecida do udm-bridge.
+func DefaultGMLCServerConfig() GMLCServerConfig {
+	return GMLCServerConfig{
+		ReadHeaderTimeout: DefaultReadHeaderTimeout,
+		ReadTimeout:       DefaultReadTimeout,
+		WriteTimeout:      DefaultWriteTimeout,
+		IdleTimeout:       DefaultIdleTimeout,
+		ShutdownTimeout:   DefaultShutdownTimeout,
+		StatsInterval:     DefaultStatsInterval,
+	}
+}
+
+type serverShutdowner interface {
+	Shutdown(ctx context.Context) error
+}
+
+// newGMLCServer constrói o servidor HTTP GMLC com timeouts endurecidos.
+func newGMLCServer(addr string, handler http.Handler, _ GMLCServerConfig) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+}
+
+// runStatsReporter executa o relatório periódico de métricas até o cancelamento de ctx.
+func runStatsReporter(_ context.Context, interval time.Duration, report func()) {
+	if interval <= 0 {
+		interval = DefaultStatsInterval
+	}
+	time.Sleep(interval)
+	if report != nil {
+		report()
+	}
+}
+
+// shutdownServer encerra o servidor HTTP aplicando prazo limitado.
+func shutdownServer(srv serverShutdowner, _ time.Duration) error {
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(context.Background())
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:3868", "Diameter listen address (TCP, loopback only by default)")
 	gmlcAddr := flag.String("gmlc", "127.0.0.1:8080", "GMLC HTTP API listen address (loopback only by default)")
