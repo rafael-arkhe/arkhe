@@ -1164,12 +1164,68 @@ def check_parity(
         errors.append(f"módulo ausente: {model_registry_path}")
     else:
         mr_clean = strip_lean_comments(model_registry_path.read_text(encoding="utf-8"))
+        expr_class_block = _extract_top_level_block(mr_clean, r"^inductive\s+ExpressivityClass\b")
+        if expr_class_block is None:
+            errors.append(
+                f"{model_registry_path}: tipo indutivo `ExpressivityClass` não encontrado "
+                "(requerido para paridade ARCH-G1/ARCH-G2)"
+            )
+        else:
+            for ctor in (
+                "UNSPECIFIED",
+                "TC0",
+                "TC0_SSM_LINEAR",
+                "NC1",
+                "HYBRID_EXPLICIT_STATE",
+                "OUT_OF_CLASS",
+            ):
+                if not re.search(rf"\|\s*{ctor}\b", expr_class_block):
+                    errors.append(
+                        f"{model_registry_path}: construtor `{ctor}` ausente em `inductive ExpressivityClass`"
+                    )
+
         model_entry_block = _extract_top_level_block(mr_clean, r"^structure\s+ModelEntry\b")
         if model_entry_block is None or not re.search(r"\brefuted\b", model_entry_block):
             errors.append(
                 f"{model_registry_path}: campo `refuted` ausente em `structure ModelEntry` "
                 "(requerido para `REJECTED_MODEL_REFUTED`)"
             )
+        if model_entry_block is None or not re.search(r"\bexpressivityClass\b", model_entry_block):
+            errors.append(
+                f"{model_registry_path}: campo `expressivityClass` ausente em `structure ModelEntry` "
+                "(requerido para paridade ARCH-G1)"
+            )
+
+        register_model_block = _extract_top_level_block(
+            mr_clean, r"^def\s+ModelRegistry\.registerModel\b"
+        )
+        if register_model_block is None:
+            errors.append(
+                f"{model_registry_path}: definição `def ModelRegistry.registerModel` não encontrada"
+            )
+        else:
+            for token in ("UNSPECIFIED", "archExpressivityDigest"):
+                if token not in register_model_block:
+                    errors.append(
+                        f"{model_registry_path}: `ModelRegistry.registerModel` deve validar fail-closed `{token}`"
+                    )
+
+        for mr_thm in (
+            "registerModel_rejects_unspecified_expressivity",
+            "outOfClass_model_cannot_claim_nc1",
+            "registerModel_preserves_historical_resolve",
+            "registerModelWithScheme_preserves_historical_resolve",
+        ):
+            thm_block = _extract_top_level_block(mr_clean, rf"^theorem\s+{re.escape(mr_thm)}\b")
+            if thm_block is None:
+                errors.append(
+                    f"{model_registry_path}: teorema obrigatório `{mr_thm}` não encontrado"
+                )
+            elif re.search(r"\b(?:sorry|admit|axiom)\b", thm_block):
+                errors.append(
+                    f"{model_registry_path}: teorema `{mr_thm}` contém prova incompleta (`sorry`/`admit`/`axiom`)"
+                )
+
         if _extract_top_level_block(mr_clean, r"^def\s+ModelRegistry\.isModelRefuted\b") is None:
             errors.append(
                 f"{model_registry_path}: definição `def ModelRegistry.isModelRefuted` não encontrada"
