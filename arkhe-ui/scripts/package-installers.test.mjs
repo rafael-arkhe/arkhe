@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { collectAndManifest, sha256FileHex, verifyManifestDir } from './package-installers.mjs';
+import {
+  collectAndManifest,
+  INTERFACE_FAMILIES,
+  SUPPORTED_EXTENSIONS,
+  sha256FileHex,
+  UNIFIED_MANIFEST_SCHEMA,
+  verifyManifestDir,
+} from './package-installers.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -217,4 +224,109 @@ test('workflow reusable-release-publish.yml falha fechado em colisões de arquiv
   assert.match(raw, /if \[\[ "\$rel_file" == "\$CHECKSUM_FILENAME" \]\]; then/);
   assert.match(raw, /if \[\[ -e "\$dest_path" \]\]; then/);
   assert.match(raw, /Colisao de arquivo detectada/);
+});
+
+test('test_package_installers_enforces_web_ui_and_linux_deb_appimage_sha256', () => {
+  assert.equal(INTERFACE_FAMILIES.length, 6);
+  for (const ext of ['.apk', '.msi', '.exe', '.deb', '.appimage', '.tar.gz', '.zip']) {
+    assert.ok(SUPPORTED_EXTENSIONS.has(ext), `SUPPORTED_EXTENSIONS deve incluir ${ext}`);
+  }
+
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-unified-ui-test-'));
+  try {
+    const linuxDir = path.join(root, 'linux');
+    const webUiDir = path.join(root, 'dist-app');
+    const outDir = path.join(root, 'release');
+    mkdirSync(linuxDir, { recursive: true });
+    mkdirSync(path.join(webUiDir, 'assets'), { recursive: true });
+
+    const debPath = path.join(linuxDir, 'arkhe_0.2.3_amd64.deb');
+    const appImagePath = path.join(linuxDir, 'Arkhe_0.2.3_amd64.AppImage');
+    writeFileSync(debPath, Buffer.from('!<arch>\nfake-deb-payload'));
+    writeFileSync(appImagePath, Buffer.from('\x7fELFfake-appimage-payload'));
+    writeFileSync(
+      path.join(webUiDir, 'index.html'),
+      '<!doctype html><html lang="pt-BR"><title>Arkhe</title></html>\n',
+    );
+    writeFileSync(path.join(webUiDir, 'assets', 'app.js'), 'export const arkhe = true;\n');
+
+    const { manifest, jsonPath, sumsPath } = collectAndManifest({
+      inputDirs: [linuxDir],
+      webUiDir,
+      outDir,
+      requireExtensions: ['.deb', '.appimage', '.tar.gz'],
+      requireFamilies: ['desktop-mobile', 'web-ui'],
+    });
+
+    assert.equal(manifest.schema, UNIFIED_MANIFEST_SCHEMA);
+    assert.equal(manifest.schemaVersion, 1);
+    assert.deepEqual(manifest.interfaceFamilies, ['desktop-mobile', 'web-ui']);
+    assert.equal(manifest.smokeTests['desktop-mobile']?.status, 'pass');
+    assert.equal(manifest.smokeTests['web-ui']?.status, 'pass');
+    assert.equal(manifest.artifacts.length, 3);
+    assert.ok(existsSync(jsonPath));
+    assert.ok(existsSync(sumsPath));
+
+    const debEntry = manifest.artifacts.find((a) => a.extension === '.deb');
+    const appImageEntry = manifest.artifacts.find((a) => a.extension === '.appimage');
+    const webUiEntry = manifest.artifacts.find((a) => a.family === 'web-ui');
+    assert.ok(debEntry && appImageEntry && webUiEntry);
+    assert.equal(debEntry.sha256, sha256FileHex(debPath));
+    assert.equal(appImageEntry.sha256, sha256FileHex(appImagePath));
+    assert.equal(webUiEntry.sha256, sha256FileHex(path.join(outDir, webUiEntry.file)));
+
+    const verified = verifyManifestDir(outDir, ['.deb', '.appimage', '.tar.gz'], {
+      requireFamilies: ['desktop-mobile', 'web-ui'],
+      requireSmokeTests: true,
+    });
+    assert.equal(verified.artifacts.length, 3);
+
+    // Falha fechada quando diretório Web UI não tem index.html
+    const badWebDir = path.join(root, 'bad-web-ui');
+    mkdirSync(badWebDir, { recursive: true });
+    assert.throws(
+      () =>
+        collectAndManifest({
+          inputDirs: [linuxDir],
+          webUiDir: badWebDir,
+          outDir: path.join(root, 'bad-out'),
+        }),
+      /index\.html ausente/,
+    );
+
+    // Falha fechada quando um artefato .deb é corrompido
+    writeFileSync(path.join(outDir, debEntry.file), Buffer.from('corrupted-deb'));
+    assert.throws(
+      () =>
+        verifyManifestDir(outDir, ['.deb', '.appimage', '.tar.gz'], {
+          requireFamilies: ['desktop-mobile', 'web-ui'],
+          requireSmokeTests: true,
+        }),
+      /SHA-256 divergente|Tamanho divergente/,
+    );
+
+    // Alinhamento de tauri.conf.json e workflow arkhe-ui-packaging.yml
+    const tauriConf = JSON.parse(
+      readFileSync(path.join(UI_ROOT, 'src-tauri', 'tauri.conf.json'), 'utf8'),
+    );
+    assert.ok(tauriConf.bundle?.targets?.includes('deb'));
+    assert.ok(tauriConf.bundle?.targets?.includes('appimage'));
+    assert.ok(tauriConf.bundle?.linux?.deb);
+    assert.ok(tauriConf.bundle?.linux?.appimage);
+
+    const workflowRaw = readFileSync(
+      path.join(REPO_ROOT, '.github', 'workflows', 'arkhe-ui-packaging.yml'),
+      'utf8',
+    );
+    assert.match(workflowRaw, /package-linux:/);
+    assert.match(workflowRaw, /package-web-ui:/);
+    assert.match(workflowRaw, /tauri:build:linux/);
+    assert.match(workflowRaw, /--web-ui-dir\s+dist-app/);
+    assert.match(
+      workflowRaw,
+      /--require-extensions\s+\.msi,\.exe,\.apk,\.deb,\.appimage,\.tar\.gz/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

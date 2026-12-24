@@ -78,6 +78,15 @@
         "startMenuFolder": "Arkhe"
       }
     },
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "priority": "optional"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
     "android": {
       "minSdkVersion": 24,
       "versionCode": 2003,
