@@ -23,6 +23,8 @@
 -/
 import Mathlib
 import Boundary
+import AacaFormalVerification
+import InternalAttentionInvariants
 
 open scoped BigOperators
 open Boundary
@@ -135,8 +137,14 @@ noncomputable def feedforward_forward {in_dim hidden_dim out_dim : Nat}
   linear_forward ff.layer2 (fun i => apply_activation ff.activation (linear_forward ff.layer1 x i))
 
 -- ============================================================================
--- 4. ATENÇÃO (simplificada, tipada corretamente)
+-- 4. ATENÇÃO CAUSAL MULTI-TOKEN (softmax mascarado + composição AACA)
 -- ============================================================================
+
+export InternalAttentionInvariants (
+  CausalAttentionHead
+  rmsnorm
+  rmsnorm_scale_invariance
+)
 
 /-- Cabeça de atenção escalada por produto. -/
 structure AttentionHead (d_model d_k : Nat) where
@@ -144,15 +152,135 @@ structure AttentionHead (d_model d_k : Nat) where
   W_k : LinearLayer d_model d_k
   W_v : LinearLayer d_model d_k
 
-/-- Atenção (versão simplificada: um único par Q/K/V, peso escalar). -/
-noncomputable def attention_forward {d_model d_k : Nat}
-    (head : AttentionHead d_model d_k) (Q K V : Embedding d_model) : Embedding d_k :=
-  let q := linear_forward head.W_q Q
-  let k := linear_forward head.W_k K
-  let v := linear_forward head.W_v V
-  let score := ∑ i, q i * k i
-  let weight := Real.exp (score / Real.sqrt (d_k : ℝ))
-  fun o => weight * v o
+/-- Denominador do softmax mascarado: soma de `exp(logits j)` sobre posições desmascaradas. -/
+noncomputable def softmax_denom {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) : ℝ :=
+  ∑ j : Fin n, if mask j then Real.exp (logits j) else 0
+
+/-- Pesos de atenção normalizados por softmax mascarado sobre `Fin n → ℝ`.
+    Posições com `mask j = false` recebem peso estritamente zero. -/
+noncomputable def softmax_weights {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) : Fin n → ℝ :=
+  fun j =>
+    if mask j then
+      Real.exp (logits j) / softmax_denom logits mask
+    else
+      0
+
+/-- Máscara causal estrita para a posição de consulta `i`: permite apenas `j ≤ i`. -/
+def causal_mask {n : Nat} (i : Fin n) : Fin n → Bool :=
+  fun j => decide (j ≤ i)
+
+/-- Pesos softmax com máscara causal estrita para a posição de consulta `i`. -/
+noncomputable def causal_softmax_weights {n : Nat} (i : Fin n) (logits : Fin n → ℝ) : Fin n → ℝ :=
+  softmax_weights logits (causal_mask i)
+
+/-- Logits escalados por produto interno `⟨q_i, k_j⟩ / √d_k` para uma sequência multi-token. -/
+noncomputable def causal_attention_logits {n d_model d_k : Nat}
+    (head : AttentionHead d_model d_k) (X : Fin n → Embedding d_model) (i : Fin n) : Fin n → ℝ :=
+  fun j =>
+    (∑ m : Fin d_k, linear_forward head.W_q (X i) m * linear_forward head.W_k (X j) m) /
+      Real.sqrt (d_k : ℝ)
+
+/-- Atenção causal multi-token escalada por produto sobre uma sequência `X : Fin n → Embedding d_model`. -/
+noncomputable def causal_attention_forward {n d_model d_k : Nat}
+    (head : AttentionHead d_model d_k) (X : Fin n → Embedding d_model) : Fin n → Embedding d_k :=
+  fun i o =>
+    ∑ j : Fin n,
+      causal_softmax_weights i (causal_attention_logits head X i) j *
+        linear_forward head.W_v (X j) o
+
+/-- O denominador do softmax mascarado é estritamente positivo quando há ao menos um token desmascarado. -/
+private theorem softmax_denom_pos {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool)
+    (h_unmasked : ∃ j : Fin n, mask j = true) :
+    0 < softmax_denom logits mask := by
+  obtain ⟨j₀, hj₀⟩ := h_unmasked
+  unfold softmax_denom
+  refine Finset.sum_pos' (fun j _ => ?_) ⟨j₀, Finset.mem_univ j₀, ?_⟩
+  · split_ifs
+    · exact le_of_lt (Real.exp_pos (logits j))
+    · exact le_rfl
+  · simp [hj₀, Real.exp_pos]
+
+/-- Para todo `n` com ao menos um token desmascarado, `softmax_weights` pertence ao simplex
+    probabilístico `AacaFormalVerification.SimplexWeights` (não-negatividade e soma igual a 1). -/
+theorem softmax_weights_simplex {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool)
+    (h_unmasked : ∃ j : Fin n, mask j = true) :
+    AacaFormalVerification.SimplexWeights (softmax_weights logits mask) := by
+  have hdenom_pos : 0 < softmax_denom logits mask :=
+    softmax_denom_pos logits mask h_unmasked
+  constructor
+  · intro j
+    unfold softmax_weights
+    split_ifs
+    · exact div_nonneg (le_of_lt (Real.exp_pos (logits j))) (le_of_lt hdenom_pos)
+    · exact le_rfl
+  · have hrewrite :
+        (∑ j : Fin n, softmax_weights logits mask j) =
+        ∑ j : Fin n, (if mask j then Real.exp (logits j) else 0) / softmax_denom logits mask := by
+      refine Finset.sum_congr rfl (fun j _ => ?_)
+      unfold softmax_weights
+      split_ifs <;> simp
+    rw [hrewrite, ← Finset.sum_div]
+    change softmax_denom logits mask / softmax_denom logits mask = 1
+    exact div_self (ne_of_gt hdenom_pos)
+
+/-- Invariância do softmax mascarado a deslocamento aditivo uniforme `logits j + c`
+    (base matemática da estabilidade numérica log-sum-exp). -/
+theorem softmax_shift_invariant {n : Nat} (logits : Fin n → ℝ) (mask : Fin n → Bool) (c : ℝ) :
+    softmax_weights (fun j => logits j + c) mask = softmax_weights logits mask := by
+  funext j
+  have hdenom :
+      softmax_denom (fun k => logits k + c) mask =
+      softmax_denom logits mask * Real.exp c := by
+    unfold softmax_denom
+    rw [Finset.sum_mul]
+    refine Finset.sum_congr rfl (fun k _ => ?_)
+    split_ifs
+    · exact Real.exp_add (logits k) c
+    · simp
+  unfold softmax_weights
+  split_ifs
+  · rw [Real.exp_add, hdenom]
+    exact mul_div_mul_right (Real.exp (logits j)) (softmax_denom logits mask)
+      (ne_of_gt (Real.exp_pos c))
+  · rfl
+
+/-- Isolamento causal estrito: toda posição futura `j > i` recebe peso estritamente zero. -/
+theorem causal_mask_zero_future {n : Nat} (i j : Fin n) (logits : Fin n → ℝ)
+    (hfuture : i < j) :
+    causal_softmax_weights i logits j = 0 := by
+  unfold causal_softmax_weights softmax_weights causal_mask
+  have hnotle : ¬(j ≤ i) := not_le_of_gt hfuture
+  simp [hnotle]
+
+/-- Composição direta de `softmax_weights_simplex` com
+    `AacaFormalVerification.attention_convex_envelope_preservation`: cada coordenada de saída
+    da atenção causal multi-token permanece no envelope convexo certificado `[output_lower, output_upper]`
+    sem assumir `SimplexWeights α` como hipótese externa não verificada. -/
+theorem causal_attention_in_convex_envelope
+    {n d_model d_k : Nat}
+    (env : AacaFormalVerification.AttentionAbstractEnvelope)
+    (head : AttentionHead d_model d_k)
+    (X : Fin n → Embedding d_model)
+    (i : Fin n)
+    (o : Fin d_k)
+    (hV : ∀ j : Fin n,
+      env.value_lower ≤ linear_forward head.W_v (X j) o ∧
+      linear_forward head.W_v (X j) o ≤ env.value_upper)
+    (hsound : AacaFormalVerification.AttentionEnvelopeSound env) :
+    env.output_lower ≤ causal_attention_forward head X i o ∧
+    causal_attention_forward head X i o ≤ env.output_upper := by
+  have hsimplex :
+      AacaFormalVerification.SimplexWeights
+        (causal_softmax_weights i (causal_attention_logits head X i)) :=
+    softmax_weights_simplex
+      (causal_attention_logits head X i)
+      (causal_mask i)
+      ⟨i, by simp [causal_mask]⟩
+  exact AacaFormalVerification.attention_convex_envelope_preservation
+    env
+    (causal_softmax_weights i (causal_attention_logits head X i))
+    (fun j => linear_forward head.W_v (X j) o)
+    hsimplex hV hsound
 
 -- ============================================================================
 -- 5. GEOMETRIA DE CRENÇAS (proxy de curvatura via variância)
@@ -663,6 +791,13 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
   cosine_self example_embedding example_embedding_ne_zero
 
 #check @cosine_similarity
+#check @softmax_weights
+#check @causal_attention_forward
+#check @softmax_weights_simplex
+#check @softmax_shift_invariant
+#check @causal_mask_zero_future
+#check @causal_attention_in_convex_envelope
+#check @rmsnorm_scale_invariance
 #check LLMSystem
 #check @platonic_convergence
 #check @belief_curvature
@@ -674,12 +809,23 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 -- ============================================================================
 
 /-
-  NOTA: modelo conceitual, não uma implementação de um LLM real. Atenção,
-  ativações e SGD são placeholders simplificados; as definições numéricas são
-  `noncomputable` (ℝ de Mathlib), logo não há `#eval`.
+  NOTA: modelo conceitual formalizado sobre ℝ (Mathlib), não uma implementação
+  executável de um LLM real. Ativações e SGD permanecem simplificados; a atenção
+  causal foi formalizada em `LLM.lean` (multi-token composta com `AacaFormalVerification`)
+  e na biblioteca dedicada `InternalAttentionInvariants` (incluindo `rmsnorm` e
+  vetores golden em ponto fixo). As definições numéricas são `noncomputable`
+  (ℝ de Mathlib), logo não há `#eval` (a paridade executável em ponto fixo é
+  auditada na ponte `aaca_formal_bridge.py`).
 
   O que ESTÁ genuinamente verificado (por `lake build`, zero `sorry`):
     - simetria e auto-similaridade (=1) do cosseno sobre ℝ;
+    - atenção causal multi-token (`softmax_weights`, `causal_attention_forward`):
+      pertinência ao simplex (`softmax_weights_simplex`), invariância a shift
+      aditivo (`softmax_shift_invariant`), isolamento causal estrito para
+      posições futuras `j > i` (`causal_mask_zero_future`) e preservação do
+      envelope convexo (`causal_attention_in_convex_envelope`) composta
+      diretamente com `AacaFormalVerification.attention_convex_envelope_preservation`;
+    - invariantes internas e `rmsnorm_scale_invariance` em `InternalAttentionInvariants`;
     - não-negatividade da variância e da curvatura proxy; uniforme → 0;
     - convergência platónica ⇒ convergência consecutiva;
     - SGD reduz a perda (perda > 0, lr ∈ (0,1));
