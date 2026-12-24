@@ -57,6 +57,7 @@ vi.mock('./updater-adapter', async () => {
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { MAX_REPLICATION_BUNDLE_BYTES } from './replication-diff';
 import { TrustRootProvider } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
@@ -575,6 +576,141 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         expect(attLang?.textContent).toBe('Ed25519 signature verification failed');
       },
     );
+
+    it('rejeita arquivo de replicação acima de MAX_REPLICATION_BUNDLE_BYTES e arquivo vazio (size === 0) antes de chamar file.text()', async () => {
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable={false}
+          />
+        </LocaleProvider>,
+      );
+
+      const fileInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="gguf-replication-file-input"]',
+      );
+      expect(fileInput).not.toBeNull();
+
+      const oversizedTextSpy = vi.fn(() => {
+        throw new Error('file.text() não deve ser chamado para arquivo acima do limite');
+      });
+      const oversizedFile = new File(['{}'], 'oversized-bundle.json', {
+        type: 'application/json',
+      });
+      Object.defineProperty(oversizedFile, 'size', {
+        value: MAX_REPLICATION_BUNDLE_BYTES + 1,
+        configurable: true,
+      });
+      Object.defineProperty(oversizedFile, 'text', {
+        value: oversizedTextSpy,
+        configurable: true,
+      });
+
+      Object.defineProperty(fileInput, 'files', {
+        value: [oversizedFile],
+        configurable: true,
+      });
+      act(() => {
+        fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      expect(oversizedTextSpy).not.toHaveBeenCalled();
+      const oversizedError = container.querySelector('[data-testid="gguf-replication-read-error"]');
+      expect(oversizedError).not.toBeNull();
+      expect(oversizedError?.getAttribute('role')).toBe('alert');
+      expect(oversizedError?.getAttribute('data-error-code')).toBe('FILE_TOO_LARGE');
+      expect(oversizedError?.textContent).toContain('oversized-bundle.json');
+      expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+
+      const emptyTextSpy = vi.fn(() => {
+        throw new Error('file.text() não deve ser chamado para arquivo vazio');
+      });
+      const emptyFile = new File([], 'empty-bundle.json', {
+        type: 'application/json',
+      });
+      Object.defineProperty(emptyFile, 'size', {
+        value: 0,
+        configurable: true,
+      });
+      Object.defineProperty(emptyFile, 'text', {
+        value: emptyTextSpy,
+        configurable: true,
+      });
+
+      Object.defineProperty(fileInput, 'files', {
+        value: [emptyFile],
+        configurable: true,
+      });
+      act(() => {
+        fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      expect(emptyTextSpy).not.toHaveBeenCalled();
+      const emptyError = container.querySelector('[data-testid="gguf-replication-read-error"]');
+      expect(emptyError).not.toBeNull();
+      expect(emptyError?.getAttribute('role')).toBe('alert');
+      expect(emptyError?.getAttribute('data-error-code')).toBe('EMPTY_FILE');
+      expect(emptyError?.textContent).toContain('empty-bundle.json');
+      expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+    });
+
+    it('exibe erro de leitura dedicado e distinto de JSON vazio quando file.text() falha sem chamar onImportBundle', async () => {
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable={false}
+          />
+        </LocaleProvider>,
+      );
+
+      const fileInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="gguf-replication-file-input"]',
+      );
+      expect(fileInput).not.toBeNull();
+
+      const unreadableTextSpy = vi.fn(() => Promise.reject(new Error('EIO: disk read failed')));
+      const unreadableFile = new File(['{"manifestHash":"abc"}'], 'unreadable-bundle.json', {
+        type: 'application/json',
+      });
+      Object.defineProperty(unreadableFile, 'text', {
+        value: unreadableTextSpy,
+        configurable: true,
+      });
+
+      Object.defineProperty(fileInput, 'files', {
+        value: [unreadableFile],
+        configurable: true,
+      });
+      act(() => {
+        fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      expect(unreadableTextSpy).toHaveBeenCalledTimes(1);
+      const readError = container.querySelector('[data-testid="gguf-replication-read-error"]');
+      expect(readError).not.toBeNull();
+      expect(readError?.getAttribute('role')).toBe('alert');
+      expect(readError?.getAttribute('data-error-code')).toBe('READ_FAILED');
+      expect(readError?.textContent).toContain('Falha ao ler');
+      expect(readError?.textContent).toContain('unreadable-bundle.json');
+      expect(readError?.textContent).toContain('EIO: disk read failed');
+      expect(readError?.textContent).not.toContain(
+        'O conteúdo do pacote de replicação está vazio.',
+      );
+      expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+    });
   });
 
   describe('LangText lang="en" markup on TrustRootSelector, TrustRootsView, and LegacyAttestationPanel', () => {

@@ -1271,7 +1271,9 @@ class TestAgievmSeamsParity(unittest.TestCase):
             mr_path.write_text(original_mr, encoding="utf-8")
 
             # 1b. Remover `archExpressivityDigest` de `ModelEntry` em `ModelRegistry.lean` deve falhar.
-            mutated_expr = original_mr.replace('  archExpressivityDigest : String := ""\n', "")
+            mutated_expr = original_mr.replace(
+                '  archExpressivityDigest : String := "sha256:arch-expressivity-default"\n', ""
+            )
             self.assertNotEqual(mutated_expr, original_mr)
             mr_path.write_text(mutated_expr, encoding="utf-8")
             proc_expr = _run_parity(manifest, seams_dir, root_module)
@@ -1361,7 +1363,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "8b84bdf8e8cb8e0934fc98ebb80975346a28ea0ecaf6ac08499d7ce198c6cc20"
+        expected_manifest_sha = "47d80fb8b8b8302efab030ec03a1d688a557fec2b8ff1c6ca167cf8a8e275fee"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
@@ -1756,6 +1758,67 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertIn(expected_err, proc_grant.stderr)
                     sp_sol_path.write_text(original_sp_sol, encoding="utf-8")
                     manifest.write_text(original_manifest_text, encoding="utf-8")
+
+    def test_model_registry_expressivity_parity_fails_when_missing(self) -> None:
+        """Falha com rc=1 se ExpressivityClass, campos em ModelEntry ou teoremas ARCH-G1/G2 forem removidos ou usarem sorry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            mr_path = seams_dir / "ModelRegistry.lean"
+            original_mr = mr_path.read_text(encoding="utf-8")
+
+            ok_proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            mutations = (
+                (
+                    "inductive ExpressivityClass where",
+                    "inductive ExpressivityClassRemoved where",
+                    "ExpressivityClass",
+                ),
+                ("  | OUT_OF_CLASS\n", "", "OUT_OF_CLASS"),
+                ("  | HYBRID_EXPLICIT_STATE\n", "", "HYBRID_EXPLICIT_STATE"),
+                ("  | TC0_SSM_LINEAR\n", "", "TC0_SSM_LINEAR"),
+                (
+                    "  expressivityClass : ExpressivityClass := .TC0\n",
+                    "",
+                    "expressivityClass",
+                ),
+                (
+                    '  archExpressivityDigest : String := "sha256:arch-expressivity-default"\n',
+                    "",
+                    "archExpressivityDigest",
+                ),
+                (
+                    "theorem registerModel_rejects_unspecified_expressivity",
+                    "theorem registerModel_rejects_unspecified_expressivity_removed",
+                    "registerModel_rejects_unspecified_expressivity",
+                ),
+                (
+                    "theorem outOfClass_model_cannot_claim_nc1",
+                    "theorem outOfClass_model_cannot_claim_nc1_removed",
+                    "outOfClass_model_cannot_claim_nc1",
+                ),
+                (
+                    "  unfold ModelRegistry.registerModel\n  simp [h_invalid]",
+                    "  sorry",
+                    "sorry",
+                ),
+                (
+                    "  rw [h_out]\n  exact ⟨by decide, by decide⟩",
+                    "  sorry",
+                    "sorry",
+                ),
+            )
+            for target, replacement, expected_err in mutations:
+                with self.subTest(mutation=expected_err, target=target.strip()):
+                    mutated = original_mr.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_mr)
+                    mr_path.write_text(mutated, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    mr_path.write_text(original_mr, encoding="utf-8")
 
 
 if __name__ == "__main__":

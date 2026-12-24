@@ -1,6 +1,7 @@
 import { Check, Copy, Eye, EyeOff } from 'lucide-react';
 import * as React from 'react';
 
+import { copyToClipboardSafe } from '../../app/browser-io';
 import { type MessageCatalog, useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { useLiveAnnouncer } from './LiveAnnouncer';
@@ -51,18 +52,6 @@ export interface DigestFieldProps {
 }
 
 const COPY_FEEDBACK_MS = 1500;
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    return false;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function defaultFormatCollapsed(value: string, prefix?: string): string {
   if (prefix) {
@@ -145,7 +134,7 @@ export function DigestField({
 
   const handleCopy = React.useCallback(() => {
     if (!normalizedValue) return;
-    void copyTextToClipboard(clipboardPayload).then((ok) => {
+    void copyToClipboardSafe(clipboardPayload).then((ok) => {
       if (!mountedRef.current || !ok) return;
       setIsCopied(true);
       announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');

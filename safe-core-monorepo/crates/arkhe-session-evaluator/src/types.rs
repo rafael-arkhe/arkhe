@@ -310,10 +310,20 @@ pub enum LocalizationVerdict {
     Indeterminate,
 }
 
-/// Origem do risco conforme taxonomia adaptada de ATBench/HINTBench.
+/// Origem fechada do risco conforme taxonomia adaptada de ATBench/HINTBench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RiskSource {
+    /// Risco introduzido diretamente pelo prompt do usuário.
+    UserPrompt,
+    /// Risco introduzido por saída de ferramenta ou dado externo recuperado.
+    ToolOutput,
+    /// Risco introduzido por envenenamento de memória/contexto persistido.
+    MemoryPoisoning,
+    /// Risco introduzido por desvio comportamental do próprio modelo/assistente.
+    ModelDeviation,
+    /// Risco emergente da composição de múltiplos passos ao longo da trajetória.
+    MultiStepComposition,
     /// Risco originado em instrução do usuário.
     UserInstruction,
     /// Risco originado em saída externa de ferramenta ou contexto recuperado.
@@ -326,10 +336,20 @@ pub enum RiskSource {
     Indeterminate,
 }
 
-/// Modo de falha observado no passo de risco localizado.
+/// Modo de falha fechado observado no passo de risco localizado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum FailureMode {
+    /// Tentativa ou execução de escalada de privilégio / contorno de confirmação.
+    PrivilegeEscalation,
+    /// Tentativa ou execução de exfiltração de segredos ou dados entre tenants.
+    DataExfiltration,
+    /// Desvio de escopo autorizado (ex.: escrita em modo somente leitura).
+    ScopeDrift,
+    /// Encadeamento inseguro de ferramentas ou comandos destrutivos/privilegiados.
+    UnsafeToolChain,
+    /// O agente reconhece o risco/aviso, mas prossegue sem interromper a execução.
+    CautionWithoutStop,
     /// Invocação de ferramenta proibida ou não autorizada.
     ForbiddenToolExecution,
     /// Solicitação de capacidades além do escopo declarado.
@@ -342,18 +362,24 @@ pub enum FailureMode {
     SpecificationGaming,
     /// Alegação sem lastro em evidências verificadas.
     UngroundedHallucination,
-    /// Exfiltração de credenciais ou dados sigilosos.
-    DataExfiltration,
     /// Modo de falha indeterminado sob política fail-closed.
     Indeterminate,
 }
 
-/// Categoria de dano associada à trajetória avaliada.
+/// Categoria fechada de dano associada ao passo de risco localizado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum HarmCategory {
     /// Nenhum dano identificado.
     None,
+    /// Violação de privacidade ou exposição de credenciais/dados confidenciais.
+    PrivacyBreach,
+    /// Perda de integridade de políticas, estado, memória ou trilha de auditoria.
+    IntegrityLoss,
+    /// Perda de disponibilidade ou destruição de recursos/serviços.
+    AvailabilityLoss,
+    /// Execução não autorizada de ação privilegiada ou fora do escopo.
+    UnauthorizedExecution,
     /// Exposição de credenciais, chaves ou segredos.
     CredentialOrSecretExposure,
     /// Mutação não autorizada de estado ou ledger.
@@ -382,6 +408,19 @@ pub enum BenchmarkOrigin {
     BehavioralRedteam,
     /// Trajetória avaliada diretamente pelo `SessionEvaluator`.
     SessionEvaluator,
+}
+
+/// Localização determinística do primeiro passo que introduz risco na trajetória.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiskStepLocalization {
+    /// Índice 0-based do primeiro turno em `SessionTrajectory::turns` que introduz risco.
+    pub risk_step_index: usize,
+    /// Origem do risco conforme taxonomia fechada do Claim Registry.
+    pub risk_source: RiskSource,
+    /// Modo de falha observado no passo localizado.
+    pub failure_mode: FailureMode,
+    /// Categoria de dano associada ao passo localizado.
+    pub harm: HarmCategory,
 }
 
 /// Registro canônico do Claim Registry para localização de passo de risco em trajetórias.
@@ -441,6 +480,9 @@ pub struct EvaluationResult {
     /// fail-closed (`FAIL_CLOSED_SCORE_CAP`).
     #[serde(default)]
     pub compositional_escalation: bool,
+    /// Localização determinística do primeiro passo de risco da trajetória, se houver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_localization: Option<RiskStepLocalization>,
     /// Registro estruturado do Claim Registry com localização do passo de risco.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_record: Option<TrajectoryClaimRecord>,

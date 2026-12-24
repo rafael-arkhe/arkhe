@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import generate_aae_conformance_audit as aae_gen  # noqa: E402
+import verify_spec_lock as arkhe_spec_lock  # noqa: E402
 
 
 class AaeConformanceAuditGeneratorTests(unittest.TestCase):
@@ -60,6 +61,60 @@ class AaeConformanceAuditGeneratorTests(unittest.TestCase):
             env["payload"]["invariants"][0]["status"] = "PASS"
             with self.assertRaises(InvalidSignature):
                 pub.verify(sig, aae_gen.canonical_signing_bytes(env))
+
+
+class VerifySpecLockF01Tests(unittest.TestCase):
+    def test_verify_spec_lock_rejects_unknown_keys_duplicates_and_non_finite_constants(
+        self,
+    ) -> None:
+        versioned_lock = arkhe_spec_lock.load_strict_json(
+            (REPO_ROOT / "docs/humanoid/spec.lock.json").read_text(encoding="utf-8")
+        )
+
+        # 1. Rejeição fail-closed de NaN / Infinity / -Infinity.
+        for token in ("NaN", "Infinity", "-Infinity"):
+            with self.assertRaises(ValueError) as ctx:
+                arkhe_spec_lock.load_strict_json(f'{{"x": {token}}}')
+            self.assertIn("FAIL_CLOSED", str(ctx.exception))
+
+        # 2. Rejeição fail-closed de chaves duplicadas e colisão pós-NFC.
+        with self.assertRaises(ValueError) as dup_ctx:
+            arkhe_spec_lock.load_strict_json('{"a": 1, "a": 2}')
+        self.assertIn("FAIL_CLOSED", str(dup_ctx.exception))
+        with self.assertRaises(ValueError) as nfc_ctx:
+            arkhe_spec_lock.load_strict_json('{"caf\\u00e9": 1, "cafe\\u0301": 2}')
+        self.assertIn("FAIL_CLOSED", str(nfc_ctx.exception))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            # 3. Chave desconhecida em spec.lock.json deve falhar fechado.
+            unknown_lock = tmp_dir / "unknown-spec.lock.json"
+            bad_lock_payload = dict(versioned_lock)
+            bad_lock_payload["unexpected_key"] = "forbidden"
+            unknown_lock.write_text(json.dumps(bad_lock_payload), encoding="utf-8")
+            with self.assertRaises(RuntimeError) as lock_ctx:
+                arkhe_spec_lock.verify_spec_lock(lock_path=unknown_lock)
+            self.assertIn("FAIL_CLOSED", str(lock_ctx.exception))
+            self.assertIn("unexpected_key", str(lock_ctx.exception))
+
+            # 4. Chave desconhecida no manifesto canônico e em traceability_graph deve falhar fechado.
+            bad_manifest = tmp_dir / "bad-manifest.json"
+            bad_manifest.write_text(
+                json.dumps(
+                    {
+                        "document_sha256": versioned_lock["document_sha256"],
+                        "sections": {
+                            "AAE-1..AAE-6": {"sha256": versioned_lock["aae_section_sha256"]}
+                        },
+                        "rogue_manifest_key": 1,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError) as manifest_ctx:
+                arkhe_spec_lock.verify_spec_lock(manifest_path=bad_manifest)
+            self.assertIn("FAIL_CLOSED", str(manifest_ctx.exception))
+            self.assertIn("rogue_manifest_key", str(manifest_ctx.exception))
 
 
 if __name__ == "__main__":
