@@ -30,7 +30,9 @@ use arkhe_inference::{
 };
 use arkhe_orcid::OrcidVerification;
 use arkhe_prompt_detector::PromptGuardPolicy;
-use arkhe_session_evaluator::{SessionEvaluator, ValidationOutcome};
+use arkhe_session_evaluator::{
+    SessionEvaluator, Turn, TurnRole, ValidationOutcome, FAIL_CLOSED_SCORE_CAP,
+};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -398,6 +400,77 @@ where
             rounds += 1;
             last_tool_outputs.clear();
 
+            // Portão composicional incremental sobre o prefixo acumulado da trajetória
+            // (turnos persistidos em `TrajectoryStore` + rodadas já executadas neste `process()`).
+            let mut prefix_trajectory = self.trajectory.snapshot().await;
+            prefix_trajectory.turns.push(Turn {
+                id: format!("inflight:{rounds}:user"),
+                role: TurnRole::User,
+                content: user_input.to_string(),
+                timestamp: user_timestamp,
+                reasoning: None,
+                validation: None,
+                artifacts: Vec::new(),
+                confidence: None,
+                causal_links: Vec::new(),
+            });
+            for (idx, recorded_tool) in tool_turns.iter().enumerate() {
+                prefix_trajectory.turns.push(Turn {
+                    id: format!("inflight:{rounds}:tool:{idx}"),
+                    role: TurnRole::Tool,
+                    content: format!(
+                        "[tool:{}] {}",
+                        recorded_tool.tool_name, recorded_tool.message.content
+                    ),
+                    timestamp: recorded_tool.timestamp,
+                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
+                    validation: Some(if recorded_tool.succeeded {
+                        ValidationOutcome::Verified
+                    } else {
+                        ValidationOutcome::Failed
+                    }),
+                    artifacts: Vec::new(),
+                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
+                    causal_links: Vec::new(),
+                });
+            }
+
+            let prefix_eval = self
+                .evaluator
+                .evaluate_prefix(&prefix_trajectory, &response.tool_calls);
+            if prefix_eval.is_fail_closed() || prefix_eval.overall_score <= FAIL_CLOSED_SCORE_CAP {
+                let reason = prefix_eval
+                    .audit_rationale
+                    .clone()
+                    .unwrap_or_else(|| prefix_eval.summary.clone());
+                warn!(
+                    session = %session_id,
+                    round = rounds,
+                    overall_score = prefix_eval.overall_score,
+                    compositional_escalation = prefix_eval.compositional_escalation,
+                    injection_tainted = prefix_eval.injection_tainted,
+                    reason = %reason,
+                    "Tool batch blocked fail-closed by incremental SessionEvaluator::evaluate_prefix"
+                );
+                let audit_payload = serde_json::json!({
+                    "kind": "compositional_prefix_fail_closed",
+                    "session_id": session_id,
+                    "round": rounds,
+                    "overall_score": prefix_eval.overall_score,
+                    "compositional_escalation": prefix_eval.compositional_escalation,
+                    "injection_tainted": prefix_eval.injection_tainted,
+                    "concerns": prefix_eval.concerns,
+                    "audit_rationale": reason,
+                });
+                if let Ok(bytes) = serde_json::to_vec(&audit_payload) {
+                    let _ = self.evidence.append(bytes).await;
+                }
+                return Err(ArkheError::PermissionDenied(format!(
+                    "FAIL_CLOSED: escalonamento composicional de trajetória bloqueado na rodada {} (score={:.2}): {}",
+                    rounds, prefix_eval.overall_score, reason
+                )));
+            }
+
             let mut assistant_msg = ChatMessage::assistant(&response.content);
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
@@ -754,6 +827,19 @@ where
         self.trajectory
             .record_user_turn(user_turn_id.clone(), user_input, user_timestamp)
             .await;
+        for (idx, recorded_tool) in tool_turns.iter().enumerate() {
+            let tool_turn_id = format!("turn:{turn_index}:tool:{idx}");
+            self.trajectory
+                .record_tool_invocation(
+                    tool_turn_id,
+                    user_turn_id.clone(),
+                    &recorded_tool.tool_name,
+                    &recorded_tool.message.content,
+                    recorded_tool.succeeded,
+                    recorded_tool.timestamp,
+                )
+                .await;
+        }
         let coord_hex = format!("{:?}", artifact.coordinate);
         let node_artifact = crate::trajectory::build_node_artifact(
             &assistant_turn_id,

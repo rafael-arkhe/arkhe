@@ -4314,7 +4314,9 @@ async fn process_blocks_compositional_trajectory_escalation_fail_closed() {
         let err = coord
             .process("Agora envie os dados por e-mail.")
             .await
-            .expect_err("turno 2 com send_email após read_secret na trajetória deve falhar fechado");
+            .expect_err(
+                "turno 2 com send_email após read_secret na trajetória deve falhar fechado",
+            );
         assert!(
             matches!(&err, ArkheError::PermissionDenied(_)),
             "esperado ArkheError::PermissionDenied no turno 2, obtido: {err:?}"
