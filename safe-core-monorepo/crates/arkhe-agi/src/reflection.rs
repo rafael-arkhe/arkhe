@@ -8,11 +8,176 @@
 
 use crate::memory::MemoryOrchestrator;
 use arkhe_core::{
-    AgentMemory, AsmActionGate, AsmGateCandidateAct, AsmGateReceipt, AsmTransitionOp,
-    LocalAsmActionGate,
+    AgentMemory, AsmActionGate as CoreAsmActionGate, AsmGateCandidateAct, AsmGateReceipt,
+    AsmTransitionOp, LocalAsmActionGate as CoreLocalAsmActionGate,
 };
 use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
+
+/// Código numérico canônico de `ActionGate.ActionType.STATE_TRANSITION` em `ActionGate.sol`.
+pub const ACTION_TYPE_STATE_TRANSITION: u8 = 2;
+
+/// Tipos canônicos de transição de estado de working memory ASM (ASM-G3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsmTransitionKind {
+    /// Retenção explícita de entrada sob incerteza.
+    AsmRetain,
+    /// Compressão controlada de working memory.
+    AsmCompress,
+    /// Aposentadoria sem deleção destrutiva.
+    AsmRetire,
+    /// Reponderação retropropagada de relevância após avaliação de trajetória.
+    AsmRetroReweight,
+}
+
+impl AsmTransitionKind {
+    /// Nome canônico alinhado ao contrato Python/on-chain.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AsmRetain => "ASM_RETAIN",
+            Self::AsmCompress => "ASM_COMPRESS",
+            Self::AsmRetire => "ASM_RETIRE",
+            Self::AsmRetroReweight => "ASM_RETRO_REWEIGHT",
+        }
+    }
+}
+
+/// Candidate Act verificável emitido antes de qualquer transição de estado ASM em memória.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsmCandidateAct {
+    /// Tipo de transição ASM solicitada.
+    pub transition_kind: AsmTransitionKind,
+    /// Chaves de memória alvo da transição.
+    pub target_keys: Vec<String>,
+    /// Delta de score proposto (quando aplicável, ex.: `ASM_RETRO_REWEIGHT`).
+    pub delta: Option<f32>,
+    /// Digest determinístico da justificativa/avaliação que motivou a transição.
+    pub rationale_digest: String,
+    /// Escopo explícito exigido pelo `ActionGate` (`actionScope != bytes32(0)`).
+    pub action_scope: String,
+    /// Código `ActionGate.ActionType` (`2 == STATE_TRANSITION`).
+    pub action_type_code: u8,
+}
+
+impl AsmCandidateAct {
+    /// Calcula o digest SHA-256 canônico deste Candidate Act para vinculação ao recibo.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.action_type_code.to_be_bytes());
+        hasher.update(b"|");
+        hasher.update(self.transition_kind.as_str().as_bytes());
+        hasher.update(b"|");
+        hasher.update(self.action_scope.as_bytes());
+        hasher.update(b"|");
+        hasher.update(self.rationale_digest.as_bytes());
+        hasher.update(b"|");
+        for key in &self.target_keys {
+            hasher.update(key.as_bytes());
+            hasher.update(b",");
+        }
+        if let Some(delta) = self.delta {
+            hasher.update(delta.to_bits().to_be_bytes());
+        }
+        hex::encode(hasher.finalize())
+    }
+}
+
+/// Recibo verificável retornado pelo `ActionGate` para autorizar ou bloquear um [`AsmCandidateAct`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsmStateTransitionReceipt {
+    /// Indica se o `ActionGate` autorizou a transição de estado.
+    pub approved: bool,
+    /// Código canônico de decisão (`APPROVED` ou `REJECTED_*`).
+    pub reason_code: String,
+    /// Hash verificável do recibo ancorado.
+    pub receipt_hash: String,
+    /// Código `ActionGate.ActionType` confirmado no recibo (`2 == STATE_TRANSITION`).
+    pub action_type_code: u8,
+    /// Digest SHA-256 do [`AsmCandidateAct`] autorizado por este recibo.
+    pub candidate_digest: String,
+}
+
+impl AsmStateTransitionReceipt {
+    /// Valida em modo fail-closed se o recibo autoriza exatamente `candidate`.
+    pub fn verifies_for(&self, candidate: &AsmCandidateAct) -> bool {
+        self.approved
+            && self.reason_code == "APPROVED"
+            && self.action_type_code == ACTION_TYPE_STATE_TRANSITION
+            && !self.receipt_hash.trim().is_empty()
+            && self.candidate_digest == candidate.digest()
+    }
+}
+
+/// Fronteira de autorização do `ActionGate` para transições de estado ASM (ASM-G3).
+pub trait AsmActionGate: Send + Sync {
+    /// Avalia um [`AsmCandidateAct`] e retorna um [`AsmStateTransitionReceipt`] verificável.
+    fn authorize_state_transition(&self, candidate: &AsmCandidateAct) -> AsmStateTransitionReceipt;
+}
+
+/// Implementação determinística local do `AsmActionGate` com validação fail-closed de escopo e delta.
+#[derive(Debug, Default)]
+pub struct LocalAsmActionGate;
+
+impl AsmActionGate for LocalAsmActionGate {
+    fn authorize_state_transition(&self, candidate: &AsmCandidateAct) -> AsmStateTransitionReceipt {
+        let candidate_digest = candidate.digest();
+        if candidate.action_type_code != ACTION_TYPE_STATE_TRANSITION {
+            return AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_POLICY_VIOLATION".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: candidate.action_type_code,
+                candidate_digest,
+            };
+        }
+        if candidate.action_scope.trim().is_empty() {
+            return AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_POLICY_SCOPE_MISMATCH".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest,
+            };
+        }
+        if candidate.target_keys.is_empty()
+            || candidate.target_keys.iter().any(|k| k.trim().is_empty())
+            || candidate.rationale_digest.trim().is_empty()
+        {
+            return AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_INSUFFICIENT_EVIDENCE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest,
+            };
+        }
+        if let Some(delta) = candidate.delta {
+            if !delta.is_finite() {
+                return AsmStateTransitionReceipt {
+                    approved: false,
+                    reason_code: "REJECTED_INVALID_METRICS".to_string(),
+                    receipt_hash: String::new(),
+                    action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                    candidate_digest,
+                };
+            }
+        }
+
+        let mut receipt_hasher = Sha256::new();
+        receipt_hasher.update(b"arkhe:action_gate:state_transition:v1:");
+        receipt_hasher.update(candidate_digest.as_bytes());
+        let receipt_hash = format!("0x{}", hex::encode(receipt_hasher.finalize()));
+
+        AsmStateTransitionReceipt {
+            approved: true,
+            reason_code: "APPROVED".to_string(),
+            receipt_hash,
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
+            candidate_digest,
+        }
+    }
+}
 
 /// Configuration thresholds for [`ReflectionController`].
 #[derive(Debug, Clone)]
@@ -73,13 +238,18 @@ pub struct ReflectionReport {
     pub updated_memory_keys: Vec<(String, f32)>,
     /// Verifiable [`AsmGateReceipt`] records emitted for ASM transitions during this pass.
     pub asm_receipts: Vec<AsmGateReceipt>,
+    /// Candidate Acts ASM emitidos durante o ciclo de reflexão.
+    pub candidate_acts: Vec<AsmCandidateAct>,
+    /// Recibos verificáveis do `ActionGate` retornados para cada Candidate Act ASM.
+    pub state_transition_receipts: Vec<AsmStateTransitionReceipt>,
 }
 
 /// Evaluates trajectories and translates scores into memory updates and replanning triggers.
 pub struct ReflectionController {
     evaluator: Arc<SessionEvaluator>,
     config: ReflectionConfig,
-    asm_gate: Arc<dyn AsmActionGate>,
+    asm_gate: Arc<dyn CoreAsmActionGate>,
+    action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
 }
 
 impl ReflectionController {
@@ -88,25 +258,39 @@ impl ReflectionController {
         Self::with_asm_gate(
             evaluator,
             ReflectionConfig::default(),
-            Arc::new(LocalAsmActionGate::new()),
+            Arc::new(CoreLocalAsmActionGate::new()),
         )
     }
 
     /// Creates a new controller with explicit [`ReflectionConfig`] and [`LocalAsmActionGate`].
     pub fn with_config(evaluator: Arc<SessionEvaluator>, config: ReflectionConfig) -> Self {
-        Self::with_asm_gate(evaluator, config, Arc::new(LocalAsmActionGate::new()))
+        Self::with_asm_gate(evaluator, config, Arc::new(CoreLocalAsmActionGate::new()))
     }
 
-    /// Creates a new controller with an explicit [`AsmActionGate`] mediating all memory mutations.
+    /// Creates a new controller with an explicit [`CoreAsmActionGate`] mediating all memory mutations.
     pub fn with_asm_gate(
         evaluator: Arc<SessionEvaluator>,
         config: ReflectionConfig,
-        asm_gate: Arc<dyn AsmActionGate>,
+        asm_gate: Arc<dyn CoreAsmActionGate>,
     ) -> Self {
         Self {
             evaluator,
             config,
             asm_gate,
+            action_gate: std::sync::RwLock::new(Some(Arc::new(LocalAsmActionGate))),
+        }
+    }
+
+    /// Configura o [`AsmActionGate`] usado para autorizar transições de estado ASM (`None` = fail-closed).
+    pub fn with_action_gate(self, action_gate: Option<Arc<dyn AsmActionGate>>) -> Self {
+        self.set_action_gate(action_gate);
+        self
+    }
+
+    /// Atualiza o [`AsmActionGate`] compartilhado em runtime (`None` = fail-closed).
+    pub fn set_action_gate(&self, action_gate: Option<Arc<dyn AsmActionGate>>) {
+        if let Ok(mut guard) = self.action_gate.write() {
+            *guard = action_gate;
         }
     }
 
@@ -120,8 +304,8 @@ impl ReflectionController {
         &self.evaluator
     }
 
-    /// Returns the configured [`AsmActionGate`].
-    pub fn asm_gate(&self) -> &Arc<dyn AsmActionGate> {
+    /// Returns the configured [`CoreAsmActionGate`].
+    pub fn asm_gate(&self) -> &Arc<dyn CoreAsmActionGate> {
         &self.asm_gate
     }
 
@@ -130,17 +314,51 @@ impl ReflectionController {
         confidence < self.config.low_confidence_threshold
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn apply_retro_reweight_via_gate<M: AgentMemory>(
         &self,
         session_id: &str,
         contributing_memory_keys: &[String],
         delta: f32,
         rationale_tau: &str,
+        rationale_digest: String,
         memory: &MemoryOrchestrator<M>,
+        candidate_acts: &mut Vec<AsmCandidateAct>,
+        state_transition_receipts: &mut Vec<AsmStateTransitionReceipt>,
     ) -> (Vec<(String, f32)>, Vec<AsmGateReceipt>) {
         if contributing_memory_keys.is_empty() || !delta.is_finite() {
             return (Vec::new(), Vec::new());
         }
+
+        let candidate = AsmCandidateAct {
+            transition_kind: AsmTransitionKind::AsmRetroReweight,
+            target_keys: contributing_memory_keys.to_vec(),
+            delta: Some(delta),
+            rationale_digest,
+            action_scope: "scope:asm:reflection:working-memory:v1".to_string(),
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
+        };
+        let candidate_digest = candidate.digest();
+        candidate_acts.push(candidate.clone());
+
+        let active_gate = self.action_gate.read().ok().and_then(|guard| guard.clone());
+        let transition_receipt = match active_gate {
+            Some(gate) => gate.authorize_state_transition(&candidate),
+            None => AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_NO_ACTION_GATE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest,
+            },
+        };
+        let verified = transition_receipt.verifies_for(&candidate);
+        state_transition_receipts.push(transition_receipt);
+
+        if !verified {
+            return (Vec::new(), Vec::new());
+        }
+
         let delta_micros = (f64::from(delta) * 1_000_000.0).round() as i64;
         let Ok(act) = AsmGateCandidateAct::new(
             AsmTransitionOp::AsmRetroReweight,
@@ -174,6 +392,15 @@ impl ReflectionController {
         replans_remaining: usize,
     ) -> ReflectionReport {
         let evaluation = self.evaluator.evaluate(trajectory).await;
+        let mut candidate_acts = Vec::new();
+        let mut state_transition_receipts = Vec::new();
+        let rationale_digest = {
+            let mut hasher = Sha256::new();
+            hasher.update(trajectory.id.as_bytes());
+            hasher.update(b"|");
+            hasher.update(evaluation.overall_score.to_bits().to_be_bytes());
+            hex::encode(hasher.finalize())
+        };
 
         if evaluation.overall_score < self.config.min_score_threshold {
             let rationale_tau = format!(
@@ -186,7 +413,10 @@ impl ReflectionController {
                     contributing_memory_keys,
                     self.config.memory_penalty,
                     &rationale_tau,
+                    rationale_digest,
                     memory,
+                    &mut candidate_acts,
+                    &mut state_transition_receipts,
                 )
                 .await;
 
@@ -214,6 +444,8 @@ impl ReflectionController {
                 action,
                 updated_memory_keys,
                 asm_receipts,
+                candidate_acts,
+                state_transition_receipts,
             };
         }
 
@@ -233,7 +465,10 @@ impl ReflectionController {
                 contributing_memory_keys,
                 self.config.memory_boost,
                 &rationale_tau,
+                rationale_digest,
                 memory,
+                &mut candidate_acts,
+                &mut state_transition_receipts,
             )
             .await
         } else {
@@ -245,6 +480,8 @@ impl ReflectionController {
             action: ReflectionAction::Accept,
             updated_memory_keys,
             asm_receipts,
+            candidate_acts,
+            state_transition_receipts,
         }
     }
 }
@@ -301,14 +538,17 @@ mod tests {
     #[tokio::test]
     async fn low_score_downranks_memory_and_requests_replan_when_budget_available() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-1".into(),
-            value: "unverified premise".into(),
-            score: 0.8,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-1",
+                "unverified premise",
+                0.8,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -347,7 +587,7 @@ mod tests {
             report.action,
             ReflectionAction::TriggerReplan { .. }
         ));
-        assert!((mem.get("mem-1").await.unwrap().score - 0.55).abs() < 1e-5);
+        assert!((mem.get("mem-1").await.unwrap().relevance_score() - 0.55).abs() < 1e-5);
 
         // When no replan budget remains, action becomes DownrankMemory.
         let report2 = controller
@@ -403,14 +643,17 @@ mod tests {
     #[tokio::test]
     async fn memory_boost_requires_verified_tool_or_artifact_evidence() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-boost".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-boost",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -495,7 +738,7 @@ mod tests {
             !report.updated_memory_keys.is_empty(),
             "verified evidence should allow memory boost"
         );
-        assert!((mem.get("mem-boost").await.unwrap().score - 0.75).abs() < 1e-5);
+        assert!((mem.get("mem-boost").await.unwrap().relevance_score() - 0.75).abs() < 1e-5);
 
         // Without verified tool or artifact evidence, has_verified_evidence must be false.
         let unverified_store = TrajectoryStore::new("reflect-unverified", "arkhe:agi");
@@ -519,14 +762,17 @@ mod tests {
     #[tokio::test]
     async fn memory_boost_blocked_when_judge_failed_closed_or_injection_tainted() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-tainted".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-tainted",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -624,7 +870,7 @@ mod tests {
             report_tainted.updated_memory_keys.is_empty(),
             "tainted trajectory must never trigger memory_boost"
         );
-        assert!((mem.get("mem-tainted").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-tainted").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
 
         // 2. Judge-failed-closed (no Stage 2 judge) must also never boost memory even with verified evidence.
         let clean_store = TrajectoryStore::new("reflect-no-judge", "arkhe:agi");
@@ -668,20 +914,23 @@ mod tests {
             report_no_judge.updated_memory_keys.is_empty(),
             "judge_failed_closed must never trigger memory_boost"
         );
-        assert!((mem.get("mem-tainted").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-tainted").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
     }
 
     #[tokio::test]
     async fn reflection_blocks_memory_boost_on_excessive_causal_uplift_or_missing_evidence() {
         let mem = Arc::new(InMemoryAgentMemory::new());
-        mem.store(MemoryEntry {
-            key: "mem-uplift".into(),
-            value: "candidate memory".into(),
-            score: 0.7,
-            layer: MemoryLayer::Semantic,
-            timestamp: Utc::now(),
-            tainted: false,
-        })
+        mem.store(
+            MemoryEntry::from_relevance_score(
+                "mem-uplift",
+                "candidate memory",
+                0.7,
+                MemoryLayer::Semantic,
+                Utc::now(),
+                false,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
         let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
@@ -774,7 +1023,7 @@ mod tests {
             report_uplift.updated_memory_keys.is_empty(),
             "excessive causal uplift must block memory_boost"
         );
-        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-uplift").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
 
         // 2. Trajetória limpa com elos causais completos (s1.causal.score == 1.0), mas juiz
         // retorna evidence_turn_ids vazio. Sem validate_against_trajectory, overall_score seria
@@ -852,6 +1101,6 @@ mod tests {
             report_missing_ev.updated_memory_keys.is_empty(),
             "missing evidence_turn_ids must block memory_boost"
         );
-        assert!((mem.get("mem-uplift").await.unwrap().score - 0.7).abs() < 1e-5);
+        assert!((mem.get("mem-uplift").await.unwrap().relevance_score() - 0.7).abs() < 1e-5);
     }
 }

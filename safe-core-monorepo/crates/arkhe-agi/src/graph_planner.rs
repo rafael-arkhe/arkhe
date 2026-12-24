@@ -564,7 +564,9 @@ fn build_planner_prompt(
         for entry in retrieved_memory {
             prompt.push_str(&format!(
                 "- [{:?}] ({:.2}) {}\n",
-                entry.layer, entry.score, entry.value
+                entry.layer,
+                entry.relevance_score(),
+                entry.value
             ));
         }
     }

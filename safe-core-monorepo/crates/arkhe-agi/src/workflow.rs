@@ -859,7 +859,7 @@ where
             } else {
                 retrieved_entries
                     .iter()
-                    .map(|e| format!("[{:?}] ({:.2}) {}", e.layer, e.score, e.value))
+                    .map(|e| format!("[{:?}] ({:.2}) {}", e.layer, e.relevance_score(), e.value))
                     .collect::<Vec<_>>()
                     .join("\n")
             };
@@ -937,7 +937,9 @@ where
                         if !clean.is_empty() {
                             mem_lines.push(format!(
                                 "- [{:?}] ({:.2}) {}",
-                                entry.layer, entry.score, clean
+                                entry.layer,
+                                entry.relevance_score(),
+                                clean
                             ));
                         }
                     }

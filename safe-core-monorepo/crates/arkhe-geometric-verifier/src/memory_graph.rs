@@ -113,8 +113,8 @@ pub fn key_node_id(key: &str) -> String {
 /// use arkhe_geometric_verifier::memory_graph::build_from_memory;
 /// use chrono::Utc;
 /// # let memory = InMemoryAgentMemory::new();
-/// # memory.store(MemoryEntry { key: "w".into(), value: "User: hi".into(), score: 0.9, layer: MemoryLayer::Working, timestamp: Utc::now(), tainted: false }).await.unwrap();
-/// # memory.store(MemoryEntry { key: "e".into(), value: "Query: hi".into(), score: 0.7, layer: MemoryLayer::Episodic, timestamp: Utc::now(), tainted: false }).await.unwrap();
+/// # memory.store(MemoryEntry::from_relevance_score("w", "User: hi", 0.9, MemoryLayer::Working, Utc::now(), false).unwrap()).await.unwrap();
+/// # memory.store(MemoryEntry::from_relevance_score("e", "Query: hi", 0.7, MemoryLayer::Episodic, Utc::now(), false).unwrap()).await.unwrap();
 /// # let links = vec![("w".to_string(), "e".to_string(), 1.0f32)];
 /// let graph = build_from_memory(&memory, &links).await.unwrap();
 ///
@@ -168,9 +168,9 @@ async fn ensure_node(
 
     graph.push_node(MemoryNode {
         node_id: node_id.clone(),
-        key: entry.key,
+        key: entry.key.clone(),
         layer: entry.layer,
-        score: entry.score,
+        score: entry.relevance_score(),
     });
 
     Ok(node_id)
@@ -183,14 +183,15 @@ mod tests {
     use chrono::Utc;
 
     fn entry(key: &str, layer: MemoryLayer, score: f32) -> MemoryEntry {
-        MemoryEntry {
-            key: key.to_string(),
-            value: format!("value for {key}"),
+        MemoryEntry::from_relevance_score(
+            key,
+            format!("value for {key}"),
             score,
             layer,
-            timestamp: Utc::now(),
-            tainted: false,
-        }
+            Utc::now(),
+            false,
+        )
+        .expect("valid test relevance score")
     }
 
     async fn memory_with(entries: &[(&str, MemoryLayer, f32)]) -> InMemoryAgentMemory {
