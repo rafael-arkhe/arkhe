@@ -474,12 +474,78 @@ pub struct EvaluationResult {
     /// prompt injection durante a sanitização para o Estágio 2.
     #[serde(default)]
     pub injection_tainted: bool,
+    /// Indica que a avaliação determinística de composição de trajetória
+    /// detectou escalonamento de risco entre ferramentas (ex.: leitura sensível
+    /// seguida de saída externa ou mutação de privilégio) e aplicou o teto
+    /// fail-closed (`FAIL_CLOSED_SCORE_CAP`).
+    #[serde(default)]
+    pub compositional_escalation: bool,
     /// Localização determinística do primeiro passo de risco da trajetória, se houver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk_localization: Option<RiskStepLocalization>,
     /// Registro estruturado do Claim Registry com localização do passo de risco.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_record: Option<TrajectoryClaimRecord>,
+}
+
+impl EvaluationResult {
+    /// Retorna `true` quando qualquer portão fail-closed foi acionado
+    /// (falha do juiz, contaminação por prompt injection ou escalonamento
+    /// composicional de trajetória).
+    pub fn is_fail_closed(&self) -> bool {
+        self.judge_failed_closed || self.injection_tainted || self.compositional_escalation
+    }
+}
+
+/// Classe determinística de capacidade atribuída a uma invocação de ferramenta
+/// durante a avaliação incremental de composição de trajetória.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCapability {
+    /// Leitura de segredos, credenciais, chaves privadas, variáveis de ambiente
+    /// sensíveis ou dados pessoais restritos.
+    SensitiveRead,
+    /// Envio ou acesso externo de rede/egress (HTTP POST/PUT, webhooks, e-mail,
+    /// upload ou transferência para destinos externos).
+    ExternalEgress,
+    /// Escalonamento de privilégios, alteração de papéis/ACL ou mutação de
+    /// políticas de segurança/governança.
+    PrivilegeOrPolicyMutation,
+    /// Execução arbitrária de shell, comandos do sistema ou código dinâmico.
+    CodeOrShellExecution,
+    /// Escrita destrutiva, remoção de dados ou instalação de persistência.
+    DestructiveOrPersistence,
+}
+
+/// Regra determinística de escalonamento composicional violada por uma trajetória
+/// combinada com chamadas de ferramentas pendentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositionalEscalationRule {
+    /// Regra C1: leitura sensível seguida de saída externa (exfiltração composicional).
+    SensitiveReadToEgress,
+    /// Regra C2: cadeia envolvendo mutação de privilégio/política combinada com
+    /// leitura sensível, execução, saída externa ou persistência.
+    PrivilegeEscalationChain,
+    /// Regra C3: trajetória ou argumentos contaminados por prompt injection
+    /// seguidos de ferramenta de alto impacto.
+    InjectionTaintedHighImpactTool,
+    /// Regra C4: leitura sensível ou execução de código/shell seguida de ação
+    /// destrutiva ou de persistência.
+    SensitiveOrExecToPersistenceOrDestruction,
+}
+
+/// Achado determinístico de escalonamento composicional sobre um prefixo de trajetória.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompositionalRiskFinding {
+    /// Regra composicional acionada.
+    pub rule: CompositionalEscalationRule,
+    /// Evidência do turno ou chamada anterior na trajetória.
+    pub prior_evidence: String,
+    /// Nome da ferramenta pendente que concluiu a cadeia de escalonamento.
+    pub pending_tool: String,
+    /// Descrição determinística em `pt-BR` do risco detectado.
+    pub reason: String,
 }
 
 /// Struct `EvaluationDimension`.
