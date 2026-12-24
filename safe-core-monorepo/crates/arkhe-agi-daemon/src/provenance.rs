@@ -22,15 +22,14 @@ use crate::formal::FormalVerificationReceipt;
 
 const OPEN_WEIGHT_BUNDLE_DOMAIN: &[u8] = b"arkhe-open-weight-bundle-v1";
 const TEE_QUOTE_DIGEST_DOMAIN: &[u8] = b"arkhe-tee-quote-digest-v1";
-const DEFAULT_OPEN_WEIGHT_MODEL_ID: &str = "arkhe-open-weight-canonical-v1";
+
+/// Identificador canônico da política zero-trust exigida na Camada 5.
+pub const ZERO_TRUST_POLICY_V1: &str = "zero-trust:fail-closed-v1";
 
 /// Retorna o identificador canônico da interface autorizada pela mediação zero-trust de microkernel
 /// para o destino de execução informado.
 pub fn allowed_interface_for_target(target: ExecutionTarget) -> &'static str {
-    match target {
-        ExecutionTarget::LocalAavm => "local-aavm",
-        ExecutionTarget::ExternalArkheChain => "external-arkhe-chain",
-    }
+    target.canonical_interface()
 }
 
 /// Calcula o digest BLAKE3 canônico separado por domínio de um bundle open-weight
@@ -124,16 +123,20 @@ pub struct CanonicalIntentEvidence {
     pub tool_arguments_hashes: Vec<String>,
     /// Digest BLAKE3 hexadecimal agregado do payload canônico da atestação.
     pub payload_digest_hex: String,
-    /// Identificador do modelo open-weight vinculado ao bundle atestado.
-    pub open_weight_model_id: String,
-    /// Hash hexadecimal de integridade dos pesos/artefatos do bundle open-weight.
-    pub open_weight_integrity_hash: String,
-    /// Interface autorizada pela mediação zero-trust do microkernel.
-    pub open_weight_allowed_interface: String,
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo.
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"local-aavm"` ou `"external-arkhe-chain"`).
+    pub allowed_interface: String,
     /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
     pub open_weight_bundle_hash: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
     /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
     pub tee_quote_digest: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
     /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
     pub microkernel_policy_verdict: String,
 }
@@ -177,7 +180,7 @@ impl EvidenceStage {
         Arc::clone(&self.client)
     }
 
-    /// Retorna a política de confiança fixada do enclave TEE quando configurada.
+    /// Retorna a política [`PinnedEnclaveTrust`] configurada quando conectado via mTLS ao enclave TEE.
     pub fn pinned_trust(&self) -> Option<&PinnedEnclaveTrust> {
         self.pinned_trust.as_ref()
     }
@@ -229,16 +232,18 @@ impl EvidenceStage {
             });
         }
 
-        let open_weight_model_id = DEFAULT_OPEN_WEIGHT_MODEL_ID.to_string();
-        let open_weight_integrity_hash = proposal
-            .rsi_record_hash_hex
-            .clone()
-            .unwrap_or_else(|| proposal.attestation.attestation_digest_hex.clone());
-        let open_weight_allowed_interface = allowed_interface_for_target(target).to_string();
+        let expected_interface = allowed_interface_for_target(target);
+        if proposal.allowed_interface != expected_interface {
+            return Err(DaemonError::EvidenceFailedClosed(format!(
+                "divergência entre allowed_interface da Camada 1 ('{}') e destino autorizado ('{expected_interface}')",
+                proposal.allowed_interface
+            )));
+        }
+
         let open_weight_bundle_hash = compute_open_weight_bundle_hash(
-            &open_weight_model_id,
-            &open_weight_integrity_hash,
-            &open_weight_allowed_interface,
+            &proposal.model_id,
+            &proposal.model_integrity_hash,
+            &proposal.allowed_interface,
         );
         let tee_quote_digest = self
             .pinned_trust
@@ -278,11 +283,17 @@ impl EvidenceStage {
                 .tool_arguments_hashes
                 .clone(),
             payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
-            open_weight_model_id,
-            open_weight_integrity_hash,
-            open_weight_allowed_interface,
+            model_id: proposal.model_id.clone(),
+            integrity_hash: proposal.model_integrity_hash.clone(),
+            allowed_interface: proposal.allowed_interface.clone(),
             open_weight_bundle_hash,
+            tee_measurement_hex: self
+                .pinned_trust
+                .as_ref()
+                .map(|trust| trust.expected_measurement_hex.clone())
+                .unwrap_or_default(),
             tee_quote_digest,
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
             microkernel_policy_verdict: "ALLOW".to_string(),
         };
 

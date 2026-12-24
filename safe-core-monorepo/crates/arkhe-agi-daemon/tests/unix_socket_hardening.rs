@@ -109,11 +109,8 @@ fn build_minimal_pipeline() -> Arc<OrchestrationPipeline> {
         DeterministicContainment::new(Vec::new(), Vec::new(), Duration::from_secs(30))
             .expect("containment");
     let formal = FormalGate::new(Box::new(AlwaysOkValidator));
-    let execution = ExecutionStage::with_pinned_trust(
-        evidence_client,
-        Arc::new(UnconfiguredArkheChainAdapter),
-        None,
-    );
+    let execution =
+        ExecutionStage::fail_closed(evidence_client, Arc::new(UnconfiguredArkheChainAdapter));
 
     Arc::new(OrchestrationPipeline::new(
         cognition,

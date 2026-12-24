@@ -26,8 +26,8 @@ use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
 use crate::provenance::{
-    allowed_interface_for_target, compute_open_weight_bundle_hash, compute_tee_quote_digest,
-    CanonicalIntentEvidence,
+    compute_open_weight_bundle_hash, compute_tee_quote_digest, CanonicalIntentEvidence,
+    ZERO_TRUST_POLICY_V1,
 };
 
 /// Destino de execução da Camada 5.
@@ -37,6 +37,16 @@ pub enum ExecutionTarget {
     LocalAavm,
     /// Encaminhamento governado externo para `arkhe-chain` como adaptador de saída.
     ExternalArkheChain,
+}
+
+impl ExecutionTarget {
+    /// Retorna o identificador canônico da interface autorizada pela política zero-trust.
+    pub const fn canonical_interface(self) -> &'static str {
+        match self {
+            Self::LocalAavm => "local-aavm",
+            Self::ExternalArkheChain => "external-arkhe-chain",
+        }
+    }
 }
 
 /// Resultado de uma ferramenta executada após aprovação completa das camadas 1–4.
@@ -299,6 +309,12 @@ impl ArkheChainAdapter for UnconfiguredArkheChainAdapter {
     }
 }
 
+fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        && digest.bytes().any(|b| b != b'0')
+}
+
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
 /// ou via [`ArkheChainAdapter`], verificando antes os digests atestados no recibo TEE.
 pub struct ExecutionStage {
@@ -309,8 +325,8 @@ pub struct ExecutionStage {
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
-    /// com política obrigatória [`PinnedEnclaveTrust`] para reverificação fail-closed na Camada 5.
+    /// Inicializa o estágio de execução exigindo política [`PinnedEnclaveTrust`]
+    /// para reverificação criptográfica completa do checkpoint TEE na Camada 5.
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
@@ -333,6 +349,21 @@ impl ExecutionStage {
             tools: ToolRegistry::new(),
             chain_adapter,
             pinned_trust,
+        }
+    }
+
+    /// Inicializa o estágio de execução em modo estritamente fail-closed (sem
+    /// [`PinnedEnclaveTrust`]), rejeitando qualquer tentativa de execução na Camada 5.
+    pub fn fail_closed(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
+        Self {
+            aavm_manager: AAVMManager::new(evidence_bus),
+            tools: ToolRegistry::new(),
+            chain_adapter,
+            pinned_trust: None,
         }
     }
 
@@ -374,13 +405,20 @@ impl ExecutionStage {
 
         let trust = self.pinned_trust.as_ref().ok_or_else(|| {
             DaemonError::Execution(
-                "FAIL_CLOSED: PinnedEnclaveTrust obrigatório ausente na Camada 5; execução bloqueada"
-                    .to_string(),
+                "FAIL_CLOSED: política PinnedEnclaveTrust ausente na Camada 5".to_string(),
             )
         })?;
+        if trust.expected_measurement_hex.trim().is_empty()
+            || trust.pinned_public_key_hex.trim().is_empty()
+        {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: PinnedEnclaveTrust incompleto na Camada 5 (medição TEE ou chave pública ausente)"
+                    .to_string(),
+            ));
+        }
         receipt.checkpoint.verify_pinned(trust).map_err(|e| {
             DaemonError::Execution(format!(
-                "reverificação do checkpoint fixado falhou na Camada 5: {e}"
+                "FAIL_CLOSED: reverificação do checkpoint fixado falhou na Camada 5: {e}"
             ))
         })?;
 
@@ -391,35 +429,58 @@ impl ExecutionStage {
                 ))
             })?;
 
-        if attested.open_weight_model_id.trim().is_empty()
-            || attested.open_weight_integrity_hash.trim().is_empty()
-            || attested.open_weight_allowed_interface.trim().is_empty()
-            || attested.open_weight_bundle_hash.trim().is_empty()
+        if attested.tee_measurement_hex.trim().is_empty()
+            || attested.tee_measurement_hex != trust.expected_measurement_hex
+            || attested.tee_measurement_hex
+                != receipt.checkpoint.attestation.enclave_measurement_hex
         {
             return Err(DaemonError::Execution(
-                "FAIL_CLOSED: metadados do bundle open-weight ausentes no recibo TEE na Camada 5"
+                "FAIL_CLOSED: medição TEE em CanonicalIntentEvidence ausente ou divergente do checkpoint/PinnedEnclaveTrust"
                     .to_string(),
             ));
         }
 
-        let expected_interface = allowed_interface_for_target(target);
-        if attested.open_weight_allowed_interface != expected_interface {
+        if attested.zero_trust_policy != ZERO_TRUST_POLICY_V1 {
             return Err(DaemonError::Execution(format!(
-                "FAIL_CLOSED: interface autorizada '{}' do bundle open-weight diverge do destino '{}'",
-                attested.open_weight_allowed_interface, expected_interface
+                "FAIL_CLOSED: política zero-trust inválida ou ausente em CanonicalIntentEvidence ('{}', esperado '{ZERO_TRUST_POLICY_V1}')",
+                attested.zero_trust_policy
+            )));
+        }
+
+        if attested.model_id.trim().is_empty() {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: model_id do bundle open-weight ausente em CanonicalIntentEvidence"
+                    .to_string(),
+            ));
+        }
+
+        if !is_valid_non_zero_blake3_hex(&attested.integrity_hash) {
+            return Err(DaemonError::Execution(
+                "FAIL_CLOSED: integrity_hash do bundle open-weight ausente ou inválido em CanonicalIntentEvidence"
+                    .to_string(),
+            ));
+        }
+
+        let expected_interface = target.canonical_interface();
+        if attested.allowed_interface != expected_interface {
+            return Err(DaemonError::Execution(format!(
+                "FAIL_CLOSED: allowed_interface '{}' diverge do destino de execução autorizado '{expected_interface}'",
+                attested.allowed_interface
             )));
         }
 
         let expected_bundle_hash = compute_open_weight_bundle_hash(
-            &attested.open_weight_model_id,
-            &attested.open_weight_integrity_hash,
-            &attested.open_weight_allowed_interface,
+            &attested.model_id,
+            &attested.integrity_hash,
+            &attested.allowed_interface,
         );
-        if !bool::from(
-            expected_bundle_hash
-                .as_bytes()
-                .ct_eq(attested.open_weight_bundle_hash.as_bytes()),
-        ) {
+        if attested.open_weight_bundle_hash.trim().is_empty()
+            || !bool::from(
+                expected_bundle_hash
+                    .as_bytes()
+                    .ct_eq(attested.open_weight_bundle_hash.as_bytes()),
+            )
+        {
             return Err(DaemonError::Execution(
                 "FAIL_CLOSED: open_weight_bundle_hash diverge do digest canônico (model_id + integrity_hash + allowed_interface)"
                     .to_string(),
@@ -750,10 +811,9 @@ mod tests {
             arguments_json: r#"{"text":"ok"}"#.to_string(),
             resource: "local".to_string(),
         };
-        let stage = ExecutionStage::with_pinned_trust(
+        let stage = ExecutionStage::fail_closed(
             Arc::new(FailClosedClient::new("test")),
             Arc::new(UnconfiguredArkheChainAdapter),
-            None,
         );
         let att = make_attestation("intent-a", std::slice::from_ref(&tool));
 

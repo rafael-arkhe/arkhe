@@ -74,5 +74,5 @@ pub use pipeline::{
 };
 pub use provenance::{
     allowed_interface_for_target, compute_open_weight_bundle_hash, compute_tee_quote_digest,
-    AttestedToolEvidence, CanonicalIntentEvidence, EvidenceStage,
+    AttestedToolEvidence, CanonicalIntentEvidence, EvidenceStage, ZERO_TRUST_POLICY_V1,
 };
