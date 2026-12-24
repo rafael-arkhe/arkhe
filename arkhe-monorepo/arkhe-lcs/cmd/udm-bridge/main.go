@@ -105,9 +105,13 @@ func main() {
 		}
 	}()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	// GMLC northbound (authenticated with constant-time Bearer token middleware).
+	gmlcCfg := api.DefaultGMLCServerConfig()
 	mux := newGMLCMux(client, *authToken)
-	srv := &http.Server{Addr: *gmlcAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := newGMLCHTTPServer(*gmlcAddr, mux)
 	go func() {
 		log.Printf("udm-bridge: GMLC API on %s", *gmlcAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -115,19 +119,64 @@ func main() {
 		}
 	}()
 
-	// Tick reporting TPS / throttle.
+	// Tick reporting TPS / throttle (cancelável via ctx.Done()).
+	reporterDone := make(chan struct{})
 	go func() {
-		for {
-			time.Sleep(5 * time.Second)
+		defer close(reporterDone)
+		runMetricsReporter(ctx, defaultMetricsInterval, func() {
 			log.Printf("udm-bridge: served=%d throttle=%.2f", handler.Served(), handler.ThrottleFactor())
-		}
+		})
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	<-ctx.Done()
-	_ = srv.Shutdown(context.Background())
+	<-reporterDone
+	if err := shutdownHTTPServer(srv, gmlcCfg.ShutdownTimeout); err != nil {
+		log.Printf("udm-bridge: gmlc shutdown error: %v", err)
+	}
 	log.Printf("udm-bridge: stopped")
+}
+
+const defaultMetricsInterval = 5 * time.Second
+
+// newGMLCHTTPServer constrói o servidor HTTP northbound reutilizando o contrato
+// compartilhado de timeouts de api.DefaultGMLCServerConfig().
+func newGMLCHTTPServer(addr string, handler http.Handler) *http.Server {
+	return api.DefaultGMLCServerConfig().NewHTTPServer(addr, handler)
+}
+
+// runMetricsReporter executa report periodicamente via time.NewTicker até ctx ser cancelado.
+func runMetricsReporter(ctx context.Context, interval time.Duration, report func()) {
+	if ctx.Err() != nil {
+		return
+	}
+	if interval <= 0 {
+		interval = defaultMetricsInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if report != nil {
+				report()
+			}
+		}
+	}
+}
+
+// shutdownHTTPServer encerra srv com deadline explícito via context.WithTimeout.
+func shutdownHTTPServer(srv *http.Server, timeout time.Duration) error {
+	if srv == nil {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = api.DefaultGMLCShutdownTimeout
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }
 
 // validateBindAddr ensures addr is a valid host:port and resolves to a loopback

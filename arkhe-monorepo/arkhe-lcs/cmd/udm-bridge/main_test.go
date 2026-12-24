@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,4 +119,161 @@ func TestLoopbackDiameterEndToEnd(t *testing.T) {
 	if sd.MSISDN != "5511999990001" {
 		t.Fatalf("MSISDN = %q, want 5511999990001", sd.MSISDN)
 	}
+}
+
+func TestNewGMLCHTTPServerAppliesSharedTimeouts(t *testing.T) {
+	store := hss.NewStore()
+	store.Seed(sampleSubscribers()...)
+	mux := newGMLCMux(udm.NewLocal(store), "sidecar-shared-secret")
+
+	cfg := api.DefaultGMLCServerConfig()
+	srv := newGMLCHTTPServer("127.0.0.1:8080", mux)
+
+	if srv.Addr != "127.0.0.1:8080" {
+		t.Fatalf("Addr = %q, want 127.0.0.1:8080", srv.Addr)
+	}
+	if srv.ReadHeaderTimeout != cfg.ReadHeaderTimeout || srv.ReadHeaderTimeout <= 0 {
+		t.Fatalf("ReadHeaderTimeout = %v, want %v", srv.ReadHeaderTimeout, cfg.ReadHeaderTimeout)
+	}
+	if srv.ReadTimeout != cfg.ReadTimeout || srv.ReadTimeout <= 0 {
+		t.Fatalf("ReadTimeout = %v, want %v", srv.ReadTimeout, cfg.ReadTimeout)
+	}
+	if srv.WriteTimeout != cfg.WriteTimeout || srv.WriteTimeout <= 0 {
+		t.Fatalf("WriteTimeout = %v, want %v", srv.WriteTimeout, cfg.WriteTimeout)
+	}
+	if srv.IdleTimeout != cfg.IdleTimeout || srv.IdleTimeout <= 0 {
+		t.Fatalf("IdleTimeout = %v, want %v", srv.IdleTimeout, cfg.IdleTimeout)
+	}
+}
+
+func TestRunMetricsReporterCancelsOnContextDone(t *testing.T) {
+	t.Run("ticks periodically and stops on cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var ticks atomic.Int64
+		ticked := make(chan struct{}, 2)
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			runMetricsReporter(ctx, 10*time.Millisecond, func() {
+				if ticks.Add(1) <= 2 {
+					ticked <- struct{}{}
+				}
+			})
+		}()
+
+		for i := 0; i < 2; i++ {
+			select {
+			case <-ticked:
+			case <-time.After(500 * time.Millisecond):
+				cancel()
+				t.Fatalf("timed out waiting for tick %d", i+1)
+			}
+		}
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("metrics reporter did not exit after context cancellation")
+		}
+	})
+
+	t.Run("exits promptly on long interval without blocking on sleep", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			runMetricsReporter(ctx, 5*time.Second, func() {})
+		}()
+
+		start := time.Now()
+		cancel()
+		select {
+		case <-done:
+			if elapsed := time.Since(start); elapsed >= 200*time.Millisecond {
+				t.Fatalf("metrics reporter took too long to cancel: %v", elapsed)
+			}
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("metrics reporter blocked instead of cancelling on ctx.Done()")
+		}
+	})
+}
+
+func TestShutdownHTTPServerEnforcesTimeoutDeadline(t *testing.T) {
+	t.Run("returns DeadlineExceeded when in-flight request exceeds shutdown timeout", func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		mux := http.NewServeMux()
+		mux.HandleFunc("/block", func(w http.ResponseWriter, r *http.Request) {
+			close(entered)
+			<-release
+			w.WriteHeader(http.StatusOK)
+		})
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		srv := newGMLCHTTPServer(ln.Addr().String(), mux)
+
+		serveDone := make(chan error, 1)
+		go func() {
+			serveDone <- srv.Serve(ln)
+		}()
+
+		clientDone := make(chan struct{})
+		go func() {
+			defer close(clientDone)
+			resp, err := http.Get("http://" + ln.Addr().String() + "/block")
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			close(release)
+			_ = srv.Close()
+			t.Fatal("timed out waiting for in-flight request to enter handler")
+		}
+
+		start := time.Now()
+		shutdownErr := shutdownHTTPServer(srv, 60*time.Millisecond)
+		elapsed := time.Since(start)
+
+		close(release)
+		_ = srv.Close()
+		<-clientDone
+		<-serveDone
+
+		if !errors.Is(shutdownErr, context.DeadlineExceeded) {
+			t.Fatalf("shutdownHTTPServer err = %v, want context.DeadlineExceeded", shutdownErr)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("shutdownHTTPServer took %v, expected abort near 60ms deadline", elapsed)
+		}
+	})
+
+	t.Run("shuts down cleanly when idle", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		srv := newGMLCHTTPServer(ln.Addr().String(), http.NewServeMux())
+
+		serveDone := make(chan error, 1)
+		go func() {
+			serveDone <- srv.Serve(ln)
+		}()
+
+		if err := shutdownHTTPServer(srv, time.Second); err != nil {
+			t.Fatalf("expected clean shutdown, got err=%v", err)
+		}
+		if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Fatalf("Serve returned unexpected error: %v", err)
+		}
+	})
 }
