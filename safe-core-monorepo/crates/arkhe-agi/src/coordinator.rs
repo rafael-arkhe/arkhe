@@ -329,6 +329,8 @@ where
     /// 4. Verificação geométrica + registro evidencial fail-closed
     /// 5. Armazenar na memória e atualizar histórico com metadados do turno
     pub async fn process(&self, user_input: &str) -> ArkheResult<String> {
+        self.ensure_ring3_execution_allowed().await?;
+
         let start = std::time::Instant::now();
         let user_timestamp = chrono::Utc::now();
         let session_id = {
@@ -433,6 +435,7 @@ where
                         reason = %tw5_event.reason,
                         "Tool call blocked by deterministic GOV2 -> TW5 scope drift predicate (L5)"
                     );
+                    self.ensure_ring3_execution_allowed().await?;
                     let note = format!(
                         "[tool:{} failed] {} ({})",
                         call.name, tw5_event.atlas_mitigation, tw5_event.reason
@@ -602,6 +605,7 @@ where
                         reason,
                     })
                     .await;
+                    self.ensure_ring3_execution_allowed().await?;
                 } else if succeeded {
                     self.commit_tool_execution_receipt(&call.id, &call.name)
                         .await;
