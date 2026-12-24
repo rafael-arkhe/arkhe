@@ -134,28 +134,6 @@ def validateRmsNormScaleFixedC
   else
     CODE_OK
 
-/-- Conjunto determinístico de vetores golden consumido por `aaca_formal_bridge.py` (`INV-ARKHE-02`). -/
-def internalAttentionGoldenVectors : List InternalAttentionGoldenVector :=
-  [ { name := "valid_causal_attention_simplex_and_envelope"
-      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 500_000
-      expectedCode := CODE_OK }
-  , { name := "reject_internal_attention_non_simplex"
-      actualCode := validateInternalAttentionFixedC 990_000 0 100_000 900_000 500_000
-      expectedCode := CODE_ERR_INTERNAL_SIMPLEX }
-  , { name := "reject_internal_attention_future_leak"
-      actualCode := validateInternalAttentionFixedC 1_000_000 1 100_000 900_000 500_000
-      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
-  , { name := "reject_internal_attention_envelope_breach_upper"
-      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 950_000
-      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
-  , { name := "reject_internal_attention_envelope_breach_lower"
-      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 50_000
-      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
-  , { name := "reject_internal_attention_overflow"
-      actualCode := validateInternalAttentionFixedC 1_000_000_000_001 0 100_000 900_000 500_000
-      expectedCode := CODE_ERR_INTERNAL_OVERFLOW }
-  ]
-
 -- ============================================================================
 -- 4. PROVAS FORMAIS DAS INVARIANTES INTERNAS DE ATENÇÃO (`INV-ARKHE-02`)
 -- ============================================================================
@@ -324,6 +302,28 @@ theorem validateInternalAttentionFixedC_sound
     · rw [hfut_eq]
       unfold decodeFixed
       simp
+
+/-- Conjunto determinístico de vetores golden consumido por `aaca_formal_bridge.py` (`INV-ARKHE-02`). -/
+def internalAttentionGoldenVectors : List InternalAttentionGoldenVector :=
+  [ { name := "valid_causal_attention_simplex_and_envelope"
+      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 500_000
+      expectedCode := CODE_OK }
+  , { name := "reject_internal_attention_non_simplex"
+      actualCode := validateInternalAttentionFixedC 990_000 0 100_000 900_000 500_000
+      expectedCode := CODE_ERR_INTERNAL_SIMPLEX }
+  , { name := "reject_internal_attention_future_leak"
+      actualCode := validateInternalAttentionFixedC 1_000_000 1 100_000 900_000 500_000
+      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
+  , { name := "reject_internal_attention_envelope_breach_upper"
+      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 950_000
+      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
+  , { name := "reject_internal_attention_envelope_breach_lower"
+      actualCode := validateInternalAttentionFixedC 1_000_000 0 100_000 900_000 50_000
+      expectedCode := CODE_ERR_INTERNAL_ENVELOPE }
+  , { name := "reject_internal_attention_overflow"
+      actualCode := validateInternalAttentionFixedC 1_000_000_000_001 0 100_000 900_000 500_000
+      expectedCode := CODE_ERR_INTERNAL_OVERFLOW }
+  ]
 
 /-- Prova computacional (`decide`) de que todos os vetores golden coincidem. -/
 theorem internalAttentionGoldenVectors_all_match :

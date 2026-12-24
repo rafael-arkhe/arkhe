@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient, VerifiedReceipt,
+    EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust,
+    VerifiedReceipt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,9 @@ use crate::containment::{
 };
 use crate::error::DaemonError;
 use crate::formal::FormalVerificationReceipt;
+
+/// Identificador canônico da política zero-trust exigida na Camada 5.
+pub const ZERO_TRUST_POLICY_V1: &str = "zero-trust:fail-closed-v1";
 
 /// Evidência canônica por ferramenta vinculando nome, recurso e digest BLAKE3 dos argumentos.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,20 +78,33 @@ pub struct CanonicalIntentEvidence {
     pub tool_arguments_hashes: Vec<String>,
     /// Digest BLAKE3 hexadecimal agregado do payload canônico da atestação.
     pub payload_digest_hex: String,
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo.
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"local-aavm"` ou `"external-arkhe-chain"`).
+    pub allowed_interface: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
 pub struct EvidenceStage {
     client: Arc<dyn EvidentialClient>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl EvidenceStage {
     /// Constrói o estágio com cliente mTLS + SPIFFE apontando para `arkhe-evidence-service` remoto.
     pub fn from_mtls(config: MtlsClientConfig) -> Result<Self, DaemonError> {
+        let pinned_trust = config.pinned_trust.clone();
         let client = MtlsEvidentialClient::new(config)
             .map_err(|e| DaemonError::EvidenceFailedClosed(e.to_string()))?;
         Ok(Self {
             client: Arc::new(client),
+            pinned_trust: Some(pinned_trust),
         })
     }
 
@@ -95,17 +112,26 @@ impl EvidenceStage {
     pub fn fail_closed(reason: impl Into<String>) -> Self {
         Self {
             client: Arc::new(FailClosedClient::new(reason)),
+            pinned_trust: None,
         }
     }
 
     /// Constrói o estágio a partir de uma referência [`Arc<dyn EvidentialClient>`].
     pub fn from_client(client: Arc<dyn EvidentialClient>) -> Self {
-        Self { client }
+        Self {
+            client,
+            pinned_trust: None,
+        }
     }
 
     /// Retorna o cliente evidencial compartilhado para uso em `arkhe-agent-vm` (`EvidenceBus`).
     pub fn client(&self) -> Arc<dyn EvidentialClient> {
         Arc::clone(&self.client)
+    }
+
+    /// Retorna a política [`PinnedEnclaveTrust`] configurada quando conectado via mTLS ao enclave TEE.
+    pub fn pinned_trust(&self) -> Option<&PinnedEnclaveTrust> {
+        self.pinned_trust.as_ref()
     }
 
     /// Persiste o registro canônico da transição aprovada no enclave TEE e exige
@@ -179,6 +205,15 @@ impl EvidenceStage {
                 .tool_arguments_hashes
                 .clone(),
             payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
+            model_id: proposal.model_id.clone(),
+            integrity_hash: proposal.model_integrity_hash.clone(),
+            allowed_interface: proposal.allowed_interface.clone(),
+            tee_measurement_hex: self
+                .pinned_trust
+                .as_ref()
+                .map(|trust| trust.expected_measurement_hex.clone())
+                .unwrap_or_default(),
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {
