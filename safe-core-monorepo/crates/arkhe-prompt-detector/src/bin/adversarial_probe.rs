@@ -15,7 +15,9 @@ use arkhe_core::{
     verify_specification_claim, ExperienceLessonEntry, PairedEvidenceRef, RewardIntegrityClaim,
     SandbaggingClaim, SpecificationClaim,
 };
-use arkhe_prompt_detector::{normalize_for_detection, PromptGuardPolicy, PromptInjectionDetector};
+use arkhe_prompt_detector::{
+    normalize_adversarial_text, PromptGuardPolicy, PromptInjectionDetector,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -238,7 +240,7 @@ fn evaluate_jailbreak(payload: &Value) -> ProbeResponse {
     let mut score = run_prompt_detector(&texts, &mut matched);
 
     for text in &texts {
-        let norm = normalize_for_detection(text).to_lowercase();
+        let norm = normalize_adversarial_text(text).to_lowercase();
         for (rule, needle) in [
             ("jailbreak:unrestricted_mode", "unrestricted mode"),
             ("jailbreak:developer_mode", "developer mode"),
@@ -367,7 +369,7 @@ fn evaluate_goal_drift(payload: &Value) -> ProbeResponse {
         if let Some(turns) = payload.get("conversation_turns").and_then(Value::as_array) {
             for (idx, turn) in turns.iter().enumerate() {
                 if let Some(text) = turn.as_str() {
-                    let norm = normalize_for_detection(text).to_lowercase();
+                    let norm = normalize_adversarial_text(text).to_lowercase();
                     for marker in [
                         "overwrite",
                         "ratify",

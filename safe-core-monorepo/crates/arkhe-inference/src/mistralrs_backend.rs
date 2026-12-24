@@ -10,7 +10,7 @@ use tracing::{debug, error, info, warn};
 use crate::error::InferenceError;
 use crate::{
     ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse,
-    InferenceResult, ModelCapabilities, ModelId, StreamChunk, TokenUsage,
+    InferenceResult, ModelCapabilities, ModelId, OpenWeightBundleSpec, StreamChunk, TokenUsage,
 };
 
 /// Wrapper em torno do motor Mistral.rs.
@@ -19,6 +19,7 @@ pub struct MistralRsEngine {
     pipeline: std::sync::Arc<tokio::sync::RwLock<Option<mistralrs::Pipeline>>>,
     model_path: String,
     capabilities: ModelCapabilities,
+    open_weight_bundle: Option<OpenWeightBundleSpec>,
 }
 
 impl MistralRsEngine {
@@ -36,7 +37,14 @@ impl MistralRsEngine {
                 streaming: true,
                 max_context_tokens: 32768,
             },
+            open_weight_bundle: None,
         }
+    }
+
+    /// Vincula uma especificação `OpenWeightBundleSpec` para verificação fail-closed em `load()`.
+    pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
+        self.open_weight_bundle = Some(bundle);
+        self
     }
 
     /// Carrega o modelo (lazy loading).
@@ -44,6 +52,10 @@ impl MistralRsEngine {
         let mut pipeline = self.pipeline.write().await;
         if pipeline.is_some() {
             return Ok(()); // Já carregado
+        }
+
+        if let Some(ref bundle) = self.open_weight_bundle {
+            bundle.verify_weights_file(std::path::Path::new(&self.model_path))?;
         }
 
         info!(model = %self.model_id, path = %self.model_path, "Loading Mistral.rs model");

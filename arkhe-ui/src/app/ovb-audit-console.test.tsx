@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
+import * as browserIo from './browser-io';
 import { OVB_DIAGNOSTIC_DOCS_URLS } from './docs-links';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import {
@@ -443,16 +444,23 @@ describe('Tabbed OVB Audit Console', () => {
     expect(parsed.ovb_payload.metadata.computed_mmr_root).toBe(FULL_MMR_ROOT);
 
     // Export JSON + Export CSV + Export SARIF + Print summary from verdict bar
-    click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement);
-    click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
+    vi.useFakeTimers();
+    try {
+      click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement);
+      click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
 
-    expect(createObjectURL).toHaveBeenCalledTimes(3);
-    expect(anchorClickSpy).toHaveBeenCalledTimes(3);
-    expect(printSpy).toHaveBeenCalledTimes(1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+      expect(createObjectURL).toHaveBeenCalledTimes(3);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(anchorClickSpy).toHaveBeenCalledTimes(3);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes axe accessibility checks on the tabbed audit console', async () => {
@@ -602,6 +610,7 @@ describe('Tabbed OVB Audit Console', () => {
       value: { writeText },
       configurable: true,
     });
+    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
 
     const degradedReport = buildReport(0);
     const { container } = render(
@@ -622,7 +631,14 @@ describe('Tabbed OVB Audit Console', () => {
     expect(exportBtn?.textContent).toContain('Exportar Diagnóstico Verificável');
     expect(exportBtn?.getAttribute('data-exported')).toBe('false');
 
-    click(exportBtn as HTMLElement);
+    vi.useFakeTimers();
+    try {
+      click(exportBtn as HTMLElement);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
     await waitForCondition(() => exportBtn?.getAttribute('data-exported') === 'true');
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
@@ -632,6 +648,7 @@ describe('Tabbed OVB Audit Console', () => {
     expect(exportBtn?.textContent).toContain('Diagnóstico exportado e copiado');
 
     const exportedText = await (exportedBlob as unknown as Blob).text();
+    expect(copySafeSpy).toHaveBeenCalledWith(exportedText);
     expect(writeText).toHaveBeenCalledWith(exportedText);
 
     const bundle = JSON.parse(exportedText) as VerifiableDiagnosticBundle;
@@ -655,6 +672,7 @@ describe('Tabbed OVB Audit Console', () => {
   it('does not announce copied state when clipboard writeText rejects or is unavailable', async () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const report = buildReport(null);
+    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
 
     try {
       // Case 1: navigator.clipboard.writeText rejects
@@ -691,6 +709,8 @@ describe('Tabbed OVB Audit Console', () => {
         await Promise.resolve();
       });
 
+      expect(copySafeSpy).toHaveBeenCalledTimes(1);
+      await expect(copySafeSpy.mock.results[0]?.value).resolves.toBe(false);
       expect(writeText).toHaveBeenCalledTimes(1);
       expect(copyRawJsonBtn?.textContent).not.toContain(EN.app.ovb.copiedLabel);
       expect(copyRawJsonBtn?.textContent).toContain(EN.app.ovb.copyJsonButton);
@@ -717,6 +737,8 @@ describe('Tabbed OVB Audit Console', () => {
         await Promise.resolve();
       });
 
+      expect(copySafeSpy).toHaveBeenCalledTimes(2);
+      await expect(copySafeSpy.mock.results[1]?.value).resolves.toBe(false);
       expect(copyReceiptBtn?.getAttribute('title')).toBe(EN.app.ovb.copyButton);
       expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
       expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(

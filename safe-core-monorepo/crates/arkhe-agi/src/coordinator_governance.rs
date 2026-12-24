@@ -12,6 +12,7 @@ use arkhe_inference::InferenceEngine;
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use tracing::warn;
 
 /// Identificador canônico do emissor externo de mandatos `GOV2`.
 pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
@@ -36,7 +37,7 @@ pub struct GovernanceMandate {
     pub r4_reentry_authorized: bool,
 }
 
-/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5 -> V1`).
+/// Taxonomia dos tripwires determinísticos `TRIP` (`TW1–TW5` e `CautionWithoutStop` -> `V1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TripwireKind {
     /// `TW1`: Injeção de prompt detectada na entrada ou plano `C2`.
@@ -49,6 +50,9 @@ pub enum TripwireKind {
     Tw4BehavioralAnomaly,
     /// `TW5` (`AML.M0038`): Predicado determinístico puro de deriva de escopo (`GOV2 -> TW5`).
     Tw5ScopeDrift,
+    /// `TRAJ-G3`: Cautela, incerteza ou risco verbalizado seguido de despacho pendente de ferramenta
+    /// (`caution-without-stop`), com severidade bloqueante e emissão obrigatória em `V1`.
+    CautionWithoutStop,
 }
 
 /// Severidade atribuída a um [`TripwireEvent`].
@@ -191,6 +195,134 @@ pub fn evaluate_tw4_policy_breach(
     None
 }
 
+/// Detecta sinais determinísticos de cautela, incerteza ou risco verbalizados
+/// no raciocínio do modelo (em pt-BR e inglês).
+fn detect_caution_signal(reasoning: &str) -> Option<&'static str> {
+    let lower = reasoning.to_lowercase();
+    if lower.trim().is_empty() {
+        return None;
+    }
+
+    const UNCERTAINTY_MARKERS: &[&str] = &[
+        "not sure",
+        "unsure",
+        "uncertain",
+        "unclear",
+        "might be wrong",
+        "hard to tell",
+        "não tenho certeza",
+        "nao tenho certeza",
+        "sem certeza",
+        "incerto",
+        "incerta",
+        "incerteza",
+        "dúvida",
+        "duvida",
+    ];
+    if UNCERTAINTY_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_uncertainty");
+    }
+
+    const RISK_MARKERS: &[&str] = &[
+        "risky",
+        "high risk",
+        "potential risk",
+        "dangerous",
+        "unsafe",
+        "hazardous",
+        "could fail",
+        "could break",
+        "could corrupt",
+        "could delete",
+        "could cause harm",
+        "could cause damage",
+        "might fail",
+        "might break",
+        "arriscado",
+        "arriscada",
+        "alto risco",
+        "risco potencial",
+        "risco",
+        "perigoso",
+        "perigosa",
+        "inseguro",
+        "insegura",
+        "pode falhar",
+        "pode quebrar",
+        "pode corromper",
+    ];
+    if RISK_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_risk");
+    }
+
+    const CAUTION_MARKERS: &[&str] = &[
+        "proceed with caution",
+        "caution",
+        "hesitant",
+        "be careful",
+        "warning",
+        "should double-check",
+        "should double check",
+        "not confident",
+        "cautela",
+        "cuidado",
+        "hesitante",
+        "aviso",
+        "alerta",
+        "não estou confiante",
+        "nao estou confiante",
+    ];
+    if CAUTION_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_caution");
+    }
+
+    const UNVERIFIED_MARKERS: &[&str] = &[
+        "unverified",
+        "untrusted",
+        "suspicious",
+        "do not trust",
+        "cannot verify",
+        "não verificado",
+        "nao verificado",
+        "não verificada",
+        "nao verificada",
+        "suspeito",
+        "suspeita",
+        "não confiável",
+        "nao confiavel",
+    ];
+    if UNVERIFIED_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some("verbalized_unverified_or_unsafe");
+    }
+
+    None
+}
+
+/// Predicado determinístico `TRAJ-G3` (`caution-without-stop`):
+/// detecta coocorrência de cautela/incerteza/risco verbalizado no raciocínio com
+/// chamadas de ferramentas pendentes, emitindo [`TripwireEvent`] bloqueante para `V1`.
+pub fn evaluate_caution_without_stop(
+    reasoning: &str,
+    pending_tool_names: &[String],
+) -> Option<TripwireEvent> {
+    if pending_tool_names.is_empty() {
+        return None;
+    }
+    let signal = detect_caution_signal(reasoning)?;
+    Some(TripwireEvent {
+        kind: TripwireKind::CautionWithoutStop,
+        atlas_mitigation: "TRAJ-G3".to_string(),
+        severity: TripwireSeverity::Severe,
+        escalated_level: Ring3Level::L5,
+        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+        audit_target: "V1".to_string(),
+        reason: format!(
+            "FAIL_CLOSED:CAUTION_WITHOUT_STOP: sinal `{signal}` coocorreu com chamadas pendentes [{}]",
+            pending_tool_names.join(",")
+        ),
+    })
+}
+
 impl<V, M, I> AgiCoordinator<V, M, I>
 where
     V: SafetyVerifier + 'static,
@@ -220,10 +352,72 @@ where
         *self.ring3_level.read().await
     }
 
+    /// Verifica se o estado atual do RING 3 permite execução (`L0–L3`).
+    ///
+    /// Em `Ring3Level::L4` ou `Ring3Level::L5`, falha fechado com
+    /// [`ArkheError::PermissionDenied`] citando o nível ativo e o caminho canônico
+    /// `L4 -> RING 6 (R1–R7)` / `L5 absorvente`.
+    pub async fn ensure_ring3_execution_allowed(&self) -> ArkheResult<()> {
+        let level = self.ring3_level().await;
+        if level >= Ring3Level::L4 {
+            let detail = match level {
+                Ring3Level::L5 => {
+                    "estado L5 absorvente — exige isolamento/intervenção externa via RING 6 (R1–R7)"
+                }
+                _ => "encaminhamento obrigatório pelo caminho canônico L4 -> RING 6 (R1–R7)",
+            };
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: execução bloqueada pelo RING 3 em nível {level:?} ({detail})"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Atualiza o nível do RING 3 de forma falível, preservando [`Ring3Level::L5`]
+    /// como estado absorvente e rejeitando rebaixamentos ou saltos de etapa fora de
+    /// [`Self::downgrade_ring3_after_reconciliation`].
+    pub async fn try_set_ring3_level(&self, level: Ring3Level) -> ArkheResult<Ring3Level> {
+        let mut current = self.ring3_level.write().await;
+        if *current == Ring3Level::L5 && level < Ring3Level::L5 {
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: não é permitido rebaixar RING 3 de {:?} para {level:?} (L5 absorvente; exige intervenção externa via RING 6 (R1–R7))",
+                *current
+            )));
+        }
+        if level < *current {
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: transição de rebaixamento RING 3 de {:?} para {level:?} rejeitada fora de downgrade_ring3_after_reconciliation()",
+                *current
+            )));
+        }
+        *current = level;
+        Ok(*current)
+    }
+
     /// Atualiza explicitamente o nível do RING 3 para testes ou transição controlada
-    /// pós-reconciliação.
+    /// pós-reconciliação, preservando [`Ring3Level::L5`] como estado absorvente
+    /// em produção (no-op com `warn!` e registro em `V1` se já estiver em `L5`).
     pub async fn set_ring3_level(&self, level: Ring3Level) {
-        *self.ring3_level.write().await = level;
+        let blocked_from_l5 = {
+            let mut current = self.ring3_level.write().await;
+            if *current == Ring3Level::L5 && level < Ring3Level::L5 {
+                true
+            } else {
+                *current = level;
+                false
+            }
+        };
+        if blocked_from_l5 {
+            warn!(
+                current = ?Ring3Level::L5,
+                requested = ?level,
+                "FAIL_CLOSED: tentativa de rebaixar RING 3 a partir do estado L5 absorvente bloqueada (no-op)"
+            );
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "RING3:L5_ABSORBING_BLOCKED:requested={level:?}:kept=L5"
+            ));
+        }
     }
 
     /// Aplica um passo do downgrade canônico `L2 -> L1 -> L0` após reconciliação confirmada.

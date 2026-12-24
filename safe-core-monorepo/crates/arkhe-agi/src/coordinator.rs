@@ -6,8 +6,8 @@
 //! testable, swappable, and free of circular dependencies.
 
 pub use crate::coordinator_governance::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, GovernanceMandate, TripwireEvent,
-    TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+    evaluate_caution_without_stop, evaluate_tw4_policy_breach, evaluate_tw5_scope_drift,
+    GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
@@ -329,6 +329,8 @@ where
     /// 4. Verificação geométrica + registro evidencial fail-closed
     /// 5. Armazenar na memória e atualizar histórico com metadados do turno
     pub async fn process(&self, user_input: &str) -> ArkheResult<String> {
+        self.ensure_ring3_execution_allowed().await?;
+
         let start = std::time::Instant::now();
         let user_timestamp = chrono::Utc::now();
         let session_id = {
@@ -396,6 +398,24 @@ where
             rounds += 1;
             last_tool_outputs.clear();
 
+            let pending_tool_names: Vec<String> = response
+                .tool_calls
+                .iter()
+                .map(|call| call.name.clone())
+                .collect();
+            if let Some(caution_event) =
+                evaluate_caution_without_stop(&response.content, &pending_tool_names)
+            {
+                warn!(
+                    session = %session_id,
+                    tools = ?pending_tool_names,
+                    reason = %caution_event.reason,
+                    "Despacho de ferramentas bloqueado por TRAJ-G3 caution-without-stop (V1/L5)"
+                );
+                self.record_tripwire_event(caution_event).await;
+                self.ensure_ring3_execution_allowed().await?;
+            }
+
             let mut assistant_msg = ChatMessage::assistant(&response.content);
             assistant_msg.tool_calls = response.tool_calls.clone();
             messages.push(assistant_msg);
@@ -433,6 +453,7 @@ where
                         reason = %tw5_event.reason,
                         "Tool call blocked by deterministic GOV2 -> TW5 scope drift predicate (L5)"
                     );
+                    self.ensure_ring3_execution_allowed().await?;
                     let note = format!(
                         "[tool:{} failed] {} ({})",
                         call.name, tw5_event.atlas_mitigation, tw5_event.reason
@@ -602,6 +623,7 @@ where
                         reason,
                     })
                     .await;
+                    self.ensure_ring3_execution_allowed().await?;
                 } else if succeeded {
                     self.commit_tool_execution_receipt(&call.id, &call.name)
                         .await;

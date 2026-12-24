@@ -3,13 +3,14 @@
 #![deny(unsafe_code)]
 
 use arkhe_federation_proto::{CognitionServiceServer, FederationQuarantineServiceServer};
-use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
+use arkhe_federation_services::config::{
+    build_resilient_mtls_server, load_verifying_key_env, ServiceRuntimeConfig,
+};
 use arkhe_federation_services::{
     ArkheRuntimeFederationAdapter, CognitionGrpcService, FederationQuarantineGrpcService,
     L10QuarantineState,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use tonic::transport::Server;
 
 fn build_cognition_service_from_env(
     signing_key: SigningKey,
@@ -34,9 +35,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let trusted_intent_signer = load_verifying_key_env("ARKHE_TRUSTED_GATEWAY_KEY_HEX")?;
     let allowed_peers = cfg.allowed_peers.clone();
     let svc = build_cognition_service_from_env(
-        cfg.signing_key,
+        cfg.signing_key.clone(),
         trusted_intent_signer,
-        cfg.allowed_peers,
+        cfg.allowed_peers.clone(),
     )?;
     let quarantine_svc = svc.quarantine_state().cloned().map(|state| {
         FederationQuarantineServiceServer::new(FederationQuarantineGrpcService::new(
@@ -53,9 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         quarantine_svc.is_some()
     );
 
-    Server::builder()
-        .tls_config(cfg.mtls.server_tls_config())?
-        .timeout(cfg.rpc_timeout)
+    build_resilient_mtls_server(&cfg)?
         .add_service(CognitionServiceServer::new(svc))
         .add_optional_service(quarantine_svc)
         .serve(cfg.listen_addr)

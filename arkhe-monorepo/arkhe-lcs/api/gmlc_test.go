@@ -491,3 +491,50 @@ func TestGMLCGatewayServerTimeoutsConfigured(t *testing.T) {
 		t.Fatalf("expected ServeHTTP to abort near RequestTimeout (50ms), took %v", elapsed)
 	}
 }
+
+func TestGMLCServerConfigNewHTTPServerContract(t *testing.T) {
+	cfg := DefaultGMLCServerConfig()
+	if cfg.ShutdownTimeout != DefaultGMLCShutdownTimeout || cfg.ShutdownTimeout <= 0 {
+		t.Fatalf("expected ShutdownTimeout=%v, got %v", DefaultGMLCShutdownTimeout, cfg.ShutdownTimeout)
+	}
+
+	h := http.NewServeMux()
+
+	t.Run("applies defaults for zero config", func(t *testing.T) {
+		srv := (GMLCServerConfig{}).NewHTTPServer("127.0.0.1:8080", h)
+		if srv.Addr != "127.0.0.1:8080" {
+			t.Fatalf("expected Addr=127.0.0.1:8080, got %q", srv.Addr)
+		}
+		if srv.Handler != h {
+			t.Fatalf("expected Handler to match provided mux")
+		}
+		if srv.ReadHeaderTimeout != DefaultGMLCReadHeaderTimeout {
+			t.Fatalf("expected ReadHeaderTimeout=%v, got %v", DefaultGMLCReadHeaderTimeout, srv.ReadHeaderTimeout)
+		}
+		if srv.ReadTimeout != DefaultGMLCReadTimeout {
+			t.Fatalf("expected ReadTimeout=%v, got %v", DefaultGMLCReadTimeout, srv.ReadTimeout)
+		}
+		if srv.WriteTimeout != DefaultGMLCWriteTimeout {
+			t.Fatalf("expected WriteTimeout=%v, got %v", DefaultGMLCWriteTimeout, srv.WriteTimeout)
+		}
+		if srv.IdleTimeout != DefaultGMLCIdleTimeout {
+			t.Fatalf("expected IdleTimeout=%v, got %v", DefaultGMLCIdleTimeout, srv.IdleTimeout)
+		}
+	})
+
+	t.Run("preserves positive custom overrides", func(t *testing.T) {
+		custom := GMLCServerConfig{
+			ReadHeaderTimeout: 2 * time.Second,
+			ReadTimeout:       4 * time.Second,
+			WriteTimeout:      6 * time.Second,
+			IdleTimeout:       8 * time.Second,
+		}
+		srv := custom.NewHTTPServer("127.0.0.1:9090", h)
+		if srv.ReadHeaderTimeout != 2*time.Second ||
+			srv.ReadTimeout != 4*time.Second ||
+			srv.WriteTimeout != 6*time.Second ||
+			srv.IdleTimeout != 8*time.Second {
+			t.Fatalf("expected custom timeouts to be preserved, got %+v", srv)
+		}
+	})
+}

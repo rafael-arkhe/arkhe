@@ -34,17 +34,21 @@ const (
 	DefaultGMLCIdleTimeout = 60 * time.Second
 	// DefaultGMLCRequestTimeout define o prazo máximo para as chamadas SBI em ServeHTTP.
 	DefaultGMLCRequestTimeout = 10 * time.Second
+	// DefaultGMLCShutdownTimeout define o prazo máximo para encerramento graceful de servidores HTTP GMLC.
+	DefaultGMLCShutdownTimeout = 10 * time.Second
 	// MaxProvideLocationBodyBytes define o teto de bytes aceito no corpo JSON de provide-location.
 	MaxProvideLocationBodyBytes int64 = 64 << 10
 )
 
-// GMLCServerConfig define os limites de tempo e tamanho de payload do gateway GMLC.
+// GMLCServerConfig define o contrato compartilhado de limites de tempo,
+// shutdown graceful e tamanho de payload para servidores HTTP do GMLC.
 type GMLCServerConfig struct {
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	RequestTimeout    time.Duration
+	ShutdownTimeout   time.Duration
 	MaxBodyBytes      int64
 }
 
@@ -56,7 +60,48 @@ func DefaultGMLCServerConfig() GMLCServerConfig {
 		WriteTimeout:      DefaultGMLCWriteTimeout,
 		IdleTimeout:       DefaultGMLCIdleTimeout,
 		RequestTimeout:    DefaultGMLCRequestTimeout,
+		ShutdownTimeout:   DefaultGMLCShutdownTimeout,
 		MaxBodyBytes:      MaxProvideLocationBodyBytes,
+	}
+}
+
+func (c GMLCServerConfig) withDefaults() GMLCServerConfig {
+	cfg := DefaultGMLCServerConfig()
+	if c.ReadHeaderTimeout > 0 {
+		cfg.ReadHeaderTimeout = c.ReadHeaderTimeout
+	}
+	if c.ReadTimeout > 0 {
+		cfg.ReadTimeout = c.ReadTimeout
+	}
+	if c.WriteTimeout > 0 {
+		cfg.WriteTimeout = c.WriteTimeout
+	}
+	if c.IdleTimeout > 0 {
+		cfg.IdleTimeout = c.IdleTimeout
+	}
+	if c.RequestTimeout > 0 {
+		cfg.RequestTimeout = c.RequestTimeout
+	}
+	if c.ShutdownTimeout > 0 {
+		cfg.ShutdownTimeout = c.ShutdownTimeout
+	}
+	if c.MaxBodyBytes > 0 {
+		cfg.MaxBodyBytes = c.MaxBodyBytes
+	}
+	return cfg
+}
+
+// NewHTTPServer constrói um *http.Server endurecido com os timeouts
+// compartilhados de GMLCServerConfig (aplicando padrões para campos não positivos).
+func (c GMLCServerConfig) NewHTTPServer(addr string, handler http.Handler) *http.Server {
+	cfg := c.withDefaults()
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}
 }
 
@@ -93,39 +138,13 @@ func NewGMLCGateway(
 }
 
 func (g *GMLCGateway) effectiveConfig() GMLCServerConfig {
-	cfg := DefaultGMLCServerConfig()
-	if g.config.ReadHeaderTimeout > 0 {
-		cfg.ReadHeaderTimeout = g.config.ReadHeaderTimeout
-	}
-	if g.config.ReadTimeout > 0 {
-		cfg.ReadTimeout = g.config.ReadTimeout
-	}
-	if g.config.WriteTimeout > 0 {
-		cfg.WriteTimeout = g.config.WriteTimeout
-	}
-	if g.config.IdleTimeout > 0 {
-		cfg.IdleTimeout = g.config.IdleTimeout
-	}
-	if g.config.RequestTimeout > 0 {
-		cfg.RequestTimeout = g.config.RequestTimeout
-	}
-	if g.config.MaxBodyBytes > 0 {
-		cfg.MaxBodyBytes = g.config.MaxBodyBytes
-	}
-	return cfg
+	return g.config.withDefaults()
 }
 
 func (g *GMLCGateway) newTLSServer(addr string, tlsConfig *tls.Config) *http.Server {
-	cfg := g.effectiveConfig()
-	return &http.Server{
-		Addr:              addr,
-		Handler:           g,
-		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-		ReadTimeout:       cfg.ReadTimeout,
-		WriteTimeout:      cfg.WriteTimeout,
-		IdleTimeout:       cfg.IdleTimeout,
-	}
+	srv := g.effectiveConfig().NewHTTPServer(addr, g)
+	srv.TLSConfig = tlsConfig
+	return srv
 }
 
 // ServeTLS starts the HTTP/2 + mTLS server (N3).

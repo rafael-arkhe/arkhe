@@ -6,6 +6,7 @@ package ring
 // swap in a real mmap-backed ring without touching callers.
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -19,6 +20,7 @@ type ShmRing struct {
 	head, tail int
 	full       bool
 	mu         sync.Mutex
+	notify     chan struct{}
 }
 
 var (
@@ -43,7 +45,10 @@ func OpenShmRing(name string, create bool) (*ShmRing, error) {
 	if !create {
 		return nil, errors.New("ring: shm " + name + " not found")
 	}
-	r := &ShmRing{name: name}
+	r := &ShmRing{
+		name:   name,
+		notify: make(chan struct{}, 1),
+	}
 	for i := 0; i < 64; i++ {
 		r.slots = append(r.slots, make([]byte, slotCapacity))
 	}
@@ -73,6 +78,12 @@ func (r *ShmRing) ProducerWrite(payload []byte) error {
 	copy(r.slots[r.tail], payload)
 	r.tail = (r.tail + 1) % len(r.slots)
 	r.full = r.tail == r.head
+	if r.notify != nil {
+		select {
+		case r.notify <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -95,6 +106,25 @@ func (r *ShmRing) Acquire() (slot []byte, release func()) {
 		defer r.mu.Unlock()
 		r.head = (r.head + 1) % len(r.slots)
 		r.full = false
+	}
+}
+
+// WaitAcquire bloqueia até que exista um slot disponível para leitura ou até o
+// cancelamento de ctx, evitando busy-spin quando o ring está vazio.
+// A função release retornada deve ser chamada após o consumo do payload.
+func (r *ShmRing) WaitAcquire(ctx context.Context) (slot []byte, release func(), err error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if slot, release := r.Acquire(); slot != nil {
+			return slot, release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-r.notify:
+		}
 	}
 }
 

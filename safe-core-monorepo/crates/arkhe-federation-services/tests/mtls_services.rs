@@ -1973,3 +1973,375 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn federation_proto_resilience_and_quarantine_retry_contract_enforces_fail_closed() {
+    use arkhe_federation_proto::{
+        apply_server_resilience, ContractError, MtlsServerResilienceConfig,
+        QuarantineFanoutRetryPolicy,
+    };
+    use std::time::Duration;
+
+    let cfg = MtlsServerResilienceConfig::default();
+    assert_eq!(cfg.concurrency_limit_per_connection, 64);
+    assert_eq!(cfg.http2_keepalive_interval, Duration::from_secs(30));
+    assert_eq!(cfg.http2_keepalive_timeout, Duration::from_secs(10));
+    assert!(apply_server_resilience(tonic::transport::Server::builder(), &cfg).is_ok());
+
+    let zero_concurrency = MtlsServerResilienceConfig {
+        concurrency_limit_per_connection: 0,
+        ..cfg
+    };
+    assert!(matches!(
+        apply_server_resilience(tonic::transport::Server::builder(), &zero_concurrency),
+        Err(ContractError::Transport(_))
+    ));
+
+    let policy = QuarantineFanoutRetryPolicy::default();
+    assert_eq!(policy.max_retries, 2);
+    assert_eq!(policy.backoff_for_retry(0), Duration::from_millis(20));
+    assert_eq!(policy.backoff_for_retry(1), Duration::from_millis(40));
+    assert!(policy.validate().is_ok());
+    assert!(policy.is_retryable_status(&tonic::Status::unavailable("transitório")));
+    assert!(policy.is_retryable_status(&tonic::Status::deadline_exceeded("timeout")));
+    assert!(!policy.is_retryable_status(&tonic::Status::permission_denied("assinatura inválida")));
+
+    let invalid_policy = QuarantineFanoutRetryPolicy {
+        max_retries: 2,
+        base_backoff: Duration::ZERO,
+    };
+    assert!(matches!(
+        invalid_policy.validate(),
+        Err(ContractError::Transport(_))
+    ));
+}
+
+#[tokio::test]
+async fn test_federation_servers_enforce_mtls_server_resilience_config_fail_closed() {
+    use arkhe_federation_proto::{FederationQuarantineServiceServer, MtlsServerResilienceConfig};
+    use arkhe_federation_services::config::{
+        build_resilient_mtls_server, ServiceError, ServiceRuntimeConfig,
+    };
+    use arkhe_federation_services::{FederationQuarantineGrpcService, L10QuarantineState};
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[80u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[81u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[82u8; 32]);
+    let anc_key = SigningKey::from_bytes(&[83u8; 32]);
+    let rt_key = SigningKey::from_bytes(&[84u8; 32]);
+
+    let make_cfg =
+        |mtls: MtlsMaterials, signing_key: SigningKey, resilience: MtlsServerResilienceConfig| {
+            ServiceRuntimeConfig {
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                mtls,
+                allowed_peers: vec!["runtime.arkhe.local".into()],
+                signing_key,
+                rpc_timeout: Duration::from_secs(5),
+                resilience,
+            }
+        };
+
+    // 1. Rejeição fail-closed de MtlsServerResilienceConfig inválido (0 em concorrência, intervalo ou timeout).
+    let invalid_cases = [
+        MtlsServerResilienceConfig {
+            concurrency_limit_per_connection: 0,
+            ..MtlsServerResilienceConfig::default()
+        },
+        MtlsServerResilienceConfig {
+            http2_keepalive_interval: Duration::ZERO,
+            ..MtlsServerResilienceConfig::default()
+        },
+        MtlsServerResilienceConfig {
+            http2_keepalive_timeout: Duration::ZERO,
+            ..MtlsServerResilienceConfig::default()
+        },
+    ];
+    for invalid in invalid_cases {
+        let bad_cfg = make_cfg(cog_tls.clone(), cog_key.clone(), invalid);
+        let err = match build_resilient_mtls_server(&bad_cfg) {
+            Ok(_) => panic!("configuração inválida {invalid:?} deve falhar fechado"),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(err, ServiceError::Resilience(_)),
+            "esperado ServiceError::Resilience, obtido: {err:?}"
+        );
+        assert!(
+            err.to_string().contains("FAIL_CLOSED:"),
+            "mensagem deve conter FAIL_CLOSED:, obtido: {err}"
+        );
+    }
+
+    // 2. Valida que ServiceRuntimeConfig::from_env rejeita 0 nos overrides de resiliência no boot.
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "arkhe-resilience-env-test-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let ca_path = tmp_dir.join("ca.pem");
+    let cert_path = tmp_dir.join("server.pem");
+    let key_path = tmp_dir.join("server.key");
+    std::fs::write(&ca_path, &cog_tls.ca_cert_pem).unwrap();
+    std::fs::write(&cert_path, &cog_tls.cert_pem).unwrap();
+    std::fs::write(&key_path, &cog_tls.key_pem).unwrap();
+
+    let env_vars = [
+        "ARKHE_LISTEN_ADDR",
+        "ARKHE_MTLS_CA_CERT",
+        "ARKHE_MTLS_CERT",
+        "ARKHE_MTLS_KEY",
+        "ARKHE_ALLOWED_PEERS",
+        "ARKHE_SIGNING_KEY_HEX",
+        "ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN",
+        "ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS",
+        "ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS",
+    ];
+    let saved_env: Vec<(&str, Option<String>)> = env_vars
+        .iter()
+        .map(|&k| (k, std::env::var(k).ok()))
+        .collect();
+
+    std::env::set_var("ARKHE_LISTEN_ADDR", "127.0.0.1:0");
+    std::env::set_var("ARKHE_MTLS_CA_CERT", &ca_path);
+    std::env::set_var("ARKHE_MTLS_CERT", &cert_path);
+    std::env::set_var("ARKHE_MTLS_KEY", &key_path);
+    std::env::set_var("ARKHE_ALLOWED_PEERS", "runtime.arkhe.local");
+    std::env::set_var("ARKHE_SIGNING_KEY_HEX", hex::encode(cog_key.to_bytes()));
+    std::env::remove_var("ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN");
+    std::env::remove_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS");
+    std::env::remove_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS");
+
+    let default_loaded = ServiceRuntimeConfig::from_env("127.0.0.1:50051")
+        .expect("defaults de MtlsServerResilienceConfig devem ser aceitos no boot");
+    assert_eq!(
+        default_loaded.resilience,
+        MtlsServerResilienceConfig::default()
+    );
+
+    for bad_var in [
+        "ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN",
+        "ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS",
+        "ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS",
+    ] {
+        std::env::remove_var("ARKHE_FEDERATION_CONCURRENCY_LIMIT_PER_CONN");
+        std::env::remove_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_INTERVAL_SECS");
+        std::env::remove_var("ARKHE_FEDERATION_HTTP2_KEEPALIVE_TIMEOUT_SECS");
+        std::env::set_var(bad_var, "0");
+        let err = ServiceRuntimeConfig::from_env("127.0.0.1:50051").unwrap_err();
+        assert!(
+            err.contains("FAIL_CLOSED:"),
+            "{bad_var}=0 deve falhar fechado no boot, obtido: {err}"
+        );
+    }
+
+    // Restaura variáveis de ambiente imediatamente após o teste de boot.
+    for (k, v) in saved_env {
+        match v {
+            Some(val) => std::env::set_var(k, val),
+            None => std::env::remove_var(k),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    // 3. Sobe os 3 servidores L9/L10 usando build_resilient_mtls_server e executa RPCs mTLS reais.
+    let valid_resilience = MtlsServerResilienceConfig {
+        concurrency_limit_per_connection: 16,
+        http2_keepalive_interval: Duration::from_secs(15),
+        http2_keepalive_timeout: Duration::from_secs(5),
+    };
+
+    let cog_cfg = make_cfg(cog_tls, cog_key.clone(), valid_resilience);
+    let ver_cfg = make_cfg(ver_tls, ver_key.clone(), valid_resilience);
+    let anc_cfg = make_cfg(anc_tls, anc_key.clone(), valid_resilience);
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_q = Arc::new(
+        L10QuarantineState::new(
+            "arkhe-cognition".into(),
+            "us-east-1".into(),
+            cog_key.clone(),
+            vec![rt_key.verifying_key()],
+        )
+        .unwrap(),
+    );
+    let cog_q_svc = FederationQuarantineServiceServer::new(FederationQuarantineGrpcService::new(
+        Arc::clone(&cog_q),
+        cog_cfg.allowed_peers.clone(),
+    ));
+    let cog_svc = CognitionGrpcService::new(
+        cog_cfg.signing_key.clone(),
+        gateway_key.verifying_key(),
+        cog_cfg.allowed_peers.clone(),
+    )
+    .with_quarantine_state(Some(cog_q));
+    let mut cog_server = build_resilient_mtls_server(&cog_cfg)
+        .expect("build_resilient_mtls_server deve aceitar configuração válida para Cognition");
+    tokio::spawn(async move {
+        cog_server
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .add_service(cog_q_svc)
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_cfg.signing_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        ver_cfg.allowed_peers.clone(),
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    );
+    let mut ver_server = build_resilient_mtls_server(&ver_cfg)
+        .expect("build_resilient_mtls_server deve aceitar configuração válida para Verifier");
+    tokio::spawn(async move {
+        ver_server
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_cfg.signing_key.clone(),
+        vec![rt_key.verifying_key()],
+        1,
+        anc_cfg.allowed_peers.clone(),
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap();
+    let mut anc_server = build_resilient_mtls_server(&anc_cfg)
+        .expect("build_resilient_mtls_server deve aceitar configuração válida para EvidenceAnchor");
+    tokio::spawn(async move {
+        anc_server
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_000,
+        prompt: "Validar resiliência HTTP/2 nos servidores mTLS.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let verdict = FormalVerificationServiceClient::new(ver_ch)
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent),
+            proposal: Some(proposal),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .verdict
+        .unwrap();
+    let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+
+    let mut env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: intent_digest.to_vec(),
+        payload_digest: proposal_digest.to_vec(),
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![verdict_digest.to_vec()],
+        tenant_id: "tenant-resilience".into(),
+        ..Default::default()
+    };
+    sign_evidence(&mut env, &rt_key);
+
+    let mut rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-resilience-1".into(),
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        verdict_digest: verdict_digest.to_vec(),
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_005,
+        ..Default::default()
+    };
+    sign_receipt(&mut rcpt, &rt_key);
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let anc_resp = EvidenceAnchorServiceClient::new(anc_ch)
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env),
+            receipt: Some(rcpt),
+            attestations: vec![],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    verify_anchor_response(&anc_resp, &anc_key.verifying_key()).unwrap();
+}

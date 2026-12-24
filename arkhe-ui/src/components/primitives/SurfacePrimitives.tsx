@@ -1,8 +1,9 @@
 'use client';
 
 import { CheckCircle2, CircleHelp, Copy, FileSearch, XCircle } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { copyToClipboardSafe } from '../../app/browser-io';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+
+import { copyToClipboardResult } from '../../app/browser-io';
 
 export type VerdictKind = 'PASS' | 'FAIL' | 'INCONCLUSIVE';
 
@@ -23,14 +24,81 @@ export function VerdictBadge({
   );
 }
 
-export function Digest({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
+/** Estado visual e acessível da ação de cópia do componente `Digest`. */
+export type DigestCopyStatus = 'idle' | 'copied' | 'error';
+
+/** Duração padrão (ms) do feedback visual de cópia/erro em `Digest`. */
+export const DEFAULT_DIGEST_FEEDBACK_MS = 2000;
+
+export interface DigestProps {
+  /** Valor completo do digest criptográfico a ser copiado. */
+  value: string;
+  /** Duração (em ms) antes de retornar o feedback visual ao estado `idle`. */
+  feedbackDurationMs?: number;
+  /** Callback opcional acionado quando a cópia para a área de transferência falha. */
+  onCopyError?: (error: unknown) => void;
+}
+
+export function Digest({
+  value,
+  feedbackDurationMs = DEFAULT_DIGEST_FEEDBACK_MS,
+  onCopyError,
+}: DigestProps) {
+  const [status, setStatus] = useState<DigestCopyStatus>('idle');
+  const resetTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  const clearResetTimer = useCallback(() => {
+    if (resetTimerRef.current !== null) {
+      globalThis.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleReset = useCallback(() => {
+    clearResetTimer();
+    const delay =
+      Number.isFinite(feedbackDurationMs) && feedbackDurationMs >= 0
+        ? feedbackDurationMs
+        : DEFAULT_DIGEST_FEEDBACK_MS;
+    resetTimerRef.current = globalThis.setTimeout(() => {
+      resetTimerRef.current = null;
+      if (isMountedRef.current) {
+        setStatus('idle');
+      }
+    }, delay);
+  }, [clearResetTimer, feedbackDurationMs]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearResetTimer();
+    };
+  }, [clearResetTimer]);
+
+  const handleCopy = useCallback(async () => {
+    const result = await copyToClipboardResult(value);
+    if (!isMountedRef.current) return;
+    if (result.ok) {
+      setStatus('copied');
+      scheduleReset();
+      return;
+    }
+    setStatus('error');
+    scheduleReset();
+    onCopyError?.(result.error);
+  }, [onCopyError, scheduleReset, value]);
+
+  const copied = status === 'copied';
+  const failed = status === 'error';
+
   return (
     <button
       className="digest"
       type="button"
       title={value}
+      data-copy-status={status}
       aria-label={
         copied
           ? 'Digest copiado'
@@ -39,13 +107,11 @@ export function Digest({ value }: { value: string }) {
             : `Copiar digest ${value}`
       }
       onBlur={() => {
-        setCopied(false);
-        setFailed(false);
+        clearResetTimer();
+        setStatus('idle');
       }}
-      onClick={async () => {
-        const ok = await copyToClipboardSafe(value);
-        setCopied(ok);
-        setFailed(!ok);
+      onClick={() => {
+        void handleCopy();
       }}
     >
       <span aria-live="polite">
@@ -53,6 +119,8 @@ export function Digest({ value }: { value: string }) {
       </span>
       {copied ? (
         <CheckCircle2 size={13} aria-hidden="true" />
+      ) : failed ? (
+        <XCircle size={13} aria-hidden="true" />
       ) : (
         <Copy size={13} aria-hidden="true" />
       )}

@@ -451,23 +451,6 @@ class TestLoRAFineTuner1098:
         o.load_model(str(gguf_file), model_sha256=valid_sha256)
         assert opened == [str(gguf_file)]
 
-    def test_orchestrator_load_model_blocks_pickle_extensions_fail_closed(
-        self, tmp_path, monkeypatch
-    ):
-        """load_model() bloqueia .pkl/.pickle fail-closed antes de ler ou abrir o arquivo."""
-        o = CathedralOrchestratorV5_1()
-        opened: list[str] = []
-        monkeypatch.setattr(o.gguf, "open", lambda path: opened.append(path) or False)
-
-        for name in ("weights.pkl", "checkpoint.PICKLE"):
-            bad_file = tmp_path / name
-            bad_file.write_bytes(b"fake-pickle-data")
-            res = o.load_model(str(bad_file), model_sha256="a" * 64)
-            assert res["status"] == "ERROR"
-            assert res["reason"] == "unsafe_pickle_format_blocked"
-            assert "FAIL_CLOSED:" in res["error"]
-        assert opened == []
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5.1
@@ -1503,3 +1486,29 @@ def test_orchestrator_load_model_requires_matching_sha256_before_opening_gguf(
     assert opened == [str(gguf_file)]
     assert res_ok_gate["status"] == "ERROR"
     assert res_ok_gate["error"] == "Falha ao parsear GGUF"
+
+
+def test_load_model_rejects_pickle_fail_closed(monkeypatch, tmp_path):
+    """`CathedralOrchestratorV5_1.load_model()` rejeita `.pkl`/`.pickle` e payloads pickle disfarçados antes de SHA-256 e GGUF."""
+    import hashlib
+
+    o = CathedralOrchestratorV5_1()
+    opened: list[str] = []
+    monkeypatch.setattr(o.gguf, "open", lambda path: (opened.append(path), True)[1])
+
+    cases = [
+        ("modelo.pkl", b"GGUF-fake"),
+        ("modelo.pickle", b"GGUF-fake"),
+        ("modelo.pkl.gguf", b"GGUF-fake"),
+        ("disfarcado_proto4.gguf", b"\x80\x04\x95\x05\x00\x00\x00\x00\x00\x00\x00}\x94."),
+        ("disfarcado_global.gguf", b"cos\nsystem\n(S'id'\ntR."),
+    ]
+    for filename, payload in cases:
+        artifact = tmp_path / filename
+        artifact.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+
+        res = o.load_model(str(artifact), model_sha256=digest)
+        assert res["status"] == "ERROR", f"{filename} deveria falhar fechado"
+        assert res["reason"] == "unsafe_pickle_format", f"motivo inesperado para {filename}: {res}"
+        assert opened == [], f"{filename} não deveria abrir GGUF"

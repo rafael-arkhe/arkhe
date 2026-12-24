@@ -30,6 +30,7 @@ pub mod proto {
 
 pub mod attestation;
 pub mod cognition;
+mod cognition_verifiers;
 pub mod containment;
 pub mod error;
 pub mod execution;
@@ -47,7 +48,8 @@ pub use attestation::{
 pub use cognition::{
     default_rsi_registry_path, AttestedDryRunVerifier, CognitiveProposal, CognitiveStage,
     DaemonInferenceEngine, InferenceEngineConfig, MeasuredMetrics, PromptSafetyVerifier,
-    ProposedToolCall, RsiProposalInput,
+    ProposedToolCall, RsiProposalInput, DEFAULT_SAFETY_BATCH_CONCURRENCY,
+    DEFAULT_SAFETY_CACHE_MAX_ENTRIES, DEFAULT_SAFETY_CACHE_TTL,
 };
 pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
@@ -70,4 +72,4 @@ pub use grpc::{
 pub use pipeline::{
     IntentOutcome, IntentRequest, OrchestrationPipeline, PipelineHealth, SharedPipeline,
 };
-pub use provenance::{CanonicalIntentEvidence, EvidenceStage};
+pub use provenance::{CanonicalIntentEvidence, EvidenceStage, ZERO_TRUST_POLICY_V1};

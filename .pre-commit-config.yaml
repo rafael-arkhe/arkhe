@@ -43,6 +43,11 @@ repos:
         entry: python3 tools/scripts/check_workspace_hygiene.py
         language: system
         pass_filenames: false
+      - id: guardrail-scripts-tests
+        name: Testes unitários dos scripts do Guardrail Hub
+        entry: python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py' -v
+        language: system
+        pass_filenames: false
       - id: single-workspace-guard
         name: Guarda de workspace Cargo único na raiz
         entry: python3 tools/scripts/check_single_workspace.py --repo-root .
