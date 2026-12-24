@@ -782,6 +782,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "rcgen",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-stream",

@@ -2345,3 +2345,239 @@ async fn test_federation_servers_enforce_mtls_server_resilience_config_fail_clos
         .into_inner();
     verify_anchor_response(&anc_resp, &anc_key.verifying_key()).unwrap();
 }
+
+#[tokio::test]
+async fn commit_verdict_rejects_untrusted_or_synthetic_workload_identity_fail_closed() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[70u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[71u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[72u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-runtime:prod-enclave-v1".into(),
+        binary_sha256: vec![0x31; 32],
+        trusted_base_manifest_digest: vec![0x42; 32],
+        compiler_version: "rustc 1.85.0".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_workloads(vec![trusted_workload.clone()]);
+    assert_eq!(
+        ver_svc.trusted_workloads(),
+        Some(std::slice::from_ref(&trusted_workload))
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_100,
+        prompt: "Verify trusted workload enforcement.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote deve ser retornado");
+    verify_prepare_vote(&vote, &ver_key.verifying_key()).unwrap();
+    let commit_clock = advance_logical_clock(
+        vote.logical_clock.as_ref(),
+        Some(&coordinator_clock),
+        "commit",
+    );
+
+    // 1. Workload fora da allowlist deve ser rejeitado fail-closed com Code::FailedPrecondition.
+    let mut untrusted_cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock.clone()),
+        votes: vec![vote.clone()],
+        canonical_digest: vec![],
+        workload_identity: Some(WorkloadIdentityBinding {
+            workload_id: "arkhe-runtime:rogue-untrusted".into(),
+            binary_sha256: vec![0x99; 32],
+            trusted_base_manifest_digest: vec![0x88; 32],
+            compiler_version: "rustc 1.85.0".into(),
+        }),
+    };
+    untrusted_cert.canonical_digest = canonical_commit_certificate_digest(&untrusted_cert).to_vec();
+    let untrusted_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(untrusted_cert),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(untrusted_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        untrusted_err.message().contains("FAIL_CLOSED"),
+        "erro deve ser FAIL_CLOSED, obtido: {}",
+        untrusted_err.message()
+    );
+
+    // 2. Workload com compiler_version sintético (rustc-pkg-*) deve ser rejeitado fail-closed.
+    let mut synthetic_cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock.clone()),
+        votes: vec![vote.clone()],
+        canonical_digest: vec![],
+        workload_identity: Some(WorkloadIdentityBinding {
+            workload_id: trusted_workload.workload_id.clone(),
+            binary_sha256: trusted_workload.binary_sha256.clone(),
+            trusted_base_manifest_digest: trusted_workload.trusted_base_manifest_digest.clone(),
+            compiler_version: "rustc-pkg-0.1.0".into(),
+        }),
+    };
+    synthetic_cert.canonical_digest = canonical_commit_certificate_digest(&synthetic_cert).to_vec();
+    let synthetic_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(synthetic_cert),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(synthetic_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        synthetic_err.message().contains("FAIL_CLOSED"),
+        "erro sintético deve ser FAIL_CLOSED, obtido: {}",
+        synthetic_err.message()
+    );
+    assert!(
+        synthetic_err.message().contains("rustc-pkg-0.1.0"),
+        "erro deve citar compiler_version sintético, obtido: {}",
+        synthetic_err.message()
+    );
+
+    // 3. Workload presente na allowlist confiável deve ser aprovado com FormalVerdict assinado válido.
+    let mut trusted_cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock),
+        votes: vec![vote],
+        canonical_digest: vec![],
+        workload_identity: Some(trusted_workload),
+    };
+    trusted_cert.canonical_digest = canonical_commit_certificate_digest(&trusted_cert).to_vec();
+    let commit_resp = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(trusted_cert),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let verdict = commit_resp
+        .verdict
+        .expect("FormalVerdict deve ser retornado para workload confiável");
+    verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+    assert!(verdict.approved);
+    assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+}
