@@ -55,6 +55,7 @@ pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use invariant_gate::{AgiInvariantGate, GateError};
 pub use memory::{
     ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator, RetrievedMemory,
+    WorkingCycleReport,
 };
 pub use metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 pub use planner::{
@@ -65,7 +66,11 @@ pub use prompt_guard::{
     detect_self_replication, is_self_replicating, PromptGuard, ProvenanceSource, ProvenanceTag,
     ProvenanceTrustLevel, ScreenOutcome, RULE_SELF_REPLICATION,
 };
-pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
+pub use reflection::{
+    AsmActionGate, AsmCandidateAct, AsmStateTransitionReceipt, AsmTransitionKind,
+    LocalAsmActionGate, ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport,
+    ACTION_TYPE_STATE_TRANSITION,
+};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
 pub use trajectory_safety::{

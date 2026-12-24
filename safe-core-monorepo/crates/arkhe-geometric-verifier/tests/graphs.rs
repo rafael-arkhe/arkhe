@@ -57,14 +57,15 @@ fn turn(response: &str) -> TurnRecord {
 }
 
 fn entry(key: &str, layer: MemoryLayer, score: f32) -> MemoryEntry {
-    MemoryEntry {
-        key: key.to_string(),
-        value: format!("value for {key}"),
+    MemoryEntry::from_relevance_score(
+        key,
+        format!("value for {key}"),
         score,
         layer,
-        timestamp: Utc::now(),
-        tainted: false,
-    }
+        Utc::now(),
+        false,
+    )
+    .expect("valid test relevance score")
 }
 
 #[test]

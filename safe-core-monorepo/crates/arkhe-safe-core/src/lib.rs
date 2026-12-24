@@ -24,9 +24,10 @@ pub use canonical_receipt::{
 };
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{
-    AgentMemory, AsmCandidateAct, AsmError, AsmLifecycleState, AsmSlot, AsmTransitionKind,
-    AsmWorkingMemorySnapshot, AutonomousStateController, InMemoryAgentMemory, MemoryEntry,
-    MemoryLayer,
+    uncertainty_from_relevance, validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError,
+    AsmLifecycleState, AsmSlot, AsmTransitionKind, AsmWorkingMemorySnapshot,
+    AutonomousStateController, InMemoryAgentMemory, MemoryEntry, MemoryEntryError, MemoryLayer,
+    StateLifecycleStatus,
 };
 pub use safety::{
     verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,

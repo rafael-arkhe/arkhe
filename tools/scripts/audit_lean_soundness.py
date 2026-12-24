@@ -125,6 +125,12 @@ REQUIRED_THEOREMS: dict[str, tuple[str, ...]] = {
         "causal_attention_in_convex_envelope",
         "rmsnorm_scale_invariance",
     ),
+    "lean-llm-agi/LLM.lean": (
+        "softmax_weights_simplex",
+        "softmax_shift_invariant",
+        "causal_mask_zero_future",
+        "causal_attention_in_convex_envelope",
+    ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "envelope_breach_forces_reconciliation_required",
         "timeout_breach_cannot_commit",
@@ -159,6 +165,12 @@ REQUIRED_KERNEL_WITNESSES: dict[str, tuple[str, ...]] = {
         "InternalAttentionInvariants.internal_attention_non_simplex_counterexample",
         "InternalAttentionInvariants.internal_attention_future_leak_counterexample",
         "InternalAttentionInvariants.internal_attention_envelope_breach_counterexample",
+    ),
+    "lean-llm-agi/LLM.lean": (
+        "LLM.softmax_weights_simplex",
+        "LLM.softmax_shift_invariant",
+        "LLM.causal_mask_zero_future",
+        "LLM.causal_attention_in_convex_envelope",
     ),
     "lean-ethereum/DistributedCommitProtocol.lean": (
         "Arkhe.DistributedCommit.envelope_valid_commit_witness",

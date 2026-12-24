@@ -802,6 +802,7 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 #check @softmax_shift_invariant
 #check @causal_mask_zero_future
 #check @causal_attention_in_convex_envelope
+#check @rmsnorm_scale_invariance
 #check LLMSystem
 #check @platonic_convergence
 #check @belief_curvature
@@ -817,13 +818,12 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
   executável de um LLM real. Ativações e SGD permanecem simplificados; a atenção
   causal multi-token é formalizada aqui com composição direta em
   `AacaFormalVerification` e complementada pelos reexports de
-  `InternalAttentionInvariants` (`rmsnorm_scale_invariance`, etc.).
-  As definições numéricas são `noncomputable` (ℝ de Mathlib), logo não há `#eval`
-  (a paridade executável em ponto fixo é auditada na ponte `aaca_formal_bridge.py`).
+  `InternalAttentionInvariants` (`rmsnorm`, `rmsnorm_scale_invariance`, vetores
+  golden em ponto fixo). As definições numéricas são `noncomputable` (ℝ de
+  Mathlib), logo não há `#eval` (a paridade executável em ponto fixo é auditada
+  na ponte `aaca_formal_bridge.py`).
 
   O que ESTÁ genuinamente verificado (por `lake build`, zero `sorry`):
-    - invariantes internas de atenção (`softmax_weights_simplex`, `softmax_shift_invariant`,
-      `causal_mask_zero_future`, `causal_attention_in_convex_envelope`, `rmsnorm_scale_invariance`);
     - simetria e auto-similaridade (=1) do cosseno sobre ℝ;
     - atenção causal multi-token (`softmax_weights`, `causal_attention_forward`):
       pertinência ao simplex (`softmax_weights_simplex`), invariância a shift
@@ -831,6 +831,7 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
       posições futuras `j > i` (`causal_mask_zero_future`) e preservação do
       envelope convexo (`causal_attention_in_convex_envelope`) composta
       diretamente com `AacaFormalVerification.attention_convex_envelope_preservation`;
+    - invariantes internas e `rmsnorm_scale_invariance` em `InternalAttentionInvariants`;
     - não-negatividade da variância e da curvatura proxy; uniforme → 0;
     - convergência platónica ⇒ convergência consecutiva;
     - SGD reduz a perda (perda > 0, lr ∈ (0,1));

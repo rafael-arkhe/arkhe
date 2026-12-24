@@ -1,9 +1,11 @@
 //! Carregamento fail-closed de configuração mTLS, identidades permitidas e chaves Ed25519.
 
 use arkhe_federation_proto::{
-    apply_server_resilience, MtlsMaterials, MtlsServerResilienceConfig, DEFAULT_RPC_TIMEOUT,
+    apply_server_resilience, validate_workload_identity_binding, MtlsMaterials,
+    MtlsServerResilienceConfig, WorkloadIdentityBinding, DEFAULT_RPC_TIMEOUT,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use serde::Deserialize;
 use std::env;
 use std::fmt;
 use std::net::SocketAddr;
@@ -204,6 +206,131 @@ pub fn load_verifying_key_env(var: &str) -> Result<VerifyingKey, String> {
         .map_err(|e| format!("FAIL_CLOSED: {var} chave pública inválida: {e}"))
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkloadIdentityBindingJson {
+    workload_id: String,
+    binary_sha256: String,
+    trusted_base_manifest_digest: String,
+    compiler_version: String,
+}
+
+fn decode_non_zero_digest_hex(field: &str, raw: &str) -> Result<Vec<u8>, String> {
+    let trimmed = raw.trim();
+    let hex_part = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    if hex_part.len() != 64 {
+        return Err(format!(
+            "FAIL_CLOSED: {field} deve ter 32 bytes (64 caracteres hex), recebido {} caracteres",
+            hex_part.len()
+        ));
+    }
+    let bytes =
+        hex::decode(hex_part).map_err(|e| format!("FAIL_CLOSED: hex inválido em {field}: {e}"))?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| format!("FAIL_CLOSED: {field} deve ter exatamente 32 bytes"))?;
+    if arr == [0u8; 32] {
+        return Err(format!(
+            "FAIL_CLOSED: {field} não pode ser um digest todo-zero ([0u8; 32])"
+        ));
+    }
+    Ok(arr.to_vec())
+}
+
+/// Valida estrutura e integridade de um [`WorkloadIdentityBinding`] em produção,
+/// rejeitando `compiler_version` sintético (`rustc-pkg-*`) em modo fail-closed.
+pub fn validate_production_workload_binding<'a>(
+    kind: &'static str,
+    binding: Option<&'a WorkloadIdentityBinding>,
+) -> Result<&'a WorkloadIdentityBinding, String> {
+    let validated = validate_workload_identity_binding(kind, binding)
+        .map_err(|e| format!("FAIL_CLOSED: {e}"))?;
+    let compiler = validated.compiler_version.trim();
+    if compiler.to_ascii_lowercase().starts_with("rustc-pkg-") {
+        return Err(format!(
+            "FAIL_CLOSED: {kind} rejeita compiler_version sintético '{compiler}' em produção"
+        ));
+    }
+    Ok(validated)
+}
+
+impl WorkloadIdentityBindingJson {
+    fn into_validated_binding(self, kind: &'static str) -> Result<WorkloadIdentityBinding, String> {
+        let binding = WorkloadIdentityBinding {
+            workload_id: self.workload_id.trim().to_string(),
+            binary_sha256: decode_non_zero_digest_hex("binary_sha256", &self.binary_sha256)?,
+            trusted_base_manifest_digest: decode_non_zero_digest_hex(
+                "trusted_base_manifest_digest",
+                &self.trusted_base_manifest_digest,
+            )?,
+            compiler_version: self.compiler_version.trim().to_string(),
+        };
+        validate_production_workload_binding(kind, Some(&binding))?;
+        Ok(binding)
+    }
+}
+
+fn read_json_or_file_env(json_var: &str, file_var: &str) -> Result<String, String> {
+    let json_val = env::var(json_var).ok();
+    let file_val = env::var(file_var).ok();
+    let has_json = json_val.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has_file = file_val.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if has_json && has_file {
+        return Err(format!(
+            "FAIL_CLOSED: defina apenas {json_var} ou {file_var}, nunca ambos simultaneamente"
+        ));
+    }
+    if let Some(raw) = json_val {
+        if raw.trim().is_empty() {
+            return Err(format!("FAIL_CLOSED: {json_var} não pode ser vazio"));
+        }
+        return Ok(raw);
+    }
+    if let Some(path) = file_val {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(format!("FAIL_CLOSED: {file_var} não pode ser vazio"));
+        }
+        let content = std::fs::read_to_string(trimmed)
+            .map_err(|e| format!("FAIL_CLOSED: falha ao ler {file_var} ({trimmed}): {e}"))?;
+        if content.trim().is_empty() {
+            return Err(format!(
+                "FAIL_CLOSED: arquivo {file_var} ({trimmed}) está vazio"
+            ));
+        }
+        return Ok(content);
+    }
+    Err(format!(
+        "FAIL_CLOSED: {json_var} (ou {file_var}) é obrigatório para atestação de workload em produção"
+    ))
+}
+
+/// Carrega e valida a allowlist fechada de `trusted_workloads` a partir de
+/// `ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON` ou `ARKHE_FEDERATION_TRUSTED_WORKLOADS_FILE`
+/// em modo fail-closed.
+pub fn load_trusted_workloads_from_env() -> Result<Vec<WorkloadIdentityBinding>, String> {
+    let raw = read_json_or_file_env(
+        "ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON",
+        "ARKHE_FEDERATION_TRUSTED_WORKLOADS_FILE",
+    )?;
+    let parsed: Vec<WorkloadIdentityBindingJson> = serde_json::from_str(&raw).map_err(|e| {
+        format!("FAIL_CLOSED: JSON inválido em ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON: {e}")
+    })?;
+    if parsed.is_empty() {
+        return Err(
+            "FAIL_CLOSED: ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON deve conter ao menos um workload confiável"
+                .into(),
+        );
+    }
+    parsed
+        .into_iter()
+        .map(|entry| entry.into_validated_binding("ServiceRuntimeConfig.trusted_workloads"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +455,116 @@ mod tests {
         for v in vars {
             env::remove_var(v);
         }
+    }
+
+    static TRUSTED_WORKLOADS_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn clear_trusted_workloads_env() {
+        env::remove_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON");
+        env::remove_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_FILE");
+    }
+
+    #[test]
+    fn load_trusted_workloads_from_env_parses_json_and_file() {
+        let _guard = TRUSTED_WORKLOADS_ENV_LOCK
+            .lock()
+            .expect("trusted workloads env lock");
+        clear_trusted_workloads_env();
+
+        let valid_json = format!(
+            r#"[{{"workload_id":"arkhe-runtime:prod","binary_sha256":"{}","trusted_base_manifest_digest":"0x{}","compiler_version":"rustc 1.85.0"}}]"#,
+            "11".repeat(32),
+            "22".repeat(32),
+        );
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON", &valid_json);
+        let loaded = load_trusted_workloads_from_env().expect("JSON válido deve carregar");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].workload_id, "arkhe-runtime:prod");
+        assert_eq!(loaded[0].binary_sha256, vec![0x11; 32]);
+        assert_eq!(loaded[0].trusted_base_manifest_digest, vec![0x22; 32]);
+        assert_eq!(loaded[0].compiler_version, "rustc 1.85.0");
+
+        clear_trusted_workloads_env();
+        let path = env::temp_dir().join(format!(
+            "arkhe-trusted-workloads-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&path, &valid_json).expect("write temp trusted workloads");
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_FILE", &path);
+        let loaded_file = load_trusted_workloads_from_env().expect("arquivo válido deve carregar");
+        let _ = std::fs::remove_file(&path);
+        clear_trusted_workloads_env();
+        assert_eq!(loaded_file, loaded);
+    }
+
+    #[test]
+    fn load_trusted_workloads_from_env_fails_closed_on_invalid_inputs() {
+        let _guard = TRUSTED_WORKLOADS_ENV_LOCK
+            .lock()
+            .expect("trusted workloads env lock");
+        clear_trusted_workloads_env();
+
+        // Ausente
+        let err_missing = load_trusted_workloads_from_env().unwrap_err();
+        assert!(err_missing.contains("FAIL_CLOSED:"));
+
+        // Ambos definidos simultaneamente
+        let valid_json = format!(
+            r#"[{{"workload_id":"arkhe-runtime:prod","binary_sha256":"{}","trusted_base_manifest_digest":"{}","compiler_version":"rustc 1.85.0"}}]"#,
+            "11".repeat(32),
+            "22".repeat(32),
+        );
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON", &valid_json);
+        env::set_var(
+            "ARKHE_FEDERATION_TRUSTED_WORKLOADS_FILE",
+            "/tmp/unused.json",
+        );
+        let err_both = load_trusted_workloads_from_env().unwrap_err();
+        assert!(err_both.contains("FAIL_CLOSED:"));
+        clear_trusted_workloads_env();
+
+        // Lista vazia
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON", "[]");
+        assert!(load_trusted_workloads_from_env()
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Campo desconhecido (deny_unknown_fields)
+        let unknown_field_json = format!(
+            r#"[{{"workload_id":"arkhe-runtime:prod","binary_sha256":"{}","trusted_base_manifest_digest":"{}","compiler_version":"rustc 1.85.0","extra":true}}]"#,
+            "11".repeat(32),
+            "22".repeat(32),
+        );
+        env::set_var(
+            "ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON",
+            &unknown_field_json,
+        );
+        assert!(load_trusted_workloads_from_env()
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Digest todo-zero
+        let zero_digest_json = format!(
+            r#"[{{"workload_id":"arkhe-runtime:prod","binary_sha256":"{}","trusted_base_manifest_digest":"{}","compiler_version":"rustc 1.85.0"}}]"#,
+            "00".repeat(32),
+            "22".repeat(32),
+        );
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON", &zero_digest_json);
+        assert!(load_trusted_workloads_from_env()
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // compiler_version sintético rustc-pkg-*
+        let synthetic_json = format!(
+            r#"[{{"workload_id":"arkhe-runtime:prod","binary_sha256":"{}","trusted_base_manifest_digest":"{}","compiler_version":"rustc-pkg-0.1.0"}}]"#,
+            "11".repeat(32),
+            "22".repeat(32),
+        );
+        env::set_var("ARKHE_FEDERATION_TRUSTED_WORKLOADS_JSON", &synthetic_json);
+        let err_synth = load_trusted_workloads_from_env().unwrap_err();
+        assert!(err_synth.contains("FAIL_CLOSED:"));
+        assert!(err_synth.contains("rustc-pkg-0.1.0"));
+
+        clear_trusted_workloads_env();
     }
 }
