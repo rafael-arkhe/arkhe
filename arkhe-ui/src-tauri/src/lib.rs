@@ -193,7 +193,6 @@ fn detect_pickle_magic_or_opcodes(head: &[u8]) -> Option<&'static str> {
     if head.is_empty() {
         return None;
     }
-
     // Protocolos 2–5 começam com opcode PROTO (0x80) seguido da versão 2..=5.
     if head.len() >= 2 && head[0] == 0x80 && (2..=5).contains(&head[1]) {
         let looks_like_safetensors =
@@ -260,21 +259,23 @@ pub fn reject_unsafe_pickle_artifact(path: &Path) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut file = std::fs::File::open(path).map_err(|err| {
+    let file = std::fs::File::open(path).map_err(|err| {
         format!(
             "[{}] não foi possível inspecionar {display_name}: {err}",
             classify_io_error_code(&err)
         )
     })?;
-    let mut head = [0u8; PICKLE_HEAD_BYTES_LIMIT];
-    let bytes_read = file.read(&mut head).map_err(|err| {
-        format!(
-            "[{}] não foi possível inspecionar {display_name}: {err}",
-            classify_io_error_code(&err)
-        )
-    })?;
+    let mut head = Vec::with_capacity(PICKLE_HEAD_BYTES_LIMIT);
+    file.take(PICKLE_HEAD_BYTES_LIMIT as u64)
+        .read_to_end(&mut head)
+        .map_err(|err| {
+            format!(
+                "[{}] não foi possível inspecionar {display_name}: {err}",
+                classify_io_error_code(&err)
+            )
+        })?;
 
-    if let Some(reason) = detect_pickle_magic_or_opcodes(&head[..bytes_read]) {
+    if let Some(reason) = detect_pickle_magic_or_opcodes(&head) {
         return Err(format!(
             "[{ARKHE_UNSAFE_MODEL_FORMAT}] formato pickle não permitido em {display_name}: assinatura detectada ({reason})"
         ));
@@ -326,6 +327,7 @@ impl ApprovedModelRegistry {
     /// registra um identificador opaco para uso exclusivo nesta sessão.
     pub fn approve_path(&self, path: impl AsRef<Path>) -> Result<ModelSelection, String> {
         let input = path.as_ref();
+        reject_unsafe_pickle_artifact(input)?;
         let display_fallback = input
             .file_name()
             .and_then(|name| name.to_str())
@@ -1189,10 +1191,12 @@ mod tests {
         let casos: &[(&str, &[u8])] = &[
             ("modelo.pkl", b"GGUF-fake"),
             ("modelo.pickle", b"GGUF-fake"),
+            ("modelo.PKL", b"GGUF-fake"),
             ("checkpoint.PICKLE", b"GGUF-fake"),
             ("modelo.pkl.gguf", b"GGUF-fake"),
             ("modelo.pickle.bin", b"GGUF-fake"),
             ("disfarcado-proto2.gguf", b"\x80\x02}q\x00."),
+            ("disfarcado-proto3.gguf", b"\x80\x03}q\x00."),
             (
                 "disfarcado-proto4.gguf",
                 b"\x80\x04\x95\x05\x00\x00\x00\x00\x00\x00\x00}\x94.",

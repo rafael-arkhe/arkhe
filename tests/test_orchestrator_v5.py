@@ -838,4 +838,5 @@ def test_load_model_rejects_pickle_fail_closed(monkeypatch, tmp_path):
         res = o.load_model(str(artifact), model_sha256=digest)
         assert res["status"] == "ERROR", f"{filename} deveria falhar fechado"
         assert res["reason"] == "unsafe_pickle_format", f"motivo inesperado para {filename}: {res}"
+        assert "FAIL_CLOSED:" in res["error"], f"erro inesperado para {filename}: {res}"
         assert opened == [], f"{filename} não deveria abrir GGUF"
