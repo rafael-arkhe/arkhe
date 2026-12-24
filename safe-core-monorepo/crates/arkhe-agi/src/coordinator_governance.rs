@@ -220,6 +220,48 @@ where
         *self.ring3_level.read().await
     }
 
+    /// Verifica se o estado atual do RING 3 permite execução (`L0–L3`).
+    ///
+    /// Em `Ring3Level::L4` ou `Ring3Level::L5`, falha fechado com
+    /// [`ArkheError::PermissionDenied`] citando o nível ativo e o caminho canônico
+    /// `L4 -> RING 6 (R1–R7)` / `L5 absorvente`.
+    pub async fn ensure_ring3_execution_allowed(&self) -> ArkheResult<()> {
+        let level = self.ring3_level().await;
+        if level >= Ring3Level::L4 {
+            let detail = match level {
+                Ring3Level::L5 => {
+                    "estado L5 absorvente — exige isolamento/intervenção externa via RING 6 (R1–R7)"
+                }
+                _ => "encaminhamento obrigatório pelo caminho canônico L4 -> RING 6 (R1–R7)",
+            };
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: execução bloqueada pelo RING 3 em nível {level:?} ({detail})"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Atualiza o nível do RING 3 de forma falível, preservando [`Ring3Level::L5`]
+    /// como estado absorvente e rejeitando rebaixamentos ou saltos de etapa fora de
+    /// [`Self::downgrade_ring3_after_reconciliation`].
+    pub async fn try_set_ring3_level(&self, level: Ring3Level) -> ArkheResult<Ring3Level> {
+        let mut current = self.ring3_level.write().await;
+        if *current == Ring3Level::L5 && level < Ring3Level::L5 {
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: não é permitido rebaixar RING 3 de {:?} para {level:?} (L5 absorvente; exige intervenção externa via RING 6 (R1–R7))",
+                *current
+            )));
+        }
+        if level < *current {
+            return Err(ArkheError::PermissionDenied(format!(
+                "FAIL_CLOSED: transição de rebaixamento RING 3 de {:?} para {level:?} rejeitada fora de downgrade_ring3_after_reconciliation()",
+                *current
+            )));
+        }
+        *current = level;
+        Ok(*current)
+    }
+
     /// Atualiza explicitamente o nível do RING 3 para testes ou transição controlada
     /// pós-reconciliação.
     pub async fn set_ring3_level(&self, level: Ring3Level) {

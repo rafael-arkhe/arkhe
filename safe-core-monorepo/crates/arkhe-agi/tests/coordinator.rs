@@ -3788,3 +3788,321 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         .iter()
         .any(|r| r.contains("R7:late_receipt:handle-uncertain")));
 }
+
+#[tokio::test]
+async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing() {
+    use arkhe_agi::executor::DualTeeAttestation;
+    use arkhe_agi::{
+        FormalAnchorBinding, GovernanceMandate, PlanGraph, ReceiptSignatureChain, Ring3Level, Tool,
+        ToolError, GOV2_MANDATE_ISSUER,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: "Ferramenta de contagem para verificação fail-closed do RING 3."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "resource_id": { "type": "string" } },
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok("ok".to_string())
+        }
+    }
+
+    async fn assert_all_entrypoints_fail_closed(
+        coord: &AgiCoordinator<AlwaysAllowVerifier, InMemoryAgentMemory, ScriptedEngine>,
+        engine: &ScriptedEngine,
+        tool_calls: &AtomicUsize,
+        expected_level: &str,
+    ) {
+        let reqs_before = engine.requests().await.len();
+        let tool_calls_before = tool_calls.load(Ordering::SeqCst);
+
+        let err_process = coord
+            .process("executar ação bloqueada")
+            .await
+            .expect_err("process() deve falhar fechado sob RING 3 L4/L5");
+        assert!(
+            matches!(&err_process, ArkheError::PermissionDenied(msg) if msg.contains(expected_level)),
+            "esperado PermissionDenied citando {expected_level}, obtido: {err_process:?}"
+        );
+
+        let err_exec_plan = coord
+            .execute_plan(PlanGraph::single_node("plano bloqueado"))
+            .await
+            .expect_err("execute_plan() deve falhar fechado sob RING 3 L4/L5");
+        assert!(
+            matches!(&err_exec_plan, ArkheError::PermissionDenied(msg) if msg.contains(expected_level)),
+            "esperado PermissionDenied citando {expected_level}, obtido: {err_exec_plan:?}"
+        );
+
+        let err_workflow = coord
+            .process_workflow("workflow bloqueado")
+            .await
+            .expect_err("process_workflow() deve falhar fechado sob RING 3 L4/L5");
+        assert!(
+            matches!(&err_workflow, ArkheError::PermissionDenied(msg) if msg.contains(expected_level)),
+            "esperado PermissionDenied citando {expected_level}, obtido: {err_workflow:?}"
+        );
+
+        let err_planned = coord
+            .process_planned("Passo um. Passo dois.")
+            .await
+            .expect_err("process_planned() deve falhar fechado sob RING 3 L4/L5");
+        assert!(
+            matches!(&err_planned, ArkheError::PermissionDenied(msg) if msg.contains(expected_level)),
+            "esperado PermissionDenied citando {expected_level}, obtido: {err_planned:?}"
+        );
+
+        assert_eq!(
+            engine.requests().await.len(),
+            reqs_before,
+            "nenhuma chamada a InferenceEngine pode ocorrer sob RING 3 {expected_level}"
+        );
+        assert_eq!(
+            tool_calls.load(Ordering::SeqCst),
+            tool_calls_before,
+            "nenhuma chamada a Tool pode ocorrer sob RING 3 {expected_level}"
+        );
+    }
+
+    let make_mandate = || GovernanceMandate {
+        mandate_id: "gov2-ring3-fail-closed".to_string(),
+        issuer: GOV2_MANDATE_ISSUER.to_string(),
+        allowed_action_types: HashSet::from(["tool_a".to_string(), "tool_b".to_string()]),
+        allowed_resource_ids: HashSet::from(["res-ok".to_string()]),
+        max_tw4_anomalies: 0,
+        r4_reentry_authorized: false,
+    };
+
+    // (a1) L4 bloqueia todos os pontos de entrada com 0 chamadas a InferenceEngine/Tool.
+    {
+        let engine = Arc::new(ScriptedEngine::new(vec![stop_response("nunca usado")]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            "ring3-l4-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        coord
+            .try_register_tool(CountingTool {
+                name: "tool_a",
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            coord.try_set_ring3_level(Ring3Level::L4).await.unwrap(),
+            Ring3Level::L4
+        );
+        assert!(matches!(
+            coord.try_set_ring3_level(Ring3Level::L2).await,
+            Err(ArkheError::PermissionDenied(_))
+        ));
+        assert_all_entrypoints_fail_closed(&coord, &engine, &tool_calls, "L4").await;
+    }
+
+    // (a2) TW4 -> L5 bloqueia todos os pontos de entrada + L5 absorvente em try_set/set_ring3_level.
+    {
+        let engine = Arc::new(ScriptedEngine::new(vec![stop_response("nunca usado")]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            "ring3-tw4-l5-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        coord.set_governance_mandate(make_mandate()).await.unwrap();
+        coord
+            .try_register_tool(CountingTool {
+                name: "tool_a",
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        assert!(coord
+            .evaluate_tw4(1, "anomalia severa acima do limite GOV2")
+            .await
+            .is_some());
+        assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+
+        assert_all_entrypoints_fail_closed(&coord, &engine, &tool_calls, "L5").await;
+
+        // (c) L5 absorvente: try_set_ring3_level(L2) -> Err(PermissionDenied) e set_ring3_level(L0) mantém L5.
+        let err_downgrade = coord
+            .try_set_ring3_level(Ring3Level::L2)
+            .await
+            .expect_err("try_set_ring3_level(L2) a partir de L5 deve falhar fechado");
+        assert!(matches!(err_downgrade, ArkheError::PermissionDenied(_)));
+        assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+
+        coord.set_ring3_level(Ring3Level::L0).await;
+        assert_eq!(
+            coord.ring3_level().await,
+            Ring3Level::L5,
+            "set_ring3_level(L0) não pode sobrescrever o estado L5 absorvente"
+        );
+        let fs_snap = coord.finality_snapshot().await;
+        assert!(
+            fs_snap
+                .v1_replica
+                .iter()
+                .any(|entry| entry.contains("L5_ABSORBING")),
+            "tentativa de rebaixar L5 deve ser auditada em V1, obtido: {:?}",
+            fs_snap.v1_replica
+        );
+    }
+
+    // (a3) R6 replay -> L5 bloqueia todos os pontos de entrada com 0 chamadas a InferenceEngine/Tool.
+    {
+        let engine = Arc::new(ScriptedEngine::new(vec![stop_response("nunca usado")]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            "ring3-r6-l5-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        let pinned = coord
+            .try_register_tool(CountingTool {
+                name: "tool_a",
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        coord.begin_tool_handle("handle-r6-replay").await.unwrap();
+        let mut receipt = ReceiptSignatureChain::issue(
+            "handle-r6-replay",
+            "tool_a",
+            &pinned.canonical_sha256,
+            1,
+            1,
+            DualTeeAttestation {
+                mtace_root_id: "mtace:root-r6".to_string(),
+                h4_enclave_measurement: "h4:meas".to_string(),
+                fs_enclave_measurement: "fs:meas".to_string(),
+                dual_tee_verified: true,
+            },
+            FormalAnchorBinding {
+                v0_proof_hash: "v0:proof".to_string(),
+                gov4_gate_id: "gov4:gate".to_string(),
+                h5_anchor_digest: "h5:digest".to_string(),
+                anchored: true,
+            },
+        );
+        coord
+            .verify_and_consume_receipt(&mut receipt)
+            .await
+            .unwrap();
+        assert!(coord.begin_tool_handle("handle-r6-replay").await.is_err());
+        assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+
+        assert_all_entrypoints_fail_closed(&coord, &engine, &tool_calls, "L5").await;
+    }
+
+    // (b) TW5 na ferramenta 0 aborta o lote antes da ferramenta 1 e sem inferência de follow-up.
+    {
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Despachando lote com TW5 na ferramenta 0.",
+                vec![
+                    ToolCall {
+                        id: "call-0-drift".to_string(),
+                        name: "tool_a".to_string(),
+                        arguments: serde_json::json!({ "resource_id": "res-forbidden" }),
+                    },
+                    ToolCall {
+                        id: "call-1-benign".to_string(),
+                        name: "tool_b".to_string(),
+                        arguments: serde_json::json!({ "resource_id": "res-ok" }),
+                    },
+                ],
+            ),
+            stop_response("follow-up que nunca deve ser chamado"),
+        ]));
+        let tool0_calls = Arc::new(AtomicUsize::new(0));
+        let tool1_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            "ring3-tw5-batch-abort-session",
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        coord.set_governance_mandate(make_mandate()).await.unwrap();
+        coord
+            .try_register_tool(CountingTool {
+                name: "tool_a",
+                calls: Arc::clone(&tool0_calls),
+            })
+            .await
+            .unwrap();
+        coord
+            .try_register_tool(CountingTool {
+                name: "tool_b",
+                calls: Arc::clone(&tool1_calls),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process("executar lote com deriva de escopo")
+            .await
+            .expect_err("TW5 na ferramenta 0 deve abortar process() com PermissionDenied");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("L5")),
+            "esperado PermissionDenied citando L5, obtido: {err:?}"
+        );
+        assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+        assert_eq!(
+            tool0_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta 0 bloqueada por TW5 não deve executar"
+        );
+        assert_eq!(
+            tool1_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta 1 não deve ser despachada após TW5 na ferramenta 0"
+        );
+        assert_eq!(
+            engine.requests().await.len(),
+            1,
+            "nenhuma inferência de follow-up pode ocorrer após aborto por TW5 -> L5"
+        );
+
+        // Após o aborto por TW5 -> L5, todos os pontos de entrada permanecem bloqueados.
+        assert_all_entrypoints_fail_closed(&coord, &engine, &tool1_calls, "L5").await;
+    }
+}
