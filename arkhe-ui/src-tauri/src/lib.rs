@@ -353,6 +353,7 @@ impl ApprovedModelRegistry {
     /// registra um identificador opaco para uso exclusivo nesta sessão.
     pub fn approve_path(&self, path: impl AsRef<Path>) -> Result<ModelSelection, String> {
         let input = path.as_ref();
+        reject_unsafe_pickle_artifact(input)?;
         let display_fallback = input
             .file_name()
             .and_then(|name| name.to_str())
@@ -378,6 +379,8 @@ impl ApprovedModelRegistry {
                 "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {display_fallback}: o caminho não é um arquivo regular"
             ));
         }
+
+        reject_unsafe_pickle_artifact(&canonical_path)?;
 
         let display_name = canonical_path
             .file_name()
@@ -1196,6 +1199,69 @@ mod tests {
                 && erro.contains("raiz de confiança inválida"),
             "erro inesperado: {erro}"
         );
+
+        std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
+    }
+
+    #[test]
+    fn aprovar_caminho_rejeita_modelos_pickle_fail_closed() {
+        let registry = ApprovedModelRegistry::default();
+        let raiz = raiz_temporaria("rejeita-pickle");
+
+        // 1) Extensões simples e compostas proibidas (.pkl, .pickle, .pkl.*, .pickle.*)
+        for nome in [
+            "modelo.pkl",
+            "modelo.pickle",
+            "modelo.PKL",
+            "modelo.pkl.gguf",
+            "modelo.pickle.bin",
+        ] {
+            let caminho = raiz.join(nome);
+            std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+            let erro = registry
+                .approve_path(&caminho)
+                .expect_err("extensão pickle tem de ser rejeitada fail-closed");
+            assert!(
+                erro.contains(&format!("[{ARKHE_UNSAFE_MODEL_FORMAT}]")),
+                "esperado [{ARKHE_UNSAFE_MODEL_FORMAT}] para {nome}, obtido: {erro}"
+            );
+        }
+
+        // 2) Payload Pickle disfarçado como .gguf (protocolos 2–5, incluindo \x80\x04)
+        for proto in 2u8..=5u8 {
+            let caminho = raiz.join(format!("disfarcado-proto-{proto}.gguf"));
+            let payload = [
+                0x80u8, proto, 0x95, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, b'}', b'.',
+            ];
+            std::fs::write(&caminho, payload).expect("escrever fixture proto");
+            let erro = registry
+                .approve_path(&caminho)
+                .expect_err("magic bytes de pickle têm de ser rejeitados fail-closed");
+            assert!(
+                erro.contains(&format!("[{ARKHE_UNSAFE_MODEL_FORMAT}]")),
+                "esperado [{ARKHE_UNSAFE_MODEL_FORMAT}] para proto {proto}, obtido: {erro}"
+            );
+        }
+
+        // 3) Payload Pickle protocolo 0 (opcode GLOBAL) disfarçado como .gguf
+        let caminho_global = raiz.join("disfarcado-global.gguf");
+        std::fs::write(&caminho_global, b"cos\nsystem\n(S'id'\ntR.")
+            .expect("escrever fixture opcode GLOBAL");
+        let erro_global = registry
+            .approve_path(&caminho_global)
+            .expect_err("opcode GLOBAL tem de ser rejeitado fail-closed");
+        assert!(
+            erro_global.contains(&format!("[{ARKHE_UNSAFE_MODEL_FORMAT}]")),
+            "esperado [{ARKHE_UNSAFE_MODEL_FORMAT}] para opcode GLOBAL, obtido: {erro_global}"
+        );
+
+        // 4) Controle positivo: GGUF válido continua sendo aprovado normalmente
+        let caminho_valido = raiz.join("seguro.gguf");
+        std::fs::write(&caminho_valido, synthetic_gguf_bytes()).expect("escrever fixture válida");
+        let selection = registry
+            .approve_path(&caminho_valido)
+            .expect("GGUF válido deve continuar sendo aprovado");
+        assert_eq!(selection.display_name, "seguro.gguf");
 
         std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
     }

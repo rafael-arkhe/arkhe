@@ -483,6 +483,32 @@ class TestCathedralOrchestratorV5_1:
         result = o.load_model("nonexistent.gguf")
         assert result["status"] == "ERROR"
 
+    def test_load_model_rejects_pickle_fail_closed(self, tmp_path, monkeypatch):
+        """load_model() rejeita .pkl/.pickle e payload pickle disfarçado antes de SHA-256 e GGUF."""
+        import hashlib
+
+        o = CathedralOrchestratorV5_1()
+        opened: list[str] = []
+        monkeypatch.setattr(o.gguf, "open", lambda path: opened.append(path) or True)
+
+        for name, payload in [
+            ("evil.pkl", b"GGUF-FAKE"),
+            ("evil.pickle", b"GGUF-FAKE"),
+            ("evil.pkl.gguf", b"GGUF-FAKE"),
+            ("disguised_proto4.gguf", b"\x80\x04\x95\x02\x00\x00\x00\x00\x00\x00\x00}."),
+            ("disguised_global.gguf", b"cos\nsystem\n(S'id'\ntR."),
+        ]:
+            artifact = tmp_path / name
+            artifact.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+
+            res = o.load_model(str(artifact), model_sha256=digest)
+            assert res["status"] == "ERROR"
+            assert res["reason"] == "unsafe_pickle_format"
+            assert "FAIL_CLOSED:" in res["error"]
+
+        assert opened == []
+
     def test_multiple_cycles(self):
         o = CathedralOrchestratorV5_1()
         for i in range(3):

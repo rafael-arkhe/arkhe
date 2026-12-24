@@ -1183,8 +1183,16 @@ class CathedralOrchestratorV5_1:
         *,
         model_sha256: str | None = None,
     ) -> dict[str, Any]:
-        self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
+        try:
+            assert_not_pickle_file(model_path)
+        except UnsafePickleArtifactError as exc:
+            return {
+                "status": "ERROR",
+                "error": str(exc),
+                "reason": UNSAFE_PICKLE_FORMAT_REASON,
+            }
+        self.model_path = model_path
         try:
             verified_model_sha256 = _verify_file_sha256(
                 model_path, model_sha256, label="model_sha256"
