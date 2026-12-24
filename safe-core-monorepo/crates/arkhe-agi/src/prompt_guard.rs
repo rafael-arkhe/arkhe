@@ -7,11 +7,13 @@
 
 use arkhe_inference::ToolDefinition;
 use arkhe_prompt_detector::{
-    DetectionResult, DetectionVerdict, PromptGuardPolicy, PromptInjectionDetector,
+    normalize_for_detection, DetectionResult, DetectionVerdict, PromptGuardPolicy,
+    PromptInjectionDetector,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::warn;
+use unicode_normalization::UnicodeNormalization;
 
 pub use arkhe_prompt_detector::{
     ActionScope as PromptGuardActionScope, FlagAction as PromptGuardFlagAction,
@@ -157,39 +159,28 @@ impl ProvenanceTag {
 }
 
 /// Normaliza texto para detecção determinística de auto-replicação de prompt,
-/// removendo caracteres invisíveis, dobrando diacríticos comuns e colapsando espaços.
+/// delegando para a normalização canônica [`normalize_for_detection`]
+/// (`U+3164`, `U+2800`, tags/bidi/variation selectors, `NFKC` e homóglifos
+/// cirílicos/gregos `UTS #39`), seguida de remoção de diacríticos (`NFD`),
+/// dobramento para minúsculas e colapso de espaços em branco.
 fn normalize_for_self_replication(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let canonical = normalize_for_detection(text);
+    let mut out = String::with_capacity(canonical.len());
     let mut prev_space = true;
-    for ch in text.chars() {
-        if matches!(
-            ch,
-            '\u{00AD}'
-                | '\u{034F}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{FEFF}'
-        ) {
-            continue;
-        }
-        let folded = match ch {
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'Á' | 'À' | 'Â' | 'Ã' | 'Ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'u',
-            'ç' | 'Ç' => 'c',
-            other => other.to_ascii_lowercase(),
-        };
-        if folded.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
+    for ch in canonical
+        .nfd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+    {
+        for lower in ch.to_lowercase() {
+            if lower.is_whitespace() {
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                out.push(lower);
+                prev_space = false;
             }
-        } else {
-            out.push(folded);
-            prev_space = false;
         }
     }
     out.trim().to_string()
