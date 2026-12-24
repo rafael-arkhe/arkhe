@@ -41,7 +41,7 @@ pub use coordinator::{
     AgiCoordinator, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
     GOV2_MANDATE_ISSUER,
 };
-pub use executor::{Tool, ToolError, ToolRegistry};
+pub use executor::{AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry};
 pub use finality::{
     canonical_tool_definition_sha256, DualTeeAttestation as ExecutorDualTeeAttestation,
     FinalitySubstrate, FormalAnchorBinding, GateSignature, GateStage, HandleLifecycleState,
