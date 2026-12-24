@@ -31,7 +31,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { downloadTextFile } from './browser-io';
+import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { getOvbDiagnosticDocsUrl } from './docs-links';
 import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { OvbMetadataCard } from './OvbMetadataCard';
@@ -242,17 +242,8 @@ export function OvbAuditConsole({
         );
       };
 
-      if (
-        typeof navigator === 'undefined' ||
-        typeof navigator.clipboard?.writeText !== 'function'
-      ) {
-        handleCopyFailure();
-        return;
-      }
-
-      try {
-        await navigator.clipboard.writeText(value);
-      } catch {
+      const copied = await copyToClipboardSafe(value);
+      if (!copied) {
         handleCopyFailure();
         return;
       }

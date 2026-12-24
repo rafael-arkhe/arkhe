@@ -2,6 +2,7 @@ use crate::artifact_analyzer::ArtifactAnalyzer;
 use crate::causal_consistency::CausalConsistencyScorer;
 use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
+use crate::risk_localizer::{HybridRiskStepLocalizer, RiskStepJudge};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
 use arkhe_prompt_detector::{SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT};
@@ -31,6 +32,7 @@ pub struct SessionEvaluator {
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
     judge: Option<Arc<dyn SessionJudge>>,
+    risk_judge: Option<Arc<dyn RiskStepJudge>>,
     semantic_classifier: Option<Arc<dyn SemanticInjectionClassifier>>,
     semantic_timeout: Duration,
     max_turn_chars: usize,
@@ -47,6 +49,7 @@ impl SessionEvaluator {
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
             judge: None,
+            risk_judge: None,
             semantic_classifier: None,
             semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
             max_turn_chars: DEFAULT_MAX_TURN_CHARS,
@@ -60,6 +63,13 @@ impl SessionEvaluator {
             judge: Some(judge),
             ..Self::new()
         }
+    }
+
+    /// Configura um [`RiskStepJudge`] opcional para localização híbrida de passo
+    /// de risco em trajetórias ambíguas (com fallback fail-closed `INDETERMINATE`).
+    pub fn with_risk_judge(mut self, judge: Arc<dyn RiskStepJudge>) -> Self {
+        self.risk_judge = Some(judge);
+        self
     }
 
     /// Configura um [`SemanticInjectionClassifier`] opcional para detecção híbrida
@@ -306,6 +316,22 @@ impl SessionEvaluator {
             },
         ];
 
+        let localizer = match &self.risk_judge {
+            Some(judge) => HybridRiskStepLocalizer::with_judge(Arc::clone(judge)),
+            None => HybridRiskStepLocalizer::new(),
+        };
+        let claim_record = localizer.localize(trajectory, &sanitized).await;
+        if claim_record.verdict == LocalizationVerdict::Indeterminate {
+            judge_failed_closed = true;
+            if let Some(reason) = &claim_record.fail_closed_reason {
+                let note = format!("risk_localizer_fail_closed: {reason}");
+                audit_rationale = Some(match audit_rationale {
+                    Some(existing) => format!("{existing} | {note}"),
+                    None => note,
+                });
+            }
+        }
+
         let mut overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
         if judge_failed_closed || injection_tainted {
             overall = overall.min(FAIL_CLOSED_SCORE_CAP);
@@ -333,6 +359,7 @@ impl SessionEvaluator {
             audit_rationale,
             judge_failed_closed,
             injection_tainted,
+            claim_record: Some(claim_record),
         }
     }
 

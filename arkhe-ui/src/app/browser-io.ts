@@ -46,19 +46,39 @@ export function downloadTextFile(
   }
 }
 
+/** Resultado discriminado da tentativa de cópia para a área de transferência. */
+export type ClipboardCopyResult =
+  | { ok: true }
+  | { ok: false; reason: 'unavailable'; error: Error }
+  | { ok: false; reason: 'error'; error: unknown };
+
+/**
+ * Copia texto para a área de transferência com guarda de disponibilidade
+ * (`navigator.clipboard.writeText`) e resultado discriminado contendo o erro
+ * controlado quando a API estiver indisponível ou a escrita falhar.
+ */
+export async function copyToClipboardResult(text: string): Promise<ClipboardCopyResult> {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+    return {
+      ok: false,
+      reason: 'unavailable',
+      error: new Error('Área de transferência indisponível neste navegador.'),
+    };
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, reason: 'error', error };
+  }
+}
+
 /**
  * Copia texto para a área de transferência com guarda de disponibilidade
  * (`navigator.clipboard.writeText`) e tratamento de erro controlado.
  * Retorna `true` quando a cópia é concluída e `false` caso contrário.
  */
 export async function copyToClipboardSafe(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
-    return false;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
+  const result = await copyToClipboardResult(text);
+  return result.ok;
 }

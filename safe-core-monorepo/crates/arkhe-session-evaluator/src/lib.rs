@@ -13,6 +13,8 @@ pub mod contradiction;
 pub mod evaluator;
 /// Module `judge`.
 pub mod judge;
+/// Module `risk_localizer`.
+pub mod risk_localizer;
 /// Module `types`.
 pub mod types;
 /// Module `validation_detector`.
@@ -23,5 +25,8 @@ pub use evaluator::{SessionEvaluator, DEFAULT_MAX_CAUSAL_UPLIFT};
 pub use judge::{
     parse_judge_verdict, InferenceSessionJudge, JudgeConfig, JudgeError, JudgeVerdict,
     SanitizedArtifact, SanitizedTrajectory, SanitizedTurn, SessionJudge, FAIL_CLOSED_SCORE_CAP,
+};
+pub use risk_localizer::{
+    parse_risk_step_judge_output, HybridRiskStepLocalizer, RiskStepJudge, RiskStepJudgeOutput,
 };
 pub use types::*;
