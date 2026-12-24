@@ -6,8 +6,10 @@
 //! testable, swappable, and free of circular dependencies.
 
 pub use crate::coordinator_governance::{
-    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, GovernanceMandate, TripwireEvent,
-    TripwireKind, TripwireSeverity, GOV2_MANDATE_ISSUER,
+    classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
+    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass,
+    CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
+    DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
@@ -63,6 +65,9 @@ pub struct AgiConfig {
     /// Política `GOV1` de DLP de saída, detecção de canários e anti-exfiltração Markdown
     /// compartilhada entre `G3` (`NoSecretOrExfilPayload`) e `G5` (`ToolRegistry`).
     pub egress_dlp: crate::compliance::EgressDlpPolicy,
+    /// Orçamento cumulativo por sessão para ações somente-leitura com cautela verbalizada
+    /// antes do bloqueio fail-closed (`HOLD`/`V1`).
+    pub caution_readonly_budget: u32,
 }
 
 impl Default for AgiConfig {
@@ -76,6 +81,7 @@ impl Default for AgiConfig {
             store_eval_feedback: false,
             prompt_guard: PromptGuardPolicy::default(),
             egress_dlp: crate::compliance::EgressDlpPolicy::default(),
+            caution_readonly_budget: DEFAULT_CAUTION_READONLY_BUDGET,
         }
     }
 }
@@ -120,8 +126,12 @@ where
     pub(crate) ring3_level: tokio::sync::RwLock<Ring3Level>,
     /// Mandato externo vigente emitido por `GOV2` para `TW4`/`TW5`.
     pub(crate) gov2_mandate: tokio::sync::RwLock<Option<GovernanceMandate>>,
-    /// Trilha de auditoria `TRIP` (`TW1–TW5 -> V1`).
+    /// Trilha de auditoria `TRIP` (`TW1–TW5`, `CautionWithoutStop -> V1`).
     pub(crate) tripwire_log: tokio::sync::RwLock<Vec<TripwireEvent>>,
+    /// Orçamento cumulativo restante do detector `caution-without-stop` por `session_id`.
+    pub(crate) caution_budgets: tokio::sync::RwLock<std::collections::HashMap<String, u32>>,
+    /// Eventos estruturados do detector `caution-without-stop`.
+    pub(crate) caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
     /// Substrato de finalidade `FS` (`H5 <-> FS` + `FS -> V1` + dual-epoch).
     pub(crate) finality_substrate: tokio::sync::RwLock<FinalitySubstrate>,
 }
@@ -270,6 +280,8 @@ where
             ring3_level: tokio::sync::RwLock::new(Ring3Level::L0),
             gov2_mandate: tokio::sync::RwLock::new(None),
             tripwire_log: tokio::sync::RwLock::new(Vec::new()),
+            caution_budgets: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            caution_events: tokio::sync::RwLock::new(Vec::new()),
             finality_substrate: tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)),
         }
     }
@@ -427,6 +439,28 @@ where
             let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
+                if let Some(caution_event) = self
+                    .evaluate_caution_without_stop_for_tool(
+                        &session_id,
+                        &response.content,
+                        &call.name,
+                        &call.arguments,
+                    )
+                    .await
+                {
+                    if caution_event.blocked {
+                        warn!(
+                            session = %session_id,
+                            tool = %call.name,
+                            severity = caution_event.action_severity.as_str(),
+                            budget_remaining = caution_event.caution_budget_remaining,
+                            reason = %caution_event.reason,
+                            "Chamada de ferramenta bloqueada pelo detector caution-without-stop (HOLD/V1)"
+                        );
+                        return Err(ArkheError::PermissionDenied(caution_event.reason));
+                    }
+                }
+
                 let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
                 if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
                     warn!(
