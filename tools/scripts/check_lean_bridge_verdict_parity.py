@@ -403,12 +403,89 @@ def check_acal_epistemic_vectors_parity(
     return errors
 
 
+def parse_python_aaca_verdict_codes(py_path: Path) -> dict[int, str]:
+    """Extrai o mapeamento `{codigo_u8: rotulo}` de `AACA_LEAN_VERDICT_CODES` em Python."""
+    source = py_path.read_text(encoding="utf-8")
+    block = _extract_brace_block(source, "AACA_LEAN_VERDICT_CODES")
+    codes: dict[int, str] = {}
+    for line in block.splitlines():
+        match = PY_VERDICT_ENTRY_RE.match(line)
+        if not match:
+            continue
+        raw_num, label = int(match.group(1)), match.group(2)
+        if raw_num in codes:
+            raise ValueError(f"código AACA duplicado {raw_num} em {py_path}")
+        codes[raw_num] = label
+    if not codes:
+        raise ValueError(f"nenhuma entrada em AACA_LEAN_VERDICT_CODES de {py_path}")
+    return codes
+
+
 def check_aaca_verdict_parity(
     aaca_lean_path: Path,
     arkhe_chain_dir: Path | None = None,
 ) -> list[str]:
     """Valida fechamento dos 9 códigos AACA (`0, 32..39`) e paridade opcional com `arkhe-chain`."""
-    raise NotImplementedError("check_aaca_verdict_parity pendente de implementação")
+    if not aaca_lean_path.is_file():
+        return [f"arquivo Lean AACA não encontrado: {aaca_lean_path}"]
+
+    try:
+        lean_codes = parse_lean_verdict_codes(aaca_lean_path)
+    except ValueError as exc:
+        return [str(exc)]
+
+    errors: list[str] = []
+    for code, expected_label in sorted(CANONICAL_AACA_VERDICT_CODES.items()):
+        actual_label = lean_codes.get(code)
+        if actual_label is None:
+            errors.append(f"{aaca_lean_path}: código AACA {code} (CODE_{expected_label}) ausente")
+        elif actual_label != expected_label:
+            errors.append(
+                f"{aaca_lean_path}: código AACA {code} declarado como CODE_{actual_label}, "
+                f"esperado CODE_{expected_label}"
+            )
+
+    for extra in sorted(set(lean_codes) - set(CANONICAL_AACA_VERDICT_CODES)):
+        errors.append(
+            f"{aaca_lean_path}: código AACA {extra} (CODE_{lean_codes[extra]}) "
+            "não autorizado fora da tabela canônica (0, 32..39)"
+        )
+
+    if arkhe_chain_dir is not None:
+        py_bridge_path = (
+            arkhe_chain_dir
+            / "cognition"
+            / "arkhe-runtime"
+            / "arkhe_runtime"
+            / "aaca_formal_bridge.py"
+        )
+        if not py_bridge_path.is_file():
+            errors.append(f"arquivo Python de ponte AACA não encontrado: {py_bridge_path}")
+        else:
+            try:
+                py_codes = parse_python_aaca_verdict_codes(py_bridge_path)
+            except ValueError as exc:
+                errors.append(str(exc))
+            else:
+                for code, expected_label in sorted(lean_codes.items()):
+                    actual_label = py_codes.get(code)
+                    if actual_label is None:
+                        errors.append(
+                            f"{py_bridge_path}: código AACA {code} (CODE_{expected_label}) "
+                            "ausente em AACA_LEAN_VERDICT_CODES"
+                        )
+                    elif actual_label != expected_label:
+                        errors.append(
+                            f"{py_bridge_path}: código AACA {code} mapeado como "
+                            f"{actual_label!r}, esperado {expected_label!r}"
+                        )
+                for extra in sorted(set(py_codes) - set(lean_codes)):
+                    errors.append(
+                        f"{py_bridge_path}: código AACA {extra} ({py_codes[extra]}) "
+                        f"presente em Python mas ausente em {aaca_lean_path}"
+                    )
+
+    return errors
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -483,16 +560,25 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
+    errors.extend(
+        check_aaca_verdict_parity(
+            args.aaca_lean,
+            arkhe_chain_dir=args.arkhe_chain_dir,
+        )
+    )
+
     if errors:
         for err in errors:
             print(f"::error::{err}", file=sys.stderr)
         return 1
 
     lean_codes = parse_lean_verdict_codes(args.lean_kernel)
+    aaca_codes = parse_lean_verdict_codes(args.aaca_lean)
     total_rust_files = len(bridge_paths) + len(wasm_invariants_paths)
     print(
         f"ok: {len(lean_codes)} códigos de veredito (0..={max(lean_codes)}) sincronizados entre "
-        f"{args.lean_kernel} e {total_rust_files} arquivo(s) Rust."
+        f"{args.lean_kernel} e {total_rust_files} arquivo(s) Rust; "
+        f"{len(aaca_codes)} códigos AACA (0, 32..=39) verificados em {args.aaca_lean}."
     )
     return 0
 
