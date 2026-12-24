@@ -23,6 +23,7 @@
 -/
 import Mathlib
 import Boundary
+import InternalAttentionInvariants
 
 open scoped BigOperators
 open Boundary
@@ -135,24 +136,23 @@ noncomputable def feedforward_forward {in_dim hidden_dim out_dim : Nat}
   linear_forward ff.layer2 (fun i => apply_activation ff.activation (linear_forward ff.layer1 x i))
 
 -- ============================================================================
--- 4. ATENÇÃO (simplificada, tipada corretamente)
+-- 4. ATENÇÃO CAUSAL E INVARIANTES INTERNAS (reexportado de InternalAttentionInvariants)
 -- ============================================================================
 
-/-- Cabeça de atenção escalada por produto. -/
-structure AttentionHead (d_model d_k : Nat) where
-  W_q : LinearLayer d_model d_k
-  W_k : LinearLayer d_model d_k
-  W_v : LinearLayer d_model d_k
-
-/-- Atenção (versão simplificada: um único par Q/K/V, peso escalar). -/
-noncomputable def attention_forward {d_model d_k : Nat}
-    (head : AttentionHead d_model d_k) (Q K V : Embedding d_model) : Embedding d_k :=
-  let q := linear_forward head.W_q Q
-  let k := linear_forward head.W_k K
-  let v := linear_forward head.W_v V
-  let score := ∑ i, q i * k i
-  let weight := Real.exp (score / Real.sqrt (d_k : ℝ))
-  fun o => weight * v o
+export InternalAttentionInvariants (
+  SimplexWeights
+  softmax
+  causalMask
+  causalSoftmax
+  causalAttentionOutput
+  rmsnorm
+  CausalAttentionHead
+  softmax_weights_simplex
+  softmax_shift_invariant
+  causal_mask_zero_future
+  causal_attention_in_convex_envelope
+  rmsnorm_scale_invariance
+)
 
 -- ============================================================================
 -- 5. GEOMETRIA DE CRENÇAS (proxy de curvatura via variância)
@@ -674,11 +674,14 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 -- ============================================================================
 
 /-
-  NOTA: modelo conceitual, não uma implementação de um LLM real. Atenção,
-  ativações e SGD são placeholders simplificados; as definições numéricas são
-  `noncomputable` (ℝ de Mathlib), logo não há `#eval`.
+  NOTA: modelo conceitual, não uma implementação de um LLM real. Ativações e
+  SGD são placeholders simplificados; a atenção causal foi promovida para a
+  biblioteca formal dedicada `InternalAttentionInvariants` (reexportada acima).
+  As definições numéricas são `noncomputable` (ℝ de Mathlib), logo não há `#eval`.
 
   O que ESTÁ genuinamente verificado (por `lake build`, zero `sorry`):
+    - invariantes internas de atenção (`softmax_weights_simplex`, `softmax_shift_invariant`,
+      `causal_mask_zero_future`, `causal_attention_in_convex_envelope`, `rmsnorm_scale_invariance`);
     - simetria e auto-similaridade (=1) do cosseno sobre ℝ;
     - não-negatividade da variância e da curvatura proxy; uniforme → 0;
     - convergência platónica ⇒ convergência consecutiva;
