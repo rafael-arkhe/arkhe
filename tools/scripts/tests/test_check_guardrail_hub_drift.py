@@ -1158,6 +1158,163 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             report_ok = json.loads(report_ok_out.read_text(encoding="utf-8"))
             self.assertEqual(report_ok["violation_count"], 0)
 
+    def test_fails_when_action_or_release_publish_pins_diverge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, head_sha = _init_hub_repo(hub)
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(manifest, ["rafael-arkhe/repo-divergent"])
+
+            repo_wf = ws / "repo-divergent" / ".github" / "workflows"
+            _write(
+                repo_wf / "guardrail-audit.yml",
+                _workflow_text(head_sha, hub_ref=head_sha, validate_ci_parity="true"),
+            )
+            _write(
+                repo_wf / "ci.yml",
+                (
+                    "jobs:\n"
+                    "  rust:\n"
+                    "    steps:\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"setup-rust-ci@{head_sha} # main\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"cargo-affected-changes@{head_sha}\n"
+                ),
+            )
+            _write(
+                repo_wf / "monorepo-ci.yml",
+                (
+                    "jobs:\n"
+                    "  rust:\n"
+                    "    steps:\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"setup-rust-ci@{older_sha}\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"cargo-affected-changes@{older_sha}\n"
+                ),
+            )
+            _write(
+                repo_wf / "windows-release.yml",
+                (
+                    "jobs:\n"
+                    "  publish:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-release-publish.yml@{head_sha}\n"
+                ),
+            )
+            _write(
+                repo_wf / "verify-release.yml",
+                (
+                    "jobs:\n"
+                    "  publish:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-release-publish.yml@{older_sha}\n"
+                ),
+            )
+
+            report_out = ws / "report-divergent.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["violation_count"], 3)
+            self.assertEqual(
+                {f["category"] for f in report["findings"]},
+                {"hub-pin-divergence"},
+            )
+            messages = "\n".join(f["message"] for f in report["findings"])
+            self.assertIn("setup-rust-ci", messages)
+            self.assertIn("cargo-affected-changes", messages)
+            self.assertIn("reusable-release-publish.yml", messages)
+
+            # Non-40-char pin on a hub action must also fail closed.
+            _write(
+                repo_wf / "monorepo-ci.yml",
+                (
+                    "jobs:\n"
+                    "  rust:\n"
+                    "    steps:\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/setup-rust-ci@main\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"cargo-affected-changes@{head_sha}\n"
+                ),
+            )
+            _write(
+                repo_wf / "verify-release.yml",
+                (
+                    "jobs:\n"
+                    "  publish:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-release-publish.yml@{head_sha}\n"
+                ),
+            )
+            report_non_sha = ws / "report-non-sha.json"
+            rc_non_sha = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_non_sha),
+                ]
+            )
+            self.assertEqual(rc_non_sha, 1)
+            non_sha_report = json.loads(report_non_sha.read_text(encoding="utf-8"))
+            self.assertEqual(non_sha_report["violation_count"], 1)
+            self.assertEqual(non_sha_report["findings"][0]["category"], "non-sha-pin")
+
+            # Converging all pins to a single SHA-40 restores rc=0.
+            _write(
+                repo_wf / "monorepo-ci.yml",
+                (
+                    "jobs:\n"
+                    "  rust:\n"
+                    "    steps:\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"setup-rust-ci@{head_sha} # main\n"
+                    "      - uses: rafael-arkhe/arkhe/.github/actions/"
+                    f"cargo-affected-changes@{head_sha}\n"
+                ),
+            )
+            report_ok = ws / "report-converged.json"
+            rc_ok = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_ok),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(
+                json.loads(report_ok.read_text(encoding="utf-8"))["violation_count"], 0
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
