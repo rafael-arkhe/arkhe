@@ -37,9 +37,10 @@ pub use compliance::{
     RecoveryRoute,
 };
 pub use coordinator::{
-    evaluate_caution_without_stop, evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, AgiConfig,
-    AgiCoordinator, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
-    GOV2_MANDATE_ISSUER,
+    classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
+    evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass, AgiConfig,
+    AgiCoordinator, CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind,
+    TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
 };
 pub use executor::{AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry};
 pub use finality::{
