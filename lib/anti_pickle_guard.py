@@ -112,12 +112,9 @@ def _detect_pickle_magic_or_opcodes(head: bytes) -> str | None:
         return None
 
     # Protocolos 2–5 começam com opcode PROTO (0x80) seguido da versão 2..5.
-    if (
-        len(head) >= 2
-        and head[0] == 0x80
-        and head[1] in PICKLE_PROTO_VERSIONS
-        and not (head[2:8] == b"\x00\x00\x00\x00\x00\x00" and _looks_like_safetensors_header(head))
-    ):
+    if len(head) >= 2 and head[0] == 0x80 and head[1] in PICKLE_PROTO_VERSIONS:
+        if head[2:8] == b"\x00\x00\x00\x00\x00\x00" and _looks_like_safetensors_header(head):
+            return None
         return f"pickle_protocol_{head[1]}_magic_bytes"
 
     seen: list[str] = []
