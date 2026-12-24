@@ -23,7 +23,11 @@ pub use canonical_receipt::{
     SignedCanonicalReceipt, BASIS_POINTS_SCALE, MICRO_UNIT_SCALE,
 };
 pub use error::{ArkheError, ArkheHash, ArkheResult};
-pub use memory_traits::{AgentMemory, InMemoryAgentMemory, MemoryEntry, MemoryLayer};
+pub use memory_traits::{
+    AgentMemory, AsmActionGate, AsmCandidateAct, AsmGateError, AsmGateReceipt, AsmGateVerdict,
+    AsmTransitionOp, FailClosedDenyAsmGate, InMemoryAgentMemory, LocalAsmActionGate, MemoryEntry,
+    MemoryLayer, ASM_ACTION_SCOPE,
+};
 pub use safety::{
     verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,
     verify_sandbagging_claim, verify_sandbagging_gap, verify_specification_claim,

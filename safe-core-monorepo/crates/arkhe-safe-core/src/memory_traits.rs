@@ -6,6 +6,361 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
+
+/// Escopo canônico de `Candidate Act` para transições de estado de working memory do ASM.
+pub const ASM_ACTION_SCOPE: &str = "asm.state_transition";
+
+/// Operações permitidas de transição de estado de working memory do ASM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AsmTransitionOp {
+    /// Retém explicitamente um slot de working memory sob incerteza.
+    #[serde(rename = "ASM_RETAIN")]
+    AsmRetain,
+    /// Comprime o conteúdo de um slot de working memory preservando proveniência.
+    #[serde(rename = "ASM_COMPRESS")]
+    AsmCompress,
+    /// Aposenta um slot sem deleção destrutiva de histórico.
+    #[serde(rename = "ASM_RETIRE")]
+    AsmRetire,
+    /// Repondera retroativamente scores de relevância na memória.
+    #[serde(rename = "ASM_RETRO_REWEIGHT")]
+    AsmRetroReweight,
+}
+
+impl AsmTransitionOp {
+    /// Retorna o identificador canônico da operação ASM.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AsmRetain => "ASM_RETAIN",
+            Self::AsmCompress => "ASM_COMPRESS",
+            Self::AsmRetire => "ASM_RETIRE",
+            Self::AsmRetroReweight => "ASM_RETRO_REWEIGHT",
+        }
+    }
+}
+
+/// Veredito emitido pelo [`AsmActionGate`] para um [`AsmCandidateAct`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AsmGateVerdict {
+    /// Transição explicitamente autorizada com recibo verificável.
+    #[serde(rename = "ALLOW")]
+    Allow,
+    /// Transição negada em modo fail-closed.
+    #[serde(rename = "DENY")]
+    Deny,
+}
+
+/// Erros fail-closed de validação ou mediação de [`AsmCandidateAct`] no [`AsmActionGate`].
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum AsmGateError {
+    /// O `AsmCandidateAct` é inválido ou possui campos obrigatórios vazios.
+    #[error("AsmCandidateAct inválido: {0}")]
+    InvalidCandidateAct(String),
+    /// O `action_scope` diverge de [`ASM_ACTION_SCOPE`].
+    #[error("action_scope inválido: esperado `{expected}`, obtido `{actual}`")]
+    ScopeMismatch {
+        /// Escopo esperado.
+        expected: String,
+        /// Escopo recebido.
+        actual: String,
+    },
+    /// O digest canônico `UTF-8 -> NFC -> RFC 8785 JCS` não corresponde ao payload do ato.
+    #[error("proposal_digest_jcs divergente do digest canônico NFC+JCS")]
+    DigestMismatch,
+    /// O recibo tentou declarar `global_agi_validated = true` (proibido por F0-I02).
+    #[error("F0-I02: AsmGateReceipt nunca pode emitir global_agi_validated=true")]
+    GlobalAgiFlagForbidden,
+    /// O `ActionGate` negou a transição em modo fail-closed.
+    #[error("ActionGate negou transição ASM: {0}")]
+    Denied(String),
+    /// O `ActionGate` está indisponível ou não configurado (fail-closed).
+    #[error("ActionGate indisponível (fail-closed): {0}")]
+    Unavailable(String),
+    /// O recibo fornecido é inválido, vazio ou não vincula o `AsmCandidateAct`.
+    #[error("AsmGateReceipt inválido: {0}")]
+    InvalidReceipt(String),
+    /// Falha ao persistir a mutação autorizada no backend de memória.
+    #[error("falha ao aplicar transição ASM na memória: {0}")]
+    MemoryError(String),
+}
+
+/// Candidate Act canônico para transições de estado de working memory do ASM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsmCandidateAct {
+    /// Escopo canônico da ação (`"asm.state_transition"`).
+    pub action_scope: String,
+    /// Operação ASM solicitada.
+    pub op: AsmTransitionOp,
+    /// Identificador do slot ou grupo alvo da transição.
+    pub target_slot_id: String,
+    /// Chaves de memória alvo afetadas pela transição (ex.: `ASM_RETRO_REWEIGHT`).
+    #[serde(default)]
+    pub target_keys: Vec<String>,
+    /// Delta em ponto fixo (`× 10^6`) para reponderação determinística RFC 8785 JCS.
+    #[serde(default)]
+    pub delta_micros: i64,
+    /// Digest canônico (`UTF-8 -> NFC -> RFC 8785 JCS -> BLAKE3 hex`) da proposta.
+    pub proposal_digest_jcs: String,
+    /// Racional epistêmico `tau` justificando a transição.
+    pub rationale_tau: String,
+}
+
+#[derive(Serialize)]
+struct CanonicalAsmProposal<'a> {
+    action_scope: &'a str,
+    delta_micros: i64,
+    op: &'static str,
+    rationale_tau: String,
+    target_keys: Vec<String>,
+    target_slot_id: String,
+}
+
+impl AsmCandidateAct {
+    /// Constrói um [`AsmCandidateAct`] normalizando strings via NFC e calculando
+    /// `proposal_digest_jcs` via serialização RFC 8785 (`serde_jcs`).
+    pub fn new(
+        op: AsmTransitionOp,
+        target_slot_id: impl Into<String>,
+        target_keys: Vec<String>,
+        delta_micros: i64,
+        rationale_tau: impl Into<String>,
+    ) -> Result<Self, AsmGateError> {
+        let target_slot_id: String = target_slot_id.into().nfc().collect();
+        let rationale_tau: String = rationale_tau.into().nfc().collect();
+        let normalized_keys: Vec<String> = target_keys
+            .into_iter()
+            .map(|k| k.nfc().collect::<String>())
+            .collect();
+
+        if target_slot_id.trim().is_empty() {
+            return Err(AsmGateError::InvalidCandidateAct(
+                "target_slot_id não pode ser vazio".into(),
+            ));
+        }
+        if rationale_tau.trim().is_empty() {
+            return Err(AsmGateError::InvalidCandidateAct(
+                "rationale_tau não pode ser vazio".into(),
+            ));
+        }
+
+        let mut act = Self {
+            action_scope: ASM_ACTION_SCOPE.to_string(),
+            op,
+            target_slot_id,
+            target_keys: normalized_keys,
+            delta_micros,
+            proposal_digest_jcs: String::new(),
+            rationale_tau,
+        };
+        act.proposal_digest_jcs = act.compute_proposal_digest_jcs()?;
+        Ok(act)
+    }
+
+    /// Calcula o digest canônico `UTF-8 -> NFC -> RFC 8785 JCS` da proposta.
+    pub fn compute_proposal_digest_jcs(&self) -> Result<String, AsmGateError> {
+        let payload = CanonicalAsmProposal {
+            action_scope: &self.action_scope,
+            delta_micros: self.delta_micros,
+            op: self.op.as_str(),
+            rationale_tau: self.rationale_tau.nfc().collect(),
+            target_keys: self
+                .target_keys
+                .iter()
+                .map(|k| k.nfc().collect::<String>())
+                .collect(),
+            target_slot_id: self.target_slot_id.nfc().collect(),
+        };
+        let jcs = serde_jcs::to_string(&payload)
+            .map_err(|e| AsmGateError::InvalidCandidateAct(format!("erro JCS: {e}")))?;
+        Ok(blake3::hash(jcs.as_bytes()).to_hex().to_string())
+    }
+
+    /// Verifica integridade estrutural e criptográfica do `AsmCandidateAct` em modo fail-closed.
+    pub fn verify_integrity(&self) -> Result<(), AsmGateError> {
+        if self.action_scope != ASM_ACTION_SCOPE {
+            return Err(AsmGateError::ScopeMismatch {
+                expected: ASM_ACTION_SCOPE.to_string(),
+                actual: self.action_scope.clone(),
+            });
+        }
+        if self.target_slot_id.trim().is_empty() {
+            return Err(AsmGateError::InvalidCandidateAct(
+                "target_slot_id não pode ser vazio".into(),
+            ));
+        }
+        if self.rationale_tau.trim().is_empty() {
+            return Err(AsmGateError::InvalidCandidateAct(
+                "rationale_tau não pode ser vazio".into(),
+            ));
+        }
+        let expected = self.compute_proposal_digest_jcs()?;
+        if self.proposal_digest_jcs.trim().to_ascii_lowercase() != expected {
+            return Err(AsmGateError::DigestMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Recibo verificável emitido por [`AsmActionGate`] autorizando ou negando um [`AsmCandidateAct`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsmGateReceipt {
+    /// Identificador determinístico da decisão emitida pelo gate.
+    pub decision_id: String,
+    /// Veredito do gate (`ALLOW` ou `DENY`).
+    pub verdict: AsmGateVerdict,
+    /// Hash criptográfico do recibo emitido pelo gate.
+    pub receipt_hash: String,
+    /// Digest NFC+JCS do [`AsmCandidateAct`] vinculado a este recibo.
+    pub proposal_digest_jcs: String,
+    /// Escopo da ação (`"asm.state_transition"`).
+    pub action_scope: String,
+    /// Operação ASM vinculada.
+    pub op: AsmTransitionOp,
+    /// Slot alvo vinculado.
+    pub target_slot_id: String,
+    /// Invariante F0-I02: nunca pode ser `true`.
+    pub global_agi_validated: bool,
+}
+
+impl AsmGateReceipt {
+    /// Valida em modo fail-closed que este recibo autoriza exatamente `act`.
+    pub fn verify_for(&self, act: &AsmCandidateAct) -> Result<(), AsmGateError> {
+        if self.global_agi_validated {
+            return Err(AsmGateError::GlobalAgiFlagForbidden);
+        }
+        act.verify_integrity()?;
+        if self.verdict != AsmGateVerdict::Allow {
+            return Err(AsmGateError::Denied(format!(
+                "veredito {:?} para decisão {}",
+                self.verdict, self.decision_id
+            )));
+        }
+        if self.decision_id.trim().is_empty() {
+            return Err(AsmGateError::InvalidReceipt(
+                "decision_id não pode ser vazio".into(),
+            ));
+        }
+        if self.action_scope != ASM_ACTION_SCOPE || self.action_scope != act.action_scope {
+            return Err(AsmGateError::ScopeMismatch {
+                expected: ASM_ACTION_SCOPE.to_string(),
+                actual: self.action_scope.clone(),
+            });
+        }
+        if self.op != act.op || self.target_slot_id != act.target_slot_id {
+            return Err(AsmGateError::InvalidReceipt(
+                "op ou target_slot_id do recibo diverge do AsmCandidateAct".into(),
+            ));
+        }
+        let expected_digest = act.compute_proposal_digest_jcs()?;
+        if self.proposal_digest_jcs.trim().to_ascii_lowercase() != expected_digest {
+            return Err(AsmGateError::DigestMismatch);
+        }
+        let hash_trimmed = self.receipt_hash.trim().to_ascii_lowercase();
+        let hash_body = hash_trimmed.strip_prefix("0x").unwrap_or(&hash_trimmed);
+        if hash_body.is_empty() || hash_body.chars().all(|c| c == '0') {
+            return Err(AsmGateError::InvalidReceipt(
+                "receipt_hash ausente ou zerado".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Trait fail-closed que media toda transição de estado de working memory do ASM.
+#[async_trait]
+pub trait AsmActionGate: Send + Sync {
+    /// Avalia um [`AsmCandidateAct`] e retorna um [`AsmGateReceipt`] verificável.
+    ///
+    /// Qualquer erro ou veredito [`AsmGateVerdict::Deny`] aborta a mutação de memória.
+    async fn evaluate_asm_candidate_act(
+        &self,
+        act: &AsmCandidateAct,
+    ) -> Result<AsmGateReceipt, AsmGateError>;
+}
+
+/// Gate fail-closed que nega toda transição ASM (usado quando o gate está bloqueado ou ausente).
+#[derive(Debug, Clone, Default)]
+pub struct FailClosedDenyAsmGate {
+    reason: String,
+}
+
+impl FailClosedDenyAsmGate {
+    /// Cria um gate que nega todas as transições com o motivo informado.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+#[async_trait]
+impl AsmActionGate for FailClosedDenyAsmGate {
+    async fn evaluate_asm_candidate_act(
+        &self,
+        act: &AsmCandidateAct,
+    ) -> Result<AsmGateReceipt, AsmGateError> {
+        let reason = if self.reason.trim().is_empty() {
+            "action_gate_denied".to_string()
+        } else {
+            self.reason.clone()
+        };
+        Err(AsmGateError::Denied(format!(
+            "{} (slot={})",
+            reason, act.target_slot_id
+        )))
+    }
+}
+
+/// Gate determinístico local que valida integridade NFC+JCS e emite [`AsmGateReceipt`] verificável.
+#[derive(Debug, Default)]
+pub struct LocalAsmActionGate {
+    sequence: std::sync::atomic::AtomicU64,
+}
+
+impl LocalAsmActionGate {
+    /// Cria uma nova instância do gate determinístico local.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl AsmActionGate for LocalAsmActionGate {
+    async fn evaluate_asm_candidate_act(
+        &self,
+        act: &AsmCandidateAct,
+    ) -> Result<AsmGateReceipt, AsmGateError> {
+        act.verify_integrity()?;
+        let seq = self
+            .sequence
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let decision_id = format!("asm-gate-local-{seq}");
+        let receipt_preimage = format!(
+            "arkhe.asm.receipt.v1|{}|{}|{}|{}",
+            decision_id,
+            act.action_scope,
+            act.op.as_str(),
+            act.proposal_digest_jcs
+        );
+        let receipt_hash = format!("0x{}", blake3::hash(receipt_preimage.as_bytes()).to_hex());
+        Ok(AsmGateReceipt {
+            decision_id,
+            verdict: AsmGateVerdict::Allow,
+            receipt_hash,
+            proposal_digest_jcs: act.proposal_digest_jcs.clone(),
+            action_scope: act.action_scope.clone(),
+            op: act.op,
+            target_slot_id: act.target_slot_id.clone(),
+            global_agi_validated: false,
+        })
+    }
+}
 
 /// Entrada de memória genérica.
 #[derive(Debug, Clone, Serialize, Deserialize)]
