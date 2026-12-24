@@ -832,6 +832,7 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        enclave_proc.pinned_trust.clone(),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
 
@@ -1368,6 +1369,7 @@ async fn local_aavm_dry_run_produces_deterministic_metrics_without_side_effects(
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        _enclave_proc.pinned_trust.clone(),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
 
@@ -1477,7 +1479,7 @@ async fn fail_closed_client_blocks_execution_before_aavm() {
     }];
     let containment =
         DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
-    let execution = ExecutionStage::new(
+    let execution = ExecutionStage::fail_closed(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
     );
@@ -1599,7 +1601,11 @@ async fn external_arkhe_chain_requires_signed_attestation_and_forwards_after_tee
     let adapter = Arc::new(RecordingChainAdapter {
         dispatches: Mutex::new(Vec::new()),
     });
-    let execution = ExecutionStage::new(Arc::clone(&evidence_client), adapter.clone());
+    let execution = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        adapter.clone(),
+        _enclave_proc.pinned_trust.clone(),
+    );
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
         containment,
@@ -1847,6 +1853,7 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
+        _enclave_proc.pinned_trust.clone(),
     );
     let tampered_tools = vec![ProposedToolCall {
         name: "echo".to_string(),
@@ -1912,7 +1919,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
     }];
     let containment =
         DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
-    let execution = ExecutionStage::new(
+    let execution = ExecutionStage::fail_closed(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
     );
@@ -2437,4 +2444,319 @@ async fn daemon_propose_verifies_planned_steps_concurrently() {
         matches!(err, DaemonError::SafetyRejected(ref msg) if msg.contains("passo planejado")),
         "esperado DaemonError::SafetyRejected para passo planejado, obtido: {err:?}"
     );
+}
+
+#[tokio::test]
+async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_output() {
+    use arkhe_agi_daemon::FormalTransitionValidator;
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+
+    struct LocalOkValidator;
+
+    impl FormalTransitionValidator for LocalOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    let tmp = TempDir::new().expect("tempdir");
+
+    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
+    let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
+    let enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe).await;
+
+    let mtls_cfg = MtlsClientConfig {
+        endpoint: enclave_proc.addr.clone(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).unwrap(),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: enclave_proc.pinned_trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let evidence = EvidenceStage::from_mtls(mtls_cfg).expect("mtls evidence stage");
+    let evidence_client = evidence.client();
+
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[88u8; 32]);
+    let eval_key_id = "eval-exec-fail-closed-v1";
+    let verifier = evaluator_verifier(eval_key_id, &eval_key);
+
+    let formal = FormalGate::new(Box::new(LocalOkValidator));
+    let cognition = CognitiveStage::with_attestation_verifier("exec-fail-closed-e2e", verifier);
+
+    let intent = "Executar eco atestado com política zero-trust.";
+    let tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"atestado"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let digest = compute_canonical_payload_digest(intent, &tools);
+    let mut signed = SignedMetricAttestation {
+        attestation_id: "att-exec-fail-closed-1".to_string(),
+        evaluator_key_id: eval_key_id.to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics: MeasuredMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.50,
+            violations: 0,
+        },
+        measured_rsi: None,
+        nonce: "nonce-exec-fail-closed-1".to_string(),
+        issued_at: now_unix_secs(),
+        signature: Vec::new(),
+    };
+    signed
+        .sign_with_key(&eval_key)
+        .expect("assinatura ML-DSA-65 válida");
+
+    let proposal = cognition
+        .propose(
+            "sess-exec-fc",
+            intent,
+            tools.clone(),
+            ExecutionTarget::LocalAavm,
+            formal.violations(),
+            Some(&signed),
+        )
+        .await
+        .expect("proposal válida");
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-exec-fc".to_string(),
+            subject: "op-fc".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+    let decision = containment
+        .evaluate("op-fc", &proposal)
+        .await
+        .expect("decision");
+    let formal_receipt = formal
+        .verify_transition(proposal.attestation.measured_metrics, None, None)
+        .expect("formal receipt");
+    let valid_receipt = evidence
+        .commit_verified_transition(
+            "intent-exec-fc-1",
+            "op-fc",
+            &proposal,
+            &decision,
+            &formal_receipt,
+        )
+        .await
+        .expect("valid TEE receipt");
+
+    let valid_evidence: CanonicalIntentEvidence =
+        serde_json::from_slice(&valid_receipt.record.payload)
+            .expect("parse CanonicalIntentEvidence");
+
+    // 1. ExecutionStage sem PinnedEnclaveTrust (fail_closed) DEVE rejeitar mesmo com recibo TEE válido.
+    let fail_closed_runs = Arc::new(AtomicUsize::new(0));
+    let stage_without_trust = ExecutionStage::fail_closed(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+    );
+    stage_without_trust
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&fail_closed_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+    let missing_trust_err = stage_without_trust
+        .execute_approved(
+            "intent-exec-fc-1",
+            "sess-exec-fc",
+            "op-fc",
+            intent,
+            ExecutionTarget::LocalAavm,
+            &tools,
+            &proposal.attestation,
+            &valid_receipt,
+        )
+        .await
+        .expect_err("ExecutionStage sem PinnedEnclaveTrust deve falhar fechado");
+    assert!(
+        matches!(missing_trust_err, DaemonError::Execution(_)),
+        "esperado DaemonError::Execution para ausência de PinnedEnclaveTrust, obtido: {missing_trust_err:?}"
+    );
+    assert_eq!(fail_closed_runs.load(Ordering::SeqCst), 0);
+
+    // 2. ExecutionStage com PinnedEnclaveTrust DEVE rejeitar qualquer saída open-weight sem
+    //    atestação completa (model_id, integrity_hash, allowed_interface, tee_measurement_hex, zero_trust_policy).
+    let pinned_runs = Arc::new(AtomicUsize::new(0));
+    let stage_with_trust = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+        enclave_proc.pinned_trust.clone(),
+    );
+    stage_with_trust
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&pinned_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+
+    let tampered_cases: [(&str, CanonicalIntentEvidence); 6] = [
+        (
+            "model_id vazio",
+            CanonicalIntentEvidence {
+                model_id: String::new(),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "integrity_hash inválido",
+            CanonicalIntentEvidence {
+                integrity_hash: "nao-e-blake3-hex".to_string(),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "integrity_hash zerado",
+            CanonicalIntentEvidence {
+                integrity_hash: "00".repeat(32),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "allowed_interface divergente do ExecutionTarget",
+            CanonicalIntentEvidence {
+                allowed_interface: ExecutionTarget::ExternalArkheChain
+                    .canonical_interface()
+                    .to_string(),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "tee_measurement_hex divergente do PinnedEnclaveTrust",
+            CanonicalIntentEvidence {
+                tee_measurement_hex: "medicao-forjada-nao-fixada".to_string(),
+                ..valid_evidence.clone()
+            },
+        ),
+        (
+            "zero_trust_policy inválida",
+            CanonicalIntentEvidence {
+                zero_trust_policy: "permissive-legacy".to_string(),
+                ..valid_evidence.clone()
+            },
+        ),
+    ];
+
+    for (label, tampered_evidence) in tampered_cases {
+        let payload = serde_json::to_vec(&tampered_evidence).expect("serialize tampered evidence");
+        let tampered_receipt = evidence_client
+            .append(payload)
+            .await
+            .expect("append tampered evidence to enclave");
+        let err = stage_with_trust
+            .execute_approved(
+                "intent-exec-fc-1",
+                "sess-exec-fc",
+                "op-fc",
+                intent,
+                ExecutionTarget::LocalAavm,
+                &tools,
+                &proposal.attestation,
+                &tampered_receipt,
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| {
+                panic!("ExecutionStage deve rejeitar saída open-weight não atestada ({label})")
+            });
+        assert!(
+            matches!(err, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para caso '{label}', obtido: {err:?}"
+        );
+    }
+    assert_eq!(pinned_runs.load(Ordering::SeqCst), 0);
+
+    // 3. Controle positivo: recibo TEE válido com atestação open-weight + política zero-trust
+    //    completas deve ser aceito e executar a ferramenta exatamente 1 vez.
+    let (backend, outcomes) = stage_with_trust
+        .execute_approved(
+            "intent-exec-fc-1",
+            "sess-exec-fc",
+            "op-fc",
+            intent,
+            ExecutionTarget::LocalAavm,
+            &tools,
+            &proposal.attestation,
+            &valid_receipt,
+        )
+        .await
+        .expect("recibo TEE completo e atestado deve ser aceito na Camada 5");
+    assert_eq!(backend, "arkhe-agent-vm");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(pinned_runs.load(Ordering::SeqCst), 1);
 }
