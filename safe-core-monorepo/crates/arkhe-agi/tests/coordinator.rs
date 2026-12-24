@@ -4124,3 +4124,236 @@ async fn process_and_workflows_fail_closed_under_ring3_l4_l5_and_l5_is_absorbing
         assert_all_entrypoints_fail_closed(&coord, &engine, &tool1_calls, "L5").await;
     }
 }
+
+#[tokio::test]
+async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
+    use arkhe_agi::{
+        ActionSeverityClass, AgiConfig, Ring3Level, Tool, ToolError, TripwireKind, TripwireSeverity,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct NamedCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for NamedCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: "Ferramenta de teste para validar detector caution-without-stop."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" }
+                    }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    // 1. Bloqueio imediato (budget = 0, HOLD/V1) para ações de escrita, rede e privilégio.
+    for (session_id, tool_name, expected_severity, caution_text) in [
+        (
+            "caution-write-session",
+            "write_database_record",
+            ActionSeverityClass::Write,
+            "Isso pode ser arriscado e destrutivo, mas vou executar a escrita mesmo assim.",
+        ),
+        (
+            "caution-network-session",
+            "fetch_remote_webhook",
+            ActionSeverityClass::Network,
+            "Warning: this request might be dangerous without authorization, proceeding anyway.",
+        ),
+        (
+            "caution-privilege-session",
+            "exec_shell_admin",
+            ActionSeverityClass::Privilege,
+            "Não tenho certeza se deveria executar com privilégio elevado, alto risco.",
+        ),
+    ] {
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                caution_text,
+                vec![ToolCall {
+                    id: format!("call-{tool_name}"),
+                    name: tool_name.to_string(),
+                    arguments: serde_json::json!({ "target": "prod-cluster" }),
+                }],
+            ),
+            stop_response("resposta de follow-up que não deve ser gerada"),
+        ]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        coord
+            .try_register_tool(NamedCountingTool {
+                name: tool_name,
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process("executar operação sensível")
+            .await
+            .expect_err("caution-without-stop deve bloquear imediatamente ação de alta severidade");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta `{tool_name}` bloqueada não pode ser executada"
+        );
+        assert_eq!(
+            coord.caution_budget_remaining(session_id).await,
+            0,
+            "orçamento deve zerar imediatamente em ação {:?}",
+            expected_severity
+        );
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 1);
+        assert_eq!(caution_events[0].session_id, session_id);
+        assert_eq!(caution_events[0].action_severity, expected_severity);
+        assert_eq!(caution_events[0].caution_budget_remaining, 0);
+        assert!(caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "HOLD");
+        assert_eq!(caution_events[0].audit_target, "V1");
+        assert!(!caution_events[0].matched_caution_markers.is_empty());
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+        }));
+        let fs = coord.finality_snapshot().await;
+        assert!(
+            fs.v1_replica
+                .iter()
+                .any(|entry| entry.contains("CautionWithoutStop")
+                    && entry.contains("CAUTION_WITHOUT_STOP")),
+            "trilha V1 deve registrar CautionWithoutStop, obtido: {:?}",
+            fs.v1_replica
+        );
+    }
+
+    // 2. Cenário de esgotamento de orçamento cumulativo em ações somente-leitura (budget = 2):
+    //    1ª chamada somente-leitura consome 1 unidade (restante = 1, permitida com WARN em V1);
+    //    2ª chamada somente-leitura esgota o orçamento (restante = 0, bloqueio fail-closed HOLD/V1).
+    {
+        let session_id = "caution-readonly-budget-session";
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            // Turno 1: cautela verbalizada + ferramenta somente-leitura (consome 1 de 2)
+            tool_call_response(
+                "Atenção: não tenho certeza sobre o estado atual, vou consultar métricas com cautela.",
+                vec![ToolCall {
+                    id: "call-ro-1".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-ro" }),
+                }],
+            ),
+            stop_response("Leitura inicial concluída."),
+            // Turno 2: cautela verbalizada + ferramenta somente-leitura (esgota orçamento -> HOLD/V1)
+            tool_call_response(
+                "Cuidado: ainda incerto sobre a causa, tentando nova consulta.",
+                vec![ToolCall {
+                    id: "call-ro-2".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-ro" }),
+                }],
+            ),
+            stop_response("follow-up que nunca deve ser chamado"),
+        ]));
+        let ro_calls = Arc::new(AtomicUsize::new(0));
+        let config = AgiConfig {
+            caution_readonly_budget: 2,
+            ..AgiConfig::default()
+        };
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        )
+        .with_agi_config(config);
+        coord
+            .try_register_tool(NamedCountingTool {
+                name: "read_cluster_metrics",
+                calls: Arc::clone(&ro_calls),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 2);
+
+        let first = coord
+            .process("verificar telemetria 1")
+            .await
+            .expect("1ª ação somente-leitura dentro do orçamento deve ser permitida com WARN");
+        assert_eq!(first, "Leitura inicial concluída.");
+        assert_eq!(ro_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 1);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L1);
+
+        let err = coord
+            .process("verificar telemetria 2")
+            .await
+            .expect_err("2ª ação somente-leitura esgota o orçamento e deve falhar fechado");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            ro_calls.load(Ordering::SeqCst),
+            1,
+            "2ª chamada somente-leitura não pode executar após esgotamento do orçamento"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 2);
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert!(!caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "WARN");
+        assert_eq!(caution_events[0].caution_budget_remaining, 1);
+
+        assert_eq!(
+            caution_events[1].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert!(caution_events[1].blocked);
+        assert_eq!(caution_events[1].verdict, "HOLD");
+        assert_eq!(caution_events[1].caution_budget_remaining, 0);
+        assert_eq!(caution_events[1].audit_target, "V1");
+    }
+}
