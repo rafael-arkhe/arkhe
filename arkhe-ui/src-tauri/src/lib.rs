@@ -45,7 +45,7 @@
 //!   substituído; ver `icons/PROVISORIO.md`.
 
 use std::collections::HashMap;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
@@ -63,6 +63,11 @@ use tauri_plugin_dialog::DialogExt;
 /// Código estável retornado quando um identificador de modelo não foi aprovado
 /// pelo backend nativo nesta sessão ou foi revogado.
 pub const ARKHE_GGUF_PATH_NOT_APPROVED: &str = "ARKHE_GGUF_PATH_NOT_APPROVED";
+
+/// Código estável retornado quando um artefato de modelo utiliza formato Pickle
+/// proibido (extensão `.pkl`/`.pickle` simples ou composta, ou cabeçalho de
+/// protocolos Pickle 0–5).
+pub const ARKHE_UNSAFE_MODEL_FORMAT: &str = "ARKHE_UNSAFE_MODEL_FORMAT";
 
 /// Evento nativo emitido pelo backend Rust durante o arrasto de arquivos GGUF
 /// sobre a janela desktop, entregando apenas identificadores opacos aprovados.
@@ -131,6 +136,178 @@ fn classify_io_error_code(err: &std::io::Error) -> &'static str {
         std::io::ErrorKind::PermissionDenied => "ARKHE_GGUF_PERMISSION_DENIED",
         _ => "ARKHE_GGUF_READ_FAILED",
     }
+}
+
+const PICKLE_HEADER_INSPECTION_BYTES: usize = 4096;
+
+fn forbidden_pickle_extension(path: &Path) -> Option<&'static str> {
+    let file_name = path.file_name()?.to_str()?;
+    let mut parts = file_name.split('.');
+    // Ignora o primeiro segmento (prefixo/nome base antes do primeiro ponto).
+    let _stem = parts.next()?;
+    for ext in parts {
+        if ext.eq_ignore_ascii_case("pkl") {
+            return Some(".pkl");
+        }
+        if ext.eq_ignore_ascii_case("pickle") {
+            return Some(".pickle");
+        }
+    }
+    None
+}
+
+fn looks_like_safetensors_header(head: &[u8]) -> bool {
+    if head.len() < 9 {
+        return false;
+    }
+    let header_len = u64::from_le_bytes([
+        head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7],
+    ]);
+    (2..=100_000_000).contains(&header_len) && head[8] == b'{'
+}
+
+fn is_pickle_global_ident(bytes: &[u8]) -> bool {
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    rest.iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+}
+
+fn detect_pickle_global_or_inst_opcode(head: &[u8]) -> Option<&'static str> {
+    let scan_limit = head.len().min(512);
+    let slice = &head[..scan_limit];
+    for (idx, &byte) in slice.iter().enumerate() {
+        if byte != b'c' && byte != b'i' {
+            continue;
+        }
+        if idx > 0 {
+            let prev = slice[idx - 1];
+            let valid_prev = matches!(
+                prev,
+                b'(' | b'}' | b']' | b'\n' | b'\r' | b'p' | b'q' | b'r' | b'0' | b'1' | b'2'
+            );
+            if !valid_prev {
+                continue;
+            }
+        }
+        let rest = &slice[idx + 1..];
+        let Some(first_nl) = rest.iter().position(|&b| b == b'\n') else {
+            continue;
+        };
+        let module = rest[..first_nl]
+            .strip_suffix(b"\r")
+            .unwrap_or(&rest[..first_nl]);
+        if !is_pickle_global_ident(module) {
+            continue;
+        }
+        let after_first = &rest[first_nl + 1..];
+        let Some(second_nl) = after_first.iter().position(|&b| b == b'\n') else {
+            continue;
+        };
+        let name = after_first[..second_nl]
+            .strip_suffix(b"\r")
+            .unwrap_or(&after_first[..second_nl]);
+        if is_pickle_global_ident(name) {
+            return Some(if byte == b'c' {
+                "pickle_opcode_GLOBAL"
+            } else {
+                "pickle_opcode_INST"
+            });
+        }
+    }
+    None
+}
+
+fn detect_pickle_protocol_0_or_1_stream(head: &[u8]) -> Option<&'static str> {
+    if head.len() < 4 {
+        return None;
+    }
+    // Protocolo 0 estrutural: `(dp0\n...` ou `(lp0\n...`
+    if (head.starts_with(b"(dp") || head.starts_with(b"(lp"))
+        && head[3].is_ascii_digit()
+        && head.contains(&b'\n')
+    {
+        return Some("pickle_protocol_0_stream");
+    }
+    // Protocolo 1 estrutural: `}q\x00...` ou `]q\x00...` terminando com STOP (`.`)
+    if (head.starts_with(b"}q") || head.starts_with(b"]q"))
+        && head.iter().rev().take(64).any(|&b| b == b'.')
+    {
+        return Some("pickle_protocol_1_stream");
+    }
+    None
+}
+
+fn detect_pickle_magic_or_opcodes(head: &[u8]) -> Option<&'static str> {
+    if head.is_empty() {
+        return None;
+    }
+    // Protocolos 2–5 começam com opcode PROTO (0x80) seguido da versão 2..=5.
+    if head.len() >= 2 && head[0] == 0x80 && (2..=5).contains(&head[1]) {
+        if head.len() >= 9 && head[2..8] == [0; 6] && looks_like_safetensors_header(head) {
+            return None;
+        }
+        return Some(match head[1] {
+            2 => "pickle_protocol_2_magic_bytes",
+            3 => "pickle_protocol_3_magic_bytes",
+            4 => "pickle_protocol_4_magic_bytes",
+            _ => "pickle_protocol_5_magic_bytes",
+        });
+    }
+    if let Some(reason) = detect_pickle_global_or_inst_opcode(head) {
+        return Some(reason);
+    }
+    detect_pickle_protocol_0_or_1_stream(head)
+}
+
+/// Valida em modo *fail-closed* que `path` não possui extensão Pickle proibida
+/// (`.pkl`, `.pickle`, `.pkl.*`, `.pickle.*`) nem cabeçalho de protocolos
+/// Pickle 0–5 (`\x80\x02`..`\x80\x05`, opcodes `GLOBAL`/`PROTO` ou fluxos
+/// estruturais 0/1).
+pub fn reject_unsafe_pickle_artifact(path: &Path) -> Result<(), String> {
+    let display_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("modelo");
+
+    if let Some(ext) = forbidden_pickle_extension(path) {
+        return Err(format!(
+            "[{ARKHE_UNSAFE_MODEL_FORMAT}] formato Pickle proibido ({ext}) rejeitado em modo fail-closed: {display_name}"
+        ));
+    }
+
+    if !path.is_file() {
+        return Ok(());
+    }
+
+    let file = std::fs::File::open(path).map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {display_name}: {err}",
+            classify_io_error_code(&err)
+        )
+    })?;
+    let mut head = Vec::with_capacity(PICKLE_HEADER_INSPECTION_BYTES);
+    file.take(PICKLE_HEADER_INSPECTION_BYTES as u64)
+        .read_to_end(&mut head)
+        .map_err(|err| {
+            format!(
+                "[{}] não foi possível ler {display_name}: {err}",
+                classify_io_error_code(&err)
+            )
+        })?;
+
+    if let Some(reason) = detect_pickle_magic_or_opcodes(&head) {
+        return Err(format!(
+            "[{ARKHE_UNSAFE_MODEL_FORMAT}] assinatura Pickle ({reason}) rejeitada em modo fail-closed: {display_name}"
+        ));
+    }
+
+    Ok(())
 }
 
 fn mix_u64(mut x: u64) -> u64 {
