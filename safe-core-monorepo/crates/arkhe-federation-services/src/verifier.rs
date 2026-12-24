@@ -18,7 +18,7 @@ use arkhe_federation_proto::{
     verify_proposal, verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal,
     CommitVerdictRequest, CommitVerdictResponse, FormalVerdict, FormalVerificationService,
     LogicalClock, PrepareVote, ProposeVerdictRequest, ProposeVerdictResponse,
-    VerifyProposalRequest, VerifyProposalResponse, PROTOCOL_VERSION,
+    VerifyProposalRequest, VerifyProposalResponse, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -577,6 +577,7 @@ pub struct FormalVerificationGrpcService {
     prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
 }
 
 impl FormalVerificationGrpcService {
@@ -607,7 +608,21 @@ impl FormalVerificationGrpcService {
             prepared_rounds: Mutex::new(HashMap::new()),
             runtime_adapter: None,
             quarantine_state: None,
+            trusted_workloads: None,
         }
+    }
+
+    /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `commit_verdict`.
+    #[must_use]
+    pub fn with_trusted_workloads(mut self, workloads: Vec<WorkloadIdentityBinding>) -> Self {
+        self.trusted_workloads = Some(workloads);
+        self
+    }
+
+    /// Retorna a allowlist fechada de identidades de workload confiáveis, quando configurada.
+    #[must_use]
+    pub fn trusted_workloads(&self) -> Option<&[WorkloadIdentityBinding]> {
+        self.trusted_workloads.as_deref()
     }
 
     /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
