@@ -295,6 +295,74 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
+    'OvbAuditConsole metadata DigestField announces copy failure assertively when clipboard rejects or is unavailable in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockRejectedValue(new Error('Clipboard blocked'));
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbAuditConsole
+              bundleName="sample.ovb"
+              report={SAMPLE_OVB_REPORT}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={null}
+              catalog={catalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const metadataTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-metadata"]',
+      );
+      if (metadataTab) click(metadataTab);
+
+      const copyBundleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-meta-bundleId"]',
+      );
+      const copyMmrBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-meta-mmrRoot"]',
+      );
+      expect(copyBundleBtn).not.toBeNull();
+      expect(copyMmrBtn).not.toBeNull();
+
+      copyBundleBtn?.focus();
+      click(copyBundleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(FULL_BUNDLE_ID);
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataBundleId),
+      );
+      expect(document.activeElement).toBe(copyBundleBtn);
+
+      Object.defineProperty(navigator, 'clipboard', {
+        value: undefined,
+        configurable: true,
+      });
+
+      copyMmrBtn?.focus();
+      click(copyMmrBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataMmrRoot),
+      );
+      expect(document.activeElement).toBe(copyMmrBtn);
+    },
+  );
+
+  it.each(LOCALE_CASES)(
     'GgufWorkbenchView uses DigestField for SHA-256 bar with live copy announcement and DiagnosticText for engine errors in %s',
     async (locale: SupportedLocale, catalog) => {
       const writeText = vi.fn().mockResolvedValue(undefined);

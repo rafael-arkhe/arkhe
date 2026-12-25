@@ -124,7 +124,7 @@ describe('DigestField', () => {
     expect(document.activeElement).toBe(copyBtn);
   });
 
-  it('transitions to error state, announces assertively, calls onCopyError("rejected"), and resets after timer when clipboard write fails', async () => {
+  it('transitions to error state, announces assertively without shifting focus, calls onCopyError("rejected"), and resets after timer when clipboard write fails', async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockRejectedValue(new Error('Clipboard blocked'));
     Object.defineProperty(navigator, 'clipboard', {
@@ -157,6 +157,8 @@ describe('DigestField', () => {
 
     expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
     expect(root?.getAttribute('data-copy-status')).toBe('idle');
+    copyBtn?.focus();
+    expect(document.activeElement).toBe(copyBtn);
 
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
@@ -171,6 +173,7 @@ describe('DigestField', () => {
     expect(copyBtn?.getAttribute('title')).toBe(expectedError);
     expect(assertive?.textContent).toBe(expectedError);
     expect(polite?.textContent).toBe('');
+    expect(document.activeElement).toBe(copyBtn);
 
     act(() => {
       vi.advanceTimersByTime(1500);
@@ -211,6 +214,7 @@ describe('DigestField', () => {
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     const assertive = container.querySelector('[data-slot="live-announcer-assertive"]');
 
+    copyBtn?.focus();
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
@@ -227,6 +231,7 @@ describe('DigestField', () => {
     expect(copyBtn?.getAttribute('title')).toBe(expectedError);
     expect(assertive?.textContent).toBe(expectedError);
     expect(polite?.textContent).toBe('');
+    expect(document.activeElement).toBe(copyBtn);
   });
 
   it('renders custom errorAnnouncement in bar layout and cleans up feedback timer on new click and unmount', async () => {
