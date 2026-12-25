@@ -39,11 +39,20 @@ impl BrowserEgressResolver {
     }
 
     /// Valida uma lista de endereços `SocketAddr` resolvidos em modo fail-closed.
+    ///
+    /// Falha fechado se a lista estiver vazia ou se qualquer IP violar [`validate_browser_ip`].
     pub fn validate_resolved_addrs(
         &self,
         addrs: Vec<SocketAddr>,
     ) -> Result<Vec<SocketAddr>, String> {
-        let _ = (self.allow_loopback_for_tests, validate_browser_ip);
+        if addrs.is_empty() {
+            return Err(
+                "FAIL_CLOSED: resolução DNS não retornou nenhum endereço IP válido".to_string(),
+            );
+        }
+        for addr in &addrs {
+            validate_browser_ip(addr.ip(), self.allow_loopback_for_tests)?;
+        }
         Ok(addrs)
     }
 }
@@ -51,14 +60,33 @@ impl BrowserEgressResolver {
 impl reqwest::dns::Resolve for BrowserEgressResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
-        let allow_loopback = self.allow_loopback_for_tests;
+        let resolver = self.clone();
         Box::pin(async move {
-            let _ = validate_browser_host(&host, allow_loopback);
+            validate_browser_host(&host, resolver.allow_loopback_for_tests).map_err(|err| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    err,
+                )) as Box<dyn std::error::Error + Send + Sync>
+            })?;
+
             let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
                 .await
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?
+                .map_err(|err| {
+                    Box::new(std::io::Error::new(
+                        err.kind(),
+                        format!("FAIL_CLOSED: falha na resolução DNS de `{host}`: {err}"),
+                    )) as Box<dyn std::error::Error + Send + Sync>
+                })?
                 .collect();
-            let addrs: reqwest::dns::Addrs = Box::new(resolved.into_iter());
+
+            let validated = resolver.validate_resolved_addrs(resolved).map_err(|err| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    err,
+                )) as Box<dyn std::error::Error + Send + Sync>
+            })?;
+
+            let addrs: reqwest::dns::Addrs = Box::new(validated.into_iter());
             Ok(addrs)
         })
     }
@@ -138,6 +166,9 @@ impl BrowserSandboxManager {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(validated.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(BrowserEgressResolver::new(
+                validated.allow_loopback_for_tests,
+            )))
             .build()
             .map_err(|err| {
                 format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}")
@@ -792,8 +823,16 @@ mod tests {
     #[tokio::test]
     async fn browser_sandbox_executes_dom_flow_and_enforces_allowlist_concurrency_and_ttl() {
         let (base_url, server_handle) = spawn_local_html_server().await;
-        let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 1, 120)
-            .expect("config válida");
+        let cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            max_concurrent_sessions: 1,
+            session_ttl_ms: 120,
+            max_response_bytes: crate::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: crate::tools::DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
+        }
+        .with_allow_loopback_for_tests(true)
+        .expect("config válida");
         let manager = BrowserSandboxManager::new(cfg).expect("gerenciador válido");
 
         // 1. Navegar para domínio fora da allowlist falha fechado.

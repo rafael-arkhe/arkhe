@@ -1347,8 +1347,16 @@ mod tests {
             }
         });
 
-        let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 1, 120)
-            .expect("configuração sandbox válida");
+        let cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            max_concurrent_sessions: 1,
+            session_ttl_ms: 120,
+            max_response_bytes: crate::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: crate::tools::DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
+        }
+        .with_allow_loopback_for_tests(true)
+        .expect("configuração sandbox válida");
         let server = ArkheMcp::with_browser_config(cfg).expect("servidor MCP browser válido");
 
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);

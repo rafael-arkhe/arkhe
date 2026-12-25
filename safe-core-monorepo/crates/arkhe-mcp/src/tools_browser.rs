@@ -196,11 +196,15 @@ impl BrowserSandboxConfig {
 
     /// Verifica se o host normalizado consta exatamente na allowlist configurada.
     pub fn is_domain_allowed(&self, host: &str) -> bool {
-        let lower = host.trim().to_ascii_lowercase();
-        if validate_browser_host(&lower, self.allow_loopback_for_tests).is_err() {
+        let normalized = normalize_host_str(host).to_ascii_lowercase();
+        if normalized.is_empty()
+            || validate_browser_host(&normalized, self.allow_loopback_for_tests).is_err()
+        {
             return false;
         }
-        self.allowed_domains.iter().any(|allowed| allowed == &lower)
+        self.allowed_domains
+            .iter()
+            .any(|allowed| allowed == &normalized)
     }
 
     /// Valida uma URL de navegação aplicando as regras anti-SSRF do `FetchUrlTool`
@@ -256,9 +260,10 @@ impl BrowserSandboxConfig {
             ));
         }
 
-        let host = parsed
+        let raw_host = parsed
             .host_str()
             .ok_or_else(|| format!("FAIL_CLOSED: URL `{trimmed}` sem host"))?;
+        let host = normalize_host_str(raw_host);
         validate_browser_host(host, self.allow_loopback_for_tests)?;
         if !self.is_domain_allowed(host) {
             return Err(format!(
@@ -270,13 +275,141 @@ impl BrowserSandboxConfig {
     }
 }
 
+fn normalize_host_str(host: &str) -> &str {
+    host.trim().trim_end_matches('.')
+}
+
 /// Valida um endereço IP contra a política anti-SSRF do sidecar `browser.*`.
-pub fn validate_browser_ip(_ip: IpAddr, _allow_loopback: bool) -> Result<(), String> {
-    Ok(())
+///
+/// Bloqueia em modo fail-closed:
+/// - IPv4: não roteável (`0.0.0.0/8`), RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`,
+///   `192.168.0.0/16`), CGNAT (`100.64.0.0/10`), link-local/metadata (`169.254.0.0/16`),
+///   protocolo IETF (`192.0.0.0/24`), documentação, benchmarking (`198.18.0.0/15`),
+///   multicast (`224.0.0.0/4`), reservado/broadcast (`240.0.0.0/4`) e loopback
+///   (`127.0.0.0/8`, exceto quando `allow_loopback == true`).
+/// - IPv6: IPv4-mapped (`::ffff:0:0/96`, validado via `to_ipv4_mapped()`),
+///   unspecified (`::`), multicast (`ff00::/8`), link-local (`fe80::/10`),
+///   ULA (`fc00::/7`, incluindo AWS IMDS `fd00:ec2::254`), site-local legado (`fec0::/10`),
+///   documentação (`2001:db8::/32`) e loopback (`::1`, exceto quando `allow_loopback == true`).
+pub fn validate_browser_ip(ip: IpAddr, allow_loopback: bool) -> Result<(), String> {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() {
+                return if allow_loopback {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "FAIL_CLOSED: IP loopback `{v4}` bloqueado pela proteção anti-SSRF"
+                    ))
+                };
+            }
+            let [a, b, c, _] = v4.octets();
+            let is_this_network = a == 0;
+            let is_cgnat = a == 100 && (64..=127).contains(&b);
+            let is_ietf_protocol = a == 192 && b == 0 && c == 0;
+            let is_benchmarking = a == 198 && (b == 18 || b == 19);
+            let is_reserved = a >= 240;
+
+            if is_this_network
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || is_cgnat
+                || is_ietf_protocol
+                || is_benchmarking
+                || is_reserved
+            {
+                return Err(format!(
+                    "FAIL_CLOSED: IP `{v4}` bloqueado pela proteção anti-SSRF"
+                ));
+            }
+            Ok(())
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                return validate_browser_ip(IpAddr::V4(mapped_v4), allow_loopback);
+            }
+            if v6.is_loopback() {
+                return if allow_loopback {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "FAIL_CLOSED: IP loopback `{v6}` bloqueado pela proteção anti-SSRF"
+                    ))
+                };
+            }
+            let segments = v6.segments();
+            let is_link_local = (segments[0] & 0xffc0) == 0xfe80;
+            let is_ula = (segments[0] & 0xfe00) == 0xfc00;
+            let is_site_local = (segments[0] & 0xffc0) == 0xfec0;
+            let is_documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+            let is_aws_imds_v6 = segments == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+
+            if v6.is_unspecified()
+                || v6.is_multicast()
+                || is_link_local
+                || is_ula
+                || is_site_local
+                || is_documentation
+                || is_aws_imds_v6
+            {
+                return Err(format!(
+                    "FAIL_CLOSED: IP `{v6}` bloqueado pela proteção anti-SSRF"
+                ));
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Valida um host (nome de domínio ou literal IP) contra a política anti-SSRF do sidecar `browser.*`.
-pub fn validate_browser_host(_host: &str, _allow_loopback: bool) -> Result<(), String> {
+pub fn validate_browser_host(host: &str, allow_loopback: bool) -> Result<(), String> {
+    let lower = normalize_host_str(host).to_ascii_lowercase();
+    if lower.is_empty() {
+        return Err("FAIL_CLOSED: host vazio bloqueado pela proteção anti-SSRF".to_string());
+    }
+
+    if matches!(
+        lower.as_str(),
+        "metadata.google.internal"
+            | "metadata.goog"
+            | "metadata"
+            | "instance-data"
+            | "instance-data.ec2.internal"
+    ) {
+        return Err(format!(
+            "FAIL_CLOSED: host de metadata `{lower}` bloqueado pela proteção anti-SSRF"
+        ));
+    }
+
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return if allow_loopback {
+            Ok(())
+        } else {
+            Err(format!(
+                "FAIL_CLOSED: host loopback `{lower}` bloqueado pela proteção anti-SSRF"
+            ))
+        };
+    }
+
+    let unbracketed = lower
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&lower);
+    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
+        return validate_browser_ip(ip, allow_loopback);
+    }
+
+    if let Ok(parsed_host) = url::Host::parse(&lower) {
+        match parsed_host {
+            url::Host::Ipv4(v4) => return validate_browser_ip(IpAddr::V4(v4), allow_loopback),
+            url::Host::Ipv6(v6) => return validate_browser_ip(IpAddr::V6(v6), allow_loopback),
+            url::Host::Domain(_) => {}
+        }
+    }
+
     Ok(())
 }
 
@@ -286,7 +419,7 @@ fn normalize_allowed_domain(raw: &str, allow_loopback: bool) -> Result<String, S
             "FAIL_CLOSED: domínio na allowlist não pode conter caracteres de controle".to_string(),
         );
     }
-    let cleaned = raw.trim().to_ascii_lowercase();
+    let cleaned = normalize_host_str(raw).to_ascii_lowercase();
     if cleaned.is_empty() {
         return Err("FAIL_CLOSED: domínio vazio na allowlist".to_string());
     }
