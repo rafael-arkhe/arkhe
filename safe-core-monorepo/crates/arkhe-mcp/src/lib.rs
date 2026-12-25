@@ -90,6 +90,7 @@
 pub mod browser;
 pub mod server;
 pub mod tools;
+mod tools_browser;
 
 pub use browser::BrowserSandboxManager;
 pub use server::ArkheMcp;
