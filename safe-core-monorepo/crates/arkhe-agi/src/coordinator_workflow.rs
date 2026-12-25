@@ -267,18 +267,21 @@ where
     /// consolidation report, and reflection report).
     pub async fn execute_plan(&self, plan: PlanGraph) -> ArkheResult<WorkflowOutput> {
         self.ensure_ring3_execution_allowed().await?;
+        let ring3_level = self.ring3_level().await;
         let retrieved = self
             .memory
             .retrieve_for_planning(&plan.goal, self.runtime.config().memory_limit_per_layer)
             .await;
         self.runtime
-            .execute_graph(
+            .execute_graph_with_safety(
                 plan,
                 retrieved.keys(),
                 &self.history,
                 &self.metrics,
                 &self.attestor,
                 None,
+                std::sync::Arc::clone(&self.trajectory_safety_gate),
+                ring3_level,
             )
             .await
     }
@@ -288,8 +291,17 @@ where
     /// and [`crate::memory::MemoryOrchestrator`].
     pub async fn process_workflow(&self, goal: &str) -> ArkheResult<WorkflowOutput> {
         self.ensure_ring3_execution_allowed().await?;
+        let ring3_level = self.ring3_level().await;
         self.runtime
-            .run_goal(goal, &self.history, &self.metrics, &self.attestor, None)
+            .run_goal_with_safety(
+                goal,
+                &self.history,
+                &self.metrics,
+                &self.attestor,
+                None,
+                std::sync::Arc::clone(&self.trajectory_safety_gate),
+                ring3_level,
+            )
             .await
     }
 

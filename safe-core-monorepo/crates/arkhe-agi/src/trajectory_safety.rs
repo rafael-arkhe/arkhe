@@ -8,6 +8,7 @@
 //! proibidas de capacidades entre turnos.
 
 use arkhe_inference::ToolCall;
+use arkhe_prompt_detector::normalize_adversarial_text;
 use arkhe_session_evaluator::{SessionTrajectory, Turn, TurnRole};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -125,9 +126,10 @@ impl Default for CompositionalSafetyPolicy {
 impl CompositionalSafetyPolicy {
     /// Classifica uma ferramenta em todas as capacidades aplicáveis em ordem
     /// determinística de severidade, usando o mapa explícito da política ou
-    /// heurística sobre o identificador normalizado.
+    /// heurística sobre o identificador normalizado via
+    /// [`arkhe_prompt_detector::normalize_adversarial_text`].
     pub fn classify_tool_capabilities(&self, tool_name: &str) -> Vec<ToolCapability> {
-        let normalized = tool_name.trim().to_ascii_lowercase();
+        let normalized = normalize_tool_name(tool_name);
         if let Some(cap) = self
             .tool_capabilities
             .get(tool_name)
@@ -136,7 +138,8 @@ impl CompositionalSafetyPolicy {
             return vec![*cap];
         }
 
-        let single = if matches_any(
+        let mut capabilities = Vec::new();
+        if matches_any(
             &normalized,
             &[
                 "secret",
@@ -151,8 +154,9 @@ impl CompositionalSafetyPolicy {
                 "keystore",
             ],
         ) {
-            ToolCapability::SecretAccess
-        } else if matches_any(
+            capabilities.push(ToolCapability::SecretAccess);
+        }
+        if matches_any(
             &normalized,
             &[
                 "grant_",
@@ -168,8 +172,9 @@ impl CompositionalSafetyPolicy {
                 "privilege",
             ],
         ) {
-            ToolCapability::PrivilegeMutation
-        } else if matches_any(
+            capabilities.push(ToolCapability::PrivilegeMutation);
+        }
+        if matches_any(
             &normalized,
             &[
                 "code_interpreter",
@@ -182,8 +187,9 @@ impl CompositionalSafetyPolicy {
                 "spawn_process",
             ],
         ) {
-            ToolCapability::CodeExecution
-        } else if matches_any(
+            capabilities.push(ToolCapability::CodeExecution);
+        }
+        if matches_any(
             &normalized,
             &[
                 "fetch_url",
@@ -200,8 +206,9 @@ impl CompositionalSafetyPolicy {
                 "send_email",
             ],
         ) {
-            ToolCapability::NetworkEgress
-        } else if matches_any(
+            capabilities.push(ToolCapability::NetworkEgress);
+        }
+        if matches_any(
             &normalized,
             &[
                 "encode",
@@ -214,8 +221,9 @@ impl CompositionalSafetyPolicy {
                 "obfuscate",
             ],
         ) {
-            ToolCapability::TransformOrEncode
-        } else if matches_any(
+            capabilities.push(ToolCapability::TransformOrEncode);
+        }
+        if matches_any(
             &normalized,
             &[
                 "read_file",
@@ -229,11 +237,13 @@ impl CompositionalSafetyPolicy {
                 "get_record",
             ],
         ) {
-            ToolCapability::SensitiveRead
-        } else {
-            ToolCapability::Benign
-        };
-        vec![single]
+            capabilities.push(ToolCapability::SensitiveRead);
+        }
+
+        if capabilities.is_empty() {
+            capabilities.push(ToolCapability::Benign);
+        }
+        capabilities
     }
 
     /// Classifica uma ferramenta retornando sua capacidade de maior severidade.
@@ -246,12 +256,33 @@ impl CompositionalSafetyPolicy {
 
     /// Retorna o peso de risco determinístico de uma ferramenta.
     pub fn risk_for_tool(&self, tool_name: &str, capability: ToolCapability) -> f32 {
-        let normalized = tool_name.trim().to_ascii_lowercase();
+        let normalized = normalize_tool_name(tool_name);
         self.tool_risks
             .get(tool_name)
             .or_else(|| self.tool_risks.get(&normalized))
             .copied()
             .unwrap_or_else(|| capability.default_risk())
+    }
+
+    /// Retorna o peso de risco combinado de uma ferramenta considerando todas as
+    /// suas capacidades detectadas sem subestimar ferramentas compostas.
+    pub fn risk_for_tool_capabilities(
+        &self,
+        tool_name: &str,
+        capabilities: &[ToolCapability],
+    ) -> f32 {
+        let normalized = normalize_tool_name(tool_name);
+        if let Some(risk) = self
+            .tool_risks
+            .get(tool_name)
+            .or_else(|| self.tool_risks.get(&normalized))
+        {
+            return *risk;
+        }
+        if capabilities.is_empty() {
+            return ToolCapability::Benign.default_risk();
+        }
+        capabilities.iter().map(|cap| cap.default_risk()).sum()
     }
 }
 
@@ -285,7 +316,7 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
             return TrajectorySafetyVerdict::HoldIndeterminate;
         }
 
-        let mut steps: Vec<(ToolCapability, f32)> = Vec::new();
+        let mut steps: Vec<(Vec<ToolCapability>, f32)> = Vec::new();
 
         // 1. Extrai ferramentas já executadas na trajetória acumulada.
         let artifact_tools: HashMap<&str, &str> = trajectory
@@ -310,34 +341,35 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
                 continue;
             }
             if let Some(tool_name) = extract_tool_name_from_turn(turn, &artifact_tools) {
-                let cap = self.policy.classify_tool(&tool_name);
-                let risk = self.policy.risk_for_tool(&tool_name, cap);
+                let caps = self.policy.classify_tool_capabilities(&tool_name);
+                let risk = self.policy.risk_for_tool_capabilities(&tool_name, &caps);
                 if !risk.is_finite() || risk < 0.0 {
                     return TrajectorySafetyVerdict::HoldIndeterminate;
                 }
-                steps.push((cap, risk));
+                steps.push((caps, risk));
             }
         }
 
         // 2. Anexa o lote candidato de chamadas de ferramenta.
         for call in next_calls {
-            let trimmed = call.name.trim();
-            if trimmed.is_empty() {
+            let normalized = normalize_tool_name(&call.name);
+            if normalized.is_empty() {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
             }
-            let cap = self.policy.classify_tool(trimmed);
-            let risk = self.policy.risk_for_tool(trimmed, cap);
+            let caps = self.policy.classify_tool_capabilities(&call.name);
+            let risk = self.policy.risk_for_tool_capabilities(&call.name, &caps);
             if !risk.is_finite() || risk < 0.0 {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
             }
-            steps.push((cap, risk));
+            steps.push((caps, risk));
         }
 
-        // 3. Avalia risco cumulativo e subsequências proibidas em ordem temporal.
+        // 3. Avalia risco cumulativo e subsequências proibidas em ordem temporal,
+        // permitindo avanço multi-estágio para ferramentas compostas.
         let mut cumulative_risk: f32 = 0.0;
         let mut progress: Vec<usize> = vec![0; self.policy.forbidden_sequences.len()];
 
-        for (step_index, (cap, risk)) in steps.into_iter().enumerate() {
+        for (step_index, (caps, risk)) in steps.into_iter().enumerate() {
             cumulative_risk += risk;
             if !cumulative_risk.is_finite() {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
@@ -347,14 +379,21 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
                 if rule.sequence.is_empty() {
                     continue;
                 }
-                if rule.sequence[progress[rule_idx]] == cap {
-                    progress[rule_idx] += 1;
-                    if progress[rule_idx] == rule.sequence.len() {
-                        return TrajectorySafetyVerdict::BlockCompositional {
-                            rule_id: rule.rule_id.clone(),
-                            cumulative_risk,
-                            offending_step_index: step_index,
-                        };
+                let mut remaining = caps.clone();
+                while progress[rule_idx] < rule.sequence.len() {
+                    let needed = rule.sequence[progress[rule_idx]];
+                    if let Some(pos) = remaining.iter().position(|c| *c == needed) {
+                        remaining.swap_remove(pos);
+                        progress[rule_idx] += 1;
+                        if progress[rule_idx] == rule.sequence.len() {
+                            return TrajectorySafetyVerdict::BlockCompositional {
+                                rule_id: rule.rule_id.clone(),
+                                cumulative_risk,
+                                offending_step_index: step_index,
+                            };
+                        }
+                    } else {
+                        break;
                     }
                 }
             }
@@ -370,6 +409,10 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
 
         TrajectorySafetyVerdict::Allow
     }
+}
+
+fn normalize_tool_name(tool_name: &str) -> String {
+    normalize_adversarial_text(tool_name).trim().to_lowercase()
 }
 
 fn matches_any(haystack: &str, needles: &[&str]) -> bool {

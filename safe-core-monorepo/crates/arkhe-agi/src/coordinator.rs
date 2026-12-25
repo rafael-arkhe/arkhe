@@ -318,6 +318,7 @@ where
     /// Substitui o [`TrajectorySafetyGate`] aplicado no loop ReAct antes do
     /// despacho de ferramentas.
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
+        self.runtime.set_trajectory_safety_gate(Arc::clone(&gate));
         self.trajectory_safety_gate = gate;
         self
     }

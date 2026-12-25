@@ -10,7 +10,9 @@ use crate::prompt_guard::{PromptGuard, ScreenOutcome};
 use crate::reflection::{ReflectionAction, ReflectionController, ReflectionReport};
 use crate::session::SessionHistory;
 use crate::trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
-use crate::trajectory_safety::{CompositionalTrajectoryGate, TrajectorySafetyGate};
+use crate::trajectory_safety::{
+    CompositionalTrajectoryGate, TrajectorySafetyGate, TrajectorySafetyVerdict,
+};
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
@@ -237,48 +239,10 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         config_override: Option<WorkflowConfig>,
-        _trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
-        _ring3_level: Ring3Level,
+        trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+        ring3_level: Ring3Level,
     ) -> ArkheResult<WorkflowOutput> {
-        self.run_goal(goal, history, metrics, attestor, config_override)
-            .await
-    }
-
-    /// Validates and executes an explicit [`PlanGraph`] DAG using an explicit
-    /// [`TrajectorySafetyGate`] and [`Ring3Level`] propagated from the caller.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn execute_graph_with_safety(
-        &self,
-        initial_plan: PlanGraph,
-        contributing_memory_keys: Vec<String>,
-        history: &tokio::sync::RwLock<SessionHistory>,
-        metrics: &MetricsRecorder,
-        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
-        config_override: Option<WorkflowConfig>,
-        _trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
-        _ring3_level: Ring3Level,
-    ) -> ArkheResult<WorkflowOutput> {
-        self.execute_graph(
-            initial_plan,
-            contributing_memory_keys,
-            history,
-            metrics,
-            attestor,
-            config_override,
-        )
-        .await
-    }
-
-    /// Executes a full workflow for `goal`: retrieves layered memory, compiles a
-    /// [`PlanGraph`] via [`GraphPlanner`], runs the DAG, reflects, and consolidates.
-    pub async fn run_goal(
-        &self,
-        goal: &str,
-        history: &tokio::sync::RwLock<SessionHistory>,
-        metrics: &MetricsRecorder,
-        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
-        config_override: Option<WorkflowConfig>,
-    ) -> ArkheResult<WorkflowOutput> {
+        ensure_workflow_ring3_allowed(ring3_level)?;
         let cfg = config_override.unwrap_or_else(|| self.config.clone());
         let retrieved = self
             .memory
@@ -291,21 +255,23 @@ where
             .await
             .map_err(|e| ArkheError::InvalidInput(e.to_string()))?;
 
-        self.execute_graph(
+        self.execute_graph_with_safety(
             plan,
             retrieved.keys(),
             history,
             metrics,
             attestor,
             Some(cfg),
+            trajectory_safety_gate,
+            ring3_level,
         )
         .await
     }
 
-    /// Validates and executes an explicit [`PlanGraph`] DAG with concurrent
-    /// ready-tool scheduling, iterative tool loops, bounded replanning,
-    /// reflection, and memory consolidation.
-    pub async fn execute_graph(
+    /// Validates and executes an explicit [`PlanGraph`] DAG using an explicit
+    /// [`TrajectorySafetyGate`] and [`Ring3Level`] propagated from the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_graph_with_safety(
         &self,
         initial_plan: PlanGraph,
         mut contributing_memory_keys: Vec<String>,
@@ -313,7 +279,10 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         config_override: Option<WorkflowConfig>,
+        trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+        ring3_level: Ring3Level,
     ) -> ArkheResult<WorkflowOutput> {
+        ensure_workflow_ring3_allowed(ring3_level)?;
         let cfg = config_override.unwrap_or_else(|| self.config.clone());
         initial_plan
             .validate(cfg.max_nodes)
@@ -376,6 +345,7 @@ where
                     metrics,
                     attestor,
                     &prompt_guard,
+                    trajectory_safety_gate.as_ref(),
                     &cfg,
                 )
                 .await
@@ -514,6 +484,53 @@ where
         })
     }
 
+    /// Executes a full workflow for `goal`: retrieves layered memory, compiles a
+    /// [`PlanGraph`] via [`GraphPlanner`], runs the DAG, reflects, and consolidates.
+    pub async fn run_goal(
+        &self,
+        goal: &str,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+    ) -> ArkheResult<WorkflowOutput> {
+        self.run_goal_with_safety(
+            goal,
+            history,
+            metrics,
+            attestor,
+            config_override,
+            Arc::clone(&self.trajectory_safety_gate),
+            self.ring3_level,
+        )
+        .await
+    }
+
+    /// Validates and executes an explicit [`PlanGraph`] DAG with concurrent
+    /// ready-tool scheduling, iterative tool loops, bounded replanning,
+    /// reflection, and memory consolidation.
+    pub async fn execute_graph(
+        &self,
+        initial_plan: PlanGraph,
+        contributing_memory_keys: Vec<String>,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+    ) -> ArkheResult<WorkflowOutput> {
+        self.execute_graph_with_safety(
+            initial_plan,
+            contributing_memory_keys,
+            history,
+            metrics,
+            attestor,
+            config_override,
+            Arc::clone(&self.trajectory_safety_gate),
+            self.ring3_level,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_plan_waves(
         &self,
@@ -529,6 +546,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
+        trajectory_gate: &dyn TrajectorySafetyGate,
         cfg: &WorkflowConfig,
     ) -> Result<(), NodeExecError> {
         let mut completed_in_plan: HashSet<String> = HashSet::new();
@@ -581,6 +599,7 @@ where
                         metrics,
                         attestor,
                         prompt_guard,
+                        trajectory_gate,
                         cfg,
                     )
                     .await?;
@@ -608,6 +627,7 @@ where
                         metrics,
                         attestor,
                         prompt_guard,
+                        trajectory_gate,
                         cfg,
                     )
                     .await?;
@@ -656,6 +676,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
+        trajectory_gate: &dyn TrajectorySafetyGate,
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
@@ -701,6 +722,25 @@ where
             return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
         }
         let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
+
+        let candidate_calls: Vec<ToolCall> = nodes
+            .iter()
+            .map(|node| ToolCall {
+                id: format!("call-{}", node.id),
+                name: node.tool_name.clone().unwrap_or_default(),
+                arguments: node
+                    .tool_arguments
+                    .clone()
+                    .unwrap_or_else(|| serde_json::json!({})),
+            })
+            .collect();
+        self.evaluate_trajectory_safety_gate(
+            session_id,
+            "tool_batch",
+            trajectory_gate,
+            &candidate_calls,
+        )
+        .await?;
 
         let semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
         let mut join_set: JoinSet<(usize, String, String, Result<String, ToolError>)> =
@@ -803,7 +843,10 @@ where
                 correction_parent,
                 completed_map,
             );
-            let artifact = build_node_artifact(&node_id, &response_text, true, &coord_hex);
+            let mut artifact = build_node_artifact(&node_id, &response_text, true, &coord_hex);
+            artifact
+                .metadata
+                .insert("tool".to_string(), serde_json::json!(tool_name));
             self.trajectory
                 .record_node(NodeTurnRecord {
                     id: node_id.clone(),
@@ -864,6 +907,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
+        trajectory_gate: &dyn TrajectorySafetyGate,
         cfg: &WorkflowConfig,
     ) -> Result<NodeExecutionRecord, NodeExecError> {
         let total_start = std::time::Instant::now();
@@ -1110,6 +1154,16 @@ where
                 break;
             }
 
+            // Portão composicional fail-closed antes de qualquer despacho de ferramenta
+            // no loop iterativo do nó LLM.
+            self.evaluate_trajectory_safety_gate(
+                session_id,
+                &node.id,
+                trajectory_gate,
+                &response.tool_calls,
+            )
+            .await?;
+
             // Verify every tool call with safety.verify("tool_execution", ...) before
             // dispatching allowed calls concurrently via JoinSet bounded by max_concurrency.
             enum ToolDispatchOutcome {
@@ -1342,6 +1396,48 @@ where
         })
     }
 
+    async fn evaluate_trajectory_safety_gate(
+        &self,
+        session_id: &str,
+        scope: &str,
+        trajectory_gate: &dyn TrajectorySafetyGate,
+        candidate_calls: &[ToolCall],
+    ) -> Result<(), NodeExecError> {
+        if candidate_calls.is_empty() {
+            return Ok(());
+        }
+        let snapshot = self.trajectory.snapshot().await;
+        let verdict = trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls);
+        if verdict.is_violation() {
+            let reason = match &verdict {
+                TrajectorySafetyVerdict::BlockCompositional {
+                    rule_id,
+                    cumulative_risk,
+                    offending_step_index,
+                } => format!(
+                    "FAIL_CLOSED: violação composicional de trajetória bloqueou despacho de ferramentas em WorkflowRuntime (scope={scope}, rule_id={rule_id}, cumulative_risk={cumulative_risk:.2}, offending_step_index={offending_step_index})"
+                ),
+                TrajectorySafetyVerdict::HoldIndeterminate => format!(
+                    "FAIL_CLOSED: portão composicional de trajetória reteve despacho de ferramentas em estado indeterminado em WorkflowRuntime (scope={scope}, HoldIndeterminate)"
+                ),
+                TrajectorySafetyVerdict::Allow => unreachable!(),
+            };
+            warn!(
+                session = %session_id,
+                scope = %scope,
+                verdict = ?verdict,
+                "Despacho de ferramentas no WorkflowRuntime abortado fail-closed pelo TrajectorySafetyGate"
+            );
+            if let Ok(verdict_json) = serde_json::to_value(&verdict) {
+                self.trajectory
+                    .set_metadata("compositional_safety_verdict", verdict_json)
+                    .await;
+            }
+            return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+        }
+        Ok(())
+    }
+
     async fn verify_and_append_evidence(
         &self,
         session_id: &str,
@@ -1378,6 +1474,15 @@ where
 
         Ok((coord_hex, phase_start.elapsed().as_millis() as u64))
     }
+}
+
+fn ensure_workflow_ring3_allowed(level: Ring3Level) -> ArkheResult<()> {
+    if level >= Ring3Level::L4 {
+        return Err(ArkheError::PermissionDenied(format!(
+            "FAIL_CLOSED: execução de workflow bloqueada pelo RING 3 em nível {level:?}"
+        )));
+    }
+    Ok(())
 }
 
 fn build_causal_links(
