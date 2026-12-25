@@ -733,10 +733,11 @@ pub(crate) fn invalid(field: &str, cause: &str) -> ToolOutcome {
 // --- Contrato do Sidecar MCP Sandboxed (`browser.*`) -------------------------
 
 pub use crate::tools_browser::{
-    browser_tool_schemas, BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs,
-    BrowserNavigateArgs, BrowserSandboxConfig, BROWSER_TOOL_NAMES,
-    DEFAULT_BROWSER_MAX_CONCURRENT_SESSIONS, DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
-    DEFAULT_BROWSER_REQUEST_TIMEOUT_MS, DEFAULT_BROWSER_SESSION_TTL_MS,
+    browser_tool_schemas, validate_browser_host, validate_browser_ip, BrowserClickArgs,
+    BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs, BrowserSandboxConfig,
+    BROWSER_TOOL_NAMES, DEFAULT_BROWSER_MAX_CONCURRENT_SESSIONS,
+    DEFAULT_BROWSER_MAX_RESPONSE_BYTES, DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+    DEFAULT_BROWSER_SESSION_TTL_MS,
 };
 
 #[cfg(test)]

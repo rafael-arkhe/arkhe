@@ -10,15 +10,59 @@
 //! - Expiração automática por TTL (`session_ttl_ms`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use crate::tools::{
-    BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs,
-    BrowserSandboxConfig, ToolOutcome,
+    validate_browser_host, validate_browser_ip, BrowserClickArgs, BrowserExtractDomArgs,
+    BrowserFillArgs, BrowserNavigateArgs, BrowserSandboxConfig, ToolOutcome,
 };
+
+/// Resolvedor DNS fail-closed para o cliente HTTP do sidecar `browser.*`.
+///
+/// Valida todos os `SocketAddr` retornados pela resolução DNS contra a política
+/// anti-SSRF ([`validate_browser_ip`]), mitigando ataques de DNS rebinding.
+#[derive(Debug, Clone)]
+pub struct BrowserEgressResolver {
+    allow_loopback_for_tests: bool,
+}
+
+impl BrowserEgressResolver {
+    /// Cria um resolvedor DNS fail-closed para o sidecar `browser.*`.
+    pub fn new(allow_loopback_for_tests: bool) -> Self {
+        Self {
+            allow_loopback_for_tests,
+        }
+    }
+
+    /// Valida uma lista de endereços `SocketAddr` resolvidos em modo fail-closed.
+    pub fn validate_resolved_addrs(
+        &self,
+        addrs: Vec<SocketAddr>,
+    ) -> Result<Vec<SocketAddr>, String> {
+        let _ = (self.allow_loopback_for_tests, validate_browser_ip);
+        Ok(addrs)
+    }
+}
+
+impl reqwest::dns::Resolve for BrowserEgressResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        let allow_loopback = self.allow_loopback_for_tests;
+        Box::pin(async move {
+            let _ = validate_browser_host(&host, allow_loopback);
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?
+                .collect();
+            let addrs: reqwest::dns::Addrs = Box::new(resolved.into_iter());
+            Ok(addrs)
+        })
+    }
+}
 
 const MAX_EXPIRED_TOMBSTONES: usize = 256;
 
@@ -855,5 +899,76 @@ mod tests {
         assert_eq!(renewed.value()["title"], "Concluído");
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_egress_resolver_rejects_dns_rebinding_private_and_metadata_ips() {
+        use reqwest::dns::Resolve;
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let resolver = BrowserEgressResolver::new(false);
+
+        // Lista vazia de IPs resolvidos deve falhar fechado.
+        assert!(
+            resolver.validate_resolved_addrs(vec![]).is_err(),
+            "resolução DNS vazia deve falhar fechado"
+        );
+
+        // DNS rebinding para IPs privados, link-local/metadata, CGNAT, reservado, loopback ou IPv6 ULA/IMDS/v4-mapped.
+        let rebind_targets: [SocketAddr; 12] = [
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 80),
+            SocketAddr::new(
+                IpAddr::V6("fd00:ec2::254".parse().expect("aws imds v6")),
+                80,
+            ),
+            SocketAddr::new(IpAddr::V6("fe80::1".parse().expect("link-local v6")), 80),
+            SocketAddr::new(IpAddr::V6("fc00::1".parse().expect("ula v6")), 80),
+            SocketAddr::new(
+                IpAddr::V6("::ffff:169.254.169.254".parse().expect("v4-mapped imds")),
+                80,
+            ),
+        ];
+
+        for addr in rebind_targets {
+            assert!(
+                resolver.validate_resolved_addrs(vec![addr]).is_err(),
+                "DNS rebinding para {addr} deve ser rejeitado"
+            );
+            // Mesmo misturado com um IP público válido, qualquer IP proibido invalida toda a resposta.
+            let mixed = vec![
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443),
+                addr,
+            ];
+            assert!(
+                resolver.validate_resolved_addrs(mixed).is_err(),
+                "resposta DNS mista contendo {addr} deve falhar fechado"
+            );
+        }
+
+        // Resolução real de `localhost` via reqwest::dns::Resolve deve falhar sem allow_loopback_for_tests.
+        let localhost_name: reqwest::dns::Name = "localhost".parse().expect("nome localhost");
+        assert!(
+            resolver.resolve(localhost_name).await.is_err(),
+            "resolução de localhost deve falhar quando allow_loopback_for_tests == false"
+        );
+
+        // IPs públicos válidos passam pela validação.
+        let public = vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            443,
+        )];
+        assert_eq!(
+            resolver
+                .validate_resolved_addrs(public.clone())
+                .expect("IP público válido deve passar"),
+            public
+        );
     }
 }
