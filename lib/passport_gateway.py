@@ -22,6 +22,21 @@ from urllib.parse import quote
 import aiohttp
 
 try:
+    from .http_egress_guard import (
+        parse_finite_float,
+        read_bounded_aiohttp_json,
+        read_bounded_aiohttp_text,
+        validate_outbound_base_url,
+    )
+except ImportError:
+    from http_egress_guard import (  # type: ignore[no-redef]
+        parse_finite_float,
+        read_bounded_aiohttp_json,
+        read_bounded_aiohttp_text,
+        validate_outbound_base_url,
+    )
+
+try:
     from .proof_of_clean_hands import ProofOfCleanHands
 except ImportError:
     try:
@@ -85,6 +100,16 @@ MIN_HUMANITY_SCORE = float(os.environ.get("ARKHE_MIN_HUMANITY_SCORE", "0.75"))
 MIN_PASSPORT_SCORE = float(os.environ.get("ARKHE_MIN_PASSPORT_SCORE", "20.0"))
 
 
+def _validated_passport_base_url() -> str:
+    """Valida e normaliza `PASSPORT_BASE_URL` antes de qualquer egresso HTTP."""
+    return validate_outbound_base_url(PASSPORT_BASE_URL, allow_http_loopback=True)
+
+
+def _validated_orcid_base_url() -> str:
+    """Valida e normaliza `ORCID_BASE_URL` antes de qualquer egresso HTTP."""
+    return validate_outbound_base_url(ORCID_BASE_URL, allow_http_loopback=True)
+
+
 class VerificationStatus(Enum):
     VERIFIED = "verified"
     PENDING = "pending"
@@ -121,15 +146,16 @@ class HumanityProof:
 
     def compute_seal(self) -> str:
         """Gera seal SHA3-256 canônico."""
+        finite_score = parse_finite_float(self.score, field_name="score")
         payload = {
             "address": self.address,
             "is_human": self.is_human,
-            "score": round(self.score, 4),
+            "score": round(finite_score, 4),
             "orcid": self.orcid_verified,
             "sanctions": self.sanctions_clear,
             "timestamp": self.timestamp,
         }
-        json_str = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        json_str = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False)
         self.seal = f"HP-{hashlib.sha3_256(json_str.encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -220,18 +246,26 @@ class PassportGateway:
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
+        base_url = _validated_passport_base_url()
         encoded_scorer_id = quote(clean_scorer_id, safe="")
         encoded_address = quote(clean_address, safe="")
-        url = f"{PASSPORT_BASE_URL}/registry/score/{encoded_scorer_id}/{encoded_address}"
+        url = f"{base_url}/registry/score/{encoded_scorer_id}/{encoded_address}"
         headers = {"X-API-Key": self.api_key}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
             if resp.status == 200:
-                return await resp.json()
+                data = await read_bounded_aiohttp_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Passport API retornou payload JSON não-objeto")
+                return data
             if resp.status == 401:
                 raise PassportGatewayError("API Key inválida")
             if resp.status == 404:
                 return {"score": 0, "status": "NOT_FOUND", "address": clean_address}
-            text = await resp.text()
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(
+                    f"Redirecionamento HTTP bloqueado ({resp.status}) em Passport API"
+                )
+            text = await read_bounded_aiohttp_text(resp)
             raise PassportGatewayError(f"Passport API HTTP {resp.status}: {text}")
 
     async def get_passport_stamps(self, address: str) -> list[StampCredential]:
@@ -240,12 +274,15 @@ class PassportGateway:
         _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
+        base_url = _validated_passport_base_url()
         encoded_address = quote(clean_address, safe="")
-        url = f"{PASSPORT_BASE_URL}/registry/stamps/{encoded_address}"
+        url = f"{base_url}/registry/stamps/{encoded_address}"
         headers = {"X-API-Key": self.api_key}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
             if resp.status == 200:
-                data = await resp.json()
+                data = await read_bounded_aiohttp_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Passport Stamps retornou payload JSON não-objeto")
                 items = data.get("items", [])
                 stamps = []
                 for item in items:
@@ -262,7 +299,11 @@ class PassportGateway:
                 return stamps
             if resp.status == 404:
                 return []
-            text = await resp.text()
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(
+                    f"Redirecionamento HTTP bloqueado ({resp.status}) em Passport Stamps"
+                )
+            text = await read_bounded_aiohttp_text(resp)
             raise PassportGatewayError(f"Passport Stamps HTTP {resp.status}: {text}")
 
     async def submit_passport(self, address: str) -> dict[str, Any]:
@@ -271,7 +312,8 @@ class PassportGateway:
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
-        url = f"{PASSPORT_BASE_URL}/registry/submit-passport"
+        base_url = _validated_passport_base_url()
+        url = f"{base_url}/registry/submit-passport"
         payload = {
             "address": clean_address,
             "scorer_id": clean_scorer_id,
@@ -279,10 +321,19 @@ class PassportGateway:
             "nonce": "",
         }
         headers = {"X-API-Key": self.api_key}
-        async with self.session.post(url, json=payload, headers=headers) as resp:
+        async with self.session.post(
+            url, json=payload, headers=headers, allow_redirects=False
+        ) as resp:
             if resp.status in (200, 201):
-                return await resp.json()
-            text = await resp.text()
+                data = await read_bounded_aiohttp_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Submit Passport retornou payload JSON não-objeto")
+                return data
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(
+                    f"Redirecionamento HTTP bloqueado ({resp.status}) em Submit Passport"
+                )
+            text = await read_bounded_aiohttp_text(resp)
             raise PassportGatewayError(f"Submit Passport HTTP {resp.status}: {text}")
 
     # ───────────────────────────────────────────────────────────────
@@ -291,15 +342,23 @@ class PassportGateway:
     async def get_orcid_record(self, orcid_id: str) -> dict[str, Any]:
         """Consulta registro público ORCID v3.0."""
         clean_orcid_id = _validate_orcid(orcid_id)
+        base_url = _validated_orcid_base_url()
         encoded_orcid_id = quote(clean_orcid_id, safe="")
-        url = f"{ORCID_BASE_URL}/{encoded_orcid_id}/record"
+        url = f"{base_url}/{encoded_orcid_id}/record"
         headers = {"Accept": "application/json"}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
             if resp.status == 200:
-                return await resp.json()
+                data = await read_bounded_aiohttp_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("ORCID retornou payload JSON não-objeto")
+                return data
             if resp.status == 404:
                 return {}
-            text = await resp.text()
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(
+                    f"Redirecionamento HTTP bloqueado ({resp.status}) em ORCID"
+                )
+            text = await read_bounded_aiohttp_text(resp)
             raise PassportGatewayError(f"ORCID HTTP {resp.status}: {text}")
 
     async def verify_orcid_link(self, address: str, orcid_id: str | None = None) -> bool:
@@ -360,7 +419,11 @@ class PassportGateway:
         Falha fechada em erros de API ou ausência de vínculo verificável.
         Retorna HumanityProof com seal canônico.
         """
-        threshold = min_score if min_score is not None else MIN_HUMANITY_SCORE
+        threshold = parse_finite_float(
+            min_score if min_score is not None else MIN_HUMANITY_SCORE,
+            field_name="min_score",
+            min_value=0.0,
+        )
         raw_score = 0.0
         stamps: list[StampCredential] = []
         status = VerificationStatus.PENDING
@@ -368,7 +431,12 @@ class PassportGateway:
 
         try:
             score_data = await self.get_passport_score(address)
-            raw_score = float(score_data.get("score", 0) or 0)
+            if not isinstance(score_data, dict):
+                raise PassportGatewayError("Resposta de score inválida")
+            raw_score_value = score_data.get("score", 0)
+            if raw_score_value is None or raw_score_value == "":
+                raw_score_value = 0.0
+            raw_score = parse_finite_float(raw_score_value, field_name="score", min_value=0.0)
             stamps = await self.get_passport_stamps(address)
             passport_ok = True
             status = VerificationStatus.VERIFIED
