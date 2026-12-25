@@ -16,6 +16,9 @@ Verifica todos os arquivos YAML não vazios em `.github/workflows/`:
      `mozilla-actions/sccache-action` ou `actions/cache`) antes de comandos de
      compilação Cargo em jobs que não declaram isolamento hermético explícito
      (`ARKHE_HERMETIC_CACHE_ISOLATION: "1"`).
+  7. Obrigatoriedade de incluir o próprio arquivo do workflow
+     (`.github/workflows/<nome>`) em filtros `paths:` de gatilhos `push`,
+     `pull_request` e `pull_request_target` (`[missing-self-path]`).
 
 Uso:
   python3 tools/scripts/check_workflow_hygiene.py [--workflows-dir .github/workflows]
@@ -50,6 +53,7 @@ HERMETIC_ISOLATION_RE = re.compile(
     r"^\s*ARKHE_HERMETIC_CACHE_ISOLATION\s*:\s*['\"]?(?:1|true)['\"]?\s*$",
     re.IGNORECASE,
 )
+PATH_FILTERED_EVENTS = frozenset({"push", "pull_request", "pull_request_target"})
 
 
 @dataclass
@@ -367,6 +371,125 @@ def _audit_rust_cache(path: Path, lines: list[str]) -> list[Finding]:
     return findings
 
 
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    parts: list[str] = ["^"]
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "*":
+            if i + 1 < n and pattern[i + 1] == "*":
+                if i + 2 < n and pattern[i + 2] == "/":
+                    parts.append("(?:.*/)?")
+                    i += 3
+                else:
+                    parts.append(".*")
+                    i += 2
+            else:
+                parts.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(ch))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def _path_pattern_matches(pattern: str, target_path: str) -> bool:
+    norm = pattern.removeprefix("./")
+    if norm == target_path:
+        return True
+    return bool(_glob_to_regex(norm).match(target_path))
+
+
+def _extract_event_paths(on_block: list[str] | None) -> dict[str, list[str]]:
+    if not on_block:
+        return {}
+    first = on_block[0].strip()
+    if first.startswith("[") or ":" not in first:
+        return {}
+
+    event_indent = min(_indent_of(line) for line in on_block)
+    event_paths: dict[str, list[str]] = {}
+    cur_event: str | None = None
+    in_paths = False
+    paths_indent = 0
+
+    for line in on_block:
+        indent = _indent_of(line)
+        if indent == event_indent:
+            in_paths = False
+            m_ev = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:(.*)$", line)
+            cur_event = m_ev.group(1) if m_ev else None
+            continue
+        if cur_event not in PATH_FILTERED_EVENTS:
+            continue
+        if in_paths:
+            if indent < paths_indent:
+                in_paths = False
+            elif indent == paths_indent:
+                m_item = re.match(r"^\s*-\s*(.+)$", line)
+                if m_item:
+                    val = m_item.group(1).strip().strip("'\"")
+                    if val:
+                        event_paths[cur_event].append(val)
+                    continue
+                in_paths = False
+            else:
+                m_item = re.match(r"^\s*-\s*(.+)$", line)
+                if m_item:
+                    val = m_item.group(1).strip().strip("'\"")
+                    if val:
+                        event_paths[cur_event].append(val)
+                continue
+
+        m_paths = re.match(r"^\s*paths\s*:(.*)$", line)
+        if m_paths:
+            inline = m_paths.group(1).strip()
+            event_paths.setdefault(cur_event, [])
+            if inline.startswith("[") and inline.endswith("]"):
+                for item in inline[1:-1].split(","):
+                    val = item.strip().strip("'\"")
+                    if val:
+                        event_paths[cur_event].append(val)
+            else:
+                in_paths = True
+                paths_indent = indent
+
+    return event_paths
+
+
+def _audit_self_paths(path: Path, on_block: list[str] | None) -> list[Finding]:
+    findings: list[Finding] = []
+    event_paths = _extract_event_paths(on_block)
+    if not event_paths:
+        return findings
+
+    self_path = f".github/workflows/{path.name}"
+    for event_name, patterns in event_paths.items():
+        matched = False
+        for raw_pattern in patterns:
+            negated = raw_pattern.startswith("!")
+            pattern = raw_pattern[1:] if negated else raw_pattern
+            if _path_pattern_matches(pattern, self_path):
+                matched = not negated
+        if not matched:
+            findings.append(
+                Finding(
+                    path=path,
+                    rule="missing-self-path",
+                    message=(
+                        f"gatilho `{event_name}.paths` nao inclui o proprio workflow "
+                        f"(`{self_path}`); alteracoes neste arquivo podem nao disparar o CI."
+                    ),
+                )
+            )
+    return findings
+
+
 def audit_workflow_file(path: Path) -> list[Finding]:
     text = path.read_text(encoding="utf-8")
     if not text.strip():
@@ -438,6 +561,7 @@ def audit_workflow_file(path: Path) -> list[Finding]:
 
     findings.extend(_audit_matrices(path, lines))
     findings.extend(_audit_rust_cache(path, lines))
+    findings.extend(_audit_self_paths(path, on_block))
     return findings
 
 
@@ -460,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Audita higiene de workflows do GitHub Actions "
-            "(concurrency, fail-fast e cache Rust fixado por SHA)."
+            "(concurrency, fail-fast, cache Rust fixado por SHA e self-path em paths)."
         )
     )
     parser.add_argument(
