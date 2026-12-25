@@ -733,10 +733,11 @@ pub(crate) fn invalid(field: &str, cause: &str) -> ToolOutcome {
 // --- Contrato do Sidecar MCP Sandboxed (`browser.*`) -------------------------
 
 pub use crate::tools_browser::{
-    browser_tool_schemas, BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs,
-    BrowserNavigateArgs, BrowserSandboxConfig, BROWSER_TOOL_NAMES,
-    DEFAULT_BROWSER_MAX_CONCURRENT_SESSIONS, DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
-    DEFAULT_BROWSER_REQUEST_TIMEOUT_MS, DEFAULT_BROWSER_SESSION_TTL_MS,
+    browser_tool_schemas, validate_browser_host, validate_browser_ip, BrowserClickArgs,
+    BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs, BrowserSandboxConfig,
+    BROWSER_TOOL_NAMES, DEFAULT_BROWSER_MAX_CONCURRENT_SESSIONS,
+    DEFAULT_BROWSER_MAX_RESPONSE_BYTES, DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+    DEFAULT_BROWSER_SESSION_TTL_MS,
 };
 
 #[cfg(test)]
@@ -1304,10 +1305,11 @@ mod tests {
             BrowserSandboxConfig::new(vec!["https://example.com".to_string()], 2, 5_000).is_err()
         );
         assert!(BrowserSandboxConfig::new(vec!["169.254.169.254".to_string()], 2, 5_000).is_err());
-        assert!(BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 0, 5_000).is_err());
-        assert!(BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 2, 0).is_err());
+        assert!(BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 2, 5_000).is_err());
+        assert!(BrowserSandboxConfig::new(vec!["example.com".to_string()], 0, 5_000).is_err());
+        assert!(BrowserSandboxConfig::new(vec!["example.com".to_string()], 2, 0).is_err());
         assert!(
-            BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 2, 5_000)
+            BrowserSandboxConfig::new(vec!["example.com".to_string()], 2, 5_000)
                 .expect("config válida")
                 .with_max_response_bytes(0)
                 .is_err()
@@ -1316,8 +1318,16 @@ mod tests {
 
     #[test]
     fn browser_sandbox_config_enforces_allowlist_and_anti_ssrf_rules() {
-        let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 2, 5_000)
-            .expect("config válida");
+        let cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            max_concurrent_sessions: 2,
+            session_ttl_ms: 5_000,
+            max_response_bytes: DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
+        }
+        .with_allow_loopback_for_tests(true)
+        .expect("config válida");
 
         let ok = cfg
             .validate_url("http://127.0.0.1:8080/portal/index.html")

@@ -144,8 +144,16 @@ where
 #[tokio::test]
 async fn rejects_or_sanitizes_indirect_injection_in_tool_response() {
     let (base_url, http_handle) = spawn_upstream_test_server().await;
-    let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 4, 5_000)
-        .expect("configuração sandbox válida");
+    let cfg = BrowserSandboxConfig {
+        allowed_domains: vec!["127.0.0.1".to_string()],
+        max_concurrent_sessions: 4,
+        session_ttl_ms: 5_000,
+        max_response_bytes: arkhe_mcp::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+        request_timeout_ms: arkhe_mcp::tools::DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+        allow_loopback_for_tests: false,
+    }
+    .with_allow_loopback_for_tests(true)
+    .expect("configuração sandbox válida");
     let server = ArkheMcp::with_browser_config(cfg).expect("servidor MCP browser válido");
 
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);

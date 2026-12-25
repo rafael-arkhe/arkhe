@@ -5,6 +5,8 @@
 //! (`#[serde(deny_unknown_fields)]`) das quatro ferramentas DOM:
 //! `browser.navigate`, `browser.click`, `browser.fill` e `browser.extract_dom`.
 
+use std::net::IpAddr;
+
 use serde_json::{json, Value};
 
 /// Nomes canônicos das quatro ferramentas DOM expostas pelo sidecar MCP sandboxed.
@@ -43,6 +45,9 @@ pub struct BrowserSandboxConfig {
     pub max_response_bytes: usize,
     /// Timeout máximo por requisição HTTP em milissegundos.
     pub request_timeout_ms: u64,
+    /// Permite explicitamente endereços de loopback apenas em testes automatizados (padrão `false`).
+    #[serde(default)]
+    pub allow_loopback_for_tests: bool,
 }
 
 impl BrowserSandboxConfig {
@@ -58,8 +63,15 @@ impl BrowserSandboxConfig {
             session_ttl_ms,
             max_response_bytes: DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
             request_timeout_ms: DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
         };
         cfg.validated()
+    }
+
+    /// Habilita ou desabilita explicitamente o uso de endereços de loopback para testes mantendo validação fail-closed.
+    pub fn with_allow_loopback_for_tests(mut self, allow: bool) -> Result<Self, String> {
+        self.allow_loopback_for_tests = allow;
+        self.validated()
     }
 
     /// Ajusta o teto máximo de bytes por resposta HTTP mantendo validação fail-closed.
@@ -138,6 +150,7 @@ impl BrowserSandboxConfig {
             session_ttl_ms,
             max_response_bytes,
             request_timeout_ms: DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
         };
         cfg.validated().map(Some)
     }
@@ -164,7 +177,7 @@ impl BrowserSandboxConfig {
 
         let mut normalized = Vec::with_capacity(self.allowed_domains.len());
         for raw in &self.allowed_domains {
-            let domain = normalize_allowed_domain(raw)?;
+            let domain = normalize_allowed_domain(raw, self.allow_loopback_for_tests)?;
             if !normalized.contains(&domain) {
                 normalized.push(domain);
             }
@@ -177,16 +190,21 @@ impl BrowserSandboxConfig {
             session_ttl_ms: self.session_ttl_ms,
             max_response_bytes: self.max_response_bytes,
             request_timeout_ms: self.request_timeout_ms,
+            allow_loopback_for_tests: self.allow_loopback_for_tests,
         })
     }
 
     /// Verifica se o host normalizado consta exatamente na allowlist configurada.
     pub fn is_domain_allowed(&self, host: &str) -> bool {
-        if crate::egress::validate_egress_host_allow_loopback(host).is_err() {
+        let normalized = normalize_host_str(host).to_ascii_lowercase();
+        if normalized.is_empty()
+            || validate_browser_host(&normalized, self.allow_loopback_for_tests).is_err()
+        {
             return false;
         }
-        let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        self.allowed_domains.iter().any(|allowed| allowed == &lower)
+        self.allowed_domains
+            .iter()
+            .any(|allowed| allowed == &normalized)
     }
 
     /// Valida uma URL de navegação aplicando as regras anti-SSRF do `FetchUrlTool`
@@ -242,10 +260,11 @@ impl BrowserSandboxConfig {
             ));
         }
 
-        let host = parsed
+        let raw_host = parsed
             .host_str()
             .ok_or_else(|| format!("FAIL_CLOSED: URL `{trimmed}` sem host"))?;
-        crate::egress::validate_egress_host_allow_loopback(host)?;
+        let host = normalize_host_str(raw_host);
+        validate_browser_host(host, self.allow_loopback_for_tests)?;
         if !self.is_domain_allowed(host) {
             return Err(format!(
                 "FAIL_CLOSED: domínio `{host}` fora da allowlist configurada"
@@ -256,13 +275,30 @@ impl BrowserSandboxConfig {
     }
 }
 
-fn normalize_allowed_domain(raw: &str) -> Result<String, String> {
+fn normalize_host_str(host: &str) -> &str {
+    host.trim().trim_end_matches('.')
+}
+
+/// Valida um endereço IP contra a política anti-SSRF do sidecar `browser.*`,
+/// delegando à implementação compartilhada [`crate::egress::validate_egress_ip_with_loopback`].
+pub fn validate_browser_ip(ip: IpAddr, allow_loopback: bool) -> Result<(), String> {
+    crate::egress::validate_egress_ip_with_loopback(ip, allow_loopback)
+}
+
+/// Valida um host (nome de domínio ou literal IP) contra a política anti-SSRF do
+/// sidecar `browser.*`, delegando à implementação compartilhada
+/// [`crate::egress::validate_egress_host_with_loopback`].
+pub fn validate_browser_host(host: &str, allow_loopback: bool) -> Result<(), String> {
+    crate::egress::validate_egress_host_with_loopback(host, allow_loopback)
+}
+
+fn normalize_allowed_domain(raw: &str, allow_loopback: bool) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(
             "FAIL_CLOSED: domínio na allowlist não pode conter caracteres de controle".to_string(),
         );
     }
-    let cleaned = raw.trim().to_ascii_lowercase();
+    let cleaned = normalize_host_str(raw).to_ascii_lowercase();
     if cleaned.is_empty() {
         return Err("FAIL_CLOSED: domínio vazio na allowlist".to_string());
     }
@@ -283,8 +319,8 @@ fn normalize_allowed_domain(raw: &str) -> Result<String, String> {
             "FAIL_CLOSED: entrada inválida em allowed_domains `{cleaned}` (informe apenas o host, sem esquema, porta ou caminho)"
         ));
     }
-    crate::egress::validate_egress_host_allow_loopback(&cleaned)?;
-    Ok(cleaned.trim_end_matches('.').to_string())
+    validate_browser_host(&cleaned, allow_loopback)?;
+    Ok(cleaned)
 }
 
 /// Argumentos estritos da ferramenta MCP `browser.navigate`.
@@ -346,4 +382,104 @@ pub fn browser_tool_schemas() -> Value {
         "browser.fill": schemars::schema_for!(BrowserFillArgs),
         "browser.extract_dom": schemars::schema_for!(BrowserExtractDomArgs),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::*;
+
+    #[test]
+    fn validate_url_blocks_ipv4_mapped_metadata_and_private_ranges() {
+        // Loopback deve ser rejeitado por padrão (fail-closed).
+        assert!(
+            BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 2, 5_000).is_err(),
+            "127.0.0.1 deve ser rejeitado por padrão sem allow_loopback_for_tests"
+        );
+
+        // Domínios e IPs privados/metadata/CGNAT/reservados devem ser bloqueados em validate_browser_ip.
+        let forbidden_ips: [IpAddr; 18] = [
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
+            IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(100, 127, 255, 254)),
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(255, 255, 255, 255)),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6("fe80::1".parse().expect("fe80")),
+            IpAddr::V6("fc00::1".parse().expect("fc00")),
+            IpAddr::V6("fd00:ec2::254".parse().expect("aws imds v6")),
+            IpAddr::V6("::ffff:169.254.169.254".parse().expect("v4-mapped imds")),
+        ];
+        for ip in forbidden_ips {
+            assert!(
+                validate_browser_ip(ip, false).is_err(),
+                "IP proibido deveria ser rejeitado: {ip}"
+            );
+        }
+
+        // Loopback só passa quando allow_loopback == true.
+        assert!(validate_browser_ip(IpAddr::V4(Ipv4Addr::LOCALHOST), true).is_ok());
+        assert!(validate_browser_ip(IpAddr::V6(Ipv6Addr::LOCALHOST), true).is_ok());
+        assert!(validate_browser_ip(
+            IpAddr::V6("::ffff:127.0.0.1".parse().expect("v4-mapped loopback")),
+            true
+        )
+        .is_ok());
+        assert!(validate_browser_ip(
+            IpAddr::V6("::ffff:169.254.169.254".parse().expect("v4-mapped imds")),
+            true
+        )
+        .is_err());
+
+        // IPs públicos roteáveis continuam permitidos.
+        assert!(validate_browser_ip(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), false).is_ok());
+        assert!(validate_browser_ip(
+            IpAddr::V6(
+                "2606:2800:220:1:248:1893:25c8:1946"
+                    .parse()
+                    .expect("v6 public")
+            ),
+            false
+        )
+        .is_ok());
+
+        // Normalização de trailing dot em allowlist e validate_url.
+        let cfg = BrowserSandboxConfig::new(vec!["Example.COM.".to_string()], 2, 5_000)
+            .expect("domínio público com trailing dot deve ser normalizado");
+        assert_eq!(cfg.allowed_domains, vec!["example.com".to_string()]);
+        assert!(cfg.validate_url("https://example.com./docs").is_ok());
+        assert!(cfg.validate_url("https://example.com/docs").is_ok());
+
+        // URLs com metadata, IPv4-mapped IPv6, AWS IMDS IPv6, RFC 1918, CGNAT e trailing dot em metadata falham fechado.
+        for bad_url in [
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://[::ffff:10.0.0.1]/secret",
+            "http://[fd00:ec2::254]/latest/meta-data/",
+            "http://[fe80::1]/",
+            "http://[fc00::1]/",
+            "http://[::1]/",
+            "http://metadata.google.internal./computeMetadata/v1/",
+            "http://10.0.0.1/admin",
+            "http://172.16.0.1/admin",
+            "http://192.168.1.1/admin",
+            "http://100.64.0.1/admin",
+            "http://240.0.0.1/admin",
+            "http://127.0.0.1/admin",
+            "http://localhost/admin",
+        ] {
+            assert!(
+                cfg.validate_url(bad_url).is_err(),
+                "URL anti-SSRF deveria falhar fechado: {bad_url}"
+            );
+        }
+    }
 }
