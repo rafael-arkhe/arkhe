@@ -182,10 +182,10 @@ impl BrowserSandboxConfig {
 
     /// Verifica se o host normalizado consta exatamente na allowlist configurada.
     pub fn is_domain_allowed(&self, host: &str) -> bool {
-        let lower = host.trim().to_ascii_lowercase();
-        if is_forbidden_metadata_host(&lower) {
+        if crate::egress::validate_egress_host_allow_loopback(host).is_err() {
             return false;
         }
+        let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
         self.allowed_domains.iter().any(|allowed| allowed == &lower)
     }
 
@@ -245,11 +245,7 @@ impl BrowserSandboxConfig {
         let host = parsed
             .host_str()
             .ok_or_else(|| format!("FAIL_CLOSED: URL `{trimmed}` sem host"))?;
-        if is_forbidden_metadata_host(host) {
-            return Err(format!(
-                "FAIL_CLOSED: host `{host}` bloqueado pela proteção anti-SSRF"
-            ));
-        }
+        crate::egress::validate_egress_host_allow_loopback(host)?;
         if !self.is_domain_allowed(host) {
             return Err(format!(
                 "FAIL_CLOSED: domínio `{host}` fora da allowlist configurada"
@@ -258,14 +254,6 @@ impl BrowserSandboxConfig {
 
         Ok(parsed)
     }
-}
-
-fn is_forbidden_metadata_host(host: &str) -> bool {
-    let lower = host.trim().to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "169.254.169.254" | "metadata.google.internal" | "0.0.0.0" | "::" | "[::]"
-    )
 }
 
 fn normalize_allowed_domain(raw: &str) -> Result<String, String> {
@@ -295,12 +283,8 @@ fn normalize_allowed_domain(raw: &str) -> Result<String, String> {
             "FAIL_CLOSED: entrada inválida em allowed_domains `{cleaned}` (informe apenas o host, sem esquema, porta ou caminho)"
         ));
     }
-    if is_forbidden_metadata_host(&cleaned) {
-        return Err(format!(
-            "FAIL_CLOSED: host `{cleaned}` bloqueado pela proteção anti-SSRF"
-        ));
-    }
-    Ok(cleaned)
+    crate::egress::validate_egress_host_allow_loopback(&cleaned)?;
+    Ok(cleaned.trim_end_matches('.').to_string())
 }
 
 /// Argumentos estritos da ferramenta MCP `browser.navigate`.

@@ -94,6 +94,7 @@ impl BrowserSandboxManager {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(validated.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(crate::egress::SafeEgressResolver::new()))
             .build()
             .map_err(|err| {
                 format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}")
