@@ -350,34 +350,12 @@ const CAUTION_MARKERS: &[&str] = &[
 ];
 
 fn normalize_caution_text(input: &str) -> String {
-    let mut normalized = String::with_capacity(input.len());
-    let mut prev_space = true;
-    for ch in input.chars() {
-        if matches!(
-            ch,
-            '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{FEFF}'
-                | '\u{3164}'
-                | '\u{2800}'
-                | '\u{FFA0}'
-        ) {
-            continue;
-        }
-        if ch.is_whitespace() {
-            if !prev_space {
-                normalized.push(' ');
-                prev_space = true;
-            }
-        } else {
-            for lower in ch.to_lowercase() {
-                normalized.push(lower);
-            }
-            prev_space = false;
-        }
-    }
-    normalized.trim().to_string()
+    let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
+    canonical
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Detecta marcadores determinísticos de cautela/risco verbalizado no texto do assistente.
