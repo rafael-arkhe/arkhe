@@ -85,6 +85,7 @@ export function DigestField({
   copyButtonLabel,
   copiedButtonLabel,
   announcement,
+  errorAnnouncement,
   emptyText = '—',
   catalog: catalogOverride,
   valueTestId,
@@ -137,7 +138,11 @@ export function DigestField({
   const handleCopy = React.useCallback(() => {
     if (!normalizedValue) return;
     void copyToClipboardSafe(clipboardPayload).then((ok) => {
-      if (!mountedRef.current || !ok) return;
+      if (!mountedRef.current) return;
+      if (!ok) {
+        announce(errorAnnouncement ?? catalog.app.ovb.copyErrorAnnouncement(label), 'assertive');
+        return;
+      }
       setIsCopied(true);
       announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
       onCopied?.(clipboardPayload);
@@ -150,7 +155,16 @@ export function DigestField({
         }
       }, COPY_FEEDBACK_MS);
     });
-  }, [normalizedValue, clipboardPayload, announce, announcement, catalog, label, onCopied]);
+  }, [
+    normalizedValue,
+    clipboardPayload,
+    announce,
+    announcement,
+    errorAnnouncement,
+    catalog,
+    label,
+    onCopied,
+  ]);
 
   const toggleReveal = React.useCallback(() => {
     setIsRevealed((prev) => !prev);
