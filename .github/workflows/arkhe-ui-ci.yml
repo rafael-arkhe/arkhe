@@ -385,6 +385,9 @@ jobs:
       - name: Verificar Lighthouse CI (CWV e SEO)
         run: npm run check:lhci
 
+      - name: Verificar determinismo dos testes e2e
+        run: npm run test:e2e:lint
+
       - name: Testes e2e
         run: npx playwright test
 

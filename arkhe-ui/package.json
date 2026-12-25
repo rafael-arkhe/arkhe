@@ -98,6 +98,7 @@
     "test:watch": "npm run build:wasm && vitest",
     "test:coverage": "npm run build:wasm && vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:e2e:lint": "node --test scripts/playwright-determinism.test.mjs",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "chromatic": "chromatic --project-token=$CHROMATIC_TOKEN"

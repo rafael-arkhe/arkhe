@@ -209,7 +209,8 @@ async function main() {
   try {
     // 1. Apples-to-apples 4 MB / 50-witness benchmark: main thread sync vs built ES module worker
     const benchPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    await benchPage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await benchPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await benchPage.locator('#root').waitFor({ state: 'attached', timeout: 15_000 });
 
     const comparison = await benchPage.evaluate(
       async ({ baseUrl: origin, workerPath, attJson, trJson }) => {
@@ -297,7 +298,7 @@ async function main() {
 
     // 2. End-to-end UI check in built dist-app/ using FileDropzone (3 MB payload, 50 witnesses)
     const appPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    await appPage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await appPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
     await appPage.getByText('verificador WASM: pronto').waitFor({ timeout: 15_000 });
 
     const fileInput = appPage.locator('input[type="file"]');
