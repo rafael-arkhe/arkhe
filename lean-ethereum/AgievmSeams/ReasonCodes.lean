@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 81 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 83 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
   incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 81 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 83 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -23,6 +23,7 @@ inductive ReasonCode where
   | REJECTED_REPLAY_NONCE
   | REJECTED_UNKNOWN_MODEL
   | REJECTED_MODEL_REFUTED
+  | REJECTED_OPEN_WEIGHT_ADVISORY_ONLY
   -- Códigos do plano de segurança e políticas Aegis (Stage 3)
   | REJECTED_CIRCUIT_BREAKER
   | REJECTED_UNKNOWN_POLICY
@@ -106,6 +107,8 @@ inductive ReasonCode where
   | WARDEN_HOLD
   | REJECTED_AXIOMATIC_INVARIANT
   | REJECTED_SEAM_S6_UNAVAILABLE
+  -- Código canônico de rejeição fail-closed da fronteira de agência (AgencyThreshold) para modelos open-weight
+  | REASON_AGENCY_THRESHOLD_DENIED
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
