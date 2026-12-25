@@ -363,6 +363,7 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-geometric-verifier",
  "arkhe-inference",
+ "arkhe-mcp",
  "arkhe-orcid",
  "arkhe-prompt-detector",
  "arkhe-rsi",
