@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 81 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 83 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
   incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 81 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 83 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -23,6 +23,7 @@ inductive ReasonCode where
   | REJECTED_REPLAY_NONCE
   | REJECTED_UNKNOWN_MODEL
   | REJECTED_MODEL_REFUTED
+  | REJECTED_OPEN_WEIGHT_ADVISORY_ONLY
   -- Códigos do plano de segurança e políticas Aegis (Stage 3)
   | REJECTED_CIRCUIT_BREAKER
   | REJECTED_UNKNOWN_POLICY
@@ -106,6 +107,8 @@ inductive ReasonCode where
   | WARDEN_HOLD
   | REJECTED_AXIOMATIC_INVARIANT
   | REJECTED_SEAM_S6_UNAVAILABLE
+  -- Código canônico de rejeição fail-closed da fronteira de agência (AgencyThreshold) para modelos open-weight
+  | REASON_AGENCY_THRESHOLD_DENIED
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
@@ -158,6 +161,14 @@ theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSIN
 /-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
 theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
 
+/-- `REJECTED_OPEN_WEIGHT_ADVISORY_ONLY` é estritamente bloqueante (modelos open-weight em modo consultivo). -/
+theorem ReasonCode.openWeightAdvisoryOnly_isBlocking :
+    ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := rfl
+
+/-- `REASON_AGENCY_THRESHOLD_DENIED` é estritamente bloqueante (fail-closed na fronteira de agência). -/
+theorem ReasonCode.agencyThresholdDenied_isBlocking :
+    ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := rfl
+
 example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
@@ -201,5 +212,7 @@ example : ReasonCode.REJECTED_OOD_HORIZON_VIOLATION.isBlocking = true := by deci
 example : ReasonCode.REJECTED_PLAN_HALTED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
+example : ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := by decide
+example : ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := by decide
 
 end AgievmSeams

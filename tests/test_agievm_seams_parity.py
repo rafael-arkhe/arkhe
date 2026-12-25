@@ -574,7 +574,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
             seams_codes = manifest_data["seams"]["reason_codes"]
-            self.assertEqual(len(seams_codes), 81)
+            self.assertEqual(len(seams_codes), 83)
             for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 self.assertIn(code, seams_codes)
 
@@ -584,7 +584,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
-            self.assertIn("81/81 códigos Solidity", ok_proc.stdout)
+            self.assertIn("83/83 códigos Solidity", ok_proc.stdout)
 
             # Injetar código Solidity não mapeado deve falhar com exit code 1.
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
@@ -1363,7 +1363,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "47d80fb8b8b8302efab030ec03a1d688a557fec2b8ff1c6ca167cf8a8e275fee"
+        expected_manifest_sha = "48900e01c559c82074e0dca0f16ac5a9a9884bc45df145dad0ffaeda6a1244b0"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
