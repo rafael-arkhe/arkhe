@@ -3,8 +3,6 @@ use crate::InferenceResult;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 const FORBIDDEN_PLACEHOLDERS: &[&str] = &[
@@ -108,6 +106,14 @@ impl AllowedInterface {
         match threshold {
             AgencyThreshold::AdvisoryOnly => true,
             AgencyThreshold::GatedExecution => matches!(self, Self::ExecutableWithTee),
+        }
+    }
+
+    /// Converte esta interface no [`AgencyThreshold`] efetivo correspondente.
+    pub const fn agency_threshold(self) -> AgencyThreshold {
+        match self {
+            Self::AdvisoryOnly | Self::ReadOnlyQuery => AgencyThreshold::AdvisoryOnly,
+            Self::ExecutableWithTee => AgencyThreshold::GatedExecution,
         }
     }
 }
@@ -256,6 +262,13 @@ pub enum BackendType {
     Remote,
 }
 
+impl BackendType {
+    /// Retorna `true` para backends locais que executam pesos *open-weight*.
+    pub const fn is_open_weight_local(self) -> bool {
+        matches!(self, Self::MistralRs | Self::Candle | Self::LlamaCpp)
+    }
+}
+
 /// Struct `ModelCapabilities`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCapabilities {
@@ -308,138 +321,71 @@ pub struct ModelEntry {
     pub license: ModelLicense,
     /// Field `path`.
     pub path: Option<String>,
-    /// Origem/proveniência obrigatória e auditável do artefato (URI, commit ou atestação).
-    pub provenance: String,
-    /// Digest SHA-256 (64 caracteres hexadecimais minúsculos não nulos) dos pesos/artefato.
-    pub integrity_hash: String,
-    /// Indica se o modelo é *open-weight* (travado exclusivamente em `ADVISORY_ONLY`).
-    pub is_open_weight: bool,
-    /// Limiar de agência permitido para este modelo.
-    pub allowed_interface: AgencyThreshold,
-    /// Especificação obrigatória de contenção e integridade para modelos *open-weight*.
+    /// Especificação canônica única (OW-G1) de proveniência, integridade e interface permitida.
+    /// Obrigatória para backends locais *open-weight* (`MistralRs`, `Candle`, `LlamaCpp`).
     #[serde(default)]
     pub open_weight_bundle: Option<OpenWeightBundleSpec>,
 }
 
-fn validate_provenance(provenance: &str) -> InferenceResult<()> {
-    let trimmed = provenance.trim();
-    if trimmed.is_empty() {
-        return Err(InferenceError::RegistryValidationFailed(
-            "provenance obrigatório e não pode ser vazio".into(),
-        ));
-    }
-    if is_forbidden_placeholder(trimmed) {
-        return Err(InferenceError::RegistryValidationFailed(format!(
-            "provenance placeholder inválido: '{trimmed}'"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_integrity_hash(integrity_hash: &str) -> InferenceResult<String> {
-    let cleaned = integrity_hash.trim();
-    let hex_part = cleaned.strip_prefix("0x").unwrap_or(cleaned);
-    if hex_part.len() != 64
-        || !hex_part
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(InferenceError::RegistryValidationFailed(
-            "integrity_hash deve ser SHA-256 hexadecimal minúsculo de 64 caracteres".into(),
-        ));
-    }
-    if hex_part.bytes().all(|b| b == b'0') {
-        return Err(InferenceError::RegistryValidationFailed(
-            "integrity_hash não pode ser nulo (todos zeros)".into(),
-        ));
-    }
-    Ok(hex_part.to_string())
-}
-
-fn validate_open_weight_interface(
-    is_open_weight: bool,
-    allowed_interface: AgencyThreshold,
-) -> InferenceResult<()> {
-    if is_open_weight && !allowed_interface.is_advisory_only() {
-        return Err(InferenceError::AdvisoryOnlyViolation(
-            "modelos open-weight são travados exclusivamente em ADVISORY_ONLY (sem mediação TEE executável)"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
 impl ModelEntry {
-    /// Valida em modo fail-closed `provenance`, `integrity_hash` e a trava `ADVISORY_ONLY`
-    /// para modelos *open-weight*.
+    /// Valida em modo fail-closed o contrato canônico OW-G1 (`OpenWeightBundleSpec`).
+    ///
+    /// Backends locais *open-weight* exigem `open_weight_bundle: Some(spec)` válido.
+    /// Quando `allowed_interface` não permite execução (`AdvisoryOnly` / `ReadOnlyQuery`),
+    /// `capabilities.tools` deve ser `false`.
     pub fn validate(&self) -> InferenceResult<()> {
-        validate_provenance(&self.provenance)?;
-        validate_integrity_hash(&self.integrity_hash)?;
-        validate_open_weight_interface(self.is_open_weight, self.allowed_interface)?;
-        if self.allowed_interface.is_advisory_only() && self.capabilities.tools {
-            return Err(InferenceError::AdvisoryOnlyViolation(
-                "modelos em modo ADVISORY_ONLY não podem expor capacidade de tools/efeitos".into(),
-            ));
+        match self.open_weight_bundle.as_ref() {
+            Some(spec) => {
+                spec.validate()?;
+                if !spec.allowed_interface.permits(AgencyThreshold::GatedExecution)
+                    && self.capabilities.tools
+                {
+                    return Err(InferenceError::AdvisoryOnlyViolation(
+                        "modelos em modo ADVISORY_ONLY não podem expor capacidade de tools/efeitos"
+                            .into(),
+                    ));
+                }
+                Ok(())
+            }
+            None if self.backend.is_open_weight_local() => Err(InferenceError::IntegrityViolation(
+                format!(
+                    "modelo open-weight '{}' exige OpenWeightBundleSpec com provenance, integrity_hash e allowed_interface",
+                    self.id
+                ),
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
-/// Verifica proveniência, limiar de agência (`ADVISORY_ONLY` obrigatório para *open-weight*)
-/// e integridade SHA-256 do arquivo de pesos antes do carregamento por qualquer backend local.
-pub fn verify_model_file_integrity(
+/// Verificação canônica única (OW-G1) no carregamento de qualquer backend local *open-weight*
+/// (`MistralRsEngine`, `CandleEngine`, `GGUFEngine`).
+///
+/// Valida em um único caminho fail-closed (sem ramo `else` divergente):
+/// 1. Presença obrigatória de [`OpenWeightBundleSpec`];
+/// 2. `provenance`, `integrity_hash` e `allowed_interface` via [`OpenWeightBundleSpec::validate`];
+/// 3. Consistência entre `tools_enabled` e `allowed_interface` (`AdvisoryOnly` / `ReadOnlyQuery`
+///    bloqueiam `tools_enabled == true`);
+/// 4. Integridade SHA-256 em disco do arquivo em `path` contra `spec.integrity_hash`.
+pub fn verify_open_weight_bundle_on_load(
     path: &Path,
-    provenance: Option<&str>,
-    integrity_hash: Option<&str>,
-    is_open_weight: bool,
-    allowed_interface: AgencyThreshold,
+    bundle: Option<&OpenWeightBundleSpec>,
+    tools_enabled: bool,
 ) -> InferenceResult<()> {
-    let prov = provenance.ok_or_else(|| {
-        InferenceError::LoadFailed(
-            "provenance ausente: carregamento de modelo bloqueado (fail-closed)".into(),
+    let spec = bundle.ok_or_else(|| {
+        InferenceError::IntegrityViolation(
+            "OpenWeightBundleSpec ausente: carregamento de modelo open-weight bloqueado (fail-closed)"
+                .into(),
         )
     })?;
-    validate_provenance(prov).map_err(|e| InferenceError::LoadFailed(e.to_string()))?;
-
-    let expected_raw = integrity_hash.ok_or_else(|| {
-        InferenceError::LoadFailed(
-            "integrity_hash ausente: carregamento de modelo bloqueado (fail-closed)".into(),
-        )
-    })?;
-    let expected_hex = validate_integrity_hash(expected_raw)
-        .map_err(|e| InferenceError::LoadFailed(e.to_string()))?;
-
-    validate_open_weight_interface(is_open_weight, allowed_interface)?;
-
-    if !path.exists() {
-        return Err(InferenceError::LoadFailed(format!(
-            "Not found: {}",
-            path.display()
+    spec.validate()?;
+    if tools_enabled && !spec.allowed_interface.permits(AgencyThreshold::GatedExecution) {
+        return Err(InferenceError::AdvisoryOnlyViolation(format!(
+            "interface {:?} não permite carregamento com tools/efeitos habilitados",
+            spec.allowed_interface
         )));
     }
-
-    let mut file = File::open(path).map_err(|e| {
-        InferenceError::LoadFailed(format!("Falha ao abrir '{}': {e}", path.display()))
-    })?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| {
-            InferenceError::LoadFailed(format!("Falha ao ler '{}': {e}", path.display()))
-        })?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let actual_hex = hex::encode(hasher.finalize());
-    if actual_hex != expected_hex {
-        return Err(InferenceError::LoadFailed(format!(
-            "integrity_hash mismatch para '{}': esperado {expected_hex}, obtido {actual_hex}",
-            path.display()
-        )));
-    }
-    Ok(())
+    spec.verify_weights_file(path)
 }
 
 /// Registro de modelos disponíveis.
@@ -453,29 +399,14 @@ impl ModelRegistry {
         Self { models: Vec::new() }
     }
 
-    /// Registra um modelo após validar `provenance`, `integrity_hash` e `allowed_interface` (fail-closed).
+    /// Registra um modelo após validar o contrato canônico [`OpenWeightBundleSpec`] (fail-closed).
     pub fn register(&mut self, entry: ModelEntry) -> InferenceResult<()> {
-        entry.validate()?;
-        self.models.push(entry);
-        Ok(())
+        self.register_validated(entry)
     }
 
-    /// Registra um modelo exigindo `OpenWeightBundleSpec` válido para backends locais *open-weight*.
+    /// Registra um modelo exigindo [`OpenWeightBundleSpec`] válido para backends locais *open-weight*.
     pub fn register_validated(&mut self, entry: ModelEntry) -> InferenceResult<()> {
-        let is_open_weight_backend = matches!(
-            entry.backend,
-            BackendType::MistralRs | BackendType::Candle | BackendType::LlamaCpp
-        );
-        match entry.open_weight_bundle.as_ref() {
-            Some(spec) => spec.validate()?,
-            None if is_open_weight_backend => {
-                return Err(InferenceError::IntegrityViolation(format!(
-                    "modelo open-weight '{}' exige OpenWeightBundleSpec com provenance, integrity_hash e allowed_interface",
-                    entry.id
-                )));
-            }
-            None => {}
-        }
+        entry.validate()?;
         self.models.push(entry);
         Ok(())
     }
@@ -508,10 +439,7 @@ impl ModelRegistry {
         let entry = self
             .get(id)
             .ok_or_else(|| InferenceError::ModelNotFound(id.as_str()))?;
-        let is_open_weight_backend = matches!(
-            entry.backend,
-            BackendType::MistralRs | BackendType::Candle | BackendType::LlamaCpp
-        );
+        let is_open_weight_backend = entry.backend.is_open_weight_local();
         match entry.open_weight_bundle.as_ref() {
             Some(spec) => {
                 spec.validate()?;
@@ -585,11 +513,11 @@ mod tests {
                 commercial_use: true,
             },
             path: None,
-            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
-            integrity_hash: VALID_HASH.into(),
-            is_open_weight: true,
-            allowed_interface: AgencyThreshold::AdvisoryOnly,
-            open_weight_bundle: None,
+            open_weight_bundle: Some(OpenWeightBundleSpec {
+                provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+                integrity_hash: VALID_HASH.into(),
+                allowed_interface: AllowedInterface::AdvisoryOnly,
+            }),
         }
     }
 
@@ -635,24 +563,32 @@ mod tests {
         let mut reg = ModelRegistry::new();
 
         let mut no_prov = entry("llama", "no-prov", BackendType::Candle);
-        no_prov.provenance = "   ".into();
+        no_prov.open_weight_bundle.as_mut().unwrap().provenance = "   ".into();
         assert!(matches!(
             reg.register(no_prov),
-            Err(InferenceError::RegistryValidationFailed(_))
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
         let mut zero_hash = entry("llama", "zero-hash", BackendType::Candle);
-        zero_hash.integrity_hash = "0".repeat(64);
+        zero_hash
+            .open_weight_bundle
+            .as_mut()
+            .unwrap()
+            .integrity_hash = "0".repeat(64);
         assert!(matches!(
             reg.register(zero_hash),
-            Err(InferenceError::RegistryValidationFailed(_))
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
         let mut short_hash = entry("llama", "short-hash", BackendType::Candle);
-        short_hash.integrity_hash = "abcd".into();
+        short_hash
+            .open_weight_bundle
+            .as_mut()
+            .unwrap()
+            .integrity_hash = "abcd".into();
         assert!(matches!(
             reg.register(short_hash),
-            Err(InferenceError::RegistryValidationFailed(_))
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
         assert!(reg.list().is_empty());
@@ -662,12 +598,11 @@ mod tests {
     fn registry_locks_open_weight_exclusively_to_advisory_only() {
         let mut reg = ModelRegistry::new();
 
-        let mut open_weight_exec = entry("llama", "exec-attempt", BackendType::MistralRs);
-        open_weight_exec.is_open_weight = true;
-        open_weight_exec.allowed_interface = AgencyThreshold::GatedExecution;
+        let mut missing_bundle = entry("llama", "missing-bundle", BackendType::MistralRs);
+        missing_bundle.open_weight_bundle = None;
         assert!(matches!(
-            reg.register(open_weight_exec),
-            Err(InferenceError::AdvisoryOnlyViolation(_))
+            reg.register(missing_bundle),
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
         let mut open_weight_tools = entry("llama", "tools-attempt", BackendType::MistralRs);
@@ -681,54 +616,52 @@ mod tests {
     }
 
     #[test]
-    fn verify_model_file_integrity_checks_hash_provenance_and_advisory_only() {
+    fn verify_open_weight_bundle_on_load_checks_hash_provenance_and_advisory_only() {
         let mut tmp = NamedTempFile::new().expect("create temp weights file");
         tmp.write_all(b"open-weight-gguf-payload").expect("write");
         let expected_hash = hex::encode(Sha256::digest(b"open-weight-gguf-payload"));
 
-        // Valid open-weight bundle in ADVISORY_ONLY mode succeeds.
-        verify_model_file_integrity(
-            tmp.path(),
-            Some("hf://arkhe/open-weight@sha256"),
-            Some(&expected_hash),
-            true,
-            AgencyThreshold::AdvisoryOnly,
-        )
-        .expect("matching SHA-256 and ADVISORY_ONLY must succeed");
+        let valid_bundle = OpenWeightBundleSpec {
+            provenance: "hf://arkhe/open-weight@sha256".into(),
+            integrity_hash: expected_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
+
+        // Valid open-weight bundle in ADVISORY_ONLY mode without tools succeeds.
+        verify_open_weight_bundle_on_load(tmp.path(), Some(&valid_bundle), false)
+            .expect("matching SHA-256 and ADVISORY_ONLY must succeed");
+
+        // Missing bundle fails closed.
+        assert!(matches!(
+            verify_open_weight_bundle_on_load(tmp.path(), None, false),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
 
         // Tampered hash fails closed.
+        let tampered_bundle = OpenWeightBundleSpec {
+            provenance: "hf://arkhe/open-weight@sha256".into(),
+            integrity_hash: VALID_HASH.into(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
         assert!(matches!(
-            verify_model_file_integrity(
-                tmp.path(),
-                Some("hf://arkhe/open-weight@sha256"),
-                Some(VALID_HASH),
-                true,
-                AgencyThreshold::AdvisoryOnly,
-            ),
-            Err(InferenceError::LoadFailed(_))
+            verify_open_weight_bundle_on_load(tmp.path(), Some(&tampered_bundle), false),
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
         // Missing provenance fails closed.
+        let missing_prov = OpenWeightBundleSpec {
+            provenance: "   ".into(),
+            integrity_hash: expected_hash,
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
         assert!(matches!(
-            verify_model_file_integrity(
-                tmp.path(),
-                None,
-                Some(&expected_hash),
-                true,
-                AgencyThreshold::AdvisoryOnly,
-            ),
-            Err(InferenceError::LoadFailed(_))
+            verify_open_weight_bundle_on_load(tmp.path(), Some(&missing_prov), false),
+            Err(InferenceError::IntegrityViolation(_))
         ));
 
-        // Open-weight attempting GatedExecution fails closed with AdvisoryOnlyViolation.
+        // AdvisoryOnly attempting tools enabled fails closed with AdvisoryOnlyViolation.
         assert!(matches!(
-            verify_model_file_integrity(
-                tmp.path(),
-                Some("hf://arkhe/open-weight@sha256"),
-                Some(&expected_hash),
-                true,
-                AgencyThreshold::GatedExecution,
-            ),
+            verify_open_weight_bundle_on_load(tmp.path(), Some(&valid_bundle), true),
             Err(InferenceError::AdvisoryOnlyViolation(_))
         ));
     }
@@ -743,7 +676,8 @@ mod tests {
         let mut reg = ModelRegistry::new();
 
         // 1. Modelo open-weight local sem OpenWeightBundleSpec deve falhar em register_validated.
-        let missing_bundle = entry("llama", "3-8b-unverified", BackendType::MistralRs);
+        let mut missing_bundle = entry("llama", "3-8b-unverified", BackendType::MistralRs);
+        missing_bundle.open_weight_bundle = None;
         assert!(
             matches!(
                 reg.register_validated(missing_bundle),
