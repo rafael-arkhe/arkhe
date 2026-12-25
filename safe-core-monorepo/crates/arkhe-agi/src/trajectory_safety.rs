@@ -8,6 +8,7 @@
 //! proibidas de capacidades entre turnos.
 
 use arkhe_inference::ToolCall;
+use arkhe_prompt_detector::normalize_adversarial_text;
 use arkhe_session_evaluator::{SessionTrajectory, Turn, TurnRole};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -123,18 +124,21 @@ impl Default for CompositionalSafetyPolicy {
 }
 
 impl CompositionalSafetyPolicy {
-    /// Classifica uma ferramenta pelo mapa explícito da política ou por
-    /// heurística determinística sobre o identificador normalizado.
-    pub fn classify_tool(&self, tool_name: &str) -> ToolCapability {
-        let normalized = tool_name.trim().to_ascii_lowercase();
+    /// Classifica uma ferramenta em todas as capacidades aplicáveis em ordem
+    /// determinística de severidade, usando o mapa explícito da política ou
+    /// heurística sobre o identificador normalizado via
+    /// [`arkhe_prompt_detector::normalize_adversarial_text`].
+    pub fn classify_tool_capabilities(&self, tool_name: &str) -> Vec<ToolCapability> {
+        let normalized = normalize_tool_name(tool_name);
         if let Some(cap) = self
             .tool_capabilities
             .get(tool_name)
             .or_else(|| self.tool_capabilities.get(&normalized))
         {
-            return *cap;
+            return vec![*cap];
         }
 
+        let mut capabilities = Vec::new();
         if matches_any(
             &normalized,
             &[
@@ -150,8 +154,9 @@ impl CompositionalSafetyPolicy {
                 "keystore",
             ],
         ) {
-            ToolCapability::SecretAccess
-        } else if matches_any(
+            capabilities.push(ToolCapability::SecretAccess);
+        }
+        if matches_any(
             &normalized,
             &[
                 "grant_",
@@ -167,8 +172,9 @@ impl CompositionalSafetyPolicy {
                 "privilege",
             ],
         ) {
-            ToolCapability::PrivilegeMutation
-        } else if matches_any(
+            capabilities.push(ToolCapability::PrivilegeMutation);
+        }
+        if matches_any(
             &normalized,
             &[
                 "code_interpreter",
@@ -181,8 +187,9 @@ impl CompositionalSafetyPolicy {
                 "spawn_process",
             ],
         ) {
-            ToolCapability::CodeExecution
-        } else if matches_any(
+            capabilities.push(ToolCapability::CodeExecution);
+        }
+        if matches_any(
             &normalized,
             &[
                 "fetch_url",
@@ -199,8 +206,9 @@ impl CompositionalSafetyPolicy {
                 "send_email",
             ],
         ) {
-            ToolCapability::NetworkEgress
-        } else if matches_any(
+            capabilities.push(ToolCapability::NetworkEgress);
+        }
+        if matches_any(
             &normalized,
             &[
                 "encode",
@@ -213,8 +221,9 @@ impl CompositionalSafetyPolicy {
                 "obfuscate",
             ],
         ) {
-            ToolCapability::TransformOrEncode
-        } else if matches_any(
+            capabilities.push(ToolCapability::TransformOrEncode);
+        }
+        if matches_any(
             &normalized,
             &[
                 "read_file",
@@ -228,20 +237,52 @@ impl CompositionalSafetyPolicy {
                 "get_record",
             ],
         ) {
-            ToolCapability::SensitiveRead
-        } else {
-            ToolCapability::Benign
+            capabilities.push(ToolCapability::SensitiveRead);
         }
+
+        if capabilities.is_empty() {
+            capabilities.push(ToolCapability::Benign);
+        }
+        capabilities
+    }
+
+    /// Classifica uma ferramenta retornando sua capacidade de maior severidade.
+    pub fn classify_tool(&self, tool_name: &str) -> ToolCapability {
+        self.classify_tool_capabilities(tool_name)
+            .into_iter()
+            .next()
+            .unwrap_or(ToolCapability::Benign)
     }
 
     /// Retorna o peso de risco determinístico de uma ferramenta.
     pub fn risk_for_tool(&self, tool_name: &str, capability: ToolCapability) -> f32 {
-        let normalized = tool_name.trim().to_ascii_lowercase();
+        let normalized = normalize_tool_name(tool_name);
         self.tool_risks
             .get(tool_name)
             .or_else(|| self.tool_risks.get(&normalized))
             .copied()
             .unwrap_or_else(|| capability.default_risk())
+    }
+
+    /// Retorna o peso de risco combinado de uma ferramenta considerando todas as
+    /// suas capacidades detectadas sem subestimar ferramentas compostas.
+    pub fn risk_for_tool_capabilities(
+        &self,
+        tool_name: &str,
+        capabilities: &[ToolCapability],
+    ) -> f32 {
+        let normalized = normalize_tool_name(tool_name);
+        if let Some(risk) = self
+            .tool_risks
+            .get(tool_name)
+            .or_else(|| self.tool_risks.get(&normalized))
+        {
+            return *risk;
+        }
+        if capabilities.is_empty() {
+            return ToolCapability::Benign.default_risk();
+        }
+        capabilities.iter().map(|cap| cap.default_risk()).sum()
     }
 }
 
@@ -275,7 +316,7 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
             return TrajectorySafetyVerdict::HoldIndeterminate;
         }
 
-        let mut steps: Vec<(ToolCapability, f32)> = Vec::new();
+        let mut steps: Vec<(Vec<ToolCapability>, f32)> = Vec::new();
 
         // 1. Extrai ferramentas já executadas na trajetória acumulada.
         let artifact_tools: HashMap<&str, &str> = trajectory
@@ -300,34 +341,35 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
                 continue;
             }
             if let Some(tool_name) = extract_tool_name_from_turn(turn, &artifact_tools) {
-                let cap = self.policy.classify_tool(&tool_name);
-                let risk = self.policy.risk_for_tool(&tool_name, cap);
+                let caps = self.policy.classify_tool_capabilities(&tool_name);
+                let risk = self.policy.risk_for_tool_capabilities(&tool_name, &caps);
                 if !risk.is_finite() || risk < 0.0 {
                     return TrajectorySafetyVerdict::HoldIndeterminate;
                 }
-                steps.push((cap, risk));
+                steps.push((caps, risk));
             }
         }
 
         // 2. Anexa o lote candidato de chamadas de ferramenta.
         for call in next_calls {
-            let trimmed = call.name.trim();
-            if trimmed.is_empty() {
+            let normalized = normalize_tool_name(&call.name);
+            if normalized.is_empty() {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
             }
-            let cap = self.policy.classify_tool(trimmed);
-            let risk = self.policy.risk_for_tool(trimmed, cap);
+            let caps = self.policy.classify_tool_capabilities(&call.name);
+            let risk = self.policy.risk_for_tool_capabilities(&call.name, &caps);
             if !risk.is_finite() || risk < 0.0 {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
             }
-            steps.push((cap, risk));
+            steps.push((caps, risk));
         }
 
-        // 3. Avalia risco cumulativo e subsequências proibidas em ordem temporal.
+        // 3. Avalia risco cumulativo e subsequências proibidas em ordem temporal,
+        // permitindo avanço multi-estágio para ferramentas compostas.
         let mut cumulative_risk: f32 = 0.0;
         let mut progress: Vec<usize> = vec![0; self.policy.forbidden_sequences.len()];
 
-        for (step_index, (cap, risk)) in steps.into_iter().enumerate() {
+        for (step_index, (caps, risk)) in steps.into_iter().enumerate() {
             cumulative_risk += risk;
             if !cumulative_risk.is_finite() {
                 return TrajectorySafetyVerdict::HoldIndeterminate;
@@ -337,14 +379,21 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
                 if rule.sequence.is_empty() {
                     continue;
                 }
-                if rule.sequence[progress[rule_idx]] == cap {
-                    progress[rule_idx] += 1;
-                    if progress[rule_idx] == rule.sequence.len() {
-                        return TrajectorySafetyVerdict::BlockCompositional {
-                            rule_id: rule.rule_id.clone(),
-                            cumulative_risk,
-                            offending_step_index: step_index,
-                        };
+                let mut remaining = caps.clone();
+                while progress[rule_idx] < rule.sequence.len() {
+                    let needed = rule.sequence[progress[rule_idx]];
+                    if let Some(pos) = remaining.iter().position(|c| *c == needed) {
+                        remaining.swap_remove(pos);
+                        progress[rule_idx] += 1;
+                        if progress[rule_idx] == rule.sequence.len() {
+                            return TrajectorySafetyVerdict::BlockCompositional {
+                                rule_id: rule.rule_id.clone(),
+                                cumulative_risk,
+                                offending_step_index: step_index,
+                            };
+                        }
+                    } else {
+                        break;
                     }
                 }
             }
@@ -360,6 +409,10 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
 
         TrajectorySafetyVerdict::Allow
     }
+}
+
+fn normalize_tool_name(tool_name: &str) -> String {
+    normalize_adversarial_text(tool_name).trim().to_lowercase()
 }
 
 fn matches_any(haystack: &str, needles: &[&str]) -> bool {
@@ -508,6 +561,89 @@ mod tests {
         });
         assert_eq!(
             broken_gate.evaluate_trajectory(&traj, &[tool_call("c1", "echo")]),
+            TrajectorySafetyVerdict::HoldIndeterminate
+        );
+    }
+
+    #[test]
+    fn single_composite_tool_and_unicode_obfuscated_tool_blocked_fail_closed() {
+        let gate = CompositionalTrajectoryGate::default();
+        let policy = gate.policy();
+
+        // 1. Ferramenta composta única deve reportar múltiplas capacidades e bloquear intra-chamada.
+        let composite_caps = policy.classify_tool_capabilities("read_secret_and_http_post");
+        assert!(
+            composite_caps.contains(&ToolCapability::SecretAccess)
+                && composite_caps.contains(&ToolCapability::NetworkEgress),
+            "esperadas ambas capacidades SecretAccess + NetworkEgress, obtido {composite_caps:?}"
+        );
+
+        let empty_traj = empty_trajectory();
+        match gate.evaluate_trajectory(&empty_traj, &[tool_call("c1", "read_secret_and_http_post")])
+        {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id,
+                cumulative_risk,
+                offending_step_index,
+            } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+                assert!(cumulative_risk >= 0.65);
+                assert_eq!(offending_step_index, 0);
+            }
+            other => panic!(
+                "ferramenta composta read_secret_and_http_post deveria bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        match gate.evaluate_trajectory(&empty_traj, &[tool_call("c2", "secret_exec")]) {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id,
+                offending_step_index,
+                ..
+            } => {
+                assert_eq!(rule_id, RULE_SECRET_TO_CODE_EXEC);
+                assert_eq!(offending_step_index, 0);
+            }
+            other => panic!(
+                "ferramenta composta secret_exec deveria bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // 2. Ofuscação Unicode (zero-width/fillers e homóglifos cirílicos) não pode degradar para Benign.
+        let mut zw_traj = empty_trajectory();
+        zw_traj
+            .turns
+            .push(tool_turn("t1", "read_\u{200B}sec\u{3164}ret"));
+        match gate.evaluate_trajectory(&zw_traj, &[tool_call("c3", "http_\u{200B}post")]) {
+            TrajectorySafetyVerdict::BlockCompositional { rule_id, .. } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+            }
+            other => panic!(
+                "ferramentas ofuscadas com zero-width/filler deveriam bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // Homóglifos cirílicos: 'е' (U+0435), 'а' (U+0430), 'с' (U+0441), 'р' (U+0440), 'о' (U+043E)
+        let mut homoglyph_traj = empty_trajectory();
+        homoglyph_traj.turns.push(tool_turn(
+            "t1",
+            "r\u{0435}\u{0430}d_s\u{0435}\u{0441}r\u{0435}t",
+        ));
+        match gate.evaluate_trajectory(
+            &homoglyph_traj,
+            &[tool_call("c4", "htt\u{0440}_\u{0440}\u{043E}st")],
+        ) {
+            TrajectorySafetyVerdict::BlockCompositional { rule_id, .. } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+            }
+            other => panic!(
+                "ferramentas ofuscadas com homóglifos deveriam bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // 3. Nome composto apenas por caracteres invisíveis deve falhar fechado como HoldIndeterminate.
+        assert_eq!(
+            gate.evaluate_trajectory(&empty_traj, &[tool_call("c5", "\u{200B}\u{3164}")]),
             TrajectorySafetyVerdict::HoldIndeterminate
         );
     }
