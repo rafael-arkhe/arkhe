@@ -1,7 +1,7 @@
-import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, XCircle } from 'lucide-react';
 import * as React from 'react';
 
-import { copyToClipboardSafe } from '../../app/browser-io';
+import { copyToClipboardResult } from '../../app/browser-io';
 import { type MessageCatalog, useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { useLiveAnnouncer } from './LiveAnnouncer';
@@ -91,6 +91,7 @@ export function DigestField({
   copyButtonLabel,
   copiedButtonLabel,
   announcement,
+  errorAnnouncement,
   emptyText = '—',
   catalog: catalogOverride,
   valueTestId,
@@ -98,25 +99,32 @@ export function DigestField({
   copyButtonTestId,
   className,
   onCopied,
+  onCopyError,
 }: DigestFieldProps) {
   const { catalog: contextCatalog } = useLocale();
   const catalog = catalogOverride ?? contextCatalog;
   const { announce } = useLiveAnnouncer();
 
   const [isRevealed, setIsRevealed] = React.useState(defaultRevealed);
-  const [isCopied, setIsCopied] = React.useState(false);
+  const [copyStatus, setCopyStatus] = React.useState<DigestFieldCopyStatus>('idle');
   const mountedRef = React.useRef(true);
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequestSeqRef = React.useRef(0);
+
+  const clearCopyTimer = React.useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
+      clearCopyTimer();
     };
-  }, []);
+  }, [clearCopyTimer]);
 
   const normalizedValue = value && value.length > 0 ? value : null;
   const canReveal = revealable ?? layout !== 'bar';
@@ -140,28 +148,53 @@ export function DigestField({
     return normalizedValue;
   }, [normalizedValue, copyValue, layout, prefix]);
 
+  const resolvedErrorAnnouncement =
+    errorAnnouncement ?? catalog.app.ovb.copyErrorAnnouncement(label);
+
   const handleCopy = React.useCallback(() => {
     if (!normalizedValue) return;
-    void copyToClipboardSafe(clipboardPayload).then((ok) => {
-      if (!mountedRef.current || !ok) return;
-      setIsCopied(true);
-      announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
-      onCopied?.(clipboardPayload);
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
+    const seq = ++copyRequestSeqRef.current;
+    clearCopyTimer();
+    void copyToClipboardResult(clipboardPayload).then((result) => {
+      if (!mountedRef.current || copyRequestSeqRef.current !== seq) return;
+      clearCopyTimer();
+      if (result.ok) {
+        setCopyStatus('copied');
+        announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
+        onCopied?.(clipboardPayload);
+      } else {
+        const reason: DigestFieldCopyErrorReason =
+          result.reason === 'unavailable' ? 'unavailable' : 'rejected';
+        setCopyStatus('error');
+        announce(resolvedErrorAnnouncement, 'assertive');
+        onCopyError?.(reason);
       }
       copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
         if (mountedRef.current) {
-          setIsCopied(false);
+          setCopyStatus('idle');
         }
       }, COPY_FEEDBACK_MS);
     });
-  }, [normalizedValue, clipboardPayload, announce, announcement, catalog, label, onCopied]);
+  }, [
+    normalizedValue,
+    clearCopyTimer,
+    clipboardPayload,
+    announce,
+    announcement,
+    catalog,
+    label,
+    onCopied,
+    resolvedErrorAnnouncement,
+    onCopyError,
+  ]);
 
   const toggleReveal = React.useCallback(() => {
     setIsRevealed((prev) => !prev);
   }, []);
 
+  const isCopied = copyStatus === 'copied';
+  const isCopyError = copyStatus === 'error';
   const revealAriaLabel = isRevealed
     ? catalog.app.ovb.hideFullValueAriaLabel(label)
     : catalog.app.ovb.revealFullValueAriaLabel(label);
@@ -171,13 +204,16 @@ export function DigestField({
   if (layout === 'bar') {
     const visibleCopyText = isCopied
       ? (copiedButtonLabel ?? catalog.app.ovb.copiedLabel)
-      : (copyButtonLabel ?? catalog.app.ovb.copyButton);
+      : isCopyError
+        ? resolvedErrorAnnouncement
+        : (copyButtonLabel ?? catalog.app.ovb.copyButton);
 
     return (
       <div
         className={cn('gguf-digest-bar arkhe-digest-field arkhe-digest-field--bar', className)}
         data-slot="digest-field"
         data-layout="bar"
+        data-copy-status={copyStatus}
         data-mismatch={mismatch ? 'true' : undefined}
       >
         <code
@@ -211,12 +247,19 @@ export function DigestField({
             )}
             <button
               type="button"
-              className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+              className={cn(
+                'ovb-btn ovb-btn--compact',
+                isCopyError ? 'ovb-btn--danger' : 'ovb-btn--secondary',
+              )}
+              data-copy-status={copyStatus}
+              title={isCopyError ? resolvedErrorAnnouncement : undefined}
               data-testid={copyButtonTestId}
               onClick={handleCopy}
             >
               {isCopied ? (
                 <Check size={iconSize} strokeWidth={2} aria-hidden="true" />
+              ) : isCopyError ? (
+                <XCircle size={iconSize} strokeWidth={2} aria-hidden="true" />
               ) : (
                 <Copy size={iconSize} strokeWidth={1.75} aria-hidden="true" />
               )}
@@ -244,6 +287,7 @@ export function DigestField({
       className={rootClassName}
       data-slot="digest-field"
       data-layout={layout}
+      data-copy-status={copyStatus}
       data-mismatch={mismatch ? 'true' : undefined}
     >
       <span
@@ -278,14 +322,23 @@ export function DigestField({
           )}
           <button
             type="button"
-            className={cn('ovb-icon-btn', mismatch && 'ovb-icon-btn--danger')}
+            className={cn('ovb-icon-btn', (mismatch || isCopyError) && 'ovb-icon-btn--danger')}
             aria-label={copyAriaLabel}
-            title={isCopied ? catalog.app.ovb.copiedLabel : copyAriaLabel}
+            data-copy-status={copyStatus}
+            title={
+              isCopied
+                ? catalog.app.ovb.copiedLabel
+                : isCopyError
+                  ? resolvedErrorAnnouncement
+                  : copyAriaLabel
+            }
             data-testid={copyButtonTestId}
             onClick={handleCopy}
           >
             {isCopied ? (
               <Check size={iconSize} strokeWidth={2} aria-hidden="true" />
+            ) : isCopyError ? (
+              <XCircle size={iconSize} strokeWidth={2} aria-hidden="true" />
             ) : (
               <Copy size={iconSize} strokeWidth={1.75} aria-hidden="true" />
             )}
