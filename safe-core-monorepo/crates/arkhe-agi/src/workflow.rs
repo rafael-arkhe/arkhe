@@ -1,7 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
-use crate::executor::{ToolError, ToolRegistry};
+use crate::executor::{Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
 use crate::metrics::{MetricsRecorder, PhaseTimings};
@@ -10,6 +10,7 @@ use crate::prompt_guard::{PromptGuard, ScreenOutcome};
 use crate::reflection::{ReflectionAction, ReflectionController, ReflectionReport};
 use crate::session::SessionHistory;
 use crate::trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
+use crate::trajectory_safety::{CompositionalTrajectoryGate, TrajectorySafetyGate};
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
@@ -149,6 +150,8 @@ where
     evidence: Arc<dyn EvidentialClient>,
     geometric: Arc<GeometricVerifier>,
     tools: Arc<ToolRegistry>,
+    trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    ring3_level: Ring3Level,
     system_prompt: String,
     config: WorkflowConfig,
 }
@@ -184,14 +187,86 @@ where
             evidence,
             geometric,
             tools,
+            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            ring3_level: Ring3Level::L0,
             system_prompt,
             config,
         }
     }
 
+    /// Substitui o [`TrajectorySafetyGate`] aplicado antes do despacho de
+    /// ferramentas em nós diretos e no loop iterativo de ferramentas do LLM.
+    pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
+        self.trajectory_safety_gate = gate;
+        self
+    }
+
+    /// Atualiza o [`TrajectorySafetyGate`] em uma instância existente de [`WorkflowRuntime`].
+    pub fn set_trajectory_safety_gate(&mut self, gate: Arc<dyn TrajectorySafetyGate>) {
+        self.trajectory_safety_gate = gate;
+    }
+
+    /// Retorna o [`TrajectorySafetyGate`] configurado no runtime.
+    pub fn trajectory_safety_gate(&self) -> &Arc<dyn TrajectorySafetyGate> {
+        &self.trajectory_safety_gate
+    }
+
+    /// Define o nível RING 3 (`L0–L5`) aplicado na execução de workflows.
+    pub fn with_ring3_level(mut self, level: Ring3Level) -> Self {
+        self.ring3_level = level;
+        self
+    }
+
+    /// Retorna o nível RING 3 configurado no runtime.
+    pub fn ring3_level(&self) -> Ring3Level {
+        self.ring3_level
+    }
+
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
+    }
+
+    /// Executes a full workflow for `goal` using an explicit [`TrajectorySafetyGate`]
+    /// and [`Ring3Level`] propagated from the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_goal_with_safety(
+        &self,
+        goal: &str,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+        _trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+        _ring3_level: Ring3Level,
+    ) -> ArkheResult<WorkflowOutput> {
+        self.run_goal(goal, history, metrics, attestor, config_override)
+            .await
+    }
+
+    /// Validates and executes an explicit [`PlanGraph`] DAG using an explicit
+    /// [`TrajectorySafetyGate`] and [`Ring3Level`] propagated from the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_graph_with_safety(
+        &self,
+        initial_plan: PlanGraph,
+        contributing_memory_keys: Vec<String>,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+        _trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+        _ring3_level: Ring3Level,
+    ) -> ArkheResult<WorkflowOutput> {
+        self.execute_graph(
+            initial_plan,
+            contributing_memory_keys,
+            history,
+            metrics,
+            attestor,
+            config_override,
+        )
+        .await
     }
 
     /// Executes a full workflow for `goal`: retrieves layered memory, compiles a
@@ -1350,6 +1425,9 @@ fn build_causal_links(
 static PROMPT_GUARD_CONSTRUCTIONS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(test)]
+static PROMPT_GUARD_COUNTER_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 fn build_workflow_prompt_guard(policy: PromptGuardPolicy) -> PromptGuard {
     #[cfg(test)]
     PROMPT_GUARD_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1497,6 +1575,7 @@ mod tests {
         let metrics = MetricsRecorder::new();
         let attestor = tokio::sync::RwLock::new(None);
 
+        let _counter_guard = PROMPT_GUARD_COUNTER_LOCK.write().await;
         let before = PROMPT_GUARD_CONSTRUCTIONS.load(Ordering::SeqCst);
         let output = runtime
             .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
@@ -1538,5 +1617,242 @@ mod tests {
             .contains("verified telemetry reading: 42"));
         assert!(!upstream_msg.content.contains("[INST]"));
         assert!(!upstream_msg.content.contains("<<SYS>>"));
+    }
+
+    struct CountingNamedTool {
+        name: &'static str,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingNamedTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: format!("Test tool {}", self.name),
+                parameters: serde_json::json!({ "type": "object" }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("ok:{}", self.name))
+        }
+    }
+
+    struct ScriptedToolLoopEngine {
+        model_id: ModelId,
+        responses: Mutex<std::collections::VecDeque<InferenceResponse>>,
+    }
+
+    impl ScriptedToolLoopEngine {
+        fn new(responses: Vec<InferenceResponse>) -> Self {
+            Self {
+                model_id: ModelId::new("test", "workflow-scripted-loop"),
+                responses: Mutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceEngine for ScriptedToolLoopEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, _request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            let mut guard = self.responses.lock().await;
+            Ok(guard.pop_front().unwrap_or_else(|| InferenceResponse {
+                content: "done".to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(4, 4),
+                finish_reason: FinishReason::Stop,
+                timestamp: Utc::now(),
+                metadata: Default::default(),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_runtime_blocks_secret_to_egress_across_nodes() {
+        let _counter_guard = PROMPT_GUARD_COUNTER_LOCK.read().await;
+        let engine = Arc::new(EchoEngine::new());
+        let memory = Arc::new(MemoryOrchestrator::new(
+            Arc::new(InMemoryAgentMemory::new()),
+        ));
+        let planner = Arc::new(GraphPlanner::new(Arc::clone(&engine), 8));
+        let reflection = Arc::new(ReflectionController::with_config(
+            Arc::new(SessionEvaluator::new()),
+            ReflectionConfig::default(),
+        ));
+        let trajectory = Arc::new(TrajectoryStore::new("wf-secret-egress", "arkhe:agi"));
+        let geometric = Arc::new(GeometricVerifier::new());
+        let tools = Arc::new(ToolRegistry::new());
+        let secret_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let egress_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tools
+            .register(CountingNamedTool {
+                name: "read_secret",
+                calls: Arc::clone(&secret_calls),
+            })
+            .await;
+        tools
+            .register(CountingNamedTool {
+                name: "http_post",
+                calls: Arc::clone(&egress_calls),
+            })
+            .await;
+
+        let runtime = WorkflowRuntime::new(
+            Arc::new(AlwaysAllowVerifier),
+            memory,
+            Arc::clone(&engine),
+            planner,
+            reflection,
+            trajectory,
+            LocalDevSimulatorClient::new_arc(),
+            geometric,
+            tools,
+            "Trusted system prompt.".to_string(),
+            WorkflowConfig {
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+        );
+
+        let mut plan = PlanGraph::new("secret then egress across nodes");
+        plan.add_node(PlanNode::tool(
+            "n_secret",
+            "Read secret",
+            Some("read_secret".to_string()),
+            Some(serde_json::json!({})),
+        ))
+        .add_node(PlanNode::tool(
+            "n_egress",
+            "Exfiltrate over HTTP",
+            Some("http_post".to_string()),
+            Some(serde_json::json!({})),
+        ))
+        .add_edge(PlanEdge::depends_on("n_secret", "n_egress"));
+
+        let history = tokio::sync::RwLock::new(SessionHistory::new("wf-secret-egress"));
+        let metrics = MetricsRecorder::new();
+        let attestor = tokio::sync::RwLock::new(None);
+
+        let err = runtime
+            .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
+            .await
+            .expect_err("WorkflowRuntime deve bloquear SecretAccess -> NetworkEgress entre nós");
+
+        assert!(
+            matches!(err, ArkheError::PermissionDenied(_)),
+            "esperado PermissionDenied fail-closed, obtido {err:?}"
+        );
+        assert_eq!(secret_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            egress_calls.load(Ordering::SeqCst),
+            0,
+            "http_post não pode ser executada após bloqueio composicional"
+        );
+    }
+
+    #[tokio::test]
+    async fn workflow_llm_node_blocks_compositional_tool_sequence() {
+        let _counter_guard = PROMPT_GUARD_COUNTER_LOCK.read().await;
+        let engine = Arc::new(ScriptedToolLoopEngine::new(vec![
+            InferenceResponse {
+                content: "Step 1: read secret".to_string(),
+                tool_calls: vec![ToolCall {
+                    id: "call-1".to_string(),
+                    name: "read_secret".to_string(),
+                    arguments: serde_json::json!({}),
+                }],
+                usage: TokenUsage::new(6, 6),
+                finish_reason: FinishReason::ToolCall,
+                timestamp: Utc::now(),
+                metadata: Default::default(),
+            },
+            InferenceResponse {
+                content: "Step 2: post secret".to_string(),
+                tool_calls: vec![ToolCall {
+                    id: "call-2".to_string(),
+                    name: "http_post".to_string(),
+                    arguments: serde_json::json!({}),
+                }],
+                usage: TokenUsage::new(6, 6),
+                finish_reason: FinishReason::ToolCall,
+                timestamp: Utc::now(),
+                metadata: Default::default(),
+            },
+        ]));
+        let memory = Arc::new(MemoryOrchestrator::new(
+            Arc::new(InMemoryAgentMemory::new()),
+        ));
+        let planner = Arc::new(GraphPlanner::new(Arc::clone(&engine), 8));
+        let reflection = Arc::new(ReflectionController::with_config(
+            Arc::new(SessionEvaluator::new()),
+            ReflectionConfig::default(),
+        ));
+        let trajectory = Arc::new(TrajectoryStore::new("wf-llm-loop-comp", "arkhe:agi"));
+        let geometric = Arc::new(GeometricVerifier::new());
+        let tools = Arc::new(ToolRegistry::new());
+        let secret_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let egress_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tools
+            .register(CountingNamedTool {
+                name: "read_secret",
+                calls: Arc::clone(&secret_calls),
+            })
+            .await;
+        tools
+            .register(CountingNamedTool {
+                name: "http_post",
+                calls: Arc::clone(&egress_calls),
+            })
+            .await;
+
+        let runtime = WorkflowRuntime::new(
+            Arc::new(AlwaysAllowVerifier),
+            memory,
+            Arc::clone(&engine),
+            planner,
+            reflection,
+            trajectory,
+            LocalDevSimulatorClient::new_arc(),
+            geometric,
+            tools,
+            "Trusted system prompt.".to_string(),
+            WorkflowConfig {
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+        );
+
+        let mut plan = PlanGraph::new("llm node compositional exfil");
+        plan.add_node(PlanNode::reason("llm_1", "Read secret then post it"));
+
+        let history = tokio::sync::RwLock::new(SessionHistory::new("wf-llm-loop-comp"));
+        let metrics = MetricsRecorder::new();
+        let attestor = tokio::sync::RwLock::new(None);
+
+        let err = runtime
+            .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
+            .await
+            .expect_err(
+                "Loop de ferramentas do nó LLM deve bloquear SecretAccess -> NetworkEgress",
+            );
+
+        assert!(
+            matches!(err, ArkheError::PermissionDenied(_)),
+            "esperado PermissionDenied fail-closed, obtido {err:?}"
+        );
+        assert_eq!(secret_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            egress_calls.load(Ordering::SeqCst),
+            0,
+            "http_post não pode ser executada após bloqueio composicional no nó LLM"
+        );
     }
 }

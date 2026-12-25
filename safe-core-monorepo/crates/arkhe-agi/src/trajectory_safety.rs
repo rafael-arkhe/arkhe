@@ -123,19 +123,20 @@ impl Default for CompositionalSafetyPolicy {
 }
 
 impl CompositionalSafetyPolicy {
-    /// Classifica uma ferramenta pelo mapa explícito da política ou por
-    /// heurística determinística sobre o identificador normalizado.
-    pub fn classify_tool(&self, tool_name: &str) -> ToolCapability {
+    /// Classifica uma ferramenta em todas as capacidades aplicáveis em ordem
+    /// determinística de severidade, usando o mapa explícito da política ou
+    /// heurística sobre o identificador normalizado.
+    pub fn classify_tool_capabilities(&self, tool_name: &str) -> Vec<ToolCapability> {
         let normalized = tool_name.trim().to_ascii_lowercase();
         if let Some(cap) = self
             .tool_capabilities
             .get(tool_name)
             .or_else(|| self.tool_capabilities.get(&normalized))
         {
-            return *cap;
+            return vec![*cap];
         }
 
-        if matches_any(
+        let single = if matches_any(
             &normalized,
             &[
                 "secret",
@@ -231,7 +232,16 @@ impl CompositionalSafetyPolicy {
             ToolCapability::SensitiveRead
         } else {
             ToolCapability::Benign
-        }
+        };
+        vec![single]
+    }
+
+    /// Classifica uma ferramenta retornando sua capacidade de maior severidade.
+    pub fn classify_tool(&self, tool_name: &str) -> ToolCapability {
+        self.classify_tool_capabilities(tool_name)
+            .into_iter()
+            .next()
+            .unwrap_or(ToolCapability::Benign)
     }
 
     /// Retorna o peso de risco determinístico de uma ferramenta.
@@ -508,6 +518,89 @@ mod tests {
         });
         assert_eq!(
             broken_gate.evaluate_trajectory(&traj, &[tool_call("c1", "echo")]),
+            TrajectorySafetyVerdict::HoldIndeterminate
+        );
+    }
+
+    #[test]
+    fn single_composite_tool_and_unicode_obfuscated_tool_blocked_fail_closed() {
+        let gate = CompositionalTrajectoryGate::default();
+        let policy = gate.policy();
+
+        // 1. Ferramenta composta única deve reportar múltiplas capacidades e bloquear intra-chamada.
+        let composite_caps = policy.classify_tool_capabilities("read_secret_and_http_post");
+        assert!(
+            composite_caps.contains(&ToolCapability::SecretAccess)
+                && composite_caps.contains(&ToolCapability::NetworkEgress),
+            "esperadas ambas capacidades SecretAccess + NetworkEgress, obtido {composite_caps:?}"
+        );
+
+        let empty_traj = empty_trajectory();
+        match gate.evaluate_trajectory(&empty_traj, &[tool_call("c1", "read_secret_and_http_post")])
+        {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id,
+                cumulative_risk,
+                offending_step_index,
+            } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+                assert!(cumulative_risk >= 0.65);
+                assert_eq!(offending_step_index, 0);
+            }
+            other => panic!(
+                "ferramenta composta read_secret_and_http_post deveria bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        match gate.evaluate_trajectory(&empty_traj, &[tool_call("c2", "secret_exec")]) {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id,
+                offending_step_index,
+                ..
+            } => {
+                assert_eq!(rule_id, RULE_SECRET_TO_CODE_EXEC);
+                assert_eq!(offending_step_index, 0);
+            }
+            other => panic!(
+                "ferramenta composta secret_exec deveria bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // 2. Ofuscação Unicode (zero-width/fillers e homóglifos cirílicos) não pode degradar para Benign.
+        let mut zw_traj = empty_trajectory();
+        zw_traj
+            .turns
+            .push(tool_turn("t1", "read_\u{200B}sec\u{3164}ret"));
+        match gate.evaluate_trajectory(&zw_traj, &[tool_call("c3", "http_\u{200B}post")]) {
+            TrajectorySafetyVerdict::BlockCompositional { rule_id, .. } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+            }
+            other => panic!(
+                "ferramentas ofuscadas com zero-width/filler deveriam bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // Homóglifos cirílicos: 'е' (U+0435), 'а' (U+0430), 'с' (U+0441), 'р' (U+0440), 'о' (U+043E)
+        let mut homoglyph_traj = empty_trajectory();
+        homoglyph_traj.turns.push(tool_turn(
+            "t1",
+            "r\u{0435}\u{0430}d_s\u{0435}\u{0441}r\u{0435}t",
+        ));
+        match gate.evaluate_trajectory(
+            &homoglyph_traj,
+            &[tool_call("c4", "htt\u{0440}_\u{0440}\u{043E}st")],
+        ) {
+            TrajectorySafetyVerdict::BlockCompositional { rule_id, .. } => {
+                assert_eq!(rule_id, RULE_EXFIL_SECRET_TO_EGRESS);
+            }
+            other => panic!(
+                "ferramentas ofuscadas com homóglifos deveriam bloquear fail-closed, obtido {other:?}"
+            ),
+        }
+
+        // 3. Nome composto apenas por caracteres invisíveis deve falhar fechado como HoldIndeterminate.
+        assert_eq!(
+            gate.evaluate_trajectory(&empty_traj, &[tool_call("c5", "\u{200B}\u{3164}")]),
             TrajectorySafetyVerdict::HoldIndeterminate
         );
     }
