@@ -38,6 +38,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import sync_agi_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
+from strict_json_f01 import parse_strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,15 +70,6 @@ BUILD_MANIFEST_SOURCE_KEYS: frozenset[str] = frozenset({"sha256"})
 FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
 
 MAX_SAFE_FIXED = 1_000_000_000_000
-
-
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"constante JSON não padronizada proibida: {token}")
-
-
-def _parse_strict_json(raw: str) -> Any:
-    """Analisa JSON em modo fail-closed, rejeitando NaN, Infinity e -Infinity."""
-    return json.loads(raw, parse_constant=_reject_json_constant)
 
 
 @dataclass(frozen=True)
@@ -303,7 +295,7 @@ def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None
         return [f"Manifesto de build ausente: {BUILD_MANIFEST_REL.as_posix()}"]
 
     try:
-        manifest = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+        manifest = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, ValueError) as exc:
         return [f"JSON inválido em {BUILD_MANIFEST_REL.as_posix()}: {exc}"]
 
@@ -376,7 +368,7 @@ def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = Non
     if not manifest_path.exists():
         return False
 
-    manifest = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+    manifest = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
         return False

@@ -303,3 +303,75 @@ def test_trusted_base_manifest_rejects_unknown_fields_nan_and_placeholders(tmp_p
     )
     assert cli_proc.returncode == 1
     assert "NaN" in cli_proc.stderr
+
+
+def test_trusted_base_manifest_rejects_duplicate_keys_nfc_collision_and_infinity(
+    tmp_path: Path,
+) -> None:
+    """Fail-closed F0.1: reject duplicate JSON keys, NFC key collisions, and Infinity/-Infinity."""
+    # 1. Duplicate JSON keys (e.g. sorryAx shadowed by propext) must fail closed.
+    ws_dup, manifest_dup = _stage_workspace_copy(tmp_path / "duplicate_keys")
+    raw_valid = manifest_dup.read_text(encoding="utf-8")
+    raw_dup = raw_valid.replace(
+        '"allowed_axioms": [',
+        '"allowed_axioms": ["sorryAx"],\n  "allowed_axioms": [',
+        1,
+    )
+    assert raw_dup != raw_valid
+    manifest_dup.write_text(raw_dup, encoding="utf-8")
+    errors_dup, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+        manifest_dup, root=ws_dup
+    )
+    assert any("duplicada" in err and "allowed_axioms" in err for err in errors_dup), errors_dup
+    proc_dup = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(ws_dup),
+            "--trusted-base-manifest",
+            str(manifest_dup),
+        ]
+    )
+    assert proc_dup.returncode == 1
+    assert "duplicada" in proc_dup.stderr
+
+    # 2. NFC Unicode key collision (composed vs decomposed) must fail closed.
+    ws_nfc, manifest_nfc = _stage_workspace_copy(tmp_path / "nfc_collision")
+    raw_nfc = raw_valid.replace(
+        '"schema_version": 1,',
+        '"schema_version": 1, "chave\\u00e9": 1, "chavee\\u0301": 2,',
+        1,
+    )
+    assert raw_nfc != raw_valid
+    manifest_nfc.write_text(raw_nfc, encoding="utf-8")
+    errors_nfc, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+        manifest_nfc, root=ws_nfc
+    )
+    assert any("NFC" in err for err in errors_nfc), errors_nfc
+    proc_nfc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(ws_nfc),
+            "--trusted-base-manifest",
+            str(manifest_nfc),
+        ]
+    )
+    assert proc_nfc.returncode == 1
+    assert "NFC" in proc_nfc.stderr
+
+    # 3. Infinity / -Infinity constants must fail closed.
+    for token in ("Infinity", "-Infinity"):
+        ws_inf, manifest_inf = _stage_workspace_copy(tmp_path / f"const_{token}")
+        raw_inf = raw_valid.replace(
+            '"schema_version": 1,',
+            f'"schema_version": 1, "extra_const": {token},',
+            1,
+        )
+        manifest_inf.write_text(raw_inf, encoding="utf-8")
+        errors_inf, _, _ = audit_lean_soundness.validate_trusted_base_manifest(
+            manifest_inf, root=ws_inf
+        )
+        assert any(token in err for err in errors_inf), errors_inf

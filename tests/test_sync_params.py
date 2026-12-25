@@ -404,3 +404,51 @@ def test_build_manifest_rejects_unknown_fields_and_nan(tmp_path: Path) -> None:
     errors_nan = sync_params.check_build_manifest_hashes(ws_nan)
     assert any("NaN" in err for err in errors_nan), errors_nan
     assert sync_params.main(["--check", "--root", str(ws_nan)]) == 1
+
+
+def test_build_manifest_rejects_duplicate_keys_nfc_collision_and_infinity(
+    tmp_path: Path,
+) -> None:
+    """Fail-closed F0.1: build-manifest.json rejeita chaves duplicadas, colisão NFC e Infinity/-Infinity."""
+    # 1. Chaves duplicadas (sobrescrita silenciosa bloqueada).
+    ws_dup = _stage_full_workspace(tmp_path / "duplicate_keys")
+    bm_dup = ws_dup / sync_params.BUILD_MANIFEST_REL
+    raw_valid = bm_dup.read_text(encoding="utf-8")
+    raw_dup = raw_valid.replace(
+        '"schema_version": 1,',
+        '"schema_version": 999,\n  "schema_version": 1,',
+        1,
+    )
+    assert raw_dup != raw_valid
+    bm_dup.write_text(raw_dup, encoding="utf-8")
+    errors_dup = sync_params.check_build_manifest_hashes(ws_dup)
+    assert any("duplicada" in err and "schema_version" in err for err in errors_dup), errors_dup
+    assert sync_params.main(["--check", "--root", str(ws_dup)]) == 1
+
+    # 2. Colisão NFC de chaves JSON (`chave\u00e9` vs `chavee\u0301`).
+    ws_nfc = _stage_full_workspace(tmp_path / "nfc_collision")
+    bm_nfc = ws_nfc / sync_params.BUILD_MANIFEST_REL
+    raw_nfc = raw_valid.replace(
+        '"schema_version": 1,',
+        '"schema_version": 1, "chave\\u00e9": 1, "chavee\\u0301": 2,',
+        1,
+    )
+    assert raw_nfc != raw_valid
+    bm_nfc.write_text(raw_nfc, encoding="utf-8")
+    errors_nfc = sync_params.check_build_manifest_hashes(ws_nfc)
+    assert any("NFC" in err for err in errors_nfc), errors_nfc
+    assert sync_params.main(["--check", "--root", str(ws_nfc)]) == 1
+
+    # 3. Constantes Infinity e -Infinity rejeitadas.
+    for token in ("Infinity", "-Infinity"):
+        ws_inf = _stage_full_workspace(tmp_path / f"const_{token}")
+        bm_inf = ws_inf / sync_params.BUILD_MANIFEST_REL
+        raw_inf = raw_valid.replace(
+            '"schema_version": 1,',
+            f'"schema_version": 1, "bad_const": {token},',
+            1,
+        )
+        bm_inf.write_text(raw_inf, encoding="utf-8")
+        errors_inf = sync_params.check_build_manifest_hashes(ws_inf)
+        assert any(token in err for err in errors_inf), errors_inf
+        assert sync_params.main(["--check", "--root", str(ws_inf)]) == 1

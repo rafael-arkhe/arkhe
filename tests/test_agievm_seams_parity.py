@@ -1820,6 +1820,50 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertIn(expected_err, proc.stderr)
                     mr_path.write_text(original_mr, encoding="utf-8")
 
+    def test_manifest_rejects_duplicate_keys_nfc_collision_and_nan_infinity(self) -> None:
+        """Fail-closed F0.1: agievm_manifest.json rejeita chaves duplicadas, colisão NFC e NaN/Infinity."""
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            raw_valid = manifest.read_text(encoding="utf-8")
+
+            # 1. Chaves duplicadas (ex.: allowed_axioms ou schema_version duplicada).
+            raw_dup = raw_valid.replace(
+                '"schema_version": "agievm-seams-v1"',
+                '"allowed_axioms": ["sorryAx"], "allowed_axioms": ["propext"], "schema_version": "agievm-seams-v1"',
+                1,
+            )
+            self.assertNotEqual(raw_dup, raw_valid)
+            manifest.write_text(raw_dup, encoding="utf-8")
+            proc_dup = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_dup.returncode, 1)
+            self.assertIn("duplicada", proc_dup.stderr)
+
+            # 2. Colisão NFC de chaves JSON (`chave\u00e9` vs `chavee\u0301`).
+            raw_nfc = raw_valid.replace(
+                '"schema_version": "agievm-seams-v1"',
+                '"chave\\u00e9": 1, "chavee\\u0301": 2, "schema_version": "agievm-seams-v1"',
+                1,
+            )
+            self.assertNotEqual(raw_nfc, raw_valid)
+            manifest.write_text(raw_nfc, encoding="utf-8")
+            proc_nfc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_nfc.returncode, 1)
+            self.assertIn("NFC", proc_nfc.stderr)
+
+            # 3. Constantes NaN, Infinity e -Infinity rejeitadas.
+            for token in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=token):
+                    raw_const = raw_valid.replace(
+                        '"schema_version": "agievm-seams-v1"',
+                        f'"bad_const": {token}, "schema_version": "agievm-seams-v1"',
+                        1,
+                    )
+                    self.assertNotEqual(raw_const, raw_valid)
+                    manifest.write_text(raw_const, encoding="utf-8")
+                    proc_const = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc_const.returncode, 1)
+                    self.assertIn(token, proc_const.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
