@@ -417,6 +417,66 @@ class TestLeanBridgeVerdictParity(unittest.TestCase):
             )
             self.assertEqual(rc_chain_fail, 1)
 
+    def test_acal_vectors_reject_duplicate_keys_nfc_collision_and_nan_infinity(self) -> None:
+        """Fail-closed F0.1: acal_epistemic_vectors.json rejeita chaves duplicadas, colisão NFC e NaN/Infinity."""
+        vectors_path = ROOT / "lean-llm-agi" / "acal_epistemic_vectors.json"
+        raw_valid = vectors_path.read_text(encoding="utf-8")
+        anchor = '"vector_count":'
+        self.assertIn(anchor, raw_valid)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_dir = Path(tmpdir)
+
+            # 1. Chaves duplicadas.
+            dup_file = tmp_dir / "dup_vectors.json"
+            dup_file.write_text(
+                raw_valid.replace(
+                    anchor,
+                    '"allowed_axioms": ["sorryAx"], "allowed_axioms": ["propext"], "vector_count":',
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            dup_errors = parity.check_acal_epistemic_vectors_parity(dup_file)
+            self.assertTrue(
+                any("duplicada" in err for err in dup_errors),
+                f"esperava rejeição de chave duplicada, obtido: {dup_errors}",
+            )
+
+            # 2. Colisão NFC (`chave\u00e9` vs `chavee\u0301`).
+            nfc_file = tmp_dir / "nfc_vectors.json"
+            nfc_file.write_text(
+                raw_valid.replace(
+                    anchor,
+                    '"chave\\u00e9": 1, "chavee\\u0301": 2, "vector_count":',
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            nfc_errors = parity.check_acal_epistemic_vectors_parity(nfc_file)
+            self.assertTrue(
+                any("NFC" in err for err in nfc_errors),
+                f"esperava rejeição de colisão NFC, obtido: {nfc_errors}",
+            )
+
+            # 3. Constantes NaN, Infinity e -Infinity.
+            for token in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=token):
+                    const_file = tmp_dir / f"const_{token}.json"
+                    const_file.write_text(
+                        raw_valid.replace(
+                            anchor,
+                            f'"bad_const": {token}, "vector_count":',
+                            1,
+                        ),
+                        encoding="utf-8",
+                    )
+                    const_errors = parity.check_acal_epistemic_vectors_parity(const_file)
+                    self.assertTrue(
+                        any(token in err for err in const_errors),
+                        f"esperava rejeição de {token}, obtido: {const_errors}",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

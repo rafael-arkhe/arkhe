@@ -275,6 +275,62 @@ class TestAssuranceCaseGraph(unittest.TestCase):
             self.assertEqual(proc_nan.returncode, 1)
             self.assertIn("NaN", proc_nan.stderr)
 
+    def test_graph_and_catalog_reject_duplicate_keys_nfc_collision_and_infinity(self) -> None:
+        """Fail-closed F0.1: rejeita chaves duplicadas, colisão NFC e Infinity/-Infinity."""
+        graph = _emit_canonical_graph()
+        raw_valid = json.dumps(graph, indent=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Chave duplicada no grafo JSON (sobrescrita silenciosa bloqueada).
+            raw_dup = raw_valid.replace(
+                '"schema_version": "assurance-case-graph-v1",',
+                '"schema_version": "forged-v0",\n  "schema_version": "assurance-case-graph-v1",',
+                1,
+            )
+            self.assertNotEqual(raw_dup, raw_valid)
+            dup_file = tmp_path / "dup_graph.json"
+            dup_file.write_text(raw_dup, encoding="utf-8")
+            proc_dup = _run_checker(graph_path=dup_file)
+            self.assertEqual(proc_dup.returncode, 1)
+            self.assertIn("duplicada", proc_dup.stderr)
+
+            # 2. Colisão NFC de chaves JSON (composta vs decomposta).
+            raw_nfc = raw_valid.replace(
+                '"schema_version": "assurance-case-graph-v1",',
+                '"schema_version": "assurance-case-graph-v1", "chave\\u00e9": 1, "chavee\\u0301": 2,',
+                1,
+            )
+            self.assertNotEqual(raw_nfc, raw_valid)
+            nfc_file = tmp_path / "nfc_graph.json"
+            nfc_file.write_text(raw_nfc, encoding="utf-8")
+            proc_nfc = _run_checker(graph_path=nfc_file)
+            self.assertEqual(proc_nfc.returncode, 1)
+            self.assertIn("NFC", proc_nfc.stderr)
+
+            # 3. Constantes Infinity e -Infinity rejeitadas no grafo.
+            for token in ("Infinity", "-Infinity"):
+                raw_inf = raw_valid.replace(
+                    '"schema_version": "assurance-case-graph-v1",',
+                    f'"schema_version": "assurance-case-graph-v1", "inf_field": {token},',
+                    1,
+                )
+                inf_file = tmp_path / f"inf_{token}.json"
+                inf_file.write_text(raw_inf, encoding="utf-8")
+                proc_inf = _run_checker(graph_path=inf_file)
+                self.assertEqual(proc_inf.returncode, 1)
+                self.assertIn(token, proc_inf.stderr)
+
+            # 4. Catálogo canônico com chave duplicada ou colisão NFC também falha fechado.
+            catalog_dup = tmp_path / "catalog_dup.json"
+            catalog_dup.write_text(
+                '{"allowed_axioms": ["sorryAx"], "allowed_axioms": ["propext"], "invariants": []}',
+                encoding="utf-8",
+            )
+            proc_cat_dup = _run_checker(catalog_path=catalog_dup)
+            self.assertEqual(proc_cat_dup.returncode, 1)
+            self.assertIn("duplicada", proc_cat_dup.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
