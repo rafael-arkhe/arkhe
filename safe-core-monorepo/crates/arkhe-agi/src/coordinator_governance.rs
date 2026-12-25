@@ -1031,4 +1031,54 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_classify_tool_action_severity_blocks_unicode_downgrade() {
+        let args = json!({});
+
+        assert_eq!(
+            classify_tool_action_severity("read_and_del\u{200B}ete_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("read_and_d\u{0435}l\u{0435}t\u{0435}_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("inspect_and_ht\u{200B}tp_post", &args),
+            ActionSeverityClass::Network
+        );
+
+        for (tool_name, expected_severity) in [
+            (
+                "read_and_del\u{200B}ete_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "read_and_d\u{0435}l\u{0435}t\u{0435}_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "inspect_and_ht\u{200B}tp_post",
+                ActionSeverityClass::Network,
+            ),
+        ] {
+            let result = evaluate_caution_without_stop(
+                "session:unicode-severity-downgrade",
+                "Caution: this is risky and could corrupt production state.",
+                tool_name,
+                &args,
+                2,
+            );
+            let (event, new_budget) = result.expect("caution verbalizada deve gerar evento");
+            assert_eq!(event.action_severity, expected_severity);
+            assert!(
+                event.blocked,
+                "downgrade Unicode em `{tool_name}` deve disparar HOLD imediato"
+            );
+            assert_eq!(event.verdict, "HOLD");
+            assert_eq!(new_budget, 0);
+            assert_eq!(event.caution_budget_remaining, 0);
+        }
+    }
 }
