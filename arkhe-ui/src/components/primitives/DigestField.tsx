@@ -35,6 +35,8 @@ export interface DigestFieldProps {
   copiedButtonLabel?: string;
   /** Optional custom polite live-region announcement on copy success. */
   announcement?: string;
+  /** Optional custom assertive live-region announcement on copy failure. */
+  errorAnnouncement?: string;
   /** Placeholder text when `value` is null or empty. Defaults to `'—'`. */
   emptyText?: string;
   /** Optional catalog override when rendered outside `<LocaleProvider>`. */
