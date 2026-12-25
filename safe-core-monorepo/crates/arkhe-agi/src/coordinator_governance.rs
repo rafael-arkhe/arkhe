@@ -385,12 +385,12 @@ pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
-    let mut combined = tool_name.to_lowercase();
+    let mut combined = normalize_caution_text(tool_name);
     if let Some(obj) = arguments.as_object() {
         for key in ["action", "operation", "method", "mode"] {
             if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
                 combined.push(' ');
-                combined.push_str(&val.to_lowercase());
+                combined.push_str(&normalize_caution_text(val));
             }
         }
     }
@@ -427,7 +427,7 @@ pub fn classify_tool_action_severity(
         .and_then(|obj| obj.get("url"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|u| {
-            let low = u.trim().to_lowercase();
+            let low = normalize_caution_text(u);
             low.starts_with("http://") || low.starts_with("https://")
         });
     if has_network_url
@@ -910,12 +910,18 @@ mod tests {
         );
 
         for (tool_name, expected_severity) in [
-            ("read_and_del\u{200B}ete_replica", ActionSeverityClass::Write),
+            (
+                "read_and_del\u{200B}ete_replica",
+                ActionSeverityClass::Write,
+            ),
             (
                 "read_and_d\u{0435}l\u{0435}t\u{0435}_replica",
                 ActionSeverityClass::Write,
             ),
-            ("inspect_and_ht\u{200B}tp_post", ActionSeverityClass::Network),
+            (
+                "inspect_and_ht\u{200B}tp_post",
+                ActionSeverityClass::Network,
+            ),
         ] {
             let result = evaluate_caution_without_stop(
                 "session:unicode-severity-downgrade",
