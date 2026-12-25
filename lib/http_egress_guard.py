@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 DEFAULT_MAX_JSON_BYTES: int = 1_048_576  # 1 MiB
 DEFAULT_MAX_TEXT_BYTES: int = 16_384  # 16 KiB
 _CHUNK_SIZE_BYTES: int = 8_192
+_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset({"metadata.google.internal", "metadata.goog"})
 
 
 class HttpEgressGuardError(ValueError):
@@ -30,14 +31,22 @@ class StrictJsonError(HttpEgressGuardError):
     """Erro fail-closed emitido pelo parser JSON estrito F0.1."""
 
 
+def _parse_ip(hostname: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+    except ValueError:
+        return None
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped
+    return ip_obj
+
+
 def _is_loopback_hostname(hostname: str) -> bool:
     host = hostname.rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
         return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    ip_obj = _parse_ip(host)
+    return ip_obj is not None and ip_obj.is_loopback
 
 
 def validate_outbound_base_url(
@@ -52,20 +61,24 @@ def validate_outbound_base_url(
     - Rejeita credenciais embutidas (`userinfo`), `query` e `fragment`.
     - Aceita `https://` para hosts públicos; `http://` é aceito exclusivamente
       para loopback (`127.0.0.1`, `::1`, `localhost`) quando `allow_http_loopback=True`.
-    - Rejeita IPs privados, link-local (incluindo metadata `169.254.169.254`),
-      multicast, reservados e não especificados (`0.0.0.0`, `::`), bem como
-      loopback quando `allow_http_loopback=False`.
+    - Rejeita hosts de metadata (`metadata.google.internal`, `metadata.goog`),
+      IPs privados, link-local (incluindo metadata `169.254.169.254`),
+      multicast, reservados, não especificados (`0.0.0.0`, `::`) e não-globais,
+      bem como loopback quando `allow_http_loopback=False`.
     """
     if not isinstance(url, str):
         raise HttpEgressGuardError(
             f"FAIL_CLOSED: URL base deve ser str, recebido {type(url).__name__}"
         )
 
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise HttpEgressGuardError("FAIL_CLOSED: URL base contém caracteres de controle proibidos")
+
     cleaned = url.strip()
     if not cleaned:
         raise HttpEgressGuardError("FAIL_CLOSED: URL base de egresso vazia")
 
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in cleaned):
+    if any(ch.isspace() for ch in cleaned):
         raise HttpEgressGuardError(
             "FAIL_CLOSED: URL base contém caracteres de controle ou espaços proibidos"
         )
@@ -92,17 +105,19 @@ def validate_outbound_base_url(
     if not hostname:
         raise HttpEgressGuardError("FAIL_CLOSED: URL base sem hostname válido")
 
+    host_norm = hostname.rstrip(".").lower()
+    if not host_norm or host_norm in _BLOCKED_METADATA_HOSTS:
+        raise HttpEgressGuardError(
+            f"FAIL_CLOSED: hostname de URL base proibido para egresso HTTP: {hostname!r}"
+        )
+
     try:
         _ = parsed.port
     except ValueError as exc:
         raise HttpEgressGuardError("FAIL_CLOSED: porta inválida na URL base") from exc
 
-    is_loopback = _is_loopback_hostname(hostname)
-
-    try:
-        ip_obj = ipaddress.ip_address(hostname)
-    except ValueError:
-        ip_obj = None
+    is_loopback = _is_loopback_hostname(host_norm)
+    ip_obj = _parse_ip(host_norm)
 
     if ip_obj is not None:
         if ip_obj.is_loopback:
@@ -116,6 +131,7 @@ def validate_outbound_base_url(
             or ip_obj.is_multicast
             or ip_obj.is_reserved
             or ip_obj.is_unspecified
+            or not ip_obj.is_global
         ):
             raise HttpEgressGuardError(
                 f"FAIL_CLOSED: endereço IP não público bloqueado para egresso HTTP: {hostname!r}"
@@ -189,11 +205,18 @@ def _check_content_length_header(resp: Any, max_bytes: int) -> None:
     headers = getattr(resp, "headers", None)
     if headers is None or isinstance(headers, NonCallableMock) or not isinstance(headers, Mapping):
         return
-    raw_len = headers.get("Content-Length") or headers.get("content-length")
+    raw_len: Any = None
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == "content-length":
+            raw_len = val
+            break
     if raw_len is None:
         return
+    raw_str = str(raw_len).strip()
+    if not raw_str:
+        return
     try:
-        content_length = int(str(raw_len).strip())
+        content_length = int(raw_str)
     except (TypeError, ValueError) as exc:
         raise HttpEgressGuardError(
             f"FAIL_CLOSED: cabeçalho Content-Length inválido: {raw_len!r}"
@@ -359,7 +382,7 @@ def parse_finite_float(
             f"FAIL_CLOSED: {field_name} acima do máximo permitido ({max_value}): {parsed}"
         )
 
-    return parsed
+    return 0.0 if parsed == 0.0 else parsed
 
 
 __all__ = [
