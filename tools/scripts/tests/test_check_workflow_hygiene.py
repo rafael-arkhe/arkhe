@@ -340,6 +340,117 @@ jobs:
 """
         self.assertEqual(self._audit_yaml("hermetic.yml", wf), [])
 
+    def test_missing_self_path_in_push_or_pr_fails(self) -> None:
+        wf_push = """\
+name: Push Missing Self Path
+on:
+  pull_request:
+    paths:
+      - "packages/i18n-kit/**"
+      - ".github/workflows/i18n-kit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/i18n-kit/**"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        findings_push = self._audit_yaml("i18n-kit.yml", wf_push)
+        self.assertEqual([f.rule for f in findings_push], ["missing-self-path"])
+        self.assertIn("push.paths", findings_push[0].message)
+        self.assertIn(".github/workflows/i18n-kit.yml", findings_push[0].message)
+
+        wf_pr_inline = """\
+name: PR Inline Missing Self Path
+on:
+  pull_request:
+    paths: ["src/**", "*.yml"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        findings_pr = self._audit_yaml("pr-inline.yml", wf_pr_inline)
+        self.assertEqual([f.rule for f in findings_pr], ["missing-self-path"])
+        self.assertIn("pull_request.paths", findings_pr[0].message)
+
+        wf_negated = """\
+name: Negated Self Path
+on:
+  push:
+    paths:
+      - ".github/workflows/**"
+      - "!.github/workflows/negated.yml"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        findings_neg = self._audit_yaml("negated.yml", wf_negated)
+        self.assertEqual([f.rule for f in findings_neg], ["missing-self-path"])
+
+    def test_self_path_exact_and_glob_patterns_pass(self) -> None:
+        wf_exact = """\
+name: Exact Self Path
+on:
+  pull_request:
+    paths:
+      - "packages/foo/**"
+      - ".github/workflows/exact.yml"
+  push:
+    branches: [main]
+    paths:
+    - "packages/foo/**"
+    - ".github/workflows/exact.yml"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        self.assertEqual(self._audit_yaml("exact.yml", wf_exact), [])
+
+        wf_glob = """\
+name: Glob Self Path
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+  push:
+    paths: ["**/*.yml"]
+  workflow_dispatch:
+    inputs:
+      paths:
+        description: "Optional paths input"
+        required: false
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        self.assertEqual(self._audit_yaml("glob.yml", wf_glob), [])
+
     def test_repo_workflows_pass_hygiene_including_rust_cache(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"
         checked, findings = cwh.audit_workflows_dir(workflows_dir)
