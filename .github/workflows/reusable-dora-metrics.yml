@@ -8,7 +8,7 @@ on:
       repositories:
         description: "Lista separada por espaço de repositórios owner/repo a medir"
         type: string
-        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
+        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/qvac rafael-arkhe/rbb-arkhe"
       windows:
         description: "Janelas móveis em dias separadas por espaço"
         type: string
@@ -27,7 +27,7 @@ on:
         default: "5"
     secrets:
       DORA_METRICS_READ_TOKEN:
-        description: "Token somente leitura opcional para consultar a API do GitHub nos 6 repositórios"
+        description: "Token somente leitura opcional para consultar a API do GitHub nos 7 repositórios"
         required: false
       GUARDRAIL_HUB_READ_TOKEN:
         description: "Token somente leitura alternativo do hub para consultar a API do GitHub"
@@ -37,7 +37,7 @@ on:
       repositories:
         description: "Lista separada por espaço de repositórios owner/repo a medir"
         type: string
-        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
+        default: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/qvac rafael-arkhe/rbb-arkhe"
       windows:
         description: "Janelas móveis em dias separadas por espaço"
         type: string
@@ -109,7 +109,7 @@ jobs:
           CURRENT_REPO: ${{ github.repository }}
           USE_LOCAL: ${{ steps.collector_ref.outputs.use_local }}
           INPUT_REPOSITORIES: ${{ inputs.repositories }}
-          DEFAULT_REPOSITORIES: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/rbb-arkhe"
+          DEFAULT_REPOSITORIES: "rafael-arkhe/arkhe rafael-arkhe/arkhe-chain rafael-arkhe/arkhe-os rafael-arkhe/arkhe-solana rafael-arkhe/quadratic-agi rafael-arkhe/qvac rafael-arkhe/rbb-arkhe"
           DORA_WINDOWS: ${{ inputs.windows || '7 30' }}
           DORA_MAX_PAGES: ${{ inputs.max_pages || '5' }}
         run: |
