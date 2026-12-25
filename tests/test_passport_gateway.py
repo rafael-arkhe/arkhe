@@ -623,6 +623,317 @@ async def test_loopback_traversal_blocked_and_api_key_scoped(monkeypatch):
         await runner.cleanup()
 
 
+# ── HTTP Egress Guard & F0.1 Strict JSON (989.x) ──────────────────
+
+
+class _FakeChunkedContent:
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = chunks
+
+    async def iter_chunked(self, _size: int):
+        for chunk in self._chunks:
+            yield chunk
+
+
+class _FakeStreamResponse:
+    def __init__(self, chunks: list[bytes], headers: dict[str, str] | None = None) -> None:
+        self.content = _FakeChunkedContent(chunks)
+        self.headers = headers or {}
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "http://api.scorer.gitcoin.co",
+        "http://example.com/v1",
+        "file:///etc/passwd",
+        "ftp://api.scorer.gitcoin.co",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.1/api",
+        "https://192.168.1.10/api",
+        "https://0.0.0.0/api",
+        "http://127.0.0.1:8080",
+        "https://127.0.0.1:8443",
+        "https://localhost:8443",
+        "https://user:pass@api.scorer.gitcoin.co",
+        "https://api.scorer.gitcoin.co?injected=1",
+        "https://api.scorer.gitcoin.co#frag",
+        "https://api.scorer.gitcoin.co\r\nX-Injected: 1",
+        "https://evil.example\\@api.scorer.gitcoin.co",
+        "https://api.scorer.gitcoin.co:99999",
+    ],
+)
+def test_validate_outbound_base_url_rejects_unsafe_targets(bad_url):
+    from http_egress_guard import HttpEgressGuardError, validate_outbound_base_url
+
+    with pytest.raises(HttpEgressGuardError):
+        validate_outbound_base_url(bad_url)
+
+
+def test_validate_outbound_base_url_accepts_https_and_optional_loopback():
+    from http_egress_guard import HttpEgressGuardError, validate_outbound_base_url
+
+    assert (
+        validate_outbound_base_url("https://api.scorer.gitcoin.co/")
+        == "https://api.scorer.gitcoin.co"
+    )
+    assert validate_outbound_base_url("https://pub.orcid.org/v3.0/") == "https://pub.orcid.org/v3.0"
+    assert (
+        validate_outbound_base_url("http://127.0.0.1:8080/", allow_http_loopback=True)
+        == "http://127.0.0.1:8080"
+    )
+    assert (
+        validate_outbound_base_url("http://[::1]:8080/", allow_http_loopback=True)
+        == "http://[::1]:8080"
+    )
+    # Mesmo com allow_http_loopback=True, HTTP não-loopback e metadata IP continuam bloqueados.
+    with pytest.raises(HttpEgressGuardError):
+        validate_outbound_base_url("http://api.scorer.gitcoin.co", allow_http_loopback=True)
+    with pytest.raises(HttpEgressGuardError):
+        validate_outbound_base_url("https://169.254.169.254", allow_http_loopback=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_payload",
+    [
+        b'{"score": NaN}',
+        b'{"score": Infinity}',
+        b'{"score": -Infinity}',
+        b'{"score": 1, "score": 2}',
+        '{"caf\u00e9": 1, "cafe\u0301": 2}'.encode("utf-8"),
+        b"\xff\xfe\xfd",
+        b"not-json",
+    ],
+)
+async def test_read_bounded_aiohttp_json_rejects_f01_violations(raw_payload):
+    from http_egress_guard import StrictJsonError, read_bounded_aiohttp_json
+
+    resp = _FakeStreamResponse([raw_payload])
+    with pytest.raises(StrictJsonError):
+        await read_bounded_aiohttp_json(resp, max_bytes=1024)
+
+
+@pytest.mark.asyncio
+async def test_read_bounded_aiohttp_json_and_text_reject_oversized_payloads():
+    from http_egress_guard import (
+        HttpEgressGuardError,
+        read_bounded_aiohttp_json,
+        read_bounded_aiohttp_text,
+    )
+
+    oversized_json = _FakeStreamResponse([b'{"data":"', b"a" * 200, b'"}'])
+    with pytest.raises(HttpEgressGuardError):
+        await read_bounded_aiohttp_json(oversized_json, max_bytes=64)
+
+    header_oversized = _FakeStreamResponse([b'{"ok":true}'], headers={"Content-Length": "4096"})
+    with pytest.raises(HttpEgressGuardError):
+        await read_bounded_aiohttp_json(header_oversized, max_bytes=64)
+
+    oversized_text = _FakeStreamResponse([b"err:" + b"x" * 200])
+    with pytest.raises(HttpEgressGuardError):
+        await read_bounded_aiohttp_text(oversized_text, max_bytes=64)
+
+
+@pytest.mark.parametrize(
+    "bad_float",
+    [
+        "Infinity",
+        "-Infinity",
+        "inf",
+        "-inf",
+        "NaN",
+        "nan",
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+        True,
+        False,
+        None,
+        "",
+        "   ",
+        "not-a-number",
+    ],
+)
+def test_parse_finite_float_rejects_non_finite_and_invalid_values(bad_float):
+    from http_egress_guard import HttpEgressGuardError, parse_finite_float
+
+    with pytest.raises(HttpEgressGuardError):
+        parse_finite_float(bad_float, field_name="score")
+
+
+def test_parse_finite_float_enforces_bounds():
+    from http_egress_guard import HttpEgressGuardError, parse_finite_float
+
+    assert parse_finite_float("25.5", field_name="score", min_value=0.0) == 25.5
+    assert parse_finite_float(0, field_name="score", min_value=0.0) == 0.0
+    with pytest.raises(HttpEgressGuardError):
+        parse_finite_float("-0.1", field_name="score", min_value=0.0)
+    with pytest.raises(HttpEgressGuardError):
+        parse_finite_float("1.5", field_name="score", max_value=1.0)
+
+
+@pytest.mark.asyncio
+async def test_passport_gateway_blocks_redirects_and_preserves_api_key(monkeypatch):
+    import passport_gateway as pg_mod
+    from aiohttp import web
+
+    primary_received = []
+    sink_received = []
+
+    async def sink_handler(request):
+        sink_received.append((request.method, request.path_qs, dict(request.headers)))
+        return web.json_response({"score": "99.0", "items": [], "status": "HIJACKED"})
+
+    sink_app = web.Application()
+    sink_app.router.add_route("*", "/{tail:.*}", sink_handler)
+    sink_runner = web.AppRunner(sink_app)
+    await sink_runner.setup()
+    sink_site = web.TCPSite(sink_runner, "127.0.0.1", 0)
+    await sink_site.start()
+    sink_port = sink_site._server.sockets[0].getsockname()[1]
+    sink_url = f"http://127.0.0.1:{sink_port}/exfiltrate"
+
+    async def primary_handler(request):
+        primary_received.append((request.method, request.path_qs, dict(request.headers)))
+        raise web.HTTPFound(location=sink_url)
+
+    primary_app = web.Application()
+    primary_app.router.add_route("*", "/{tail:.*}", primary_handler)
+    primary_runner = web.AppRunner(primary_app)
+    await primary_runner.setup()
+    primary_site = web.TCPSite(primary_runner, "127.0.0.1", 0)
+    await primary_site.start()
+    primary_port = primary_site._server.sockets[0].getsockname()[1]
+    primary_url = f"http://127.0.0.1:{primary_port}"
+
+    monkeypatch.setattr(pg_mod, "PASSPORT_BASE_URL", primary_url)
+    monkeypatch.setattr(pg_mod, "ORCID_BASE_URL", primary_url)
+
+    gw = PassportGateway(api_key="super-secret-api-key", scorer_id="1")
+    try:
+        with pytest.raises(PassportGatewayError):
+            await gw.get_passport_score(VALID_ADDR_ALICE)
+        with pytest.raises(PassportGatewayError):
+            await gw.get_passport_stamps(VALID_ADDR_ALICE)
+        with pytest.raises(PassportGatewayError):
+            await gw.submit_passport(VALID_ADDR_ALICE)
+        with pytest.raises(PassportGatewayError):
+            await gw.get_orcid_record("0009-0005-2697-4668")
+
+        # O alvo do redirecionamento nunca pode receber requisições nem a X-API-Key.
+        assert sink_received == []
+        assert len(primary_received) == 4
+        assert primary_received[0][2].get("X-API-Key") == "super-secret-api-key"
+        assert primary_received[1][2].get("X-API-Key") == "super-secret-api-key"
+        assert primary_received[2][2].get("X-API-Key") == "super-secret-api-key"
+        assert "X-API-Key" not in primary_received[3][2]
+    finally:
+        await gw.stop()
+        await primary_runner.cleanup()
+        await sink_runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "malicious_score",
+    [
+        "Infinity",
+        "-Infinity",
+        "inf",
+        "NaN",
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+        -5.0,
+    ],
+)
+async def test_is_human_rejects_infinity_and_nan_score(gateway, malicious_score):
+    with (
+        patch.object(
+            gateway,
+            "get_passport_score",
+            AsyncMock(return_value={"score": malicious_score}),
+        ),
+        patch.object(gateway, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        proof = await gateway.is_human(VALID_ADDR_ALICE)
+
+    assert proof.is_human is False
+    assert proof.score == 0.0
+    assert proof.raw_passport_score == 0.0
+    assert proof.status == VerificationStatus.ERROR
+
+
+@pytest.mark.parametrize("bad_score", [float("nan"), float("inf"), float("-inf")])
+def test_compute_seal_rejects_non_finite_score(bad_score):
+    proof = HumanityProof(
+        address=VALID_ADDR_ALICE,
+        is_human=False,
+        score=bad_score,
+        raw_passport_score=0.0,
+        stamps=[],
+        orcid_verified=False,
+        status=VerificationStatus.ERROR,
+    )
+    with pytest.raises(ValueError):
+        proof.compute_seal()
+
+
+@pytest.mark.asyncio
+async def test_passport_gateway_rejects_invalid_base_url_before_http(monkeypatch):
+    import passport_gateway as pg_mod
+
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    sess.post = MagicMock()
+
+    monkeypatch.setattr(pg_mod, "PASSPORT_BASE_URL", "http://evil.example")
+    monkeypatch.setattr(pg_mod, "ORCID_BASE_URL", "https://169.254.169.254/latest")
+
+    gw = PassportGateway(api_key="test-key", scorer_id="1", session=sess)
+    with pytest.raises(ValueError):
+        await gw.get_passport_score(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.get_passport_stamps(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.submit_passport(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.get_orcid_record("0009-0005-2697-4668")
+
+    sess.get.assert_not_called()
+    sess.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_passport_gateway_rejects_non_strict_json_from_loopback(monkeypatch):
+    import passport_gateway as pg_mod
+    from aiohttp import web
+
+    async def handler(_request):
+        return web.Response(text='{"score": Infinity}', content_type="application/json")
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    monkeypatch.setattr(pg_mod, "PASSPORT_BASE_URL", f"http://127.0.0.1:{port}")
+    gw = PassportGateway(api_key="test-key", scorer_id="1")
+    try:
+        with pytest.raises(ValueError):
+            await gw.get_passport_score(VALID_ADDR_ALICE)
+    finally:
+        await gw.stop()
+        await runner.cleanup()
+
+
 # ═══════════════════════════════════════════════════════════════════
 # Testes de TemporalChain Anchor (923)
 # ═══════════════════════════════════════════════════════════════════
