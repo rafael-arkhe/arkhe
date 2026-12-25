@@ -8,6 +8,10 @@ import { useLiveAnnouncer } from './LiveAnnouncer';
 
 export type DigestFieldLayout = 'stacked' | 'compact' | 'bar';
 
+export type DigestFieldCopyStatus = 'idle' | 'copied' | 'error';
+
+export type DigestFieldCopyErrorReason = 'unavailable' | 'rejected';
+
 export interface DigestFieldProps {
   /** Cryptographic digest or hash value. Renders `emptyText` without actions when null or empty. */
   value: string | null | undefined;
@@ -35,6 +39,8 @@ export interface DigestFieldProps {
   copiedButtonLabel?: string;
   /** Optional custom polite live-region announcement on copy success. */
   announcement?: string;
+  /** Optional custom assertive live-region announcement on copy failure. */
+  errorAnnouncement?: string;
   /** Placeholder text when `value` is null or empty. Defaults to `'—'`. */
   emptyText?: string;
   /** Optional catalog override when rendered outside `<LocaleProvider>`. */
@@ -49,6 +55,8 @@ export interface DigestFieldProps {
   className?: string;
   /** Optional callback invoked only after the clipboard write succeeds. */
   onCopied?: (copiedText: string) => void;
+  /** Optional callback invoked when the clipboard write is unavailable or rejected. */
+  onCopyError?: (reason: DigestFieldCopyErrorReason) => void;
 }
 
 const COPY_FEEDBACK_MS = 1500;
