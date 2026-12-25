@@ -5,7 +5,8 @@
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_federation_proto::{EvidenceAnchorServiceServer, FederationQuarantineServiceServer};
 use arkhe_federation_services::config::{
-    build_resilient_mtls_server, load_verifying_key_env, ServiceRuntimeConfig,
+    build_resilient_mtls_server, load_trusted_workloads_from_env, load_verifying_key_env,
+    ServiceRuntimeConfig,
 };
 use arkhe_federation_services::{
     ArkheRuntimeFederationAdapter, EvidenceAnchorGrpcService, FederationQuarantineGrpcService,
@@ -70,6 +71,7 @@ fn build_evidential_client() -> Arc<dyn EvidentialClient> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = ServiceRuntimeConfig::from_env("0.0.0.0:50053")?;
     let trusted_hub_signers = load_trusted_hub_signers()?;
+    let trusted_workloads = load_trusted_workloads_from_env()?;
     let min_quorum = load_min_quorum()?;
     let client = build_evidential_client();
     let runtime_adapter = match std::env::var("ARKHE_RUNTIME_URL") {
@@ -92,14 +94,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.allowed_peers.clone(),
         client,
     )?
+    .with_trusted_workloads(trusted_workloads)
     .with_runtime_adapter(runtime_adapter)
     .with_quarantine_state(quarantine_state);
 
     println!(
-        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{},\"runtime_adapter_enabled\":{},\"l10_quarantine_enabled\":{}}}",
+        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{},\"trusted_workloads_count\":{},\"runtime_adapter_enabled\":{},\"l10_quarantine_enabled\":{}}}",
         cfg.listen_addr,
         hex::encode(svc.verifying_key().to_bytes()),
         svc.min_quorum(),
+        svc.trusted_workloads().map_or(0, <[_]>::len),
         svc.runtime_adapter().is_some(),
         quarantine_svc.is_some()
     );

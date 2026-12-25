@@ -1,11 +1,13 @@
 //! Servidor gRPC de ancoragem evidencial que delega ao `arkhe-evidence-client`
 //! (`EvidentialClient` / `MtlsEvidentialClient`) em paralelo ao `PgWormGraph`.
 
+use crate::config::validate_production_workload_binding;
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_anchor_response, validate_request_peer_identity,
-    verify_attestation, verify_evidence, verify_receipt, AnchorReceiptRequest,
-    AnchorReceiptResponse, EvidenceAnchorService, WorkloadIdentityBinding, PROTOCOL_VERSION,
+    verify_attestation, verify_attestation_with_trusted_workloads, verify_evidence, verify_receipt,
+    AnchorReceiptRequest, AnchorReceiptResponse, EvidenceAnchorService, WorkloadIdentityBinding,
+    PROTOCOL_VERSION,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::json;
@@ -177,8 +179,20 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
             if !subject_matches {
                 continue;
             }
+            if validate_production_workload_binding(
+                "CrossValidationAttestation",
+                att.workload_identity.as_ref(),
+            )
+            .is_err()
+            {
+                continue;
+            }
             for vk in &self.trusted_hub_signers {
-                if verify_attestation(att, vk).is_ok() {
+                let verified = match self.trusted_workloads.as_deref() {
+                    Some(trusted) => verify_attestation_with_trusted_workloads(att, vk, trusted),
+                    None => verify_attestation(att, vk),
+                };
+                if verified.is_ok() {
                     verified_attestation_signers.insert(vk.to_bytes());
                     break;
                 }
