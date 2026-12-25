@@ -10,14 +10,17 @@ Seal: 989-PASSPORT-GATEWAY-4B3CB68C02D21E5A
 """
 
 import hashlib
+import ipaddress
 import json
+import math
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 
@@ -32,6 +35,8 @@ except ImportError:
 _ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 _EVM_ADDRESS_PATTERN = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _SCORER_ID_PATTERN = re.compile(r"^[0-9]+$")
+_BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+MAX_RESPONSE_BYTES = 1_048_576
 
 
 def _is_valid_orcid(orcid_id: str) -> bool:
@@ -68,6 +73,168 @@ def _validate_orcid(orcid_id: str) -> str:
     if not _is_valid_orcid(orcid_id):
         raise ValueError("ORCID ID inválido")
     return orcid_id.strip()
+
+
+def _validate_base_url(raw_url: str, *, allow_loopback_http: bool = False) -> str:
+    """
+    Valida URL base de serviço externo em modo fail-closed contra SSRF e injeção.
+    Exige https:// fora de loopback explícito, bloqueia user:pass@, query/fragment,
+    IPs privados/RFC 1918/link-local/metadata/não-globais e caracteres de controle.
+    """
+    if not isinstance(raw_url, str):
+        raise ValueError("URL base inválida: deve ser string")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_url):
+        raise ValueError("URL base inválida: caracteres de controle proibidos")
+    cleaned = raw_url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        raise ValueError("URL base inválida: vazia ou contém espaços")
+
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        raise ValueError(f"Esquema de URL base proibido: {scheme or '<vazio>'}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URL base inválida: credenciais embutidas (user:pass@) são proibidas")
+    if parsed.query or parsed.fragment:
+        raise ValueError("URL base inválida: query e fragment são proibidos")
+
+    # Valida porta explícita (lança ValueError para portas fora de 1..65535 ou malformadas)
+    _ = parsed.port
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("URL base inválida: hostname ausente")
+    host_norm = hostname.rstrip(".").lower()
+    if not host_norm or host_norm in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"Hostname de URL base proibido: {hostname}")
+
+    is_explicit_loopback = host_norm == "localhost" or host_norm.endswith(".localhost")
+    if not is_explicit_loopback:
+        try:
+            ip = ipaddress.ip_address(host_norm)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                ip = ip.ipv4_mapped
+            if ip.is_loopback:
+                is_explicit_loopback = True
+            elif (
+                ip.is_private
+                or ip.is_link_local
+                or ip.is_unspecified
+                or ip.is_multicast
+                or ip.is_reserved
+                or not ip.is_global
+            ):
+                raise ValueError(f"Endereço IP proibido em URL base: {hostname}")
+
+    if is_explicit_loopback:
+        if not allow_loopback_http:
+            raise ValueError("Loopback HTTP/URL exige allow_loopback_http=True explícito")
+    elif scheme != "https":
+        raise ValueError("URL base externa exige esquema https://")
+
+    return cleaned.rstrip("/")
+
+
+def _reject_non_finite_json_constant(value: str) -> Any:
+    """Rejeita constantes JSON não-finitas (NaN, Infinity, -Infinity) em modo estrito F0.1."""
+    raise ValueError(f"Constante JSON não-finita proibida: {value}")
+
+
+def _extract_content_length(headers: Any) -> int | None:
+    """Extrai e valida o cabeçalho Content-Length de forma case-insensitive."""
+    if not isinstance(headers, Mapping):
+        return None
+    raw_value: Any = None
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == "content-length":
+            raw_value = val
+            break
+    if raw_value is None:
+        return None
+    raw_str = str(raw_value).strip()
+    if not raw_str:
+        return None
+    try:
+        parsed = int(raw_str)
+    except ValueError as exc:
+        raise PassportGatewayError(f"Cabeçalho Content-Length inválido: {raw_str}") from exc
+    if parsed < 0:
+        raise PassportGatewayError(f"Cabeçalho Content-Length negativo: {parsed}")
+    return parsed
+
+
+async def _read_bounded_bytes(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Lê corpo HTTP em chunks com teto explícito de bytes em modo fail-closed."""
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
+        raise ValueError("max_bytes deve ser inteiro positivo")
+    content_length = _extract_content_length(getattr(resp, "headers", None))
+    if content_length is not None and content_length > max_bytes:
+        raise PassportGatewayError(
+            f"Resposta HTTP excede o limite de {max_bytes} bytes (Content-Length={content_length})"
+        )
+
+    content = getattr(resp, "content", None)
+    if content is None or not hasattr(content, "iter_chunked"):
+        raise PassportGatewayError("Resposta HTTP sem fluxo de leitura em chunks")
+
+    chunk_size = min(65_536, max_bytes)
+    buf = bytearray()
+    async for chunk in content.iter_chunked(chunk_size):
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            raise PassportGatewayError(f"Resposta HTTP excede o limite de {max_bytes} bytes")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+async def _read_bounded_text(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
+    """Lê corpo HTTP de texto com limite explícito de bytes."""
+    raw = await _read_bounded_bytes(resp, max_bytes=max_bytes)
+    return raw.decode("utf-8", errors="replace")
+
+
+async def _read_bounded_json(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> Any:
+    """Lê e decodifica JSON HTTP limitado em bytes com rejeição F0.1 de NaN/Infinity."""
+    raw = await _read_bounded_bytes(resp, max_bytes=max_bytes)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PassportGatewayError("Resposta JSON com codificação UTF-8 inválida") from exc
+    try:
+        return json.loads(text, parse_constant=_reject_non_finite_json_constant)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise PassportGatewayError(f"Resposta JSON inválida: {exc}") from exc
+
+
+def _parse_finite_non_negative_float(raw: Any) -> float:
+    """
+    Converte valor de score para float finito e não-negativo em modo fail-closed.
+    Rejeita bool, None, tipos inválidos, NaN, inf, -inf e valores < 0 com ValueError.
+    """
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError("Score inválido: booleano ou nulo não permitido")
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            raise ValueError("Score inválido: string vazia")
+        candidate: Any = stripped
+    elif isinstance(raw, (int, float)):
+        candidate = raw
+    else:
+        raise ValueError(f"Score inválido: tipo não suportado ({type(raw).__name__})")
+
+    try:
+        value = float(candidate)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Score numérico inválido: {raw!r}") from exc
+
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"Score deve ser finito e não-negativo: {raw!r}")
+    return 0.0 if value == 0.0 else value
 
 
 # ═══════════════════════════════════════════════════════════════════
