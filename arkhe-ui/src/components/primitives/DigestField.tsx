@@ -35,6 +35,8 @@ export interface DigestFieldProps {
   copiedButtonLabel?: string;
   /** Optional custom polite live-region announcement on copy success. */
   announcement?: string;
+  /** Optional custom assertive live-region announcement on copy failure. */
+  errorAnnouncement?: string;
   /** Placeholder text when `value` is null or empty. Defaults to `'—'`. */
   emptyText?: string;
   /** Optional catalog override when rendered outside `<LocaleProvider>`. */
@@ -83,6 +85,7 @@ export function DigestField({
   copyButtonLabel,
   copiedButtonLabel,
   announcement,
+  errorAnnouncement,
   emptyText = '—',
   catalog: catalogOverride,
   valueTestId,
@@ -135,7 +138,11 @@ export function DigestField({
   const handleCopy = React.useCallback(() => {
     if (!normalizedValue) return;
     void copyToClipboardSafe(clipboardPayload).then((ok) => {
-      if (!mountedRef.current || !ok) return;
+      if (!mountedRef.current) return;
+      if (!ok) {
+        announce(errorAnnouncement ?? catalog.app.ovb.copyErrorAnnouncement(label), 'assertive');
+        return;
+      }
       setIsCopied(true);
       announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
       onCopied?.(clipboardPayload);
@@ -148,7 +155,16 @@ export function DigestField({
         }
       }, COPY_FEEDBACK_MS);
     });
-  }, [normalizedValue, clipboardPayload, announce, announcement, catalog, label, onCopied]);
+  }, [
+    normalizedValue,
+    clipboardPayload,
+    announce,
+    announcement,
+    errorAnnouncement,
+    catalog,
+    label,
+    onCopied,
+  ]);
 
   const toggleReveal = React.useCallback(() => {
     setIsRevealed((prev) => !prev);
