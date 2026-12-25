@@ -36,6 +36,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+from strict_json_f01 import parse_strict_json  # noqa: E402
 from verify_lake_module_coverage import (  # noqa: E402
     discover_package_lean_files,
     find_lean_binary,
@@ -65,15 +66,6 @@ TRUSTED_BASE_ARTIFACT_KEYS: dict[str, frozenset[str]] = {
 UNSOUND_KERNEL_AXIOMS = frozenset({"sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"})
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
-
-
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"non-standard JSON constant is forbidden: {token}")
-
-
-def _parse_strict_json(raw: str) -> Any:
-    """Parse JSON fail-closed, rejecting NaN, Infinity, and -Infinity."""
-    return json.loads(raw, parse_constant=_reject_json_constant)
 
 
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(axiom|sorry|admit)\b")
@@ -368,7 +360,7 @@ def _validate_axiom_list(raw: Any, label: str) -> tuple[list[str], frozenset[str
 
 def load_trusted_base_manifest(manifest_path: Path) -> dict[str, Any]:
     """Load and parse a Lean trusted base manifest JSON file."""
-    data = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+    data = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{manifest_path}: trusted base manifest root must be a JSON object")
     return data
@@ -815,7 +807,7 @@ def audit_kernel_axioms(
 
 def load_manifest_files(manifest_path: Path, root: Path, status: str | None) -> list[Path]:
     """Load file paths from ``lean_standalone_manifest.json`` filtered by ``status``."""
-    data = _parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+    data = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     entries = data.get("files", [])
     selected: list[Path] = []
     for entry in entries:

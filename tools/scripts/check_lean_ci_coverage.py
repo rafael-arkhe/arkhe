@@ -31,6 +31,12 @@ from typing import Any
 
 import tomllib
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 MATRIX_WORKFLOW = ".github/workflows/lean-matrix.yml"
@@ -344,8 +350,8 @@ def validate_standalone_manifest(
         return errors, {}
 
     try:
-        parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        parsed = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, StrictJsonError) as exc:
         return [f"Failed to parse {STANDALONE_MANIFEST}: {exc}"], {}
 
     raw_entries = parsed.get("files") if isinstance(parsed, dict) else None
@@ -424,7 +430,7 @@ def extract_matrix_entries(workflow_path: Path) -> list[dict[str, Any]]:
     if not json_lines:
         raise ValueError(f"Could not find LEAN_PACKAGES_JSON block in {workflow_path}")
 
-    parsed = json.loads("\n".join(json_lines))
+    parsed = parse_strict_json("\n".join(json_lines))
     if not isinstance(parsed, list):
         raise ValueError("LEAN_PACKAGES_JSON must be a JSON list")
 

@@ -20,20 +20,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from strict_json_f01 import parse_strict_json  # noqa: E402
+
 SCHEMA_VERSION = "assurance-case-graph-v1"
 ALLOWED_GRAPH_TOP_KEYS: frozenset[str] = frozenset({"schema_version", "nodes"})
 INVARIANT_ID_RE = re.compile(r"^INV-ARKHE-\d{2}$")
 FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
 ALLOWED_LEAN_PREFIXES: tuple[str, ...] = ("lean-llm-agi/", "lean-ethereum/")
-
-
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"constante JSON não padronizada proibida: {token}")
-
-
-def _parse_strict_json(raw: str) -> Any:
-    """Analisa JSON em modo fail-closed, rejeitando NaN, Infinity e -Infinity."""
-    return json.loads(raw, parse_constant=_reject_json_constant)
 
 
 REQUIRED_NODE_FIELDS: tuple[str, ...] = (
@@ -146,7 +143,7 @@ def load_canonical_invariant_ids(catalog_path: Path | None = None) -> tuple[str,
         raise ValueError(f"catálogo canônico de invariantes não encontrado: {catalog_path}")
 
     try:
-        payload = _parse_strict_json(catalog_path.read_text(encoding="utf-8"))
+        payload = parse_strict_json(catalog_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"JSON inválido no catálogo canônico {catalog_path}: {exc}") from exc
 
@@ -742,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::arquivo de grafo não encontrado: {args.graph}", file=sys.stderr)
             return 1
         try:
-            graph_payload = _parse_strict_json(args.graph.read_text(encoding="utf-8"))
+            graph_payload = parse_strict_json(args.graph.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, ValueError) as exc:
             print(f"::error::JSON inválido em {args.graph}: {exc}", file=sys.stderr)
             return 1

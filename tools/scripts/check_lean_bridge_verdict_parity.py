@@ -9,6 +9,12 @@ import re
 import sys
 from pathlib import Path
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+
 LEAN_CODE_RE = re.compile(r"^\s*def\s+CODE_([A-Z0-9_]+)\s*:\s*UInt8\s*:=\s*(\d+)\s*$")
 FROM_RAW_ARM_RE = re.compile(r"^\s*(\d+)\s*=>\s*Self::([A-Za-z0-9_]+)\s*,?\s*$")
 DISPLAY_ARM_RE = re.compile(
@@ -286,8 +292,8 @@ def check_acal_epistemic_vectors_parity(
         return [f"arquivo de vetores ACAL não encontrado: {vectors_path}"]
 
     try:
-        payload = json.loads(vectors_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        payload = parse_strict_json(vectors_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, StrictJsonError) as exc:
         return [f"{vectors_path}: JSON inválido: {exc}"]
 
     vectors = payload.get("vectors")
@@ -390,8 +396,8 @@ def check_acal_epistemic_vectors_parity(
             errors.append(f"arquivo espelho em arkhe-chain não encontrado: {chain_vectors}")
         else:
             try:
-                chain_payload = json.loads(chain_vectors.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
+                chain_payload = parse_strict_json(chain_vectors.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, StrictJsonError) as exc:
                 errors.append(f"{chain_vectors}: JSON inválido: {exc}")
             else:
                 if chain_payload != payload:
