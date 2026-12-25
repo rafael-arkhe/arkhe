@@ -5884,6 +5884,59 @@ async fn test_coordinator_working_memory_retires_non_destructively() {
     }
 }
 
+#[tokio::test]
+async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_absent() {
+    for (session, gate) in [
+        ("asm-wm-no-gate", None),
+        (
+            "asm-wm-reject-gate",
+            Some(Arc::new(RejectingAsmActionGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+        ),
+    ] {
+        let safety = Arc::new(AlwaysAllowVerifier);
+        let memory = Arc::new(InMemoryAgentMemory::new());
+        let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+        let evaluator = Arc::new(SessionEvaluator::new());
+
+        let coord = AgiCoordinator::new(
+            safety,
+            Arc::clone(&memory),
+            inference,
+            evaluator,
+            session,
+            "You are helpful.",
+            LocalDevSimulatorClient::new_arc(),
+        )
+        .with_working_memory_capacity(1)
+        .with_asm_action_gate(gate);
+
+        coord.process("Primeiro turno sem gate aprovado").await.unwrap();
+        coord.process("Segundo turno sem gate aprovado").await.unwrap();
+
+        let orchestrator = coord.memory_orchestrator();
+        let snapshot = orchestrator.working_memory_snapshot();
+        assert!(
+            snapshot.active_slots.is_empty() && snapshot.retired_slots.is_empty(),
+            "sessão {session}: WorkingMemoryAsmController não pode admitir/aposentar sem recibo válido do ActionGate"
+        );
+        assert!(
+            orchestrator.asm_state_transition_receipts().is_empty(),
+            "sessão {session}: nenhum recibo aprovado deve existir quando gate falha"
+        );
+
+        let keys = orchestrator.tracked_working_keys().await;
+        assert_eq!(keys.len(), 2);
+        for key in &keys {
+            let entry = memory.get(key).await.expect("working entry presente");
+            assert_eq!(
+                entry.status,
+                arkhe_core::StateLifecycleStatus::Active,
+                "sessão {session}: entrada {key} não pode ser aposentada ou comprimida silenciosamente"
+            );
+        }
+    }
+}
+
 mod tests {
     use super::*;
 
