@@ -708,6 +708,49 @@ def test_default_repositories_and_reusable_workflow_include_arkhe_solana() -> No
     assert env_repos == expected_repos
 
 
+def test_default_repositories_and_reusable_workflow_include_qvac() -> None:
+    """Garante que DEFAULT_REPOSITORIES e reusable-dora-metrics.yml incluem qvac."""
+    target_repo = "rafael-arkhe/qvac"
+
+    assert target_repo in dora_metrics.DEFAULT_REPOSITORIES
+    assert len(dora_metrics.DEFAULT_REPOSITORIES) == len(set(dora_metrics.DEFAULT_REPOSITORIES))
+
+    parsed_defaults = dora_metrics._build_arg_parser().parse_args([]).repos
+    assert parsed_defaults == list(dora_metrics.DEFAULT_REPOSITORIES)
+
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "reusable-dora-metrics.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+
+    # 1) inputs.repositories.default em workflow_call e workflow_dispatch
+    input_defaults = re.findall(
+        r"repositories:\n(?:\s+(?:description|type):.*\n)+\s+default:\s*\"([^\"]+)\"",
+        workflow_text,
+    )
+    assert len(input_defaults) == 2, (
+        f"Esperados 2 defaults de inputs.repositories em {workflow_path.name}, "
+        f"encontrados {len(input_defaults)}"
+    )
+    expected_repos = list(dora_metrics.DEFAULT_REPOSITORIES)
+    for raw_default in input_defaults:
+        repos = raw_default.split()
+        assert target_repo in repos, (
+            f"{target_repo} ausente em inputs.repositories.default: {raw_default}"
+        )
+        assert repos == expected_repos
+
+    # 2) Fallback multi-repo explícito (`DEFAULT_REPOSITORIES`) no step de coleta
+    env_match = re.search(
+        r"DEFAULT_REPOSITORIES:\s*[\"']([^\"']+)[\"']",
+        workflow_text,
+    )
+    assert env_match is not None, "DEFAULT_REPOSITORIES não encontrado em reusable-dora-metrics.yml"
+    env_repos = env_match.group(1).split()
+    assert target_repo in env_repos, (
+        f"{target_repo} ausente em DEFAULT_REPOSITORIES: {env_match.group(1)}"
+    )
+    assert env_repos == expected_repos
+
+
 def _extract_collect_step_block(workflow_text: str) -> str:
     """Extrai o bloco YAML do passo `Collect DORA metrics and publish step summary`."""
     match = re.search(
