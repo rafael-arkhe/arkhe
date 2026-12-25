@@ -2581,3 +2581,201 @@ async fn commit_verdict_rejects_untrusted_or_synthetic_workload_identity_fail_cl
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
 }
+
+#[tokio::test]
+async fn mtls_evidence_anchor_rejects_untrusted_or_synthetic_attestation_workloads_fail_closed() {
+    use arkhe_federation_proto::{sign_attestation, CrossValidationAttestation};
+
+    let pki = TestPki::new();
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let anc_key = SigningKey::from_bytes(&[80u8; 32]);
+    let hub1_key = SigningKey::from_bytes(&[81u8; 32]);
+    let hub2_key = SigningKey::from_bytes(&[82u8; 32]);
+
+    let trusted_workload_hub1 = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:hub-1".into(),
+        binary_sha256: vec![0x11; 32],
+        trusted_base_manifest_digest: vec![0x22; 32],
+        compiler_version: "rustc 1.85.0".into(),
+    };
+    let trusted_workload_hub2 = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:hub-2".into(),
+        binary_sha256: vec![0x33; 32],
+        trusted_base_manifest_digest: vec![0x44; 32],
+        compiler_version: "rustc 1.85.0".into(),
+    };
+    let trusted_workloads = vec![trusted_workload_hub1.clone(), trusted_workload_hub2.clone()];
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_key.clone(),
+        vec![hub1_key.verifying_key(), hub2_key.verifying_key()],
+        2,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap()
+    .with_trusted_workloads(trusted_workloads.clone());
+    assert_eq!(
+        anc_svc.trusted_workloads(),
+        Some(trusted_workloads.as_slice())
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: vec![0x11; 32],
+        payload_digest: vec![0x22; 32],
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![vec![0x33; 32]],
+        tenant_id: "tenant-trusted-workloads".into(),
+        anchored_checkpoint_hash: vec![],
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_evidence(&mut env, &hub1_key);
+
+    let mut rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-trusted-workloads-1".into(),
+        intent_digest: vec![0x11; 32],
+        proposal_digest: vec![0x22; 32],
+        verdict_digest: vec![0x33; 32],
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        evidence_anchor_digest: vec![],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_200,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        authority_token_digest: vec![],
+        commit_certificate_digest: vec![],
+        logical_clock: None,
+    };
+    sign_receipt(&mut rcpt, &hub1_key);
+
+    let make_att =
+        |hub_id: &str, region_id: &str, key: &SigningKey, workload: WorkloadIdentityBinding| {
+            let mut att = CrossValidationAttestation {
+                protocol_version: PROTOCOL_VERSION.into(),
+                hub_id: hub_id.into(),
+                region_id: region_id.into(),
+                subject_digest: vec![0x22; 32],
+                approved: true,
+                verdict_code: AgiVerdictCode::Ok as i32,
+                attested_at_unix: 1_735_000_199,
+                canonical_digest: vec![],
+                signer_public_key: vec![],
+                signature: vec![],
+                workload_identity: Some(workload),
+            };
+            sign_attestation(&mut att, key);
+            att
+        };
+
+    let att1_trusted = make_att("hub-1", "us-east-1", &hub1_key, trusted_workload_hub1);
+    let att2_trusted = make_att(
+        "hub-2",
+        "eu-west-1",
+        &hub2_key,
+        trusted_workload_hub2.clone(),
+    );
+
+    let att2_untrusted_digest = make_att(
+        "hub-2",
+        "eu-west-1",
+        &hub2_key,
+        WorkloadIdentityBinding {
+            workload_id: trusted_workload_hub2.workload_id.clone(),
+            binary_sha256: vec![0x99; 32],
+            trusted_base_manifest_digest: vec![0x88; 32],
+            compiler_version: trusted_workload_hub2.compiler_version.clone(),
+        },
+    );
+
+    let att2_synthetic_compiler = make_att(
+        "hub-2",
+        "eu-west-1",
+        &hub2_key,
+        WorkloadIdentityBinding {
+            workload_id: trusted_workload_hub2.workload_id,
+            binary_sha256: trusted_workload_hub2.binary_sha256,
+            trusted_base_manifest_digest: trusted_workload_hub2.trusted_base_manifest_digest,
+            compiler_version: "rustc-pkg-0.1.0".into(),
+        },
+    );
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch);
+
+    // 1. Atestação assinada por hub confiável com binary_sha256/trusted_base_manifest_digest fora da allowlist deve falhar fechado.
+    let err_untrusted = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env.clone()),
+            receipt: Some(rcpt.clone()),
+            attestations: vec![att1_trusted.clone(), att2_untrusted_digest],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_untrusted.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err_untrusted.message().contains("QUORUM_NOT_MET"),
+        "erro deve ser QUORUM_NOT_MET, obtido: {}",
+        err_untrusted.message()
+    );
+
+    // 2. Atestação com compiler_version sintético (rustc-pkg-0.1.0) deve falhar fechado.
+    let err_synthetic = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env.clone()),
+            receipt: Some(rcpt.clone()),
+            attestations: vec![att1_trusted.clone(), att2_synthetic_compiler],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_synthetic.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err_synthetic.message().contains("QUORUM_NOT_MET"),
+        "erro sintético deve ser QUORUM_NOT_MET, obtido: {}",
+        err_synthetic.message()
+    );
+
+    // 3. Duas atestações confiáveis com WorkloadIdentityBinding na allowlist satisfazem o quórum e ancoram com sucesso.
+    let resp = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env),
+            receipt: Some(rcpt),
+            attestations: vec![att1_trusted, att2_trusted],
+        })
+        .await
+        .expect("ancoragem com duas atestações na allowlist deve ter sucesso")
+        .into_inner();
+    verify_anchor_response(&resp, &anc_key.verifying_key()).unwrap();
+}
