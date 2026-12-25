@@ -1147,4 +1147,61 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
     }
+
+    #[tokio::test]
+    async fn fetch_url_blocks_private_dns_resolution() {
+        use arkhe_mcp::egress::{validate_egress_ip, SafeEgressResolver};
+        use std::net::{IpAddr, Ipv4Addr};
+        use std::str::FromStr;
+
+        // 1. Contrato compartilhado deve bloquear IPs privados, CGNAT, link-local e IMDSv6.
+        for raw in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.0.1",
+            "100.64.0.1",
+            "169.254.169.254",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+        ] {
+            let ip = IpAddr::from_str(raw).expect("IP válido");
+            assert!(
+                validate_egress_ip(ip).is_err(),
+                "validate_egress_ip deveria bloquear `{raw}`"
+            );
+        }
+
+        // 2. Resolvedor com lookup privado/metadata falha fechado.
+        let resolver = SafeEgressResolver::with_lookup(|_| {
+            Ok(vec![
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            ])
+        });
+        assert!(resolver.resolve_host("internal.example").await.is_err());
+
+        // 3. FetchUrlTool (via build_no_redirect_http_client) deve bloquear `localhost`
+        //    antes de atingir o servidor mock local.
+        let mut server = mockito::Server::new_async().await;
+        let port = server.socket_address().port();
+        let secret_mock = server
+            .mock("GET", "/secret")
+            .with_status(200)
+            .with_body("should-never-be-read")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let tool =
+            FetchUrlTool::with_timeout(format!("http://localhost:{port}"), Duration::from_secs(2));
+        let err = tool
+            .execute(&serde_json::json!({"url": "/secret"}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ToolError::Failed { .. }),
+            "FetchUrlTool deveria falhar fechado ao resolver DNS privado/loopback: {err:?}"
+        );
+        secret_mock.assert_async().await;
+    }
 }

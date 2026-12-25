@@ -856,4 +856,136 @@ mod tests {
 
         server_handle.abort();
     }
+
+    #[tokio::test]
+    async fn browser_egress_resolver_rejects_dns_rebinding_private_and_metadata_ips() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        use std::str::FromStr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::egress::{validate_egress_ip, SafeEgressResolver};
+
+        // 1. validate_egress_ip deve rejeitar faixas RFC 1918, CGNAT, loopback,
+        //    link-local/IMDS, ULA/AWS IPv6 IMDS, IPv4-mapped IPv6 e não especificados.
+        let forbidden_ips = [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.10",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd00:ec2::254",
+            "fe80::1",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+        ];
+        for raw in forbidden_ips {
+            let ip = IpAddr::from_str(raw).expect("IP sintaticamente válido");
+            assert!(
+                validate_egress_ip(ip).is_err(),
+                "validate_egress_ip deveria bloquear `{raw}`"
+            );
+        }
+
+        // IP público legítimo deve ser aceito.
+        assert!(validate_egress_ip(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))).is_ok());
+        assert!(validate_egress_ip(IpAddr::V6(
+            Ipv6Addr::from_str("2606:2800:220:1:248:1893:25c8:1946").expect("IPv6 público válido")
+        ))
+        .is_ok());
+
+        // 2. BrowserSandboxConfig deve rejeitar literais privados/CGNAT/ULA/IMDS/IPv4-mapped
+        //    e hostnames de metadados com ponto final.
+        for bad_host in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "169.254.169.254",
+            "metadata.google.internal",
+            "metadata.google.internal.",
+            "0.0.0.0",
+            "::",
+            "[::]",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(
+                BrowserSandboxConfig::new(vec![bad_host.to_string()], 2, 5_000).is_err(),
+                "BrowserSandboxConfig deveria rejeitar host proibido `{bad_host}`"
+            );
+        }
+
+        // 3. SafeEgressResolver deve rejeitar DNS rebinding mesmo quando há IP público misturado.
+        let rebind_resolver = SafeEgressResolver::with_lookup(|host| match host {
+            "rebind-imds.example" => Ok(vec![IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))]),
+            "rebind-rfc1918.example" => Ok(vec![
+                IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
+            ]),
+            "rebind-imds6.example" => {
+                Ok(vec![IpAddr::from_str("fd00:ec2::254").expect("IPv6 IMDS")])
+            }
+            "rebind-mapped.example" => Ok(vec![
+                IpAddr::from_str("::ffff:169.254.169.254").expect("IPv4-mapped IPv6")
+            ]),
+            _ => Ok(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))]),
+        });
+        for host in [
+            "rebind-imds.example",
+            "rebind-rfc1918.example",
+            "rebind-imds6.example",
+            "rebind-mapped.example",
+            "metadata.google.internal.",
+        ] {
+            assert!(
+                rebind_resolver.resolve_host(host).await.is_err(),
+                "SafeEgressResolver deveria bloquear DNS rebinding para `{host}`"
+            );
+        }
+
+        // 4. BrowserSandboxManager::new deve conectar SafeEgressResolver e bloquear
+        //    `localhost` (allowlisted) antes que qualquer conexão chegue ao servidor local.
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind servidor sentinela");
+        let port = listener.local_addr().expect("local_addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+        let sentinel = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_clone.fetch_add(1, Ordering::SeqCst);
+                let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let cfg = BrowserSandboxConfig::new(vec!["localhost".to_string()], 2, 5_000)
+            .expect("hostname localhost na allowlist é aceito como domínio sintático");
+        let manager = BrowserSandboxManager::new(cfg).expect("gerenciador válido");
+        let outcome = manager
+            .navigate(BrowserNavigateArgs {
+                session_id: "sess-rebind".to_string(),
+                url: format!("http://localhost:{port}/secret"),
+            })
+            .await;
+        assert!(
+            !outcome.ran(),
+            "BrowserSandboxManager deveria bloquear resolução DNS de `localhost` para loopback: {}",
+            outcome.value()
+        );
+        assert_eq!(outcome.value()["error"], "navigation_failed");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "nenhuma conexão TCP deve alcançar o servidor local quando o DNS resolve para loopback"
+        );
+
+        sentinel.abort();
+    }
 }
