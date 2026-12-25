@@ -5,7 +5,7 @@ use arkhe_evidence_client::EvidentialClient;
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_anchor_response, validate_request_peer_identity,
     verify_attestation, verify_evidence, verify_receipt, AnchorReceiptRequest,
-    AnchorReceiptResponse, EvidenceAnchorService, PROTOCOL_VERSION,
+    AnchorReceiptResponse, EvidenceAnchorService, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::json;
@@ -24,6 +24,7 @@ pub struct EvidenceAnchorGrpcService {
     client: Arc<dyn EvidentialClient>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
+    trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
 }
 
 impl EvidenceAnchorGrpcService {
@@ -62,7 +63,21 @@ impl EvidenceAnchorGrpcService {
             client,
             runtime_adapter: None,
             quarantine_state: None,
+            trusted_workloads: None,
         })
+    }
+
+    /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `anchor_receipt`.
+    #[must_use]
+    pub fn with_trusted_workloads(mut self, workloads: Vec<WorkloadIdentityBinding>) -> Self {
+        self.trusted_workloads = Some(workloads);
+        self
+    }
+
+    /// Retorna a allowlist fechada de identidades de workload confiáveis, quando configurada.
+    #[must_use]
+    pub fn trusted_workloads(&self) -> Option<&[WorkloadIdentityBinding]> {
+        self.trusted_workloads.as_deref()
     }
 
     /// Conecta opcionalmente o estado de quarentena L10 e auditoria correlacionada.
