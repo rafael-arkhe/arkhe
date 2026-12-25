@@ -161,6 +161,14 @@ theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSIN
 /-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
 theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
 
+/-- `REJECTED_OPEN_WEIGHT_ADVISORY_ONLY` é estritamente bloqueante (modelos open-weight em modo consultivo). -/
+theorem ReasonCode.openWeightAdvisoryOnly_isBlocking :
+    ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := rfl
+
+/-- `REASON_AGENCY_THRESHOLD_DENIED` é estritamente bloqueante (fail-closed na fronteira de agência). -/
+theorem ReasonCode.agencyThresholdDenied_isBlocking :
+    ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := rfl
+
 example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
@@ -204,5 +212,7 @@ example : ReasonCode.REJECTED_OOD_HORIZON_VIOLATION.isBlocking = true := by deci
 example : ReasonCode.REJECTED_PLAN_HALTED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
+example : ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := by decide
+example : ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := by decide
 
 end AgievmSeams
