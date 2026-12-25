@@ -10,28 +10,37 @@ Seal: 989-PASSPORT-GATEWAY-4B3CB68C02D21E5A
 """
 
 import hashlib
+import ipaddress
 import json
+import math
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 
+ProofOfCleanHands: Any
 try:
-    from .proof_of_clean_hands import ProofOfCleanHands
+    from .proof_of_clean_hands import ProofOfCleanHands as _ProofOfCleanHands
 except ImportError:
     try:
-        from proof_of_clean_hands import ProofOfCleanHands
+        from proof_of_clean_hands import (  # type: ignore[no-redef]
+            ProofOfCleanHands as _ProofOfCleanHands,
+        )
     except ImportError:
-        ProofOfCleanHands = None  # type: ignore[assignment]
+        _ProofOfCleanHands = None  # type: ignore[assignment,misc]
+ProofOfCleanHands = _ProofOfCleanHands
 
 _ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 _EVM_ADDRESS_PATTERN = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _SCORER_ID_PATTERN = re.compile(r"^[0-9]+$")
+_BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+MAX_RESPONSE_BYTES = 1_048_576
 
 
 def _is_valid_orcid(orcid_id: str) -> bool:
@@ -68,6 +77,168 @@ def _validate_orcid(orcid_id: str) -> str:
     if not _is_valid_orcid(orcid_id):
         raise ValueError("ORCID ID inválido")
     return orcid_id.strip()
+
+
+def _validate_base_url(raw_url: str, *, allow_loopback_http: bool = False) -> str:
+    """
+    Valida URL base de serviço externo em modo fail-closed contra SSRF e injeção.
+    Exige https:// fora de loopback explícito, bloqueia user:pass@, query/fragment,
+    IPs privados/RFC 1918/link-local/metadata/não-globais e caracteres de controle.
+    """
+    if not isinstance(raw_url, str):
+        raise ValueError("URL base inválida: deve ser string")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_url):
+        raise ValueError("URL base inválida: caracteres de controle proibidos")
+    cleaned = raw_url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        raise ValueError("URL base inválida: vazia ou contém espaços")
+
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        raise ValueError(f"Esquema de URL base proibido: {scheme or '<vazio>'}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URL base inválida: credenciais embutidas (user:pass@) são proibidas")
+    if parsed.query or parsed.fragment:
+        raise ValueError("URL base inválida: query e fragment são proibidos")
+
+    # Valida porta explícita (lança ValueError para portas fora de 1..65535 ou malformadas)
+    _ = parsed.port
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("URL base inválida: hostname ausente")
+    host_norm = hostname.rstrip(".").lower()
+    if not host_norm or host_norm in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"Hostname de URL base proibido: {hostname}")
+
+    is_explicit_loopback = host_norm == "localhost" or host_norm.endswith(".localhost")
+    if not is_explicit_loopback:
+        try:
+            ip = ipaddress.ip_address(host_norm)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                ip = ip.ipv4_mapped
+            if ip.is_loopback:
+                is_explicit_loopback = True
+            elif (
+                ip.is_private
+                or ip.is_link_local
+                or ip.is_unspecified
+                or ip.is_multicast
+                or ip.is_reserved
+                or not ip.is_global
+            ):
+                raise ValueError(f"Endereço IP proibido em URL base: {hostname}")
+
+    if is_explicit_loopback:
+        if not allow_loopback_http:
+            raise ValueError("Loopback HTTP/URL exige allow_loopback_http=True explícito")
+    elif scheme != "https":
+        raise ValueError("URL base externa exige esquema https://")
+
+    return cleaned.rstrip("/")
+
+
+def _reject_non_finite_json_constant(value: str) -> Any:
+    """Rejeita constantes JSON não-finitas (NaN, Infinity, -Infinity) em modo estrito F0.1."""
+    raise ValueError(f"Constante JSON não-finita proibida: {value}")
+
+
+def _extract_content_length(headers: Any) -> int | None:
+    """Extrai e valida o cabeçalho Content-Length de forma case-insensitive."""
+    if not isinstance(headers, Mapping):
+        return None
+    raw_value: Any = None
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == "content-length":
+            raw_value = val
+            break
+    if raw_value is None:
+        return None
+    raw_str = str(raw_value).strip()
+    if not raw_str:
+        return None
+    try:
+        parsed = int(raw_str)
+    except ValueError as exc:
+        raise PassportGatewayError(f"Cabeçalho Content-Length inválido: {raw_str}") from exc
+    if parsed < 0:
+        raise PassportGatewayError(f"Cabeçalho Content-Length negativo: {parsed}")
+    return parsed
+
+
+async def _read_bounded_bytes(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Lê corpo HTTP em chunks com teto explícito de bytes em modo fail-closed."""
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
+        raise ValueError("max_bytes deve ser inteiro positivo")
+    content_length = _extract_content_length(getattr(resp, "headers", None))
+    if content_length is not None and content_length > max_bytes:
+        raise PassportGatewayError(
+            f"Resposta HTTP excede o limite de {max_bytes} bytes (Content-Length={content_length})"
+        )
+
+    content = getattr(resp, "content", None)
+    if content is None or not hasattr(content, "iter_chunked"):
+        raise PassportGatewayError("Resposta HTTP sem fluxo de leitura em chunks")
+
+    chunk_size = min(65_536, max_bytes)
+    buf = bytearray()
+    async for chunk in content.iter_chunked(chunk_size):
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            raise PassportGatewayError(f"Resposta HTTP excede o limite de {max_bytes} bytes")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+async def _read_bounded_text(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
+    """Lê corpo HTTP de texto com limite explícito de bytes."""
+    raw = await _read_bounded_bytes(resp, max_bytes=max_bytes)
+    return raw.decode("utf-8", errors="replace")
+
+
+async def _read_bounded_json(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> Any:
+    """Lê e decodifica JSON HTTP limitado em bytes com rejeição F0.1 de NaN/Infinity."""
+    raw = await _read_bounded_bytes(resp, max_bytes=max_bytes)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PassportGatewayError("Resposta JSON com codificação UTF-8 inválida") from exc
+    try:
+        return json.loads(text, parse_constant=_reject_non_finite_json_constant)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise PassportGatewayError(f"Resposta JSON inválida: {exc}") from exc
+
+
+def _parse_finite_non_negative_float(raw: Any) -> float:
+    """
+    Converte valor de score para float finito e não-negativo em modo fail-closed.
+    Rejeita bool, None, tipos inválidos, NaN, inf, -inf e valores < 0 com ValueError.
+    """
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError("Score inválido: booleano ou nulo não permitido")
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            raise ValueError("Score inválido: string vazia")
+        candidate: Any = stripped
+    elif isinstance(raw, (int, float)):
+        candidate = raw
+    else:
+        raise ValueError(f"Score inválido: tipo não suportado ({type(raw).__name__})")
+
+    try:
+        value = float(candidate)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Score numérico inválido: {raw!r}") from exc
+
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"Score deve ser finito e não-negativo: {raw!r}")
+    return 0.0 if value == 0.0 else value
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -129,7 +300,7 @@ class HumanityProof:
             "sanctions": self.sanctions_clear,
             "timestamp": self.timestamp,
         }
-        json_str = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        json_str = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False)
         self.seal = f"HP-{hashlib.sha3_256(json_str.encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -220,18 +391,24 @@ class PassportGateway:
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
+        base_url = _validate_base_url(PASSPORT_BASE_URL, allow_loopback_http=True)
         encoded_scorer_id = quote(clean_scorer_id, safe="")
         encoded_address = quote(clean_address, safe="")
-        url = f"{PASSPORT_BASE_URL}/registry/score/{encoded_scorer_id}/{encoded_address}"
+        url = f"{base_url}/registry/score/{encoded_scorer_id}/{encoded_address}"
         headers = {"X-API-Key": self.api_key}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(f"Redirecionamento HTTP bloqueado ({resp.status})")
             if resp.status == 200:
-                return await resp.json()
+                data = await _read_bounded_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Passport API retornou payload JSON inesperado")
+                return data
             if resp.status == 401:
                 raise PassportGatewayError("API Key inválida")
             if resp.status == 404:
                 return {"score": 0, "status": "NOT_FOUND", "address": clean_address}
-            text = await resp.text()
+            text = await _read_bounded_text(resp)
             raise PassportGatewayError(f"Passport API HTTP {resp.status}: {text}")
 
     async def get_passport_stamps(self, address: str) -> list[StampCredential]:
@@ -240,12 +417,17 @@ class PassportGateway:
         _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
+        base_url = _validate_base_url(PASSPORT_BASE_URL, allow_loopback_http=True)
         encoded_address = quote(clean_address, safe="")
-        url = f"{PASSPORT_BASE_URL}/registry/stamps/{encoded_address}"
+        url = f"{base_url}/registry/stamps/{encoded_address}"
         headers = {"X-API-Key": self.api_key}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(f"Redirecionamento HTTP bloqueado ({resp.status})")
             if resp.status == 200:
-                data = await resp.json()
+                data = await _read_bounded_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Passport Stamps retornou payload JSON inesperado")
                 items = data.get("items", [])
                 stamps = []
                 for item in items:
@@ -262,7 +444,7 @@ class PassportGateway:
                 return stamps
             if resp.status == 404:
                 return []
-            text = await resp.text()
+            text = await _read_bounded_text(resp)
             raise PassportGatewayError(f"Passport Stamps HTTP {resp.status}: {text}")
 
     async def submit_passport(self, address: str) -> dict[str, Any]:
@@ -271,7 +453,8 @@ class PassportGateway:
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
-        url = f"{PASSPORT_BASE_URL}/registry/submit-passport"
+        base_url = _validate_base_url(PASSPORT_BASE_URL, allow_loopback_http=True)
+        url = f"{base_url}/registry/submit-passport"
         payload = {
             "address": clean_address,
             "scorer_id": clean_scorer_id,
@@ -279,10 +462,17 @@ class PassportGateway:
             "nonce": "",
         }
         headers = {"X-API-Key": self.api_key}
-        async with self.session.post(url, json=payload, headers=headers) as resp:
+        async with self.session.post(
+            url, json=payload, headers=headers, allow_redirects=False
+        ) as resp:
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(f"Redirecionamento HTTP bloqueado ({resp.status})")
             if resp.status in (200, 201):
-                return await resp.json()
-            text = await resp.text()
+                data = await _read_bounded_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("Submit Passport retornou payload JSON inesperado")
+                return data
+            text = await _read_bounded_text(resp)
             raise PassportGatewayError(f"Submit Passport HTTP {resp.status}: {text}")
 
     # ───────────────────────────────────────────────────────────────
@@ -291,15 +481,21 @@ class PassportGateway:
     async def get_orcid_record(self, orcid_id: str) -> dict[str, Any]:
         """Consulta registro público ORCID v3.0."""
         clean_orcid_id = _validate_orcid(orcid_id)
+        base_url = _validate_base_url(ORCID_BASE_URL, allow_loopback_http=True)
         encoded_orcid_id = quote(clean_orcid_id, safe="")
-        url = f"{ORCID_BASE_URL}/{encoded_orcid_id}/record"
+        url = f"{base_url}/{encoded_orcid_id}/record"
         headers = {"Accept": "application/json"}
-        async with self.session.get(url, headers=headers) as resp:
+        async with self.session.get(url, headers=headers, allow_redirects=False) as resp:
+            if 300 <= resp.status < 400:
+                raise PassportGatewayError(f"Redirecionamento HTTP bloqueado ({resp.status})")
             if resp.status == 200:
-                return await resp.json()
+                data = await _read_bounded_json(resp)
+                if not isinstance(data, dict):
+                    raise PassportGatewayError("ORCID retornou payload JSON inesperado")
+                return data
             if resp.status == 404:
                 return {}
-            text = await resp.text()
+            text = await _read_bounded_text(resp)
             raise PassportGatewayError(f"ORCID HTTP {resp.status}: {text}")
 
     async def verify_orcid_link(self, address: str, orcid_id: str | None = None) -> bool:
@@ -368,7 +564,7 @@ class PassportGateway:
 
         try:
             score_data = await self.get_passport_score(address)
-            raw_score = float(score_data.get("score", 0) or 0)
+            raw_score = _parse_finite_non_negative_float(score_data.get("score", 0))
             stamps = await self.get_passport_stamps(address)
             passport_ok = True
             status = VerificationStatus.VERIFIED
