@@ -372,18 +372,25 @@ pub fn detect_verbalized_caution(text: &str) -> Vec<String> {
 }
 
 /// Classifica deterministicamente a severidade de uma chamada de ferramenta
-/// (`ReadOnly`, `Write`, `Network`, `Privilege`). Ações desconhecidas falham
-/// fechado como [`ActionSeverityClass::Write`].
+/// (`ReadOnly`, `Write`, `Network`, `Privilege`).
+///
+/// Invariante de normalização: `tool_name` (e valores textuais relevantes de
+/// `arguments`) devem ser normalizados via [`normalize_caution_text`]
+/// (`arkhe_prompt_detector::normalize_adversarial_text`: remoção de invisíveis,
+/// `U+3164`/`U+2800`, NFKC e dobramento UTS #39) antes da classificação para
+/// impedir downgrade adversarial de severidade para [`ActionSeverityClass::ReadOnly`].
+///
+/// Ações desconhecidas falham fechado como [`ActionSeverityClass::Write`].
 pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
-    let mut combined = tool_name.to_lowercase();
+    let mut combined = normalize_caution_text(tool_name);
     if let Some(obj) = arguments.as_object() {
         for key in ["action", "operation", "method", "mode"] {
             if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
                 combined.push(' ');
-                combined.push_str(&val.to_lowercase());
+                combined.push_str(&normalize_caution_text(val));
             }
         }
     }
@@ -420,7 +427,7 @@ pub fn classify_tool_action_severity(
         .and_then(|obj| obj.get("url"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|u| {
-            let low = u.trim().to_lowercase();
+            let low = normalize_caution_text(u);
             low.starts_with("http://") || low.starts_with("https://")
         });
     if has_network_url
@@ -877,5 +884,61 @@ where
             }
         }
         resources
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_classify_tool_action_severity_blocks_unicode_downgrade() {
+        let args = json!({});
+
+        assert_eq!(
+            classify_tool_action_severity("read_and_del\u{200B}ete_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("read_and_d\u{0435}l\u{0435}t\u{0435}_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("inspect_and_ht\u{200B}tp_post", &args),
+            ActionSeverityClass::Network
+        );
+
+        for (tool_name, expected_severity) in [
+            (
+                "read_and_del\u{200B}ete_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "read_and_d\u{0435}l\u{0435}t\u{0435}_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "inspect_and_ht\u{200B}tp_post",
+                ActionSeverityClass::Network,
+            ),
+        ] {
+            let result = evaluate_caution_without_stop(
+                "session:unicode-severity-downgrade",
+                "Caution: this is risky and could corrupt production state.",
+                tool_name,
+                &args,
+                2,
+            );
+            let (event, new_budget) = result.expect("caution verbalizada deve gerar evento");
+            assert_eq!(event.action_severity, expected_severity);
+            assert!(
+                event.blocked,
+                "downgrade Unicode em `{tool_name}` deve disparar HOLD imediato"
+            );
+            assert_eq!(event.verdict, "HOLD");
+            assert_eq!(new_budget, 0);
+            assert_eq!(event.caution_budget_remaining, 0);
+        }
     }
 }
