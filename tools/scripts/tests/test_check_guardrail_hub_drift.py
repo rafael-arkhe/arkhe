@@ -1315,6 +1315,140 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 json.loads(report_ok.read_text(encoding="utf-8"))["violation_count"], 0
             )
 
+    def test_repos_flag_filters_declared_manifest_repos_and_fails_closed_on_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, head_sha = _init_hub_repo(hub)
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                [
+                    "rafael-arkhe/repo-a",
+                    "rafael-arkhe/repo-b",
+                    "rafael-arkhe/repo-unconnected",
+                ],
+            )
+
+            _write(
+                ws / "repo-a" / ".github" / "workflows" / "guardrail-audit.yml",
+                _workflow_text(head_sha, hub_ref=head_sha, validate_ci_parity="true"),
+            )
+            _write(
+                ws / "repo-b" / ".github" / "workflows" / "guardrail-audit.yml",
+                _workflow_text(older_sha, hub_ref=older_sha, validate_ci_parity="true"),
+            )
+
+            # Default behavior (without --repos) remains fail-closed across all manifest repos.
+            report_default = ws / "report-default.json"
+            rc_default = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--report-out",
+                    str(report_default),
+                ]
+            )
+            self.assertEqual(rc_default, 1)
+            default_data = json.loads(report_default.read_text(encoding="utf-8"))
+            self.assertEqual(
+                default_data["checked_repositories"],
+                [
+                    "rafael-arkhe/repo-a",
+                    "rafael-arkhe/repo-b",
+                    "rafael-arkhe/repo-unconnected",
+                ],
+            )
+            self.assertEqual(
+                {f["category"] for f in default_data["findings"]},
+                {"hub-sha-drift", "fetch-error"},
+            )
+
+            # Explicit --repos with full owner/repo name filters only declared aligned repos.
+            report_filtered = ws / "report-filtered.json"
+            rc_filtered = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-a",
+                    "--report-out",
+                    str(report_filtered),
+                ]
+            )
+            self.assertEqual(rc_filtered, 0)
+            filtered_data = json.loads(report_filtered.read_text(encoding="utf-8"))
+            self.assertEqual(filtered_data["checked_repositories"], ["rafael-arkhe/repo-a"])
+            self.assertEqual(filtered_data["violation_count"], 0)
+
+            # Explicit --repos with short repo names still catches drift in selected repos
+            # and ignores unconnected optional repos not requested.
+            report_short = ws / "report-short.json"
+            rc_short = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "repo-a,repo-b",
+                    "--report-out",
+                    str(report_short),
+                ]
+            )
+            self.assertEqual(rc_short, 1)
+            short_data = json.loads(report_short.read_text(encoding="utf-8"))
+            self.assertEqual(
+                short_data["checked_repositories"],
+                ["rafael-arkhe/repo-a", "rafael-arkhe/repo-b"],
+            )
+            self.assertEqual(short_data["violation_count"], 1)
+            self.assertEqual(short_data["findings"][0]["repo"], "rafael-arkhe/repo-b")
+            self.assertEqual(short_data["findings"][0]["category"], "hub-sha-drift")
+
+            # Unknown repository in --repos must fail closed.
+            for invalid_repos in (
+                "rafael-arkhe/repo-a,rafael-arkhe/unknown-repo",
+                "unknown-repo",
+                "",
+                "repo-a,,repo-b",
+            ):
+                rc_invalid = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--repos",
+                        invalid_repos,
+                    ]
+                )
+                self.assertEqual(
+                    rc_invalid,
+                    1,
+                    f"--repos={invalid_repos!r} must fail closed",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

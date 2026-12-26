@@ -557,6 +557,55 @@ def inspect_workflow_text(
     return findings
 
 
+def _select_repositories(
+    manifest_repos: list[dict[str, str]],
+    raw_repos: str | None,
+) -> tuple[list[dict[str, str]], str | None]:
+    """Filter manifest repositories by explicit comma-separated selector (fail-closed)."""
+    if raw_repos is None:
+        return list(manifest_repos), None
+
+    tokens = [item.strip() for item in raw_repos.split(",")]
+    if not tokens or any(not token for token in tokens):
+        return (
+            [],
+            "Invalid --repos value: expected a non-empty comma-separated list of manifest repositories.",
+        )
+
+    by_full = {entry["repo"]: entry for entry in manifest_repos}
+    by_short: dict[str, list[dict[str, str]]] = {}
+    for entry in manifest_repos:
+        short_name = entry["repo"].split("/")[-1]
+        by_short.setdefault(short_name, []).append(entry)
+
+    selected: list[dict[str, str]] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for token in tokens:
+        matched: dict[str, str] | None = None
+        if token in by_full:
+            matched = by_full[token]
+        elif token in by_short and len(by_short[token]) == 1:
+            matched = by_short[token][0]
+
+        if matched is None:
+            unknown.append(token)
+            continue
+        if matched["repo"] not in seen:
+            seen.add(matched["repo"])
+            selected.append(matched)
+
+    if unknown:
+        declared = ", ".join(entry["repo"] for entry in manifest_repos)
+        return (
+            [],
+            f"Unknown repository selector(s) in --repos not declared in manifest: "
+            f"{', '.join(unknown)} (declared: {declared}).",
+        )
+
+    return selected, None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -611,6 +660,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Maximum allowed commits behind hub HEAD (default: manifest value or 0).",
     )
     parser.add_argument(
+        "--repos",
+        default=None,
+        help=(
+            "Optional comma-separated subset of manifest repositories to audit "
+            "(full 'owner/repo' or short 'repo' names). Fails closed on empty or "
+            "unknown repositories."
+        ),
+    )
+    parser.add_argument(
         "--report-out",
         default=None,
         help="Optional path to write JSON drift report.",
@@ -626,6 +684,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     manifest_path = Path(args.manifest).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    selected_repos, selection_err = _select_repositories(
+        manifest.get("repositories", []), args.repos
+    )
+    if selection_err is not None:
+        print(f"::error::{selection_err}")
+        return 1
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
@@ -664,7 +729,7 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[DriftFinding] = []
     checked_repos: list[str] = []
 
-    for repo_entry in manifest.get("repositories", []):
+    for repo_entry in selected_repos:
         repo_full = repo_entry["repo"]
         checked_repos.append(repo_full)
         cached_workflows: dict[str, str] = {}
