@@ -2,14 +2,14 @@
 
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
-    validate_request_peer_identity, verify_quarantine_order_any_trusted, AcalEpistemicAttestation,
-    CoherenceReport, CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder,
-    OodHoldState, QuarantineAck, PROTOCOL_VERSION,
+    validate_request_peer_identity, verify_correlated_audit_record,
+    verify_quarantine_order_any_trusted, AcalEpistemicAttestation, CoherenceReport,
+    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
+    QuarantineAck, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -79,10 +79,15 @@ impl AuditWriterQueueConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PersistedAcalEpistemicAttestation {
+    /// Rótulo epistêmico τ da atestação ACAL.
     pub tau_label: String,
+    /// Identificador de proveniência da avaliação epistêmica.
     pub provenance: String,
+    /// Indica se o protocolo de integridade por ablação foi satisfeito.
     pub ablation_integrity_ok: bool,
+    /// Erro de calibração escalado por 1e6.
     pub calibration_error_e6: u64,
+    /// Digest criptográfico da atestação ACAL codificado em hexadecimal.
     #[serde(default)]
     pub attestation_digest_hex: String,
 }
@@ -91,20 +96,35 @@ pub struct PersistedAcalEpistemicAttestation {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PersistedCorrelatedAuditLine {
+    /// Versão do protocolo de federação L10.
     pub protocol_version: String,
+    /// Identificador único da instância emissora do registro.
     pub instance_id: String,
+    /// Região operacional da instância emissora.
     pub region_id: String,
+    /// Identificador de correlação (trace) entre serviços.
     pub correlation_id: String,
+    /// Relógio lógico estritamente monotônico da instância.
     pub logical_clock: u64,
+    /// Componente de origem que produziu o evento.
     pub source_component: String,
+    /// Estágio ou tipo do evento auditado.
     pub stage: String,
+    /// Digest do sujeito/intenção codificado em hexadecimal.
     pub intent_digest_hex: String,
+    /// Código de erro fail-closed, vazio quando nominal.
     pub error_code: String,
+    /// Digest BLAKE3 do payload de detalhes codificado em hexadecimal.
     pub payload_digest_hex: String,
+    /// Digest BLAKE3 do registro anterior da mesma instância em hexadecimal.
     pub prev_hash_hex: String,
+    /// Digest canônico BLAKE3 deste registro em hexadecimal.
     pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário em hexadecimal.
     pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 sobre o digest canônico em hexadecimal.
     pub signature_hex: String,
+    /// Atestação epistêmica ACAL opcional vinculada ao registro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acal_attestation: Option<PersistedAcalEpistemicAttestation>,
 }
@@ -216,6 +236,40 @@ impl NdjsonCorrelatedAuditWriter {
                 })?;
             }
         }
+        let existing = read_correlated_audit_log(&path)?;
+        let expected_key = signing_key.verifying_key();
+        let mut sequence = 0u64;
+        let mut prev_hash = [0u8; 32];
+        for (idx, rec) in existing.iter().enumerate() {
+            if rec.instance_id == hub_id {
+                let digest = verify_correlated_audit_record(rec, &expected_key).map_err(|e| {
+                    format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' failed cryptographic verification: {e}",
+                        idx + 1,
+                        hub_id
+                    )
+                })?;
+                if rec.logical_clock <= sequence {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has non-monotonic logical_clock {} (previous {})",
+                        idx + 1,
+                        hub_id,
+                        rec.logical_clock,
+                        sequence
+                    ));
+                }
+                if rec.prev_hash.as_slice() != prev_hash.as_slice() {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has broken BLAKE3 prev_hash chain",
+                        idx + 1,
+                        hub_id
+                    ));
+                }
+                sequence = rec.logical_clock;
+                prev_hash = digest;
+            }
+        }
+
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -227,18 +281,6 @@ impl NdjsonCorrelatedAuditWriter {
                 )
             })?;
 
-        let existing = read_correlated_audit_log(&path)?;
-        let mut sequence = 0u64;
-        let mut prev_hash = vec![0u8; 32];
-        for rec in existing {
-            if rec.instance_id == hub_id {
-                sequence = sequence.max(rec.logical_clock);
-                if rec.canonical_digest.len() == 32 {
-                    prev_hash = rec.canonical_digest;
-                }
-            }
-        }
-
         Ok(Self {
             path,
             file,
@@ -246,7 +288,7 @@ impl NdjsonCorrelatedAuditWriter {
             region_id,
             signing_key,
             sequence,
-            prev_hash,
+            prev_hash: prev_hash.to_vec(),
             #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             test_sync_delay: None,
         })
@@ -288,22 +330,7 @@ impl NdjsonCorrelatedAuditWriter {
         };
         let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
 
-        let line = json!({
-            "protocol_version": record.protocol_version,
-            "instance_id": record.instance_id,
-            "region_id": record.region_id,
-            "correlation_id": record.correlation_id,
-            "logical_clock": record.logical_clock,
-            "source_component": record.source_component,
-            "stage": record.stage,
-            "intent_digest_hex": hex::encode(&record.intent_digest),
-            "error_code": record.error_code,
-            "payload_digest_hex": hex::encode(&record.payload_digest),
-            "prev_hash_hex": hex::encode(&record.prev_hash),
-            "canonical_digest_hex": hex::encode(&record.canonical_digest),
-            "signer_public_key_hex": hex::encode(&record.signer_public_key),
-            "signature_hex": hex::encode(&record.signature),
-        });
+        let line = PersistedCorrelatedAuditLine::from_proto(&record);
         let mut serialized = serde_json::to_string(&line)
             .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
         serialized.push('\n');
@@ -354,58 +381,13 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
         if trimmed.is_empty() {
             continue;
         }
-        let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+        let parsed: PersistedCorrelatedAuditLine = serde_json::from_str(trimmed).map_err(|e| {
             format!(
                 "FAIL_CLOSED: invalid JSON in correlated audit log line {}: {e}",
                 idx + 1
             )
         })?;
-        let get_str = |k: &str| -> Result<String, String> {
-            val.get(k)
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| {
-                    format!(
-                        "FAIL_CLOSED: missing string field '{k}' in audit log line {}",
-                        idx + 1
-                    )
-                })
-        };
-        let get_hex = |k: &str| -> Result<Vec<u8>, String> {
-            let s = get_str(k)?;
-            hex::decode(&s).map_err(|e| {
-                format!(
-                    "FAIL_CLOSED: invalid hex field '{k}' in audit log line {}: {e}",
-                    idx + 1
-                )
-            })
-        };
-        let logical_clock = val
-            .get("logical_clock")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                format!(
-                    "FAIL_CLOSED: missing u64 'logical_clock' in audit log line {}",
-                    idx + 1
-                )
-            })?;
-        records.push(CorrelatedAuditRecord {
-            protocol_version: get_str("protocol_version")?,
-            instance_id: get_str("instance_id")?,
-            region_id: get_str("region_id")?,
-            correlation_id: get_str("correlation_id")?,
-            logical_clock,
-            source_component: get_str("source_component")?,
-            stage: get_str("stage")?,
-            intent_digest: get_hex("intent_digest_hex")?,
-            error_code: get_str("error_code")?,
-            payload_digest: get_hex("payload_digest_hex")?,
-            prev_hash: get_hex("prev_hash_hex")?,
-            canonical_digest: get_hex("canonical_digest_hex")?,
-            signer_public_key: get_hex("signer_public_key_hex")?,
-            signature: get_hex("signature_hex")?,
-            acal_attestation: None,
-        });
+        records.push(parsed.to_proto(idx + 1)?);
     }
     Ok(records)
 }
@@ -963,7 +945,7 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arkhe_federation_proto::{sign_quarantine_order, verify_correlated_audit_record};
+    use arkhe_federation_proto::sign_quarantine_order;
     use std::time::Duration;
 
     #[test]

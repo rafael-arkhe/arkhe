@@ -2779,3 +2779,291 @@ async fn mtls_evidence_anchor_rejects_untrusted_or_synthetic_attestation_workloa
         .into_inner();
     verify_anchor_response(&resp, &anc_key.verifying_key()).unwrap();
 }
+
+#[test]
+fn ndjson_correlated_audit_writer_open_rejects_tampered_chain_and_unknown_fields_fail_closed() {
+    use arkhe_federation_proto::{
+        sign_correlated_audit_record, verify_correlated_audit_record, AcalEpistemicAttestation,
+        CorrelatedAuditRecord, PROTOCOL_VERSION,
+    };
+    use arkhe_federation_services::quarantine::{
+        read_correlated_audit_log, NdjsonCorrelatedAuditWriter, PersistedCorrelatedAuditLine,
+    };
+    use std::io::Write;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "arkhe-audit-resume-hardening-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let hub_id = "hub-resume-hardening".to_string();
+    let region_id = "us-east-1".to_string();
+    let signing_key = SigningKey::from_bytes(&[91u8; 32]);
+    let rogue_key = SigningKey::from_bytes(&[92u8; 32]);
+
+    // 1. Escreve dois registros válidos, reabre e confirma retomada contínua (clock=3 e prev_hash encadeado).
+    let valid_path = tmp_dir.join("valid_chain.ndjson");
+    let rec2_digest = {
+        let mut writer = NdjsonCorrelatedAuditWriter::open(
+            valid_path.clone(),
+            hub_id.clone(),
+            region_id.clone(),
+            signing_key.clone(),
+        )
+        .expect("abertura inicial deve ter sucesso");
+        let r1 = writer
+            .append_event("cognition", "stage_1", "trace-1", vec![1u8; 32], "ok-1")
+            .unwrap();
+        assert_eq!(r1.logical_clock, 1);
+        let r2 = writer
+            .append_event("cognition", "stage_2", "trace-2", vec![2u8; 32], "ok-2")
+            .unwrap();
+        assert_eq!(r2.logical_clock, 2);
+        r2.canonical_digest
+    };
+    {
+        let mut reopened = NdjsonCorrelatedAuditWriter::open(
+            valid_path.clone(),
+            hub_id.clone(),
+            region_id.clone(),
+            signing_key.clone(),
+        )
+        .expect("reabertura de cadeia íntegra deve ter sucesso");
+        let r3 = reopened
+            .append_event("cognition", "stage_3", "trace-3", vec![3u8; 32], "ok-3")
+            .unwrap();
+        assert_eq!(r3.logical_clock, 3);
+        assert_eq!(r3.prev_hash, rec2_digest);
+        verify_correlated_audit_record(&r3, &signing_key.verifying_key()).unwrap();
+    }
+
+    // 2. Preservação de acal_attestation ao ler e retomar cadeia assinada com atestação ACAL.
+    let acal_path = tmp_dir.join("acal_preserved.ndjson");
+    let expected_att = AcalEpistemicAttestation {
+        tau_label: "tau_observed".into(),
+        provenance: "cognition-bench-v1".into(),
+        ablation_integrity_ok: true,
+        calibration_error_e6: 12_500,
+        attestation_digest: vec![0xAB; 32],
+    };
+    let mut acal_rec = CorrelatedAuditRecord {
+        protocol_version: PROTOCOL_VERSION.to_string(),
+        instance_id: hub_id.clone(),
+        region_id: region_id.clone(),
+        correlation_id: "trace-acal".into(),
+        logical_clock: 1,
+        source_component: "cognition".into(),
+        stage: "acal_verified".into(),
+        intent_digest: vec![4u8; 32],
+        error_code: String::new(),
+        payload_digest: vec![5u8; 32],
+        prev_hash: vec![0u8; 32],
+        canonical_digest: Vec::new(),
+        signer_public_key: Vec::new(),
+        signature: Vec::new(),
+        acal_attestation: Some(expected_att.clone()),
+    };
+    sign_correlated_audit_record(&mut acal_rec, &signing_key);
+    let acal_line =
+        serde_json::to_string(&PersistedCorrelatedAuditLine::from_proto(&acal_rec)).unwrap();
+    std::fs::write(&acal_path, format!("{acal_line}\n")).unwrap();
+    let parsed_acal = read_correlated_audit_log(&acal_path).unwrap();
+    assert_eq!(parsed_acal.len(), 1);
+    assert_eq!(
+        parsed_acal[0].acal_attestation.as_ref(),
+        Some(&expected_att)
+    );
+    NdjsonCorrelatedAuditWriter::open(
+        acal_path,
+        hub_id.clone(),
+        region_id.clone(),
+        signing_key.clone(),
+    )
+    .expect("cadeia válida com acal_attestation preservado deve ser aceita na retomada");
+
+    // (a.1) Linha com campo desconhecido deve falhar fechado com FAIL_CLOSED:.
+    let unknown_field_path = tmp_dir.join("unknown_field.ndjson");
+    let valid_content = std::fs::read_to_string(&valid_path).unwrap();
+    let first_line = valid_content.lines().next().unwrap();
+    let injected_unknown = format!(
+        "{},\"injected_unknown_field\":\"tamper\"}}",
+        first_line.trim_end_matches('}')
+    );
+    std::fs::write(&unknown_field_path, format!("{injected_unknown}\n")).unwrap();
+    let err_unknown = NdjsonCorrelatedAuditWriter::open(
+        unknown_field_path,
+        hub_id.clone(),
+        region_id.clone(),
+        signing_key.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        err_unknown.contains("FAIL_CLOSED:"),
+        "campo desconhecido deve falhar fechado com FAIL_CLOSED:, obtido: {err_unknown}"
+    );
+
+    // (a.2) Linha com chave duplicada deve falhar fechado com FAIL_CLOSED:.
+    let dup_key_path = tmp_dir.join("duplicate_key.ndjson");
+    let injected_dup = format!(
+        "{},\"stage\":\"hijacked\"}}",
+        first_line.trim_end_matches('}')
+    );
+    std::fs::write(&dup_key_path, format!("{injected_dup}\n")).unwrap();
+    let err_dup = NdjsonCorrelatedAuditWriter::open(
+        dup_key_path,
+        hub_id.clone(),
+        region_id.clone(),
+        signing_key.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        err_dup.contains("FAIL_CLOSED:"),
+        "chave duplicada deve falhar fechado com FAIL_CLOSED:, obtido: {err_dup}"
+    );
+
+    // (b) Linha com assinatura Ed25519 inválida (chave forjada) deve falhar fechado com FAIL_CLOSED:.
+    let bad_sig_path = tmp_dir.join("bad_signature.ndjson");
+    std::fs::copy(&valid_path, &bad_sig_path).unwrap();
+    let mut forged = CorrelatedAuditRecord {
+        protocol_version: PROTOCOL_VERSION.to_string(),
+        instance_id: hub_id.clone(),
+        region_id: region_id.clone(),
+        correlation_id: "trace-forged".into(),
+        logical_clock: 4,
+        source_component: "cognition".into(),
+        stage: "forged".into(),
+        intent_digest: vec![9u8; 32],
+        error_code: String::new(),
+        payload_digest: vec![9u8; 32],
+        prev_hash: read_correlated_audit_log(&valid_path)
+            .unwrap()
+            .last()
+            .unwrap()
+            .canonical_digest
+            .clone(),
+        canonical_digest: Vec::new(),
+        signer_public_key: Vec::new(),
+        signature: Vec::new(),
+        acal_attestation: None,
+    };
+    sign_correlated_audit_record(&mut forged, &rogue_key);
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&bad_sig_path)
+            .unwrap();
+        writeln!(
+            f,
+            "{}",
+            serde_json::to_string(&PersistedCorrelatedAuditLine::from_proto(&forged)).unwrap()
+        )
+        .unwrap();
+    }
+    let err_sig = NdjsonCorrelatedAuditWriter::open(
+        bad_sig_path,
+        hub_id.clone(),
+        region_id.clone(),
+        signing_key.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        err_sig.contains("FAIL_CLOSED:"),
+        "assinatura Ed25519 inválida deve falhar fechado com FAIL_CLOSED:, obtido: {err_sig}"
+    );
+
+    // (c) Linha com assinatura válida mas prev_hash quebrado deve falhar fechado com FAIL_CLOSED:.
+    let broken_hash_path = tmp_dir.join("broken_prev_hash.ndjson");
+    std::fs::copy(&valid_path, &broken_hash_path).unwrap();
+    let mut broken_chain = CorrelatedAuditRecord {
+        protocol_version: PROTOCOL_VERSION.to_string(),
+        instance_id: hub_id.clone(),
+        region_id: region_id.clone(),
+        correlation_id: "trace-broken-prev".into(),
+        logical_clock: 4,
+        source_component: "cognition".into(),
+        stage: "broken_prev".into(),
+        intent_digest: vec![8u8; 32],
+        error_code: String::new(),
+        payload_digest: vec![8u8; 32],
+        prev_hash: vec![0xFFu8; 32],
+        canonical_digest: Vec::new(),
+        signer_public_key: Vec::new(),
+        signature: Vec::new(),
+        acal_attestation: None,
+    };
+    sign_correlated_audit_record(&mut broken_chain, &signing_key);
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&broken_hash_path)
+            .unwrap();
+        writeln!(
+            f,
+            "{}",
+            serde_json::to_string(&PersistedCorrelatedAuditLine::from_proto(&broken_chain))
+                .unwrap()
+        )
+        .unwrap();
+    }
+    let err_prev = NdjsonCorrelatedAuditWriter::open(
+        broken_hash_path,
+        hub_id.clone(),
+        region_id.clone(),
+        signing_key.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        err_prev.contains("FAIL_CLOSED:"),
+        "prev_hash quebrado deve falhar fechado com FAIL_CLOSED:, obtido: {err_prev}"
+    );
+
+    // (d) Linha com logical_clock não monotônico deve falhar fechado com FAIL_CLOSED:.
+    let non_mono_path = tmp_dir.join("non_monotonic_clock.ndjson");
+    std::fs::copy(&valid_path, &non_mono_path).unwrap();
+    let mut non_mono = CorrelatedAuditRecord {
+        protocol_version: PROTOCOL_VERSION.to_string(),
+        instance_id: hub_id.clone(),
+        region_id: region_id.clone(),
+        correlation_id: "trace-non-mono".into(),
+        logical_clock: 3, // igual ao anterior (não estritamente crescente)
+        source_component: "cognition".into(),
+        stage: "non_mono".into(),
+        intent_digest: vec![7u8; 32],
+        error_code: String::new(),
+        payload_digest: vec![7u8; 32],
+        prev_hash: read_correlated_audit_log(&valid_path)
+            .unwrap()
+            .last()
+            .unwrap()
+            .canonical_digest
+            .clone(),
+        canonical_digest: Vec::new(),
+        signer_public_key: Vec::new(),
+        signature: Vec::new(),
+        acal_attestation: None,
+    };
+    sign_correlated_audit_record(&mut non_mono, &signing_key);
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&non_mono_path)
+            .unwrap();
+        writeln!(
+            f,
+            "{}",
+            serde_json::to_string(&PersistedCorrelatedAuditLine::from_proto(&non_mono)).unwrap()
+        )
+        .unwrap();
+    }
+    let err_clock =
+        NdjsonCorrelatedAuditWriter::open(non_mono_path, hub_id, region_id, signing_key)
+            .unwrap_err();
+    assert!(
+        err_clock.contains("FAIL_CLOSED:"),
+        "logical_clock não monotônico deve falhar fechado com FAIL_CLOSED:, obtido: {err_clock}"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
