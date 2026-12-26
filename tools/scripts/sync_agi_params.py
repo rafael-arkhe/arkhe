@@ -25,6 +25,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("agi_params.json")
@@ -645,7 +651,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     if not manifest_path.exists():
         raise ValueError(f"Manifesto ausente: {manifest_path}")
 
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"), parse_float=Decimal)
+    raw = parse_strict_json(manifest_path.read_text(encoding="utf-8"), parse_float=Decimal)
     if not isinstance(raw, dict):
         raise ValueError("agi_params.json deve conter um objeto JSON no topo.")
 
@@ -681,7 +687,7 @@ def load_abi_manifest(manifest_path: Path) -> dict[str, object]:
     if not manifest_path.exists():
         raise ValueError(f"Manifesto ABI ausente: {manifest_path}")
 
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw = parse_strict_json(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("agi_kernel_abi.json deve conter um objeto JSON no topo.")
 
@@ -839,8 +845,8 @@ def check_golden_vectors_coverage(root: Path, abi: dict[str, object]) -> list[st
         return [f"Arquivo de vetores canônicos ausente: {LEAN_VECTORS_REL.as_posix()}"]
 
     try:
-        data = json.loads(vectors_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        data = parse_strict_json(vectors_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, StrictJsonError) as exc:
         return [f"JSON inválido em {LEAN_VECTORS_REL.as_posix()}: {exc}"]
 
     if not isinstance(data, dict):

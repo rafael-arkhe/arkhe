@@ -27,6 +27,12 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from strict_json_f01 import parse_strict_json  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 BUNDLE_SCHEMA_VERSION = "arkhe-formal-bundle-v1"
@@ -196,8 +202,8 @@ def build_bundle(
             "source_path": rel_path.as_posix(),
         }
 
-    abi = json.loads(members["agi_kernel_abi.json"].decode("utf-8"))
-    vectors = json.loads(members["agi_kernel_vectors.json"].decode("utf-8"))
+    abi = parse_strict_json(members["agi_kernel_abi.json"].decode("utf-8"))
+    vectors = parse_strict_json(members["agi_kernel_vectors.json"].decode("utf-8"))
     suite_counts = validate_vectors_payload(vectors)
     validate_acal_tau_source(members["AcalTau.lean"].decode("utf-8"))
 
@@ -213,7 +219,9 @@ def build_bundle(
         "vector_counts": suite_counts,
         "files": file_entries,
     }
-    manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    manifest_bytes = (
+        json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    ).encode("utf-8")
     members["manifest.json"] = manifest_bytes
 
     tar_buf = io.BytesIO()
@@ -285,7 +293,7 @@ def verify_bundle(bundle_path: Path, expected_sha256: str | None = None) -> dict
     if missing_members:
         raise ValueError(f"FAIL_CLOSED: membros ausentes no bundle: {', '.join(missing_members)}")
 
-    manifest = json.loads(extracted["manifest.json"].decode("utf-8"))
+    manifest = parse_strict_json(extracted["manifest.json"].decode("utf-8"))
     if manifest.get("schema_version") != BUNDLE_SCHEMA_VERSION:
         raise ValueError(
             f"FAIL_CLOSED: schema_version de manifesto inválido: {manifest.get('schema_version')!r}"
@@ -306,7 +314,7 @@ def verify_bundle(bundle_path: Path, expected_sha256: str | None = None) -> dict
                 f"esperado {meta['sha256']}, obtido {got_sha}"
             )
 
-    vectors = json.loads(extracted["agi_kernel_vectors.json"].decode("utf-8"))
+    vectors = parse_strict_json(extracted["agi_kernel_vectors.json"].decode("utf-8"))
     suite_counts = validate_vectors_payload(vectors)
     validate_acal_tau_source(extracted["AcalTau.lean"].decode("utf-8"))
 
@@ -337,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.verify is not None:
             result = verify_bundle(args.verify, expected_sha256=args.expected_sha256)
-            print(json.dumps(result, indent=2, sort_keys=True))
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
             return 0
 
         if args.out_dir is None:
@@ -349,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir.resolve(),
             source_rev=args.source_rev,
         )
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return 0
     except (OSError, ValueError, json.JSONDecodeError, tarfile.TarError) as exc:
         print(f"::error::{exc}", file=sys.stderr)

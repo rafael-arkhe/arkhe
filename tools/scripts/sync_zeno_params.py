@@ -20,6 +20,12 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from strict_json_f01 import parse_strict_json  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("zeno_params.json")
@@ -55,7 +61,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     if not manifest_path.exists():
         raise ValueError(f"Manifesto ausente: {manifest_path}")
 
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"), parse_float=Decimal)
+    raw = parse_strict_json(manifest_path.read_text(encoding="utf-8"), parse_float=Decimal)
     if not isinstance(raw, dict):
         raise ValueError("zeno_params.json deve conter um objeto JSON no topo.")
 
