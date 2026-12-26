@@ -471,6 +471,21 @@ impl ToolRegistry {
         Self::with_shared_dlp_policy(Arc::new(StdRwLock::new(EgressDlpPolicy::default())))
     }
 
+    /// Cria um registro de ferramentas em modo estritamente fail-closed para a
+    /// fronteira [`AgencyThreshold`]: toda ferramenta
+    /// [`AgencyThreshold::InfrastructuralExecutable`] é bloqueada com
+    /// [`ToolError::AgencyThresholdDenied`] quando nenhum [`ModelExecutionOrigin`]
+    /// for configurado ou propagado via [`Self::execute_with_origin`].
+    pub fn new_fail_closed() -> Self {
+        Self::new()
+    }
+
+    /// Indica se este registro exige [`ModelExecutionOrigin`] em modo fail-closed
+    /// para ferramentas [`AgencyThreshold::InfrastructuralExecutable`].
+    pub const fn requires_model_origin(&self) -> bool {
+        true
+    }
+
     /// Cria um registro de ferramentas vinculado a um handle compartilhado de [`EgressDlpPolicy`].
     pub fn with_shared_dlp_policy(dlp_policy: Arc<StdRwLock<EgressDlpPolicy>>) -> Self {
         Self {
@@ -855,6 +870,7 @@ impl ToolRegistry {
     }
 
     fn verify_agency_threshold(
+        &self,
         tool_name: &str,
         threshold: AgencyThreshold,
         origin: Option<&ModelExecutionOrigin>,
@@ -947,7 +963,7 @@ impl ToolRegistry {
             });
         }
 
-        Self::verify_agency_threshold(&call.name, agency_threshold, origin)?;
+        self.verify_agency_threshold(&call.name, agency_threshold, origin)?;
 
         let live_definition = tool.definition();
         pinned.verify_live_definition(&live_definition)?;
@@ -1351,6 +1367,124 @@ mod tests {
         let ledger = registry.fs_ledger_snapshot().unwrap();
         assert!(!ledger.l5_escalations().is_empty());
         assert_eq!(seen.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fail_closed_registry_blocks_infrastructural_tool_without_origin_and_allows_advisory() {
+        let infra_seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let advisory_seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+
+        let registry = ToolRegistry::new_fail_closed();
+        assert!(registry.requires_model_origin());
+        assert!(ToolRegistry::new().requires_model_origin());
+
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&infra_seen),
+            })
+            .await;
+        registry
+            .register_with_threshold(
+                Recorder {
+                    seen: Arc::clone(&advisory_seen),
+                },
+                AgencyThreshold::EpistemicAdvisory,
+            )
+            .await;
+
+        // Registra novamente a ferramenta infraestrutural com nome distinto para testar ambas.
+        struct InfraTool {
+            seen: Arc<tokio::sync::Mutex<Vec<Value>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl Tool for InfraTool {
+            fn definition(&self) -> ToolDefinition {
+                ToolDefinition {
+                    name: "infra_op".to_string(),
+                    description: "Operação infraestrutural".to_string(),
+                    parameters: serde_json::json!({ "type": "object" }),
+                }
+            }
+
+            async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
+                self.seen.lock().await.push(arguments.clone());
+                Ok("infra_ok".to_string())
+            }
+        }
+
+        registry
+            .register(InfraTool {
+                seen: Arc::clone(&infra_seen),
+            })
+            .await;
+
+        let infra_call = call("infra_op", serde_json::json!({ "target": "node-1" }));
+        let advisory_call = call("recorder", serde_json::json!({ "query": "status" }));
+
+        // 1. Sem ModelExecutionOrigin configurado: ferramenta infraestrutural falha fechado.
+        let err_missing = registry
+            .execute(&infra_call)
+            .await
+            .expect_err("modo fail-closed deve bloquear ferramenta infraestrutural sem origem");
+        assert!(
+            matches!(
+                err_missing,
+                ToolError::AgencyThresholdDenied {
+                    threshold: AgencyThreshold::InfrastructuralExecutable,
+                    ..
+                }
+            ),
+            "esperado ToolError::AgencyThresholdDenied, obtido: {err_missing:?}"
+        );
+        assert!(infra_seen.lock().await.is_empty());
+
+        // 2. Ferramenta EpistemicAdvisory permanece liberada mesmo sem ModelExecutionOrigin.
+        let advisory_out = registry
+            .execute(&advisory_call)
+            .await
+            .expect("ferramenta EpistemicAdvisory deve ser permitida sem origem");
+        assert_eq!(advisory_out, "recorded");
+        assert_eq!(advisory_seen.lock().await.len(), 1);
+
+        // 3. Modelo open-weight sem recibo TEE via execute_with_origin também falha fechado.
+        let unattested = ModelExecutionOrigin::open_weight_unattested("open-model-v1");
+        let err_unattested = registry
+            .execute_with_origin(&infra_call, &unattested)
+            .await
+            .expect_err("modelo open-weight sem TEE deve ser bloqueado");
+        assert!(matches!(
+            err_unattested,
+            ToolError::AgencyThresholdDenied {
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                ..
+            }
+        ));
+        assert!(infra_seen.lock().await.is_empty());
+
+        // 4. Modelo open-weight com recibo TEE selado e verificado é aceito via execute_with_origin.
+        let weights_hash = "aa".repeat(32);
+        let anchoring = AttestedEvidentiaryAnchoring {
+            tee_quote: format!("TDX:{}", "cc".repeat(32)),
+            weights_integrity_hash: weights_hash.clone(),
+            evidence_digest: "bb".repeat(32),
+        };
+        let bundle = OpenWeightBundleSpec {
+            provenance: "arkhe-bundle:verified".to_string(),
+            integrity_hash: weights_hash,
+            allowed_interface: AllowedInterface::ExecutableWithTee,
+        };
+        let verified_receipt =
+            VerifiedTeeReceipt::verify_anchoring(&anchoring, &bundle, "h4-meas-01", "fs-meas-01")
+                .expect("ancoragem TEE válida deve produzir VerifiedTeeReceipt");
+        let verified =
+            ModelExecutionOrigin::open_weight_with_tee("open-model-v1", verified_receipt);
+        let ok = registry
+            .execute_with_origin(&infra_call, &verified)
+            .await
+            .expect("modelo open-weight com recibo TEE verificado deve executar");
+        assert_eq!(ok, "infra_ok");
+        assert_eq!(infra_seen.lock().await.len(), 1);
     }
 
     #[tokio::test]

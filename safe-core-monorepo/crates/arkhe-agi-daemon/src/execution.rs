@@ -321,15 +321,29 @@ fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
 /// [`CanonicalIntentEvidence`] e [`VerifiedReceipt`] já validados na Camada 5,
 /// exigindo validação explícita de [`AttestedEvidentiaryAnchoring`] via
 /// [`VerifiedTeeReceipt::verify_anchoring`].
+///
+/// Plataformas simuladas (`TeePlatform::Simulated`) nunca recebem recibo TEE
+/// verificado e resultam em [`ModelExecutionOrigin::open_weight_unattested`],
+/// fazendo o [`ToolRegistry`] bloquear ferramentas
+/// `AgencyThreshold::InfrastructuralExecutable` fail-closed.
 fn build_verified_execution_origin(
     attested: &CanonicalIntentEvidence,
     receipt: &VerifiedReceipt,
 ) -> Result<ModelExecutionOrigin, DaemonError> {
+    if matches!(
+        receipt.checkpoint.attestation.platform,
+        TeePlatform::Simulated
+    ) {
+        return Ok(ModelExecutionOrigin::open_weight_unattested(
+            attested.model_id.clone(),
+        ));
+    }
     let tee_quote = match receipt.checkpoint.attestation.platform {
         TeePlatform::IntelTdx => format!("TDX:{}", attested.tee_quote_digest),
-        TeePlatform::AwsNitroEnclave | TeePlatform::HsmKms | TeePlatform::Simulated => {
+        TeePlatform::AwsNitroEnclave | TeePlatform::HsmKms => {
             format!("0x{}", attested.tee_quote_digest)
         }
+        TeePlatform::Simulated => unreachable!("tratado acima como open_weight_unattested"),
     };
     let normalized_integrity_hash = attested.integrity_hash.to_ascii_lowercase();
     let anchoring = AttestedEvidentiaryAnchoring {
@@ -390,7 +404,7 @@ impl ExecutionStage {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
-            tools: ToolRegistry::new(),
+            tools: ToolRegistry::new_fail_closed(),
             chain_adapter,
             pinned_trust,
         }
@@ -405,10 +419,16 @@ impl ExecutionStage {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
-            tools: ToolRegistry::new(),
+            tools: ToolRegistry::new_fail_closed(),
             chain_adapter,
             pinned_trust: None,
         }
+    }
+
+    /// Indica se o [`ToolRegistry`] interno está em modo fail-closed para
+    /// [`ModelExecutionOrigin`].
+    pub const fn tool_registry_is_fail_closed(&self) -> bool {
+        self.tools.requires_model_origin()
     }
 
     /// Registra uma ferramenta elegível para execução dentro de `arkhe-agent-vm`.
