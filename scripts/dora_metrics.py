@@ -15,7 +15,6 @@ import math
 import os
 import sys
 import time
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +24,12 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+_TOOLS_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "tools" / "scripts")
+if _TOOLS_SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_SCRIPTS_DIR)
+
+from strict_json_f01 import parse_strict_json  # noqa: E402
 
 SCHEMA_VERSION = "dora-report.v1"
 
@@ -42,10 +47,18 @@ DEFAULT_WINDOWS_DAYS: tuple[int, ...] = (7, 30)
 INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
 
 # Contratos de chaves fechadas para parsing estrito F0.1 de fixtures e relatório
-FIXTURE_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories"})
-FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"repository", "default_branch", "pull_requests", "releases", "workflow_runs"}
+ALLOWED_FIXTURE_ROOT_KEYS: frozenset[str] = frozenset({"repositories"})
+ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
+    {
+        "repository",
+        "default_branch",
+        "pull_requests",
+        "releases",
+        "workflow_runs",
+    }
 )
+FIXTURE_ROOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_FIXTURE_ROOT_KEYS
+FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_SNAPSHOT_KEYS
 FIXTURE_PR_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"number", "created_at", "merged_at", "first_commit_at", "merge_commit_sha", "base_ref"}
 )
@@ -75,41 +88,6 @@ FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
 DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
 )
-
-
-def _reject_json_constant(token: str) -> Any:
-    """Rejeita constantes JSON não padronizadas (NaN, Infinity, -Infinity)."""
-    raise ValueError(f"Constante JSON não padronizada proibida (F0.1): {token!r}.")
-
-
-def _reject_duplicate_or_nfc_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Rejeita chaves duplicadas exatas ou colisões após normalização Unicode NFC."""
-    result: dict[str, Any] = {}
-    seen_nfc: dict[str, str] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Chave JSON duplicada proibida (F0.1): {key!r}.")
-        normalized = unicodedata.normalize("NFC", key)
-        if normalized in seen_nfc:
-            prev_key = seen_nfc[normalized]
-            raise ValueError(
-                f"Colisão Unicode NFC de chaves JSON proibida (F0.1): "
-                f"{prev_key!r} e {key!r} (forma NFC: {normalized!r})."
-            )
-        seen_nfc[normalized] = key
-        result[key] = value
-    return result
-
-
-def _parse_strict_json_f01(raw: str) -> Any:
-    """Analisa JSON em modo fail-closed autocontido (F0.1)."""
-    if not isinstance(raw, str):
-        raise ValueError(f"Entrada JSON deve ser str, recebido {type(raw).__name__}.")
-    return json.loads(
-        raw,
-        parse_constant=_reject_json_constant,
-        object_pairs_hook=_reject_duplicate_or_nfc_keys,
-    )
 
 
 def _validate_closed_keys(
@@ -292,7 +270,7 @@ class DoraReport:
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o relatório para dicionário JSON-normalizado (listas em vez de tuplas)."""
-        return _parse_strict_json_f01(
+        return parse_strict_json(
             json.dumps(asdict(self), sort_keys=True, ensure_ascii=False, allow_nan=False)
         )
 
@@ -814,7 +792,7 @@ def render_markdown_summary(report: DoraReport) -> str:
 def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
     """Converte um dicionário de fixture em `RepositorySnapshot`."""
     if not isinstance(raw, dict):
-        raise ValueError("Cada snapshot de repositório na fixture deve ser um objeto JSON.")
+        raise ValueError("Snapshot de repositório inválido: esperado objeto JSON.")
     _validate_closed_keys(raw, FIXTURE_SNAPSHOT_ALLOWED_KEYS, context="snapshot de repositório")
     default_branch = str(raw.get("default_branch") or "main")
     raw_prs = raw.get("pull_requests", [])
@@ -925,7 +903,7 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
 
 def load_snapshots_from_fixture(fixture_path: Path) -> list[RepositorySnapshot]:
     """Carrega snapshots de repositórios a partir de um arquivo JSON de fixture."""
-    payload = _parse_strict_json_f01(fixture_path.read_text(encoding="utf-8"))
+    payload = parse_strict_json(fixture_path.read_text(encoding="utf-8"))
     if isinstance(payload, dict):
         _validate_closed_keys(payload, FIXTURE_ROOT_ALLOWED_KEYS, context="fixture raiz")
         if not isinstance(payload.get("repositories"), list):
@@ -963,7 +941,7 @@ def _github_get_json(
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                return _parse_strict_json_f01(resp.read().decode("utf-8"))
+                return parse_strict_json(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             last_error = exc
             if exc.code in {429, 500, 502, 503, 504} and attempt < max_retries:
@@ -1255,7 +1233,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
-
     print(
         f"OK: relatório {report.schema_version} gerado para {len(report.repositories)} "
         f"repositório(s) em {args.output_json}."
