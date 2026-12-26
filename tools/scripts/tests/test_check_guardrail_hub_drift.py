@@ -1481,6 +1481,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             _write(hub / "README.md", "unrelated\n")
             _git(hub, "add", "README.md")
             _git(hub, "commit", "-m", "unrelated head commit")
+            head_sha = _git(hub, "rev-parse", "HEAD")
 
             manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
             self._write_manifest(
@@ -1541,7 +1542,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             _write(sat_a_dora, dora_original)
             _write(sat_a_ptbr, ptbr_original)
             _write(sat_b_dora, dora_original)
-            _write(sat_b_ptbr, ptbr_original)
+            _write(sat_b_ptbr, _ptbr_workflow_text(head_sha, glossary_ref=head_sha))
 
             # Default run without --sync-local must fail closed and never mutate local files.
             rc_before = drift.main(
@@ -1641,6 +1642,40 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             self.assertEqual(sat_a_dora.read_text(encoding="utf-8"), dora_synced)
             self.assertEqual(sat_a_ptbr.read_text(encoding="utf-8"), ptbr_synced)
 
+            # Syncing repo-sat-b must update stale dora-metrics.yml without downgrading
+            # ptbr-governance.yml (already aligned at newer head_sha with 0 hub-path lag).
+            report_sat_b = ws / "report-sat-b.json"
+            rc_sat_b = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-b",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_sat_b),
+                ]
+            )
+            self.assertEqual(rc_sat_b, 0)
+            sat_b_data = json.loads(report_sat_b.read_text(encoding="utf-8"))
+            self.assertEqual(
+                sat_b_data["synced_files"],
+                [
+                    {
+                        "repo": "rafael-arkhe/repo-sat-b",
+                        "file": ".github/workflows/dora-metrics.yml",
+                        "target_sha": latest_dora_sha,
+                    }
+                ],
+            )
+            self.assertIn(head_sha, sat_b_ptbr.read_text(encoding="utf-8"))
+
     def test_sync_local_fails_closed_on_github_source_and_preserves_parity_checks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
@@ -1705,7 +1740,9 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                     "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
                     "main",
                 )
-            unrelated = "jobs:\n  other:\n    uses: actions/checkout@v4\n    with:\n      hub_ref: old\n"
+            unrelated = (
+                "jobs:\n  other:\n    uses: actions/checkout@v4\n    with:\n      hub_ref: old\n"
+            )
             updated, changed = drift.sync_workflow_text(
                 unrelated,
                 "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
