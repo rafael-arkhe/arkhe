@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
-use arkhe_agi::{Tool, ToolRegistry};
+use arkhe_agi::{ExecutorDualTeeAttestation, ModelExecutionOrigin, Tool, ToolRegistry};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, VerifiedReceipt};
+use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
 use arkhe_inference::ToolCall;
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
@@ -315,6 +315,38 @@ fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
         && digest.bytes().any(|b| b != b'0')
 }
 
+/// Deriva [`ModelExecutionOrigin`] a partir da evidência canônica verificada e do
+/// [`VerifiedReceipt`] assinado pelo enclave TEE.
+///
+/// Plataformas simuladas (`TeePlatform::Simulated`) nunca recebem atestação dual-TEE
+/// verificada e resultam em [`ModelExecutionOrigin::open_weight_unattested`], fazendo
+/// o [`ToolRegistry`] em modo fail-closed bloquear ferramentas
+/// `AgencyThreshold::InfrastructuralExecutable`.
+fn derive_model_execution_origin(
+    attested: &CanonicalIntentEvidence,
+    receipt: &VerifiedReceipt,
+) -> ModelExecutionOrigin {
+    if matches!(
+        receipt.checkpoint.attestation.platform,
+        TeePlatform::Simulated
+    ) {
+        return ModelExecutionOrigin::open_weight_unattested(attested.model_id.clone());
+    }
+    ModelExecutionOrigin::open_weight_with_tee(
+        attested.model_id.clone(),
+        ExecutorDualTeeAttestation {
+            mtace_root_id: attested.tee_quote_digest.clone(),
+            h4_enclave_measurement: attested.tee_measurement_hex.clone(),
+            fs_enclave_measurement: receipt
+                .checkpoint
+                .attestation
+                .enclave_measurement_hex
+                .clone(),
+            dual_tee_verified: true,
+        },
+    )
+}
+
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
 /// ou via [`ArkheChainAdapter`], verificando antes os digests atestados no recibo TEE.
 pub struct ExecutionStage {
@@ -346,7 +378,7 @@ impl ExecutionStage {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
-            tools: ToolRegistry::new(),
+            tools: ToolRegistry::new_fail_closed(),
             chain_adapter,
             pinned_trust,
         }
@@ -361,10 +393,16 @@ impl ExecutionStage {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
-            tools: ToolRegistry::new(),
+            tools: ToolRegistry::new_fail_closed(),
             chain_adapter,
             pinned_trust: None,
         }
+    }
+
+    /// Indica se o [`ToolRegistry`] interno está em modo fail-closed para
+    /// [`ModelExecutionOrigin`].
+    pub const fn tool_registry_is_fail_closed(&self) -> bool {
+        self.tools.requires_model_origin()
     }
 
     /// Registra uma ferramenta elegível para execução dentro de `arkhe-agent-vm`.
@@ -654,6 +692,7 @@ impl ExecutionStage {
                         ))
                     })?;
 
+                let model_origin = derive_model_execution_origin(&attested, receipt);
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 let exec_result: Result<(), DaemonError> = async {
                     for (idx, tool) in approved_tools.iter().enumerate() {
@@ -707,12 +746,16 @@ impl ExecutionStage {
                             name: tool.name.clone(),
                             arguments: args,
                         };
-                        let output = self.tools.execute(&call).await.map_err(|e| {
-                            DaemonError::Execution(format!(
-                                "erro ao executar ferramenta '{}' no AAVM '{}': {e}",
-                                tool.name, vm.id
-                            ))
-                        })?;
+                        let output = self
+                            .tools
+                            .execute_with_origin(&call, &model_origin)
+                            .await
+                            .map_err(|e| {
+                                DaemonError::Execution(format!(
+                                    "erro ao executar ferramenta '{}' no AAVM '{}': {e}",
+                                    tool.name, vm.id
+                                ))
+                            })?;
 
                         outcomes.push(ToolExecutionOutcome {
                             tool_name: tool.name.clone(),
