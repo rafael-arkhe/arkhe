@@ -380,6 +380,15 @@ where
         self.tools.model_origin()
     }
 
+    /// Resolve a origem de execução ativa para propagação explícita ao [`ToolRegistry`].
+    /// Sem configuração explícita, falha fechado tratando o modelo ativo como
+    /// `open_weight_unattested` (bloqueando `InfrastructuralExecutable`).
+    fn resolve_execution_origin(&self) -> Result<ModelExecutionOrigin, ToolError> {
+        Ok(self.tools.model_origin()?.unwrap_or_else(|| {
+            ModelExecutionOrigin::open_weight_unattested(self.inference.model_id().to_string())
+        }))
+    }
+
     /// Registers `tool` so future requests advertise it to the inference engine
     /// and dispatch any resulting `ToolCall`s to it.
     pub async fn register_tool(&self, tool: impl Tool + 'static) {
@@ -723,7 +732,11 @@ where
                             Some((note.clone(), note, false, chrono::Utc::now(), None));
                     }
                     SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
-                        let outcome = match self.tools.execute(call).await {
+                        let tool_result = match self.resolve_execution_origin() {
+                            Ok(origin) => self.tools.execute_with_origin(call, &origin).await,
+                            Err(err) => Err(err),
+                        };
+                        let outcome = match tool_result {
                             Ok(result) => {
                                 let (screened, allowed) =
                                     self.prompt_guard.screen_tool_output(&call.name, &result);
@@ -774,9 +787,14 @@ where
                         let tools = Arc::clone(&self.tools);
                         let prompt_guard = self.prompt_guard.clone();
                         let call_owned = call.clone();
+                        let origin_res = self.resolve_execution_origin();
                         tool_join_set.spawn(async move {
                             let _permit = permit;
-                            let outcome = match tools.execute(&call_owned).await {
+                            let tool_result = match origin_res {
+                                Ok(origin) => tools.execute_with_origin(&call_owned, &origin).await,
+                                Err(err) => Err(err),
+                            };
+                            let outcome = match tool_result {
                                 Ok(result) => {
                                     let (screened, allowed) =
                                         prompt_guard.screen_tool_output(&call_owned.name, &result);

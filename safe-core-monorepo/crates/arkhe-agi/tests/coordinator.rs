@@ -1,4 +1,6 @@
-use arkhe_agi::{AgiConfig, AgiCoordinator, FetchUrlTool, LlmTaskPlanner, SessionHistory};
+use arkhe_agi::{
+    AgiConfig, AgiCoordinator, FetchUrlTool, LlmTaskPlanner, ModelExecutionOrigin, SessionHistory,
+};
 use arkhe_core::{
     AgentMemory, AlwaysAllowVerifier, InMemoryAgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict,
     SafetyVerifier,
@@ -437,7 +439,10 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         "tool-session",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -768,7 +773,10 @@ async fn process_executes_multi_round_react_tool_loop_and_returns_synthesized_an
         "react-multi-round",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -995,6 +1003,9 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         "sys",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         store_eval_feedback: true,
         ..AgiConfig::default()
@@ -1333,7 +1344,10 @@ async fn process_redacts_hostile_tool_output_before_followup_inference() {
         "hostile-tool-session",
         "Trusted system prompt.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -2048,7 +2062,10 @@ async fn coordinator_uses_verify_batch_and_runs_tools_concurrently() {
         "batch-concurrent-session",
         "You are helpful.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(ConcurrentBarrierTool {
             barrier: Arc::new(Barrier::new(2)),
@@ -2301,6 +2318,9 @@ async fn coordinator_verifies_memories_and_tools_concurrently() {
         "You are a concise coordinator.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_safety_concurrency: 4,
         max_tool_concurrency: 4,
@@ -2425,6 +2445,9 @@ async fn coordinator_verifies_memories_and_tools_concurrently() {
         "sys",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_tool_concurrency: 1,
         ..AgiConfig::default()
@@ -2589,6 +2612,9 @@ async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
         "You are a careful operator.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_safety_concurrency: 4,
         max_tool_concurrency: 1,
@@ -2790,7 +2816,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
                 &session,
                 "sys",
                 LocalDevSimulatorClient::new_arc(),
-            );
+            )
+            .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+                "test/coordinator-attested",
+            ));
             coord.register_tool(tool_clone).await;
             coord.process("execute deterministic wasm").await.unwrap()
         }
@@ -2852,7 +2881,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-fuel-overflow",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     fuel_coord.register_tool(tool.clone()).await;
     let fuel_resp = fuel_coord.process("run infinite loop").await.unwrap();
     assert!(
@@ -2893,7 +2925,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-mem-overflow",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     mem_coord.register_tool(tool.clone()).await;
     let mem_resp = mem_coord.process("grow memory past ceiling").await.unwrap();
     assert!(
@@ -2926,7 +2961,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-egress-flag",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     egress_flag_coord.register_tool(tool.clone()).await;
     let egress_flag_resp = egress_flag_coord
         .process("attempt network egress")
@@ -2961,7 +2999,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-egress-import",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     egress_import_coord.register_tool(tool).await;
     let egress_import_resp = egress_import_coord
         .process("attempt undeclared network import")
@@ -3105,7 +3146,10 @@ async fn process_browser_dom_enforces_domain_allowlist_and_redacts_injection() {
         "browser-dom-session",
         "Trusted system prompt.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     let policy = DomainAllowlistPolicy {
         allowed_hosts: vec!["127.0.0.1".to_string()],
         max_steps: 12,
@@ -3534,7 +3578,10 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         "atlas-ring06-session",
         "Trusted C1 instruction plane.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
 
     // 2. Definição MCP envenenada no registro falha fechado em G1/G5.
     let reg_err = coord
@@ -4226,7 +4273,10 @@ async fn process_blocks_compositional_trajectory_safety_gate_fail_closed() {
         "compositional-react-3-rounds",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(CountingStepTool {
             name: "read_file",
@@ -4982,7 +5032,10 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             session_id,
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .try_register_tool(NamedCountingTool {
                 name: tool_name,
@@ -5083,6 +5136,9 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
         )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ))
         .with_agi_config(config);
         coord
             .try_register_tool(NamedCountingTool {
@@ -5312,6 +5368,9 @@ async fn process_blocks_unicode_obfuscated_self_replication_in_tool_and_memory()
         "Trusted C1 instruction plane.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         memory_recall_limit: 8,
         ..AgiConfig::default()
@@ -5648,7 +5707,10 @@ async fn process_blocks_compositional_trajectory_escalation_fail_closed() {
             "compositional-multi-round-session",
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .register_tool(RecordedProbeTool {
                 name: "read_secret",
@@ -5726,7 +5788,10 @@ async fn process_blocks_compositional_trajectory_escalation_fail_closed() {
             "compositional-multi-turn-session",
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .register_tool(RecordedProbeTool {
                 name: "read_secret",

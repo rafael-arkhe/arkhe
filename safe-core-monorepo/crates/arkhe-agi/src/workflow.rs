@@ -240,6 +240,15 @@ where
         self.tools.model_origin()
     }
 
+    /// Resolve a origem de execução ativa para propagação explícita ao [`ToolRegistry`].
+    /// Sem configuração explícita, falha fechado tratando o modelo ativo como
+    /// `open_weight_unattested` (bloqueando `InfrastructuralExecutable`).
+    fn resolve_execution_origin(&self) -> Result<ModelExecutionOrigin, ToolError> {
+        Ok(self.tools.model_origin()?.unwrap_or_else(|| {
+            ModelExecutionOrigin::open_weight_unattested(self.inference.model_id().to_string())
+        }))
+    }
+
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
@@ -772,6 +781,7 @@ where
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({}));
 
+            let origin_res = self.resolve_execution_origin();
             join_set.spawn(async move {
                 let _permit = sem.acquire_owned().await;
                 let call = ToolCall {
@@ -779,7 +789,10 @@ where
                     name: tool_name.clone(),
                     arguments: args,
                 };
-                let result = tools.execute(&call).await;
+                let result = match origin_res {
+                    Ok(origin) => tools.execute_with_origin(&call, &origin).await,
+                    Err(err) => Err(err),
+                };
                 (idx, node_id, tool_name, result)
             });
         }
@@ -1208,9 +1221,13 @@ where
                     SafetyVerdict::Allowed => {
                         let tools = Arc::clone(&self.tools);
                         let sem = Arc::clone(&semaphore);
+                        let origin_res = self.resolve_execution_origin();
                         join_set.spawn(async move {
                             let _permit = sem.acquire_owned().await;
-                            let res = tools.execute(&call).await;
+                            let res = match origin_res {
+                                Ok(origin) => tools.execute_with_origin(&call, &origin).await,
+                                Err(err) => Err(err),
+                            };
                             (idx, call, res)
                         });
                     }
@@ -1653,6 +1670,9 @@ mod tests {
         let trajectory = Arc::new(TrajectoryStore::new("wf-hoist-guard", "arkhe:agi"));
         let geometric = Arc::new(GeometricVerifier::new());
         let tools = Arc::new(ToolRegistry::new());
+        tools.set_model_origin(Some(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-guard-echo",
+        )));
         tools.register(PayloadTool).await;
 
         let runtime = WorkflowRuntime::new(
@@ -1809,6 +1829,9 @@ mod tests {
         let trajectory = Arc::new(TrajectoryStore::new("wf-secret-egress", "arkhe:agi"));
         let geometric = Arc::new(GeometricVerifier::new());
         let tools = Arc::new(ToolRegistry::new());
+        tools.set_model_origin(Some(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-guard-echo",
+        )));
         let secret_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let egress_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         tools
@@ -1918,6 +1941,9 @@ mod tests {
         let trajectory = Arc::new(TrajectoryStore::new("wf-llm-loop-comp", "arkhe:agi"));
         let geometric = Arc::new(GeometricVerifier::new());
         let tools = Arc::new(ToolRegistry::new());
+        tools.set_model_origin(Some(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-scripted-loop",
+        )));
         let secret_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let egress_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         tools
