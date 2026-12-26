@@ -93,12 +93,14 @@ use arkhe_verify::gguf::{
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits, SanitizeReport};
 use arkhe_verify::TrustRoot;
 
+mod cli_report;
+
 /// Exit code de um erro de entrada (arquivo, manifesto ou trust root).
 const EXIT_INPUT: u8 = 2;
 
 /// Exit code de um veredito negativo (um gate falhado, ou `--strict` com gates
 /// não avaliados).
-const EXIT_GATES: u8 = 1;
+pub(crate) const EXIT_GATES: u8 = 1;
 
 /// Exit code de sucesso.
 const EXIT_OK: u8 = 0;
@@ -118,16 +120,16 @@ const EXIT_OK: u8 = 0;
                   O gate de consistência nunca passa: o core não tem verificador de prova de \
                   consistência, e o CLI não escreve um."
 )]
-struct Args {
+pub(crate) struct Args {
     /// Arquivo GGUF a verificar.
     #[arg(value_name = "FILE")]
-    file: PathBuf,
+    pub(crate) file: PathBuf,
 
     /// Atestação no formato do core (o JSON que o pipeline consome). Ativa os
     /// gates de assinatura, inclusão e quórum, e dá ao gate do digest o valor
     /// esperado (`payload_sha256_hex`).
     #[arg(long, value_name = "PATH")]
-    manifest: Option<PathBuf>,
+    pub(crate) manifest: Option<PathBuf>,
 
     /// Trust root: um array JSON de chaves públicas Ed25519 em hex. Sem este
     /// argumento (ou com uma lista vazia) nenhuma chave é confiável, e os gates
@@ -135,22 +137,22 @@ struct Args {
     /// `false` por falta de confiança, e reportar isso como falha diria algo
     /// que não foi medido.
     #[arg(long = "trust-root", value_name = "PATH")]
-    trust_root: Option<PathBuf>,
+    pub(crate) trust_root: Option<PathBuf>,
 
     /// Acrescenta o detalhe de cada gate: o motivo completo dos não avaliados e
     /// os fatos por trás de cada veredito.
     #[arg(long)]
-    verbose: bool,
+    pub(crate) verbose: bool,
 
     /// Trata gate não avaliado como gate não passado: se algum gate não tiver
     /// passado, o exit code é de falha.
     #[arg(long)]
-    strict: bool,
+    pub(crate) strict: bool,
 }
 
 /// O veredito de um gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Status {
+pub(crate) enum Status {
     /// A verificação correu e passou.
     Passed,
     /// A verificação correu e deu negativo.
@@ -162,7 +164,7 @@ enum Status {
 
 impl Status {
     /// A marca de uma linha de gate.
-    fn mark(self, locale: Locale) -> &'static str {
+    pub(crate) fn mark(self, locale: Locale) -> &'static str {
         match self {
             Status::Passed => t_for(locale, "verify.status.passed"),
             Status::Failed => t_for(locale, "verify.status.failed"),
@@ -174,16 +176,16 @@ impl Status {
 /// Um gate do relatório: o veredito, o fato principal numa linha e o detalhe
 /// que só `--verbose` mostra.
 #[derive(Debug)]
-struct Gate {
-    name: Cow<'static, str>,
-    status: Status,
-    summary: String,
-    detail: Vec<String>,
+pub(crate) struct Gate {
+    pub(crate) name: Cow<'static, str>,
+    pub(crate) status: Status,
+    pub(crate) summary: String,
+    pub(crate) detail: Vec<String>,
 }
 
 impl Gate {
     /// Um gate que passou.
-    fn passed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
+    pub(crate) fn passed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             status: Status::Passed,
@@ -193,7 +195,7 @@ impl Gate {
     }
 
     /// Um gate que correu e foi recusado.
-    fn failed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
+    pub(crate) fn failed(name: impl Into<Cow<'static, str>>, summary: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             status: Status::Failed,
@@ -203,7 +205,7 @@ impl Gate {
     }
 
     /// Um gate que não foi avaliado, com o motivo **completo** em `reason`.
-    fn skipped(
+    pub(crate) fn skipped(
         locale: Locale,
         name: impl Into<Cow<'static, str>>,
         summary: impl Into<String>,
@@ -223,7 +225,7 @@ impl Gate {
     }
 
     /// Acrescenta uma linha de detalhe.
-    fn detail(mut self, line: impl Into<String>) -> Self {
+    pub(crate) fn detail(mut self, line: impl Into<String>) -> Self {
         self.detail.push(line.into());
         self
     }
@@ -392,7 +394,7 @@ fn read_header_from_file(file: &mut fs::File, file_len: u64) -> io::Result<GgufH
 }
 
 #[allow(clippy::too_many_arguments)]
-fn print_report(
+pub(crate) fn print_report(
     args: &Args,
     locale: Locale,
     file_len: u64,
@@ -602,7 +604,7 @@ fn print_report(
     }
 }
 
-fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
+pub(crate) fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
     let summary = t_for(locale, "verify.gate0.not_run_summary");
     let reason = t_for(locale, "verify.gate0.not_run_reason");
     let not_run = |key: &'static str| Gate::skipped(locale, t_for(locale, key), summary, reason);
@@ -616,7 +618,12 @@ fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
     ]
 }
 
-fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool) {
+pub(crate) fn print_gate_0(
+    locale: Locale,
+    report: &SanitizeReport,
+    limits: &SanitizeLimits,
+    verbose: bool,
+) {
     println!("{}", t_for(locale, "verify.gate0.heading"));
     if report.ok {
         let kv = report.kv_pairs_walked.to_string();
@@ -746,7 +753,7 @@ fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits
     println!("{}", t_for(locale, "verify.gate0.not_measured"));
 }
 
-fn header_gate(locale: Locale, header: &GgufHeaderReport) -> Gate {
+pub(crate) fn header_gate(locale: Locale, header: &GgufHeaderReport) -> Gate {
     let name = t_for(locale, "verify.gate.header");
     let version = field(header.version);
     let tensors = field(header.tensor_count);
@@ -803,7 +810,7 @@ fn header_gate(locale: Locale, header: &GgufHeaderReport) -> Gate {
     .detail(t_for(locale, "verify.header.detail_source"))
 }
 
-fn digest_gate(
+pub(crate) fn digest_gate(
     locale: Locale,
     standalone_digest: Option<&str>,
     report: Option<&GgufAttestationReport>,
@@ -879,7 +886,7 @@ fn digest_gate(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
+pub(crate) enum Stage {
     Signature,
     Inclusion,
     Quorum,
@@ -930,7 +937,7 @@ impl Stage {
     }
 }
 
-fn stage_gate(
+pub(crate) fn stage_gate(
     locale: Locale,
     stage: Stage,
     report: Option<&GgufAttestationReport>,
@@ -990,7 +997,7 @@ fn stage_gate(
     gate.detail(stage.source())
 }
 
-fn consistency_gate(locale: Locale) -> Gate {
+pub(crate) fn consistency_gate(locale: Locale) -> Gate {
     Gate::skipped(
         locale,
         t_for(locale, "verify.gate.consistency"),
