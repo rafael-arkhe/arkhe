@@ -12,6 +12,10 @@
 
 use crate::asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 use crate::prompt_guard::PromptGuard;
+use crate::reflection::{
+    AsmActionGate, AsmCandidateAct as GateAsmCandidateAct, AsmStateTransitionReceipt,
+    AsmTransitionKind as GateAsmTransitionKind, LocalAsmActionGate, ACTION_TYPE_STATE_TRANSITION,
+};
 use arkhe_core::{
     validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError, AsmSlot,
     AsmWorkingMemorySnapshot, AutonomousStateController, MemoryEntry, MemoryLayer, SafetyVerdict,
@@ -22,6 +26,7 @@ use arkhe_geometric_verifier::{
     TypedGraph,
 };
 use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::warn;
@@ -146,6 +151,10 @@ pub struct MemoryOrchestrator<M: AgentMemory> {
     prompt_guard: std::sync::RwLock<PromptGuard>,
     /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`).
     asm_controller: std::sync::RwLock<WorkingMemoryAsmController>,
+    /// Fronteira de autorização fail-closed (`ActionGate`) para transições ASM (`None` = bloqueia).
+    asm_action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
+    /// Recibos verificáveis do `AsmActionGate` registrados em todas as tentativas de transição ASM.
+    asm_state_transition_receipts: std::sync::RwLock<Vec<AsmStateTransitionReceipt>>,
 }
 
 impl<M: AgentMemory> MemoryOrchestrator<M> {
@@ -171,6 +180,92 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             working_keys: tokio::sync::RwLock::new(Vec::new()),
             prompt_guard: std::sync::RwLock::new(guard),
             asm_controller: std::sync::RwLock::new(WorkingMemoryAsmController::new(asm_config)),
+            asm_action_gate: std::sync::RwLock::new(Some(Arc::new(LocalAsmActionGate))),
+            asm_state_transition_receipts: std::sync::RwLock::new(Vec::new()),
+        }
+    }
+
+    /// Configura o [`AsmActionGate`] usado para autorizar transições de estado ASM (`None` = fail-closed).
+    pub fn with_asm_action_gate(self, action_gate: Option<Arc<dyn AsmActionGate>>) -> Self {
+        self.set_asm_action_gate(action_gate);
+        self
+    }
+
+    /// Atualiza o [`AsmActionGate`] compartilhado em runtime (`None` = fail-closed).
+    pub fn set_asm_action_gate(&self, action_gate: Option<Arc<dyn AsmActionGate>>) {
+        let mut guard = self
+            .asm_action_gate
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = action_gate;
+    }
+
+    /// Retorna todos os [`AsmStateTransitionReceipt`] emitidos durante transições de *working memory*.
+    pub fn asm_state_transition_receipts(&self) -> Vec<AsmStateTransitionReceipt> {
+        self.asm_state_transition_receipts
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Autoriza uma transição de estado ASM via [`AsmActionGate`] em modo fail-closed.
+    ///
+    /// Retorna `Ok(receipt)` somente quando o gate está presente, aprova a transição e o recibo
+    /// verifica criptograficamente para `candidate`; caso contrário registra o recibo rejeitado e
+    /// retorna `Err(...)`.
+    pub fn authorize_state_transition(
+        &self,
+        candidate: &GateAsmCandidateAct,
+    ) -> Result<AsmStateTransitionReceipt, String> {
+        let active_gate = self
+            .asm_action_gate
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let receipt = match active_gate {
+            Some(gate) => gate.authorize_state_transition(candidate),
+            None => AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_NO_ACTION_GATE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest: candidate.digest(),
+            },
+        };
+        let verified = receipt.verifies_for(candidate);
+        self.asm_state_transition_receipts
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(receipt.clone());
+        if !verified {
+            return Err(format!(
+                "ASM state transition blocked by ActionGate (fail-closed): {}",
+                receipt.reason_code
+            ));
+        }
+        Ok(receipt)
+    }
+
+    #[allow(dead_code)]
+    fn build_gate_candidate(
+        transition_kind: GateAsmTransitionKind,
+        target_keys: Vec<String>,
+        delta: Option<f32>,
+        rationale: &str,
+    ) -> GateAsmCandidateAct {
+        let mut hasher = Sha256::new();
+        hasher.update(b"arkhe:asm:memory:rationale:v1:");
+        hasher.update(transition_kind.as_str().as_bytes());
+        hasher.update(b"|");
+        hasher.update(rationale.as_bytes());
+        let rationale_digest = hex::encode(hasher.finalize());
+        GateAsmCandidateAct {
+            transition_kind,
+            target_keys,
+            delta,
+            rationale_digest,
+            action_scope: "scope:asm:working-memory:v1".to_string(),
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
         }
     }
 

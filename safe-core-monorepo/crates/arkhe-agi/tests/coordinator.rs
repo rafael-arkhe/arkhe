@@ -5884,6 +5884,103 @@ async fn test_coordinator_working_memory_retires_non_destructively() {
     }
 }
 
+#[tokio::test]
+async fn test_coordinator_working_cycle_blocks_retirement_without_action_gate_receipt() {
+    use arkhe_core::{AsmLifecycleState, StateLifecycleStatus};
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-working-cycle-gate-session",
+        "You are a verifiable cognitive coordinator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_active_working_entries: 4,
+        ..AgiConfig::default()
+    });
+
+    // Primeiro admite 3 entradas válidas sob LocalAsmActionGate.
+    coord
+        .process("Turno 1: inicializar estado ativo A")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 2: inicializar estado ativo B")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 3: inicializar estado ativo C")
+        .await
+        .unwrap();
+
+    let orchestrator = coord.memory_orchestrator();
+    let tracked_before = orchestrator.tracked_working_keys().await;
+    assert_eq!(tracked_before.len(), 3);
+    assert_eq!(orchestrator.working_memory_snapshot().retired_slots.len(), 0);
+
+    // (a) Sem AsmActionGate (None): evaluate_working_cycle com capacidade 1 DEVE falhar fechado
+    // e não aposentar nenhuma entrada nem no AgentMemory nem no WorkingMemoryAsmController.
+    orchestrator.set_asm_action_gate(None);
+    let err_none = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("sem AsmActionGate, aposentadoria em working cycle deve falhar fechado");
+    assert!(
+        err_none.contains("REJECTED_NO_ACTION_GATE"),
+        "esperado REJECTED_NO_ACTION_GATE, obtido: {err_none}"
+    );
+    for key in &tracked_before {
+        let entry = memory.get(key).await.expect("entrada preservada");
+        assert_eq!(
+            entry.status,
+            StateLifecycleStatus::Active,
+            "entrada {key} não pode ser aposentada sem recibo do ActionGate"
+        );
+        let slot = orchestrator
+            .working_memory_slot(key)
+            .expect("slot preservado no WorkingMemoryAsmController");
+        assert_ne!(slot.state, AsmLifecycleState::Retired);
+    }
+
+    // (b) Com AsmActionGate que rejeita explicitamente: aposentadoria e admissão são bloqueadas.
+    orchestrator.set_asm_action_gate(Some(Arc::new(RejectingAsmActionGate)));
+    let err_reject = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("com ActionGate rejeitando, aposentadoria deve falhar fechado");
+    assert!(
+        err_reject.contains("REJECTED_UNPINNED_SKILL"),
+        "esperado REJECTED_UNPINNED_SKILL, obtido: {err_reject}"
+    );
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0,
+        "nenhum slot pode ser aposentado quando ActionGate rejeita"
+    );
+
+    // Novo turno sob gate rejeitando não pode admitir novo slot de working memory.
+    coord
+        .process("Turno 4: deve ser bloqueado na working memory pelo ActionGate")
+        .await
+        .unwrap();
+    assert_eq!(
+        orchestrator.tracked_working_keys().await.len(),
+        3,
+        "record_turn_with_taint não pode admitir slot de working memory sem recibo aprovado"
+    );
+    assert!(
+        orchestrator
+            .asm_state_transition_receipts()
+            .iter()
+            .any(|r| !r.approved && r.reason_code == "REJECTED_UNPINNED_SKILL"),
+        "recibo de rejeição do ActionGate deve ser registrado para auditoria"
+    );
+}
+
 mod tests {
     use super::*;
 
