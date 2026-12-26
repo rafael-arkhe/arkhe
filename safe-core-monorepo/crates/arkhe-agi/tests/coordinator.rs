@@ -5910,8 +5910,14 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
         .with_working_memory_capacity(1)
         .with_asm_action_gate(gate);
 
-        coord.process("Primeiro turno sem gate aprovado").await.unwrap();
-        coord.process("Segundo turno sem gate aprovado").await.unwrap();
+        coord
+            .process("Primeiro turno sem gate aprovado")
+            .await
+            .unwrap();
+        coord
+            .process("Segundo turno sem gate aprovado")
+            .await
+            .unwrap();
 
         let orchestrator = coord.memory_orchestrator();
         let snapshot = orchestrator.working_memory_snapshot();
