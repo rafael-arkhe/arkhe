@@ -789,4 +789,77 @@ mod tests {
             Err(InferenceError::InterfaceContainmentViolation(_))
         ));
     }
+
+    #[test]
+    fn register_validated_rejects_divergent_allowed_interface_and_backend_enforces_single_bundle() {
+        let dir = tempfile::tempdir().expect("tempdir deve ser criado");
+        let weights_path = dir.path().join("open-weight-single-source.gguf");
+        let payload = b"arkhe-ow-g1-canonical-weights-v1";
+        std::fs::write(&weights_path, payload).expect("gravar pesos");
+        let expected_hash = hex::encode(Sha256::digest(payload));
+
+        let mut reg = ModelRegistry::new();
+
+        // 1. register() e register_validated() convergem no mesmo validador OpenWeightBundleSpec:
+        //    rejeitam divergência entre allowed_interface consultivo e capabilities.tools == true.
+        let mut divergent = entry("llama", "3-8b-divergent", BackendType::MistralRs);
+        divergent.capabilities.tools = true;
+        divergent.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+            integrity_hash: expected_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        assert!(
+            matches!(
+                reg.register_validated(divergent.clone()),
+                Err(InferenceError::AdvisoryOnlyViolation(_))
+            ),
+            "register_validated deve rejeitar tools=true em bundle AdvisoryOnly"
+        );
+        assert!(
+            matches!(
+                reg.register(divergent),
+                Err(InferenceError::AdvisoryOnlyViolation(_))
+            ),
+            "register deve convergir com register_validated no mesmo validador"
+        );
+
+        // 2. ReadOnlyQuery também não pode habilitar tools/efeitos.
+        let mut readonly_tools = entry("gemma", "2b-readonly-tools", BackendType::Candle);
+        readonly_tools.capabilities.tools = true;
+        readonly_tools.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: "hf://google/gemma-2b@rev:12345678".into(),
+            integrity_hash: expected_hash.clone(),
+            allowed_interface: AllowedInterface::ReadOnlyQuery,
+        });
+        assert!(matches!(
+            reg.register_validated(readonly_tools),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+
+        // 3. Helper único de carregamento de backend valida arquivo + provenance + allowed_interface
+        //    sem ramo else divergente.
+        let valid_bundle = OpenWeightBundleSpec {
+            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+            integrity_hash: expected_hash,
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
+        assert!(matches!(
+            verify_open_weight_bundle_on_load(&weights_path, None, false),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
+        assert!(matches!(
+            verify_open_weight_bundle_on_load(&weights_path, Some(&valid_bundle), true),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+        verify_open_weight_bundle_on_load(&weights_path, Some(&valid_bundle), false)
+            .expect("carregamento com bundle único íntegro e tools=false deve suceder");
+
+        // Adulterar o arquivo em disco bloqueia o carregamento mesmo com bundle configurado.
+        std::fs::write(&weights_path, b"corrupted-payload").expect("corromper arquivo");
+        assert!(matches!(
+            verify_open_weight_bundle_on_load(&weights_path, Some(&valid_bundle), false),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
+    }
 }
