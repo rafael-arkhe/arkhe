@@ -2,12 +2,13 @@
 
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
-    validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
-    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
-    QuarantineAck, PROTOCOL_VERSION,
+    validate_request_peer_identity, verify_quarantine_order_any_trusted, AcalEpistemicAttestation,
+    CoherenceReport, CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder,
+    OodHoldState, QuarantineAck, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -71,6 +72,114 @@ impl AuditWriterQueueConfig {
     pub fn with_test_sync_delay(mut self, delay: Duration) -> Self {
         self.test_sync_delay = Some(delay);
         self
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`AcalEpistemicAttestation`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedAcalEpistemicAttestation {
+    pub tau_label: String,
+    pub provenance: String,
+    pub ablation_integrity_ok: bool,
+    pub calibration_error_e6: u64,
+    #[serde(default)]
+    pub attestation_digest_hex: String,
+}
+
+/// Serialização JSON canônica e fechada de [`CorrelatedAuditRecord`] para persistência NDJSON append-only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedCorrelatedAuditLine {
+    pub protocol_version: String,
+    pub instance_id: String,
+    pub region_id: String,
+    pub correlation_id: String,
+    pub logical_clock: u64,
+    pub source_component: String,
+    pub stage: String,
+    pub intent_digest_hex: String,
+    pub error_code: String,
+    pub payload_digest_hex: String,
+    pub prev_hash_hex: String,
+    pub canonical_digest_hex: String,
+    pub signer_public_key_hex: String,
+    pub signature_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acal_attestation: Option<PersistedAcalEpistemicAttestation>,
+}
+
+impl PersistedCorrelatedAuditLine {
+    /// Converte um [`CorrelatedAuditRecord`] para a representação fechada de persistência NDJSON.
+    #[must_use]
+    pub fn from_proto(record: &CorrelatedAuditRecord) -> Self {
+        Self {
+            protocol_version: record.protocol_version.clone(),
+            instance_id: record.instance_id.clone(),
+            region_id: record.region_id.clone(),
+            correlation_id: record.correlation_id.clone(),
+            logical_clock: record.logical_clock,
+            source_component: record.source_component.clone(),
+            stage: record.stage.clone(),
+            intent_digest_hex: hex::encode(&record.intent_digest),
+            error_code: record.error_code.clone(),
+            payload_digest_hex: hex::encode(&record.payload_digest),
+            prev_hash_hex: hex::encode(&record.prev_hash),
+            canonical_digest_hex: hex::encode(&record.canonical_digest),
+            signer_public_key_hex: hex::encode(&record.signer_public_key),
+            signature_hex: hex::encode(&record.signature),
+            acal_attestation: record.acal_attestation.as_ref().map(|att| {
+                PersistedAcalEpistemicAttestation {
+                    tau_label: att.tau_label.clone(),
+                    provenance: att.provenance.clone(),
+                    ablation_integrity_ok: att.ablation_integrity_ok,
+                    calibration_error_e6: att.calibration_error_e6,
+                    attestation_digest_hex: hex::encode(&att.attestation_digest),
+                }
+            }),
+        }
+    }
+
+    /// Converte a representação fechada persistida de volta para [`CorrelatedAuditRecord`],
+    /// falhando fechado em caso de campo hexadecimal inválido e preservando `acal_attestation`.
+    pub fn to_proto(&self, line_num: usize) -> Result<CorrelatedAuditRecord, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value).map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: invalid hex field '{field}' in audit log line {line_num}: {e}"
+                )
+            })
+        };
+        let acal_attestation = match self.acal_attestation.as_ref() {
+            Some(att) => Some(AcalEpistemicAttestation {
+                tau_label: att.tau_label.clone(),
+                provenance: att.provenance.clone(),
+                ablation_integrity_ok: att.ablation_integrity_ok,
+                calibration_error_e6: att.calibration_error_e6,
+                attestation_digest: decode_hex(
+                    "acal_attestation.attestation_digest_hex",
+                    &att.attestation_digest_hex,
+                )?,
+            }),
+            None => None,
+        };
+        Ok(CorrelatedAuditRecord {
+            protocol_version: self.protocol_version.clone(),
+            instance_id: self.instance_id.clone(),
+            region_id: self.region_id.clone(),
+            correlation_id: self.correlation_id.clone(),
+            logical_clock: self.logical_clock,
+            source_component: self.source_component.clone(),
+            stage: self.stage.clone(),
+            intent_digest: decode_hex("intent_digest_hex", &self.intent_digest_hex)?,
+            error_code: self.error_code.clone(),
+            payload_digest: decode_hex("payload_digest_hex", &self.payload_digest_hex)?,
+            prev_hash: decode_hex("prev_hash_hex", &self.prev_hash_hex)?,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            acal_attestation,
+        })
     }
 }
 
