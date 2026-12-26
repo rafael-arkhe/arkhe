@@ -2653,4 +2653,41 @@ example :
     r.chat_calls = 1 ∧ r.lastNonce = 5 := by
   decide
 
+/-! ### Extensão OW-G2: Fronteira Fail-Closed `AgencyThreshold` (`classifyAgencyThreshold` / `checkAgencyThreshold`)
+    (`contracts/agievm/src/ActionGate.sol:L63-L66,L1078-L1101,L1360-L1408,L1736-L1769`) -/
+
+/-- Espelho formal de `ActionGate.AgencyThreshold` em `contracts/agievm/src/ActionGate.sol:L63-L66`. -/
+inductive AgencyThreshold where
+  | EPISTEMIC_ADVISORY
+  | INFRASTRUCTURAL_EXECUTABLE
+  deriving Repr, DecidableEq, BEq
+
+/-- Classifica `ActionType` na fronteira de agência (`AgencyThreshold`) em modo fail-closed
+    (`ActionGate.classifyAgencyThreshold`, `contracts/agievm/src/ActionGate.sol:L1360-L1365`):
+    - Apenas `ActionType.CHAT` é `EPISTEMIC_ADVISORY`.
+    - `ActionType.TOOL_CALL` e `ActionType.STATE_TRANSITION` são `INFRASTRUCTURAL_EXECUTABLE`. -/
+def classifyAgencyThreshold (actionType : ActionType) : AgencyThreshold :=
+  match actionType with
+  | .CHAT => .EPISTEMIC_ADVISORY
+  | .TOOL_CALL => .INFRASTRUCTURAL_EXECUTABLE
+  | .STATE_TRANSITION => .INFRASTRUCTURAL_EXECUTABLE
+
+/-- Verifica em modo fail-closed o portão de fronteira de agência (`AgencyThreshold`) para modelos
+    open-weight (`ActionGate.sol:L1078-L1101,L1360-L1408,L1736-L1769`):
+    - Para ações `EPISTEMIC_ADVISORY` (`ActionType.CHAT`), retorna `(true, .APPROVED)`.
+    - Para ações `INFRASTRUCTURAL_EXECUTABLE` (`ActionType.TOOL_CALL` e `ActionType.STATE_TRANSITION`),
+      modelos open-weight (`isOpenWeight = true`) sem atestação (`hasProofAttestation = false`) falham
+      fechado com `(false, .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY)`. -/
+def checkAgencyThreshold
+    (actionType : ActionType)
+    (isOpenWeight : Bool)
+    (hasProofAttestation : Bool) : Bool × ReasonCode :=
+  match classifyAgencyThreshold actionType with
+  | .EPISTEMIC_ADVISORY => (true, .APPROVED)
+  | .INFRASTRUCTURAL_EXECUTABLE =>
+    if isOpenWeight && !hasProofAttestation then
+      (false, .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY)
+    else
+      (true, .APPROVED)
+
 end AgievmSeams
