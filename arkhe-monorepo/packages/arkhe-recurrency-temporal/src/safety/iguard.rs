@@ -39,7 +39,6 @@ const WEBHOOK_CLIENT_CACHE_CAPACITY: usize = 16;
 /// Time-to-live for cached `reqwest::Client` instances.
 const WEBHOOK_CLIENT_CACHE_TTL: Duration = Duration::from_secs(60);
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ClientKey {
     host: Option<String>,
@@ -48,7 +47,6 @@ struct ClientKey {
     request_timeout: Duration,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl ClientKey {
     fn new(
         pinned_dns: Option<(String, Vec<SocketAddr>)>,
@@ -72,14 +70,12 @@ impl ClientKey {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 struct WebhookClientCache {
     entries: Mutex<HashMap<ClientKey, (Instant, reqwest::Client)>>,
     max_entries: usize,
     ttl: Duration,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl WebhookClientCache {
     fn new() -> Self {
         Self::with_limits(WEBHOOK_CLIENT_CACHE_CAPACITY, WEBHOOK_CLIENT_CACHE_TTL)
@@ -169,7 +165,6 @@ impl WebhookClientCache {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn build_webhook_client(key: &ClientKey) -> Result<reqwest::Client, RecurrencyError> {
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -457,6 +452,9 @@ pub struct MissionSafetyKernel {
     confidence_high: f64,
     /// Confidence below which a perception forces `Coma`.
     confidence_low: f64,
+    /// Bounded TTL cache of `reqwest::Client` instances keyed by
+    /// `(host, pinned_addrs, timeouts)`.
+    webhook_clients: Arc<WebhookClientCache>,
 }
 
 impl MissionSafetyKernel {
@@ -475,6 +473,7 @@ impl MissionSafetyKernel {
             daemon,
             confidence_high,
             confidence_low,
+            webhook_clients: Arc::new(WebhookClientCache::new()),
         }
     }
 
@@ -579,19 +578,10 @@ impl MissionSafetyKernel {
         }
 
         let (validated_url, pinned_dns) = validate_and_resolve_webhook_url(url, config).await?;
-
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(config.connect_timeout)
-            .timeout(config.request_timeout);
-
-        if let Some((host, addrs)) = pinned_dns {
-            builder = builder.resolve_to_addrs(&host, &addrs);
-        }
-
-        let client = builder
-            .build()
-            .map_err(|e| RecurrencyError::Transport(e.to_string()))?;
+        let client_key = ClientKey::new(pinned_dns, config.connect_timeout, config.request_timeout);
+        let client = self
+            .webhook_clients
+            .get_or_try_insert(client_key, build_webhook_client)?;
 
         let response = client
             .post(validated_url)
@@ -1157,5 +1147,42 @@ mod tests {
             .expect_err("build failure must propagate");
         assert!(matches!(err, RecurrencyError::Transport(_)));
         assert_eq!(cache.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_reuses_cached_client_across_alert_burst() {
+        let config = loopback_config("burst-iguard-secret");
+        let listener = IguardWebhookListener::bind("127.0.0.1:0".parse().unwrap(), config.clone())
+            .await
+            .expect("bind");
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let url = format!("http://{}/iguard", listener.addr());
+
+        for i in 0..3 {
+            let mut alert = sample_alert();
+            alert.action_id = format!("burst-{i}");
+            let resp = k
+                .notify_webhook(&url, alert, &config)
+                .await
+                .expect("burst notify");
+            assert!(resp.accepted);
+        }
+        assert_eq!(k.webhook_clients.len(), 1);
+        assert_eq!(
+            listener.last_alert().expect("received").action_id,
+            "burst-2"
+        );
+
+        // Changing timeouts must allocate a distinct cache entry.
+        let alt_config = config
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(4))
+            .expect("valid timeouts");
+        let resp = k
+            .notify_webhook(&url, sample_alert(), &alt_config)
+            .await
+            .expect("alt timeout notify");
+        assert!(resp.accepted);
+        assert_eq!(k.webhook_clients.len(), 2);
     }
 }
