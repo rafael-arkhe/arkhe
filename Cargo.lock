@@ -756,7 +756,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=e500881f2ac5e1405c185705e313cea75bc665f5#e500881f2ac5e1405c185705e313cea75bc665f5"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -983,7 +983,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=230d672c33345c74e6629334532247ffc350f3b6#230d672c33345c74e6629334532247ffc350f3b6"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
 
 [[package]]
 name = "arkhe-lean-bridge"

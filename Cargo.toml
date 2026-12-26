@@ -180,7 +180,7 @@ serde-big-array = "0.5.1"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
 # Crate canônico compartilhado consolidado em rafael-arkhe/arkhe-chain (fixado por SHA)
-arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "230d672c33345c74e6629334532247ffc350f3b6" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "233faf80c5cb27573519b7e07a8a6c13c92377ca" }
 # Ponte Lean 4 ABI v2 (propriedade canônica consolidada em rafael-arkhe/arkhe)
 arkhe-agi-lean-bridge = { path = "safe-core-monorepo/crates/arkhe-agi-lean-bridge", version = "0.1.0" }
 
