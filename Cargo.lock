@@ -363,7 +363,6 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-geometric-verifier",
  "arkhe-inference",
- "arkhe-mcp",
  "arkhe-orcid",
  "arkhe-prompt-detector",
  "arkhe-rsi",
@@ -1015,6 +1014,7 @@ dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
  "arkhe-prompt-detector",
+ "arkhe-safe-core",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -1150,6 +1150,7 @@ dependencies = [
 name = "arkhe-orcid"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
  "mockito",
  "reqwest 0.13.5",
  "serde",
