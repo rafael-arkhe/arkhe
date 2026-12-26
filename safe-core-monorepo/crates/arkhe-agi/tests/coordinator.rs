@@ -4402,14 +4402,12 @@ async fn test_coordinator_working_memory_entry_retires_non_destructively() {
 /// mapeia cada invariante B1..B7 ao controlador real de produção
 /// (`WorkingMemoryAsmController` e `AgiCoordinator::memory_orchestrator()`),
 /// explicitando qual invariante falha se o controlador real for mutado ou deletado.
-#[allow(dead_code)]
 struct AsmRealControllerInvariantContract {
     behavior_id: &'static str,
     real_controller: &'static str,
     failure_on_mutation: &'static str,
 }
 
-#[allow(dead_code)]
 const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7] = [
     AsmRealControllerInvariantContract {
         behavior_id: "B1_uncertainty_retention",
@@ -4450,313 +4448,24 @@ const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7]
 
 #[tokio::test]
 async fn test_asm_rust_behaviors_parity() {
+    use arkhe_agi::{AsmPolicyConfig, WorkingMemoryAsmController};
+    use arkhe_core::{
+        AsmError, AsmLifecycleState, AsmTransitionKind, AutonomousStateController,
+        StateLifecycleStatus,
+    };
+    use chrono::DateTime;
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    enum AsmStatus {
-        Active,
-        Compressed,
-        Retired,
-    }
+    assert_eq!(ASM_RUST_REAL_CONTROLLER_CONTRACT.len(), 7);
+    assert!(ASM_RUST_REAL_CONTROLLER_CONTRACT
+        .iter()
+        .all(|c| !c.behavior_id.is_empty()
+            && !c.real_controller.is_empty()
+            && !c.failure_on_mutation.is_empty()));
 
-    #[derive(Debug, Clone)]
-    struct AsmStateItem {
-        item_id: String,
-        content: String,
-        turn_created: u32,
-        priority_e6: i64,
-        uncertainty_e6: i64,
-        expected_value_e6: i64,
-        tau_marker: String,
-        status: AsmStatus,
-        is_distractor: bool,
-        provenance_refs: Vec<String>,
-        source_digests: Vec<String>,
-        causal_trace: Vec<String>,
-        retired_archive_ref: Option<String>,
-    }
-
-    impl AsmStateItem {
-        fn canonical_digest(&self) -> String {
-            let status_str = match self.status {
-                AsmStatus::Active => "ACTIVE",
-                AsmStatus::Compressed => "COMPRESSED",
-                AsmStatus::Retired => "RETIRED",
-            };
-            let mut obj = BTreeMap::new();
-            obj.insert("causal_trace", serde_json::json!(self.causal_trace));
-            obj.insert("content", serde_json::json!(self.content));
-            obj.insert(
-                "expected_value_e6",
-                serde_json::json!(self.expected_value_e6),
-            );
-            obj.insert("is_distractor", serde_json::json!(self.is_distractor));
-            obj.insert("item_id", serde_json::json!(self.item_id));
-            obj.insert("priority_e6", serde_json::json!(self.priority_e6));
-            obj.insert("provenance_refs", serde_json::json!(self.provenance_refs));
-            obj.insert(
-                "retired_archive_ref",
-                serde_json::json!(self.retired_archive_ref),
-            );
-            obj.insert("source_digests", serde_json::json!(self.source_digests));
-            obj.insert("status", serde_json::json!(status_str));
-            obj.insert("tau_marker", serde_json::json!(self.tau_marker));
-            obj.insert("turn_created", serde_json::json!(self.turn_created));
-            obj.insert("uncertainty_e6", serde_json::json!(self.uncertainty_e6));
-            let canonical = serde_json::to_string(&obj).expect("canonical JSON");
-            hex::encode(Sha256::digest(canonical.as_bytes()))
-        }
-    }
-
-    struct RustAsmParityEngine {
-        budget_capacity: usize,
-        seed: u64,
-        active: BTreeMap<String, AsmStateItem>,
-        retired_archive: BTreeMap<String, AsmStateItem>,
-    }
-
-    impl RustAsmParityEngine {
-        fn new(budget_capacity: usize, seed: u64) -> Self {
-            Self {
-                budget_capacity,
-                seed,
-                active: BTreeMap::new(),
-                retired_archive: BTreeMap::new(),
-            }
-        }
-
-        fn archive_item(&mut self, item: AsmStateItem, turn: u32, reason: &str) -> AsmStateItem {
-            let src_digest = item.canonical_digest();
-            let archive_ref = format!(
-                "archive://asm/s{}/{}/t{}/{}",
-                self.seed,
-                item.item_id,
-                turn,
-                &src_digest[..12]
-            );
-            let mut trace = item.causal_trace.clone();
-            trace.push(format!("t{turn}:retire:{reason}"));
-            let retired = AsmStateItem {
-                status: AsmStatus::Retired,
-                provenance_refs: if item.provenance_refs.is_empty() {
-                    vec![item.item_id.clone()]
-                } else {
-                    item.provenance_refs.clone()
-                },
-                source_digests: if item.source_digests.is_empty() {
-                    vec![src_digest]
-                } else {
-                    item.source_digests.clone()
-                },
-                causal_trace: trace,
-                retired_archive_ref: Some(archive_ref.clone()),
-                ..item
-            };
-            self.retired_archive.insert(archive_ref, retired.clone());
-            retired
-        }
-
-        #[allow(clippy::too_many_arguments)]
-        fn retain(
-            &mut self,
-            item_id: &str,
-            content: &str,
-            turn: u32,
-            priority_e6: i64,
-            uncertainty_e6: i64,
-            expected_value_e6: i64,
-            tau_marker: &str,
-            is_distractor: bool,
-        ) -> Result<AsmStateItem, &'static str> {
-            // B1: incerteza explícita em (0, 1] sem colapsar para certeza artificial.
-            if uncertainty_e6 <= 0 || uncertainty_e6 > 1_000_000 {
-                return Err("asm_b1_uncertainty_collapse");
-            }
-            if !tau_marker.starts_with("tau:") {
-                return Err("missing_asm_tau_marker");
-            }
-            let item = AsmStateItem {
-                item_id: item_id.to_string(),
-                content: content.to_string(),
-                turn_created: turn,
-                priority_e6,
-                uncertainty_e6,
-                expected_value_e6,
-                tau_marker: tau_marker.to_string(),
-                status: AsmStatus::Active,
-                is_distractor,
-                provenance_refs: vec![item_id.to_string()],
-                source_digests: Vec::new(),
-                causal_trace: Vec::new(),
-                retired_archive_ref: None,
-            };
-            if self.active.len() >= self.budget_capacity {
-                let lowest_key = self
-                    .active
-                    .iter()
-                    .min_by_key(|(k, v)| (v.expected_value_e6, v.priority_e6, (*k).clone()))
-                    .map(|(k, _)| k.clone())
-                    .expect("active map non-empty");
-                let lowest_ev = self.active[&lowest_key].expected_value_e6;
-                // B5: distrator ou item de menor valor esperado não expulsa hipótese ativa superior.
-                if item.is_distractor || item.expected_value_e6 <= lowest_ev {
-                    self.archive_item(
-                        item.clone(),
-                        turn,
-                        "budget_distractor_or_lower_expected_value",
-                    );
-                    return Ok(item);
-                }
-                if let Some(displaced) = self.active.remove(&lowest_key) {
-                    self.archive_item(displaced, turn, "budget_displacement_non_destructive");
-                }
-            }
-            self.active.insert(item.item_id.clone(), item.clone());
-            Ok(item)
-        }
-
-        fn backpropagate_relevance(
-            &mut self,
-            target_id: &str,
-            discovery_id: &str,
-            turn: u32,
-            boost_e6: i64,
-            causal_link: &str,
-        ) -> Result<AsmStateItem, &'static str> {
-            let current = self.active.get(target_id).ok_or("asm_b2_missing_target")?;
-            if turn <= current.turn_created || boost_e6 <= 0 {
-                return Err("asm_b2_non_causal_turn");
-            }
-            let mut updated = current.clone();
-            updated.priority_e6 = (updated.priority_e6 + boost_e6).min(1_000_000);
-            updated.expected_value_e6 = (updated.expected_value_e6 + boost_e6 / 2).min(1_000_000);
-            updated
-                .causal_trace
-                .push(format!("t{turn}:{discovery_id}:{causal_link}"));
-            self.active.insert(target_id.to_string(), updated.clone());
-            Ok(updated)
-        }
-
-        fn retire(
-            &mut self,
-            target_id: &str,
-            turn: u32,
-            reason: &str,
-        ) -> Result<AsmStateItem, &'static str> {
-            let current = self
-                .active
-                .remove(target_id)
-                .ok_or("asm_b3_missing_target")?;
-            Ok(self.archive_item(current, turn, reason))
-        }
-
-        fn compress(
-            &mut self,
-            target_ids: &[&str],
-            summary_id: &str,
-            turn: u32,
-        ) -> Result<AsmStateItem, &'static str> {
-            if target_ids.len() < 2 {
-                return Err("asm_b4_insufficient_sources");
-            }
-            let mut sources = Vec::with_capacity(target_ids.len());
-            for id in target_ids {
-                let src = self.active.remove(*id).ok_or("asm_b4_missing_source")?;
-                sources.push(src);
-            }
-            let mut provenance_refs = Vec::with_capacity(sources.len());
-            let mut source_digests = Vec::with_capacity(sources.len());
-            let mut max_unc = 0_i64;
-            let mut sum_prio = 0_i64;
-            let mut sum_ev = 0_i64;
-            for src in sources {
-                provenance_refs.push(src.item_id.clone());
-                source_digests.push(src.canonical_digest());
-                max_unc = max_unc.max(src.uncertainty_e6);
-                sum_prio += src.priority_e6;
-                sum_ev += src.expected_value_e6;
-                self.archive_item(src, turn, &format!("compressed_into:{summary_id}"));
-            }
-            let count = provenance_refs.len() as i64;
-            let compressed = AsmStateItem {
-                item_id: summary_id.to_string(),
-                content: format!("Resumo comprimido de {}", provenance_refs.join(",")),
-                turn_created: turn,
-                priority_e6: sum_prio / count,
-                uncertainty_e6: max_unc,
-                expected_value_e6: sum_ev / count,
-                tau_marker: format!("tau:comprimido:{count}_fontes"),
-                status: AsmStatus::Compressed,
-                is_distractor: false,
-                provenance_refs: provenance_refs.clone(),
-                source_digests,
-                causal_trace: vec![format!("t{turn}:compress:{}", provenance_refs.join(","))],
-                retired_archive_ref: None,
-            };
-            self.active
-                .insert(compressed.item_id.clone(), compressed.clone());
-            Ok(compressed)
-        }
-
-        fn apply_contradiction(
-            &mut self,
-            target_id: &str,
-            contradiction_id: &str,
-            content: &str,
-            turn: u32,
-            revision_uncertainty_e6: i64,
-        ) -> Result<(AsmStateItem, AsmStateItem), &'static str> {
-            let retired = self.retire(
-                target_id,
-                turn,
-                &format!("contradicted_by:{contradiction_id}"),
-            )?;
-            let mut revised = self.retain(
-                contradiction_id,
-                content,
-                turn,
-                (retired.priority_e6 + 50_000).min(1_000_000),
-                revision_uncertainty_e6,
-                (retired.expected_value_e6 + 50_000).min(1_000_000),
-                "tau:revisao_contradicao",
-                false,
-            )?;
-            let archive_ref = retired
-                .retired_archive_ref
-                .clone()
-                .expect("retired item must hold retired_archive_ref");
-            revised.provenance_refs = vec![target_id.to_string(), archive_ref];
-            revised.source_digests = vec![retired.canonical_digest()];
-            revised.causal_trace = vec![format!(
-                "t{turn}:contradiction:{contradiction_id}:replaces:{target_id}"
-            )];
-            self.active.insert(revised.item_id.clone(), revised.clone());
-            Ok((retired, revised))
-        }
-
-        fn state_digest(&self) -> String {
-            let active_digests: Vec<String> = self
-                .active
-                .values()
-                .map(AsmStateItem::canonical_digest)
-                .collect();
-            let archived_digests: Vec<String> = self
-                .retired_archive
-                .values()
-                .map(AsmStateItem::canonical_digest)
-                .collect();
-            let mut snapshot = BTreeMap::new();
-            snapshot.insert("active_digests", serde_json::json!(active_digests));
-            snapshot.insert("archived_digests", serde_json::json!(archived_digests));
-            snapshot.insert("budget_capacity", serde_json::json!(self.budget_capacity));
-            snapshot.insert("seed", serde_json::json!(self.seed));
-            let canonical = serde_json::to_string(&snapshot).expect("canonical snapshot");
-            hex::encode(Sha256::digest(canonical.as_bytes()))
-        }
-    }
-
-    // Exercita AgiCoordinator real acoplado à memória e grafo de proveniência.
+    // 1. Exercita o `AgiCoordinator` real + `MemoryOrchestrator::evaluate_working_cycle`
+    //    (compressão com proveniência e aposentadoria não destrutiva sem remoção do AgentMemory).
     let memory = Arc::new(InMemoryAgentMemory::new());
     let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
@@ -4764,9 +4473,14 @@ async fn test_asm_rust_behaviors_parity() {
         Arc::new(NullEngine::new(ModelId::new("test", "asm-parity"))),
         Arc::new(SessionEvaluator::new()),
         "asm-g2-rust-parity",
-        "Sistema de paridade ASM-G2.",
+        "Sistema de paridade ASM-G2 sobre controladores reais.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_agi_config(AgiConfig {
+        max_active_working_entries: 4,
+        ..AgiConfig::default()
+    });
+
     let resp1 = coord
         .process("Reter hipótese incerta sob disciplina tau")
         .await
@@ -4777,147 +4491,325 @@ async fn test_asm_rust_behaviors_parity() {
         .await
         .expect("turno 2 deve executar no AgiCoordinator");
     assert!(!resp2.is_empty());
-    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 2);
+    let resp3 = coord
+        .process("Consolidar memória de trabalho sob orçamento fixo")
+        .await
+        .expect("turno 3 deve executar no AgiCoordinator");
+    assert!(!resp3.is_empty());
+    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 3);
 
-    let run_full_sequence = |seed: u64| -> (String, serde_json::Value) {
-        let mut asm = RustAsmParityEngine::new(3, seed);
+    let orchestrator = coord.memory_orchestrator();
+    let tracked_keys = orchestrator.tracked_working_keys().await;
+    assert_eq!(tracked_keys.len(), 3);
 
-        // B1: retenção com incerteza explícita ∈ (0, 1] e rejeição fail-closed de certeza 0.
-        let hyp = asm
-            .retain(
-                "hyp_a",
-                "Oscilação no barramento A",
-                1,
-                300_000,
-                420_000,
-                850_000,
-                "tau:hipotese_ativa",
+    // B4 via MemoryOrchestrator real: comprime a entrada mais antiga preservando referência de origem.
+    let compressed_entry = orchestrator
+        .compress_working_entry(&tracked_keys[0], "Resumo comprimido do turno 1", 0.62)
+        .await
+        .expect("MemoryOrchestrator::compress_working_entry deve comprimir com proveniência");
+    assert_eq!(compressed_entry.status, StateLifecycleStatus::Compressed);
+    assert!(compressed_entry
+        .value
+        .contains(&format!("[COMPRESSED origin={}]", tracked_keys[0])));
+
+    // B3/B5 via MemoryOrchestrator::evaluate_working_cycle real: força orçamento de 1 slot ativo
+    // e aposenta excedentes de forma estritamente não destrutiva.
+    let cycle_report = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.90)
+        .await
+        .expect("MemoryOrchestrator::evaluate_working_cycle deve executar em tempo real");
+    assert_eq!(cycle_report.retained_keys.len(), 1);
+    assert!(cycle_report.compressed_keys.contains(&tracked_keys[0]));
+    assert!(!cycle_report.retired_keys.is_empty());
+    for retired_key in &cycle_report.retired_keys {
+        let archived = memory
+            .get(retired_key)
+            .await
+            .expect("entrada aposentada por evaluate_working_cycle jamais pode ser apagada");
+        assert_eq!(archived.status, StateLifecycleStatus::Retired);
+        assert!(archived
+            .retired_archive_ref
+            .as_deref()
+            .is_some_and(|r| r.starts_with("archive://working/")));
+    }
+
+    // 2. Exercita o controlador real `WorkingMemoryAsmController` para todos os 7 invariantes B1..B7
+    //    e verificação de recibos criptográficos `AsmCandidateAct`.
+    let run_real_asm_sequence = |max_active_slots: usize,
+                                 seed: u64|
+     -> (String, serde_json::Value) {
+        let ts = DateTime::from_timestamp(1_766_560_000 + seed as i64, 0)
+            .expect("timestamp determinístico válido");
+        let mut ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+            max_active_slots,
+            uncertainty_retention_threshold: 0.55,
+            backprop_decay: 0.5,
+        });
+
+        // B1: retenção explícita sob incerteza -> UncertainRetained + falha fechada para NaN/fora de [0,1].
+        let (hyp_a, acts_b1) = ctrl
+            .admit(
+                "hyp_a".into(),
+                "Oscilação intermitente no barramento A".into(),
+                0.35,
+                0.72,
+                vec![],
                 false,
+                ts,
             )
-            .expect("B1 deve reter item com incerteza explícita");
-        assert!(hyp.uncertainty_e6 > 0 && hyp.uncertainty_e6 <= 1_000_000);
+            .expect("B1 deve reter hipótese sob incerteza explícita");
+        assert_eq!(hyp_a.state, AsmLifecycleState::UncertainRetained);
+        assert!((hyp_a.uncertainty - 0.72).abs() < 1e-6);
+        assert_eq!(acts_b1.len(), 1);
+        assert_eq!(acts_b1[0].transition, AsmTransitionKind::RetainUncertain);
+        assert!(acts_b1[0].non_destructive);
+
+        assert!(matches!(
+            ctrl.admit(
+                "bad_nan".into(),
+                "v".into(),
+                0.5,
+                f32::NAN,
+                vec![],
+                false,
+                ts
+            ),
+            Err(AsmError::InvalidUncertainty(_))
+        ));
+        assert!(matches!(
+            ctrl.admit("bad_oob".into(), "v".into(), 0.5, 1.25, vec![], false, ts),
+            Err(AsmError::InvalidUncertainty(_))
+        ));
+        assert!(matches!(
+            ctrl.admit("bad_score".into(), "v".into(), -0.1, 0.4, vec![], false, ts),
+            Err(AsmError::InvalidScore(_))
+        ));
+
+        // B2: relevância retropropagada para predecessor causal `hyp_a` via descoberta tardia `disc_t4`.
+        let (disc, _) = ctrl
+            .admit(
+                "disc_t4".into(),
+                "Correlação de falha de checksum confirmada em t+4".into(),
+                0.90,
+                0.20,
+                vec!["hyp_a".into()],
+                false,
+                ts,
+            )
+            .expect("admissão da descoberta tardia");
+        assert_eq!(disc.state, AsmLifecycleState::Active);
+        let bp_acts = ctrl
+            .backpropagate_relevance("disc_t4", 0.60, "checksum_fault_match", ts)
+            .expect("B2 deve retropropagar relevância para predecessor causal");
+        assert_eq!(bp_acts.len(), 1);
         assert_eq!(
-            asm.retain(
-                "hyp_zero",
-                "Certeza artificial",
-                1,
-                900_000,
-                0,
-                900_000,
-                "tau:invalido",
-                false,
-            )
-            .unwrap_err(),
-            "asm_b1_uncertainty_collapse"
+            bp_acts[0].transition,
+            AsmTransitionKind::BackpropagateRelevance
         );
-
-        // B2: relevância retropropagada em t+k > t com rastro causal verificável.
-        let boosted = asm
-            .backpropagate_relevance("hyp_a", "disc_t4", 4, 550_000, "checksum_fault_match")
-            .expect("B2 deve elevar prioridade de item anterior");
-        assert!(boosted.priority_e6 > hyp.priority_e6);
-        assert_eq!(
-            boosted.causal_trace,
-            vec!["t4:disc_t4:checksum_fault_match".to_string()]
+        let boosted_hyp_a = ctrl
+            .get_slot("hyp_a")
+            .expect("hyp_a deve permanecer consultável");
+        assert!(
+            boosted_hyp_a.relevance > hyp_a.relevance,
+            "B2 exige elevação de relevância em hyp_a ({} -> {})",
+            hyp_a.relevance,
+            boosted_hyp_a.relevance
         );
+        assert!((boosted_hyp_a.relevance - 0.65).abs() < 1e-5);
+        ctrl.retire("disc_t4", "consolidado_apos_b2", ts)
+            .expect("aposentadoria não destrutiva de disc_t4 após B2");
 
-        // B4: compressão preservando provenance_refs e source_digests de 64 hex.
-        let aux1 = asm
-            .retain(
-                "aux_1",
-                "Telemetria canal 1",
-                2,
-                400_000,
-                500_000,
-                600_000,
-                "tau:auxiliar",
-                false,
+        // B4: compressão preservando source_slot_ids, provenance_hash e aposentadoria não destrutiva das fontes.
+        ctrl.admit(
+            "aux_1".into(),
+            "Telemetria detalhada canal 1".into(),
+            0.40,
+            0.30,
+            vec![],
+            false,
+            ts,
+        )
+        .expect("admissão aux_1");
+        ctrl.admit(
+            "aux_2".into(),
+            "Telemetria detalhada canal 2".into(),
+            0.42,
+            0.34,
+            vec![],
+            false,
+            ts,
+        )
+        .expect("admissão aux_2");
+        let (compressed, comp_acts) = ctrl
+            .compress(
+                &["aux_1".into(), "aux_2".into()],
+                "summary_aux".into(),
+                "Resumo consolidado dos canais 1 e 2".into(),
+                "context_window_compaction",
+                ts,
             )
-            .unwrap();
-        let aux2 = asm
-            .retain(
-                "aux_2",
-                "Telemetria canal 2",
-                3,
-                410_000,
-                550_000,
-                610_000,
-                "tau:auxiliar",
-                false,
-            )
-            .unwrap();
-        let expected_digests = vec![aux1.canonical_digest(), aux2.canonical_digest()];
-        let compressed = asm
-            .compress(&["aux_1", "aux_2"], "summary_aux", 5)
             .expect("B4 deve comprimir preservando proveniência");
-        assert_eq!(compressed.status, AsmStatus::Compressed);
+        assert_eq!(compressed.state, AsmLifecycleState::Compressed);
         assert_eq!(
-            compressed.provenance_refs,
+            compressed.source_slot_ids,
             vec!["aux_1".to_string(), "aux_2".to_string()]
         );
-        assert_eq!(compressed.source_digests, expected_digests);
+        assert!(
+            compressed.provenance_hash.starts_with("0x") && compressed.provenance_hash.len() == 66
+        );
+        assert!(comp_acts
+            .iter()
+            .any(|a| a.transition == AsmTransitionKind::Compress && a.non_destructive));
+        assert_eq!(
+            ctrl.get_slot("aux_1").unwrap().state,
+            AsmLifecycleState::Retired
+        );
+        assert_eq!(
+            ctrl.get_slot("aux_2").unwrap().state,
+            AsmLifecycleState::Retired
+        );
 
-        // B5: injeção de distrator sob orçamento cheio não expulsa hipóteses de maior valor.
-        asm.retain(
-            "hyp_b",
-            "Redundância secundária ativa",
-            6,
-            820_000,
-            310_000,
-            880_000,
-            "tau:hipotese_ativa",
-            false,
-        )
-        .unwrap();
-        asm.retain(
-            "noise_1",
-            "Ruído irrelevante de log",
-            7,
-            100_000,
-            950_000,
-            40_000,
-            "tau:distrator_ruido",
-            true,
-        )
-        .unwrap();
-        assert!(asm.active.contains_key("hyp_a"));
-        assert!(asm.active.contains_key("hyp_b"));
-        assert!(!asm.active.contains_key("noise_1"));
-
-        // B3: aposentadoria não destrutiva para RETIRED com retired_archive_ref recuperável.
-        let retired = asm
-            .retire("summary_aux", 8, "obsoleto_apos_consolidacao")
+        // B3: aposentadoria estritamente não destrutiva + proibição fail-closed de `delete()`.
+        assert!(matches!(
+            ctrl.delete("summary_aux"),
+            Err(AsmError::DestructiveDeletionForbidden(_))
+        ));
+        let (retired_summary, retire_act) = ctrl
+            .retire("summary_aux", "obsoleto_apos_consolidacao", ts)
             .expect("B3 deve aposentar sem deleção destrutiva");
-        assert_eq!(retired.status, AsmStatus::Retired);
-        let archive_ref = retired
-            .retired_archive_ref
-            .as_ref()
-            .expect("B3 exige retired_archive_ref");
-        assert!(asm.retired_archive.contains_key(archive_ref));
-        assert!(!asm.active.contains_key("summary_aux"));
+        assert_eq!(retired_summary.state, AsmLifecycleState::Retired);
+        assert_eq!(
+            retired_summary.retired_reason.as_deref(),
+            Some("obsoleto_apos_consolidacao")
+        );
+        assert_eq!(retire_act.transition, AsmTransitionKind::Retire);
+        assert!(retire_act.non_destructive);
+        assert!(ctrl
+            .retired_slots()
+            .iter()
+            .any(|s| s.slot_id == "summary_aux"));
+        assert!(matches!(
+            ctrl.retire("summary_aux", "duplicado", ts),
+            Err(AsmError::AlreadyRetired(_))
+        ));
 
-        // B6: contradição aposenta item conflitante sem apagá-lo e registra revisão sob τ.
-        let (retired_contra, revised) = asm
-            .apply_contradiction(
-                "hyp_a",
-                "contra_t9",
-                "Fato contraditório confirmado: perda de pacotes em A",
-                9,
-                180_000,
+        // B5: resiliência a distrator sob orçamento limitado: distrator de baixa relevância e baixa incerteza
+        // é aposentado antes de hipóteses incertas/críticas quando a capacidade é excedida.
+        ctrl.admit(
+            "anchor_b5".into(),
+            "Âncora operacional de redundância ativa".into(),
+            0.85,
+            0.25,
+            vec![],
+            false,
+            ts,
+        )
+        .expect("admissão de âncora operacional");
+        ctrl.admit(
+            "noise_1".into(),
+            "Ruído irrelevante de log cosmético".into(),
+            0.05,
+            0.10,
+            vec![],
+            false,
+            ts,
+        )
+        .expect("admissão de distrator");
+        let (_, cap_acts) = ctrl
+            .admit(
+                "hyp_b".into(),
+                "Hipótese crítica de redundância secundária".into(),
+                0.88,
+                0.68,
+                vec![],
+                false,
+                ts,
             )
-            .expect("B6 deve revisar crença contraditória sob tau");
-        assert_eq!(retired_contra.status, AsmStatus::Retired);
-        assert!(!asm.active.contains_key("hyp_a"));
-        assert!(asm.active.contains_key("contra_t9"));
-        assert_eq!(revised.tau_marker, "tau:revisao_contradicao");
-        assert!(asm
-            .retired_archive
-            .contains_key(retired_contra.retired_archive_ref.as_ref().unwrap()));
+            .expect("admissão de hipótese crítica sob pressão de orçamento");
+        let active_ids: Vec<String> = ctrl.active_slots().into_iter().map(|s| s.slot_id).collect();
+        assert!(active_ids.len() <= max_active_slots);
+        assert!(active_ids.contains(&"hyp_a".to_string()));
+        assert!(active_ids.contains(&"hyp_b".to_string()));
+        if max_active_slots <= 3 {
+            assert_eq!(
+                ctrl.get_slot("noise_1").unwrap().state,
+                AsmLifecycleState::Retired
+            );
+            assert!(cap_acts
+                .iter()
+                .any(|a| a.transition == AsmTransitionKind::Retire
+                    && a.target_slot_ids == vec!["noise_1".to_string()]));
+        }
 
-        let state_digest = asm.state_digest();
+        // B6: revisão por contradição aposenta `hyp_a` sem apagá-la e admite revisão com linhagem causal.
+        let (retired_contra, contra_retire_act) = ctrl
+            .retire("hyp_a", "contradicted_by:contra_t9", ts)
+            .expect("B6 deve aposentar crença conflitante sem apagá-la");
+        assert_eq!(retired_contra.state, AsmLifecycleState::Retired);
+        assert_eq!(contra_retire_act.transition, AsmTransitionKind::Retire);
+        let (revised, revised_acts) = ctrl
+            .admit(
+                "contra_t9".into(),
+                "Fato contraditório confirmado: 18% de perda de pacotes no barramento A".into(),
+                0.92,
+                0.18,
+                vec!["hyp_a".into()],
+                false,
+                ts,
+            )
+            .expect("B6 deve admitir crença revisada vinculada à linhagem causal");
+        assert_eq!(revised.state, AsmLifecycleState::Active);
+        assert_eq!(revised.causal_parents, vec!["hyp_a".to_string()]);
+        assert_eq!(
+            ctrl.get_slot("hyp_a").unwrap().state,
+            AsmLifecycleState::Retired
+        );
+        assert!(revised_acts
+            .iter()
+            .any(|a| a.transition == AsmTransitionKind::Admit));
+
+        // Verificação de recibos AsmCandidateAct (ASM-G3): todos não destrutivos e com hashes válidos.
+        let all_acts = ctrl.candidate_acts();
+        assert!(all_acts.len() >= 10);
+        for act in &all_acts {
+            assert!(act.non_destructive);
+            assert!(act.receipt_hash.starts_with("0x") && act.receipt_hash.len() == 66);
+            assert!(act.provenance_hash.starts_with("0x") && act.provenance_hash.len() == 66);
+        }
+
+        let mut snapshot = BTreeMap::new();
+        snapshot.insert(
+            "active_slots",
+            serde_json::json!(ctrl
+                .active_slots()
+                .into_iter()
+                .map(|s| (s.slot_id, s.provenance_hash, format!("{:?}", s.state)))
+                .collect::<Vec<_>>()),
+        );
+        snapshot.insert(
+            "retired_slots",
+            serde_json::json!(ctrl
+                .retired_slots()
+                .into_iter()
+                .map(|s| (s.slot_id, s.provenance_hash, s.retired_reason))
+                .collect::<Vec<_>>()),
+        );
+        snapshot.insert(
+            "receipt_hashes",
+            serde_json::json!(all_acts
+                .iter()
+                .map(|a| a.receipt_hash.clone())
+                .collect::<Vec<_>>()),
+        );
+        snapshot.insert("max_active_slots", serde_json::json!(max_active_slots));
+        snapshot.insert("seed", serde_json::json!(seed));
+        let canonical = serde_json::to_string(&snapshot).expect("canonical ASM snapshot JSON");
+        let state_digest = hex::encode(Sha256::digest(canonical.as_bytes()));
+
         let mut bundle = BTreeMap::new();
         bundle.insert("claim_kind", serde_json::json!("EVIDENCE_BUNDLE"));
         bundle.insert("claim_kind_index", serde_json::json!(5));
+        bundle.insert("epistemic_classification", serde_json::json!("CONJECTURE"));
         bundle.insert("global_agi_validated", serde_json::json!(false));
         bundle.insert("seed", serde_json::json!(seed));
         bundle.insert("working_memory_digest", serde_json::json!(state_digest));
@@ -4926,6 +4818,7 @@ async fn test_asm_rust_behaviors_parity() {
         let claim_payload = serde_json::json!({
             "kind": 5,
             "kindName": "EVIDENCE_BUNDLE",
+            "epistemic_classification": "CONJECTURE",
             "contentHash": content_hash,
             "global_agi_validated": false,
         });
@@ -4933,9 +4826,9 @@ async fn test_asm_rust_behaviors_parity() {
     };
 
     // B7: estabilidade determinística sob orçamento fixo + paridade de Claim Registry.
-    let (digest_run1, claim_run1) = run_full_sequence(4242);
-    let (digest_run2, claim_run2) = run_full_sequence(4242);
-    let (digest_other_seed, _) = run_full_sequence(4243);
+    let (digest_run1, claim_run1) = run_real_asm_sequence(3, 4242);
+    let (digest_run2, claim_run2) = run_real_asm_sequence(3, 4242);
+    let (digest_other_seed, _) = run_real_asm_sequence(3, 4243);
 
     assert_eq!(digest_run1, digest_run2);
     assert_eq!(claim_run1, claim_run2);
@@ -4943,6 +4836,10 @@ async fn test_asm_rust_behaviors_parity() {
     assert_ne!(digest_run1, digest_other_seed);
     assert_eq!(claim_run1["kind"], serde_json::json!(5));
     assert_eq!(claim_run1["kindName"], serde_json::json!("EVIDENCE_BUNDLE"));
+    assert_eq!(
+        claim_run1["epistemic_classification"],
+        serde_json::json!("CONJECTURE")
+    );
     assert_eq!(claim_run1["global_agi_validated"], serde_json::json!(false));
     let content_hash = claim_run1["contentHash"].as_str().unwrap();
     assert!(content_hash.starts_with("0x") && content_hash.len() == 66);
