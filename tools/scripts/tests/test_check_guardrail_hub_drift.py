@@ -1449,6 +1449,308 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                     f"--repos={invalid_repos!r} must fail closed",
                 )
 
+    def test_sync_local_updates_uses_and_ref_input_deterministically_and_passes_audit(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(hub / ".github" / "workflows" / "reusable-dora-metrics.yml", "name: DORA v1\n")
+            _write(hub / "scripts" / "dora_metrics.py", "# v1\n")
+            _write(hub / ".github" / "workflows" / "reusable-ptbr-guard.yml", "name: ptbr v1\n")
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial hub")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "scripts" / "dora_metrics.py", "# v2\n")
+            _git(hub, "add", "scripts/dora_metrics.py")
+            _git(hub, "commit", "-m", "update dora script")
+            latest_dora_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v2\n")
+            _git(hub, "add", "tools/scripts/ptbr_guard.py")
+            _git(hub, "commit", "-m", "update ptbr script")
+            latest_ptbr_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "README.md", "unrelated\n")
+            _git(hub, "add", "README.md")
+            _git(hub, "commit", "-m", "unrelated head commit")
+            head_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-sat-a", "rafael-arkhe/repo-sat-b"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/dora-metrics.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+                        ),
+                        "ref_input": "hub_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-dora-metrics.yml",
+                            "scripts/dora_metrics.py",
+                        ],
+                    },
+                    {
+                        "workflow_path": ".github/workflows/ptbr-governance.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                        ),
+                        "ref_input": "glossary_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-ptbr-guard.yml",
+                            "tools/scripts/ptbr_guard.py",
+                        ],
+                    },
+                ],
+            )
+
+            dora_original = (
+                "name: DORA Metrics\n"
+                "jobs:\n"
+                "  dora-metrics:\n"
+                "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                f"reusable-dora-metrics.yml@{older_sha} # main\n"
+                "    with:\n"
+                "      repositories: rafael-arkhe/repo-sat-a\n"
+                f"      hub_ref: {older_sha}\n"
+            )
+            ptbr_original = (
+                "name: pt-BR Governance\n"
+                "jobs:\n"
+                "  ptbr-guard:\n"
+                "    uses: 'rafael-arkhe/arkhe/.github/workflows/"
+                f"reusable-ptbr-guard.yml@{older_sha}' # pinned\n"
+                "    with:\n"
+                f'      glossary_ref: "{older_sha}" # ref\n'
+            )
+
+            sat_a_dora = ws / "repo-sat-a" / ".github" / "workflows" / "dora-metrics.yml"
+            sat_a_ptbr = ws / "repo-sat-a" / ".github" / "workflows" / "ptbr-governance.yml"
+            sat_b_dora = ws / "repo-sat-b" / ".github" / "workflows" / "dora-metrics.yml"
+            sat_b_ptbr = ws / "repo-sat-b" / ".github" / "workflows" / "ptbr-governance.yml"
+            _write(sat_a_dora, dora_original)
+            _write(sat_a_ptbr, ptbr_original)
+            _write(sat_b_dora, dora_original)
+            _write(sat_b_ptbr, _ptbr_workflow_text(head_sha, glossary_ref=head_sha))
+
+            # Default run without --sync-local must fail closed and never mutate local files.
+            rc_before = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-a",
+                ]
+            )
+            self.assertEqual(rc_before, 1)
+            self.assertEqual(sat_a_dora.read_text(encoding="utf-8"), dora_original)
+            self.assertEqual(sat_a_ptbr.read_text(encoding="utf-8"), ptbr_original)
+
+            # Opt-in --sync-local updates only selected repo and passes audit with RC=0.
+            report_sync = ws / "report-sync.json"
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-a",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_sync),
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            sync_data = json.loads(report_sync.read_text(encoding="utf-8"))
+            self.assertEqual(sync_data["violation_count"], 0)
+            self.assertEqual(len(sync_data["synced_files"]), 2)
+
+            dora_synced = sat_a_dora.read_text(encoding="utf-8")
+            self.assertIn(f"reusable-dora-metrics.yml@{latest_dora_sha} # main", dora_synced)
+            self.assertIn(f"hub_ref: {latest_dora_sha}", dora_synced)
+            self.assertNotIn(older_sha, dora_synced)
+
+            ptbr_synced = sat_a_ptbr.read_text(encoding="utf-8")
+            self.assertIn(f"reusable-ptbr-guard.yml@{latest_ptbr_sha}' # pinned", ptbr_synced)
+            self.assertIn(f'glossary_ref: "{latest_ptbr_sha}" # ref', ptbr_synced)
+            self.assertNotIn(older_sha, ptbr_synced)
+
+            # Unselected repo-sat-b must remain untouched.
+            self.assertEqual(sat_b_dora.read_text(encoding="utf-8"), dora_original)
+
+            # Subsequent read-only audit on repo-sat-a must pass with RC=0.
+            rc_after = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-a",
+                ]
+            )
+            self.assertEqual(rc_after, 0)
+
+            # Second --sync-local run must be idempotent (no files rewritten).
+            report_idem = ws / "report-idem.json"
+            rc_idem = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-a",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_idem),
+                ]
+            )
+            self.assertEqual(rc_idem, 0)
+            idem_data = json.loads(report_idem.read_text(encoding="utf-8"))
+            self.assertEqual(idem_data["synced_files"], [])
+            self.assertEqual(sat_a_dora.read_text(encoding="utf-8"), dora_synced)
+            self.assertEqual(sat_a_ptbr.read_text(encoding="utf-8"), ptbr_synced)
+
+            # Syncing repo-sat-b must update stale dora-metrics.yml without downgrading
+            # ptbr-governance.yml (already aligned at newer head_sha with 0 hub-path lag).
+            report_sat_b = ws / "report-sat-b.json"
+            rc_sat_b = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "rafael-arkhe/repo-sat-b",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_sat_b),
+                ]
+            )
+            self.assertEqual(rc_sat_b, 0)
+            sat_b_data = json.loads(report_sat_b.read_text(encoding="utf-8"))
+            self.assertEqual(
+                sat_b_data["synced_files"],
+                [
+                    {
+                        "repo": "rafael-arkhe/repo-sat-b",
+                        "file": ".github/workflows/dora-metrics.yml",
+                        "target_sha": latest_dora_sha,
+                    }
+                ],
+            )
+            self.assertIn(head_sha, sat_b_ptbr.read_text(encoding="utf-8"))
+
+    def test_sync_local_fails_closed_on_github_source_and_preserves_parity_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            older_sha, head_sha = _init_hub_repo(hub)
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(manifest, ["rafael-arkhe/repo-parity"])
+
+            # --sync-local with --source github must fail closed immediately without network calls.
+            with mock.patch.object(
+                drift,
+                "_fetch_workflow_github",
+                side_effect=AssertionError("must not call GitHub API when --sync-local is set"),
+            ):
+                rc_github = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "github",
+                        "--sync-local",
+                    ]
+                )
+            self.assertEqual(rc_github, 1)
+
+            # --sync-local updates SHA pins but still fails closed on validate_ci_parity: false.
+            wf_path = ws / "repo-parity" / ".github" / "workflows" / "guardrail-audit.yml"
+            _write(
+                wf_path,
+                _workflow_text(older_sha, hub_ref=older_sha, validate_ci_parity="false"),
+            )
+            report_out = ws / "report-parity.json"
+            rc_parity = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc_parity, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["violation_count"], 1)
+            self.assertEqual(report["findings"][0]["category"], "parity-disabled")
+            self.assertIn(head_sha, wf_path.read_text(encoding="utf-8"))
+
+            # sync_workflow_text rejects non-40-char SHA and leaves unrelated workflows untouched.
+            with self.assertRaises(ValueError):
+                drift.sync_workflow_text(
+                    _workflow_text(older_sha, hub_ref=older_sha),
+                    "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+                    "main",
+                )
+            unrelated = (
+                "jobs:\n  other:\n    uses: actions/checkout@v4\n    with:\n      hub_ref: old\n"
+            )
+            updated, changed = drift.sync_workflow_text(
+                unrelated,
+                "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+                head_sha,
+            )
+            self.assertFalse(changed)
+            self.assertEqual(updated, unrelated)
+
 
 if __name__ == "__main__":
     unittest.main()
