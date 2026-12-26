@@ -462,6 +462,93 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     assert_eq!(infra_hits.load(Ordering::SeqCst), 1);
 }
 
+#[test]
+fn open_weight_bundle_single_source_of_truth() {
+    use arkhe_inference::{
+        verify_open_weight_bundle_on_load, AgencyThreshold as InferenceAgencyThreshold,
+        AllowedInterface, AttestedEvidentiaryAnchoring, BackendType, InferenceError,
+        ModelCapabilities, ModelEntry, ModelId, ModelLicense, ModelRegistry, OpenWeightBundleSpec,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir deve ser criado");
+    let weights_path = dir.path().join("daemon-open-weight.gguf");
+    let payload = b"arkhe-daemon-ow-g1-bundle-weights";
+    std::fs::write(&weights_path, payload).expect("gravar pesos");
+    let expected_hash =
+        "4bc09d0eaf39d4656a4a12b2521ddb06f80b5624b68a699c4186d63d78663dc8".to_string();
+
+    let mut reg = ModelRegistry::new();
+    let model_id = ModelId::new("llama", "3-8b-ow-g1");
+
+    // 1. Modelo open-weight local sem OpenWeightBundleSpec falha fechado em register() e register_validated().
+    let missing_bundle = ModelEntry {
+        id: model_id.clone(),
+        backend: BackendType::MistralRs,
+        capabilities: ModelCapabilities::default(),
+        license: ModelLicense {
+            name: "Apache-2.0".into(),
+            commercial_use: true,
+        },
+        path: Some(weights_path.to_string_lossy().into_owned()),
+        open_weight_bundle: None,
+    };
+    assert!(matches!(
+        reg.register(missing_bundle.clone()),
+        Err(InferenceError::IntegrityViolation(_))
+    ));
+    assert!(matches!(
+        reg.register_validated(missing_bundle),
+        Err(InferenceError::IntegrityViolation(_))
+    ));
+
+    // 2. Bundle AdvisoryOnly com capabilities.tools = true falha fechado (sem campos paralelos divergentes).
+    let advisory_bundle = OpenWeightBundleSpec {
+        provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+        integrity_hash: expected_hash.clone(),
+        allowed_interface: AllowedInterface::AdvisoryOnly,
+    };
+    let mut tools_entry = ModelEntry {
+        id: model_id.clone(),
+        backend: BackendType::MistralRs,
+        capabilities: ModelCapabilities {
+            tools: true,
+            ..ModelCapabilities::default()
+        },
+        license: ModelLicense {
+            name: "Apache-2.0".into(),
+            commercial_use: true,
+        },
+        path: Some(weights_path.to_string_lossy().into_owned()),
+        open_weight_bundle: Some(advisory_bundle.clone()),
+    };
+    assert!(matches!(
+        reg.register_validated(tools_entry.clone()),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+
+    // 3. Registro válido (AdvisoryOnly, tools=false) e verificação única de carregamento em disco.
+    tools_entry.capabilities.tools = false;
+    reg.register_validated(tools_entry)
+        .expect("bundle OW-G1 único válido deve registrar");
+    verify_open_weight_bundle_on_load(&weights_path, Some(&advisory_bundle), false)
+        .expect("carregamento de bundle íntegro deve suceder");
+    assert!(matches!(
+        verify_open_weight_bundle_on_load(&weights_path, Some(&advisory_bundle), true),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+
+    // 4. Mesmo com cotação TEE válida, AdvisoryOnly bloqueia efeito executável no consumidor.
+    let tee = AttestedEvidentiaryAnchoring {
+        tee_quote: "SGX:quote-enclave-arkhe-0123456789abcdef".into(),
+        weights_integrity_hash: expected_hash,
+        evidence_digest: VALID_SHA256.into(),
+    };
+    assert!(matches!(
+        reg.authorize_interface_effect(&model_id, InferenceAgencyThreshold::Executable, Some(&tee)),
+        Err(InferenceError::InterfaceContainmentViolation(_))
+    ));
+}
+
 #[tokio::test]
 async fn execution_stage_denies_infrastructural_tool_when_origin_missing_and_propagates_verified_tee_origin(
 ) {
