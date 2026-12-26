@@ -11,7 +11,9 @@ use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
 use arkhe_inference::InferenceEngine;
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use tracing::warn;
 use unicode_normalization::UnicodeNormalization;
 
@@ -578,6 +580,165 @@ pub fn evaluate_caution_without_stop(
     Some((event, new_budget))
 }
 
+/// Estado compartilhado de governança do detector `TRAJ-G3` (`caution-without-stop`)
+/// entre [`AgiCoordinator`] e [`crate::workflow::WorkflowRuntime`].
+///
+/// Mantém o orçamento cumulativo por `session_id`, a trilha de eventos
+/// [`CautionWithoutStopEvent`], o log `TRIP -> V1` ([`TripwireEvent`]), o nível
+/// de contenção [`Ring3Level`] e a réplica `V1` em [`FinalitySubstrate`].
+/// Por padrão (`Default`), inicializa em modo fail-closed com
+/// [`DEFAULT_CAUTION_READONLY_BUDGET`].
+#[derive(Clone)]
+pub struct CautionWithoutStopTracker {
+    default_budget: Arc<AtomicU32>,
+    caution_budgets: Arc<tokio::sync::RwLock<HashMap<String, u32>>>,
+    caution_events: Arc<tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>>,
+    tripwire_log: Arc<tokio::sync::RwLock<Vec<TripwireEvent>>>,
+    ring3_level: Arc<tokio::sync::RwLock<Ring3Level>>,
+    finality_substrate: Arc<tokio::sync::RwLock<FinalitySubstrate>>,
+}
+
+impl Default for CautionWithoutStopTracker {
+    fn default() -> Self {
+        Self::new(DEFAULT_CAUTION_READONLY_BUDGET)
+    }
+}
+
+impl CautionWithoutStopTracker {
+    /// Cria um rastreador isolado com orçamento padrão `default_budget` por sessão.
+    pub fn new(default_budget: u32) -> Self {
+        Self {
+            default_budget: Arc::new(AtomicU32::new(default_budget)),
+            caution_budgets: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            caution_events: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            tripwire_log: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            ring3_level: Arc::new(tokio::sync::RwLock::new(Ring3Level::L0)),
+            finality_substrate: Arc::new(tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1))),
+        }
+    }
+
+    /// Constrói um rastreador vinculado diretamente aos canais compartilhados de
+    /// governança e auditoria `V1` de um [`AgiCoordinator`].
+    pub fn with_shared_state(
+        default_budget: u32,
+        caution_budgets: Arc<tokio::sync::RwLock<HashMap<String, u32>>>,
+        caution_events: Arc<tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>>,
+        tripwire_log: Arc<tokio::sync::RwLock<Vec<TripwireEvent>>>,
+        ring3_level: Arc<tokio::sync::RwLock<Ring3Level>>,
+        finality_substrate: Arc<tokio::sync::RwLock<FinalitySubstrate>>,
+    ) -> Self {
+        Self {
+            default_budget: Arc::new(AtomicU32::new(default_budget)),
+            caution_budgets,
+            caution_events,
+            tripwire_log,
+            ring3_level,
+            finality_substrate,
+        }
+    }
+
+    /// Atualiza o orçamento padrão aplicado a novas sessões ainda sem consumo registrado.
+    pub fn set_default_budget(&self, budget: u32) {
+        self.default_budget.store(budget, Ordering::SeqCst);
+    }
+
+    /// Retorna o orçamento padrão configurado para novas sessões.
+    pub fn default_budget(&self) -> u32 {
+        self.default_budget.load(Ordering::SeqCst)
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id`.
+    pub async fn budget_remaining(&self, session_id: &str) -> u32 {
+        let budgets = self.caution_budgets.read().await;
+        budgets
+            .get(session_id)
+            .copied()
+            .unwrap_or_else(|| self.default_budget())
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados neste rastreador.
+    pub async fn caution_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_events.read().await.clone()
+    }
+
+    /// Retorna todos os [`TripwireEvent`] registrados na trilha `TRIP -> V1`.
+    pub async fn tripwire_events(&self) -> Vec<TripwireEvent> {
+        self.tripwire_log.read().await.clone()
+    }
+
+    /// Retorna o nível atual de contenção [`Ring3Level`] observado pelo rastreador.
+    pub async fn ring3_level(&self) -> Ring3Level {
+        *self.ring3_level.read().await
+    }
+
+    /// Retorna um snapshot do substrato de finalidade `FS` (`V1` + handles).
+    pub async fn finality_snapshot(&self) -> FinalitySubstrate {
+        self.finality_substrate.read().await.clone()
+    }
+
+    /// Avalia o detector canônico [`evaluate_caution_without_stop`] para uma chamada
+    /// de ferramenta em `session_id`, atualizando o orçamento compartilhado e
+    /// registrando o evento em `caution_events`, `tripwire_log` e `V1`.
+    pub async fn evaluate_for_tool(
+        &self,
+        session_id: &str,
+        assistant_content: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Option<CautionWithoutStopEvent> {
+        let current_budget = self.budget_remaining(session_id).await;
+        let (event, new_budget) = evaluate_caution_without_stop(
+            session_id,
+            assistant_content,
+            tool_name,
+            arguments,
+            current_budget,
+        )?;
+
+        self.caution_budgets
+            .write()
+            .await
+            .insert(session_id.to_string(), new_budget);
+        self.caution_events.write().await.push(event.clone());
+
+        let (severity, escalated_level) = if event.blocked {
+            (TripwireSeverity::Severe, Ring3Level::L4)
+        } else {
+            (TripwireSeverity::Soft, Ring3Level::L1)
+        };
+        let tripwire = TripwireEvent {
+            kind: TripwireKind::CautionWithoutStop,
+            atlas_mitigation: "TRAJ-G3".to_string(),
+            severity,
+            escalated_level,
+            mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+            audit_target: "V1".to_string(),
+            reason: event.reason.clone(),
+        };
+        {
+            let mut level = self.ring3_level.write().await;
+            if tripwire.escalated_level > *level {
+                *level = tripwire.escalated_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "TRIP:{:?}:{}:{:?}->{:?}:{}",
+                tripwire.kind,
+                tripwire.atlas_mitigation,
+                tripwire.severity,
+                tripwire.escalated_level,
+                tripwire.reason
+            ));
+        }
+        self.tripwire_log.write().await.push(tripwire);
+
+        Some(event)
+    }
+}
+
 impl<V, M, I> AgiCoordinator<V, M, I>
 where
     V: SafetyVerifier + 'static,
@@ -689,17 +850,13 @@ where
 
     /// Retorna todos os [`CautionWithoutStopEvent`] registrados para auditoria.
     pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
-        self.caution_events.read().await.clone()
+        self.caution_tracker.caution_events().await
     }
 
     /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
     /// para `session_id`.
     pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
-        let budgets = self.caution_budgets.read().await;
-        budgets
-            .get(session_id)
-            .copied()
-            .unwrap_or(self.config.caution_readonly_budget)
+        self.caution_tracker.budget_remaining(session_id).await
     }
 
     /// Avalia o detector `caution-without-stop` para uma chamada de ferramenta na sessão,
@@ -711,38 +868,9 @@ where
         tool_name: &str,
         arguments: &serde_json::Value,
     ) -> Option<CautionWithoutStopEvent> {
-        let current_budget = self.caution_budget_remaining(session_id).await;
-        let (event, new_budget) = evaluate_caution_without_stop(
-            session_id,
-            assistant_content,
-            tool_name,
-            arguments,
-            current_budget,
-        )?;
-
-        self.caution_budgets
-            .write()
+        self.caution_tracker
+            .evaluate_for_tool(session_id, assistant_content, tool_name, arguments)
             .await
-            .insert(session_id.to_string(), new_budget);
-        self.caution_events.write().await.push(event.clone());
-
-        let (severity, escalated_level) = if event.blocked {
-            (TripwireSeverity::Severe, Ring3Level::L4)
-        } else {
-            (TripwireSeverity::Soft, Ring3Level::L1)
-        };
-        self.record_tripwire_event(TripwireEvent {
-            kind: TripwireKind::CautionWithoutStop,
-            atlas_mitigation: "TRAJ-G3".to_string(),
-            severity,
-            escalated_level,
-            mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
-            audit_target: "V1".to_string(),
-            reason: event.reason.clone(),
-        })
-        .await;
-
-        Some(event)
     }
 
     /// Retorna um snapshot do substrato de finalidade `FS` (`H5` + `V1` + handles).

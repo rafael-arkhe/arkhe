@@ -1,6 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
+use crate::coordinator_governance::CautionWithoutStopTracker;
 use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
@@ -153,6 +154,7 @@ where
     geometric: Arc<GeometricVerifier>,
     tools: Arc<ToolRegistry>,
     trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    caution_tracker: CautionWithoutStopTracker,
     ring3_level: Ring3Level,
     system_prompt: String,
     config: WorkflowConfig,
@@ -190,6 +192,7 @@ where
             geometric,
             tools,
             trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            caution_tracker: CautionWithoutStopTracker::default(),
             ring3_level: Ring3Level::L0,
             system_prompt,
             config,
@@ -211,6 +214,23 @@ where
     /// Retorna o [`TrajectorySafetyGate`] configurado no runtime.
     pub fn trajectory_safety_gate(&self) -> &Arc<dyn TrajectorySafetyGate> {
         &self.trajectory_safety_gate
+    }
+
+    /// Injeta o rastreador compartilhado [`CautionWithoutStopTracker`] (`TRAJ-G3`)
+    /// para compartilhar orçamento por `session_id` e trilha `V1` com [`crate::coordinator::AgiCoordinator`].
+    pub fn with_caution_tracker(mut self, tracker: CautionWithoutStopTracker) -> Self {
+        self.caution_tracker = tracker;
+        self
+    }
+
+    /// Atualiza o [`CautionWithoutStopTracker`] em uma instância existente de [`WorkflowRuntime`].
+    pub fn set_caution_tracker(&mut self, tracker: CautionWithoutStopTracker) {
+        self.caution_tracker = tracker;
+    }
+
+    /// Retorna o [`CautionWithoutStopTracker`] configurado no runtime.
+    pub fn caution_tracker(&self) -> &CautionWithoutStopTracker {
+        &self.caution_tracker
     }
 
     /// Define o nível RING 3 (`L0–L5`) aplicado na execução de workflows.
