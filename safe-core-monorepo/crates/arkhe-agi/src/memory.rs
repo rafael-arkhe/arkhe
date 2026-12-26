@@ -13,9 +13,8 @@
 use crate::asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 use crate::prompt_guard::PromptGuard;
 use crate::reflection::{
-    AsmActionGate, AsmCandidateAct as ReflectionAsmCandidateAct, AsmStateTransitionReceipt,
-    AsmTransitionKind as ReflectionAsmTransitionKind, LocalAsmActionGate,
-    ACTION_TYPE_STATE_TRANSITION,
+    AsmActionGate, AsmCandidateAct as GateAsmCandidateAct, AsmStateTransitionReceipt,
+    AsmTransitionKind as GateAsmTransitionKind, LocalAsmActionGate, ACTION_TYPE_STATE_TRANSITION,
 };
 use arkhe_core::{
     validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError, AsmSlot,
@@ -146,15 +145,13 @@ pub struct MemoryOrchestrator<M: AgentMemory> {
     memory: Arc<M>,
     /// `(working_key, episodic_key, weight)` links recorded per turn for FI-124 `memory_graph`.
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
-    /// Ordered keys of [`MemoryLayer::Working`] entries tracked for active ASM cycle evaluation.
-    working_keys: tokio::sync::RwLock<Vec<String>>,
     /// Deterministic prompt-injection guard screening values before persistence.
     prompt_guard: std::sync::RwLock<PromptGuard>,
-    /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`).
+    /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`) — fonte única de verdade.
     asm_controller: std::sync::RwLock<WorkingMemoryAsmController>,
-    /// Fronteira de autorização `ActionGate` para transições de estado ASM (`None` = fail-closed).
+    /// Fronteira de autorização fail-closed (`ActionGate`) para transições ASM (`None` = bloqueia).
     asm_action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
-    /// Recibos verificáveis emitidos pelo `AsmActionGate` para transições aprovadas.
+    /// Recibos verificáveis do `AsmActionGate` registrados em todas as tentativas de transição ASM.
     asm_state_transition_receipts: std::sync::RwLock<Vec<AsmStateTransitionReceipt>>,
 }
 
@@ -178,7 +175,6 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         Self {
             memory,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
-            working_keys: tokio::sync::RwLock::new(Vec::new()),
             prompt_guard: std::sync::RwLock::new(guard),
             asm_controller: std::sync::RwLock::new(WorkingMemoryAsmController::new(asm_config)),
             asm_action_gate: std::sync::RwLock::new(Some(Arc::new(LocalAsmActionGate))),
@@ -209,64 +205,68 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             .clone()
     }
 
-    fn authorize_asm_transition(
+    /// Autoriza uma transição de estado ASM via [`AsmActionGate`] em modo fail-closed.
+    ///
+    /// Retorna `Ok(receipt)` somente quando o gate está presente, aprova a transição e o recibo
+    /// verifica criptograficamente para `candidate`; caso contrário registra o recibo rejeitado e
+    /// retorna `Err(...)`.
+    pub fn authorize_state_transition(
         &self,
-        transition_kind: ReflectionAsmTransitionKind,
-        target_keys: Vec<String>,
-        delta: Option<f32>,
-        rationale: &str,
-        action_scope: &str,
+        candidate: &GateAsmCandidateAct,
     ) -> Result<AsmStateTransitionReceipt, String> {
-        let mut rationale_hasher = Sha256::new();
-        rationale_hasher.update(b"arkhe:asm:memory:v1:");
-        rationale_hasher.update(transition_kind.as_str().as_bytes());
-        rationale_hasher.update(b"|");
-        rationale_hasher.update(action_scope.as_bytes());
-        rationale_hasher.update(b"|");
-        rationale_hasher.update(rationale.as_bytes());
-        for key in &target_keys {
-            rationale_hasher.update(b"|");
-            rationale_hasher.update(key.as_bytes());
-        }
-        if let Some(d) = delta {
-            rationale_hasher.update(b"|");
-            rationale_hasher.update(d.to_bits().to_be_bytes());
-        }
-        let candidate = ReflectionAsmCandidateAct {
-            transition_kind,
-            target_keys,
-            delta,
-            rationale_digest: hex::encode(rationale_hasher.finalize()),
-            action_scope: action_scope.to_string(),
-            action_type_code: ACTION_TYPE_STATE_TRANSITION,
-        };
-
-        let gate = self
+        let active_gate = self
             .asm_action_gate
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let Some(gate) = gate else {
-            return Err(format!(
-                "FAIL_CLOSED:ASM_ACTION_GATE_MISSING:{}",
-                transition_kind.as_str()
-            ));
+        let receipt = match active_gate {
+            Some(gate) => gate.authorize_state_transition(candidate),
+            None => AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_NO_ACTION_GATE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest: candidate.digest(),
+            },
         };
-
-        let receipt = gate.authorize_state_transition(&candidate);
-        if !receipt.verifies_for(&candidate) {
-            return Err(format!(
-                "FAIL_CLOSED:ASM_ACTION_GATE_REJECTED:{}:{}",
-                transition_kind.as_str(),
-                receipt.reason_code
-            ));
+        let verified = receipt.verifies_for(candidate);
+        let mut audit_receipt = receipt.clone();
+        if !verified {
+            audit_receipt.approved = false;
         }
-
         self.asm_state_transition_receipts
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(receipt.clone());
+            .push(audit_receipt);
+        if !verified {
+            return Err(format!(
+                "ASM state transition blocked by ActionGate (fail-closed): {}",
+                receipt.reason_code
+            ));
+        }
         Ok(receipt)
+    }
+
+    fn build_gate_candidate(
+        transition_kind: GateAsmTransitionKind,
+        target_keys: Vec<String>,
+        delta: Option<f32>,
+        rationale: &str,
+    ) -> GateAsmCandidateAct {
+        let mut hasher = Sha256::new();
+        hasher.update(b"arkhe:asm:memory:rationale:v1:");
+        hasher.update(transition_kind.as_str().as_bytes());
+        hasher.update(b"|");
+        hasher.update(rationale.as_bytes());
+        let rationale_digest = hex::encode(hasher.finalize());
+        GateAsmCandidateAct {
+            transition_kind,
+            target_keys,
+            delta,
+            rationale_digest,
+            action_scope: "scope:asm:working-memory:v1".to_string(),
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
+        }
     }
 
     /// Atualiza a política do controlador ASM de *working memory*.
@@ -305,12 +305,21 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         ctrl.candidate_acts()
     }
 
-    /// Aposenta um slot de *working memory* de forma não destrutiva emitindo [`AsmCandidateAct`].
+    /// Aposenta um slot de *working memory* de forma não destrutiva emitindo [`AsmCandidateAct`]
+    /// somente após autorização verificada do [`AsmActionGate`] (fail-closed).
     pub fn retire_working_slot(
         &self,
         slot_id: &str,
         reason: &str,
     ) -> Result<(AsmSlot, AsmCandidateAct), AsmError> {
+        let candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmRetire,
+            vec![slot_id.to_string()],
+            None,
+            reason,
+        );
+        self.authorize_state_transition(&candidate)
+            .map_err(AsmError::InvalidScore)?;
         let mut ctrl = self
             .asm_controller
             .write()
@@ -318,13 +327,22 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         ctrl.retire(slot_id, reason, Utc::now())
     }
 
-    /// Retropropaga relevância para os predecessores causais de um slot de *working memory*.
+    /// Retropropaga relevância para os predecessores causais de um slot de *working memory*
+    /// somente após autorização verificada do [`AsmActionGate`] (fail-closed).
     pub fn backpropagate_working_relevance(
         &self,
         target_slot_id: &str,
         delta: f32,
         reason: &str,
     ) -> Result<Vec<AsmCandidateAct>, AsmError> {
+        let candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmRetroReweight,
+            vec![target_slot_id.to_string()],
+            Some(delta),
+            reason,
+        );
+        self.authorize_state_transition(&candidate)
+            .map_err(AsmError::InvalidScore)?;
         let mut ctrl = self
             .asm_controller
             .write()
@@ -332,7 +350,8 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         ctrl.backpropagate_relevance(target_slot_id, delta, reason, Utc::now())
     }
 
-    /// Comprime múltiplos slots de *working memory* preservando proveniência criptográfica.
+    /// Comprime múltiplos slots de *working memory* preservando proveniência criptográfica
+    /// somente após autorização verificada do [`AsmActionGate`] (fail-closed).
     pub fn compress_working_slots(
         &self,
         slot_ids: &[String],
@@ -340,6 +359,14 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         summary_value: String,
         reason: &str,
     ) -> Result<(AsmSlot, Vec<AsmCandidateAct>), AsmError> {
+        let candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmCompress,
+            slot_ids.to_vec(),
+            None,
+            reason,
+        );
+        self.authorize_state_transition(&candidate)
+            .map_err(AsmError::InvalidScore)?;
         let mut ctrl = self
             .asm_controller
             .write()
@@ -419,7 +446,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         if limit == 0 {
             return Vec::new();
         }
-        let keys = self.working_keys.read().await.clone();
+        let keys = self.tracked_working_keys().await;
         let mut active = Vec::new();
         for key in keys {
             if let Some(entry) = self.memory.get(&key).await {
@@ -436,13 +463,17 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
     }
 
     /// Returns the ordered list of tracked [`MemoryLayer::Working`] keys
-    /// (including non-destructively retired keys).
+    /// sourced directly from [`WorkingMemoryAsmController`] (including non-destructively retired keys).
     pub async fn tracked_working_keys(&self) -> Vec<String> {
-        self.working_keys.read().await.clone()
+        let ctrl = self
+            .asm_controller
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ctrl.tracked_slot_ids()
     }
 
     /// Compresses a [`MemoryLayer::Working`] entry in-place while preserving its
-    /// provenance reference and validating uncertainty fail-closed.
+    /// provenance reference and validating uncertainty and [`AsmActionGate`] receipt fail-closed.
     pub async fn compress_working_entry(
         &self,
         key: &str,
@@ -466,14 +497,33 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         if summary.is_empty() {
             return Err("compressed_summary must not be empty".to_string());
         }
-        self.authorize_asm_transition(
-            ReflectionAsmTransitionKind::AsmCompress,
+        let candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmCompress,
             vec![key.to_string()],
-            Some(validated_uncertainty),
-            &format!("compress_working_entry:{key}:{summary}"),
-            "scope:asm:working-memory:compress:v1",
-        )?;
-        entry.value = format!("[COMPRESSED origin={key}] {summary}");
+            None,
+            &format!("compress_working_entry:{key}:u={validated_uncertainty:.4}"),
+        );
+        self.authorize_state_transition(&candidate)?;
+
+        let compressed_value = format!("[COMPRESSED origin={key}] {summary}");
+        {
+            let mut ctrl = self
+                .asm_controller
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if ctrl.get_slot(key).is_some() {
+                ctrl.compress_single_slot(
+                    key,
+                    compressed_value.clone(),
+                    validated_uncertainty,
+                    "working_cycle_uncertainty_compress",
+                    Utc::now(),
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+
+        entry.value = compressed_value;
         entry.uncertainty = validated_uncertainty;
         entry.status = StateLifecycleStatus::Compressed;
         entry.retired_archive_ref = None;
@@ -483,7 +533,8 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
 
     /// Retires a [`MemoryLayer::Working`] entry non-destructively: marks it
     /// [`StateLifecycleStatus::Retired`], attaches an immutable `archive_ref`,
-    /// and re-stores it without deleting the underlying record.
+    /// and re-stores it without deleting the underlying record, only after a
+    /// verified [`AsmStateTransitionReceipt`] from [`AsmActionGate`].
     pub async fn retire_working_entry(
         &self,
         key: &str,
@@ -499,13 +550,26 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         if entry.layer != MemoryLayer::Working {
             return Err(format!("entry '{key}' is not in MemoryLayer::Working"));
         }
-        self.authorize_asm_transition(
-            ReflectionAsmTransitionKind::AsmRetire,
+        let candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmRetire,
             vec![key.to_string()],
             None,
             &format!("retire_working_entry:{key}:{trimmed_ref}"),
-            "scope:asm:working-memory:retire:v1",
-        )?;
+        );
+        self.authorize_state_transition(&candidate)?;
+
+        {
+            let mut ctrl = self
+                .asm_controller
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(slot) = ctrl.get_slot(key) {
+                if slot.state != arkhe_core::AsmLifecycleState::Retired {
+                    ctrl.retire(key, trimmed_ref, Utc::now())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
         let retired = entry
             .with_lifecycle(StateLifecycleStatus::Retired, Some(trimmed_ref.to_string()))
             .map_err(|e| e.to_string())?;
@@ -513,11 +577,14 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         Ok(retired)
     }
 
-    /// Actively evaluates all tracked [`MemoryLayer::Working`] entries in real time:
+    /// Actively evaluates all tracked [`MemoryLayer::Working`] entries in real time
+    /// over [`WorkingMemoryAsmController`] as the single source of truth:
     /// - retires entries with `uncertainty >= retire_uncertainty_threshold` non-destructively;
     /// - compresses entries with `uncertainty >= compress_uncertainty_threshold` with provenance;
     /// - retires excess active entries above `max_active_entries` non-destructively
     ///   (highest uncertainty / oldest first), never deleting entries from `AgentMemory`.
+    ///
+    /// Every transition requires a verified [`AsmStateTransitionReceipt`] (fail-closed).
     pub async fn evaluate_working_cycle(
         &self,
         max_active_entries: usize,
@@ -540,10 +607,10 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .is_none()
         {
-            return Err("FAIL_CLOSED:ASM_ACTION_GATE_MISSING:evaluate_working_cycle".to_string());
+            return Err("FAIL_CLOSED:REJECTED_NO_ACTION_GATE:evaluate_working_cycle".to_string());
         }
 
-        let keys = self.working_keys.read().await.clone();
+        let keys = self.tracked_working_keys().await;
         let mut active_candidates: Vec<(usize, MemoryEntry)> = Vec::new();
         let mut compressed_keys = Vec::new();
         let mut retired_keys = Vec::new();
@@ -676,63 +743,103 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             0.0
         };
         let working_value = format!("User: {safe_user_input}\nAssistant: {safe_response}");
-        if let Ok(working_entry) = MemoryEntry::from_relevance_score(
-            turn_key.clone(),
-            working_value.clone(),
-            clamped_score,
-            MemoryLayer::Working,
-            now,
-            tainted,
-        ) {
-            if let Err(e) = self.memory.store(working_entry).await {
-                warn!(error = %e, "Failed to store in working memory");
+        let uncertainty = if tainted {
+            0.75
+        } else {
+            (1.0 - clamped_score).clamp(0.0, 1.0)
+        };
+
+        // ASM-G3 (fail-closed): exige recibo verificável do AsmActionGate antes de admitir
+        // o slot na working memory ou aposentar excedentes por capacidade.
+        let planned_evictions = {
+            let ctrl = self
+                .asm_controller
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ctrl.plan_capacity_evictions(&turn_key)
+        };
+        let admit_candidate = Self::build_gate_candidate(
+            GateAsmTransitionKind::AsmRetain,
+            vec![turn_key.clone()],
+            None,
+            &format!("record_turn_admit:{turn_key}:u={uncertainty:.4}:tainted={tainted}"),
+        );
+        let mut working_authorized = self.authorize_state_transition(&admit_candidate).is_ok();
+        if working_authorized && !planned_evictions.is_empty() {
+            let retire_candidate = Self::build_gate_candidate(
+                GateAsmTransitionKind::AsmRetire,
+                planned_evictions.clone(),
+                None,
+                "working_memory_capacity_non_destructive_retire",
+            );
+            if let Err(e) = self.authorize_state_transition(&retire_candidate) {
+                warn!(error = %e, "Aposentadoria por capacidade bloqueada pelo AsmActionGate (fail-closed)");
+                working_authorized = false;
             }
         }
 
-        // ASM-G1..G3: admite o slot na working memory autônoma somente após recibo válido do ActionGate.
-        {
-            let uncertainty = if tainted {
-                0.75
-            } else {
-                (1.0 - clamped_score).clamp(0.0, 1.0)
-            };
-            match self.authorize_asm_transition(
-                ReflectionAsmTransitionKind::AsmRetain,
-                vec![turn_key.clone()],
-                Some(uncertainty),
-                &format!("admit_working_slot:{turn_key}"),
-                "scope:asm:working-memory:admit:v1",
+        if working_authorized {
+            if let Ok(working_entry) = MemoryEntry::from_relevance_score(
+                turn_key.clone(),
+                working_value.clone(),
+                clamped_score,
+                MemoryLayer::Working,
+                now,
+                tainted,
             ) {
-                Ok(_receipt) => {
-                    let mut ctrl = self
-                        .asm_controller
-                        .write()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let causal_parents = ctrl
-                        .active_slots()
-                        .last()
-                        .map(|prev| vec![prev.slot_id.clone()])
-                        .unwrap_or_default();
-                    if let Err(e) = ctrl.admit(
-                        turn_key.clone(),
-                        working_value,
-                        clamped_score,
-                        uncertainty,
-                        causal_parents,
-                        tainted,
-                        now,
-                    ) {
-                        warn!(error = %e, "Falha ao admitir slot na working memory ASM");
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        error = %e,
-                        slot_id = %turn_key,
-                        "Bloqueando admissão na working memory ASM sem recibo válido do ActionGate (fail-closed)"
-                    );
+                if let Err(e) = self.memory.store(working_entry).await {
+                    warn!(error = %e, "Failed to store in working memory");
                 }
             }
+
+            // ASM-G1..G3: admite o slot na working memory autônoma e aposenta excedentes sem deleção.
+            let retired_by_admit: Vec<String> = {
+                let mut ctrl = self
+                    .asm_controller
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let causal_parents = ctrl
+                    .active_slots()
+                    .last()
+                    .map(|prev| vec![prev.slot_id.clone()])
+                    .unwrap_or_default();
+                match ctrl.admit(
+                    turn_key.clone(),
+                    working_value,
+                    clamped_score,
+                    uncertainty,
+                    causal_parents,
+                    tainted,
+                    now,
+                ) {
+                    Ok((_, acts)) => acts
+                        .into_iter()
+                        .filter(|a| a.transition == arkhe_core::AsmTransitionKind::Retire)
+                        .flat_map(|a| a.target_slot_ids)
+                        .collect(),
+                    Err(e) => {
+                        warn!(error = %e, "Falha ao admitir slot na working memory ASM");
+                        Vec::new()
+                    }
+                }
+            };
+
+            for retired_key in retired_by_admit {
+                if let Some(entry) = self.memory.get(&retired_key).await {
+                    if entry.layer == MemoryLayer::Working
+                        && entry.status != StateLifecycleStatus::Retired
+                    {
+                        let archive_ref = format!("archive://working/capacity/{retired_key}");
+                        if let Ok(retired_entry) =
+                            entry.with_lifecycle(StateLifecycleStatus::Retired, Some(archive_ref))
+                        {
+                            let _ = self.memory.store(retired_entry).await;
+                        }
+                    }
+                }
+            }
+        } else {
+            warn!(turn_key = %turn_key, "Admissão na working memory bloqueada pelo AsmActionGate (fail-closed)");
         }
 
         if let Ok(episode_entry) = MemoryEntry::from_relevance_score(
@@ -748,11 +855,12 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             }
         }
 
-        self.memory_links
-            .write()
-            .await
-            .push((turn_key.clone(), episode_key.clone(), 1.0));
-        self.working_keys.write().await.push(turn_key.clone());
+        if working_authorized {
+            self.memory_links
+                .write()
+                .await
+                .push((turn_key.clone(), episode_key.clone(), 1.0));
+        }
 
         (turn_key, episode_key)
     }
@@ -1224,11 +1332,11 @@ mod tests {
     async fn evaluate_working_cycle_blocks_mutation_without_valid_action_gate_receipt() {
         let now = Utc::now();
 
-        // (a) Gate ausente (None) -> falha fechada em retire, compress e evaluate_working_cycle.
+        // (a) Gate ausente (None) -> bloqueia admissão na working memory e falha fechado em todos os caminhos ASM.
         {
             let mem = Arc::new(InMemoryAgentMemory::new());
             let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem)).with_asm_action_gate(None);
-            let (turn_key, _) = orchestrator
+            let (blocked_key, _) = orchestrator
                 .record_turn_with_taint("sess-no-gate", "q", "a", 0.1, now, false)
                 .await;
 
@@ -1239,6 +1347,25 @@ mod tests {
                     .is_empty(),
                 "asm_controller.admit não pode mutar sem AsmActionGate"
             );
+            assert!(
+                mem.get(&blocked_key).await.is_none(),
+                "record_turn_with_taint não pode gravar na working memory sem AsmActionGate"
+            );
+            assert!(
+                !orchestrator
+                    .asm_state_transition_receipts()
+                    .iter()
+                    .any(|r| r.approved),
+                "nenhum recibo aprovado deve existir sem AsmActionGate"
+            );
+
+            // Admite sob LocalAsmActionGate e depois remove o gate para verificar bloqueio em todos os métodos ASM.
+            orchestrator.set_asm_action_gate(Some(Arc::new(LocalAsmActionGate)));
+            let (turn_key, _) = orchestrator
+                .record_turn_with_taint("sess-no-gate", "q2", "a2", 0.1, now, false)
+                .await;
+            orchestrator.set_asm_action_gate(None);
+
             assert!(
                 orchestrator
                     .retire_working_entry(&turn_key, "archive://working/test")
@@ -1255,6 +1382,29 @@ mod tests {
             );
             assert!(
                 orchestrator
+                    .retire_working_slot(&turn_key, "sem_gate")
+                    .is_err(),
+                "retire_working_slot deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
+                    .backpropagate_working_relevance(&turn_key, 0.2, "sem_gate")
+                    .is_err(),
+                "backpropagate_working_relevance deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
+                    .compress_working_slots(
+                        std::slice::from_ref(&turn_key),
+                        "summary-no-gate".to_string(),
+                        "resumo".to_string(),
+                        "sem_gate",
+                    )
+                    .is_err(),
+                "compress_working_slots deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
                     .evaluate_working_cycle(0, 0.55, 0.85)
                     .await
                     .is_err(),
@@ -1265,15 +1415,14 @@ mod tests {
                 StateLifecycleStatus::Active,
                 "entrada de working memory não pode ser aposentada nem comprimida sem recibo"
             );
-            assert!(orchestrator.asm_state_transition_receipts().is_empty());
         }
 
-        // (b) Gate rejeitando -> bloqueia mutação e aposentadoria.
+        // (b) Gate rejeitando -> bloqueia admissão, mutação e aposentadoria.
         {
             let mem = Arc::new(InMemoryAgentMemory::new());
             let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem))
                 .with_asm_action_gate(Some(Arc::new(RejectingMemoryAsmGate)));
-            let (turn_key, _) = orchestrator
+            let (blocked_key, _) = orchestrator
                 .record_turn_with_taint("sess-reject", "q", "a", 0.1, now, false)
                 .await;
 
@@ -1281,6 +1430,32 @@ mod tests {
                 .working_memory_snapshot()
                 .active_slots
                 .is_empty());
+            assert!(mem.get(&blocked_key).await.is_none());
+            assert!(!orchestrator
+                .asm_state_transition_receipts()
+                .iter()
+                .any(|r| r.approved));
+
+            orchestrator.set_asm_action_gate(Some(Arc::new(LocalAsmActionGate)));
+            let (turn_key, _) = orchestrator
+                .record_turn_with_taint("sess-reject", "q2", "a2", 0.1, now, false)
+                .await;
+            orchestrator.set_asm_action_gate(Some(Arc::new(RejectingMemoryAsmGate)));
+
+            assert!(orchestrator
+                .retire_working_slot(&turn_key, "rejeitado")
+                .is_err());
+            assert!(orchestrator
+                .backpropagate_working_relevance(&turn_key, 0.2, "rejeitado")
+                .is_err());
+            assert!(orchestrator
+                .compress_working_slots(
+                    std::slice::from_ref(&turn_key),
+                    "summary-reject".to_string(),
+                    "resumo".to_string(),
+                    "rejeitado",
+                )
+                .is_err());
             assert!(orchestrator
                 .evaluate_working_cycle(0, 0.55, 0.85)
                 .await
@@ -1289,15 +1464,14 @@ mod tests {
                 mem.get(&turn_key).await.unwrap().status,
                 StateLifecycleStatus::Active
             );
-            assert!(orchestrator.asm_state_transition_receipts().is_empty());
         }
 
-        // (c) Gate com recibo forjado (falha em verifies_for) -> bloqueia mutação.
+        // (c) Gate com recibo forjado (falha em verifies_for) -> bloqueia admissão e mutação.
         {
             let mem = Arc::new(InMemoryAgentMemory::new());
             let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem))
                 .with_asm_action_gate(Some(Arc::new(ForgedReceiptMemoryAsmGate)));
-            let (turn_key, _) = orchestrator
+            let (blocked_key, _) = orchestrator
                 .record_turn_with_taint("sess-forged", "q", "a", 0.1, now, false)
                 .await;
 
@@ -1305,6 +1479,32 @@ mod tests {
                 .working_memory_snapshot()
                 .active_slots
                 .is_empty());
+            assert!(mem.get(&blocked_key).await.is_none());
+            assert!(!orchestrator
+                .asm_state_transition_receipts()
+                .iter()
+                .any(|r| r.approved));
+
+            orchestrator.set_asm_action_gate(Some(Arc::new(LocalAsmActionGate)));
+            let (turn_key, _) = orchestrator
+                .record_turn_with_taint("sess-forged", "q2", "a2", 0.1, now, false)
+                .await;
+            orchestrator.set_asm_action_gate(Some(Arc::new(ForgedReceiptMemoryAsmGate)));
+
+            assert!(orchestrator
+                .retire_working_slot(&turn_key, "forjado")
+                .is_err());
+            assert!(orchestrator
+                .backpropagate_working_relevance(&turn_key, 0.2, "forjado")
+                .is_err());
+            assert!(orchestrator
+                .compress_working_slots(
+                    std::slice::from_ref(&turn_key),
+                    "summary-forged".to_string(),
+                    "resumo".to_string(),
+                    "forjado",
+                )
+                .is_err());
             assert!(orchestrator
                 .evaluate_working_cycle(0, 0.55, 0.85)
                 .await
@@ -1313,7 +1513,6 @@ mod tests {
                 mem.get(&turn_key).await.unwrap().status,
                 StateLifecycleStatus::Active
             );
-            assert!(orchestrator.asm_state_transition_receipts().is_empty());
         }
 
         // (d) LocalAsmActionGate válido -> autoriza e registra recibos verificáveis.
