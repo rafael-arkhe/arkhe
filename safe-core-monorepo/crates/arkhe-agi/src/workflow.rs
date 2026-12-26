@@ -1,6 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
+use crate::coordinator_governance::{CautionWithoutStopEvent, DEFAULT_CAUTION_READONLY_BUDGET};
 use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
@@ -154,6 +155,10 @@ where
     tools: Arc<ToolRegistry>,
     trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
     ring3_level: Ring3Level,
+    /// Orçamento cumulativo local por `session_id` do detector `TRAJ-G3` (`caution-without-stop`).
+    caution_budgets: tokio::sync::RwLock<HashMap<String, u32>>,
+    /// Trilha local de eventos `CautionWithoutStopEvent` registrados pelo `WorkflowRuntime`.
+    caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
     system_prompt: String,
     config: WorkflowConfig,
 }
@@ -191,6 +196,8 @@ where
             tools,
             trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
             ring3_level: Ring3Level::L0,
+            caution_budgets: tokio::sync::RwLock::new(HashMap::new()),
+            caution_events: tokio::sync::RwLock::new(Vec::new()),
             system_prompt,
             config,
         }
@@ -252,6 +259,21 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados localmente pelo [`WorkflowRuntime`].
+    pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_events.read().await.clone()
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id` mantido localmente pelo [`WorkflowRuntime`].
+    pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
+        let budgets = self.caution_budgets.read().await;
+        budgets
+            .get(session_id)
+            .copied()
+            .unwrap_or(DEFAULT_CAUTION_READONLY_BUDGET)
     }
 
     /// Executes a full workflow for `goal` using an explicit [`TrajectorySafetyGate`]
