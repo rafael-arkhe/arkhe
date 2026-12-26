@@ -2790,3 +2790,27 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
     assert_eq!(outcomes.len(), 1);
     assert_eq!(pinned_runs.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn http_chain_adapter_rejects_private_and_metadata_endpoints() {
+    let blocked_endpoints = [
+        "https://169.254.169.254/",
+        "https://metadata.google.internal/",
+        "https://10.0.0.1/",
+        "https://100.64.0.1/",
+        "https://[::ffff:169.254.169.254]/",
+        "https://[fd00:ec2::254]/",
+    ];
+
+    for endpoint in blocked_endpoints {
+        let err = arkhe_agi_daemon::HttpArkheChainAdapter::new(endpoint)
+            .err()
+            .unwrap_or_else(|| {
+                panic!("HttpArkheChainAdapter deveria rejeitar endpoint SSRF `{endpoint}`")
+            });
+        assert!(
+            matches!(err, DaemonError::InvalidRequest(_)),
+            "esperado DaemonError::InvalidRequest para `{endpoint}`, obtido: {err:?}"
+        );
+    }
+}

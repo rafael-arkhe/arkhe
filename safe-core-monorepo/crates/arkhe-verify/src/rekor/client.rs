@@ -456,4 +456,35 @@ mod tests {
             Err(RekorError::InvalidBaseUrl(_))
         ));
     }
+
+    #[tokio::test]
+    async fn rejects_metadata_and_private_base_urls() {
+        let blocked_urls = [
+            "https://169.254.169.254/",
+            "https://metadata.google.internal/",
+            "https://10.0.0.1/",
+            "https://100.64.0.1/",
+            "https://[::ffff:169.254.169.254]/",
+            "https://[fd00:ec2::254]/",
+        ];
+
+        for url in blocked_urls {
+            assert!(
+                matches!(
+                    RekorClient::try_with_base_url(url),
+                    Err(RekorError::InvalidBaseUrl(_))
+                ),
+                "RekorClient::try_with_base_url deveria rejeitar `{url}`"
+            );
+
+            let client = RekorClient::with_base_url(url);
+            assert!(
+                matches!(
+                    client.log_entry(0).await,
+                    Err(RekorError::InvalidBaseUrl(_))
+                ),
+                "RekorClient::with_base_url deveria falhar fechado em `{url}`"
+            );
+        }
+    }
 }
