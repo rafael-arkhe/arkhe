@@ -4398,6 +4398,56 @@ async fn test_coordinator_working_memory_entry_retires_non_destructively() {
     assert_eq!(graph.edges().len(), 3);
 }
 
+/// Contrato de verificação consumidora ASM (Guardrails 1 e 3):
+/// mapeia cada invariante B1..B7 ao controlador real de produção
+/// (`WorkingMemoryAsmController` e `AgiCoordinator::memory_orchestrator()`),
+/// explicitando qual invariante falha se o controlador real for mutado ou deletado.
+#[allow(dead_code)]
+struct AsmRealControllerInvariantContract {
+    behavior_id: &'static str,
+    real_controller: &'static str,
+    failure_on_mutation: &'static str,
+}
+
+#[allow(dead_code)]
+const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7] = [
+    AsmRealControllerInvariantContract {
+        behavior_id: "B1_uncertainty_retention",
+        real_controller: "WorkingMemoryAsmController::admit",
+        failure_on_mutation: "B1 falha se incerteza elevada não transitar para UncertainRetained ou se NaN/fora de [0,1] não falhar fechado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B2_backpropagated_relevance",
+        real_controller: "WorkingMemoryAsmController::backpropagate_relevance",
+        failure_on_mutation: "B2 falha se relevância de predecessores causais não subir com decaimento e recibo BackpropagateRelevance.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B3_non_destructive_retirement",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::delete + MemoryOrchestrator::retire_working_entry",
+        failure_on_mutation: "B3 falha se slot aposentado desaparecer de get_slot/retired_slots ou se delete() permitir deleção destrutiva.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B4_compression_provenance",
+        real_controller: "WorkingMemoryAsmController::compress + MemoryOrchestrator::compress_working_entry",
+        failure_on_mutation: "B4 falha se slot Compressed perder source_slot_ids/provenance_hash ou se fontes não forem aposentadas sem deleção.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B5_distractor_resilience",
+        real_controller: "WorkingMemoryAsmController::admit (capacidade) + MemoryOrchestrator::evaluate_working_cycle",
+        failure_on_mutation: "B5 falha se distrator de baixa relevância expulsar hipóteses incertas/críticas sob orçamento limitado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B6_contradiction_revision",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::admit (causal_parents)",
+        failure_on_mutation: "B6 falha se crença conflitante continuar ativa ou for deletada sem rastro causal na revisão.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B7_budget_determinism",
+        real_controller: "WorkingMemoryAsmController (replay determinístico de slots e recibos AsmCandidateAct)",
+        failure_on_mutation: "B7 falha se mesma sequência com timestamp fixo divergir em slots, receipt_hash ou digest canônico.",
+    },
+];
+
 #[tokio::test]
 async fn test_asm_rust_behaviors_parity() {
     use sha2::{Digest, Sha256};
