@@ -580,6 +580,10 @@ pub struct FormalVerificationGrpcService {
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
     trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
+    trusted_verifiers: Vec<VerifyingKey>,
+    required_quorum: u32,
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    enforce_lean4_ffi_kernel_mode: bool,
 }
 
 impl FormalVerificationGrpcService {
@@ -592,10 +596,13 @@ impl FormalVerificationGrpcService {
         allowed_peers: Vec<String>,
         backend: LeanVerifierBackend,
     ) -> Self {
+        let self_verifying_key = signing_key.verifying_key();
         let node_id = format!(
             "verifier-{}",
-            &hex::encode(signing_key.verifying_key().to_bytes())[..8]
+            &hex::encode(self_verifying_key.to_bytes())[..8]
         );
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        let enforce_lean4_ffi_kernel_mode = matches!(backend, LeanVerifierBackend::NativeFfi(_));
         Self {
             signing_key,
             trusted_intent_signer,
@@ -611,7 +618,54 @@ impl FormalVerificationGrpcService {
             runtime_adapter: None,
             quarantine_state: None,
             trusted_workloads: None,
+            trusted_verifiers: vec![self_verifying_key],
+            required_quorum: 1,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            enforce_lean4_ffi_kernel_mode,
         }
+    }
+
+    /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
+    /// aceitos em `commit_verdict`.
+    #[must_use]
+    pub fn with_trusted_verifiers(mut self, trusted_verifiers: Vec<VerifyingKey>) -> Self {
+        self.trusted_verifiers = trusted_verifiers;
+        self
+    }
+
+    /// Retorna a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis.
+    #[must_use]
+    pub fn trusted_verifiers(&self) -> &[VerifyingKey] {
+        &self.trusted_verifiers
+    }
+
+    /// Configura o limiar mínimo de quórum `k` exigido em `commit_verdict`.
+    #[must_use]
+    pub fn with_required_quorum(mut self, required_quorum: u32) -> Self {
+        self.required_quorum = required_quorum;
+        self
+    }
+
+    /// Retorna o limiar mínimo de quórum `k` configurado para `commit_verdict`.
+    #[must_use]
+    pub fn required_quorum(&self) -> u32 {
+        self.required_quorum
+    }
+
+    /// Em builds de teste (`test` ou `feature = "test-constitutional-evaluator"`), força a
+    /// exigência de `kernel_mode == "lean4-ffi"` em `commit_verdict` idêntica à produção.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn with_enforce_lean4_ffi_kernel_mode(mut self, enforce: bool) -> Self {
+        self.enforce_lean4_ffi_kernel_mode = enforce;
+        self
+    }
+
+    /// Indica se `commit_verdict` exige estritamente `kernel_mode == "lean4-ffi"`.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn enforce_lean4_ffi_kernel_mode(&self) -> bool {
+        self.enforce_lean4_ffi_kernel_mode
     }
 
     /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `commit_verdict`.
