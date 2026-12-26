@@ -26,6 +26,10 @@ use crate::pqc::{
     ML_DSA_CONTEXT,
 };
 
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use crate::ovb_zip::{crc32_ieee, write_stored_zip};
+pub use crate::ovb_zip::{ovb_blake3_hex, tamper_ovb_receipt_byte_inner};
+
 /// Real build artifact input to be hashed with BLAKE3 and sealed into a custom
 /// `.ovb` v2 bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -844,7 +848,7 @@ pub fn pack_ovb_bundle_inner(
 /// ZIP in memory so ZIP parsing remains valid while File Integrity (Phase 5),
 /// AFiR Receipt signature (Phase 8), and MMR Consistency (Phase 9) immediately
 /// fail.
-pub fn tamper_ovb_receipt_byte_inner(
+pub(crate) fn tamper_ovb_receipt_byte_inner_impl(
     bundle_bytes: &[u8],
     receipt_index: usize,
 ) -> Result<Vec<u8>, VerifyError> {
@@ -961,7 +965,7 @@ pub fn tamper_ovb_receipt_byte_inner(
 /// Computes standard IEEE 802.3 CRC-32 for Stored ZIP entries without pulling in
 /// `ZipWriter` or deflate compression code on `wasm32`.
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
+pub(crate) fn crc32_ieee_impl(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &byte in data {
         crc ^= u32::from(byte);
@@ -978,7 +982,7 @@ pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
 /// Used on `wasm32` by [`tamper_ovb_receipt_byte_inner`] so LLVM LTO can strip
 /// `zip::ZipWriter` and the deflate encoder from the browser WASM bundle.
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn write_stored_zip(
+pub(crate) fn write_stored_zip_impl(
     entries: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Vec<u8>, VerifyError> {
     if entries.len() > usize::from(u16::MAX) {
@@ -1060,6 +1064,6 @@ pub(crate) fn write_stored_zip(
 
 /// Computes the BLAKE3 hex digest of a byte slice (convenience re-export for OVB callers).
 #[must_use]
-pub fn ovb_blake3_hex(data: &[u8]) -> String {
+pub(crate) fn ovb_blake3_hex_impl(data: &[u8]) -> String {
     blake3_hex(data)
 }
