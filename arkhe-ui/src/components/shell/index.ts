@@ -31,3 +31,9 @@ export {
 export { ThemeToggle, type ThemeToggleProps } from './ThemeToggle';
 export { TopNav, type TopNavProps } from './TopNav';
 export { TEXT, type TextRole } from './text';
+export {
+  DEFAULT_LOGOUT_ERROR_MESSAGE,
+  type UseLogoutActionOptions,
+  type UseLogoutActionResult,
+  useLogoutAction,
+} from './useLogoutAction';

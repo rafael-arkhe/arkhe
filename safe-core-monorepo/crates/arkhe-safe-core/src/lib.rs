@@ -38,4 +38,7 @@ pub use safety::{
     SpecificationClaim,
 };
 pub use typed_value::TypedValue;
-pub use unicode_norm::{fold_confusable, is_invisible_or_filler_char, normalize_adversarial_text};
+pub use unicode_norm::{
+    fold_confusable, has_adversarial_unicode_obfuscation, is_invisible_or_filler_char,
+    normalize_adversarial_text, strip_combining_marks,
+};

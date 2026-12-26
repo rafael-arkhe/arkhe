@@ -49,7 +49,11 @@ impl MistralRsEngine {
 
     /// Vincula a especificação canônica [`OpenWeightBundleSpec`] para verificação fail-closed em `load()`.
     pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
-        if bundle.allowed_interface.agency_threshold().is_advisory_only() {
+        if bundle
+            .allowed_interface
+            .agency_threshold()
+            .is_advisory_only()
+        {
             self.capabilities.tools = false;
         }
         self.open_weight_bundle = Some(bundle);

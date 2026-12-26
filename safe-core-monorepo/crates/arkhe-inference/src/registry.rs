@@ -379,7 +379,11 @@ pub fn verify_open_weight_bundle_on_load(
         )
     })?;
     spec.validate()?;
-    if tools_enabled && !spec.allowed_interface.permits(AgencyThreshold::GatedExecution) {
+    if tools_enabled
+        && !spec
+            .allowed_interface
+            .permits(AgencyThreshold::GatedExecution)
+    {
         return Err(InferenceError::AdvisoryOnlyViolation(format!(
             "interface {:?} não permite carregamento com tools/efeitos habilitados",
             spec.allowed_interface

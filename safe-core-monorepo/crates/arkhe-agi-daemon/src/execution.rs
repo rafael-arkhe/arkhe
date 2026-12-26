@@ -9,10 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
-use arkhe_agi::{Tool, ToolRegistry};
+use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, VerifiedReceipt};
-use arkhe_inference::ToolCall;
+use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
+use arkhe_inference::{
+    AllowedInterface, AttestedEvidentiaryAnchoring, OpenWeightBundleSpec, ToolCall,
+};
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -313,6 +315,48 @@ fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
     digest.len() == 64
         && digest.bytes().all(|b| b.is_ascii_hexdigit())
         && digest.bytes().any(|b| b != b'0')
+}
+
+/// Constrói [`ModelExecutionOrigin`] selado diretamente a partir do
+/// [`CanonicalIntentEvidence`] e [`VerifiedReceipt`] já validados na Camada 5,
+/// exigindo validação explícita de [`AttestedEvidentiaryAnchoring`] via
+/// [`VerifiedTeeReceipt::verify_anchoring`].
+fn build_verified_execution_origin(
+    attested: &CanonicalIntentEvidence,
+    receipt: &VerifiedReceipt,
+) -> Result<ModelExecutionOrigin, DaemonError> {
+    let tee_quote = match receipt.checkpoint.attestation.platform {
+        TeePlatform::IntelTdx => format!("TDX:{}", attested.tee_quote_digest),
+        TeePlatform::AwsNitroEnclave | TeePlatform::HsmKms | TeePlatform::Simulated => {
+            format!("0x{}", attested.tee_quote_digest)
+        }
+    };
+    let normalized_integrity_hash = attested.integrity_hash.to_ascii_lowercase();
+    let anchoring = AttestedEvidentiaryAnchoring {
+        tee_quote,
+        weights_integrity_hash: normalized_integrity_hash.clone(),
+        evidence_digest: hex::encode(receipt.record.hash),
+    };
+    let bundle = OpenWeightBundleSpec {
+        provenance: format!("arkhe-bundle:{}", attested.open_weight_bundle_hash),
+        integrity_hash: normalized_integrity_hash,
+        allowed_interface: AllowedInterface::ExecutableWithTee,
+    };
+    let verified_tee = VerifiedTeeReceipt::verify_anchoring(
+        &anchoring,
+        &bundle,
+        &attested.tee_measurement_hex,
+        &receipt.checkpoint.attestation.enclave_measurement_hex,
+    )
+    .map_err(|e| {
+        DaemonError::Execution(format!(
+            "FAIL_CLOSED: ancoragem TEE rejeitada ao construir ModelExecutionOrigin na Camada 5: {e}"
+        ))
+    })?;
+    Ok(ModelExecutionOrigin::open_weight_with_tee(
+        &attested.model_id,
+        verified_tee,
+    ))
 }
 
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
@@ -632,6 +676,7 @@ impl ExecutionStage {
 
         match target {
             ExecutionTarget::LocalAavm => {
+                let execution_origin = build_verified_execution_origin(&attested, receipt)?;
                 let mut capabilities: Vec<String> = approved_tools
                     .iter()
                     .map(|t| format!("tool:{}", t.name))
@@ -707,12 +752,16 @@ impl ExecutionStage {
                             name: tool.name.clone(),
                             arguments: args,
                         };
-                        let output = self.tools.execute(&call).await.map_err(|e| {
-                            DaemonError::Execution(format!(
-                                "erro ao executar ferramenta '{}' no AAVM '{}': {e}",
-                                tool.name, vm.id
-                            ))
-                        })?;
+                        let output = self
+                            .tools
+                            .execute_with_origin(&call, &execution_origin)
+                            .await
+                            .map_err(|e| {
+                                DaemonError::Execution(format!(
+                                    "erro ao executar ferramenta '{}' no AAVM '{}': {e}",
+                                    tool.name, vm.id
+                                ))
+                            })?;
 
                         outcomes.push(ToolExecutionOutcome {
                             tool_name: tool.name.clone(),
