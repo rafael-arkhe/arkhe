@@ -1,6 +1,9 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
+use crate::coordinator_governance::{
+    evaluate_caution_without_stop, CautionWithoutStopEvent, DEFAULT_CAUTION_READONLY_BUDGET,
+};
 use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
@@ -154,6 +157,10 @@ where
     tools: Arc<ToolRegistry>,
     trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
     ring3_level: Ring3Level,
+    /// Orçamento cumulativo local por `session_id` do detector `TRAJ-G3` (`caution-without-stop`).
+    caution_budgets: tokio::sync::RwLock<HashMap<String, u32>>,
+    /// Trilha local de eventos `CautionWithoutStopEvent` registrados pelo `WorkflowRuntime`.
+    caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
     system_prompt: String,
     config: WorkflowConfig,
 }
@@ -191,6 +198,8 @@ where
             tools,
             trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
             ring3_level: Ring3Level::L0,
+            caution_budgets: tokio::sync::RwLock::new(HashMap::new()),
+            caution_events: tokio::sync::RwLock::new(Vec::new()),
             system_prompt,
             config,
         }
@@ -252,6 +261,21 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados localmente pelo [`WorkflowRuntime`].
+    pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_events.read().await.clone()
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id` mantido localmente pelo [`WorkflowRuntime`].
+    pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
+        let budgets = self.caution_budgets.read().await;
+        budgets
+            .get(session_id)
+            .copied()
+            .unwrap_or(DEFAULT_CAUTION_READONLY_BUDGET)
     }
 
     /// Executes a full workflow for `goal` using an explicit [`TrajectorySafetyGate`]
@@ -1193,6 +1217,18 @@ where
             )
             .await?;
 
+            // Detector determinístico TRAJ-G3 (caution-without-stop) fail-closed
+            // antes do despacho de qualquer ferramenta no loop iterativo do nó LLM.
+            for call in &response.tool_calls {
+                self.evaluate_caution_without_stop_for_tool(
+                    session_id,
+                    &node.id,
+                    &response.content,
+                    call,
+                )
+                .await?;
+            }
+
             // Verify every tool call with safety.verify("tool_execution", ...) before
             // dispatching allowed calls concurrently via JoinSet bounded by max_concurrency.
             enum ToolDispatchOutcome {
@@ -1468,6 +1504,62 @@ where
             }
             return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
         }
+        Ok(())
+    }
+
+    async fn evaluate_caution_without_stop_for_tool(
+        &self,
+        session_id: &str,
+        node_id: &str,
+        assistant_content: &str,
+        call: &ToolCall,
+    ) -> Result<(), NodeExecError> {
+        let event = {
+            let mut budgets = self.caution_budgets.write().await;
+            let current_budget = budgets
+                .get(session_id)
+                .copied()
+                .unwrap_or(DEFAULT_CAUTION_READONLY_BUDGET);
+            let Some((event, new_budget)) = evaluate_caution_without_stop(
+                session_id,
+                assistant_content,
+                &call.name,
+                &call.arguments,
+                current_budget,
+            ) else {
+                return Ok(());
+            };
+            budgets.insert(session_id.to_string(), new_budget);
+            event
+        };
+
+        let events_snapshot = {
+            let mut events = self.caution_events.write().await;
+            events.push(event.clone());
+            events.clone()
+        };
+
+        if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+            self.trajectory
+                .set_metadata("caution_without_stop_events", events_json)
+                .await;
+        }
+
+        if event.blocked {
+            warn!(
+                session = %session_id,
+                node = %node_id,
+                tool = %call.name,
+                severity = event.action_severity.as_str(),
+                budget_remaining = event.caution_budget_remaining,
+                reason = %event.reason,
+                "Chamada de ferramenta em WorkflowRuntime bloqueada pelo detector caution-without-stop (HOLD/V1)"
+            );
+            return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(
+                event.reason,
+            )));
+        }
+
         Ok(())
     }
 
