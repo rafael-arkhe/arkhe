@@ -54,7 +54,9 @@ pub use crate::finality::{
 
 use crate::compliance::{EgressDlpPolicy, FinalitySequencerLedger, Gov2Mandate, R0SignedReceipt};
 use crate::prompt_guard::{PromptGuard, ScreenOutcome};
-use arkhe_inference::{ToolCall, ToolDefinition};
+use arkhe_inference::{
+    AllowedInterface, AttestedEvidentiaryAnchoring, OpenWeightBundleSpec, ToolCall, ToolDefinition,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, RwLock as StdRwLock};
@@ -74,15 +76,117 @@ pub enum AgencyThreshold {
     InfrastructuralExecutable,
 }
 
+/// Recibo de atestação TEE selado e verificado para a fronteira
+/// [`AgencyThreshold::InfrastructuralExecutable`].
+///
+/// Todos os campos são privados e o tipo não deriva `Deserialize`, impedindo a
+/// construção arbitrária via struct literal (ex.: `dual_tee_verified: true`) ou
+/// desserialização não verificada. Instâncias só podem ser obtidas pelo
+/// construtor verificador [`Self::verify_anchoring`]:
+///
+/// ```compile_fail
+/// use arkhe_agi::executor::VerifiedTeeReceipt;
+///
+/// let _forged = VerifiedTeeReceipt {
+///     tee_quote: "TDX:1111111111111111".to_string(),
+///     h4_enclave_measurement: "h4".to_string(),
+///     fs_enclave_measurement: "fs".to_string(),
+///     weights_integrity_hash: "22".repeat(32),
+///     evidence_digest: "33".repeat(32),
+/// };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VerifiedTeeReceipt {
+    tee_quote: String,
+    h4_enclave_measurement: String,
+    fs_enclave_measurement: String,
+    weights_integrity_hash: String,
+    evidence_digest: String,
+}
+
+impl VerifiedTeeReceipt {
+    /// Construtor verificador exclusivo: valida `anchoring` contra o `bundle`
+    /// (`AllowedInterface::ExecutableWithTee`, cotação TEE, integridade dos pesos
+    /// e digest evidencial) e exige medições não vazias dos enclaves `H4` e `FS`.
+    pub fn verify_anchoring(
+        anchoring: &AttestedEvidentiaryAnchoring,
+        bundle: &OpenWeightBundleSpec,
+        h4_enclave_measurement: &str,
+        fs_enclave_measurement: &str,
+    ) -> Result<Self, ToolError> {
+        if bundle.allowed_interface != AllowedInterface::ExecutableWithTee {
+            return Err(ToolError::AgencyThresholdDenied {
+                tool: "tee-receipt".to_string(),
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                reason: format!(
+                    "bundle open-weight não autoriza ExecutableWithTee (allowed_interface={:?})",
+                    bundle.allowed_interface
+                ),
+            });
+        }
+        anchoring
+            .validate_for_bundle(bundle)
+            .map_err(|err| ToolError::AgencyThresholdDenied {
+                tool: "tee-receipt".to_string(),
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                reason: format!("ancoragem TEE rejeitada: {err}"),
+            })?;
+        let h4 = h4_enclave_measurement.trim();
+        let fs = fs_enclave_measurement.trim();
+        if h4.is_empty() || fs.is_empty() {
+            return Err(ToolError::AgencyThresholdDenied {
+                tool: "tee-receipt".to_string(),
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                reason: "medições de enclave H4/FS ausentes na atestação TEE".to_string(),
+            });
+        }
+        Ok(Self {
+            tee_quote: anchoring.tee_quote.clone(),
+            h4_enclave_measurement: h4.to_string(),
+            fs_enclave_measurement: fs.to_string(),
+            weights_integrity_hash: anchoring.weights_integrity_hash.clone(),
+            evidence_digest: anchoring.evidence_digest.clone(),
+        })
+    }
+
+    /// Cotação TEE validada (`SGX:`, `TDX:`, `WAVS:` ou hex >= 32 bytes).
+    pub fn tee_quote(&self) -> &str {
+        &self.tee_quote
+    }
+
+    /// Medição verificada do enclave `H4`.
+    pub fn h4_enclave_measurement(&self) -> &str {
+        &self.h4_enclave_measurement
+    }
+
+    /// Medição verificada do enclave `FS`.
+    pub fn fs_enclave_measurement(&self) -> &str {
+        &self.fs_enclave_measurement
+    }
+
+    /// Digest de integridade dos pesos vinculado à ancoragem TEE.
+    pub fn weights_integrity_hash(&self) -> &str {
+        &self.weights_integrity_hash
+    }
+
+    /// Digest da evidência/recibo ancorado no enclave TEE.
+    pub fn evidence_digest(&self) -> &str {
+        &self.evidence_digest
+    }
+}
+
 /// Origem de execução do modelo associada a uma invocação no [`ToolRegistry`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Os campos são privados e o tipo não deriva `Deserialize`, garantindo que
+/// `tee_receipt` só contenha recibos selados por [`VerifiedTeeReceipt::verify_anchoring`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelExecutionOrigin {
     /// Identificador do modelo que originou o `ToolCall`.
-    pub model_id: String,
+    model_id: String,
     /// Indica se a inferência originou-se de um modelo open-weight.
-    pub is_open_weight: bool,
-    /// Recibo de atestação TEE verificado (`MTACE -> {H4, FS}`), quando disponível.
-    pub tee_receipt: Option<DualTeeAttestation>,
+    is_open_weight: bool,
+    /// Recibo de atestação TEE selado e verificado (`MTACE -> {H4, FS}`), quando disponível.
+    tee_receipt: Option<VerifiedTeeReceipt>,
 }
 
 impl ModelExecutionOrigin {
@@ -95,10 +199,10 @@ impl ModelExecutionOrigin {
         }
     }
 
-    /// Cria origem de modelo open-weight acompanhada de atestação TEE.
+    /// Cria origem de modelo open-weight acompanhada de recibo TEE selado e verificado.
     pub fn open_weight_with_tee(
         model_id: impl Into<String>,
-        tee_receipt: DualTeeAttestation,
+        tee_receipt: VerifiedTeeReceipt,
     ) -> Self {
         Self {
             model_id: model_id.into(),
@@ -114,6 +218,21 @@ impl ModelExecutionOrigin {
             is_open_weight: false,
             tee_receipt: None,
         }
+    }
+
+    /// Identificador do modelo que originou a invocação.
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    /// Indica se a origem corresponde a um modelo open-weight.
+    pub const fn is_open_weight(&self) -> bool {
+        self.is_open_weight
+    }
+
+    /// Retorna o recibo TEE selado e verificado, quando presente.
+    pub fn tee_receipt(&self) -> Option<&VerifiedTeeReceipt> {
+        self.tee_receipt.as_ref()
     }
 }
 
@@ -158,6 +277,8 @@ impl ModelExecutionOrigin {
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() {
+/// use arkhe_agi::executor::ModelExecutionOrigin;
+///
 /// let registry = ToolRegistry::new();
 /// registry.register(Echo).await;
 ///
@@ -166,7 +287,8 @@ impl ModelExecutionOrigin {
 ///     name: "echo".to_string(),
 ///     arguments: serde_json::json!({ "text": "hi" }),
 /// };
-/// assert_eq!(registry.execute(&call).await.unwrap(), "HI");
+/// let origin = ModelExecutionOrigin::attested_proprietary("arkhe-attested-v1");
+/// assert_eq!(registry.execute_with_origin(&call, &origin).await.unwrap(), "HI");
 /// # }
 /// ```
 #[async_trait::async_trait]
@@ -741,28 +863,18 @@ impl ToolRegistry {
             return Ok(());
         }
         let Some(origin) = origin else {
-            return Ok(());
+            return Err(ToolError::AgencyThresholdDenied {
+                tool: tool_name.to_string(),
+                threshold,
+                reason: "ModelExecutionOrigin ausente para ferramenta InfrastructuralExecutable (fail-closed)"
+                    .to_string(),
+            });
         };
         if !origin.is_open_weight {
             return Ok(());
         }
         match &origin.tee_receipt {
-            Some(att)
-                if att.dual_tee_verified
-                    && !att.mtace_root_id.trim().is_empty()
-                    && !att.h4_enclave_measurement.trim().is_empty()
-                    && !att.fs_enclave_measurement.trim().is_empty() =>
-            {
-                Ok(())
-            }
-            Some(_) => Err(ToolError::AgencyThresholdDenied {
-                tool: tool_name.to_string(),
-                threshold,
-                reason: format!(
-                    "modelo open-weight `{}` sem recibo TEE dual verificado (dual_tee_verified=false ou medições ausentes)",
-                    origin.model_id
-                ),
-            }),
+            Some(_) => Ok(()),
             None => Err(ToolError::AgencyThresholdDenied {
                 tool: tool_name.to_string(),
                 threshold,
@@ -1005,8 +1117,9 @@ mod tests {
             })
             .await;
 
+        let origin = ModelExecutionOrigin::attested_proprietary("test/attested");
         let result = registry
-            .execute(&call("recorder", serde_json::json!({"a": 1})))
+            .execute_with_origin(&call("recorder", serde_json::json!({"a": 1})), &origin)
             .await;
 
         assert_eq!(result.unwrap(), "recorded");
@@ -1048,8 +1161,9 @@ mod tests {
             .await;
 
         assert_eq!(registry.len().await, 1);
+        let origin = ModelExecutionOrigin::attested_proprietary("test/attested");
         registry
-            .execute(&call("recorder", serde_json::json!({})))
+            .execute_with_origin(&call("recorder", serde_json::json!({})), &origin)
             .await
             .unwrap();
         assert!(
@@ -1138,9 +1252,13 @@ mod tests {
         );
         assert!(seen.lock().await.is_empty());
 
-        // Recurso pertencente ao mandato externo GOV2 é aceito.
+        // Recurso pertencente ao mandato externo GOV2 é aceito com origem verificada.
+        let origin = ModelExecutionOrigin::attested_proprietary("test/attested");
         let ok = registry
-            .execute(&call("recorder", serde_json::json!({ "url": "/allowed" })))
+            .execute_with_origin(
+                &call("recorder", serde_json::json!({ "url": "/allowed" })),
+                &origin,
+            )
             .await
             .unwrap();
         assert_eq!(ok, "recorded");
@@ -1152,6 +1270,9 @@ mod tests {
 
         let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let registry = ToolRegistry::new();
+        registry.set_model_origin(Some(ModelExecutionOrigin::attested_proprietary(
+            "test/attested",
+        )));
         registry
             .register(Recorder {
                 seen: Arc::clone(&seen),
@@ -1230,5 +1351,105 @@ mod tests {
         let ledger = registry.fs_ledger_snapshot().unwrap();
         assert!(!ledger.l5_escalations().is_empty());
         assert_eq!(seen.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn infrastructural_tool_denies_when_origin_is_missing_and_allows_advisory() {
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let registry = ToolRegistry::new();
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&seen),
+            })
+            .await;
+
+        let err = registry
+            .execute(&call("recorder", serde_json::json!({ "a": 1 })))
+            .await
+            .expect_err("ferramenta infraestrutural sem ModelExecutionOrigin deve falhar fechado");
+        assert!(
+            matches!(
+                err,
+                ToolError::AgencyThresholdDenied {
+                    threshold: AgencyThreshold::InfrastructuralExecutable,
+                    ..
+                }
+            ),
+            "esperado AgencyThresholdDenied, obtido: {err:?}"
+        );
+        assert!(seen.lock().await.is_empty());
+
+        registry
+            .register_with_threshold(
+                Recorder {
+                    seen: Arc::clone(&seen),
+                },
+                AgencyThreshold::EpistemicAdvisory,
+            )
+            .await;
+        let out = registry
+            .execute(&call("recorder", serde_json::json!({ "a": 2 })))
+            .await
+            .expect("ferramenta EpistemicAdvisory deve ser permitida sem origin");
+        assert_eq!(out, "recorded");
+        assert_eq!(seen.lock().await.len(), 1);
+    }
+
+    #[test]
+    fn verified_tee_receipt_rejects_unattested_and_non_executable_bundle() {
+        let hash = "aa".repeat(32);
+        let evidence = "bb".repeat(32);
+        let valid_bundle = OpenWeightBundleSpec {
+            provenance: "arkhe-bundle:verified".to_string(),
+            integrity_hash: hash.clone(),
+            allowed_interface: AllowedInterface::ExecutableWithTee,
+        };
+        let advisory_bundle = OpenWeightBundleSpec {
+            provenance: "arkhe-bundle:advisory".to_string(),
+            integrity_hash: hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
+        let valid_anchoring = AttestedEvidentiaryAnchoring {
+            tee_quote: format!("TDX:{}", "cc".repeat(32)),
+            weights_integrity_hash: hash.clone(),
+            evidence_digest: evidence.clone(),
+        };
+        let unattested_anchoring = AttestedEvidentiaryAnchoring {
+            tee_quote: "UNATTESTED_LOCAL".to_string(),
+            weights_integrity_hash: hash,
+            evidence_digest: evidence,
+        };
+
+        assert!(VerifiedTeeReceipt::verify_anchoring(
+            &unattested_anchoring,
+            &valid_bundle,
+            "h4-meas",
+            "fs-meas",
+        )
+        .is_err());
+        assert!(VerifiedTeeReceipt::verify_anchoring(
+            &valid_anchoring,
+            &advisory_bundle,
+            "h4-meas",
+            "fs-meas",
+        )
+        .is_err());
+        assert!(VerifiedTeeReceipt::verify_anchoring(
+            &valid_anchoring,
+            &valid_bundle,
+            "",
+            "fs-meas",
+        )
+        .is_err());
+
+        let receipt = VerifiedTeeReceipt::verify_anchoring(
+            &valid_anchoring,
+            &valid_bundle,
+            "h4-meas",
+            "fs-meas",
+        )
+        .expect("ancoragem TEE válida deve produzir VerifiedTeeReceipt");
+        assert_eq!(receipt.h4_enclave_measurement(), "h4-meas");
+        assert_eq!(receipt.fs_enclave_measurement(), "fs-meas");
     }
 }

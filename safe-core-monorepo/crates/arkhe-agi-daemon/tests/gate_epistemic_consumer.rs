@@ -287,9 +287,12 @@ fn daemon_consumer_bloqueia_execucao_quando_human_boundary_nega_ou_escalona_cont
 #[tokio::test]
 async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     use arkhe_agi::executor::{
-        AgencyThreshold, DualTeeAttestation, ModelExecutionOrigin, Tool, ToolError, ToolRegistry,
+        AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry, VerifiedTeeReceipt,
     };
-    use arkhe_inference::{ToolCall, ToolDefinition};
+    use arkhe_inference::{
+        AllowedInterface, AttestedEvidentiaryAnchoring, OpenWeightBundleSpec, ToolCall,
+        ToolDefinition,
+    };
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -361,6 +364,23 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
         arguments: json!({}),
     };
 
+    // 0. Sem ModelExecutionOrigin (None): ferramenta infraestrutural deve falhar fechado.
+    let err_missing_origin = registry
+        .execute(&infra_call)
+        .await
+        .expect_err("origin None em ferramenta infraestrutural deve falhar fechado");
+    assert!(
+        matches!(
+            err_missing_origin,
+            ToolError::AgencyThresholdDenied {
+                threshold: AgencyThreshold::InfrastructuralExecutable,
+                ..
+            }
+        ),
+        "esperado ToolError::AgencyThresholdDenied, obtido: {err_missing_origin:?}"
+    );
+    assert_eq!(infra_hits.load(Ordering::SeqCst), 0);
+
     // 1. Modelo open-weight sem recibo TEE: ferramenta infraestrutural deve ser bloqueada fail-closed.
     registry.set_model_origin(Some(ModelExecutionOrigin::open_weight_unattested(
         "bitllm-open-weight-v1",
@@ -380,20 +400,26 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     );
     assert_eq!(infra_hits.load(Ordering::SeqCst), 0);
 
-    // 2. Modelo open-weight com atestação TEE não verificada (dual_tee_verified = false): também bloqueado.
-    let unverified_origin = ModelExecutionOrigin::open_weight_with_tee(
-        "bitllm-open-weight-v1",
-        DualTeeAttestation {
-            mtace_root_id: "mtace-root-v1".to_string(),
-            h4_enclave_measurement: "h4-meas-aaa".to_string(),
-            fs_enclave_measurement: "fs-meas-bbb".to_string(),
-            dual_tee_verified: false,
-        },
-    );
-    let err_unverified = registry
-        .execute_with_origin(&infra_call, &unverified_origin)
-        .await
-        .expect_err("recibo TEE não verificado deve falhar fechado");
+    // 2. Ancoragem TEE não verificada (UNATTESTED_LOCAL) não consegue construir VerifiedTeeReceipt.
+    let weights_hash = "11".repeat(32);
+    let evidence_digest = "22".repeat(32);
+    let bundle = OpenWeightBundleSpec {
+        provenance: "arkhe-bundle:bitllm-v1".to_string(),
+        integrity_hash: weights_hash.clone(),
+        allowed_interface: AllowedInterface::ExecutableWithTee,
+    };
+    let unattested_anchoring = AttestedEvidentiaryAnchoring {
+        tee_quote: "UNATTESTED_LOCAL".to_string(),
+        weights_integrity_hash: weights_hash.clone(),
+        evidence_digest: evidence_digest.clone(),
+    };
+    let err_unverified = VerifiedTeeReceipt::verify_anchoring(
+        &unattested_anchoring,
+        &bundle,
+        "h4-meas-aaa",
+        "fs-meas-bbb",
+    )
+    .expect_err("ancoragem UNATTESTED_LOCAL deve falhar fechado ao construir VerifiedTeeReceipt");
     assert!(matches!(
         err_unverified,
         ToolError::AgencyThresholdDenied {
@@ -411,16 +437,21 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
     assert_eq!(advisory_out, "executed:explain_cluster_metrics");
     assert_eq!(advisory_hits.load(Ordering::SeqCst), 1);
 
-    // 4. Modelo open-weight com recibo TEE verificado pode executar a ferramenta infraestrutural.
-    let verified_origin = ModelExecutionOrigin::open_weight_with_tee(
-        "bitllm-open-weight-v1",
-        DualTeeAttestation {
-            mtace_root_id: "mtace-root-v1".to_string(),
-            h4_enclave_measurement: "h4-meas-aaa".to_string(),
-            fs_enclave_measurement: "fs-meas-bbb".to_string(),
-            dual_tee_verified: true,
-        },
-    );
+    // 4. Modelo open-weight com VerifiedTeeReceipt validado pode executar a ferramenta infraestrutural.
+    let valid_anchoring = AttestedEvidentiaryAnchoring {
+        tee_quote: format!("TDX:{}", "33".repeat(32)),
+        weights_integrity_hash: weights_hash,
+        evidence_digest,
+    };
+    let verified_receipt = VerifiedTeeReceipt::verify_anchoring(
+        &valid_anchoring,
+        &bundle,
+        "h4-meas-aaa",
+        "fs-meas-bbb",
+    )
+    .expect("ancoragem TEE válida deve emitir VerifiedTeeReceipt selado");
+    let verified_origin =
+        ModelExecutionOrigin::open_weight_with_tee("bitllm-open-weight-v1", verified_receipt);
     let infra_out = registry
         .execute_with_origin(&infra_call, &verified_origin)
         .await
@@ -429,4 +460,392 @@ async fn open_weight_infrastructural_tool_blocked_without_tee_receipt() {
         );
     assert_eq!(infra_out, "executed:drain_cluster_node");
     assert_eq!(infra_hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn execution_stage_denies_infrastructural_tool_when_origin_missing_and_propagates_verified_tee_origin(
+) {
+    use arkhe_agi::executor::{
+        AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry, VerifiedTeeReceipt,
+    };
+    use arkhe_agi_daemon::{
+        allowed_interface_for_target, canonical_intent_hash_hex, canonical_tool_arguments_hash_hex,
+        compute_canonical_payload_digest, compute_open_weight_bundle_hash,
+        compute_tee_quote_digest, AttestationSource, AttestedToolEvidence, CanonicalIntentEvidence,
+        ExecutionStage, ExecutionTarget, MeasuredMetrics, ProposedToolCall,
+        UnconfiguredArkheChainAdapter, VerifiedAttestation, ZERO_TRUST_POLICY_V1,
+    };
+    use arkhe_evidence_client::{
+        record_leaf_digest, Blake3Mmr, ConsistencyProof, EvidenceClientError, EvidenceRecord,
+        EvidentialClient, EvidentialReceipt, PinnedEnclaveTrust, SignedCheckpoint,
+        TeeAttestationEvidence, TeePlatform, TrustedWitness, VerifiedReceipt, WitnessCosignature,
+        GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID,
+    };
+    use arkhe_inference::{
+        AllowedInterface, AttestedEvidentiaryAnchoring, OpenWeightBundleSpec, ToolCall,
+        ToolDefinition,
+    };
+    use arkhe_tee::derive_report_data;
+    use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct InfrastructuralCountingTool {
+        hits: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for InfrastructuralCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "drain_cluster_node".to_string(),
+                description: "Drena um nó de cluster mediante recibo TEE verificado".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": { "target": { "type": "string" } },
+                    "required": ["target"]
+                }),
+            }
+        }
+
+        fn agency_threshold(&self) -> AgencyThreshold {
+            AgencyThreshold::InfrastructuralExecutable
+        }
+
+        async fn execute(&self, arguments: &Value) -> Result<String, ToolError> {
+            self.hits.fetch_add(1, Ordering::SeqCst);
+            let target = arguments
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            Ok(format!("drained:{target}"))
+        }
+    }
+
+    struct TestEvidentialClient {
+        enclave_sk: MlDsa65PrivateKey,
+        enclave_pk_hex: String,
+        measurement_hex: String,
+        att_root_sk: SigningKey,
+        witness_sk: SigningKey,
+        witness_pk_hex: String,
+        trust: PinnedEnclaveTrust,
+    }
+
+    impl TestEvidentialClient {
+        fn sign_receipt(&self, payload: Vec<u8>) -> VerifiedReceipt {
+            let record = EvidenceRecord::build(0, payload.clone(), 1_700_000_005, GENESIS_HASH);
+            let mut mmr = Blake3Mmr::new();
+            mmr.push(&record.mmr_leaf_bytes());
+            let mmr_root = mmr.root();
+            let inclusion_proof = mmr.inclusion_proof(0).unwrap();
+
+            let pk_bytes = hex::decode(&self.enclave_pk_hex).unwrap();
+            let report_data_hex = hex::encode(derive_report_data(&pk_bytes));
+            let att_signing_bytes = TeeAttestationEvidence::signing_bytes(
+                TeePlatform::HsmKms,
+                &self.measurement_hex,
+                &report_data_hex,
+            );
+            let att_chain_sig_hex =
+                hex::encode(self.att_root_sk.sign(&att_signing_bytes).to_bytes());
+            let tee_att = TeeAttestationEvidence {
+                platform: TeePlatform::HsmKms,
+                enclave_measurement_hex: self.measurement_hex.clone(),
+                report_data_hex,
+                attestation_chain_sig_hex: att_chain_sig_hex,
+                tdx_quote_bytes: None,
+            };
+
+            let ckpt_signing_bytes = SignedCheckpoint::signing_bytes(
+                mmr.len(),
+                &mmr_root,
+                &record.hash,
+                record.timestamp,
+            );
+            let ckpt_sig = self
+                .enclave_sk
+                .sign_deterministic(&ckpt_signing_bytes, ML_DSA_65_CTX)
+                .expect("assinatura ML-DSA-65 válida");
+            let witness_msg =
+                WitnessCosignature::signing_bytes(&ckpt_signing_bytes, &tee_att.digest());
+            let witness_sig_hex = hex::encode(self.witness_sk.sign(&witness_msg).to_bytes());
+
+            let raw_receipt = EvidentialReceipt {
+                record: record.clone(),
+                tree_size: mmr.len(),
+                mmr_profile: PROFILE_ID.to_string(),
+                mmr_root_hex: hex::encode(mmr_root),
+                leaf_digest_hex: hex::encode(record_leaf_digest(&record.mmr_leaf_bytes())),
+                inclusion_proof,
+                checkpoint: SignedCheckpoint {
+                    tree_size: mmr.len(),
+                    mmr_root_hex: hex::encode(mmr_root),
+                    latest_record_hash_hex: hex::encode(record.hash),
+                    timestamp: record.timestamp,
+                    public_key_hex: self.enclave_pk_hex.clone(),
+                    signature_hex: hex::encode(ckpt_sig),
+                    attestation: tee_att,
+                    witness_cosignatures: vec![WitnessCosignature {
+                        witness_id: "witness-01".to_string(),
+                        public_key_hex: self.witness_pk_hex.clone(),
+                        signature_hex: witness_sig_hex,
+                    }],
+                },
+            };
+            VerifiedReceipt::verify(raw_receipt, &payload, &self.trust)
+                .expect("recibo TEE assinado deve validar em VerifiedReceipt::verify")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl EvidentialClient for TestEvidentialClient {
+        async fn append(&self, payload: Vec<u8>) -> Result<VerifiedReceipt, EvidenceClientError> {
+            Ok(self.sign_receipt(payload))
+        }
+
+        async fn len(&self) -> Result<usize, EvidenceClientError> {
+            Ok(0)
+        }
+
+        async fn record_at(
+            &self,
+            _index: u64,
+        ) -> Result<Option<EvidenceRecord>, EvidenceClientError> {
+            Ok(None)
+        }
+
+        async fn all_records(&self) -> Result<Vec<EvidenceRecord>, EvidenceClientError> {
+            Ok(Vec::new())
+        }
+
+        async fn latest_hash(&self) -> Result<[u8; 32], EvidenceClientError> {
+            Ok(GENESIS_HASH)
+        }
+
+        async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
+            Ok(None)
+        }
+
+        async fn consistency_proof(
+            &self,
+            _from_size: u64,
+            _to_size: u64,
+        ) -> Result<ConsistencyProof, EvidenceClientError> {
+            Err(EvidenceClientError::Unavailable(
+                "consistency_proof não utilizado neste teste".to_string(),
+            ))
+        }
+
+        async fn public_key_hex(&self) -> Result<String, EvidenceClientError> {
+            Ok(self.enclave_pk_hex.clone())
+        }
+    }
+
+    // 1. Controle negativo no ToolRegistry: origin == None ou ancoragem não verificada
+    // deve falhar fechado com ToolError::AgencyThresholdDenied.
+    let direct_hits = Arc::new(AtomicUsize::new(0));
+    let registry = ToolRegistry::new();
+    registry
+        .register(InfrastructuralCountingTool {
+            hits: Arc::clone(&direct_hits),
+        })
+        .await;
+    let infra_call = ToolCall {
+        id: "call-direct-1".to_string(),
+        name: "drain_cluster_node".to_string(),
+        arguments: json!({ "target": "shard-01" }),
+    };
+
+    let err_none = registry
+        .execute(&infra_call)
+        .await
+        .expect_err("ToolRegistry sem origin deve rejeitar ferramenta infraestrutural");
+    assert!(matches!(
+        err_none,
+        ToolError::AgencyThresholdDenied {
+            threshold: AgencyThreshold::InfrastructuralExecutable,
+            ..
+        }
+    ));
+
+    let err_unattested = registry
+        .execute_with_origin(
+            &infra_call,
+            &ModelExecutionOrigin::open_weight_unattested("bitllm-open-weight-v1"),
+        )
+        .await
+        .expect_err("modelo open-weight sem VerifiedTeeReceipt deve ser rejeitado");
+    assert!(matches!(
+        err_unattested,
+        ToolError::AgencyThresholdDenied {
+            threshold: AgencyThreshold::InfrastructuralExecutable,
+            ..
+        }
+    ));
+
+    let bad_anchoring = AttestedEvidentiaryAnchoring {
+        tee_quote: "UNATTESTED_LOCAL".to_string(),
+        weights_integrity_hash: "44".repeat(32),
+        evidence_digest: "55".repeat(32),
+    };
+    let bundle = OpenWeightBundleSpec {
+        provenance: "arkhe-bundle:consumer-test".to_string(),
+        integrity_hash: "44".repeat(32),
+        allowed_interface: AllowedInterface::ExecutableWithTee,
+    };
+    assert!(matches!(
+        VerifiedTeeReceipt::verify_anchoring(&bad_anchoring, &bundle, "h4", "fs"),
+        Err(ToolError::AgencyThresholdDenied {
+            threshold: AgencyThreshold::InfrastructuralExecutable,
+            ..
+        })
+    ));
+    assert_eq!(direct_hits.load(Ordering::SeqCst), 0);
+
+    // 2. Controle positivo no consumidor ExecutionStage: constrói VerifiedReceipt
+    // assinado com ML-DSA-65 + PinnedEnclaveTrust + CanonicalIntentEvidence e valida
+    // que ExecutionStage::execute_approved propaga ModelExecutionOrigin derivado de
+    // AttestedEvidentiaryAnchoring verificado para executar a ferramenta infraestrutural.
+    let (enclave_pk, enclave_sk) = keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
+    let enclave_pk_bytes = enclave_pk.to_bytes();
+    let enclave_pk_hex = hex::encode(enclave_pk_bytes);
+    let measurement_hex = "ab".repeat(32);
+
+    let att_root_sk = SigningKey::from_bytes(&[0x31u8; 32]);
+    let att_root_pk_hex = hex::encode(att_root_sk.verifying_key().to_bytes());
+    let witness_sk = SigningKey::from_bytes(&[0x32u8; 32]);
+    let witness_pk_hex = hex::encode(witness_sk.verifying_key().to_bytes());
+
+    let trust = PinnedEnclaveTrust {
+        expected_platform: TeePlatform::HsmKms,
+        expected_measurement_hex: measurement_hex.clone(),
+        attestation_root_public_key_hex: att_root_pk_hex,
+        pinned_public_key_hex: enclave_pk_hex.clone(),
+        trusted_witnesses: vec![TrustedWitness {
+            witness_id: "witness-01".to_string(),
+            public_key_hex: witness_pk_hex.clone(),
+        }],
+        witness_quorum_threshold: 1,
+        require_hardware_tdx_quote: false,
+        expected_rtmr_hex: None,
+        tdx_pccs_url: None,
+        tdx_collateral_cache_dir: None,
+        tdx_collateral_ttl_secs: None,
+        tdx_offline_cache_only: false,
+    };
+
+    let test_client = Arc::new(TestEvidentialClient {
+        enclave_sk,
+        enclave_pk_hex: enclave_pk_hex.clone(),
+        measurement_hex: measurement_hex.clone(),
+        att_root_sk,
+        witness_sk,
+        witness_pk_hex,
+        trust: trust.clone(),
+    });
+
+    let intent_id = "intent-stage-01";
+    let session_id = "sess-stage-01";
+    let subject = "op:daemon-lead";
+    let intent = "drenar nó shard-01 após atestação TEE";
+    let proposed_tool = ProposedToolCall {
+        name: "drain_cluster_node".to_string(),
+        arguments_json: r#"{"target":"shard-01"}"#.to_string(),
+        resource: "cluster:shard-01".to_string(),
+    };
+    let approved_tools = vec![proposed_tool.clone()];
+    let payload_digest = compute_canonical_payload_digest(intent, &approved_tools);
+    let attestation = VerifiedAttestation {
+        attestation_id: "att-stage-01".to_string(),
+        evaluator_key_id: "eval-key-01".to_string(),
+        attestation_digest_hex: "cc".repeat(32),
+        source: AttestationSource::ExternalEvaluator,
+        payload_digest: payload_digest.clone(),
+        measured_metrics: MeasuredMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.60,
+            violations: 0,
+        },
+        measured_rsi: None,
+        issued_at: 1_700_000_000,
+    };
+
+    let model_id = "bitllm-open-weight-v1";
+    let integrity_hash = "44".repeat(32);
+    let allowed_interface = allowed_interface_for_target(ExecutionTarget::LocalAavm).to_string();
+    let open_weight_bundle_hash =
+        compute_open_weight_bundle_hash(model_id, &integrity_hash, &allowed_interface);
+    let tee_quote_digest =
+        compute_tee_quote_digest(TeePlatform::HsmKms, &measurement_hex, &enclave_pk_hex);
+
+    let evidence = CanonicalIntentEvidence {
+        intent_id: intent_id.to_string(),
+        subject: subject.to_string(),
+        session_id: session_id.to_string(),
+        intent_hash_hex: canonical_intent_hash_hex(intent),
+        plan_summary: "drenagem controlada".to_string(),
+        approved_tools: vec![proposed_tool.name.clone()],
+        attested_tools: vec![AttestedToolEvidence {
+            tool_name: proposed_tool.name.clone(),
+            resource: proposed_tool.resource.clone(),
+            arguments_hash_hex: canonical_tool_arguments_hash_hex(&proposed_tool.arguments_json)
+                .unwrap(),
+        }],
+        constitution_version: 1,
+        containment_block_hash_hex: "dd".repeat(32),
+        lean_verdict: "OK".to_string(),
+        safety_e6: 950_000,
+        utility_e6: 900_000,
+        capability_e6: 600_000,
+        violations: 0,
+        rsi_record_hash_hex: None,
+        attestation_id: attestation.attestation_id.clone(),
+        evaluator_key_id: attestation.evaluator_key_id.clone(),
+        attestation_digest_hex: attestation.attestation_digest_hex.clone(),
+        intent_hash: payload_digest.intent_hash.clone(),
+        tool_arguments_hashes: payload_digest.tool_arguments_hashes.clone(),
+        payload_digest_hex: payload_digest.payload_digest.clone(),
+        model_id: model_id.to_string(),
+        integrity_hash,
+        allowed_interface,
+        open_weight_bundle_hash,
+        tee_measurement_hex: measurement_hex.clone(),
+        tee_quote_digest,
+        zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+        microkernel_policy_verdict: "ALLOW".to_string(),
+    };
+
+    let payload_bytes = serde_json::to_vec(&evidence).unwrap();
+    let verified_receipt = test_client.sign_receipt(payload_bytes);
+
+    let stage_hits = Arc::new(AtomicUsize::new(0));
+    let stage = ExecutionStage::new(test_client, Arc::new(UnconfiguredArkheChainAdapter), trust);
+    stage
+        .register_tool(InfrastructuralCountingTool {
+            hits: Arc::clone(&stage_hits),
+        })
+        .await;
+
+    let (backend, outcomes) = stage
+        .execute_approved(
+            intent_id,
+            session_id,
+            subject,
+            intent,
+            ExecutionTarget::LocalAavm,
+            &approved_tools,
+            &attestation,
+            &verified_receipt,
+        )
+        .await
+        .expect("ExecutionStage com VerifiedReceipt TEE deve propagar ModelExecutionOrigin e aprovar execução");
+
+    assert_eq!(backend, "arkhe-agent-vm");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].tool_name, "drain_cluster_node");
+    assert_eq!(outcomes[0].output, "drained:shard-01");
+    assert_eq!(stage_hits.load(Ordering::SeqCst), 1);
 }
