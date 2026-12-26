@@ -6113,20 +6113,18 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
             "sessão {session}: WorkingMemoryAsmController não pode admitir/aposentar sem recibo válido do ActionGate"
         );
         assert!(
-            orchestrator.asm_state_transition_receipts().is_empty(),
+            !orchestrator
+                .asm_state_transition_receipts()
+                .iter()
+                .any(|r| r.approved),
             "sessão {session}: nenhum recibo aprovado deve existir quando gate falha"
         );
 
         let keys = orchestrator.tracked_working_keys().await;
-        assert_eq!(keys.len(), 2);
-        for key in &keys {
-            let entry = memory.get(key).await.expect("working entry presente");
-            assert_eq!(
-                entry.status,
-                arkhe_core::StateLifecycleStatus::Active,
-                "sessão {session}: entrada {key} não pode ser aposentada ou comprimida silenciosamente"
-            );
-        }
+        assert!(
+            keys.is_empty(),
+            "sessão {session}: working memory unificada não pode admitir chaves sem recibo aprovado"
+        );
     }
 }
 
