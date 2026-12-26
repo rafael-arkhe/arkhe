@@ -5873,15 +5873,14 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
         );
 
         let keys = orchestrator.tracked_working_keys().await;
-        assert_eq!(keys.len(), 2);
-        for key in &keys {
-            let entry = memory.get(key).await.expect("working entry presente");
-            assert_eq!(
-                entry.status,
-                arkhe_core::StateLifecycleStatus::Active,
-                "sessão {session}: entrada {key} não pode ser aposentada ou comprimida silenciosamente"
-            );
-        }
+        assert!(
+            keys.is_empty(),
+            "sessão {session}: working_keys não pode ser populado sem recibo válido do ActionGate"
+        );
+        assert!(
+            orchestrator.active_working_entries(10).await.is_empty(),
+            "sessão {session}: working memory não pode ser persistida sem recibo válido do ActionGate"
+        );
     }
 }
 
