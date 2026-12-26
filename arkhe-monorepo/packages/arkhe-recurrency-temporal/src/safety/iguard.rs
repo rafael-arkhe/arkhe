@@ -9,10 +9,11 @@
 //! [`MissionSafetyKernel::enforce_coma`] always records the failing cycle
 //! before forcing `Coma`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use arkhe_recurrency::ArousalRegime;
@@ -35,6 +36,8 @@ use crate::perception::Perception;
 const DEFAULT_WEBHOOK_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default total request timeout for outbound iGuard webhook requests.
 const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Limite superior de clientes HTTP cacheados por `(política DNS, connect_timeout)`.
+const MAX_WEBHOOK_CLIENT_CACHE_ENTRIES: usize = 32;
 
 /// Configuration for iGuard webhook authentication and outbound SSRF protection.
 ///
@@ -202,7 +205,6 @@ fn is_blocked_ip(ip: IpAddr, allow_loopback: bool) -> bool {
 /// Política de acesso DNS enforçada no momento da conexão pelo
 /// [`SsrfSafeDnsResolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(not(test), allow(dead_code))]
 enum DnsAccessPolicy {
     /// Apenas endereços IP públicos não reservados (`https://` sem allowlist).
     PublicOnly,
@@ -212,7 +214,6 @@ enum DnsAccessPolicy {
     LoopbackOnly,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl DnsAccessPolicy {
     fn allow_loopback(self) -> bool {
         matches!(self, Self::PublicOrLoopback | Self::LoopbackOnly)
@@ -226,12 +227,10 @@ impl DnsAccessPolicy {
 /// Resolvedor DNS anti-SSRF/DNS-rebinding que enforça a blocklist
 /// `is_blocked_ip` no momento exato da abertura de conexão no `reqwest::Client`.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct SsrfSafeDnsResolver {
     policy: DnsAccessPolicy,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl SsrfSafeDnsResolver {
     fn new(policy: DnsAccessPolicy) -> Self {
         Self { policy }
@@ -282,10 +281,63 @@ impl Resolve for SsrfSafeDnsResolver {
     }
 }
 
-async fn validate_and_resolve_webhook_url(
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct WebhookClientKey {
+    policy: DnsAccessPolicy,
+    connect_timeout: Duration,
+}
+
+static WEBHOOK_CLIENTS: OnceLock<Mutex<HashMap<WebhookClientKey, reqwest::Client>>> =
+    OnceLock::new();
+
+fn shared_webhook_client(key: WebhookClientKey) -> Result<reqwest::Client, RecurrencyError> {
+    let cache = WEBHOOK_CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let guard = match cache.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
+                poisoned.into_inner()
+            }
+        };
+        if let Some(existing) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(key.connect_timeout)
+        .dns_resolver(Arc::new(SsrfSafeDnsResolver::new(key.policy)))
+        .build()
+        .map_err(|e| RecurrencyError::Transport(e.to_string()))?;
+
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::error!("iguard webhook client cache mutex poisoned; recovering");
+            poisoned.into_inner()
+        }
+    };
+    if let Some(existing) = guard.get(&key) {
+        return Ok(existing.clone());
+    }
+    if guard.len() >= MAX_WEBHOOK_CLIENT_CACHE_ENTRIES {
+        guard.clear();
+    }
+    guard.insert(key, client.clone());
+    Ok(client)
+}
+
+struct ValidatedWebhookUrl {
+    url: reqwest::Url,
+    policy: DnsAccessPolicy,
+}
+
+fn validate_webhook_url(
     url: &str,
     config: &IguardWebhookConfig,
-) -> Result<(reqwest::Url, Option<(String, Vec<SocketAddr>)>), RecurrencyError> {
+) -> Result<ValidatedWebhookUrl, RecurrencyError> {
     let parsed = reqwest::Url::parse(url)
         .map_err(|e| RecurrencyError::Transport(format!("invalid webhook URL: {e}")))?;
 
@@ -301,60 +353,40 @@ async fn validate_and_resolve_webhook_url(
     let normalized_host = normalize_host(raw_host);
     let allowlisted_loopback = config.is_allowlisted_loopback_host(&normalized_host);
 
-    match parsed.scheme() {
-        "https" => {}
-        "http" if allowlisted_loopback => {}
+    let policy = match parsed.scheme() {
+        "https" if allowlisted_loopback => DnsAccessPolicy::PublicOrLoopback,
+        "https" => DnsAccessPolicy::PublicOnly,
+        "http" if allowlisted_loopback => DnsAccessPolicy::LoopbackOnly,
         scheme => {
             return Err(RecurrencyError::Transport(format!(
                 "blocked webhook URL scheme '{scheme}'"
             )));
         }
+    };
+
+    if parsed.port_or_known_default().is_none() {
+        return Err(RecurrencyError::Transport(
+            "webhook URL is missing a port".into(),
+        ));
     }
 
-    let port = parsed
-        .port_or_known_default()
-        .ok_or_else(|| RecurrencyError::Transport("webhook URL is missing a port".into()))?;
-
     if let Ok(ip) = normalized_host.parse::<IpAddr>() {
-        if is_blocked_ip(ip, allowlisted_loopback) {
+        if is_blocked_ip(ip, policy.allow_loopback()) {
             return Err(RecurrencyError::Transport(format!(
                 "blocked webhook target IP {ip}"
             )));
         }
-        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
-            return Err(RecurrencyError::Transport(format!(
-                "plaintext http webhook is only permitted for loopback targets, got {ip}"
-            )));
-        }
-        return Ok((parsed, None));
-    }
-
-    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((normalized_host.as_str(), port))
-        .await
-        .map_err(|e| RecurrencyError::Transport(format!("failed to resolve webhook host: {e}")))?
-        .collect();
-
-    if resolved.is_empty() {
-        return Err(RecurrencyError::Transport(format!(
-            "webhook host '{normalized_host}' resolved to no addresses"
-        )));
-    }
-
-    for addr in &resolved {
-        let ip = addr.ip();
-        if is_blocked_ip(ip, allowlisted_loopback) {
-            return Err(RecurrencyError::Transport(format!(
-                "blocked webhook resolved IP {ip} for host '{normalized_host}'"
-            )));
-        }
-        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
+        if policy.require_loopback() && !is_loopback_ip(ip) {
             return Err(RecurrencyError::Transport(format!(
                 "plaintext http webhook is only permitted for loopback targets, got {ip}"
             )));
         }
     }
 
-    Ok((parsed, Some((normalized_host, resolved))))
+    Ok(ValidatedWebhookUrl {
+        url: parsed,
+        policy,
+    })
 }
 
 /// Alert raised by the iGuard webhook protocol.
@@ -512,23 +544,15 @@ impl MissionSafetyKernel {
             ));
         }
 
-        let (validated_url, pinned_dns) = validate_and_resolve_webhook_url(url, config).await?;
-
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(config.connect_timeout)
-            .timeout(config.request_timeout);
-
-        if let Some((host, addrs)) = pinned_dns {
-            builder = builder.resolve_to_addrs(&host, &addrs);
-        }
-
-        let client = builder
-            .build()
-            .map_err(|e| RecurrencyError::Transport(e.to_string()))?;
+        let validated = validate_webhook_url(url, config)?;
+        let client = shared_webhook_client(WebhookClientKey {
+            policy: validated.policy,
+            connect_timeout: config.connect_timeout,
+        })?;
 
         let response = client
-            .post(validated_url)
+            .post(validated.url)
+            .timeout(config.request_timeout)
             .bearer_auth(&config.shared_secret)
             .json(&alert)
             .send()
