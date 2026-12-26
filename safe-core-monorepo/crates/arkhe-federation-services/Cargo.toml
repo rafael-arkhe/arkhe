@@ -9,8 +9,8 @@ description = "Servidores gRPC mTLS das camadas de cognição (arkhe-agi), verif
 arkhe-agi = { path = "../arkhe-agi" }
 arkhe-agi-lean-bridge = { workspace = true }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
-arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "e500881f2ac5e1405c185705e313cea75bc665f5", default-features = false, features = ["ring"] }
-arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "0ab953ea3eb65d562481aa754d805a3b1a571de2" }
+arkhe-federation-proto = { workspace = true }
+arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "233faf80c5cb27573519b7e07a8a6c13c92377ca" }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 ed25519-dalek = { workspace = true }

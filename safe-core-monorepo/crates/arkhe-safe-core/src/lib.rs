@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod canonical_receipt;
+pub mod egress;
 pub mod error;
 pub mod hash;
 pub mod memory_traits;
@@ -21,6 +22,11 @@ pub use canonical_receipt::{
     encode_canonical_jcs, hash_canonical_jcs, sign_canonical_jcs_deterministic,
     verify_canonical_jcs, BasisPoints, CanonicalReceiptError, CanonicalReceiptPayload, MicroUnit,
     SignedCanonicalReceipt, BASIS_POINTS_SCALE, MICRO_UNIT_SCALE,
+};
+pub use egress::{
+    is_loopback_host, is_loopback_ip, is_metadata_hostname, validate_egress_host,
+    validate_egress_host_with_loopback, validate_egress_ip, validate_egress_ip_with_loopback,
+    validate_outbound_ip, SafeEgressResolver,
 };
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{

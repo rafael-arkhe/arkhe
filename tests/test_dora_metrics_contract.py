@@ -929,3 +929,110 @@ def test_reusable_workflow_schedule_scopes_to_current_repo_without_cross_repo_to
         "Aviso deve aparecer no topo do $GITHUB_STEP_SUMMARY antes da tabela DORA"
     )
     assert report_c.is_file()
+
+
+def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Path) -> None:
+    """Consumidor CLI garante rejeição fail-closed AACA/F0.1 para payloads inválidos."""
+    assert dora_metrics.ALLOWED_FIXTURE_ROOT_KEYS == frozenset({"repositories"})
+    assert dora_metrics.ALLOWED_SNAPSHOT_KEYS == frozenset(
+        {
+            "repository",
+            "default_branch",
+            "pull_requests",
+            "releases",
+            "workflow_runs",
+        }
+    )
+    assert dora_metrics.FIXTURE_ROOT_ALLOWED_KEYS == dora_metrics.ALLOWED_FIXTURE_ROOT_KEYS
+    assert dora_metrics.FIXTURE_SNAPSHOT_ALLOWED_KEYS == dora_metrics.ALLOWED_SNAPSHOT_KEYS
+    assert "schema_version" in dora_metrics.DORA_REPORT_ROOT_ALLOWED_KEYS
+
+    invalid_cases: list[tuple[str, str]] = [
+        (
+            "duplicate_key",
+            '{"repositories": [], "repositories": []}',
+        ),
+        (
+            "nfc_collision",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "workflow_runs": ['
+            '{"id": 1, "created_at": "2026-12-20T00:00:00Z", '
+            '"steps": [{"caf\\u00e9": 1, "cafe\\u0301": 2}]}]}]}',
+        ),
+        (
+            "nan_constant",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "workflow_runs": ['
+            '{"id": 1, "created_at": "2026-12-20T00:00:00Z", '
+            '"steps": [{"name": "step", "metric": NaN}]}]}]}',
+        ),
+        (
+            "infinity_constant",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "workflow_runs": ['
+            '{"id": 1, "created_at": "2026-12-20T00:00:00Z", '
+            '"steps": [{"name": "step", "metric": Infinity}]}]}]}',
+        ),
+        (
+            "unknown_root_key",
+            '{"repositories": [], "unexpected_root": true}',
+        ),
+        (
+            "unknown_snapshot_key",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "unexpected_snapshot": 1}]}',
+        ),
+        (
+            "unknown_step_key",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "workflow_runs": ['
+            '{"id": 1, "created_at": "2026-12-20T00:00:00Z", '
+            '"steps": [{"name": "step", "unexpected_step_key": 1}]}]}]}',
+        ),
+    ]
+
+    for case_name, raw_json in invalid_cases:
+        fixture_file = tmp_path / f"{case_name}.json"
+        output_json = tmp_path / f"{case_name}_out.json"
+        fixture_file.write_text(raw_json, encoding="utf-8")
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--fixture",
+                str(fixture_file),
+                "--as-of",
+                "2026-12-21T02:00:00Z",
+                "--windows",
+                "7",
+                "--output-json",
+                str(output_json),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, (
+            f"Caso inválido '{case_name}' deveria falhar em modo fail-closed "
+            f"(stdout={proc.stdout!r}, stderr={proc.stderr!r})"
+        )
+        assert not output_json.exists(), (
+            f"Artefato de saída não deve ser gravado para caso inválido '{case_name}'"
+        )
+        assert proc.stderr.strip(), f"CLI deve registrar erro em stderr para caso '{case_name}'"
+
+    # allow_nan=False na serialização do relatório
+    bad_report = dora_metrics.DoraReport(
+        generated_at="2026-12-21T02:00:00Z",
+        summary={"invalid": float("nan")},
+    )
+    with pytest.raises(ValueError):
+        bad_report.to_dict()
+    with pytest.raises(ValueError):
+        bad_report.to_json()
+
+    # validate_dora_report_schema também rejeita chave desconhecida na raiz
+    valid_report = dora_metrics.build_dora_report(
+        [],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7, 30),
+    ).to_dict()
+    valid_report["extra_root_key"] = "forbidden"
+    schema_errors = dora_metrics.validate_dora_report_schema(valid_report)
+    assert any("extra_root_key" in err for err in schema_errors)

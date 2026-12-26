@@ -1332,7 +1332,7 @@ mod tests {
     async fn evaluate_working_cycle_blocks_mutation_without_valid_action_gate_receipt() {
         let now = Utc::now();
 
-        // (a) Gate ausente (None) -> bloqueia admissão na working memory e falha fechado em retire/compress/cycle.
+        // (a) Gate ausente (None) -> bloqueia admissão na working memory e falha fechado em todos os caminhos ASM.
         {
             let mem = Arc::new(InMemoryAgentMemory::new());
             let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem)).with_asm_action_gate(None);
@@ -1359,7 +1359,7 @@ mod tests {
                 "nenhum recibo aprovado deve existir sem AsmActionGate"
             );
 
-            // Admite sob LocalAsmActionGate e depois remove o gate para verificar bloqueio em retire/compress/cycle.
+            // Admite sob LocalAsmActionGate e depois remove o gate para verificar bloqueio em todos os métodos ASM.
             orchestrator.set_asm_action_gate(Some(Arc::new(LocalAsmActionGate)));
             let (turn_key, _) = orchestrator
                 .record_turn_with_taint("sess-no-gate", "q2", "a2", 0.1, now, false)
@@ -1379,6 +1379,29 @@ mod tests {
                     .await
                     .is_err(),
                 "compress_working_entry deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
+                    .retire_working_slot(&turn_key, "sem_gate")
+                    .is_err(),
+                "retire_working_slot deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
+                    .backpropagate_working_relevance(&turn_key, 0.2, "sem_gate")
+                    .is_err(),
+                "backpropagate_working_relevance deve falhar fechado sem AsmActionGate"
+            );
+            assert!(
+                orchestrator
+                    .compress_working_slots(
+                        std::slice::from_ref(&turn_key),
+                        "summary-no-gate".to_string(),
+                        "resumo".to_string(),
+                        "sem_gate",
+                    )
+                    .is_err(),
+                "compress_working_slots deve falhar fechado sem AsmActionGate"
             );
             assert!(
                 orchestrator
@@ -1420,6 +1443,20 @@ mod tests {
             orchestrator.set_asm_action_gate(Some(Arc::new(RejectingMemoryAsmGate)));
 
             assert!(orchestrator
+                .retire_working_slot(&turn_key, "rejeitado")
+                .is_err());
+            assert!(orchestrator
+                .backpropagate_working_relevance(&turn_key, 0.2, "rejeitado")
+                .is_err());
+            assert!(orchestrator
+                .compress_working_slots(
+                    std::slice::from_ref(&turn_key),
+                    "summary-reject".to_string(),
+                    "resumo".to_string(),
+                    "rejeitado",
+                )
+                .is_err());
+            assert!(orchestrator
                 .evaluate_working_cycle(0, 0.55, 0.85)
                 .await
                 .is_err());
@@ -1454,6 +1491,20 @@ mod tests {
                 .await;
             orchestrator.set_asm_action_gate(Some(Arc::new(ForgedReceiptMemoryAsmGate)));
 
+            assert!(orchestrator
+                .retire_working_slot(&turn_key, "forjado")
+                .is_err());
+            assert!(orchestrator
+                .backpropagate_working_relevance(&turn_key, 0.2, "forjado")
+                .is_err());
+            assert!(orchestrator
+                .compress_working_slots(
+                    std::slice::from_ref(&turn_key),
+                    "summary-forged".to_string(),
+                    "resumo".to_string(),
+                    "forjado",
+                )
+                .is_err());
             assert!(orchestrator
                 .evaluate_working_cycle(0, 0.55, 0.85)
                 .await

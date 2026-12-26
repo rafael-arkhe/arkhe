@@ -517,13 +517,13 @@ pub(crate) fn parse_http_url(
 }
 
 /// Builds a `reqwest::Client` with strict timeout, `Policy::none()` so `3xx`
-/// redirects are never followed automatically, and [`arkhe_mcp::SafeEgressResolver`]
+/// redirects are never followed automatically, and [`arkhe_core::SafeEgressResolver`]
 /// to block DNS rebinding to private, loopback, CGNAT, link-local, and metadata IPs.
 pub(crate) fn build_no_redirect_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(std::sync::Arc::new(arkhe_mcp::SafeEgressResolver::new()))
+        .dns_resolver(std::sync::Arc::new(arkhe_core::SafeEgressResolver::new()))
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))
 }
@@ -1154,7 +1154,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_url_blocks_private_dns_resolution() {
-        use arkhe_mcp::egress::{validate_egress_ip, SafeEgressResolver};
+        use arkhe_core::egress::{validate_egress_ip, SafeEgressResolver};
         use std::net::{IpAddr, Ipv4Addr};
         use std::str::FromStr;
 

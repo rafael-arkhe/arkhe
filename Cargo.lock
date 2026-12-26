@@ -363,7 +363,6 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-geometric-verifier",
  "arkhe-inference",
- "arkhe-mcp",
  "arkhe-orcid",
  "arkhe-prompt-detector",
  "arkhe-rsi",
@@ -585,7 +584,7 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=0ab953ea3eb65d562481aa754d805a3b1a571de2#0ab953ea3eb65d562481aa754d805a3b1a571de2"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
 dependencies = [
  "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
  "async-trait",
@@ -756,7 +755,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=e500881f2ac5e1405c185705e313cea75bc665f5#e500881f2ac5e1405c185705e313cea75bc665f5"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=483459d8d339cf4cbb31b023bcc44213671b56ab#483459d8d339cf4cbb31b023bcc44213671b56ab"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1015,6 +1014,7 @@ dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
  "arkhe-prompt-detector",
+ "arkhe-safe-core",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -1150,6 +1150,7 @@ dependencies = [
 name = "arkhe-orcid"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
  "mockito",
  "reqwest 0.13.5",
  "serde",
@@ -1349,9 +1350,10 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=0ab953ea3eb65d562481aa754d805a3b1a571de2#0ab953ea3eb65d562481aa754d805a3b1a571de2"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
 dependencies = [
  "arkhe-core",
+ "arkhe-telemetry",
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
@@ -1389,6 +1391,7 @@ dependencies = [
  "blake3",
  "chrono",
  "hex",
+ "reqwest 0.13.5",
  "serde",
  "serde_jcs",
  "serde_json",
@@ -1396,6 +1399,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "unicode-normalization",
+ "url",
 ]
 
 [[package]]
@@ -1570,6 +1574,21 @@ dependencies = [
  "sha3",
  "thiserror 1.0.69",
  "tokio",
+]
+
+[[package]]
+name = "arkhe-telemetry"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -10261,6 +10280,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "opentelemetry-http"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "302249bd8ee804789faaa7b5b2cbf79bc61cb864714079c644e3828af5b7e811"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "http 1.6.0",
+ "opentelemetry",
+ "reqwest 0.13.5",
+]
+
+[[package]]
+name = "opentelemetry-otlp"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0756af24841e367128ef31c831999937b8b5c5197d47914590d8f4e2e88c2e1a"
+dependencies = [
+ "http 1.6.0",
+ "httpdate",
+ "opentelemetry",
+ "opentelemetry-http",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "prost 0.14.6",
+ "reqwest 0.13.5",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "opentelemetry-proto"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d576f5dddc3299341bcd85a04be17b2564844c0c9563214f02d85f2524d1afae"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "prost 0.14.6",
+]
+
+[[package]]
+name = "opentelemetry_sdk"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "372a912db2974d1990207006fd0e3aa0ef3fd4ad3be43c65cfaadf2206866061"
+dependencies = [
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "opentelemetry",
+ "percent-encoding",
+ "portable-atomic",
+ "rand 0.9.5",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15282,6 +15372,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-opentelemetry"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a904802a1b902f43638b677ff2a650847e3b4404101b6c586d648e8c1e3e8fe"
+dependencies = [
+ "js-sys",
+ "opentelemetry",
+ "smallvec 1.16.6",
+ "tracing",
+ "tracing-core",
+ "tracing-log",
+ "tracing-subscriber",
+ "web-time",
+]
+
+[[package]]
+name = "tracing-serde"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce3ac3b993e76bff41d19cde2460435c03546dccdbf77255452bacf9e768bba"
+dependencies = [
+ "serde",
+ "tracing-core",
+]
+
+[[package]]
 name = "tracing-subscriber"
 version = "0.3.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15291,12 +15407,15 @@ dependencies = [
  "nu-ansi-term",
  "once_cell",
  "regex-automata",
+ "serde",
+ "serde_json",
  "sharded-slab",
  "smallvec 1.16.6",
  "thread_local",
  "tracing",
  "tracing-core",
  "tracing-log",
+ "tracing-serde",
 ]
 
 [[package]]

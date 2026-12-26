@@ -99,6 +99,7 @@ jobs:
           path: .dora-collector-hub
           sparse-checkout: |
             scripts/dora_metrics.py
+            tools/scripts/strict_json_f01.py
           persist-credentials: false
 
       - name: Collect DORA metrics and publish step summary
