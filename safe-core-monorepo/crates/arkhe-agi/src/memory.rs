@@ -13,9 +13,8 @@
 use crate::asm_controller::{AsmPolicyConfig, WorkingMemoryAsmController};
 use crate::prompt_guard::PromptGuard;
 use crate::reflection::{
-    AsmActionGate, AsmCandidateAct as ReflectionAsmCandidateAct, AsmStateTransitionReceipt,
-    AsmTransitionKind as ReflectionAsmTransitionKind, LocalAsmActionGate,
-    ACTION_TYPE_STATE_TRANSITION,
+    AsmActionGate, AsmCandidateAct as GateAsmCandidateAct, AsmStateTransitionReceipt,
+    AsmTransitionKind as GateAsmTransitionKind, LocalAsmActionGate, ACTION_TYPE_STATE_TRANSITION,
 };
 use arkhe_core::{
     validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError, AsmSlot,
@@ -209,64 +208,80 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             .clone()
     }
 
-    fn authorize_asm_transition(
+    /// Autoriza uma transição de estado ASM via [`AsmActionGate`] em modo fail-closed.
+    ///
+    /// Retorna `Ok(receipt)` somente quando o gate está presente, aprova a transição e o recibo
+    /// verifica criptograficamente para `candidate`; caso contrário registra o recibo rejeitado e
+    /// retorna `Err(...)`.
+    pub fn authorize_state_transition(
         &self,
-        transition_kind: ReflectionAsmTransitionKind,
-        target_keys: Vec<String>,
-        delta: Option<f32>,
-        rationale: &str,
-        action_scope: &str,
+        candidate: &GateAsmCandidateAct,
     ) -> Result<AsmStateTransitionReceipt, String> {
-        let mut rationale_hasher = Sha256::new();
-        rationale_hasher.update(b"arkhe:asm:memory:v1:");
-        rationale_hasher.update(transition_kind.as_str().as_bytes());
-        rationale_hasher.update(b"|");
-        rationale_hasher.update(action_scope.as_bytes());
-        rationale_hasher.update(b"|");
-        rationale_hasher.update(rationale.as_bytes());
-        for key in &target_keys {
-            rationale_hasher.update(b"|");
-            rationale_hasher.update(key.as_bytes());
-        }
-        if let Some(d) = delta {
-            rationale_hasher.update(b"|");
-            rationale_hasher.update(d.to_bits().to_be_bytes());
-        }
-        let candidate = ReflectionAsmCandidateAct {
-            transition_kind,
-            target_keys,
-            delta,
-            rationale_digest: hex::encode(rationale_hasher.finalize()),
-            action_scope: action_scope.to_string(),
-            action_type_code: ACTION_TYPE_STATE_TRANSITION,
-        };
-
-        let gate = self
+        let active_gate = self
             .asm_action_gate
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let Some(gate) = gate else {
-            return Err(format!(
-                "FAIL_CLOSED:ASM_ACTION_GATE_MISSING:{}",
-                transition_kind.as_str()
-            ));
+        let receipt = match active_gate {
+            Some(gate) => gate.authorize_state_transition(candidate),
+            None => AsmStateTransitionReceipt {
+                approved: false,
+                reason_code: "REJECTED_NO_ACTION_GATE".to_string(),
+                receipt_hash: String::new(),
+                action_type_code: ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest: candidate.digest(),
+            },
         };
-
-        let receipt = gate.authorize_state_transition(&candidate);
-        if !receipt.verifies_for(&candidate) {
-            return Err(format!(
-                "FAIL_CLOSED:ASM_ACTION_GATE_REJECTED:{}:{}",
-                transition_kind.as_str(),
-                receipt.reason_code
-            ));
+        let verified = receipt.verifies_for(candidate);
+        let mut audit_receipt = receipt.clone();
+        if !verified {
+            audit_receipt.approved = false;
         }
-
         self.asm_state_transition_receipts
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(receipt.clone());
+            .push(audit_receipt);
+        if !verified {
+            return Err(format!(
+                "ASM state transition blocked by ActionGate (fail-closed): {}",
+                receipt.reason_code
+            ));
+        }
         Ok(receipt)
+    }
+
+    fn build_gate_candidate(
+        transition_kind: GateAsmTransitionKind,
+        target_keys: Vec<String>,
+        delta: Option<f32>,
+        rationale: &str,
+    ) -> GateAsmCandidateAct {
+        let mut hasher = Sha256::new();
+        hasher.update(b"arkhe:asm:memory:rationale:v1:");
+        hasher.update(transition_kind.as_str().as_bytes());
+        hasher.update(b"|");
+        hasher.update(rationale.as_bytes());
+        let rationale_digest = hex::encode(hasher.finalize());
+        GateAsmCandidateAct {
+            transition_kind,
+            target_keys,
+            delta,
+            rationale_digest,
+            action_scope: "scope:asm:working-memory:v1".to_string(),
+            action_type_code: ACTION_TYPE_STATE_TRANSITION,
+        }
+    }
+
+    fn authorize_asm_transition(
+        &self,
+        transition_kind: GateAsmTransitionKind,
+        target_keys: Vec<String>,
+        delta: Option<f32>,
+        rationale: &str,
+        _action_scope: &str,
+    ) -> Result<AsmStateTransitionReceipt, String> {
+        let candidate = Self::build_gate_candidate(transition_kind, target_keys, delta, rationale);
+        self.authorize_state_transition(&candidate)
     }
 
     /// Atualiza a política do controlador ASM de *working memory*.
@@ -467,7 +482,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             return Err("compressed_summary must not be empty".to_string());
         }
         self.authorize_asm_transition(
-            ReflectionAsmTransitionKind::AsmCompress,
+            GateAsmTransitionKind::AsmCompress,
             vec![key.to_string()],
             Some(validated_uncertainty),
             &format!("compress_working_entry:{key}:{summary}"),
@@ -500,7 +515,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             return Err(format!("entry '{key}' is not in MemoryLayer::Working"));
         }
         self.authorize_asm_transition(
-            ReflectionAsmTransitionKind::AsmRetire,
+            GateAsmTransitionKind::AsmRetire,
             vec![key.to_string()],
             None,
             &format!("retire_working_entry:{key}:{trimmed_ref}"),
@@ -697,7 +712,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
                 (1.0 - clamped_score).clamp(0.0, 1.0)
             };
             match self.authorize_asm_transition(
-                ReflectionAsmTransitionKind::AsmRetain,
+                GateAsmTransitionKind::AsmRetain,
                 vec![turn_key.clone()],
                 Some(uncertainty),
                 &format!("admit_working_slot:{turn_key}"),
