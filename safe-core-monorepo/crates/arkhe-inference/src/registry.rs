@@ -370,16 +370,38 @@ fn validate_open_weight_interface(
 }
 
 impl ModelEntry {
-    /// Valida em modo fail-closed `provenance`, `integrity_hash` e a trava `ADVISORY_ONLY`
-    /// para modelos *open-weight*.
+    /// Valida em modo fail-closed `provenance`, `integrity_hash`, a trava `ADVISORY_ONLY`
+    /// para modelos *open-weight* e a igualdade estrita com `open_weight_bundle` quando presente.
     pub fn validate(&self) -> InferenceResult<()> {
         validate_provenance(&self.provenance)?;
-        validate_integrity_hash(&self.integrity_hash)?;
+        let normalized_hash = validate_integrity_hash(&self.integrity_hash)?;
         validate_open_weight_interface(self.is_open_weight, self.allowed_interface)?;
         if self.allowed_interface.is_advisory_only() && self.capabilities.tools {
             return Err(InferenceError::AdvisoryOnlyViolation(
                 "modelos em modo ADVISORY_ONLY não podem expor capacidade de tools/efeitos".into(),
             ));
+        }
+        if let Some(ref spec) = self.open_weight_bundle {
+            spec.validate()?;
+            if self.provenance != spec.provenance {
+                return Err(InferenceError::IntegrityViolation(format!(
+                    "provenance do ModelEntry ('{}') diverge do open_weight_bundle ('{}')",
+                    self.provenance, spec.provenance
+                )));
+            }
+            if normalized_hash != spec.integrity_hash || self.integrity_hash != spec.integrity_hash
+            {
+                return Err(InferenceError::IntegrityViolation(format!(
+                    "integrity_hash do ModelEntry ('{}') diverge do open_weight_bundle ('{}')",
+                    self.integrity_hash, spec.integrity_hash
+                )));
+            }
+            if !spec.allowed_interface.permits(self.allowed_interface) {
+                return Err(InferenceError::InterfaceContainmentViolation(format!(
+                    "allowed_interface do open_weight_bundle ({:?}) é incompatível com o limiar do ModelEntry ({:?})",
+                    spec.allowed_interface, self.allowed_interface
+                )));
+            }
         }
         Ok(())
     }
@@ -460,21 +482,19 @@ impl ModelRegistry {
         Ok(())
     }
 
-    /// Registra um modelo exigindo `OpenWeightBundleSpec` válido para backends locais *open-weight*.
+    /// Registra um modelo exigindo `entry.validate()` e `OpenWeightBundleSpec` válido
+    /// (em igualdade estrita com os campos de `ModelEntry`) para backends locais *open-weight*.
     pub fn register_validated(&mut self, entry: ModelEntry) -> InferenceResult<()> {
+        entry.validate()?;
         let is_open_weight_backend = matches!(
             entry.backend,
             BackendType::MistralRs | BackendType::Candle | BackendType::LlamaCpp
         );
-        match entry.open_weight_bundle.as_ref() {
-            Some(spec) => spec.validate()?,
-            None if is_open_weight_backend => {
-                return Err(InferenceError::IntegrityViolation(format!(
-                    "modelo open-weight '{}' exige OpenWeightBundleSpec com provenance, integrity_hash e allowed_interface",
-                    entry.id
-                )));
-            }
-            None => {}
+        if entry.open_weight_bundle.is_none() && is_open_weight_backend {
+            return Err(InferenceError::IntegrityViolation(format!(
+                "modelo open-weight '{}' exige OpenWeightBundleSpec com provenance, integrity_hash e allowed_interface",
+                entry.id
+            )));
         }
         self.models.push(entry);
         Ok(())
@@ -755,6 +775,8 @@ mod tests {
         // 2. Registro válido com provenance, integrity_hash e allowed_interface.
         let model_id = ModelId::new("llama", "3-8b-open");
         let mut valid_entry = entry("llama", "3-8b-open", BackendType::MistralRs);
+        valid_entry.provenance = "hf://meta-llama/Llama-3-8B@9b2c1a0f".to_string();
+        valid_entry.integrity_hash = expected_hash.clone();
         valid_entry.open_weight_bundle = Some(OpenWeightBundleSpec {
             provenance: "hf://meta-llama/Llama-3-8B@9b2c1a0f".to_string(),
             integrity_hash: expected_hash.clone(),
@@ -842,6 +864,8 @@ mod tests {
         let mut reg = ModelRegistry::new();
         let model_id = ModelId::new("gemma", "2b-advisory");
         let mut advisory_entry = entry("gemma", "2b-advisory", BackendType::Candle);
+        advisory_entry.provenance = spec.provenance.clone();
+        advisory_entry.integrity_hash = spec.integrity_hash.clone();
         advisory_entry.open_weight_bundle = Some(spec);
         reg.register_validated(advisory_entry)
             .expect("registro advisory válido");
@@ -854,5 +878,98 @@ mod tests {
             reg.authorize_interface_effect(&model_id, AgencyThreshold::Executable, Some(&tee)),
             Err(InferenceError::InterfaceContainmentViolation(_))
         ));
+    }
+
+    #[test]
+    fn register_validated_rejects_mismatched_bundle_fields() {
+        let mut reg = ModelRegistry::new();
+        let bundle_hash = hex::encode(Sha256::digest(b"canonical-open-weights-v1"));
+        let canonical_provenance = "hf://meta-llama/Llama-3-8B@rev:canonical01";
+
+        // 1. Divergência de provenance entre ModelEntry e open_weight_bundle deve falhar fechado.
+        let mut mismatched_prov = entry("llama", "prov-mismatch", BackendType::MistralRs);
+        mismatched_prov.provenance = "hf://meta-llama/Llama-3-8B@rev:other99".into();
+        mismatched_prov.integrity_hash = bundle_hash.clone();
+        mismatched_prov.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: canonical_provenance.into(),
+            integrity_hash: bundle_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        assert!(
+            matches!(
+                reg.register_validated(mismatched_prov),
+                Err(InferenceError::IntegrityViolation(_))
+            ),
+            "register_validated deve rejeitar divergência de provenance com open_weight_bundle"
+        );
+
+        // 2. Divergência de integrity_hash entre ModelEntry e open_weight_bundle deve falhar fechado.
+        let mut mismatched_hash = entry("llama", "hash-mismatch", BackendType::Candle);
+        mismatched_hash.provenance = canonical_provenance.into();
+        mismatched_hash.integrity_hash = VALID_HASH.into();
+        mismatched_hash.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: canonical_provenance.into(),
+            integrity_hash: bundle_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        assert!(
+            matches!(
+                reg.register_validated(mismatched_hash),
+                Err(InferenceError::IntegrityViolation(_))
+            ),
+            "register_validated deve rejeitar divergência de integrity_hash com open_weight_bundle"
+        );
+
+        // 3. Incompatibilidade de interface (GatedExecution em ModelEntry vs AdvisoryOnly no bundle).
+        let mut mismatched_iface = entry("llama", "iface-mismatch", BackendType::LlamaCpp);
+        mismatched_iface.is_open_weight = false;
+        mismatched_iface.allowed_interface = AgencyThreshold::GatedExecution;
+        mismatched_iface.provenance = canonical_provenance.into();
+        mismatched_iface.integrity_hash = bundle_hash.clone();
+        mismatched_iface.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: canonical_provenance.into(),
+            integrity_hash: bundle_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        assert!(
+            matches!(
+                reg.register_validated(mismatched_iface),
+                Err(InferenceError::InterfaceContainmentViolation(_))
+            ),
+            "register_validated deve rejeitar allowed_interface incompatível com open_weight_bundle"
+        );
+
+        // 4. Violação de entry.validate() (tools habilitado em ADVISORY_ONLY) deve ser barrada mesmo com bundle sincronizado.
+        let mut advisory_with_tools = entry("llama", "tools-violation", BackendType::MistralRs);
+        advisory_with_tools.provenance = canonical_provenance.into();
+        advisory_with_tools.integrity_hash = bundle_hash.clone();
+        advisory_with_tools.capabilities.tools = true;
+        advisory_with_tools.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: canonical_provenance.into(),
+            integrity_hash: bundle_hash.clone(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        assert!(
+            matches!(
+                reg.register_validated(advisory_with_tools),
+                Err(InferenceError::AdvisoryOnlyViolation(_))
+            ),
+            "register_validated deve invocar entry.validate() e barrar tools em ADVISORY_ONLY"
+        );
+
+        assert!(reg.list().is_empty());
+
+        // 5. Campos estritamente sincronizados e válidos passam em register_validated.
+        let mut synced = entry("llama", "synced-ok", BackendType::MistralRs);
+        synced.provenance = canonical_provenance.into();
+        synced.integrity_hash = bundle_hash.clone();
+        synced.open_weight_bundle = Some(OpenWeightBundleSpec {
+            provenance: canonical_provenance.into(),
+            integrity_hash: bundle_hash,
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        });
+        reg.register_validated(synced)
+            .expect("entrada com campos estritamente sincronizados ao bundle deve registrar");
+        assert_eq!(reg.list().len(), 1);
     }
 }
