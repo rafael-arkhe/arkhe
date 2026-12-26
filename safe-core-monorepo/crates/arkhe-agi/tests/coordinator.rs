@@ -4448,6 +4448,54 @@ async fn test_coordinator_working_memory_entry_retires_non_destructively() {
     assert_eq!(graph.edges().len(), 3);
 }
 
+/// Contrato de verificação consumidora ASM (Guardrails 1 e 3):
+/// mapeia cada invariante B1..B7 ao controlador real de produção
+/// (`WorkingMemoryAsmController` e `AgiCoordinator::memory_orchestrator()`),
+/// explicitando qual invariante falha se o controlador real for mutado ou deletado.
+struct AsmRealControllerInvariantContract {
+    behavior_id: &'static str,
+    real_controller: &'static str,
+    failure_on_mutation: &'static str,
+}
+
+const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7] = [
+    AsmRealControllerInvariantContract {
+        behavior_id: "B1_uncertainty_retention",
+        real_controller: "WorkingMemoryAsmController::admit",
+        failure_on_mutation: "B1 falha se incerteza elevada não transitar para UncertainRetained ou se NaN/fora de [0,1] não falhar fechado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B2_backpropagated_relevance",
+        real_controller: "WorkingMemoryAsmController::backpropagate_relevance",
+        failure_on_mutation: "B2 falha se relevância de predecessores causais não subir com decaimento e recibo BackpropagateRelevance.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B3_non_destructive_retirement",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::delete + MemoryOrchestrator::retire_working_entry",
+        failure_on_mutation: "B3 falha se slot aposentado desaparecer de get_slot/retired_slots ou se delete() permitir deleção destrutiva.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B4_compression_provenance",
+        real_controller: "WorkingMemoryAsmController::compress + MemoryOrchestrator::compress_working_entry",
+        failure_on_mutation: "B4 falha se slot Compressed perder source_slot_ids/provenance_hash ou se fontes não forem aposentadas sem deleção.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B5_distractor_resilience",
+        real_controller: "WorkingMemoryAsmController::admit (capacidade) + MemoryOrchestrator::evaluate_working_cycle",
+        failure_on_mutation: "B5 falha se distrator de baixa relevância expulsar hipóteses incertas/críticas sob orçamento limitado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B6_contradiction_revision",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::admit (causal_parents)",
+        failure_on_mutation: "B6 falha se crença conflitante continuar ativa ou for deletada sem rastro causal na revisão.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B7_budget_determinism",
+        real_controller: "WorkingMemoryAsmController (replay determinístico de slots e recibos AsmCandidateAct)",
+        failure_on_mutation: "B7 falha se mesma sequência com timestamp fixo divergir em slots, receipt_hash ou digest canônico.",
+    },
+];
+
 #[tokio::test]
 async fn test_asm_rust_behaviors_parity() {
     use arkhe_agi::{AsmPolicyConfig, MemoryOrchestrator, WorkingMemoryAsmController};
@@ -4459,6 +4507,13 @@ async fn test_asm_rust_behaviors_parity() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
+    assert_eq!(ASM_RUST_REAL_CONTROLLER_CONTRACT.len(), 7);
+    assert!(ASM_RUST_REAL_CONTROLLER_CONTRACT
+        .iter()
+        .all(|c| !c.behavior_id.is_empty()
+            && !c.real_controller.is_empty()
+            && !c.failure_on_mutation.is_empty()));
+
     // 1. Exercita AgiCoordinator real acoplado à memória, MemoryOrchestrator e grafo de proveniência.
     let memory = Arc::new(InMemoryAgentMemory::new());
     let coord = AgiCoordinator::new(
@@ -4467,13 +4522,14 @@ async fn test_asm_rust_behaviors_parity() {
         Arc::new(NullEngine::new(ModelId::new("test", "asm-parity"))),
         Arc::new(SessionEvaluator::new()),
         "asm-g2-rust-parity",
-        "Sistema de paridade ASM-G2.",
+        "Sistema de paridade ASM-G2 sobre controladores reais.",
         LocalDevSimulatorClient::new_arc(),
     )
     .with_agi_config(AgiConfig {
         max_active_working_entries: 2,
         ..AgiConfig::default()
-    });
+    })
+    .with_working_memory_capacity(2);
     let resp1 = coord
         .process("Reter hipótese incerta sob disciplina tau")
         .await
@@ -4484,10 +4540,16 @@ async fn test_asm_rust_behaviors_parity() {
         .await
         .expect("turno 2 deve executar no AgiCoordinator");
     assert!(!resp2.is_empty());
-    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 2);
+    let resp3 = coord
+        .process("Consolidar memória de trabalho sob orçamento fixo")
+        .await
+        .expect("turno 3 deve executar no AgiCoordinator");
+    assert!(!resp3.is_empty());
+    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 3);
 
     // Verifica que o MemoryOrchestrator do AgiCoordinator manteve slots ASM e emitiu Candidate Acts reais.
     let coord_orch = coord.memory_orchestrator();
+    assert_eq!(coord_orch.tracked_working_keys().await.len(), 3);
     let coord_snapshot = coord_orch.working_memory_snapshot();
     assert_eq!(coord_snapshot.active_slots.len(), 2);
     assert!(
@@ -4623,6 +4685,7 @@ async fn test_asm_rust_behaviors_parity() {
             .expect("B1 deve reter item sob incerteza explícita");
         assert_eq!(hyp_a.state, AsmLifecycleState::UncertainRetained);
         assert_eq!(acts_a[0].transition, AsmTransitionKind::RetainUncertain);
+        assert!(acts_a[0].non_destructive);
         assert!(matches!(
             ctrl.admit(
                 "bad_nan".into(),
@@ -4634,6 +4697,30 @@ async fn test_asm_rust_behaviors_parity() {
                 t0
             ),
             Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_score_neg".into(),
+                "inválido".into(),
+                -0.1,
+                0.4,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_unc_nan".into(),
+                "inválido".into(),
+                0.5,
+                f32::NAN,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidUncertainty(_))
         ));
         assert!(matches!(
             ctrl.admit(
@@ -4762,6 +4849,10 @@ async fn test_asm_rust_behaviors_parity() {
         assert_eq!(retire_act.transition, AsmTransitionKind::Retire);
         assert!(retire_act.non_destructive);
         assert!(ctrl.get_slot("summary_aux").is_some());
+        assert!(matches!(
+            ctrl.retire("summary_aux", "duplicado", t0),
+            Err(AsmError::AlreadyRetired(_))
+        ));
 
         // B6: revisão de crença contraditória aposenta hipótese conflitante sem apagá-la e
         //     admite revisão encadeada causalmente.
@@ -4788,13 +4879,18 @@ async fn test_asm_rust_behaviors_parity() {
 
         // Snapshot determinístico do WorkingMemoryAsmController real -> digest + Claim Registry.
         let snapshot = ctrl.snapshot();
-        assert!(snapshot.candidate_acts.iter().all(|a| a.non_destructive));
+        assert!(snapshot.candidate_acts.iter().all(|a| a.non_destructive
+            && a.receipt_hash.starts_with("0x")
+            && a.receipt_hash.len() == 66
+            && a.provenance_hash.starts_with("0x")
+            && a.provenance_hash.len() == 66));
         let snapshot_json = serde_json::to_string(&snapshot).expect("snapshot JSON determinístico");
         let state_digest = hex::encode(Sha256::digest(snapshot_json.as_bytes()));
 
         let mut bundle = BTreeMap::new();
         bundle.insert("claim_kind", serde_json::json!("EVIDENCE_BUNDLE"));
         bundle.insert("claim_kind_index", serde_json::json!(5));
+        bundle.insert("epistemic_classification", serde_json::json!("CONJECTURE"));
         bundle.insert("global_agi_validated", serde_json::json!(false));
         bundle.insert("scenario_tag", serde_json::json!(scenario_tag));
         bundle.insert("working_memory_digest", serde_json::json!(state_digest));
@@ -4803,6 +4899,7 @@ async fn test_asm_rust_behaviors_parity() {
         let claim_payload = serde_json::json!({
             "kind": 5,
             "kindName": "EVIDENCE_BUNDLE",
+            "epistemic_classification": "CONJECTURE",
             "contentHash": content_hash,
             "global_agi_validated": false,
         });
@@ -4820,9 +4917,57 @@ async fn test_asm_rust_behaviors_parity() {
     assert_ne!(digest_run1, digest_other_seed);
     assert_eq!(claim_run1["kind"], serde_json::json!(5));
     assert_eq!(claim_run1["kindName"], serde_json::json!("EVIDENCE_BUNDLE"));
+    assert_eq!(
+        claim_run1["epistemic_classification"],
+        serde_json::json!("CONJECTURE")
+    );
     assert_eq!(claim_run1["global_agi_validated"], serde_json::json!(false));
     let content_hash = claim_run1["contentHash"].as_str().unwrap();
     assert!(content_hash.starts_with("0x") && content_hash.len() == 66);
+
+    // 4. Guarda fail-closed (ASM-G3): nenhuma mutação em MemoryOrchestrator pode ocorrer
+    //    sem recibo válido do AsmActionGate (None, Rejecting ou recibo forjado).
+    struct ForgedParityAsmGate;
+    impl arkhe_agi::AsmActionGate for ForgedParityAsmGate {
+        fn authorize_state_transition(
+            &self,
+            _candidate: &arkhe_agi::AsmCandidateAct,
+        ) -> arkhe_agi::AsmStateTransitionReceipt {
+            arkhe_agi::AsmStateTransitionReceipt {
+                approved: true,
+                reason_code: "APPROVED".to_string(),
+                receipt_hash: "0xdeadbeef".to_string(),
+                action_type_code: arkhe_agi::ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest: "forged-digest".to_string(),
+            }
+        }
+    }
+
+    for gate in [
+        None,
+        Some(Arc::new(RejectingAsmActionGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+        Some(Arc::new(ForgedParityAsmGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+    ] {
+        orchestrator.set_asm_action_gate(gate);
+        assert!(orchestrator
+            .retire_working_slot(&k_second_active, "blocked_retire")
+            .is_err());
+        assert!(orchestrator
+            .backpropagate_working_relevance(&k_second_active, 0.2, "blocked_bp")
+            .is_err());
+        assert!(orchestrator
+            .compress_working_slots(
+                std::slice::from_ref(&k_second_active),
+                "blocked-summary".to_string(),
+                "bloqueado".to_string(),
+                "blocked_compress",
+            )
+            .is_err());
+        assert!(orchestrator
+            .evaluate_working_cycle(0, 0.55, 0.85)
+            .await
+            .is_err());
+    }
 }
 
 #[tokio::test]
@@ -5827,6 +5972,106 @@ async fn test_coordinator_working_memory_retires_non_destructively() {
 }
 
 #[tokio::test]
+async fn test_coordinator_working_cycle_blocks_retirement_without_action_gate_receipt() {
+    use arkhe_core::{AsmLifecycleState, StateLifecycleStatus};
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-working-cycle-gate-session",
+        "You are a verifiable cognitive coordinator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_active_working_entries: 4,
+        ..AgiConfig::default()
+    });
+
+    // Primeiro admite 3 entradas válidas sob LocalAsmActionGate.
+    coord
+        .process("Turno 1: inicializar estado ativo A")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 2: inicializar estado ativo B")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 3: inicializar estado ativo C")
+        .await
+        .unwrap();
+
+    let orchestrator = coord.memory_orchestrator();
+    let tracked_before = orchestrator.tracked_working_keys().await;
+    assert_eq!(tracked_before.len(), 3);
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0
+    );
+
+    // (a) Sem AsmActionGate (None): evaluate_working_cycle com capacidade 1 DEVE falhar fechado
+    // e não aposentar nenhuma entrada nem no AgentMemory nem no WorkingMemoryAsmController.
+    orchestrator.set_asm_action_gate(None);
+    let err_none = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("sem AsmActionGate, aposentadoria em working cycle deve falhar fechado");
+    assert!(
+        err_none.contains("REJECTED_NO_ACTION_GATE"),
+        "esperado REJECTED_NO_ACTION_GATE, obtido: {err_none}"
+    );
+    for key in &tracked_before {
+        let entry = memory.get(key).await.expect("entrada preservada");
+        assert_eq!(
+            entry.status,
+            StateLifecycleStatus::Active,
+            "entrada {key} não pode ser aposentada sem recibo do ActionGate"
+        );
+        let slot = orchestrator
+            .working_memory_slot(key)
+            .expect("slot preservado no WorkingMemoryAsmController");
+        assert_ne!(slot.state, AsmLifecycleState::Retired);
+    }
+
+    // (b) Com AsmActionGate que rejeita explicitamente: aposentadoria e admissão são bloqueadas.
+    orchestrator.set_asm_action_gate(Some(Arc::new(RejectingAsmActionGate)));
+    let err_reject = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("com ActionGate rejeitando, aposentadoria deve falhar fechado");
+    assert!(
+        err_reject.contains("REJECTED_UNPINNED_SKILL"),
+        "esperado REJECTED_UNPINNED_SKILL, obtido: {err_reject}"
+    );
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0,
+        "nenhum slot pode ser aposentado quando ActionGate rejeita"
+    );
+
+    // Novo turno sob gate rejeitando não pode admitir novo slot de working memory.
+    coord
+        .process("Turno 4: deve ser bloqueado na working memory pelo ActionGate")
+        .await
+        .unwrap();
+    assert_eq!(
+        orchestrator.tracked_working_keys().await.len(),
+        3,
+        "record_turn_with_taint não pode admitir slot de working memory sem recibo aprovado"
+    );
+    assert!(
+        orchestrator
+            .asm_state_transition_receipts()
+            .iter()
+            .any(|r| !r.approved && r.reason_code == "REJECTED_UNPINNED_SKILL"),
+        "recibo de rejeição do ActionGate deve ser registrado para auditoria"
+    );
+}
+
+#[tokio::test]
 async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_absent() {
     for (session, gate) in [
         ("asm-wm-no-gate", None),
@@ -5868,14 +6113,17 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
             "sessão {session}: WorkingMemoryAsmController não pode admitir/aposentar sem recibo válido do ActionGate"
         );
         assert!(
-            orchestrator.asm_state_transition_receipts().is_empty(),
+            !orchestrator
+                .asm_state_transition_receipts()
+                .iter()
+                .any(|r| r.approved),
             "sessão {session}: nenhum recibo aprovado deve existir quando gate falha"
         );
 
         let keys = orchestrator.tracked_working_keys().await;
         assert!(
             keys.is_empty(),
-            "sessão {session}: working_keys não pode ser populado sem recibo válido do ActionGate"
+            "sessão {session}: working memory unificada não pode admitir chaves sem recibo aprovado"
         );
         assert!(
             orchestrator.active_working_entries(10).await.is_empty(),

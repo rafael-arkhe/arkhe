@@ -365,6 +365,11 @@ where
         self.runtime.config()
     }
 
+    /// Retorna referência ao [`WorkflowRuntime`] local do coordenador.
+    pub fn workflow_runtime(&self) -> &WorkflowRuntime<V, M, I> {
+        &self.runtime
+    }
+
     /// Configura a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
     pub fn with_model_origin(self, origin: ModelExecutionOrigin) -> Self {
         self.tools.set_model_origin(Some(origin));
