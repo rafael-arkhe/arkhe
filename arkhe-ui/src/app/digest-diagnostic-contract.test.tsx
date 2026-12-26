@@ -510,6 +510,110 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
+    'GgufWorkbenchView announces DigestField clipboard rejection assertively without shifting focus in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'));
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <GgufWorkbenchView
+              models={[GGUF_MODEL_WITH_ERRORS]}
+              selectedModelId={GGUF_MODEL_WITH_ERRORS.id}
+              onAddOrUpdateModel={vi.fn()}
+              onSelectModel={vi.fn()}
+              defaultTrustRootJson="[]"
+              isNativeAvailable
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-gguf-digest"]',
+      );
+      const fieldRoot = copyBtn?.closest('[data-slot="digest-field"]');
+      expect(copyBtn).not.toBeNull();
+      expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
+
+      copyBtn?.focus();
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const expectedError = catalog.app.ovb.copyErrorAnnouncement(
+        catalog.app.inspectionCard.facts.digest,
+      );
+      expect(writeText).toHaveBeenCalledWith(`sha256:${'11'.repeat(32)}`);
+      expect(document.activeElement).toBe(copyBtn);
+      expect(copyBtn?.getAttribute('data-copy-status')).toBe('error');
+      expect(fieldRoot?.getAttribute('data-copy-status')).toBe('error');
+      expect(copyBtn?.textContent).toContain(expectedError);
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        expectedError,
+      );
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'OvbAuditConsole announces DigestField clipboard unavailability assertively in receipts table in %s',
+    async (locale: SupportedLocale, catalog) => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: undefined,
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbAuditConsole
+              bundleName="demo.ovb"
+              report={SAMPLE_OVB_REPORT}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={3}
+              catalog={catalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const receiptsTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-receipts"]',
+      );
+      click(receiptsTab as HTMLButtonElement);
+
+      const copyExpected = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-receipt-expected-3"]',
+      );
+      const fieldRoot = copyExpected?.closest('[data-slot="digest-field"]');
+      expect(copyExpected).not.toBeNull();
+
+      copyExpected?.focus();
+      click(copyExpected as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const expectedError = catalog.app.ovb.copyErrorAnnouncement(
+        `AFIR-04 (${catalog.app.ovb.receiptExpectedLabel})`,
+      );
+      expect(document.activeElement).toBe(copyExpected);
+      expect(copyExpected?.getAttribute('data-copy-status')).toBe('error');
+      expect(fieldRoot?.getAttribute('data-copy-status')).toBe('error');
+      expect(copyExpected?.getAttribute('title')).toBe(expectedError);
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        expectedError,
+      );
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+    },
+  );
+
+  it.each(LOCALE_CASES)(
     'TrustRootSelector, TrustRootsView, OvbAuditConsole, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
     async (locale: SupportedLocale, catalog) => {
       const expectLangEn = locale !== 'en';
