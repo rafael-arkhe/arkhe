@@ -943,6 +943,9 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
             "workflow_runs",
         }
     )
+    assert dora_metrics.FIXTURE_ROOT_ALLOWED_KEYS == dora_metrics.ALLOWED_FIXTURE_ROOT_KEYS
+    assert dora_metrics.FIXTURE_SNAPSHOT_ALLOWED_KEYS == dora_metrics.ALLOWED_SNAPSHOT_KEYS
+    assert "schema_version" in dora_metrics.DORA_REPORT_ROOT_ALLOWED_KEYS
 
     invalid_cases: list[tuple[str, str]] = [
         (
@@ -975,6 +978,12 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
             "unknown_snapshot_key",
             '{"repositories": [{"repository": "rafael-arkhe/arkhe", "unexpected_snapshot": 1}]}',
         ),
+        (
+            "unknown_step_key",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "workflow_runs": ['
+            '{"id": 1, "created_at": "2026-12-20T00:00:00Z", '
+            '"steps": [{"name": "step", "unexpected_step_key": 1}]}]}]}',
+        ),
     ]
 
     for case_name, raw_json in invalid_cases:
@@ -1006,7 +1015,9 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
         assert not output_json.exists(), (
             f"Artefato de saída não deve ser gravado para caso inválido '{case_name}'"
         )
+        assert proc.stderr.strip(), f"CLI deve registrar erro em stderr para caso '{case_name}'"
 
+    # allow_nan=False na serialização do relatório
     bad_report = dora_metrics.DoraReport(
         generated_at="2026-12-21T02:00:00Z",
         summary={"invalid": float("nan")},
@@ -1015,3 +1026,13 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
         bad_report.to_dict()
     with pytest.raises(ValueError):
         bad_report.to_json()
+
+    # validate_dora_report_schema também rejeita chave desconhecida na raiz
+    valid_report = dora_metrics.build_dora_report(
+        [],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7, 30),
+    ).to_dict()
+    valid_report["extra_root_key"] = "forbidden"
+    schema_errors = dora_metrics.validate_dora_report_schema(valid_report)
+    assert any("extra_root_key" in err for err in schema_errors)

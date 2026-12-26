@@ -46,6 +46,7 @@ DEFAULT_REPOSITORIES: tuple[str, ...] = (
 DEFAULT_WINDOWS_DAYS: tuple[int, ...] = (7, 30)
 INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
 
+# Contratos de chaves fechadas para parsing estrito F0.1 de fixtures e relatório
 ALLOWED_FIXTURE_ROOT_KEYS: frozenset[str] = frozenset({"repositories"})
 ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
     {
@@ -56,6 +57,49 @@ ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
         "workflow_runs",
     }
 )
+FIXTURE_ROOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_FIXTURE_ROOT_KEYS
+FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_SNAPSHOT_KEYS
+FIXTURE_PR_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"number", "created_at", "merged_at", "first_commit_at", "merge_commit_sha", "base_ref"}
+)
+FIXTURE_RELEASE_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"tag_name", "published_at", "created_at", "is_prerelease", "prerelease", "is_draft", "draft"}
+)
+FIXTURE_RUN_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "name",
+        "head_branch",
+        "head_sha",
+        "conclusion",
+        "created_at",
+        "updated_at",
+        "run_started_at",
+        "jobs",
+        "steps",
+    }
+)
+FIXTURE_JOB_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"id", "name", "conclusion", "started_at", "completed_at", "steps"}
+)
+FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"name", "status", "conclusion", "started_at", "completed_at", "number"}
+)
+DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
+)
+
+
+def _validate_closed_keys(
+    mapping: dict[str, Any],
+    allowed: frozenset[str],
+    *,
+    context: str,
+) -> None:
+    """Rejeita chaves fora do contrato fechado para um objeto de fixture."""
+    unknown = sorted(set(mapping.keys()) - allowed)
+    if unknown:
+        raise ValueError(f"Chave(s) desconhecida(s) proibida(s) em {context}: {unknown}.")
 
 
 class RunFailureClass(str, Enum):
@@ -245,6 +289,10 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(payload, dict):
         return ["Relatório raiz deve ser um objeto JSON."]
+
+    unknown_root_keys = sorted(set(payload.keys()) - DORA_REPORT_ROOT_ALLOWED_KEYS)
+    if unknown_root_keys:
+        errors.append(f"Chave(s) desconhecida(s) na raiz do relatório: {unknown_root_keys}.")
 
     if payload.get("schema_version") != SCHEMA_VERSION:
         errors.append(
@@ -745,12 +793,15 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
     """Converte um dicionário de fixture em `RepositorySnapshot`."""
     if not isinstance(raw, dict):
         raise ValueError("Snapshot de repositório inválido: esperado objeto JSON.")
-    unknown_snapshot_keys = sorted(set(raw.keys()) - ALLOWED_SNAPSHOT_KEYS)
-    if unknown_snapshot_keys:
-        raise ValueError(
-            f"Fixture JSON inválida: chave(s) desconhecida(s) no snapshot: {unknown_snapshot_keys}."
-        )
+    _validate_closed_keys(raw, FIXTURE_SNAPSHOT_ALLOWED_KEYS, context="snapshot de repositório")
     default_branch = str(raw.get("default_branch") or "main")
+    raw_prs = raw.get("pull_requests", [])
+    if not isinstance(raw_prs, list):
+        raise ValueError("Campo 'pull_requests' na fixture deve ser uma lista.")
+    for idx, pr in enumerate(raw_prs):
+        if not isinstance(pr, dict):
+            raise ValueError(f"pull_requests[{idx}] deve ser um objeto JSON.")
+        _validate_closed_keys(pr, FIXTURE_PR_ALLOWED_KEYS, context=f"pull_requests[{idx}]")
     prs = tuple(
         PullRequestRecord(
             number=int(pr["number"]),
@@ -760,9 +811,16 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
             merge_commit_sha=str(pr["merge_commit_sha"]) if pr.get("merge_commit_sha") else None,
             base_ref=str(pr.get("base_ref") or default_branch),
         )
-        for pr in raw.get("pull_requests", [])
+        for pr in raw_prs
         if pr.get("merged_at")
     )
+    raw_releases = raw.get("releases", [])
+    if not isinstance(raw_releases, list):
+        raise ValueError("Campo 'releases' na fixture deve ser uma lista.")
+    for idx, rel in enumerate(raw_releases):
+        if not isinstance(rel, dict):
+            raise ValueError(f"releases[{idx}] deve ser um objeto JSON.")
+        _validate_closed_keys(rel, FIXTURE_RELEASE_ALLOWED_KEYS, context=f"releases[{idx}]")
     releases = tuple(
         ReleaseRecord(
             tag_name=str(rel["tag_name"]),
@@ -770,11 +828,35 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
             is_prerelease=bool(rel.get("is_prerelease", rel.get("prerelease", False))),
             is_draft=bool(rel.get("is_draft", rel.get("draft", False))),
         )
-        for rel in raw.get("releases", [])
+        for rel in raw_releases
         if rel.get("published_at") or rel.get("created_at")
     )
+    raw_runs = raw.get("workflow_runs", [])
+    if not isinstance(raw_runs, list):
+        raise ValueError("Campo 'workflow_runs' na fixture deve ser uma lista.")
     runs: list[WorkflowRunRecord] = []
-    for run in raw.get("workflow_runs", []):
+    for r_idx, run in enumerate(raw_runs):
+        if not isinstance(run, dict):
+            raise ValueError(f"workflow_runs[{r_idx}] deve ser um objeto JSON.")
+        _validate_closed_keys(run, FIXTURE_RUN_ALLOWED_KEYS, context=f"workflow_runs[{r_idx}]")
+        raw_jobs = run.get("jobs", [])
+        if not isinstance(raw_jobs, list):
+            raise ValueError(f"workflow_runs[{r_idx}].jobs deve ser uma lista.")
+        for j_idx, job in enumerate(raw_jobs):
+            if not isinstance(job, dict):
+                raise ValueError(f"workflow_runs[{r_idx}].jobs[{j_idx}] deve ser um objeto JSON.")
+            _validate_closed_keys(
+                job,
+                FIXTURE_JOB_ALLOWED_KEYS,
+                context=f"workflow_runs[{r_idx}].jobs[{j_idx}]",
+            )
+            for s_idx, step in enumerate(job.get("steps") or ()):
+                if isinstance(step, dict):
+                    _validate_closed_keys(
+                        step,
+                        FIXTURE_STEP_ALLOWED_KEYS,
+                        context=f"workflow_runs[{r_idx}].jobs[{j_idx}].steps[{s_idx}]",
+                    )
         jobs = tuple(
             WorkflowJobRecord(
                 id=int(job["id"]),
@@ -784,9 +866,17 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
                 completed_at=str(job["completed_at"]) if job.get("completed_at") else None,
                 steps=tuple(job.get("steps") or ()),
             )
-            for job in run.get("jobs", [])
+            for job in raw_jobs
         )
         raw_steps = run.get("steps")
+        if isinstance(raw_steps, list):
+            for s_idx, step in enumerate(raw_steps):
+                if isinstance(step, dict):
+                    _validate_closed_keys(
+                        step,
+                        FIXTURE_STEP_ALLOWED_KEYS,
+                        context=f"workflow_runs[{r_idx}].steps[{s_idx}]",
+                    )
         steps_tuple = tuple(raw_steps) if isinstance(raw_steps, list) else None
         runs.append(
             WorkflowRunRecord(
@@ -815,11 +905,7 @@ def load_snapshots_from_fixture(fixture_path: Path) -> list[RepositorySnapshot]:
     """Carrega snapshots de repositórios a partir de um arquivo JSON de fixture."""
     payload = parse_strict_json(fixture_path.read_text(encoding="utf-8"))
     if isinstance(payload, dict):
-        unknown_root_keys = sorted(set(payload.keys()) - ALLOWED_FIXTURE_ROOT_KEYS)
-        if unknown_root_keys:
-            raise ValueError(
-                f"Fixture JSON inválida: chave(s) raiz desconhecida(s): {unknown_root_keys}."
-            )
+        _validate_closed_keys(payload, FIXTURE_ROOT_ALLOWED_KEYS, context="fixture raiz")
         if not isinstance(payload.get("repositories"), list):
             raise ValueError(
                 "Fixture JSON inválida: esperado objeto com chave 'repositories' ou lista de snapshots."
@@ -1136,19 +1222,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
 
         report_json = report.to_json()
-    except (ValueError, OSError, RuntimeError) as exc:
+        args.output_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_json.write_text(report_json, encoding="utf-8")
+
+        markdown = render_markdown_summary(report)
+        if args.summary_out is not None:
+            args.summary_out.parent.mkdir(parents=True, exist_ok=True)
+            with args.summary_out.open("a", encoding="utf-8") as fh:
+                fh.write(markdown)
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
-
-    args.output_json.parent.mkdir(parents=True, exist_ok=True)
-    args.output_json.write_text(report_json, encoding="utf-8")
-
-    markdown = render_markdown_summary(report)
-    if args.summary_out is not None:
-        args.summary_out.parent.mkdir(parents=True, exist_ok=True)
-        with args.summary_out.open("a", encoding="utf-8") as fh:
-            fh.write(markdown)
-
     print(
         f"OK: relatório {report.schema_version} gerado para {len(report.repositories)} "
         f"repositório(s) em {args.output_json}."
