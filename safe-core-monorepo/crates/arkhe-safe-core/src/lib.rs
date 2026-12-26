@@ -29,6 +29,13 @@ pub use memory_traits::{
     AutonomousStateController, InMemoryAgentMemory, MemoryEntry, MemoryEntryError, MemoryLayer,
     StateLifecycleStatus,
 };
+#[cfg(feature = "egress-guard")]
+pub use safety::egress;
+#[cfg(feature = "egress-guard")]
+pub use safety::egress::{
+    is_loopback_host, validate_egress_host, validate_egress_host_with_loopback, validate_egress_ip,
+    validate_egress_ip_with_loopback, SafeEgressResolver,
+};
 pub use safety::{
     verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,
     verify_sandbagging_claim, verify_sandbagging_gap, verify_specification_claim,

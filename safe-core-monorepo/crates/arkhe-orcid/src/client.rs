@@ -2,8 +2,10 @@
 
 use crate::error::OrcidError;
 use crate::id::OrcidId;
+use arkhe_core::egress::{is_loopback_host, validate_egress_host, SafeEgressResolver};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The ORCID public API version this client targets.
@@ -92,8 +94,8 @@ impl OrcidClient {
     /// Allows `https://` for any valid host and `http://` only for loopback
     /// hosts (`127.0.0.1`, `localhost`, `[::1]`).
     pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, OrcidError> {
-        let base_url = validate_base_url(&url.into())?;
-        let http = build_hardened_http_client()?;
+        let (base_url, allow_loopback) = validate_base_url(&url.into())?;
+        let http = build_hardened_http_client(allow_loopback)?;
         Ok(Self {
             base_url,
             http: ClientState::Ready(http),
@@ -111,7 +113,7 @@ impl OrcidClient {
         let raw = url.into();
         let trimmed = raw.trim().trim_end_matches('/').to_string();
         match validate_base_url(&raw) {
-            Ok(base_url) => match build_hardened_http_client() {
+            Ok((base_url, allow_loopback)) => match build_hardened_http_client(allow_loopback) {
                 Ok(http) => Self {
                     base_url,
                     http: ClientState::Ready(http),
@@ -229,13 +231,17 @@ impl Default for OrcidClient {
     }
 }
 
-/// Builds the hardened `reqwest::Client`: redirects disabled and explicit
-/// connect/request timeouts (no fallback to `Client::new()`).
-fn build_hardened_http_client() -> Result<reqwest::Client, OrcidError> {
+/// Builds the hardened `reqwest::Client`: redirects disabled, explicit
+/// connect/request timeouts, and DNS resolution guarded by [`SafeEgressResolver`]
+/// against SSRF/DNS rebinding (no fallback to `Client::new()`).
+fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, OrcidError> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(ORCID_CONNECT_TIMEOUT)
         .timeout(ORCID_REQUEST_TIMEOUT)
+        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+            allow_loopback,
+        )))
         .build()
         .map_err(|err| {
             OrcidError::Transport(format!("failed to build hardened ORCID HTTP client: {err}"))
@@ -283,9 +289,10 @@ async fn read_bounded_body(
 }
 
 /// Validates `raw` against the ORCID client base URL policy: `https://`
-/// required (with `http://` allowed only for loopback) and no embedded
-/// credentials, query, or fragment.
-fn validate_base_url(raw: &str) -> Result<String, OrcidError> {
+/// required for public hosts (rejecting private, link-local/IMDS, CGNAT, ULA,
+/// and cloud metadata targets), `http://` allowed only for loopback, and no
+/// embedded credentials, query, or fragment.
+fn validate_base_url(raw: &str) -> Result<(String, bool), OrcidError> {
     let trimmed = raw.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed)
         .map_err(|err| OrcidError::InvalidBaseUrl(format!("could not parse `{raw}`: {err}")))?;
@@ -306,9 +313,16 @@ fn validate_base_url(raw: &str) -> Result<String, OrcidError> {
         OrcidError::InvalidBaseUrl("base URL must include a valid host".to_string())
     })?;
 
-    match parsed.scheme() {
-        "https" => {}
-        "http" if is_loopback_host(host) => {}
+    let allow_loopback = match parsed.scheme() {
+        "https" => {
+            validate_egress_host(host).map_err(|reason| {
+                OrcidError::InvalidBaseUrl(format!(
+                    "host `{host}` blocked by anti-SSRF policy: {reason}"
+                ))
+            })?;
+            false
+        }
+        "http" if is_loopback_host(host) => true,
         "http" => {
             return Err(OrcidError::InvalidBaseUrl(format!(
                 "`http://` is only allowed for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), got `{host}`"
@@ -319,16 +333,9 @@ fn validate_base_url(raw: &str) -> Result<String, OrcidError> {
                 "scheme `{other}` is not allowed; use `https://`"
             )));
         }
-    }
+    };
 
-    Ok(trimmed.to_string())
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host == "127.0.0.1"
-        || host == "[::1]"
-        || host == "::1"
+    Ok((trimmed.to_string(), allow_loopback))
 }
 
 /// `GET {base_url}/{id}/person`.

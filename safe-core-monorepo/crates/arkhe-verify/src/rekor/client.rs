@@ -26,7 +26,10 @@
 //! consultado.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
+
+use arkhe_core::egress::{is_loopback_host, validate_egress_host, SafeEgressResolver};
 
 use crate::error::RekorError;
 use crate::rekor::{ConsistencyProof, LogEntry};
@@ -79,8 +82,8 @@ impl RekorClient {
     /// Aceita `https://` para qualquer host válido e permite `http://` apenas
     /// em endereços de loopback (`127.0.0.1`, `localhost`, `[::1]`).
     pub fn try_with_base_url(url: impl Into<String>) -> Result<Self, RekorError> {
-        let base_url = validate_base_url(&url.into())?;
-        let http = build_hardened_http_client()?;
+        let (base_url, allow_loopback) = validate_base_url(&url.into())?;
+        let http = build_hardened_http_client(allow_loopback)?;
         Ok(Self {
             base_url,
             http: ClientState::Ready(http),
@@ -97,7 +100,7 @@ impl RekorClient {
         let raw = url.into();
         let trimmed = raw.trim().trim_end_matches('/').to_string();
         match validate_base_url(&raw) {
-            Ok(base_url) => match build_hardened_http_client() {
+            Ok((base_url, allow_loopback)) => match build_hardened_http_client(allow_loopback) {
                 Ok(http) => Self {
                     base_url,
                     http: ClientState::Ready(http),
@@ -257,14 +260,17 @@ impl Default for RekorClient {
     }
 }
 
-/// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos
-/// e com timeouts explícitos de conexão e requisição (sem fallback para
-/// `Client::new()`).
-fn build_hardened_http_client() -> Result<reqwest::Client, RekorError> {
+/// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos,
+/// com timeouts explícitos de conexão/requisição e resolução DNS protegida por
+/// [`SafeEgressResolver`] contra SSRF/DNS rebinding (sem fallback para `Client::new()`).
+fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, RekorError> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(REKOR_CONNECT_TIMEOUT)
         .timeout(REKOR_REQUEST_TIMEOUT)
+        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+            allow_loopback,
+        )))
         .build()
         .map_err(|err| {
             RekorError::Transport(format!(
@@ -314,9 +320,10 @@ async fn read_bounded_body(
 }
 
 /// Valida `raw` segundo o contrato de segurança de URL base do Rekor:
-/// `https://` obrigatório (com `http://` permitido apenas para loopback) e sem
-/// credenciais, query ou fragmento embutidos.
-fn validate_base_url(raw: &str) -> Result<String, RekorError> {
+/// `https://` obrigatório para destinos públicos (rejeitando IPs privados,
+/// link-local/IMDS, CGNAT, ULA e domínios de metadados), `http://` permitido
+/// apenas para loopback e sem credenciais, query ou fragmento embutidos.
+fn validate_base_url(raw: &str) -> Result<(String, bool), RekorError> {
     let trimmed = raw.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed).map_err(|err| {
         RekorError::InvalidBaseUrl(format!("não foi possível interpretar `{raw}`: {err}"))
@@ -338,9 +345,16 @@ fn validate_base_url(raw: &str) -> Result<String, RekorError> {
         RekorError::InvalidBaseUrl("a URL base deve conter um host válido".to_string())
     })?;
 
-    match parsed.scheme() {
-        "https" => {}
-        "http" if is_loopback_host(host) => {}
+    let allow_loopback = match parsed.scheme() {
+        "https" => {
+            validate_egress_host(host).map_err(|reason| {
+                RekorError::InvalidBaseUrl(format!(
+                    "host `{host}` bloqueado pela proteção anti-SSRF: {reason}"
+                ))
+            })?;
+            false
+        }
+        "http" if is_loopback_host(host) => true,
         "http" => {
             return Err(RekorError::InvalidBaseUrl(format!(
                 "esquema `http://` só é permitido para loopback (`127.0.0.1`, `localhost`, `[::1]`), recebido host `{host}`"
@@ -351,16 +365,9 @@ fn validate_base_url(raw: &str) -> Result<String, RekorError> {
                 "esquema `{other}` não é permitido; use `https://`"
             )));
         }
-    }
+    };
 
-    Ok(trimmed.to_string())
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host == "127.0.0.1"
-        || host == "[::1]"
-        || host == "::1"
+    Ok((trimmed.to_string(), allow_loopback))
 }
 
 /// `GET {base}/api/v1/log/entries?logIndex={log_index}`.

@@ -4,12 +4,12 @@
 //! verificação criptográfica dos digests canônicos dos argumentos atestados no recibo TEE.
 //! Não duplica nenhum journal transacional estilo `PgDispatchJournal`.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
+use arkhe_core::egress::{is_loopback_host, validate_egress_host, SafeEgressResolver};
 use arkhe_core::SafetyVerdict;
 use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
 use arkhe_inference::{
@@ -105,6 +105,9 @@ pub trait ArkheChainAdapter: Send + Sync {
     ) -> Result<ToolExecutionOutcome, DaemonError>;
 }
 
+/// Timeout de conexão TCP/TLS padrão para encaminhamento governado ao `arkhe-chain`.
+pub const DEFAULT_CHAIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Timeout padrão para encaminhamento governado ao `arkhe-chain`.
 pub const DEFAULT_CHAIN_DISPATCH_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -116,17 +119,6 @@ pub struct HttpArkheChainAdapter {
     endpoint: String,
     client: reqwest::Client,
     max_response_bytes: usize,
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    let trimmed = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(host);
-    trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn validate_chain_endpoint(raw: &str) -> Result<reqwest::Url, DaemonError> {
@@ -156,7 +148,14 @@ fn validate_chain_endpoint(raw: &str) -> Result<reqwest::Url, DaemonError> {
     })?;
 
     match url.scheme() {
-        "https" => Ok(url),
+        "https" => {
+            validate_egress_host(host).map_err(|reason| {
+                DaemonError::InvalidRequest(format!(
+                    "endpoint do arkhe-chain bloqueado pela política anti-SSRF ('{host}'): {reason}"
+                ))
+            })?;
+            Ok(url)
+        }
         "http" if is_loopback_host(host) => Ok(url),
         "http" => Err(DaemonError::InvalidRequest(format!(
             "endpoint do arkhe-chain deve usar HTTPS para destinos não-loopback (host '{host}' rejeitado)"
@@ -200,10 +199,15 @@ impl HttpArkheChainAdapter {
 
         let raw_endpoint = endpoint.into();
         let validated_url = validate_chain_endpoint(&raw_endpoint)?;
+        let allow_loopback = validated_url.scheme() == "http";
 
         let client = reqwest::Client::builder()
+            .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+                allow_loopback,
+            )))
             .build()
             .map_err(|e| {
                 DaemonError::Execution(format!(

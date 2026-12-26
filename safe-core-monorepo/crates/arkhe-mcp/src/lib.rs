@@ -88,12 +88,12 @@
 #![warn(missing_docs)]
 
 pub mod browser;
-pub mod egress;
 pub mod server;
 pub mod tools;
 mod tools_browser;
 
+pub use arkhe_core::egress;
+pub use arkhe_core::egress::{validate_egress_ip, SafeEgressResolver};
 pub use browser::{BrowserEgressResolver, BrowserSandboxManager};
-pub use egress::{validate_egress_ip, SafeEgressResolver};
 pub use server::ArkheMcp;
 pub use tools::{BrowserSandboxConfig, PromptDetectorResponseSanitizer, UpstreamResponseSanitizer};
