@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use subtle::ConstantTimeEq;
 
 use crate::daemon::{TemporalRecord, TemporalStateDaemon};
@@ -38,147 +40,6 @@ const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const WEBHOOK_CLIENT_CACHE_CAPACITY: usize = 16;
 /// Time-to-live for cached `reqwest::Client` instances.
 const WEBHOOK_CLIENT_CACHE_TTL: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ClientKey {
-    host: Option<String>,
-    pinned_addrs: Vec<SocketAddr>,
-    connect_timeout: Duration,
-    request_timeout: Duration,
-}
-
-impl ClientKey {
-    fn new(
-        pinned_dns: Option<(String, Vec<SocketAddr>)>,
-        connect_timeout: Duration,
-        request_timeout: Duration,
-    ) -> Self {
-        let (host, pinned_addrs) = match pinned_dns {
-            Some((host, mut addrs)) => {
-                addrs.sort_unstable();
-                addrs.dedup();
-                (Some(host), addrs)
-            }
-            None => (None, Vec::new()),
-        };
-        Self {
-            host,
-            pinned_addrs,
-            connect_timeout,
-            request_timeout,
-        }
-    }
-}
-
-struct WebhookClientCache {
-    entries: Mutex<HashMap<ClientKey, (Instant, reqwest::Client)>>,
-    max_entries: usize,
-    ttl: Duration,
-}
-
-impl WebhookClientCache {
-    fn new() -> Self {
-        Self::with_limits(WEBHOOK_CLIENT_CACHE_CAPACITY, WEBHOOK_CLIENT_CACHE_TTL)
-    }
-
-    fn with_limits(max_entries: usize, ttl: Duration) -> Self {
-        Self {
-            entries: Mutex::new(HashMap::with_capacity(max_entries)),
-            max_entries,
-            ttl,
-        }
-    }
-
-    fn get_or_try_insert<F>(
-        &self,
-        key: ClientKey,
-        build: F,
-    ) -> Result<reqwest::Client, RecurrencyError>
-    where
-        F: FnOnce(&ClientKey) -> Result<reqwest::Client, RecurrencyError>,
-    {
-        self.get_or_try_insert_at(key, Instant::now(), build)
-    }
-
-    fn get_or_try_insert_at<F>(
-        &self,
-        key: ClientKey,
-        now: Instant,
-        build: F,
-    ) -> Result<reqwest::Client, RecurrencyError>
-    where
-        F: FnOnce(&ClientKey) -> Result<reqwest::Client, RecurrencyError>,
-    {
-        {
-            let mut guard = self.lock_entries();
-            if let Some((inserted_at, client)) = guard.get(&key) {
-                if now.saturating_duration_since(*inserted_at) < self.ttl {
-                    return Ok(client.clone());
-                }
-                guard.remove(&key);
-            }
-        }
-
-        let client = build(&key)?;
-
-        let mut guard = self.lock_entries();
-        guard.retain(|_, (inserted_at, _)| now.saturating_duration_since(*inserted_at) < self.ttl);
-
-        if let Some((_, existing)) = guard.get(&key) {
-            return Ok(existing.clone());
-        }
-
-        if self.max_entries == 0 {
-            return Ok(client);
-        }
-
-        while guard.len() >= self.max_entries {
-            let Some(oldest_key) = guard
-                .iter()
-                .min_by_key(|(_, (inserted_at, _))| *inserted_at)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            guard.remove(&oldest_key);
-        }
-
-        guard.insert(key, (now, client.clone()));
-        Ok(client)
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.lock_entries().len()
-    }
-
-    fn lock_entries(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<ClientKey, (Instant, reqwest::Client)>> {
-        match self.entries.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
-                poisoned.into_inner()
-            }
-        }
-    }
-}
-
-fn build_webhook_client(key: &ClientKey) -> Result<reqwest::Client, RecurrencyError> {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(key.connect_timeout)
-        .timeout(key.request_timeout);
-
-    if let Some(host) = &key.host {
-        builder = builder.resolve_to_addrs(host, &key.pinned_addrs);
-    }
-
-    builder
-        .build()
-        .map_err(|e| RecurrencyError::Transport(e.to_string()))
-}
 
 /// Configuration for iGuard webhook authentication and outbound SSRF protection.
 ///
@@ -343,10 +204,204 @@ fn is_blocked_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     }
 }
 
-async fn validate_and_resolve_webhook_url(
+/// Política de acesso DNS enforçada no momento da conexão pelo
+/// [`SsrfSafeDnsResolver`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DnsAccessPolicy {
+    /// Apenas endereços IP públicos não reservados (`https://` sem allowlist).
+    PublicOnly,
+    /// Endereços IP públicos ou loopback (`https://` com host na allowlist).
+    PublicOrLoopback,
+    /// Apenas endereços loopback (`http://` em texto claro com host na allowlist).
+    LoopbackOnly,
+}
+
+impl DnsAccessPolicy {
+    fn allow_loopback(self) -> bool {
+        matches!(self, Self::PublicOrLoopback | Self::LoopbackOnly)
+    }
+
+    fn require_loopback(self) -> bool {
+        matches!(self, Self::LoopbackOnly)
+    }
+}
+
+/// Resolvedor DNS anti-SSRF/DNS-rebinding que enforça a blocklist
+/// `is_blocked_ip` no momento exato da abertura de conexão no `reqwest::Client`.
+#[derive(Clone, Copy, Debug)]
+struct SsrfSafeDnsResolver {
+    policy: DnsAccessPolicy,
+}
+
+impl SsrfSafeDnsResolver {
+    fn new(policy: DnsAccessPolicy) -> Self {
+        Self { policy }
+    }
+}
+
+impl Resolve for SsrfSafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let policy = self.policy;
+        let host = normalize_host(name.as_str());
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|e| io::Error::other(format!("failed to resolve webhook host: {e}")))?
+                .collect();
+
+            if resolved.is_empty() {
+                return Err(Box::new(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    format!("webhook host '{host}' resolved to no addresses"),
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+
+            for addr in &resolved {
+                let ip = addr.ip();
+                if is_blocked_ip(ip, policy.allow_loopback()) {
+                    return Err(Box::new(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("blocked webhook resolved IP {ip} for host '{host}'"),
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+                if policy.require_loopback() && !is_loopback_ip(ip) {
+                    return Err(Box::new(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "plaintext http webhook is only permitted for loopback targets, got {ip}"
+                        ),
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+            }
+
+            let addrs: Addrs = Box::new(resolved.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct WebhookClientKey {
+    policy: DnsAccessPolicy,
+    connect_timeout: Duration,
+}
+
+struct WebhookClientCache {
+    entries: Mutex<HashMap<WebhookClientKey, (Instant, reqwest::Client)>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+impl WebhookClientCache {
+    fn new() -> Self {
+        Self::with_limits(WEBHOOK_CLIENT_CACHE_CAPACITY, WEBHOOK_CLIENT_CACHE_TTL)
+    }
+
+    fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::with_capacity(max_entries)),
+            max_entries,
+            ttl,
+        }
+    }
+
+    fn get_or_try_insert<F>(
+        &self,
+        key: WebhookClientKey,
+        build: F,
+    ) -> Result<reqwest::Client, RecurrencyError>
+    where
+        F: FnOnce(&WebhookClientKey) -> Result<reqwest::Client, RecurrencyError>,
+    {
+        self.get_or_try_insert_at(key, Instant::now(), build)
+    }
+
+    fn get_or_try_insert_at<F>(
+        &self,
+        key: WebhookClientKey,
+        now: Instant,
+        build: F,
+    ) -> Result<reqwest::Client, RecurrencyError>
+    where
+        F: FnOnce(&WebhookClientKey) -> Result<reqwest::Client, RecurrencyError>,
+    {
+        {
+            let mut guard = self.lock_entries();
+            if let Some((inserted_at, client)) = guard.get(&key) {
+                if now.saturating_duration_since(*inserted_at) < self.ttl {
+                    return Ok(client.clone());
+                }
+                guard.remove(&key);
+            }
+        }
+
+        let client = build(&key)?;
+
+        let mut guard = self.lock_entries();
+        guard.retain(|_, (inserted_at, _)| now.saturating_duration_since(*inserted_at) < self.ttl);
+
+        if let Some((_, existing)) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+
+        if self.max_entries == 0 {
+            return Ok(client);
+        }
+
+        while guard.len() >= self.max_entries {
+            let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, (inserted_at, _))| *inserted_at)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            guard.remove(&oldest_key);
+        }
+
+        guard.insert(key, (now, client.clone()));
+        Ok(client)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lock_entries().len()
+    }
+
+    fn lock_entries(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>> {
+        match self.entries.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
+                poisoned.into_inner()
+            }
+        }
+    }
+}
+
+fn build_webhook_client(key: &WebhookClientKey) -> Result<reqwest::Client, RecurrencyError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(key.connect_timeout)
+        .dns_resolver(Arc::new(SsrfSafeDnsResolver::new(key.policy)))
+        .build()
+        .map_err(|e| RecurrencyError::Transport(e.to_string()))
+}
+
+struct ValidatedWebhookUrl {
+    url: reqwest::Url,
+    policy: DnsAccessPolicy,
+}
+
+fn validate_webhook_url(
     url: &str,
     config: &IguardWebhookConfig,
-) -> Result<(reqwest::Url, Option<(String, Vec<SocketAddr>)>), RecurrencyError> {
+) -> Result<ValidatedWebhookUrl, RecurrencyError> {
     let parsed = reqwest::Url::parse(url)
         .map_err(|e| RecurrencyError::Transport(format!("invalid webhook URL: {e}")))?;
 
@@ -362,60 +417,40 @@ async fn validate_and_resolve_webhook_url(
     let normalized_host = normalize_host(raw_host);
     let allowlisted_loopback = config.is_allowlisted_loopback_host(&normalized_host);
 
-    match parsed.scheme() {
-        "https" => {}
-        "http" if allowlisted_loopback => {}
+    let policy = match parsed.scheme() {
+        "https" if allowlisted_loopback => DnsAccessPolicy::PublicOrLoopback,
+        "https" => DnsAccessPolicy::PublicOnly,
+        "http" if allowlisted_loopback => DnsAccessPolicy::LoopbackOnly,
         scheme => {
             return Err(RecurrencyError::Transport(format!(
                 "blocked webhook URL scheme '{scheme}'"
             )));
         }
+    };
+
+    if parsed.port_or_known_default().is_none() {
+        return Err(RecurrencyError::Transport(
+            "webhook URL is missing a port".into(),
+        ));
     }
 
-    let port = parsed
-        .port_or_known_default()
-        .ok_or_else(|| RecurrencyError::Transport("webhook URL is missing a port".into()))?;
-
     if let Ok(ip) = normalized_host.parse::<IpAddr>() {
-        if is_blocked_ip(ip, allowlisted_loopback) {
+        if is_blocked_ip(ip, policy.allow_loopback()) {
             return Err(RecurrencyError::Transport(format!(
                 "blocked webhook target IP {ip}"
             )));
         }
-        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
-            return Err(RecurrencyError::Transport(format!(
-                "plaintext http webhook is only permitted for loopback targets, got {ip}"
-            )));
-        }
-        return Ok((parsed, None));
-    }
-
-    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((normalized_host.as_str(), port))
-        .await
-        .map_err(|e| RecurrencyError::Transport(format!("failed to resolve webhook host: {e}")))?
-        .collect();
-
-    if resolved.is_empty() {
-        return Err(RecurrencyError::Transport(format!(
-            "webhook host '{normalized_host}' resolved to no addresses"
-        )));
-    }
-
-    for addr in &resolved {
-        let ip = addr.ip();
-        if is_blocked_ip(ip, allowlisted_loopback) {
-            return Err(RecurrencyError::Transport(format!(
-                "blocked webhook resolved IP {ip} for host '{normalized_host}'"
-            )));
-        }
-        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
+        if policy.require_loopback() && !is_loopback_ip(ip) {
             return Err(RecurrencyError::Transport(format!(
                 "plaintext http webhook is only permitted for loopback targets, got {ip}"
             )));
         }
     }
 
-    Ok((parsed, Some((normalized_host, resolved))))
+    Ok(ValidatedWebhookUrl {
+        url: parsed,
+        policy,
+    })
 }
 
 /// Alert raised by the iGuard webhook protocol.
@@ -453,7 +488,7 @@ pub struct MissionSafetyKernel {
     /// Confidence below which a perception forces `Coma`.
     confidence_low: f64,
     /// Bounded TTL cache of `reqwest::Client` instances keyed by
-    /// `(host, pinned_addrs, timeouts)`.
+    /// `(DnsAccessPolicy, connect_timeout)`.
     webhook_clients: Arc<WebhookClientCache>,
 }
 
@@ -577,14 +612,18 @@ impl MissionSafetyKernel {
             ));
         }
 
-        let (validated_url, pinned_dns) = validate_and_resolve_webhook_url(url, config).await?;
-        let client_key = ClientKey::new(pinned_dns, config.connect_timeout, config.request_timeout);
+        let validated = validate_webhook_url(url, config)?;
+        let client_key = WebhookClientKey {
+            policy: validated.policy,
+            connect_timeout: config.connect_timeout,
+        };
         let client = self
             .webhook_clients
             .get_or_try_insert(client_key, build_webhook_client)?;
 
         let response = client
-            .post(validated_url)
+            .post(validated.url)
+            .timeout(config.request_timeout)
             .bearer_auth(&config.shared_secret)
             .json(&alert)
             .send()
@@ -940,22 +979,13 @@ mod tests {
         let t0 = Instant::now();
         let mut builds = 0usize;
 
-        let addr_a: SocketAddr = "93.184.216.34:443".parse().unwrap();
-        let addr_b: SocketAddr = "93.184.216.35:443".parse().unwrap();
-        let key1 = ClientKey::new(
-            Some(("hooks.example.com".into(), vec![addr_a, addr_b])),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
-        // Same address set in different order must normalize to the same key.
-        let key1_reordered = ClientKey::new(
-            Some(("hooks.example.com".into(), vec![addr_b, addr_a])),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
+        let key1 = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_secs(5),
+        };
 
         let _ = cache
-            .get_or_try_insert_at(key1.clone(), t0, |k| {
+            .get_or_try_insert_at(key1, t0, |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
@@ -964,7 +994,7 @@ mod tests {
         assert_eq!(cache.len(), 1);
 
         let _ = cache
-            .get_or_try_insert_at(key1_reordered, t0 + Duration::from_secs(10), |k| {
+            .get_or_try_insert_at(key1, t0 + Duration::from_secs(10), |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
@@ -973,11 +1003,10 @@ mod tests {
         assert_eq!(cache.len(), 1);
 
         // Different timeout must miss and build a distinct client.
-        let key_different_timeout = ClientKey::new(
-            Some(("hooks.example.com".into(), vec![addr_a, addr_b])),
-            Duration::from_secs(2),
-            Duration::from_secs(5),
-        );
+        let key_different_timeout = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_secs(2),
+        };
         let _ = cache
             .get_or_try_insert_at(key_different_timeout, t0 + Duration::from_secs(11), |k| {
                 builds += 1;
@@ -987,27 +1016,29 @@ mod tests {
         assert_eq!(builds, 2);
         assert_eq!(cache.len(), 2);
 
-        // Different pinned addresses must miss and build a distinct client.
-        let key_different_addrs = ClientKey::new(
-            Some(("hooks.example.com".into(), vec![addr_a])),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
+        // Different DNS access policy must miss and build a distinct client.
+        let key_different_policy = WebhookClientKey {
+            policy: DnsAccessPolicy::LoopbackOnly,
+            connect_timeout: Duration::from_secs(5),
+        };
         let _ = cache
-            .get_or_try_insert_at(key_different_addrs, t0 + Duration::from_secs(12), |k| {
+            .get_or_try_insert_at(key_different_policy, t0 + Duration::from_secs(12), |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
-            .expect("addrs miss build");
+            .expect("policy miss build");
         assert_eq!(builds, 3);
         assert_eq!(cache.len(), 3);
 
         // Exercise default Instant::now() entry point as well.
         let live_cache = WebhookClientCache::new();
         let mut live_builds = 0usize;
-        let live_key = ClientKey::new(None, Duration::from_secs(5), Duration::from_secs(5));
+        let live_key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOrLoopback,
+            connect_timeout: Duration::from_secs(5),
+        };
         let _ = live_cache
-            .get_or_try_insert(live_key.clone(), |k| {
+            .get_or_try_insert(live_key, |k| {
                 live_builds += 1;
                 build_webhook_client(k)
             })
@@ -1028,14 +1059,10 @@ mod tests {
         let mut builds = 0usize;
 
         for i in 0..WEBHOOK_CLIENT_CACHE_CAPACITY {
-            let key = ClientKey::new(
-                Some((
-                    format!("host-{i}.example.com"),
-                    vec![SocketAddr::from(([93, 184, 216, i as u8], 443))],
-                )),
-                Duration::from_secs(5),
-                Duration::from_secs(5),
-            );
+            let key = WebhookClientKey {
+                policy: DnsAccessPolicy::PublicOnly,
+                connect_timeout: Duration::from_millis((i + 1) as u64),
+            };
             let _ = cache
                 .get_or_try_insert_at(key, t0 + Duration::from_millis(i as u64), |k| {
                     builds += 1;
@@ -1046,15 +1073,11 @@ mod tests {
         assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
         assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY);
 
-        // Inserting one more entry must evict the oldest (host-0) and stay bounded at 16.
-        let overflow_key = ClientKey::new(
-            Some((
-                "host-overflow.example.com".into(),
-                vec![SocketAddr::from(([93, 184, 216, 99], 443))],
-            )),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
+        // Inserting one more entry must evict the oldest (1ms) and stay bounded at 16.
+        let overflow_key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_millis(999),
+        };
         let _ = cache
             .get_or_try_insert_at(overflow_key, t0 + Duration::from_millis(100), |k| {
                 builds += 1;
@@ -1064,38 +1087,30 @@ mod tests {
         assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
         assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 1);
 
-        // host-1 (not oldest) must still be cached.
-        let host1_key = ClientKey::new(
-            Some((
-                "host-1.example.com".into(),
-                vec![SocketAddr::from(([93, 184, 216, 1], 443))],
-            )),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
+        // Second entry (2ms, not oldest) must still be cached.
+        let entry1_key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_millis(2),
+        };
         let _ = cache
-            .get_or_try_insert_at(host1_key, t0 + Duration::from_millis(101), |k| {
+            .get_or_try_insert_at(entry1_key, t0 + Duration::from_millis(101), |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
-            .expect("host-1 hit");
+            .expect("entry-1 hit");
         assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 1);
 
-        // host-0 (oldest) was evicted, so requesting it again must rebuild.
-        let host0_key = ClientKey::new(
-            Some((
-                "host-0.example.com".into(),
-                vec![SocketAddr::from(([93, 184, 216, 0], 443))],
-            )),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        );
+        // First entry (1ms, oldest) was evicted, so requesting it again must rebuild.
+        let entry0_key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_millis(1),
+        };
         let _ = cache
-            .get_or_try_insert_at(host0_key, t0 + Duration::from_millis(102), |k| {
+            .get_or_try_insert_at(entry0_key, t0 + Duration::from_millis(102), |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
-            .expect("host-0 rebuild after eviction");
+            .expect("entry-0 rebuild after eviction");
         assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 2);
         assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
     }
@@ -1105,10 +1120,13 @@ mod tests {
         let cache = WebhookClientCache::new();
         let t0 = Instant::now();
         let mut builds = 0usize;
-        let key = ClientKey::new(None, Duration::from_secs(5), Duration::from_secs(5));
+        let key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_secs(5),
+        };
 
         let _ = cache
-            .get_or_try_insert_at(key.clone(), t0, |k| {
+            .get_or_try_insert_at(key, t0, |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
@@ -1118,7 +1136,7 @@ mod tests {
         // Still fresh just before 60s TTL.
         let _ = cache
             .get_or_try_insert_at(
-                key.clone(),
+                key,
                 t0 + WEBHOOK_CLIENT_CACHE_TTL - Duration::from_secs(1),
                 |k| {
                     builds += 1;
@@ -1130,7 +1148,7 @@ mod tests {
 
         // Expired at TTL boundary: must rebuild.
         let _ = cache
-            .get_or_try_insert_at(key.clone(), t0 + WEBHOOK_CLIENT_CACHE_TTL, |k| {
+            .get_or_try_insert_at(key, t0 + WEBHOOK_CLIENT_CACHE_TTL, |k| {
                 builds += 1;
                 build_webhook_client(k)
             })
@@ -1139,7 +1157,10 @@ mod tests {
         assert_eq!(cache.len(), 1);
 
         // Build errors must not poison or populate the cache.
-        let err_key = ClientKey::new(None, Duration::from_secs(1), Duration::from_secs(1));
+        let err_key = WebhookClientKey {
+            policy: DnsAccessPolicy::LoopbackOnly,
+            connect_timeout: Duration::from_secs(1),
+        };
         let err = cache
             .get_or_try_insert_at(err_key, t0 + WEBHOOK_CLIENT_CACHE_TTL, |_| {
                 Err(RecurrencyError::Transport("simulated build error".into()))
@@ -1174,7 +1195,7 @@ mod tests {
             "burst-2"
         );
 
-        // Changing timeouts must allocate a distinct cache entry.
+        // Changing connect timeout must allocate a distinct cache entry.
         let alt_config = config
             .with_timeouts(Duration::from_secs(2), Duration::from_secs(4))
             .expect("valid timeouts");
@@ -1184,5 +1205,150 @@ mod tests {
             .expect("alt timeout notify");
         assert!(resp.accepted);
         assert_eq!(k.webhook_clients.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_reuses_http_client_and_preserves_ssrf_blocks() {
+        use std::collections::HashSet;
+        use std::str::FromStr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::extract::ConnectInfo;
+
+        let peers: Arc<Mutex<HashSet<SocketAddr>>> = Arc::new(Mutex::new(HashSet::new()));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let peers_route = peers.clone();
+        let hits_route = hits.clone();
+        let expected_secret = Arc::new("reuse-secret".to_string());
+
+        let app = Router::new()
+            .route(
+                "/iguard",
+                post(
+                    move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                          Json(_alert): Json<IguardAlert>| {
+                        let peers_route = peers_route.clone();
+                        let hits_route = hits_route.clone();
+                        async move {
+                            peers_route.lock().expect("peers lock").insert(peer);
+                            hits_route.fetch_add(1, Ordering::SeqCst);
+                            Json(IguardResponse {
+                                accepted: true,
+                                confidence: 1.0,
+                                regime: ArousalRegime::Coma,
+                            })
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/redirect",
+                post(|| async {
+                    (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "https://example.com")],
+                    )
+                }),
+            )
+            .route_layer(middleware::from_fn(move |req: Request, next: Next| {
+                let expected = expected_secret.clone();
+                async move {
+                    if !verify_bearer_header(req.headers(), &expected) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    next.run(req).await
+                }
+            }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind keep-alive server");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let config = loopback_config("reuse-secret");
+        let url = format!("http://{addr}/iguard");
+
+        for i in 0..3 {
+            let mut alert = sample_alert();
+            alert.action_id = format!("probe-{i}");
+            let resp = k
+                .notify_webhook(&url, alert, &config)
+                .await
+                .expect("sequential alert delivery");
+            assert!(resp.accepted);
+        }
+
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let distinct_peers = peers.lock().expect("peers lock").len();
+        assert_eq!(
+            distinct_peers, 1,
+            "shared reqwest::Client must reuse the TCP keep-alive socket across alerts"
+        );
+
+        // Bloqueio DNS anti-SSRF diretamente no SsrfSafeDnsResolver.
+        let strict_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::PublicOnly);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let dns_err = strict_resolver
+            .resolve(localhost_name)
+            .await
+            .err()
+            .expect("PublicOnly resolver must reject localhost");
+        assert!(
+            dns_err.to_string().contains("blocked webhook resolved IP"),
+            "unexpected DNS error: {dns_err}"
+        );
+
+        let loopback_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::LoopbackOnly);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let resolved_addrs: Vec<SocketAddr> = loopback_resolver
+            .resolve(localhost_name)
+            .await
+            .expect("LoopbackOnly resolver must permit localhost")
+            .collect();
+        assert!(!resolved_addrs.is_empty());
+        assert!(resolved_addrs.iter().all(|a| is_loopback_ip(a.ip())));
+
+        let https_loopback_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::PublicOrLoopback);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let resolved_addrs: Vec<SocketAddr> = https_loopback_resolver
+            .resolve(localhost_name)
+            .await
+            .expect("PublicOrLoopback resolver must permit localhost")
+            .collect();
+        assert!(!resolved_addrs.is_empty());
+        assert!(resolved_addrs.iter().all(|a| is_loopback_ip(a.ip())));
+
+        // Bloqueios SSRF e redirect permanecem íntegros ponta a ponta.
+        let strict_config = IguardWebhookConfig::new("reuse-secret").expect("valid secret");
+        for blocked in [
+            url.as_str(),
+            "https://localhost/iguard",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/iguard",
+        ] {
+            let err = k
+                .notify_webhook(blocked, sample_alert(), &strict_config)
+                .await
+                .expect_err("SSRF target must remain blocked");
+            assert!(matches!(err, RecurrencyError::Transport(_)));
+        }
+
+        let redirect_url = format!("http://{addr}/redirect");
+        let err = k
+            .notify_webhook(&redirect_url, sample_alert(), &config)
+            .await
+            .expect_err("redirect must remain blocked");
+        assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
+
+        handle.abort();
     }
 }

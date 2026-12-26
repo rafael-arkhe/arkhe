@@ -63,6 +63,7 @@ pub mod mmr;
 pub mod ovb;
 mod ovb_builder;
 mod ovb_phases;
+mod ovb_zip;
 #[cfg(feature = "policy")]
 pub mod policy;
 pub mod pqc;

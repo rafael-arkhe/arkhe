@@ -7,12 +7,11 @@ description = "AGI coordinator with safety, inference, memory, and reflection"
 
 [dependencies]
 arkhe-agi-lean-bridge = { workspace = true }
-arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", features = ["egress"] }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
 arkhe-geometric-verifier = { path = "../arkhe-geometric-verifier" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
-arkhe-mcp = { path = "../arkhe-mcp" }
 arkhe-orcid = { path = "../arkhe-orcid" }
 arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-rsi = { path = "../arkhe-rsi" }
