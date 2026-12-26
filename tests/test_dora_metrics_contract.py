@@ -929,3 +929,85 @@ def test_reusable_workflow_schedule_scopes_to_current_repo_without_cross_repo_to
         "Aviso deve aparecer no topo do $GITHUB_STEP_SUMMARY antes da tabela DORA"
     )
     assert report_c.is_file()
+
+
+def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Path) -> None:
+    """Consumidor CLI garante rejeição fail-closed F0.1 para duplicatas, NFC, NaN/Inf e chaves desconhecidas."""
+    assert "repositories" in dora_metrics.FIXTURE_ROOT_ALLOWED_KEYS
+    assert "repository" in dora_metrics.FIXTURE_SNAPSHOT_ALLOWED_KEYS
+    assert "schema_version" in dora_metrics.DORA_REPORT_ROOT_ALLOWED_KEYS
+
+    malformed_cases: list[tuple[str, str]] = [
+        (
+            "duplicate_key",
+            '{"repositories": [], "repositories": []}',
+        ),
+        (
+            "nfc_collision",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "caf\\u00e9": 1, "cafe\\u0301": 2}]}',
+        ),
+        (
+            "nan_constant",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "pull_requests": [], "releases": [], "workflow_runs": [{"id": NaN, "name": "CI", "head_branch": "main", "head_sha": "abc", "conclusion": "success", "created_at": "2026-12-20T10:00:00Z", "updated_at": "2026-12-20T10:01:00Z"}]}]}',
+        ),
+        (
+            "infinity_constant",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "pull_requests": [], "releases": [], "workflow_runs": [{"id": Infinity, "name": "CI", "head_branch": "main", "head_sha": "abc", "conclusion": "success", "created_at": "2026-12-20T10:00:00Z", "updated_at": "2026-12-20T10:01:00Z"}]}]}',
+        ),
+        (
+            "unknown_root_key",
+            '{"repositories": [], "unexpected_root": true}',
+        ),
+        (
+            "unknown_snapshot_key",
+            '{"repositories": [{"repository": "rafael-arkhe/arkhe", "unexpected_field": 123}]}',
+        ),
+    ]
+
+    for case_name, raw_json in malformed_cases:
+        fixture_file = tmp_path / f"{case_name}.json"
+        output_json = tmp_path / f"{case_name}_out.json"
+        fixture_file.write_text(raw_json, encoding="utf-8")
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--fixture",
+                str(fixture_file),
+                "--as-of",
+                "2026-12-21T02:00:00Z",
+                "--output-json",
+                str(output_json),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, (
+            f"CLI deveria rejeitar caso '{case_name}', mas retornou 0: stdout={proc.stdout}"
+        )
+        assert not output_json.exists(), (
+            f"CLI não deve gravar artefato de saída para caso inválido '{case_name}'"
+        )
+        assert proc.stderr.strip(), f"CLI deve registrar erro em stderr para caso '{case_name}'"
+
+    # allow_nan=False na serialização do relatório
+    bad_report = dora_metrics.DoraReport(
+        generated_at="2026-12-21T02:00:00Z",
+        summary={"invalid_metric": float("nan")},
+    )
+    with pytest.raises(ValueError):
+        bad_report.to_dict()
+    with pytest.raises(ValueError):
+        bad_report.to_json()
+
+    # validate_dora_report_schema também rejeita chave desconhecida na raiz
+    valid_report = dora_metrics.build_dora_report(
+        [],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7, 30),
+    ).to_dict()
+    valid_report["extra_root_key"] = "forbidden"
+    schema_errors = dora_metrics.validate_dora_report_schema(valid_report)
+    assert any("extra_root_key" in err for err in schema_errors)

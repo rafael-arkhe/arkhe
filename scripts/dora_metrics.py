@@ -40,6 +40,41 @@ DEFAULT_REPOSITORIES: tuple[str, ...] = (
 DEFAULT_WINDOWS_DAYS: tuple[int, ...] = (7, 30)
 INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
 
+# Contratos de chaves fechadas para parsing estrito F0.1 de fixtures e relatório
+FIXTURE_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories"})
+FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"repository", "default_branch", "pull_requests", "releases", "workflow_runs"}
+)
+FIXTURE_PR_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"number", "created_at", "merged_at", "first_commit_at", "merge_commit_sha", "base_ref"}
+)
+FIXTURE_RELEASE_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"tag_name", "published_at", "created_at", "is_prerelease", "prerelease", "is_draft", "draft"}
+)
+FIXTURE_RUN_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "name",
+        "head_branch",
+        "head_sha",
+        "conclusion",
+        "created_at",
+        "updated_at",
+        "run_started_at",
+        "jobs",
+        "steps",
+    }
+)
+FIXTURE_JOB_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"id", "name", "conclusion", "started_at", "completed_at", "steps"}
+)
+FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"name", "status", "conclusion", "started_at", "completed_at", "number"}
+)
+DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
+)
+
 
 class RunFailureClass(str, Enum):
     """Classificação determinística de um workflow run do GitHub Actions."""
