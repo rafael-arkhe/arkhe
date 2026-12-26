@@ -5920,7 +5920,10 @@ async fn test_coordinator_working_cycle_blocks_retirement_without_action_gate_re
     let orchestrator = coord.memory_orchestrator();
     let tracked_before = orchestrator.tracked_working_keys().await;
     assert_eq!(tracked_before.len(), 3);
-    assert_eq!(orchestrator.working_memory_snapshot().retired_slots.len(), 0);
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0
+    );
 
     // (a) Sem AsmActionGate (None): evaluate_working_cycle com capacidade 1 DEVE falhar fechado
     // e não aposentar nenhuma entrada nem no AgentMemory nem no WorkingMemoryAsmController.
