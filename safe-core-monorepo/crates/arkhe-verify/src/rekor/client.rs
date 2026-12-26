@@ -29,7 +29,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arkhe_core::egress::{is_loopback_host, validate_egress_host, SafeEgressResolver};
+use arkhe_core::egress::{
+    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+};
 
 use crate::error::RekorError;
 use crate::rekor::{ConsistencyProof, LogEntry};
@@ -261,16 +263,16 @@ impl Default for RekorClient {
 }
 
 /// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos,
-/// com timeouts explícitos de conexão/requisição e resolução DNS protegida por
-/// [`SafeEgressResolver`] contra SSRF/DNS rebinding (sem fallback para `Client::new()`).
+/// com resolvedor DNS fail-closed [`SafeEgressResolver`] e timeouts explícitos
+/// de conexão e requisição (sem fallback para `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, RekorError> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(REKOR_CONNECT_TIMEOUT)
-        .timeout(REKOR_REQUEST_TIMEOUT)
         .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
             allow_loopback,
         )))
+        .connect_timeout(REKOR_CONNECT_TIMEOUT)
+        .timeout(REKOR_REQUEST_TIMEOUT)
         .build()
         .map_err(|err| {
             RekorError::Transport(format!(
@@ -320,9 +322,9 @@ async fn read_bounded_body(
 }
 
 /// Valida `raw` segundo o contrato de segurança de URL base do Rekor:
-/// `https://` obrigatório para destinos públicos (rejeitando IPs privados,
-/// link-local/IMDS, CGNAT, ULA e domínios de metadados), `http://` permitido
-/// apenas para loopback e sem credenciais, query ou fragmento embutidos.
+/// `https://` obrigatório (com `http://` permitido apenas para loopback),
+/// bloqueio anti-SSRF via `arkhe-safe-core` e sem credenciais, query ou
+/// fragmento embutidos.
 fn validate_base_url(raw: &str) -> Result<(String, bool), RekorError> {
     let trimmed = raw.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed).map_err(|err| {
@@ -345,16 +347,12 @@ fn validate_base_url(raw: &str) -> Result<(String, bool), RekorError> {
         RekorError::InvalidBaseUrl("a URL base deve conter um host válido".to_string())
     })?;
 
-    let allow_loopback = match parsed.scheme() {
-        "https" => {
-            validate_egress_host(host).map_err(|reason| {
-                RekorError::InvalidBaseUrl(format!(
-                    "host `{host}` bloqueado pela proteção anti-SSRF: {reason}"
-                ))
-            })?;
-            false
-        }
-        "http" if is_loopback_host(host) => true,
+    let allow_loopback = is_loopback_host(host);
+    validate_egress_host_with_loopback(host, allow_loopback).map_err(RekorError::InvalidBaseUrl)?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_loopback => {}
         "http" => {
             return Err(RekorError::InvalidBaseUrl(format!(
                 "esquema `http://` só é permitido para loopback (`127.0.0.1`, `localhost`, `[::1]`), recebido host `{host}`"
@@ -365,7 +363,7 @@ fn validate_base_url(raw: &str) -> Result<(String, bool), RekorError> {
                 "esquema `{other}` não é permitido; use `https://`"
             )));
         }
-    };
+    }
 
     Ok((trimmed.to_string(), allow_loopback))
 }
@@ -465,32 +463,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_metadata_and_private_base_urls() {
-        let blocked_urls = [
-            "https://169.254.169.254/",
-            "https://metadata.google.internal/",
-            "https://10.0.0.1/",
-            "https://100.64.0.1/",
-            "https://[::ffff:169.254.169.254]/",
-            "https://[fd00:ec2::254]/",
-        ];
-
-        for url in blocked_urls {
+    async fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
+        for forbidden in [
+            "https://10.0.0.1",
+            "https://172.16.0.1",
+            "https://192.168.1.1",
+            "https://100.64.0.1",
+            "https://169.254.169.254",
+            "https://metadata.google.internal",
+            "https://[fd00:ec2::254]",
+            "https://[fc00::1]",
+            "https://[fe80::1]",
+            "https://[::ffff:169.254.169.254]",
+        ] {
             assert!(
                 matches!(
-                    RekorClient::try_with_base_url(url),
+                    RekorClient::try_with_base_url(forbidden),
                     Err(RekorError::InvalidBaseUrl(_))
                 ),
-                "RekorClient::try_with_base_url deveria rejeitar `{url}`"
+                "RekorClient deve rejeitar host privado/metadata: {forbidden}"
             );
 
-            let client = RekorClient::with_base_url(url);
+            let client = RekorClient::with_base_url(forbidden);
             assert!(
                 matches!(
                     client.log_entry(0).await,
                     Err(RekorError::InvalidBaseUrl(_))
                 ),
-                "RekorClient::with_base_url deveria falhar fechado em `{url}`"
+                "RekorClient::with_base_url deve falhar fechado em host privado/metadata: {forbidden}"
             );
         }
     }

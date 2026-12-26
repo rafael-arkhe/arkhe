@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod canonical_receipt;
+pub mod egress;
 pub mod error;
 pub mod hash;
 pub mod memory_traits;
@@ -22,19 +23,17 @@ pub use canonical_receipt::{
     verify_canonical_jcs, BasisPoints, CanonicalReceiptError, CanonicalReceiptPayload, MicroUnit,
     SignedCanonicalReceipt, BASIS_POINTS_SCALE, MICRO_UNIT_SCALE,
 };
+pub use egress::{
+    is_loopback_host, is_loopback_ip, is_metadata_hostname, validate_egress_host,
+    validate_egress_host_with_loopback, validate_egress_ip, validate_egress_ip_with_loopback,
+    validate_outbound_ip, SafeEgressResolver,
+};
 pub use error::{ArkheError, ArkheHash, ArkheResult};
 pub use memory_traits::{
     uncertainty_from_relevance, validate_uncertainty, AgentMemory, AsmCandidateAct, AsmError,
     AsmLifecycleState, AsmSlot, AsmTransitionKind, AsmWorkingMemorySnapshot,
     AutonomousStateController, InMemoryAgentMemory, MemoryEntry, MemoryEntryError, MemoryLayer,
     StateLifecycleStatus,
-};
-#[cfg(feature = "egress-guard")]
-pub use safety::egress;
-#[cfg(feature = "egress-guard")]
-pub use safety::egress::{
-    is_loopback_host, validate_egress_host, validate_egress_host_with_loopback, validate_egress_ip,
-    validate_egress_ip_with_loopback, SafeEgressResolver,
 };
 pub use safety::{
     verify_experience_lesson, verify_experience_lesson_all, verify_reward_integrity,

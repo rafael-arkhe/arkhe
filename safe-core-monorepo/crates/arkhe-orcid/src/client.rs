@@ -2,7 +2,9 @@
 
 use crate::error::OrcidError;
 use crate::id::OrcidId;
-use arkhe_core::egress::{is_loopback_host, validate_egress_host, SafeEgressResolver};
+use arkhe_core::egress::{
+    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Arc;
@@ -231,17 +233,17 @@ impl Default for OrcidClient {
     }
 }
 
-/// Builds the hardened `reqwest::Client`: redirects disabled, explicit
-/// connect/request timeouts, and DNS resolution guarded by [`SafeEgressResolver`]
-/// against SSRF/DNS rebinding (no fallback to `Client::new()`).
+/// Builds the hardened `reqwest::Client`: redirects disabled, fail-closed
+/// [`SafeEgressResolver`] attached, and explicit connect/request timeouts
+/// (no fallback to `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, OrcidError> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(ORCID_CONNECT_TIMEOUT)
-        .timeout(ORCID_REQUEST_TIMEOUT)
         .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
             allow_loopback,
         )))
+        .connect_timeout(ORCID_CONNECT_TIMEOUT)
+        .timeout(ORCID_REQUEST_TIMEOUT)
         .build()
         .map_err(|err| {
             OrcidError::Transport(format!("failed to build hardened ORCID HTTP client: {err}"))
@@ -289,9 +291,8 @@ async fn read_bounded_body(
 }
 
 /// Validates `raw` against the ORCID client base URL policy: `https://`
-/// required for public hosts (rejecting private, link-local/IMDS, CGNAT, ULA,
-/// and cloud metadata targets), `http://` allowed only for loopback, and no
-/// embedded credentials, query, or fragment.
+/// required (with `http://` allowed only for loopback), anti-SSRF host check
+/// via `arkhe-safe-core`, and no embedded credentials, query, or fragment.
 fn validate_base_url(raw: &str) -> Result<(String, bool), OrcidError> {
     let trimmed = raw.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed)
@@ -313,16 +314,12 @@ fn validate_base_url(raw: &str) -> Result<(String, bool), OrcidError> {
         OrcidError::InvalidBaseUrl("base URL must include a valid host".to_string())
     })?;
 
-    let allow_loopback = match parsed.scheme() {
-        "https" => {
-            validate_egress_host(host).map_err(|reason| {
-                OrcidError::InvalidBaseUrl(format!(
-                    "host `{host}` blocked by anti-SSRF policy: {reason}"
-                ))
-            })?;
-            false
-        }
-        "http" if is_loopback_host(host) => true,
+    let allow_loopback = is_loopback_host(host);
+    validate_egress_host_with_loopback(host, allow_loopback).map_err(OrcidError::InvalidBaseUrl)?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_loopback => {}
         "http" => {
             return Err(OrcidError::InvalidBaseUrl(format!(
                 "`http://` is only allowed for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), got `{host}`"
@@ -333,7 +330,7 @@ fn validate_base_url(raw: &str) -> Result<(String, bool), OrcidError> {
                 "scheme `{other}` is not allowed; use `https://`"
             )));
         }
-    };
+    }
 
     Ok((trimmed.to_string(), allow_loopback))
 }
@@ -494,30 +491,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_metadata_and_private_base_urls() {
+    async fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
         let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
-        let blocked_urls = [
-            "https://169.254.169.254/",
-            "https://metadata.google.internal/",
-            "https://10.0.0.1/",
-            "https://100.64.0.1/",
-            "https://[::ffff:169.254.169.254]/",
-            "https://[fd00:ec2::254]/",
-        ];
-
-        for url in blocked_urls {
+        for forbidden in [
+            "https://10.0.0.1/v3.0",
+            "https://172.16.0.1/v3.0",
+            "https://192.168.1.1/v3.0",
+            "https://100.64.0.1/v3.0",
+            "https://169.254.169.254/latest/meta-data",
+            "https://metadata.google.internal/v3.0",
+            "https://[fd00:ec2::254]/v3.0",
+            "https://[fc00::1]/v3.0",
+            "https://[fe80::1]/v3.0",
+            "https://[::ffff:169.254.169.254]/v3.0",
+        ] {
             assert!(
                 matches!(
-                    OrcidClient::try_with_base_url(url),
+                    OrcidClient::try_with_base_url(forbidden),
                     Err(OrcidError::InvalidBaseUrl(_))
                 ),
-                "OrcidClient::try_with_base_url should reject `{url}`"
+                "OrcidClient must reject private/metadata host: {forbidden}"
             );
 
-            let client = OrcidClient::with_base_url(url);
+            let client = OrcidClient::with_base_url(forbidden);
             assert!(
                 matches!(client.verify(&id).await, Err(OrcidError::InvalidBaseUrl(_))),
-                "OrcidClient::with_base_url should fail closed on `{url}`"
+                "OrcidClient::with_base_url must fail closed on private/metadata host: {forbidden}"
             );
         }
     }

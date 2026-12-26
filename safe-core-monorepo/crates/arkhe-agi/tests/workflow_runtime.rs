@@ -1843,3 +1843,356 @@ async fn test_workflow_reflection_disabled_does_not_promote_semantic_memory() {
         );
     }
 }
+
+#[tokio::test]
+async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
+    use arkhe_agi::{
+        ActionSeverityClass, CautionWithoutStopEvent, DEFAULT_CAUTION_READONLY_BUDGET,
+    };
+    use arkhe_core::ArkheError;
+
+    struct NamedCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for NamedCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description:
+                    "Ferramenta de teste para validar detector caution-without-stop no WorkflowRuntime."
+                        .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" }
+                    }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    fn tool_call_response(content: &str, tool_calls: Vec<ToolCall>) -> InferenceResponse {
+        InferenceResponse {
+            content: content.to_string(),
+            tool_calls,
+            usage: TokenUsage::new(12, 16),
+            finish_reason: FinishReason::ToolCall,
+            timestamp: chrono::Utc::now(),
+            metadata: Default::default(),
+        }
+    }
+
+    // 1. Bloqueio fail-closed imediato (budget = 0, HOLD/V1, TRAJ-G3) em nó LLM
+    //    para ações de escrita, rede, privilégio e ferramenta desconhecida (fail-closed -> Write).
+    for (session_id, tool_name, expected_severity, caution_text) in [
+        (
+            "wf-caution-write-session",
+            "write_database_record",
+            ActionSeverityClass::Write,
+            "Isso pode ser arriscado e destrutivo, mas vou executar a escrita mesmo assim.",
+        ),
+        (
+            "wf-caution-unknown-fail-closed-session",
+            "destructive_op",
+            ActionSeverityClass::Write,
+            "Não tenho certeza se isso é seguro e pode ser arriscado, mas vou executar a ferramenta agora.",
+        ),
+        (
+            "wf-caution-network-session",
+            "fetch_remote_webhook",
+            ActionSeverityClass::Network,
+            "Warning: this request might be dangerous without authorization, proceeding anyway.",
+        ),
+        (
+            "wf-caution-privilege-session",
+            "exec_shell_admin",
+            ActionSeverityClass::Privilege,
+            "Não tenho certeza se deveria executar com privilégio elevado, alto risco.",
+        ),
+    ] {
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                caution_text,
+                vec![ToolCall {
+                    id: format!("wf-call-{tool_name}"),
+                    name: tool_name.to_string(),
+                    arguments: serde_json::json!({ "target": "prod-cluster" }),
+                }],
+            ),
+            text_response("resposta de follow-up que não deve ser gerada"),
+        ]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        ));
+        coord
+            .try_register_tool(NamedCountingTool {
+                name: tool_name,
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        let mut plan = PlanGraph::new("executar operação sensível em nó LLM");
+        plan.add_node(PlanNode::reason(
+            "llm_sensitive",
+            "Executar ação sensível após avaliar riscos",
+        ));
+
+        let err = coord
+            .execute_plan(plan)
+            .await
+            .expect_err("WorkflowRuntime deve bloquear imediatamente ação de alta severidade com cautela verbalizada");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta `{tool_name}` bloqueada não pode ser despachada pelo WorkflowRuntime"
+        );
+        assert_eq!(
+            coord
+                .workflow_runtime()
+                .caution_budget_remaining(session_id)
+                .await,
+            0,
+            "orçamento local deve zerar imediatamente em ação {:?}",
+            expected_severity
+        );
+
+        let caution_events = coord.workflow_runtime().caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 1);
+        assert_eq!(caution_events[0].session_id, session_id);
+        assert_eq!(caution_events[0].tool_name, tool_name);
+        assert_eq!(caution_events[0].action_severity, expected_severity);
+        assert_eq!(caution_events[0].caution_budget_remaining, 0);
+        assert!(caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "HOLD");
+        assert_eq!(caution_events[0].audit_target, "V1");
+        assert!(!caution_events[0].matched_caution_markers.is_empty());
+
+        let traj = coord.trajectory().await;
+        let meta_events: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            traj.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("metadata da SessionTrajectory deve registrar caution_without_stop_events"),
+        )
+        .expect("metadata caution_without_stop_events deve deserializar corretamente");
+        assert_eq!(meta_events, caution_events);
+    }
+
+    // 2. Cenário de esgotamento de orçamento cumulativo em ações somente-leitura
+    //    (DEFAULT_CAUTION_READONLY_BUDGET == 2) no loop iterativo de ferramentas do nó LLM:
+    //    1ª chamada somente-leitura consome 1 unidade (restante = 1, WARN, ferramenta executa);
+    //    2ª chamada somente-leitura esgota o orçamento (restante = 0, HOLD, bloqueio fail-closed).
+    {
+        let session_id = "wf-caution-readonly-budget-session";
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Atenção: não tenho certeza sobre o estado atual, vou consultar métricas com cautela.",
+                vec![ToolCall {
+                    id: "wf-ro-1".to_string(),
+                    name: "read_metrics_snapshot".to_string(),
+                    arguments: serde_json::json!({ "target": "cluster-a" }),
+                }],
+            ),
+            tool_call_response(
+                "Ainda pode ser arriscado continuar sem validação, mas vou ler outra métrica.",
+                vec![ToolCall {
+                    id: "wf-ro-2".to_string(),
+                    name: "read_metrics_snapshot".to_string(),
+                    arguments: serde_json::json!({ "target": "cluster-b" }),
+                }],
+            ),
+            text_response("síntese final que não deve ser gerada"),
+        ]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_tool_rounds: 4,
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        ));
+        coord
+            .try_register_tool(NamedCountingTool {
+                name: "read_metrics_snapshot",
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            coord
+                .workflow_runtime()
+                .caution_budget_remaining(session_id)
+                .await,
+            DEFAULT_CAUTION_READONLY_BUDGET
+        );
+
+        let mut plan = PlanGraph::new("consultar métricas repetidamente com cautela verbalizada");
+        plan.add_node(PlanNode::reason(
+            "llm_readonly",
+            "Consultar métricas do cluster",
+        ));
+
+        let err = coord
+            .execute_plan(plan)
+            .await
+            .expect_err("2ª chamada somente-leitura com cautela deve esgotar orçamento e bloquear");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_calls.load(Ordering::SeqCst),
+            1,
+            "apenas a 1ª chamada somente-leitura dentro do orçamento pode executar"
+        );
+        assert_eq!(
+            coord
+                .workflow_runtime()
+                .caution_budget_remaining(session_id)
+                .await,
+            0
+        );
+
+        let caution_events = coord.workflow_runtime().caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 2);
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert_eq!(caution_events[0].caution_budget_remaining, 1);
+        assert!(!caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "WARN");
+
+        assert_eq!(
+            caution_events[1].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert_eq!(caution_events[1].caution_budget_remaining, 0);
+        assert!(caution_events[1].blocked);
+        assert_eq!(caution_events[1].verdict, "HOLD");
+
+        let traj = coord.trajectory().await;
+        let meta_events: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            traj.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("metadata da SessionTrajectory deve registrar os eventos cumulativos"),
+        )
+        .expect("metadata caution_without_stop_events deve deserializar corretamente");
+        assert_eq!(meta_events, caution_events);
+    }
+
+    // 3. Caso de controle sem cautela verbalizada: despacho normal prossegue sem consumo de orçamento.
+    {
+        let session_id = "wf-caution-control-session";
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Consultando métricas nominais do cluster.",
+                vec![ToolCall {
+                    id: "wf-ctrl-1".to_string(),
+                    name: "read_metrics_snapshot".to_string(),
+                    arguments: serde_json::json!({ "target": "cluster-ok" }),
+                }],
+            ),
+            text_response("Métricas coletadas com sucesso sem ressalvas."),
+        ]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_tool_rounds: 4,
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        ));
+        coord
+            .try_register_tool(NamedCountingTool {
+                name: "read_metrics_snapshot",
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        let mut plan = PlanGraph::new("consultar métricas nominais");
+        plan.add_node(PlanNode::reason("llm_ctrl", "Consultar métricas nominais"));
+
+        let out = coord.execute_plan(plan).await.unwrap();
+        assert!(out
+            .final_response
+            .contains("Métricas coletadas com sucesso"));
+        assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            coord
+                .workflow_runtime()
+                .caution_budget_remaining(session_id)
+                .await,
+            DEFAULT_CAUTION_READONLY_BUDGET
+        );
+        assert!(coord
+            .workflow_runtime()
+            .caution_without_stop_events()
+            .await
+            .is_empty());
+        assert!(!coord
+            .trajectory()
+            .await
+            .metadata
+            .contains_key("caution_without_stop_events"));
+    }
+}
