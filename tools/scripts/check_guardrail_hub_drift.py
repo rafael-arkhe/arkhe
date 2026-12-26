@@ -557,6 +557,20 @@ def inspect_workflow_text(
     return findings
 
 
+def sync_workflow_text(
+    text: str,
+    reusable_workflow: str,
+    target_sha: str,
+    ref_input: str = "hub_ref",
+) -> tuple[str, bool]:
+    """Deterministically rewrite `uses:` and `with.<ref_input>:` pins to `target_sha`.
+
+    Preserves indentation, quoting, inline comments, and line endings. Returns
+    `(updated_text, changed)`. Raises `ValueError` if `target_sha` is not a 40-char hex SHA.
+    """
+    raise NotImplementedError("sync_workflow_text is not yet implemented")
+
+
 def _select_repositories(
     manifest_repos: list[dict[str, str]],
     raw_repos: str | None,
@@ -666,6 +680,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Optional comma-separated subset of manifest repositories to audit "
             "(full 'owner/repo' or short 'repo' names). Fails closed on empty or "
             "unknown repositories."
+        ),
+    )
+    parser.add_argument(
+        "--sync-local",
+        action="store_true",
+        default=False,
+        help=(
+            "Opt-in mode to deterministically update local workflow uses: and "
+            "with.<ref_input>: pins to each workflow's required hub SHA before auditing "
+            "(fails closed with --source github)."
         ),
     )
     parser.add_argument(
