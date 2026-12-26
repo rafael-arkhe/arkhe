@@ -976,6 +976,26 @@ def check_live_arkhe_chain_parity(
                         "mas `def checkTrust` não verifica `tauLabel` fail-closed"
                     )
 
+        classify_agency_fn = _extract_solidity_function_block(ag_clean, "classifyAgencyThreshold")
+        if classify_agency_fn is None:
+            errors.append(
+                f"{ag_sol}: função `classifyAgencyThreshold` não encontrada em `ActionGate.sol`"
+            )
+        else:
+            for required_token in (
+                "ActionType.CHAT",
+                "EPISTEMIC_ADVISORY",
+                "INFRASTRUCTURAL_EXECUTABLE",
+            ):
+                if required_token not in classify_agency_fn:
+                    errors.append(
+                        f"{ag_sol}: `classifyAgencyThreshold` deve referenciar `{required_token}`"
+                    )
+        if "REJECTED_OPEN_WEIGHT_ADVISORY_ONLY" not in ag_clean:
+            errors.append(
+                f"{ag_sol}: código fail-closed `REJECTED_OPEN_WEIGHT_ADVISORY_ONLY` ausente em `ActionGate.sol`"
+            )
+
     errors.extend(
         check_experiment_contract_refutation_parity(
             arkhe_chain_dir,
@@ -2193,6 +2213,121 @@ def check_parity(
             if not any(f".{reason_code}" in ex_block for ex_block in example_blocks):
                 errors.append(
                     f"{action_gate_path}: testemunha de anti-vacuidade (`example`) ausente para `.{reason_code}`"
+                )
+
+        # Verificações de paridade fail-closed da fronteira de agência (`AgencyThreshold` / OW-G2).
+        agency_threshold_block = _extract_top_level_block(
+            ag_clean, r"^inductive\s+AgencyThreshold\b"
+        )
+        if agency_threshold_block is None:
+            errors.append(
+                f"{action_gate_path}: tipo indutivo `AgencyThreshold` não encontrado "
+                "(requerido para paridade OW-G2 com `ActionGate.sol`)"
+            )
+        else:
+            for ctor in ("EPISTEMIC_ADVISORY", "INFRASTRUCTURAL_EXECUTABLE"):
+                if not re.search(rf"\|\s*{ctor}\b", agency_threshold_block):
+                    errors.append(
+                        f"{action_gate_path}: construtor `{ctor}` ausente em `inductive AgencyThreshold`"
+                    )
+
+        classify_agency_block = _extract_top_level_block(
+            ag_clean, r"^def\s+classifyAgencyThreshold\b"
+        )
+        if classify_agency_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def classifyAgencyThreshold` não encontrada"
+            )
+        else:
+            if not re.search(r"\|\s*\.CHAT\s*=>\s*\.EPISTEMIC_ADVISORY\b", classify_agency_block):
+                errors.append(
+                    f"{action_gate_path}: `classifyAgencyThreshold` deve mapear `.CHAT => .EPISTEMIC_ADVISORY`"
+                )
+            for exec_action_ctor in ("TOOL_CALL", "STATE_TRANSITION"):
+                if not re.search(
+                    rf"\|\s*\.{exec_action_ctor}\s*=>\s*\.INFRASTRUCTURAL_EXECUTABLE\b",
+                    classify_agency_block,
+                ):
+                    errors.append(
+                        f"{action_gate_path}: `classifyAgencyThreshold` deve mapear "
+                        f"`.{exec_action_ctor} => .INFRASTRUCTURAL_EXECUTABLE`"
+                    )
+
+        check_agency_block = _extract_top_level_block(ag_clean, r"^def\s+checkAgencyThreshold\b")
+        if check_agency_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def checkAgencyThreshold` não encontrada"
+            )
+        else:
+            for required_token in (
+                "classifyAgencyThreshold",
+                ".INFRASTRUCTURAL_EXECUTABLE",
+                ".REJECTED_OPEN_WEIGHT_ADVISORY_ONLY",
+            ):
+                if required_token not in check_agency_block:
+                    errors.append(
+                        f"{action_gate_path}: `def checkAgencyThreshold` deve referenciar `{required_token}`"
+                    )
+
+        exec_agency_block = _extract_top_level_block(
+            ag_clean, r"^def\s+executeActionWithAgencyThreshold\b"
+        )
+        if exec_agency_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def executeActionWithAgencyThreshold` não encontrada"
+            )
+        else:
+            for required_token in ("checkAgencyThreshold", "mkRejectedReceipt"):
+                if required_token not in exec_agency_block:
+                    errors.append(
+                        f"{action_gate_path}: `def executeActionWithAgencyThreshold` deve referenciar `{required_token}`"
+                    )
+
+        agency_threshold_theorems: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "tool_call_open_weight_without_attestation_blocks_execution",
+                (
+                    ".TOOL_CALL",
+                    ".REJECTED_OPEN_WEIGHT_ADVISORY_ONLY",
+                    "chat_calls = 0",
+                    "lastNonce = prevNonce",
+                ),
+            ),
+            (
+                "state_transition_open_weight_without_attestation_blocks_execution",
+                (
+                    ".STATE_TRANSITION",
+                    ".REJECTED_OPEN_WEIGHT_ADVISORY_ONLY",
+                    "chat_calls = 0",
+                    "lastNonce = prevNonce",
+                ),
+            ),
+            (
+                "agency_threshold_non_approved_blocks_chat_and_preserves_nonce",
+                ("executeActionWithAgencyThreshold", "chat_calls = 0", "lastNonce = prevNonce"),
+            ),
+        )
+        for thm_name, required_tokens in agency_threshold_theorems:
+            thm_block = _extract_top_level_block(ag_source, rf"^theorem\s+{thm_name}\b")
+            if thm_block is None:
+                errors.append(f"{action_gate_path}: teorema `{thm_name}` não encontrado")
+            else:
+                for token in required_tokens:
+                    if token not in thm_block:
+                        errors.append(
+                            f"{action_gate_path}: teorema `{thm_name}` deve referenciar `{token}`"
+                        )
+
+        for exec_action_ctor in ("TOOL_CALL", "STATE_TRANSITION"):
+            if not any(
+                f".{exec_action_ctor}" in ex_block
+                and ".REJECTED_OPEN_WEIGHT_ADVISORY_ONLY" in ex_block
+                and "chat_calls = 0" in ex_block
+                for ex_block in example_blocks
+            ):
+                errors.append(
+                    f"{action_gate_path}: testemunha negativa de anti-vacuidade (`example`) ausente para "
+                    f"`.{exec_action_ctor}` -> `.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY` com `chat_calls = 0`"
                 )
 
     lean_files_to_scan: list[Path] = []
