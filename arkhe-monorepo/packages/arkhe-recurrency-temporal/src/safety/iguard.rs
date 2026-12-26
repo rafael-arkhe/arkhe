@@ -10,6 +10,7 @@
 //! before forcing `Coma`.
 
 use std::fmt;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,6 +24,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use subtle::ConstantTimeEq;
 
 use crate::daemon::{TemporalRecord, TemporalStateDaemon};
@@ -194,6 +196,89 @@ fn is_blocked_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     match ip {
         IpAddr::V4(v4) => is_blocked_ipv4(v4, allow_loopback),
         IpAddr::V6(v6) => is_blocked_ipv6(v6, allow_loopback),
+    }
+}
+
+/// Política de acesso DNS enforçada no momento da conexão pelo
+/// [`SsrfSafeDnsResolver`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum DnsAccessPolicy {
+    /// Apenas endereços IP públicos não reservados (`https://` sem allowlist).
+    PublicOnly,
+    /// Endereços IP públicos ou loopback (`https://` com host na allowlist).
+    PublicOrLoopback,
+    /// Apenas endereços loopback (`http://` em texto claro com host na allowlist).
+    LoopbackOnly,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl DnsAccessPolicy {
+    fn allow_loopback(self) -> bool {
+        matches!(self, Self::PublicOrLoopback | Self::LoopbackOnly)
+    }
+
+    fn require_loopback(self) -> bool {
+        matches!(self, Self::LoopbackOnly)
+    }
+}
+
+/// Resolvedor DNS anti-SSRF/DNS-rebinding que enforça a blocklist
+/// `is_blocked_ip` no momento exato da abertura de conexão no `reqwest::Client`.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct SsrfSafeDnsResolver {
+    policy: DnsAccessPolicy,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl SsrfSafeDnsResolver {
+    fn new(policy: DnsAccessPolicy) -> Self {
+        Self { policy }
+    }
+}
+
+impl Resolve for SsrfSafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let policy = self.policy;
+        let host = normalize_host(name.as_str());
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|e| io::Error::other(format!("failed to resolve webhook host: {e}")))?
+                .collect();
+
+            if resolved.is_empty() {
+                return Err(Box::new(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    format!("webhook host '{host}' resolved to no addresses"),
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+
+            for addr in &resolved {
+                let ip = addr.ip();
+                if is_blocked_ip(ip, policy.allow_loopback()) {
+                    return Err(Box::new(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("blocked webhook resolved IP {ip} for host '{host}'"),
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+                if policy.require_loopback() && !is_loopback_ip(ip) {
+                    return Err(Box::new(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "plaintext http webhook is only permitted for loopback targets, got {ip}"
+                        ),
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+            }
+
+            let addrs: Addrs = Box::new(resolved.into_iter());
+            Ok(addrs)
+        })
     }
 }
 
@@ -788,6 +873,151 @@ mod tests {
             .notify_webhook(&url, sample_alert(), &config)
             .await
             .expect_err("redirect must not be followed");
+        assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_reuses_http_client_and_preserves_ssrf_blocks() {
+        use std::collections::HashSet;
+        use std::str::FromStr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::extract::ConnectInfo;
+
+        let peers: Arc<Mutex<HashSet<SocketAddr>>> = Arc::new(Mutex::new(HashSet::new()));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let peers_route = peers.clone();
+        let hits_route = hits.clone();
+        let expected_secret = Arc::new("reuse-secret".to_string());
+
+        let app = Router::new()
+            .route(
+                "/iguard",
+                post(
+                    move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                          Json(_alert): Json<IguardAlert>| {
+                        let peers_route = peers_route.clone();
+                        let hits_route = hits_route.clone();
+                        async move {
+                            peers_route.lock().expect("peers lock").insert(peer);
+                            hits_route.fetch_add(1, Ordering::SeqCst);
+                            Json(IguardResponse {
+                                accepted: true,
+                                confidence: 1.0,
+                                regime: ArousalRegime::Coma,
+                            })
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/redirect",
+                post(|| async {
+                    (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "https://example.com")],
+                    )
+                }),
+            )
+            .route_layer(middleware::from_fn(move |req: Request, next: Next| {
+                let expected = expected_secret.clone();
+                async move {
+                    if !verify_bearer_header(req.headers(), &expected) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    next.run(req).await
+                }
+            }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind keep-alive server");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let config = loopback_config("reuse-secret");
+        let url = format!("http://{addr}/iguard");
+
+        for i in 0..3 {
+            let mut alert = sample_alert();
+            alert.action_id = format!("probe-{i}");
+            let resp = k
+                .notify_webhook(&url, alert, &config)
+                .await
+                .expect("sequential alert delivery");
+            assert!(resp.accepted);
+        }
+
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let distinct_peers = peers.lock().expect("peers lock").len();
+        assert_eq!(
+            distinct_peers, 1,
+            "shared reqwest::Client must reuse the TCP keep-alive socket across alerts"
+        );
+
+        // Bloqueio DNS anti-SSRF diretamente no SsrfSafeDnsResolver.
+        let strict_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::PublicOnly);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let dns_err = strict_resolver
+            .resolve(localhost_name)
+            .await
+            .err()
+            .expect("PublicOnly resolver must reject localhost");
+        assert!(
+            dns_err.to_string().contains("blocked webhook resolved IP"),
+            "unexpected DNS error: {dns_err}"
+        );
+
+        let loopback_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::LoopbackOnly);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let resolved_addrs: Vec<SocketAddr> = loopback_resolver
+            .resolve(localhost_name)
+            .await
+            .expect("LoopbackOnly resolver must permit localhost")
+            .collect();
+        assert!(!resolved_addrs.is_empty());
+        assert!(resolved_addrs.iter().all(|a| is_loopback_ip(a.ip())));
+
+        let https_loopback_resolver = SsrfSafeDnsResolver::new(DnsAccessPolicy::PublicOrLoopback);
+        let localhost_name = Name::from_str("localhost").expect("valid DNS name");
+        let resolved_addrs: Vec<SocketAddr> = https_loopback_resolver
+            .resolve(localhost_name)
+            .await
+            .expect("PublicOrLoopback resolver must permit localhost")
+            .collect();
+        assert!(!resolved_addrs.is_empty());
+        assert!(resolved_addrs.iter().all(|a| is_loopback_ip(a.ip())));
+
+        // Bloqueios SSRF e redirect permanecem íntegros ponta a ponta.
+        let strict_config = IguardWebhookConfig::new("reuse-secret").expect("valid secret");
+        for blocked in [
+            url.as_str(),
+            "https://localhost/iguard",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/iguard",
+        ] {
+            let err = k
+                .notify_webhook(blocked, sample_alert(), &strict_config)
+                .await
+                .expect_err("SSRF target must remain blocked");
+            assert!(matches!(err, RecurrencyError::Transport(_)));
+        }
+
+        let redirect_url = format!("http://{addr}/redirect");
+        let err = k
+            .notify_webhook(&redirect_url, sample_alert(), &config)
+            .await
+            .expect_err("redirect must remain blocked");
         assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
 
         handle.abort();
