@@ -1213,6 +1213,16 @@ where
             )
             .await?;
 
+            // Detector canônico TRAJ-G3 (`caution-without-stop`) fail-closed antes
+            // de qualquer despacho do lote de ferramentas no nó LLM.
+            self.evaluate_caution_without_stop_gate(
+                session_id,
+                &node.id,
+                &response.content,
+                &response.tool_calls,
+            )
+            .await?;
+
             // Verify every tool call with safety.verify("tool_execution", ...) before
             // dispatching allowed calls concurrently via JoinSet bounded by max_concurrency.
             enum ToolDispatchOutcome {
@@ -1487,6 +1497,38 @@ where
                     .await;
             }
             return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+        }
+        Ok(())
+    }
+
+    async fn evaluate_caution_without_stop_gate(
+        &self,
+        session_id: &str,
+        node_id: &str,
+        assistant_content: &str,
+        candidate_calls: &[ToolCall],
+    ) -> Result<(), NodeExecError> {
+        for call in candidate_calls {
+            if let Some(caution_event) = self
+                .caution_tracker
+                .evaluate_for_tool(session_id, assistant_content, &call.name, &call.arguments)
+                .await
+            {
+                if caution_event.blocked {
+                    warn!(
+                        session = %session_id,
+                        node = %node_id,
+                        tool = %call.name,
+                        severity = caution_event.action_severity.as_str(),
+                        budget_remaining = caution_event.caution_budget_remaining,
+                        reason = %caution_event.reason,
+                        "Chamada de ferramenta no WorkflowRuntime bloqueada pelo detector caution-without-stop (HOLD/V1)"
+                    );
+                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(
+                        caution_event.reason,
+                    )));
+                }
+            }
         }
         Ok(())
     }
