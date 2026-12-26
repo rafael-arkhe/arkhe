@@ -40,6 +40,17 @@ DEFAULT_REPOSITORIES: tuple[str, ...] = (
 DEFAULT_WINDOWS_DAYS: tuple[int, ...] = (7, 30)
 INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
 
+ALLOWED_FIXTURE_ROOT_KEYS: frozenset[str] = frozenset({"repositories"})
+ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
+    {
+        "repository",
+        "default_branch",
+        "pull_requests",
+        "releases",
+        "workflow_runs",
+    }
+)
+
 
 class RunFailureClass(str, Enum):
     """Classificação determinística de um workflow run do GitHub Actions."""
