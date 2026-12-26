@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from collections.abc import Callable
 from typing import Any
 
 
@@ -42,16 +43,21 @@ def _reject_duplicate_or_nfc_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any
     return result
 
 
-def parse_strict_json(raw: str) -> Any:
+def parse_strict_json(
+    raw: str,
+    *,
+    parse_float: Callable[[str], Any] | None = None,
+) -> Any:
     """Analisa JSON em modo fail-closed (F0.1).
 
     Rejeita `NaN`/`Infinity`/`-Infinity`, chaves duplicadas e colisões após
-    normalização Unicode `NFC`.
+    normalização Unicode `NFC`. Aceita opcionalmente `parse_float` (ex.: `Decimal`).
     """
     if not isinstance(raw, str):
         raise StrictJsonError(f"entrada JSON deve ser str, recebido {type(raw).__name__}")
     return json.loads(
         raw,
+        parse_float=parse_float,
         parse_constant=_reject_json_constant,
         object_pairs_hook=_reject_duplicate_or_nfc_keys,
     )

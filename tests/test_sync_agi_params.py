@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import sys
+import tempfile
+import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -15,6 +19,8 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import sync_agi_params  # noqa: E402
+import sync_zeno_params  # noqa: E402
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
 
 
 def _seed_workspace(tmp_path: Path) -> Path:
@@ -566,3 +572,178 @@ def test_check_fails_when_exported_validator_has_empty_golden_vectors(
     rc = sync_agi_params.main(["--check", "--root", str(repo)])
     assert rc == 1
     assert "validate_neural_cert" in capsys.readouterr().err
+
+
+FORMAL_SCRIPTS_FOR_AST_GUARD: tuple[str, ...] = (
+    "tools/scripts/audit_lean_soundness.py",
+    "tools/scripts/check_agievm_seams_parity.py",
+    "tools/scripts/check_assurance_case_graph.py",
+    "tools/scripts/check_lean_bridge_verdict_parity.py",
+    "tools/scripts/check_lean_ci_coverage.py",
+    "tools/scripts/package_formal_bundle.py",
+    "tools/scripts/sync_agi_params.py",
+    "tools/scripts/sync_params.py",
+    "tools/scripts/sync_zeno_params.py",
+)
+
+
+def _find_direct_json_load_calls(source: str, filename: str) -> list[str]:
+    """Inspeciona AST Python e sinaliza qualquer chamada direta a `json.load`/`json.loads`."""
+    tree = ast.parse(source, filename=filename)
+    json_module_aliases: set[str] = set()
+    json_load_fn_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "json":
+                    json_module_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "json":
+            for alias in node.names:
+                if alias.name in ("load", "loads"):
+                    json_load_fn_aliases.add(alias.asname or alias.name)
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("load", "loads")
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in json_module_aliases
+        ):
+            violations.append(f"{filename}:{node.lineno}")
+        elif isinstance(node.func, ast.Name) and node.func.id in json_load_fn_aliases:
+            violations.append(f"{filename}:{node.lineno}")
+    return violations
+
+
+def _inject_before_closing_brace(raw_json: str, fragment: str) -> str:
+    idx = raw_json.rfind("}")
+    assert idx != -1
+    return f"{raw_json[:idx]}, {fragment}{raw_json[idx:]}"
+
+
+class SyncAgiParamsTests(unittest.TestCase):
+    def test_f01_strict_json_rejects_duplicate_keys_nfc_and_nan(self) -> None:
+        """Rejeita fail-closed chaves duplicadas, colisão NFC e NaN/Infinity (F0.1)."""
+        # Contrato de parse_strict_json com parse_float=Decimal
+        parsed_dec = parse_strict_json('{"safety_floor": 0.8}', parse_float=Decimal)
+        self.assertIsInstance(parsed_dec["safety_floor"], Decimal)
+        self.assertEqual(parsed_dec["safety_floor"], Decimal("0.8"))
+
+        base_agi_params = (ROOT / sync_agi_params.MANIFEST_REL).read_text(encoding="utf-8")
+        base_abi = (ROOT / sync_agi_params.ABI_MANIFEST_REL).read_text(encoding="utf-8")
+        base_vectors = (ROOT / sync_agi_params.LEAN_VECTORS_REL).read_text(encoding="utf-8")
+        base_zeno = (ROOT / sync_zeno_params.MANIFEST_REL).read_text(encoding="utf-8")
+        valid_abi = sync_agi_params.load_abi_manifest(ROOT / sync_agi_params.ABI_MANIFEST_REL)
+
+        f01_cases = (
+            ("duplicate_key", None),
+            ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2'),
+            ("nan_constant", '"f01_probe": NaN'),
+            ("infinity_constant", '"f01_probe": Infinity'),
+            ("neg_infinity_constant", '"f01_probe": -Infinity'),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+
+            for case_name, fragment in f01_cases:
+                with self.subTest(target="sync_agi_params.load_manifest", case=case_name):
+                    frag = '"safety_floor": 0.8' if fragment is None else fragment
+                    manifest_path = tmp / f"agi_params_{case_name}.json"
+                    manifest_path.write_text(
+                        _inject_before_closing_brace(base_agi_params, frag),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(StrictJsonError):
+                        sync_agi_params.load_manifest(manifest_path)
+
+                with self.subTest(target="sync_agi_params.load_abi_manifest", case=case_name):
+                    frag = '"fixed_point_scale": 1000000' if fragment is None else fragment
+                    abi_path = tmp / f"abi_{case_name}.json"
+                    abi_path.write_text(
+                        _inject_before_closing_brace(base_abi, frag),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(StrictJsonError):
+                        sync_agi_params.load_abi_manifest(abi_path)
+
+                with self.subTest(
+                    target="sync_agi_params.check_golden_vectors_coverage", case=case_name
+                ):
+                    frag = (
+                        '"schema_version": "arkhe-agi-kernel-vectors-v1"'
+                        if fragment is None
+                        else fragment
+                    )
+                    case_root = tmp / f"vectors_root_{case_name}"
+                    vec_path = case_root / sync_agi_params.LEAN_VECTORS_REL
+                    vec_path.parent.mkdir(parents=True, exist_ok=True)
+                    vec_path.write_text(
+                        _inject_before_closing_brace(base_vectors, frag),
+                        encoding="utf-8",
+                    )
+                    errors = sync_agi_params.check_golden_vectors_coverage(case_root, valid_abi)
+                    self.assertTrue(
+                        errors,
+                        f"check_golden_vectors_coverage aceitou payload F0.1 inválido ({case_name})",
+                    )
+                    joined = "\n".join(errors)
+                    self.assertRegex(joined, r"(duplicada|NFC|constante JSON)")
+
+                with self.subTest(target="sync_zeno_params.load_manifest", case=case_name):
+                    frag = '"target_ratio": 0.618033988749895' if fragment is None else fragment
+                    zeno_path = tmp / f"zeno_params_{case_name}.json"
+                    zeno_path.write_text(
+                        _inject_before_closing_brace(base_zeno, frag),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(StrictJsonError):
+                        sync_zeno_params.load_manifest(zeno_path)
+
+    def test_formal_scripts_ast_forbids_direct_json_load_calls(self) -> None:
+        """Guarda estrutural (AST): proíbe `json.load`/`json.loads` direto nos 9 scripts formais."""
+        # Anti-vacuidade: o detector deve flagrar chamadas diretas via módulo, alias ou import direto.
+        self.assertEqual(
+            _find_direct_json_load_calls("import json\nx = json.loads(raw)\n", "<synthetic>"),
+            ["<synthetic>:2"],
+        )
+        self.assertEqual(
+            _find_direct_json_load_calls("import json\nx = json.load(fp)\n", "<synthetic>"),
+            ["<synthetic>:2"],
+        )
+        self.assertEqual(
+            _find_direct_json_load_calls("import json as j\nx = j.loads(raw)\n", "<synthetic>"),
+            ["<synthetic>:2"],
+        )
+        self.assertEqual(
+            _find_direct_json_load_calls(
+                "from json import loads as jl\nx = jl(raw)\n", "<synthetic>"
+            ),
+            ["<synthetic>:2"],
+        )
+        self.assertEqual(
+            _find_direct_json_load_calls(
+                "from strict_json_f01 import parse_strict_json\nx = parse_strict_json(raw)\n",
+                "<synthetic>",
+            ),
+            [],
+        )
+
+        self.assertEqual(len(FORMAL_SCRIPTS_FOR_AST_GUARD), 9)
+        violations: list[str] = []
+        for rel_path in FORMAL_SCRIPTS_FOR_AST_GUARD:
+            script_path = ROOT / rel_path
+            self.assertTrue(script_path.is_file(), f"Script formal ausente: {script_path}")
+            violations.extend(
+                _find_direct_json_load_calls(script_path.read_text(encoding="utf-8"), rel_path)
+            )
+
+        self.assertEqual(
+            violations,
+            [],
+            "Chamadas diretas a `json.load`/`json.loads` detectadas nos 9 scripts formais "
+            f"(migre para `parse_strict_json` de `strict_json_f01`): {violations}",
+        )
