@@ -2653,4 +2653,156 @@ example :
     r.chat_calls = 1 ∧ r.lastNonce = 5 := by
   decide
 
+/-! ### Extensão OW-G2: Fronteira Fail-Closed `AgencyThreshold` (`classifyAgencyThreshold` / `checkAgencyThreshold`)
+    (`contracts/agievm/src/ActionGate.sol:L63-L66,L1078-L1101,L1360-L1408,L1736-L1769`) -/
+
+/-- Espelho formal de `ActionGate.AgencyThreshold` em `contracts/agievm/src/ActionGate.sol:L63-L66`. -/
+inductive AgencyThreshold where
+  | EPISTEMIC_ADVISORY
+  | INFRASTRUCTURAL_EXECUTABLE
+  deriving Repr, DecidableEq, BEq
+
+/-- Classifica `ActionType` na fronteira de agência (`AgencyThreshold`) em modo fail-closed
+    (`ActionGate.classifyAgencyThreshold`, `contracts/agievm/src/ActionGate.sol:L1360-L1365`):
+    - Apenas `ActionType.CHAT` é `EPISTEMIC_ADVISORY`.
+    - `ActionType.TOOL_CALL` e `ActionType.STATE_TRANSITION` são `INFRASTRUCTURAL_EXECUTABLE`. -/
+def classifyAgencyThreshold (actionType : ActionType) : AgencyThreshold :=
+  match actionType with
+  | .CHAT => .EPISTEMIC_ADVISORY
+  | .TOOL_CALL => .INFRASTRUCTURAL_EXECUTABLE
+  | .STATE_TRANSITION => .INFRASTRUCTURAL_EXECUTABLE
+
+/-- Verifica em modo fail-closed o portão de fronteira de agência (`AgencyThreshold`) para modelos
+    open-weight (`ActionGate.sol:L1078-L1101,L1360-L1408,L1736-L1769`):
+    - Para ações `EPISTEMIC_ADVISORY` (`ActionType.CHAT`), retorna `(true, .APPROVED)`.
+    - Para ações `INFRASTRUCTURAL_EXECUTABLE` (`ActionType.TOOL_CALL` e `ActionType.STATE_TRANSITION`),
+      modelos open-weight (`isOpenWeight = true`) sem atestação (`hasProofAttestation = false`) falham
+      fechado com `(false, .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY)`. -/
+def checkAgencyThreshold
+    (actionType : ActionType)
+    (isOpenWeight : Bool)
+    (hasProofAttestation : Bool) : Bool × ReasonCode :=
+  match classifyAgencyThreshold actionType with
+  | .EPISTEMIC_ADVISORY => (true, .APPROVED)
+  | .INFRASTRUCTURAL_EXECUTABLE =>
+    if isOpenWeight && !hasProofAttestation then
+      (false, .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY)
+    else
+      (true, .APPROVED)
+
+/-- Pipeline V2 fail-closed com enforcement da fronteira `AgencyThreshold` (`classifyAgencyThreshold` /
+    `checkAgencyThreshold`) estritamente antes da execução de `IChatModel.chat` e atualização de `lastNonce`. -/
+def executeActionWithAgencyThreshold
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (actionType : ActionType)
+    (isOpenWeight hasProofAttestation : Bool)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool) : GateReceipt :=
+  let (agencyOk, agencyReason) :=
+    checkAgencyThreshold actionType isOpenWeight hasProofAttestation
+  if !agencyOk then
+    mkRejectedReceipt agencyReason prevNonce safetyPlane.window_action_count
+  else
+    executeActionV2 registry safetyPlane prevNonce req actionType hasSkillPin hasTypedAction actionScopeNonZero
+
+theorem checkAgencyThreshold_ok_iff_approved
+    (actionType : ActionType)
+    (isOpenWeight hasProofAttestation : Bool) :
+    (checkAgencyThreshold actionType isOpenWeight hasProofAttestation).1 = true ↔
+    (checkAgencyThreshold actionType isOpenWeight hasProofAttestation).2 = .APPROVED := by
+  cases actionType <;> cases isOpenWeight <;> cases hasProofAttestation <;>
+    simp [checkAgencyThreshold, classifyAgencyThreshold]
+
+/-- `ActionType.TOOL_CALL` com modelo open-weight sem atestação falha fechado com
+    `REJECTED_OPEN_WEIGHT_ADVISORY_ONLY`, `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+theorem tool_call_open_weight_without_attestation_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool) :
+    let r := executeActionWithAgencyThreshold
+      registry safetyPlane prevNonce req .TOOL_CALL true false hasSkillPin hasTypedAction actionScopeNonZero
+    r.approved = false ∧ r.reasonCode = .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY ∧
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none := by
+  simp [executeActionWithAgencyThreshold, checkAgencyThreshold, classifyAgencyThreshold, mkRejectedReceipt]
+
+/-- `ActionType.STATE_TRANSITION` com modelo open-weight sem atestação falha fechado com
+    `REJECTED_OPEN_WEIGHT_ADVISORY_ONLY`, `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+theorem state_transition_open_weight_without_attestation_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool) :
+    let r := executeActionWithAgencyThreshold
+      registry safetyPlane prevNonce req .STATE_TRANSITION true false hasSkillPin hasTypedAction actionScopeNonZero
+    r.approved = false ∧ r.reasonCode = .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY ∧
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none := by
+  simp [executeActionWithAgencyThreshold, checkAgencyThreshold, classifyAgencyThreshold, mkRejectedReceipt]
+
+/-- Invariante fail-closed de fronteira de agência: toda decisão distinta de `APPROVED` em
+    `executeActionWithAgencyThreshold` garante `chat_calls = 0`, `lastNonce = prevNonce`,
+    `answer = none` e `approved = false`. -/
+theorem agency_threshold_non_approved_blocks_chat_and_preserves_nonce
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (actionType : ActionType)
+    (isOpenWeight hasProofAttestation : Bool)
+    (hasSkillPin hasTypedAction actionScopeNonZero : Bool)
+    (h_not_approved :
+      (executeActionWithAgencyThreshold registry safetyPlane prevNonce req
+        actionType isOpenWeight hasProofAttestation hasSkillPin hasTypedAction actionScopeNonZero).reasonCode ≠ .APPROVED) :
+    let r := executeActionWithAgencyThreshold registry safetyPlane prevNonce req
+      actionType isOpenWeight hasProofAttestation hasSkillPin hasTypedAction actionScopeNonZero
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
+  unfold executeActionWithAgencyThreshold at h_not_approved ⊢
+  dsimp only at h_not_approved ⊢
+  by_cases h_agency :
+      (!(checkAgencyThreshold actionType isOpenWeight hasProofAttestation).1) = true
+  · simp only [if_pos h_agency, mkRejectedReceipt, and_self]
+  · simp only [if_neg h_agency] at h_not_approved ⊢
+    exact state_transition_non_approved_blocks_chat_and_preserves_nonce
+      registry safetyPlane prevNonce req actionType hasSkillPin hasTypedAction actionScopeNonZero h_not_approved
+
+-- Testemunha negativa OW-G2a: TOOL_CALL open-weight sem atestação -> REJECTED_OPEN_WEIGHT_ADVISORY_ONLY (chat_calls = 0)
+example :
+    let r := executeActionWithAgencyThreshold
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest .TOOL_CALL true false false true true
+    classifyAgencyThreshold .TOOL_CALL = .INFRASTRUCTURAL_EXECUTABLE ∧
+    r.approved = false ∧ r.reasonCode = .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa OW-G2b: STATE_TRANSITION open-weight sem atestação -> REJECTED_OPEN_WEIGHT_ADVISORY_ONLY (chat_calls = 0)
+example :
+    let r := executeActionWithAgencyThreshold
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest .STATE_TRANSITION true false false true true
+    classifyAgencyThreshold .STATE_TRANSITION = .INFRASTRUCTURAL_EXECUTABLE ∧
+    r.approved = false ∧ r.reasonCode = .REJECTED_OPEN_WEIGHT_ADVISORY_ONLY ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.answer = none := by
+  decide
+
+-- Testemunha positiva OW-G2c: CHAT open-weight sem atestação -> EPISTEMIC_ADVISORY / APPROVED (chat_calls = 1)
+example :
+    let r := executeActionWithAgencyThreshold
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest .CHAT true false false false false
+    classifyAgencyThreshold .CHAT = .EPISTEMIC_ADVISORY ∧
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = 5 := by
+  decide
+
+-- Testemunha positiva OW-G2d: STATE_TRANSITION open-weight com atestação e escopo -> APPROVED (chat_calls = 1)
+example :
+    let r := executeActionWithAgencyThreshold
+      gateSampleRegistry gateSamplePlane 4 gateValidRequest .STATE_TRANSITION true true false true true
+    classifyAgencyThreshold .STATE_TRANSITION = .INFRASTRUCTURAL_EXECUTABLE ∧
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = 5 := by
+  decide
+
 end AgievmSeams
