@@ -25,6 +25,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+_TOOLS_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "tools" / "scripts")
+if _TOOLS_SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_SCRIPTS_DIR)
+
+from strict_json_f01 import parse_strict_json  # noqa: E402
+
 SCHEMA_VERSION = "dora-report.v1"
 
 DEFAULT_REPOSITORIES: tuple[str, ...] = (
@@ -39,6 +45,17 @@ DEFAULT_REPOSITORIES: tuple[str, ...] = (
 
 DEFAULT_WINDOWS_DAYS: tuple[int, ...] = (7, 30)
 INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
+
+ALLOWED_FIXTURE_ROOT_KEYS: frozenset[str] = frozenset({"repositories"})
+ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
+    {
+        "repository",
+        "default_branch",
+        "pull_requests",
+        "releases",
+        "workflow_runs",
+    }
+)
 
 
 class RunFailureClass(str, Enum):
@@ -209,11 +226,18 @@ class DoraReport:
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o relatório para dicionário JSON-normalizado (listas em vez de tuplas)."""
-        return json.loads(json.dumps(asdict(self), sort_keys=True, ensure_ascii=False))
+        return parse_strict_json(
+            json.dumps(asdict(self), sort_keys=True, ensure_ascii=False, allow_nan=False)
+        )
 
     def to_json(self) -> str:
         """Serializa o relatório em JSON determinístico."""
-        return json.dumps(self.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        return (
+            json.dumps(
+                self.to_dict(), indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False
+            )
+            + "\n"
+        )
 
 
 def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
@@ -719,6 +743,13 @@ def render_markdown_summary(report: DoraReport) -> str:
 
 def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
     """Converte um dicionário de fixture em `RepositorySnapshot`."""
+    if not isinstance(raw, dict):
+        raise ValueError("Snapshot de repositório inválido: esperado objeto JSON.")
+    unknown_snapshot_keys = sorted(set(raw.keys()) - ALLOWED_SNAPSHOT_KEYS)
+    if unknown_snapshot_keys:
+        raise ValueError(
+            f"Fixture JSON inválida: chave(s) desconhecida(s) no snapshot: {unknown_snapshot_keys}."
+        )
     default_branch = str(raw.get("default_branch") or "main")
     prs = tuple(
         PullRequestRecord(
@@ -782,8 +813,17 @@ def _snapshot_from_dict(raw: dict[str, Any]) -> RepositorySnapshot:
 
 def load_snapshots_from_fixture(fixture_path: Path) -> list[RepositorySnapshot]:
     """Carrega snapshots de repositórios a partir de um arquivo JSON de fixture."""
-    payload = json.loads(fixture_path.read_text(encoding="utf-8"))
-    if isinstance(payload, dict) and isinstance(payload.get("repositories"), list):
+    payload = parse_strict_json(fixture_path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        unknown_root_keys = sorted(set(payload.keys()) - ALLOWED_FIXTURE_ROOT_KEYS)
+        if unknown_root_keys:
+            raise ValueError(
+                f"Fixture JSON inválida: chave(s) raiz desconhecida(s): {unknown_root_keys}."
+            )
+        if not isinstance(payload.get("repositories"), list):
+            raise ValueError(
+                "Fixture JSON inválida: esperado objeto com chave 'repositories' ou lista de snapshots."
+            )
         items = payload["repositories"]
     elif isinstance(payload, list):
         items = payload
@@ -815,7 +855,7 @@ def _github_get_json(
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                return parse_strict_json(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             last_error = exc
             if exc.code in {429, 500, 502, 503, 504} and attempt < max_retries:
@@ -1068,34 +1108,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("::error::Informe ao menos uma janela positiva em --windows.", file=sys.stderr)
         return 2
 
-    if args.fixture is not None:
-        snapshots = load_snapshots_from_fixture(args.fixture)
-    else:
-        token = (
-            (os.environ.get("GITHUB_TOKEN") or "").strip()
-            or (os.environ.get("GH_TOKEN") or "").strip()
-            or None
-        )
-        snapshots = collect_snapshots_from_github(
-            args.repos,
-            as_of=as_of,
-            max_window_days=max(windows),
-            token=token,
-            api_url=args.github_api_url,
-            max_pages=args.max_pages,
-            max_job_fetches=args.max_job_fetches,
-        )
+    try:
+        if args.fixture is not None:
+            snapshots = load_snapshots_from_fixture(args.fixture)
+        else:
+            token = (
+                (os.environ.get("GITHUB_TOKEN") or "").strip()
+                or (os.environ.get("GH_TOKEN") or "").strip()
+                or None
+            )
+            snapshots = collect_snapshots_from_github(
+                args.repos,
+                as_of=as_of,
+                max_window_days=max(windows),
+                token=token,
+                api_url=args.github_api_url,
+                max_pages=args.max_pages,
+                max_job_fetches=args.max_job_fetches,
+            )
 
-    report = build_dora_report(snapshots, as_of=as_of, windows_days=windows)
-    schema_errors = validate_dora_report_schema(report.to_dict())
-    if schema_errors:
-        print("::error::Falha de contrato dora-report.v1:", file=sys.stderr)
-        for err in schema_errors:
-            print(f"  - {err}", file=sys.stderr)
+        report = build_dora_report(snapshots, as_of=as_of, windows_days=windows)
+        schema_errors = validate_dora_report_schema(report.to_dict())
+        if schema_errors:
+            print("::error::Falha de contrato dora-report.v1:", file=sys.stderr)
+            for err in schema_errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+
+        report_json = report.to_json()
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"::error::{exc}", file=sys.stderr)
         return 1
 
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
-    args.output_json.write_text(report.to_json(), encoding="utf-8")
+    args.output_json.write_text(report_json, encoding="utf-8")
 
     markdown = render_markdown_summary(report)
     if args.summary_out is not None:
