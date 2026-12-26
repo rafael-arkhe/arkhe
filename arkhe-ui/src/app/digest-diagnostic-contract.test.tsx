@@ -338,10 +338,15 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       click(copyBundleBtn as HTMLButtonElement);
       await flushMicrotasks();
 
+      const bundleError = catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataBundleId);
       expect(writeText).toHaveBeenCalledWith(FULL_BUNDLE_ID);
-      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      expect(copyBundleBtn?.getAttribute('data-copy-status')).toBe('error');
+      expect(
+        copyBundleBtn?.closest('[data-slot="digest-field"]')?.getAttribute('data-copy-status'),
+      ).toBe('error');
+      expect(copyBundleBtn?.getAttribute('title')).toBe(bundleError);
       expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
-        catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataBundleId),
+        bundleError,
       );
       expect(document.activeElement).toBe(copyBundleBtn);
 
@@ -354,11 +359,81 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       click(copyMmrBtn as HTMLButtonElement);
       await flushMicrotasks();
 
-      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe('');
+      const mmrError = catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataMmrRoot);
+      expect(copyMmrBtn?.getAttribute('data-copy-status')).toBe('error');
+      expect(
+        copyMmrBtn?.closest('[data-slot="digest-field"]')?.getAttribute('data-copy-status'),
+      ).toBe('error');
+      expect(copyMmrBtn?.getAttribute('title')).toBe(mmrError);
       expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
-        catalog.app.ovb.copyErrorAnnouncement(catalog.app.ovb.metadataMmrRoot),
+        mmrError,
       );
       expect(document.activeElement).toBe(copyMmrBtn);
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'GgufWorkbenchView SHA-256 DigestField exposes data-copy-status="error" and announces failure assertively when clipboard rejects or is unavailable in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockRejectedValue(new Error('Clipboard permission denied'));
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <GgufWorkbenchView
+              models={[GGUF_MODEL_WITH_ERRORS]}
+              selectedModelId={GGUF_MODEL_WITH_ERRORS.id}
+              onAddOrUpdateModel={vi.fn()}
+              onSelectModel={vi.fn()}
+              defaultTrustRootJson="[]"
+              isNativeAvailable
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-gguf-digest"]',
+      );
+      const digestContainer = copyBtn?.closest('[data-slot="digest-field"]');
+      const expectedError = catalog.app.ovb.copyErrorAnnouncement(
+        catalog.app.inspectionCard.facts.digest,
+      );
+
+      expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
+      expect(digestContainer?.getAttribute('data-copy-status')).toBe('idle');
+
+      copyBtn?.focus();
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(`sha256:${'11'.repeat(32)}`);
+      expect(copyBtn?.getAttribute('data-copy-status')).toBe('error');
+      expect(digestContainer?.getAttribute('data-copy-status')).toBe('error');
+      expect(copyBtn?.textContent).toContain(expectedError);
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        expectedError,
+      );
+      expect(document.activeElement).toBe(copyBtn);
+
+      Object.defineProperty(navigator, 'clipboard', {
+        value: undefined,
+        configurable: true,
+      });
+
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(copyBtn?.getAttribute('data-copy-status')).toBe('error');
+      expect(digestContainer?.getAttribute('data-copy-status')).toBe('error');
+      expect(container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent).toBe(
+        expectedError,
+      );
+      expect(document.activeElement).toBe(copyBtn);
     },
   );
 

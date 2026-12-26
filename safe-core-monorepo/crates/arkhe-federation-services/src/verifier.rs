@@ -13,18 +13,25 @@ use arkhe_agi_lean_bridge::{
 #[cfg(any(test, feature = "test-constitutional-evaluator"))]
 use arkhe_agi_lean_bridge::{FIXED_POINT_SCALE, MAX_SAFE_FIXED};
 use arkhe_federation_proto::{
-    advance_logical_clock, canonical_commit_certificate_digest, ensure_protocol_version,
-    logical_clock_le, logical_clock_lt, sign_prepare_vote, sign_verdict,
-    validate_request_peer_identity, validate_workload_identity_against_trusted,
-    verify_prepare_vote, verify_proposal, verify_work_intent, AgiVerdictCode as ProtoVerdictCode,
-    CognitiveProposal, CommitVerdictRequest, CommitVerdictResponse, FormalVerdict,
+    advance_logical_clock, ensure_protocol_version, logical_clock_lt, sign_prepare_vote,
+    sign_verdict, validate_request_peer_identity, verify_commit_certificate_with_trusted_workloads,
+    verify_proposal, verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal,
+    CommitVerdictRequest, CommitVerdictResponse, ContractError, FormalVerdict,
     FormalVerificationService, LogicalClock, PrepareVote, ProposeVerdictRequest,
     ProposeVerdictResponse, VerifyProposalRequest, VerifyProposalResponse, WorkloadIdentityBinding,
     PROTOCOL_VERSION,
 };
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use arkhe_federation_proto::{
+    canonical_commit_certificate_digest, logical_clock_le,
+    validate_workload_identity_against_trusted, validate_workload_identity_binding,
+    verify_commit_certificate, verify_prepare_vote, CommitCertificate, REQUIRED_LEAN_KERNEL_MODE,
+};
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use std::collections::{BTreeSet, HashMap};
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
@@ -564,6 +571,128 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
     }
 }
 
+fn map_commit_contract_error(err: ContractError) -> Status {
+    match err {
+        ContractError::UntrustedSigner { .. }
+        | ContractError::InvalidSignature { .. }
+        | ContractError::DigestMismatch { .. }
+        | ContractError::DuplicateVerifierSignature
+        | ContractError::InvalidLength { .. }
+        | ContractError::PeerIdentityRejected(_) => {
+            Status::permission_denied(format!("FAIL_CLOSED: {err}"))
+        }
+        ContractError::ProtocolVersionMismatch { .. }
+        | ContractError::InvalidKernelMode { .. }
+        | ContractError::InsufficientQuorum { .. }
+        | ContractError::NonMonotonicLogicalClock(_)
+        | ContractError::EpistemicDisciplineViolation(_)
+        | ContractError::InvalidWorkloadIdentityBinding { .. }
+        | ContractError::Transport(_) => Status::failed_precondition(format!("FAIL_CLOSED: {err}")),
+    }
+}
+
+/// Verificação restrita a builds de teste quando `LeanVerifierBackend::ConstitutionalFixedPoint`
+/// emite `PrepareVote` com `kernel_mode == "lean4-constitutional-evaluator"`.
+/// Aplica integralmente as mesmas invariantes do verificador canônico
+/// `verify_commit_certificate_with_trusted_workloads`, substituindo apenas o rótulo esperado
+/// de `kernel_mode` pelo `expected_kernel_mode` do avaliador de teste.
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+fn verify_commit_certificate_for_test_evaluator(
+    cert: &CommitCertificate,
+    trusted_verifiers: &[VerifyingKey],
+    required_quorum: u32,
+    trusted_workloads: Option<&[WorkloadIdentityBinding]>,
+    expected_kernel_mode: &'static str,
+) -> Result<[u8; 32], ContractError> {
+    if let Some(workloads) = trusted_workloads {
+        validate_workload_identity_against_trusted(
+            "CommitCertificate",
+            cert.workload_identity.as_ref(),
+            workloads,
+        )?;
+    }
+    ensure_protocol_version(&cert.protocol_version)?;
+    validate_workload_identity_binding("CommitCertificate", cert.workload_identity.as_ref())?;
+    let expected_digest = canonical_commit_certificate_digest(cert);
+    if cert.canonical_digest.len() != 32 {
+        return Err(ContractError::InvalidLength {
+            field: "canonical_digest",
+            expected: 32,
+            actual: cert.canonical_digest.len(),
+        });
+    }
+    if cert.canonical_digest != expected_digest {
+        return Err(ContractError::DigestMismatch {
+            kind: "CommitCertificate",
+        });
+    }
+    let commit_clock =
+        cert.commit_clock
+            .as_ref()
+            .ok_or(ContractError::NonMonotonicLogicalClock(
+                "missing commit_clock in CommitCertificate",
+            ))?;
+
+    let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
+    let mut valid_votes: u32 = 0;
+    for vote in &cert.votes {
+        if vote.round != cert.round
+            || vote.intent_digest != cert.intent_digest
+            || vote.proposal_digest != cert.proposal_digest
+        {
+            return Err(ContractError::DigestMismatch {
+                kind: "PrepareVote",
+            });
+        }
+        if vote.kernel_mode != expected_kernel_mode {
+            return Err(ContractError::InvalidKernelMode {
+                expected: expected_kernel_mode,
+                actual: vote.kernel_mode.clone(),
+            });
+        }
+        if !vote.approved || vote.verdict_code != ProtoVerdictCode::Ok as i32 {
+            continue;
+        }
+        let vote_clock =
+            vote.logical_clock
+                .as_ref()
+                .ok_or(ContractError::NonMonotonicLogicalClock(
+                    "missing logical_clock in PrepareVote",
+                ))?;
+        if !logical_clock_le(vote_clock, commit_clock) {
+            return Err(ContractError::NonMonotonicLogicalClock(
+                "vote.logical_clock > commit_clock",
+            ));
+        }
+        let key_bytes: [u8; 32] = vote.signer_public_key.as_slice().try_into().map_err(|_| {
+            ContractError::InvalidLength {
+                field: "signer_public_key",
+                expected: 32,
+                actual: vote.signer_public_key.len(),
+            }
+        })?;
+        let Some(pinned_key) = trusted_verifiers.iter().find(|k| k.to_bytes() == key_bytes) else {
+            return Err(ContractError::UntrustedSigner {
+                kind: "PrepareVote",
+            });
+        };
+        if !seen_signers.insert(key_bytes) {
+            return Err(ContractError::DuplicateVerifierSignature);
+        }
+        verify_prepare_vote(vote, pinned_key)?;
+        valid_votes = valid_votes.saturating_add(1);
+    }
+
+    let threshold = required_quorum.max(cert.quorum_threshold).max(1);
+    if valid_votes < threshold {
+        return Err(ContractError::InsufficientQuorum {
+            required: threshold,
+            valid: valid_votes,
+        });
+    }
+    Ok(expected_digest)
+}
+
 /// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
 type RoundKey = (u64, [u8; 32], [u8; 32]);
 
@@ -580,6 +709,10 @@ pub struct FormalVerificationGrpcService {
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
     trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
+    trusted_verifiers: Vec<VerifyingKey>,
+    required_quorum: u32,
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    enforce_lean4_ffi_kernel_mode: bool,
 }
 
 impl FormalVerificationGrpcService {
@@ -592,10 +725,13 @@ impl FormalVerificationGrpcService {
         allowed_peers: Vec<String>,
         backend: LeanVerifierBackend,
     ) -> Self {
+        let self_verifying_key = signing_key.verifying_key();
         let node_id = format!(
             "verifier-{}",
-            &hex::encode(signing_key.verifying_key().to_bytes())[..8]
+            &hex::encode(self_verifying_key.to_bytes())[..8]
         );
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        let enforce_lean4_ffi_kernel_mode = matches!(backend, LeanVerifierBackend::NativeFfi(_));
         Self {
             signing_key,
             trusted_intent_signer,
@@ -611,7 +747,54 @@ impl FormalVerificationGrpcService {
             runtime_adapter: None,
             quarantine_state: None,
             trusted_workloads: None,
+            trusted_verifiers: vec![self_verifying_key],
+            required_quorum: 1,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            enforce_lean4_ffi_kernel_mode,
         }
+    }
+
+    /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
+    /// aceitos em `commit_verdict`.
+    #[must_use]
+    pub fn with_trusted_verifiers(mut self, trusted_verifiers: Vec<VerifyingKey>) -> Self {
+        self.trusted_verifiers = trusted_verifiers;
+        self
+    }
+
+    /// Retorna a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis.
+    #[must_use]
+    pub fn trusted_verifiers(&self) -> &[VerifyingKey] {
+        &self.trusted_verifiers
+    }
+
+    /// Configura o limiar mínimo de quórum `k` exigido em `commit_verdict`.
+    #[must_use]
+    pub fn with_required_quorum(mut self, required_quorum: u32) -> Self {
+        self.required_quorum = required_quorum;
+        self
+    }
+
+    /// Retorna o limiar mínimo de quórum `k` configurado para `commit_verdict`.
+    #[must_use]
+    pub fn required_quorum(&self) -> u32 {
+        self.required_quorum
+    }
+
+    /// Em builds de teste (`test` ou `feature = "test-constitutional-evaluator"`), força a
+    /// exigência de `kernel_mode == "lean4-ffi"` em `commit_verdict` idêntica à produção.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn with_enforce_lean4_ffi_kernel_mode(mut self, enforce: bool) -> Self {
+        self.enforce_lean4_ffi_kernel_mode = enforce;
+        self
+    }
+
+    /// Indica se `commit_verdict` exige estritamente `kernel_mode == "lean4-ffi"`.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    #[must_use]
+    pub fn enforce_lean4_ffi_kernel_mode(&self) -> bool {
+        self.enforce_lean4_ffi_kernel_mode
     }
 
     /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `commit_verdict`.
@@ -899,73 +1082,99 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let cert = req
             .certificate
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CommitCertificate"))?;
-        ensure_protocol_version(&cert.protocol_version)
-            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
-        validate_production_workload_binding("CommitCertificate", cert.workload_identity.as_ref())
-            .map_err(Status::failed_precondition)?;
-        if let Some(trusted) = self.trusted_workloads.as_deref() {
-            validate_workload_identity_against_trusted(
-                "CommitCertificate",
-                cert.workload_identity.as_ref(),
-                trusted,
-            )
-            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+        if self.trusted_verifiers.is_empty() {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: allowlist trusted_verifiers não pode ser vazia",
+            ));
+        }
+        if self.required_quorum < 1
+            || (self.required_quorum as usize) > self.trusted_verifiers.len()
+        {
+            return Err(Status::failed_precondition(format!(
+                "FAIL_CLOSED: required_quorum inválido ({}) para {} verificadores confiáveis",
+                self.required_quorum,
+                self.trusted_verifiers.len()
+            )));
         }
 
-        let expected_cert_digest = canonical_commit_certificate_digest(&cert);
-        if cert.canonical_digest.as_slice() != expected_cert_digest.as_slice() {
-            return Err(Status::permission_denied(
-                "FAIL_CLOSED: CommitCertificate canonical_digest mismatch",
-            ));
+        validate_production_workload_binding("CommitCertificate", cert.workload_identity.as_ref())
+            .map_err(Status::failed_precondition)?;
+
+        #[cfg(not(any(test, feature = "test-constitutional-evaluator")))]
+        {
+            let trusted_workloads = self
+                .trusted_workloads
+                .as_deref()
+                .filter(|w| !w.is_empty())
+                .ok_or_else(|| {
+                    Status::failed_precondition(
+                        "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção",
+                    )
+                })?;
+            verify_commit_certificate_with_trusted_workloads(
+                &cert,
+                &self.trusted_verifiers,
+                self.required_quorum,
+                trusted_workloads,
+            )
+            .map_err(map_commit_contract_error)?;
+        }
+
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        {
+            let use_canonical_lean4_ffi = self.enforce_lean4_ffi_kernel_mode
+                || cert
+                    .votes
+                    .iter()
+                    .all(|v| v.kernel_mode == REQUIRED_LEAN_KERNEL_MODE);
+
+            if use_canonical_lean4_ffi {
+                match self.trusted_workloads.as_deref() {
+                    Some(trusted_workloads) => {
+                        if trusted_workloads.is_empty() {
+                            return Err(Status::failed_precondition(
+                                "FAIL_CLOSED: trusted_workloads não pode ser vazio",
+                            ));
+                        }
+                        verify_commit_certificate_with_trusted_workloads(
+                            &cert,
+                            &self.trusted_verifiers,
+                            self.required_quorum,
+                            trusted_workloads,
+                        )
+                        .map_err(map_commit_contract_error)?;
+                    }
+                    None => {
+                        verify_commit_certificate(
+                            &cert,
+                            &self.trusted_verifiers,
+                            self.required_quorum,
+                        )
+                        .map_err(map_commit_contract_error)?;
+                    }
+                }
+            } else {
+                if let Some(trusted_workloads) = self.trusted_workloads.as_deref() {
+                    if trusted_workloads.is_empty() {
+                        return Err(Status::failed_precondition(
+                            "FAIL_CLOSED: trusted_workloads não pode ser vazio",
+                        ));
+                    }
+                }
+                verify_commit_certificate_for_test_evaluator(
+                    &cert,
+                    &self.trusted_verifiers,
+                    self.required_quorum,
+                    self.trusted_workloads.as_deref(),
+                    self.backend.mode_label(),
+                )
+                .map_err(map_commit_contract_error)?;
+            }
         }
 
         let commit_clock = cert.commit_clock.as_ref().ok_or_else(|| {
             Status::failed_precondition("FAIL_CLOSED: missing CommitCertificate.commit_clock")
         })?;
-        let threshold = cert.quorum_threshold.max(1);
-        let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
-        for vote in &cert.votes {
-            let pk_bytes: [u8; 32] =
-                vote.signer_public_key.as_slice().try_into().map_err(|_| {
-                    Status::permission_denied("FAIL_CLOSED: invalid voter public key")
-                })?;
-            let vk = VerifyingKey::from_bytes(&pk_bytes)
-                .map_err(|_| Status::permission_denied("FAIL_CLOSED: invalid Ed25519 voter key"))?;
-            verify_prepare_vote(vote, &vk)
-                .map_err(|e| Status::permission_denied(format!("FAIL_CLOSED: {e}")))?;
-            if vote.round != cert.round
-                || vote.intent_digest != cert.intent_digest
-                || vote.proposal_digest != cert.proposal_digest
-                || !vote.approved
-                || vote.verdict_code != ProtoVerdictCode::Ok as i32
-            {
-                return Err(Status::failed_precondition(
-                    "FAIL_CLOSED: PrepareVote in CommitCertificate is inconsistent or unapproved",
-                ));
-            }
-            let Some(vclock) = vote.logical_clock.as_ref() else {
-                return Err(Status::failed_precondition(
-                    "FAIL_CLOSED: PrepareVote missing logical_clock",
-                ));
-            };
-            if !logical_clock_le(vclock, commit_clock) {
-                return Err(Status::failed_precondition(
-                    "FAIL_CLOSED: non-monotonic commit_clock relative to PrepareVote",
-                ));
-            }
-            if !seen_signers.insert(pk_bytes) {
-                return Err(Status::permission_denied(
-                    "FAIL_CLOSED: duplicate verifier signature in CommitCertificate",
-                ));
-            }
-        }
-        if seen_signers.len() < threshold as usize {
-            return Err(Status::failed_precondition(format!(
-                "FAIL_CLOSED: insufficient quorum signatures ({} < {})",
-                seen_signers.len(),
-                threshold
-            )));
-        }
 
         let intent_digest: [u8; 32] =
             cert.intent_digest.as_slice().try_into().map_err(|_| {
@@ -1031,7 +1240,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             event = "verifier.verdict_committed",
             peer = %peer_id,
             round = cert.round,
-            quorum_votes = seen_signers.len(),
+            quorum_votes = cert.votes.len(),
             kernel_mode = self.backend.mode_label(),
             verdict_digest = %hex::encode(verdict_digest),
             latency_ms = started.elapsed().as_millis() as u64,

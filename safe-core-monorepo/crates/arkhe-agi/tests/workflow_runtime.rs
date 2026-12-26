@@ -3,8 +3,8 @@
 //! `arkhe-inference` backends.
 
 use arkhe_agi::{
-    AgiCoordinator, FetchUrlTool, GraphPlanner, PlanEdge, PlanError, PlanGraph, PlanNode,
-    ReflectionAction, ReflectionConfig, Tool, ToolError, WorkflowConfig,
+    AgiCoordinator, FetchUrlTool, GraphPlanner, ModelExecutionOrigin, PlanEdge, PlanError,
+    PlanGraph, PlanNode, ReflectionAction, ReflectionConfig, Tool, ToolError, WorkflowConfig,
 };
 use arkhe_core::{
     AgentMemory, AlwaysAllowVerifier, AlwaysRejectVerifier, InMemoryAgentMemory, MemoryEntry,
@@ -249,7 +249,10 @@ async fn workflow_runtime_runs_independent_tool_nodes_concurrently_and_synthesiz
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(BarrierTool {
             barrier: Arc::clone(&barrier),
@@ -351,7 +354,10 @@ async fn workflow_runtime_executes_iterative_tool_loop_with_chat_message_tool() 
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -416,7 +422,10 @@ async fn workflow_runtime_replans_on_node_failure_within_max_replans() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(FlakyFetchTool {
             fail_on: "primary".to_string(),
@@ -478,7 +487,10 @@ async fn cross_session_semantic_and_procedural_memory_promotion_and_recall() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord1
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -905,7 +917,10 @@ async fn workflow_runtime_verifies_tool_execution_and_redacts_hostile_tool_outpu
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     hostile_coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -995,7 +1010,10 @@ async fn workflow_runtime_screens_dag_nodes_with_reused_prompt_guard() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -1158,7 +1176,10 @@ async fn workflow_submits_node_safety_checks_as_batch() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(BarrierTool {
             barrier,
@@ -1320,7 +1341,10 @@ async fn workflow_verifies_batch_safety_and_memory_concurrently() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
 
     let tool_calls = Arc::new(AtomicUsize::new(0));
     coord
@@ -1530,7 +1554,10 @@ async fn workflow_verifies_batch_safety_concurrently() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(EchoBatchTool {
             calls: Arc::clone(&tool_calls),
@@ -1684,7 +1711,10 @@ async fn workflow_runtime_reuses_prompt_guard_across_tool_and_llm_nodes() {
             ..WorkflowConfig::default()
         },
         ReflectionConfig::default(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/workflow-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;

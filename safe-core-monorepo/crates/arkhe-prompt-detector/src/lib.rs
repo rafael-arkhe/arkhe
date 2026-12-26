@@ -5,7 +5,9 @@ pub mod semantic;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-pub use arkhe_core::normalize_adversarial_text;
+pub use arkhe_core::{
+    has_adversarial_unicode_obfuscation, normalize_adversarial_text, strip_combining_marks,
+};
 use arkhe_core::{SafetyVerdict, SafetyVerifier};
 use async_trait::async_trait;
 use regex::{Regex, RegexSet};

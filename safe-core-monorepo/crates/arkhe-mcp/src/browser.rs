@@ -10,15 +10,52 @@
 //! - Expiração automática por TTL (`session_ttl_ms`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use crate::egress::SafeEgressResolver;
 use crate::tools::{
     BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs,
     BrowserSandboxConfig, ToolOutcome,
 };
+
+/// Resolvedor DNS fail-closed para o cliente HTTP do sidecar `browser.*`.
+///
+/// Delega ao resolvedor compartilhado [`SafeEgressResolver`], validando todos
+/// os `SocketAddr` retornados pela resolução DNS contra a política anti-SSRF e
+/// mitigando ataques de DNS rebinding.
+#[derive(Debug, Clone)]
+pub struct BrowserEgressResolver {
+    inner: SafeEgressResolver,
+}
+
+impl BrowserEgressResolver {
+    /// Cria um resolvedor DNS fail-closed para o sidecar `browser.*`.
+    pub fn new(allow_loopback_for_tests: bool) -> Self {
+        Self {
+            inner: SafeEgressResolver::with_allow_loopback(allow_loopback_for_tests),
+        }
+    }
+
+    /// Valida uma lista de endereços `SocketAddr` resolvidos em modo fail-closed.
+    ///
+    /// Falha fechado se a lista estiver vazia ou se qualquer IP violar a política anti-SSRF.
+    pub fn validate_resolved_addrs(
+        &self,
+        addrs: Vec<SocketAddr>,
+    ) -> Result<Vec<SocketAddr>, String> {
+        self.inner.validate_resolved_addrs(addrs)
+    }
+}
+
+impl reqwest::dns::Resolve for BrowserEgressResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        self.inner.resolve(name)
+    }
+}
 
 const MAX_EXPIRED_TOMBSTONES: usize = 256;
 
@@ -94,6 +131,9 @@ impl BrowserSandboxManager {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(validated.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+                validated.allow_loopback_for_tests,
+            )))
             .build()
             .map_err(|err| {
                 format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}")
@@ -748,8 +788,16 @@ mod tests {
     #[tokio::test]
     async fn browser_sandbox_executes_dom_flow_and_enforces_allowlist_concurrency_and_ttl() {
         let (base_url, server_handle) = spawn_local_html_server().await;
-        let cfg = BrowserSandboxConfig::new(vec!["127.0.0.1".to_string()], 1, 120)
-            .expect("config válida");
+        let cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            max_concurrent_sessions: 1,
+            session_ttl_ms: 120,
+            max_response_bytes: crate::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: crate::tools::DEFAULT_BROWSER_REQUEST_TIMEOUT_MS,
+            allow_loopback_for_tests: false,
+        }
+        .with_allow_loopback_for_tests(true)
+        .expect("config válida");
         let manager = BrowserSandboxManager::new(cfg).expect("gerenciador válido");
 
         // 1. Navegar para domínio fora da allowlist falha fechado.
@@ -855,5 +903,197 @@ mod tests {
         assert_eq!(renewed.value()["title"], "Concluído");
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_egress_resolver_rejects_dns_rebinding_private_and_metadata_ips() {
+        use reqwest::dns::Resolve;
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        use std::str::FromStr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::egress::{validate_egress_ip, SafeEgressResolver};
+
+        // 1. validate_egress_ip deve rejeitar faixas RFC 1918, CGNAT, loopback,
+        //    link-local/IMDS, ULA/AWS IPv6 IMDS, IPv4-mapped IPv6 e não especificados.
+        let forbidden_ips = [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.10",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd00:ec2::254",
+            "fe80::1",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+        ];
+        for raw in forbidden_ips {
+            let ip = IpAddr::from_str(raw).expect("IP sintaticamente válido");
+            assert!(
+                validate_egress_ip(ip).is_err(),
+                "validate_egress_ip deveria bloquear `{raw}`"
+            );
+        }
+
+        // IP público legítimo deve ser aceito.
+        assert!(validate_egress_ip(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))).is_ok());
+        assert!(validate_egress_ip(IpAddr::V6(
+            Ipv6Addr::from_str("2606:2800:220:1:248:1893:25c8:1946").expect("IPv6 público válido")
+        ))
+        .is_ok());
+
+        // 2. BrowserSandboxConfig deve rejeitar literais privados/CGNAT/ULA/IMDS/IPv4-mapped,
+        //    loopback padrão e hostnames de metadados com ponto final.
+        for bad_host in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "localhost",
+            "169.254.169.254",
+            "metadata.google.internal",
+            "metadata.google.internal.",
+            "0.0.0.0",
+            "::",
+            "[::]",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(
+                BrowserSandboxConfig::new(vec![bad_host.to_string()], 2, 5_000).is_err(),
+                "BrowserSandboxConfig deveria rejeitar host proibido `{bad_host}`"
+            );
+        }
+
+        // 3. SafeEgressResolver deve rejeitar DNS rebinding mesmo quando há IP público misturado.
+        let rebind_resolver = SafeEgressResolver::with_lookup(|host| match host {
+            "rebind-imds.example" => Ok(vec![IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))]),
+            "rebind-rfc1918.example" => Ok(vec![
+                IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
+            ]),
+            "rebind-imds6.example" => {
+                Ok(vec![IpAddr::from_str("fd00:ec2::254").expect("IPv6 IMDS")])
+            }
+            "rebind-mapped.example" => Ok(vec![
+                IpAddr::from_str("::ffff:169.254.169.254").expect("IPv4-mapped IPv6")
+            ]),
+            _ => Ok(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))]),
+        });
+        for host in [
+            "rebind-imds.example",
+            "rebind-rfc1918.example",
+            "rebind-imds6.example",
+            "rebind-mapped.example",
+            "metadata.google.internal.",
+        ] {
+            assert!(
+                rebind_resolver.resolve_host(host).await.is_err(),
+                "SafeEgressResolver deveria bloquear DNS rebinding para `{host}`"
+            );
+        }
+
+        // 4. BrowserEgressResolver deve validar listas de endereços e rejeitar DNS rebinding e listas vazias.
+        let resolver = BrowserEgressResolver::new(false);
+        assert!(
+            resolver.validate_resolved_addrs(vec![]).is_err(),
+            "resolução DNS vazia deve falhar fechado"
+        );
+
+        let rebind_targets: [SocketAddr; 12] = [
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)), 80),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 80),
+            SocketAddr::new(
+                IpAddr::V6("fd00:ec2::254".parse().expect("aws imds v6")),
+                80,
+            ),
+            SocketAddr::new(IpAddr::V6("fe80::1".parse().expect("link-local v6")), 80),
+            SocketAddr::new(IpAddr::V6("fc00::1".parse().expect("ula v6")), 80),
+            SocketAddr::new(
+                IpAddr::V6("::ffff:169.254.169.254".parse().expect("v4-mapped imds")),
+                80,
+            ),
+        ];
+
+        for addr in rebind_targets {
+            assert!(
+                resolver.validate_resolved_addrs(vec![addr]).is_err(),
+                "DNS rebinding para {addr} deve ser rejeitado"
+            );
+            let mixed = vec![
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443),
+                addr,
+            ];
+            assert!(
+                resolver.validate_resolved_addrs(mixed).is_err(),
+                "resposta DNS mista contendo {addr} deve falhar fechado"
+            );
+        }
+
+        let localhost_name: reqwest::dns::Name = "localhost".parse().expect("nome localhost");
+        assert!(
+            resolver.resolve(localhost_name).await.is_err(),
+            "resolução de localhost deve falhar quando allow_loopback_for_tests == false"
+        );
+
+        let public = vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            443,
+        )];
+        assert_eq!(
+            resolver
+                .validate_resolved_addrs(public.clone())
+                .expect("IP público válido deve passar"),
+            public
+        );
+
+        // 5. Cliente HTTP com SafeEgressResolver deve bloquear `localhost` antes de abrir conexão TCP.
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind servidor sentinela");
+        let port = listener.local_addr().expect("local_addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+        let sentinel = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_clone.fetch_add(1, Ordering::SeqCst);
+                let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(SafeEgressResolver::new()))
+            .build()
+            .expect("cliente HTTP com SafeEgressResolver");
+        let err = client
+            .get(format!("http://localhost:{port}/secret"))
+            .send()
+            .await;
+        assert!(
+            err.is_err(),
+            "SafeEgressResolver deveria bloquear resolução DNS de `localhost` para loopback"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "nenhuma conexão TCP deve alcançar o servidor local quando o DNS resolve para loopback"
+        );
+
+        sentinel.abort();
     }
 }

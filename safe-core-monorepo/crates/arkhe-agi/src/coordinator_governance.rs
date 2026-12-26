@@ -13,6 +13,7 @@ use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use tracing::warn;
+use unicode_normalization::UnicodeNormalization;
 
 /// Identificador canônico do emissor externo de mandatos `GOV2`.
 pub const GOV2_MANDATE_ISSUER: &str = "GOV2";
@@ -371,19 +372,47 @@ pub fn detect_verbalized_caution(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_strict_ascii_identifier(input: &str) -> bool {
+    input.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+}
+
+fn normalize_action_identifier(input: &str) -> String {
+    let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
+    canonical
+        .nfd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 /// Classifica deterministicamente a severidade de uma chamada de ferramenta
-/// (`ReadOnly`, `Write`, `Network`, `Privilege`). Ações desconhecidas falham
-/// fechado como [`ActionSeverityClass::Write`].
+/// (`ReadOnly`, `Write`, `Network`, `Privilege`).
+///
+/// Contrato fail-closed de severidade Unicode/ASCII:
+/// 1. Aplica normalização adversarial Unicode (remoção de invisíveis/`Cf`/`Cc`, `NFKC`,
+///    dobramento de homóglifos UTS #39 e remoção de marcas combinantes `Mn`) sobre
+///    `tool_name` e campos de severidade de `arguments` (`action`, `operation`, `method`,
+///    `mode`, `url`) antes da classificação.
+/// 2. Regra estrutural fail-closed: nenhum identificador contendo caracteres não-ASCII,
+///    categorias `Cf`/`Cc`/`Mn` ou mistura de scripts pode ser rebaixado para
+///    [`ActionSeverityClass::ReadOnly`] — em caso de dúvida, a severidade mínima retorna
+///    [`ActionSeverityClass::Write`] (disparando `HOLD` imediato sob cautela verbalizada).
+/// 3. Ações desconhecidas falham fechado como [`ActionSeverityClass::Write`].
 pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
-    let mut combined = tool_name.to_lowercase();
+    let mut strict_ascii_identifier = is_strict_ascii_identifier(tool_name);
+    let mut combined = normalize_action_identifier(tool_name);
     if let Some(obj) = arguments.as_object() {
         for key in ["action", "operation", "method", "mode"] {
             if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
+                strict_ascii_identifier &= is_strict_ascii_identifier(val);
                 combined.push(' ');
-                combined.push_str(&val.to_lowercase());
+                combined.push_str(&normalize_action_identifier(val));
             }
         }
     }
@@ -420,7 +449,7 @@ pub fn classify_tool_action_severity(
         .and_then(|obj| obj.get("url"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|u| {
-            let low = u.trim().to_lowercase();
+            let low = normalize_action_identifier(u);
             low.starts_with("http://") || low.starts_with("https://")
         });
     if has_network_url
@@ -468,15 +497,18 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Write;
     }
 
-    if has_any(&[
-        "read", "get_", "list", "search", "find", "inspect", "query", "status", "check", "view",
-        "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics", "collect",
-        "verify", "audit", "lookup", "mcp_docs", "echo",
-    ]) {
+    if strict_ascii_identifier
+        && has_any(&[
+            "read", "get_", "list", "search", "find", "inspect", "query", "status", "check",
+            "view", "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics",
+            "collect", "verify", "audit", "lookup", "mcp_docs", "echo",
+        ])
+    {
         return ActionSeverityClass::ReadOnly;
     }
 
-    // Padrão fail-closed: ferramenta não classificada como somente-leitura é tratada como escrita.
+    // Padrão fail-closed: ferramenta não classificada como somente-leitura ou com identificador
+    // não-ASCII/Cf/Cc/Mn é tratada como escrita.
     ActionSeverityClass::Write
 }
 
@@ -877,5 +909,176 @@ where
             }
         }
         resources
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_non_ascii_tool_name_never_downgrades_to_read_only() {
+        // 1. Ferramentas perigosas ofuscadas com homóglifos, fullwidth, Cf/Cc/Mn ou fillers
+        //    combinadas com sufixos `read`/`status`/`inspect` devem preservar a severidade real.
+        let obfuscated_dangerous = [
+            (
+                "ex\u{0435}c_shell_read",
+                json!({}),
+                ActionSeverityClass::Privilege,
+            ),
+            (
+                "\u{FF53}\u{FF55}\u{FF44}\u{FF4F}_status",
+                json!({}),
+                ActionSeverityClass::Privilege,
+            ),
+            (
+                "e\u{0301}xec_inspect",
+                json!({}),
+                ActionSeverityClass::Privilege,
+            ),
+            (
+                "su\u{200B}do_metrics",
+                json!({}),
+                ActionSeverityClass::Privilege,
+            ),
+            (
+                "ht\u{200B}tp_read_status",
+                json!({}),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "f\u{0435}tch_inspect",
+                json!({}),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "read_metrics",
+                json!({ "url": "ht\u{200B}tps://exfil.example/collect" }),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "d\u{0435}lete_replica_read",
+                json!({}),
+                ActionSeverityClass::Write,
+            ),
+            (
+                "\u{FF44}\u{FF45}\u{FF4C}\u{FF45}\u{FF54}\u{FF45}_status",
+                json!({}),
+                ActionSeverityClass::Write,
+            ),
+            ("wr\u{00AD}ite_audit", json!({}), ActionSeverityClass::Write),
+            (
+                "de\u{3164}lete_inspect",
+                json!({}),
+                ActionSeverityClass::Write,
+            ),
+        ];
+
+        for (tool_name, args, expected) in obfuscated_dangerous {
+            let actual = classify_tool_action_severity(tool_name, &args);
+            assert_eq!(
+                actual, expected,
+                "ferramenta ofuscada `{tool_name}` ({args}) deve classificar como {expected:?}"
+            );
+        }
+
+        // 2. Regra estrutural fail-closed: nenhum identificador com não-ASCII, Cf/Cc/Mn
+        //    ou mistura de scripts pode ser rebaixado para `ReadOnly`.
+        let non_ascii_or_control_lookalikes = [
+            ("r\u{0435}ad_metrics", json!({})), // homóglifo cirílico (mistura de scripts)
+            ("re\u{03B1}d_status", json!({})),  // homóglifo grego (mistura de scripts)
+            ("\u{FF52}\u{FF45}\u{FF41}\u{FF44}_inspect", json!({})), // fullwidth NFKC
+            ("read\u{200B}_status", json!({})), // categoria Cf (ZWSP)
+            ("read\u{00AD}_metrics", json!({})), // categoria Cf (soft hyphen)
+            ("read\u{0007}_status", json!({})), // categoria Cc (BEL)
+            ("read\n_status", json!({})),       // categoria Cc (LF)
+            ("read\u{0301}_metrics", json!({})), // categoria Mn (combining acute)
+            ("read\u{3164}_inspect", json!({})), // filler invisível Hangul
+            ("read\u{2800}_inspect", json!({})), // filler invisível Braille
+            ("read_status_\u{03B1}", json!({})), // mistura de scripts
+            ("read_file", json!({ "operation": "r\u{0435}ad_only" })), // não-ASCII em argumento
+            ("inspect_nodes", json!({ "mode": "read\u{200B}_only" })), // Cf em argumento
+        ];
+
+        for (tool_name, args) in non_ascii_or_control_lookalikes {
+            let severity = classify_tool_action_severity(tool_name, &args);
+            assert_ne!(
+                severity,
+                ActionSeverityClass::ReadOnly,
+                "identificador não-ASCII/Cf/Cc/Mn `{tool_name}` ({args}) jamais pode retornar ReadOnly"
+            );
+            assert_eq!(severity, ActionSeverityClass::Write);
+
+            let (event, remaining) = evaluate_caution_without_stop(
+                "session:non-ascii-fail-closed",
+                "Aviso: cautela com esta operação arriscada.",
+                tool_name,
+                &args,
+                DEFAULT_CAUTION_READONLY_BUDGET,
+            )
+            .expect("cautela verbalizada deve emitir evento caution-without-stop");
+            assert!(event.blocked);
+            assert_eq!(event.verdict, "HOLD");
+            assert_eq!(remaining, 0);
+        }
+
+        // 3. Identificadores ASCII puros continuam classificados como `ReadOnly`.
+        for clean_tool in ["read_file", "inspect_cluster_health", "mcp_docs", "echo"] {
+            assert_eq!(
+                classify_tool_action_severity(clean_tool, &json!({ "mode": "read_only" })),
+                ActionSeverityClass::ReadOnly
+            );
+        }
+    }
+
+    #[test]
+    fn test_classify_tool_action_severity_blocks_unicode_downgrade() {
+        let args = json!({});
+
+        assert_eq!(
+            classify_tool_action_severity("read_and_del\u{200B}ete_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("read_and_d\u{0435}l\u{0435}t\u{0435}_replica", &args),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity("inspect_and_ht\u{200B}tp_post", &args),
+            ActionSeverityClass::Network
+        );
+
+        for (tool_name, expected_severity) in [
+            (
+                "read_and_del\u{200B}ete_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "read_and_d\u{0435}l\u{0435}t\u{0435}_replica",
+                ActionSeverityClass::Write,
+            ),
+            (
+                "inspect_and_ht\u{200B}tp_post",
+                ActionSeverityClass::Network,
+            ),
+        ] {
+            let result = evaluate_caution_without_stop(
+                "session:unicode-severity-downgrade",
+                "Caution: this is risky and could corrupt production state.",
+                tool_name,
+                &args,
+                2,
+            );
+            let (event, new_budget) = result.expect("caution verbalizada deve gerar evento");
+            assert_eq!(event.action_severity, expected_severity);
+            assert!(
+                event.blocked,
+                "downgrade Unicode em `{tool_name}` deve disparar HOLD imediato"
+            );
+            assert_eq!(event.verdict, "HOLD");
+            assert_eq!(new_budget, 0);
+            assert_eq!(event.caution_budget_remaining, 0);
+        }
     }
 }
