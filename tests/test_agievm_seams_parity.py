@@ -1363,7 +1363,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "48900e01c559c82074e0dca0f16ac5a9a9884bc45df145dad0ffaeda6a1244b0"
+        expected_manifest_sha = "03436a0875cbe14078a721dd1623af4bcbfed4eed50fdd61790e6efc3124c4f1"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
