@@ -6,6 +6,7 @@ use arkhe_federation_proto::{
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::env;
 use std::fmt;
 use std::net::SocketAddr;
@@ -204,6 +205,93 @@ pub fn load_verifying_key_env(var: &str) -> Result<VerifyingKey, String> {
     })?;
     VerifyingKey::from_bytes(&arr)
         .map_err(|e| format!("FAIL_CLOSED: {var} chave pública inválida: {e}"))
+}
+
+/// Carrega e valida a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
+/// a partir de `ARKHE_TRUSTED_VERIFIER_KEYS_HEX` (separadas por vírgula) em modo fail-closed.
+///
+/// Rejeita ausência, valores vazios, entradas malformadas, chaves duplicadas e qualquer lista
+/// que não inclua a própria chave pública (`self_verifying_key`) deste verificador.
+pub fn load_trusted_verifier_keys_from_env(
+    self_verifying_key: &VerifyingKey,
+) -> Result<Vec<VerifyingKey>, String> {
+    const VAR: &str = "ARKHE_TRUSTED_VERIFIER_KEYS_HEX";
+    let raw = match env::var(VAR) {
+        Ok(v) => v,
+        Err(env::VarError::NotPresent) => {
+            return Err(format!("FAIL_CLOSED: {VAR} é obrigatório"));
+        }
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err(format!("FAIL_CLOSED: {VAR} contém UTF-8 inválido"));
+        }
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("FAIL_CLOSED: {VAR} não pode ser vazio"));
+    }
+
+    let mut seen: BTreeSet<[u8; 32]> = BTreeSet::new();
+    let mut keys = Vec::new();
+    for entry in trimmed.split(',') {
+        let hex_key = entry.trim();
+        if hex_key.is_empty() {
+            return Err(format!(
+                "FAIL_CLOSED: {VAR} contém entrada vazia na lista de chaves"
+            ));
+        }
+        let bytes =
+            hex::decode(hex_key).map_err(|e| format!("FAIL_CLOSED: {VAR} hex inválido: {e}"))?;
+        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
+            format!("FAIL_CLOSED: {VAR} deve conter chaves de exatamente 32 bytes (64 hex chars)")
+        })?;
+        let vk = VerifyingKey::from_bytes(&arr)
+            .map_err(|e| format!("FAIL_CLOSED: {VAR} chave pública Ed25519 inválida: {e}"))?;
+        if !seen.insert(arr) {
+            return Err(format!("FAIL_CLOSED: {VAR} contém chave pública duplicada"));
+        }
+        keys.push(vk);
+    }
+
+    if !seen.contains(&self_verifying_key.to_bytes()) {
+        return Err(format!(
+            "FAIL_CLOSED: {VAR} deve incluir a própria chave pública do verificador"
+        ));
+    }
+
+    Ok(keys)
+}
+
+/// Carrega e valida o limiar mínimo de quórum `k` (`ARKHE_VERIFIER_QUORUM_K >= 1`)
+/// em modo fail-closed, garantindo `1 <= k <= trusted_verifiers_len`.
+pub fn load_verifier_quorum_k_from_env(trusted_verifiers_len: usize) -> Result<u32, String> {
+    const VAR: &str = "ARKHE_VERIFIER_QUORUM_K";
+    if trusted_verifiers_len == 0 {
+        return Err("FAIL_CLOSED: allowlist de verificadores confiáveis não pode ser vazia".into());
+    }
+    let k = match env::var(VAR) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(format!("FAIL_CLOSED: {VAR} não pode ser vazio"));
+            }
+            trimmed
+                .parse::<u32>()
+                .map_err(|e| format!("FAIL_CLOSED: {VAR} inválido '{raw}': {e}"))?
+        }
+        Err(env::VarError::NotPresent) => 1,
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err(format!("FAIL_CLOSED: {VAR} contém UTF-8 inválido"));
+        }
+    };
+    if k < 1 {
+        return Err(format!("FAIL_CLOSED: {VAR} deve ser >= 1, recebido {k}"));
+    }
+    if (k as usize) > trusted_verifiers_len {
+        return Err(format!(
+            "FAIL_CLOSED: {VAR} ({k}) excede a quantidade de verificadores confiáveis ({trusted_verifiers_len})"
+        ));
+    }
+    Ok(k)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -566,5 +654,114 @@ mod tests {
         assert!(err_synth.contains("rustc-pkg-0.1.0"));
 
         clear_trusted_workloads_env();
+    }
+
+    static VERIFIER_QUORUM_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn clear_verifier_quorum_env() {
+        env::remove_var("ARKHE_TRUSTED_VERIFIER_KEYS_HEX");
+        env::remove_var("ARKHE_VERIFIER_QUORUM_K");
+    }
+
+    #[test]
+    fn load_trusted_verifier_keys_from_env_enforces_fail_closed_and_self_key() {
+        let _guard = VERIFIER_QUORUM_ENV_LOCK
+            .lock()
+            .expect("verifier quorum env lock");
+        clear_verifier_quorum_env();
+
+        let self_vk = SigningKey::from_bytes(&[10u8; 32]).verifying_key();
+        let peer_vk = SigningKey::from_bytes(&[11u8; 32]).verifying_key();
+        let self_hex = hex::encode(self_vk.to_bytes());
+        let peer_hex = hex::encode(peer_vk.to_bytes());
+
+        // Ausente
+        assert!(load_trusted_verifier_keys_from_env(&self_vk)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Vazio
+        env::set_var("ARKHE_TRUSTED_VERIFIER_KEYS_HEX", "   ");
+        assert!(load_trusted_verifier_keys_from_env(&self_vk)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Sem a própria chave
+        env::set_var("ARKHE_TRUSTED_VERIFIER_KEYS_HEX", &peer_hex);
+        let err_missing_self = load_trusted_verifier_keys_from_env(&self_vk).unwrap_err();
+        assert!(err_missing_self.contains("FAIL_CLOSED:"));
+
+        // Duplicada
+        env::set_var(
+            "ARKHE_TRUSTED_VERIFIER_KEYS_HEX",
+            format!("{self_hex},{self_hex}"),
+        );
+        assert!(load_trusted_verifier_keys_from_env(&self_vk)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Entrada vazia no meio
+        env::set_var(
+            "ARKHE_TRUSTED_VERIFIER_KEYS_HEX",
+            format!("{self_hex},,{peer_hex}"),
+        );
+        assert!(load_trusted_verifier_keys_from_env(&self_vk)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Válida com própria chave + peer
+        env::set_var(
+            "ARKHE_TRUSTED_VERIFIER_KEYS_HEX",
+            format!(" {self_hex} , {peer_hex} "),
+        );
+        let loaded =
+            load_trusted_verifier_keys_from_env(&self_vk).expect("lista válida deve carregar");
+        assert_eq!(loaded, vec![self_vk, peer_vk]);
+
+        clear_verifier_quorum_env();
+    }
+
+    #[test]
+    fn load_verifier_quorum_k_from_env_enforces_bounds_fail_closed() {
+        let _guard = VERIFIER_QUORUM_ENV_LOCK
+            .lock()
+            .expect("verifier quorum env lock");
+        clear_verifier_quorum_env();
+
+        // Allowlist vazia falha fechado
+        assert!(load_verifier_quorum_k_from_env(0)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Ausente usa default seguro 1
+        assert_eq!(load_verifier_quorum_k_from_env(2).unwrap(), 1);
+
+        // Zero falha fechado
+        env::set_var("ARKHE_VERIFIER_QUORUM_K", "0");
+        assert!(load_verifier_quorum_k_from_env(2)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Acima de n falha fechado
+        env::set_var("ARKHE_VERIFIER_QUORUM_K", "3");
+        assert!(load_verifier_quorum_k_from_env(2)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Vazio e malformado falham fechado
+        env::set_var("ARKHE_VERIFIER_QUORUM_K", "  ");
+        assert!(load_verifier_quorum_k_from_env(2)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+        env::set_var("ARKHE_VERIFIER_QUORUM_K", "dois");
+        assert!(load_verifier_quorum_k_from_env(2)
+            .unwrap_err()
+            .contains("FAIL_CLOSED:"));
+
+        // Válido dentro do intervalo
+        env::set_var("ARKHE_VERIFIER_QUORUM_K", "2");
+        assert_eq!(load_verifier_quorum_k_from_env(2).unwrap(), 2);
+
+        clear_verifier_quorum_env();
     }
 }

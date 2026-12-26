@@ -2779,3 +2779,254 @@ async fn mtls_evidence_anchor_rejects_untrusted_or_synthetic_attestation_workloa
         .into_inner();
     verify_anchor_response(&resp, &anc_key.verifying_key()).unwrap();
 }
+
+#[tokio::test]
+async fn commit_verdict_rejects_untrusted_verifier_votes_and_client_downgraded_quorum_fail_closed()
+{
+    use arkhe_federation_proto::{sign_prepare_vote, PrepareVote, REQUIRED_LEAN_KERNEL_MODE};
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[90u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[91u8; 32]);
+    let ver_key_1 = SigningKey::from_bytes(&[92u8; 32]);
+    let ver_key_2 = SigningKey::from_bytes(&[93u8; 32]);
+    let untrusted_verifier_key = SigningKey::from_bytes(&[94u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-runtime:prod-enclave-v2".into(),
+        binary_sha256: vec![0x51; 32],
+        trusted_base_manifest_digest: vec![0x62; 32],
+        compiler_version: "rustc 1.85.0".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key_1.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_verifiers(vec![ver_key_1.verifying_key(), ver_key_2.verifying_key()])
+    .with_required_quorum(2)
+    .with_trusted_workloads(vec![trusted_workload.clone()])
+    .with_enforce_lean4_ffi_kernel_mode(true);
+    assert_eq!(ver_svc.required_quorum(), 2);
+    assert_eq!(ver_svc.trusted_verifiers().len(), 2);
+    assert!(ver_svc.enforce_lean4_ffi_kernel_mode());
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_300,
+        prompt: "Verify canonical commit certificate enforcement.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    // Prepara a rodada 1 no verificador para que a rejeição venha estritamente do verificador canônico.
+    let prepared_vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote deve ser retornado");
+    let vote_clock = prepared_vote.logical_clock.clone().unwrap();
+    let commit_clock = advance_logical_clock(Some(&vote_clock), Some(&coordinator_clock), "commit");
+
+    let build_vote = |signer: &SigningKey, kernel_mode: &str| {
+        let mut vote = PrepareVote {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            verdict_code: AgiVerdictCode::Ok as i32,
+            approved: true,
+            kernel_scale: 1_000_000,
+            kernel_mode: kernel_mode.to_string(),
+            reason: "OK".to_string(),
+            logical_clock: Some(vote_clock.clone()),
+            canonical_digest: vec![],
+            signer_public_key: vec![],
+            signature: vec![],
+        };
+        sign_prepare_vote(&mut vote, signer);
+        vote
+    };
+
+    let vote_trusted_1 = build_vote(&ver_key_1, REQUIRED_LEAN_KERNEL_MODE);
+    let vote_trusted_2 = build_vote(&ver_key_2, REQUIRED_LEAN_KERNEL_MODE);
+    let vote_untrusted = build_vote(&untrusted_verifier_key, REQUIRED_LEAN_KERNEL_MODE);
+    let vote_non_ffi_2 = build_vote(&ver_key_2, "lean4-constitutional-evaluator");
+
+    let build_cert = |quorum_threshold: u32, votes: Vec<PrepareVote>| {
+        let mut cert = CommitCertificate {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            quorum_threshold,
+            total_verifiers: 2,
+            commit_clock: Some(commit_clock.clone()),
+            votes,
+            canonical_digest: vec![],
+            workload_identity: Some(trusted_workload.clone()),
+        };
+        cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+        cert
+    };
+
+    // (a) PrepareVote assinado por chave Ed25519 válida porém fora de trusted_verifiers deve falhar fechado.
+    let err_untrusted = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(2, vec![vote_trusted_1.clone(), vote_untrusted])),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_untrusted.code(), tonic::Code::PermissionDenied);
+    assert!(
+        err_untrusted.message().contains("FAIL_CLOSED:")
+            && err_untrusted.message().contains("untrusted signer"),
+        "voto de verificador fora de trusted_verifiers deve ser rejeitado, obtido: {}",
+        err_untrusted.message()
+    );
+
+    // (b) CommitCertificate com quorum_threshold=1 abaixo de required_quorum=2 deve falhar fechado.
+    let err_downgraded_quorum = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(1, vec![vote_trusted_1.clone()])),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err_downgraded_quorum.code(),
+        tonic::Code::FailedPrecondition
+    );
+    assert!(
+        err_downgraded_quorum.message().contains("FAIL_CLOSED:")
+            && err_downgraded_quorum
+                .message()
+                .contains("insufficient quorum"),
+        "quorum rebaixado pelo cliente deve ser rejeitado, obtido: {}",
+        err_downgraded_quorum.message()
+    );
+
+    // (c) PrepareVote com kernel_mode != "lean4-ffi" em modo de produção deve falhar fechado.
+    let err_non_ffi = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(2, vec![prepared_vote, vote_non_ffi_2])),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_non_ffi.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err_non_ffi.message().contains("FAIL_CLOSED:")
+            && err_non_ffi.message().contains(REQUIRED_LEAN_KERNEL_MODE),
+        "kernel_mode diferente de lean4-ffi deve ser rejeitado, obtido: {}",
+        err_non_ffi.message()
+    );
+
+    // Controle positivo: 2 votos confiáveis com kernel_mode == "lean4-ffi" e quórum 2 devem ser aceitos.
+    let ok_resp = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(2, vec![vote_trusted_1, vote_trusted_2])),
+        })
+        .await
+        .expect("CommitCertificate canônico com 2 verificadores confiáveis deve ser aceito")
+        .into_inner();
+    let verdict = ok_resp
+        .verdict
+        .expect("FormalVerdict deve ser retornado no controle positivo");
+    verify_verdict(&verdict, &ver_key_1.verifying_key()).unwrap();
+    assert!(verdict.approved);
+    assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+}
