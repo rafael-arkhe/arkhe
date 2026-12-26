@@ -9,10 +9,11 @@
 //! [`MissionSafetyKernel::enforce_coma`] always records the failing cycle
 //! before forcing `Coma`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arkhe_recurrency::ArousalRegime;
 use axum::{
@@ -33,6 +34,156 @@ use crate::perception::Perception;
 const DEFAULT_WEBHOOK_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default total request timeout for outbound iGuard webhook requests.
 const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum number of cached `reqwest::Client` instances per `MissionSafetyKernel`.
+const WEBHOOK_CLIENT_CACHE_CAPACITY: usize = 16;
+/// Time-to-live for cached `reqwest::Client` instances.
+const WEBHOOK_CLIENT_CACHE_TTL: Duration = Duration::from_secs(60);
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ClientKey {
+    host: Option<String>,
+    pinned_addrs: Vec<SocketAddr>,
+    connect_timeout: Duration,
+    request_timeout: Duration,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl ClientKey {
+    fn new(
+        pinned_dns: Option<(String, Vec<SocketAddr>)>,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Self {
+        let (host, pinned_addrs) = match pinned_dns {
+            Some((host, mut addrs)) => {
+                addrs.sort_unstable();
+                addrs.dedup();
+                (Some(host), addrs)
+            }
+            None => (None, Vec::new()),
+        };
+        Self {
+            host,
+            pinned_addrs,
+            connect_timeout,
+            request_timeout,
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct WebhookClientCache {
+    entries: Mutex<HashMap<ClientKey, (Instant, reqwest::Client)>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl WebhookClientCache {
+    fn new() -> Self {
+        Self::with_limits(WEBHOOK_CLIENT_CACHE_CAPACITY, WEBHOOK_CLIENT_CACHE_TTL)
+    }
+
+    fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::with_capacity(max_entries)),
+            max_entries,
+            ttl,
+        }
+    }
+
+    fn get_or_try_insert<F>(
+        &self,
+        key: ClientKey,
+        build: F,
+    ) -> Result<reqwest::Client, RecurrencyError>
+    where
+        F: FnOnce(&ClientKey) -> Result<reqwest::Client, RecurrencyError>,
+    {
+        self.get_or_try_insert_at(key, Instant::now(), build)
+    }
+
+    fn get_or_try_insert_at<F>(
+        &self,
+        key: ClientKey,
+        now: Instant,
+        build: F,
+    ) -> Result<reqwest::Client, RecurrencyError>
+    where
+        F: FnOnce(&ClientKey) -> Result<reqwest::Client, RecurrencyError>,
+    {
+        {
+            let mut guard = self.lock_entries();
+            if let Some((inserted_at, client)) = guard.get(&key) {
+                if now.saturating_duration_since(*inserted_at) < self.ttl {
+                    return Ok(client.clone());
+                }
+                guard.remove(&key);
+            }
+        }
+
+        let client = build(&key)?;
+
+        let mut guard = self.lock_entries();
+        guard.retain(|_, (inserted_at, _)| now.saturating_duration_since(*inserted_at) < self.ttl);
+
+        if let Some((_, existing)) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+
+        if self.max_entries == 0 {
+            return Ok(client);
+        }
+
+        while guard.len() >= self.max_entries {
+            let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, (inserted_at, _))| *inserted_at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            guard.remove(&oldest_key);
+        }
+
+        guard.insert(key, (now, client.clone()));
+        Ok(client)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lock_entries().len()
+    }
+
+    fn lock_entries(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<ClientKey, (Instant, reqwest::Client)>> {
+        match self.entries.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
+                poisoned.into_inner()
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn build_webhook_client(key: &ClientKey) -> Result<reqwest::Client, RecurrencyError> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(key.connect_timeout)
+        .timeout(key.request_timeout);
+
+    if let Some(host) = &key.host {
+        builder = builder.resolve_to_addrs(host, &key.pinned_addrs);
+    }
+
+    builder
+        .build()
+        .map_err(|e| RecurrencyError::Transport(e.to_string()))
+}
 
 /// Configuration for iGuard webhook authentication and outbound SSRF protection.
 ///
@@ -791,5 +942,220 @@ mod tests {
         assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
 
         handle.abort();
+    }
+
+    #[test]
+    fn webhook_client_cache_reuses_client_on_hit_and_misses_on_key_change() {
+        let cache = WebhookClientCache::new();
+        let t0 = Instant::now();
+        let mut builds = 0usize;
+
+        let addr_a: SocketAddr = "93.184.216.34:443".parse().unwrap();
+        let addr_b: SocketAddr = "93.184.216.35:443".parse().unwrap();
+        let key1 = ClientKey::new(
+            Some(("hooks.example.com".into(), vec![addr_a, addr_b])),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        // Same address set in different order must normalize to the same key.
+        let key1_reordered = ClientKey::new(
+            Some(("hooks.example.com".into(), vec![addr_b, addr_a])),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+
+        let _ = cache
+            .get_or_try_insert_at(key1.clone(), t0, |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("initial build");
+        assert_eq!(builds, 1);
+        assert_eq!(cache.len(), 1);
+
+        let _ = cache
+            .get_or_try_insert_at(key1_reordered, t0 + Duration::from_secs(10), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("cache hit");
+        assert_eq!(builds, 1, "cache hit must not rebuild reqwest::Client");
+        assert_eq!(cache.len(), 1);
+
+        // Different timeout must miss and build a distinct client.
+        let key_different_timeout = ClientKey::new(
+            Some(("hooks.example.com".into(), vec![addr_a, addr_b])),
+            Duration::from_secs(2),
+            Duration::from_secs(5),
+        );
+        let _ = cache
+            .get_or_try_insert_at(key_different_timeout, t0 + Duration::from_secs(11), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("timeout miss build");
+        assert_eq!(builds, 2);
+        assert_eq!(cache.len(), 2);
+
+        // Different pinned addresses must miss and build a distinct client.
+        let key_different_addrs = ClientKey::new(
+            Some(("hooks.example.com".into(), vec![addr_a])),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let _ = cache
+            .get_or_try_insert_at(key_different_addrs, t0 + Duration::from_secs(12), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("addrs miss build");
+        assert_eq!(builds, 3);
+        assert_eq!(cache.len(), 3);
+
+        // Exercise default Instant::now() entry point as well.
+        let live_cache = WebhookClientCache::new();
+        let mut live_builds = 0usize;
+        let live_key = ClientKey::new(None, Duration::from_secs(5), Duration::from_secs(5));
+        let _ = live_cache
+            .get_or_try_insert(live_key.clone(), |k| {
+                live_builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("live initial build");
+        let _ = live_cache
+            .get_or_try_insert(live_key, |k| {
+                live_builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("live cache hit");
+        assert_eq!(live_builds, 1);
+    }
+
+    #[test]
+    fn webhook_client_cache_evicts_oldest_when_bounded_capacity_reached() {
+        let cache = WebhookClientCache::new();
+        let t0 = Instant::now();
+        let mut builds = 0usize;
+
+        for i in 0..WEBHOOK_CLIENT_CACHE_CAPACITY {
+            let key = ClientKey::new(
+                Some((
+                    format!("host-{i}.example.com"),
+                    vec![SocketAddr::from(([93, 184, 216, i as u8], 443))],
+                )),
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+            );
+            let _ = cache
+                .get_or_try_insert_at(key, t0 + Duration::from_millis(i as u64), |k| {
+                    builds += 1;
+                    build_webhook_client(k)
+                })
+                .expect("insert within capacity");
+        }
+        assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
+        assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY);
+
+        // Inserting one more entry must evict the oldest (host-0) and stay bounded at 16.
+        let overflow_key = ClientKey::new(
+            Some((
+                "host-overflow.example.com".into(),
+                vec![SocketAddr::from(([93, 184, 216, 99], 443))],
+            )),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let _ = cache
+            .get_or_try_insert_at(overflow_key, t0 + Duration::from_millis(100), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("overflow insert");
+        assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
+        assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 1);
+
+        // host-1 (not oldest) must still be cached.
+        let host1_key = ClientKey::new(
+            Some((
+                "host-1.example.com".into(),
+                vec![SocketAddr::from(([93, 184, 216, 1], 443))],
+            )),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let _ = cache
+            .get_or_try_insert_at(host1_key, t0 + Duration::from_millis(101), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("host-1 hit");
+        assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 1);
+
+        // host-0 (oldest) was evicted, so requesting it again must rebuild.
+        let host0_key = ClientKey::new(
+            Some((
+                "host-0.example.com".into(),
+                vec![SocketAddr::from(([93, 184, 216, 0], 443))],
+            )),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let _ = cache
+            .get_or_try_insert_at(host0_key, t0 + Duration::from_millis(102), |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("host-0 rebuild after eviction");
+        assert_eq!(builds, WEBHOOK_CLIENT_CACHE_CAPACITY + 2);
+        assert_eq!(cache.len(), WEBHOOK_CLIENT_CACHE_CAPACITY);
+    }
+
+    #[test]
+    fn webhook_client_cache_expires_entries_after_ttl() {
+        let cache = WebhookClientCache::new();
+        let t0 = Instant::now();
+        let mut builds = 0usize;
+        let key = ClientKey::new(None, Duration::from_secs(5), Duration::from_secs(5));
+
+        let _ = cache
+            .get_or_try_insert_at(key.clone(), t0, |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("initial insert");
+        assert_eq!(builds, 1);
+
+        // Still fresh just before 60s TTL.
+        let _ = cache
+            .get_or_try_insert_at(
+                key.clone(),
+                t0 + WEBHOOK_CLIENT_CACHE_TTL - Duration::from_secs(1),
+                |k| {
+                    builds += 1;
+                    build_webhook_client(k)
+                },
+            )
+            .expect("hit before ttl");
+        assert_eq!(builds, 1);
+
+        // Expired at TTL boundary: must rebuild.
+        let _ = cache
+            .get_or_try_insert_at(key.clone(), t0 + WEBHOOK_CLIENT_CACHE_TTL, |k| {
+                builds += 1;
+                build_webhook_client(k)
+            })
+            .expect("rebuild after ttl");
+        assert_eq!(builds, 2);
+        assert_eq!(cache.len(), 1);
+
+        // Build errors must not poison or populate the cache.
+        let err_key = ClientKey::new(None, Duration::from_secs(1), Duration::from_secs(1));
+        let err = cache
+            .get_or_try_insert_at(err_key, t0 + WEBHOOK_CLIENT_CACHE_TTL, |_| {
+                Err(RecurrencyError::Transport("simulated build error".into()))
+            })
+            .expect_err("build failure must propagate");
+        assert!(matches!(err, RecurrencyError::Transport(_)));
+        assert_eq!(cache.len(), 1);
     }
 }
