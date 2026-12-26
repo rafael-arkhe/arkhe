@@ -24,6 +24,7 @@ async function flushMicrotasks(): Promise<void> {
 describe('DigestField', () => {
   afterEach(() => {
     cleanupAll();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -64,14 +65,16 @@ describe('DigestField', () => {
     expect(results.violations).toEqual([]);
   });
 
-  it('announces copy confirmation politely without shifting focus only when clipboard succeeds', async () => {
+  it('announces copy confirmation politely without shifting focus and resets copyStatus to idle after COPY_FEEDBACK_MS', async () => {
+    vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     });
-    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
     const onCopied = vi.fn();
+    const onCopyError = vi.fn();
 
     const { container } = render(
       <LocaleProvider defaultLocale="pt-BR">
@@ -88,16 +91,20 @@ describe('DigestField', () => {
             valueTestId="bar-digest"
             copyButtonTestId="bar-copy"
             onCopied={onCopied}
+            onCopyError={onCopyError}
           />
         </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
+    const root = container.querySelector('[data-slot="digest-field"]');
     const copyBtn = container.querySelector<HTMLButtonElement>('[data-testid="bar-copy"]');
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     expect(container.querySelector('[data-testid="bar-digest"]')?.textContent).toBe(
       `sha256:${SAMPLE_HEX}`,
     );
+    expect(root?.getAttribute('data-copy-status')).toBe('idle');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
 
     copyBtn?.focus();
     expect(document.activeElement).toBe(copyBtn);
@@ -105,22 +112,33 @@ describe('DigestField', () => {
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
-    expect(copySafeSpy).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
+    expect(copyResultSpy).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
     expect(writeText).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
     expect(onCopied).toHaveBeenCalledWith(`sha256:${SAMPLE_HEX}`);
+    expect(onCopyError).not.toHaveBeenCalled();
+    expect(root?.getAttribute('data-copy-status')).toBe('copied');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('copied');
     expect(polite?.textContent).toBe(PT_BR.app.ggufForm.copyDigestAnnouncement);
     expect(copyBtn?.textContent).toContain(PT_BR.app.ggufWorkbench.copiedDigestButton);
     expect(document.activeElement).toBe(copyBtn);
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(root?.getAttribute('data-copy-status')).toBe('idle');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
   });
 
-  it('announces copy failure assertively without marking copied or shifting focus when clipboard write fails', async () => {
+  it('transitions to error state, invokes onCopyError("rejected"), announces assertively, and resets after COPY_FEEDBACK_MS when clipboard write rejects', async () => {
+    vi.useFakeTimers();
     const writeText = vi.fn().mockRejectedValue(new Error('Clipboard blocked'));
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     });
-    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
     const onCopied = vi.fn();
+    const onCopyError = vi.fn();
 
     const { container } = render(
       <LocaleProvider defaultLocale="en">
@@ -131,14 +149,19 @@ describe('DigestField', () => {
             layout="compact"
             copyButtonTestId="compact-copy"
             onCopied={onCopied}
+            onCopyError={onCopyError}
           />
         </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
+    const root = container.querySelector('[data-slot="digest-field"]');
     const copyBtn = container.querySelector<HTMLButtonElement>('[data-testid="compact-copy"]');
-    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     const assertive = container.querySelector('[data-slot="live-announcer-assertive"]');
+    const expectedError = EN.app.ovb.copyErrorAnnouncement('Policy Digest');
+
+    expect(root?.getAttribute('data-copy-status')).toBe('idle');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
 
     copyBtn?.focus();
     expect(document.activeElement).toBe(copyBtn);
@@ -146,22 +169,34 @@ describe('DigestField', () => {
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
-    expect(copySafeSpy).toHaveBeenCalledWith(SAMPLE_HEX);
+    expect(copyResultSpy).toHaveBeenCalledWith(SAMPLE_HEX);
     expect(writeText).toHaveBeenCalledWith(SAMPLE_HEX);
     expect(onCopied).not.toHaveBeenCalled();
-    expect(polite?.textContent).toBe('');
-    expect(assertive?.textContent).toBe(EN.app.ovb.copyErrorAnnouncement('Policy Digest'));
-    expect(copyBtn?.getAttribute('title')).toBe(EN.app.ovb.copyDigestAriaLabel('Policy Digest'));
+    expect(onCopyError).toHaveBeenCalledWith('rejected');
+    expect(root?.getAttribute('data-copy-status')).toBe('error');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('error');
+    expect(assertive?.textContent).toBe(expectedError);
+    expect(copyBtn?.getAttribute('title')).toBe(expectedError);
     expect(document.activeElement).toBe(copyBtn);
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(root?.getAttribute('data-copy-status')).toBe('idle');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('idle');
+    expect(copyBtn?.getAttribute('title')).toBe(EN.app.ovb.copyDigestAriaLabel('Policy Digest'));
   });
 
-  it('delegates to copyToClipboardSafe and announces custom errorAnnouncement assertively when navigator.clipboard is unavailable', async () => {
+  it('transitions to error state, invokes onCopyError("unavailable"), and shows bar failure label when navigator.clipboard is unavailable', async () => {
+    vi.useFakeTimers();
     Object.defineProperty(navigator, 'clipboard', {
       value: undefined,
       configurable: true,
     });
-    const copySafeSpy = vi.spyOn(browserIo, 'copyToClipboardSafe');
+    const copyResultSpy = vi.spyOn(browserIo, 'copyToClipboardResult');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
     const onCopied = vi.fn();
+    const onCopyError = vi.fn();
     const customError = 'Custom copy failure message';
 
     const { container } = render(
@@ -170,32 +205,44 @@ describe('DigestField', () => {
           <DigestField
             value={SAMPLE_HEX}
             label="Policy Digest"
-            layout="compact"
+            layout="bar"
             errorAnnouncement={customError}
-            copyButtonTestId="compact-copy-unavailable"
+            copyButtonTestId="bar-copy-unavailable"
             onCopied={onCopied}
+            onCopyError={onCopyError}
           />
         </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
+    const root = container.querySelector('[data-slot="digest-field"]');
     const copyBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="compact-copy-unavailable"]',
+      '[data-testid="bar-copy-unavailable"]',
     );
-    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     const assertive = container.querySelector('[data-slot="live-announcer-assertive"]');
 
     copyBtn?.focus();
     click(copyBtn as HTMLButtonElement);
     await flushMicrotasks();
 
-    expect(copySafeSpy).toHaveBeenCalledWith(SAMPLE_HEX);
-    await expect(copySafeSpy.mock.results[0]?.value).resolves.toBe(false);
+    expect(copyResultSpy).toHaveBeenCalledWith(SAMPLE_HEX);
+    await expect(copyResultSpy.mock.results[0]?.value).resolves.toMatchObject({
+      ok: false,
+      reason: 'unavailable',
+    });
     expect(onCopied).not.toHaveBeenCalled();
-    expect(polite?.textContent).toBe('');
+    expect(onCopyError).toHaveBeenCalledWith('unavailable');
+    expect(root?.getAttribute('data-copy-status')).toBe('error');
+    expect(copyBtn?.getAttribute('data-copy-status')).toBe('error');
     expect(assertive?.textContent).toBe(customError);
-    expect(copyBtn?.getAttribute('title')).toBe(EN.app.ovb.copyDigestAriaLabel('Policy Digest'));
+    expect(copyBtn?.textContent).toContain(customError);
     expect(document.activeElement).toBe(copyBtn);
+
+    cleanupAll();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
   });
 
   it('renders placeholder without action buttons when value is empty or null', () => {

@@ -51,6 +51,8 @@ export interface DigestFieldProps {
   className?: string;
   /** Optional callback invoked only after the clipboard write succeeds. */
   onCopied?: (copiedText: string) => void;
+  /** Optional callback invoked when the clipboard write fails or the API is unavailable. */
+  onCopyError?: (reason: 'unavailable' | 'rejected') => void;
 }
 
 const COPY_FEEDBACK_MS = 1500;
