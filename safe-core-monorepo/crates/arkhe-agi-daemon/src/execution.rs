@@ -9,10 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
-use arkhe_agi::{ExecutorDualTeeAttestation, ModelExecutionOrigin, Tool, ToolRegistry};
+use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
 use arkhe_core::SafetyVerdict;
 use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
-use arkhe_inference::ToolCall;
+use arkhe_inference::{
+    AllowedInterface, AttestedEvidentiaryAnchoring, OpenWeightBundleSpec, ToolCall,
+};
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -315,36 +317,60 @@ fn is_valid_non_zero_blake3_hex(digest: &str) -> bool {
         && digest.bytes().any(|b| b != b'0')
 }
 
-/// Deriva [`ModelExecutionOrigin`] a partir da evidência canônica verificada e do
-/// [`VerifiedReceipt`] assinado pelo enclave TEE.
+/// Constrói [`ModelExecutionOrigin`] selado diretamente a partir do
+/// [`CanonicalIntentEvidence`] e [`VerifiedReceipt`] já validados na Camada 5,
+/// exigindo validação explícita de [`AttestedEvidentiaryAnchoring`] via
+/// [`VerifiedTeeReceipt::verify_anchoring`].
 ///
-/// Plataformas simuladas (`TeePlatform::Simulated`) nunca recebem atestação dual-TEE
-/// verificada e resultam em [`ModelExecutionOrigin::open_weight_unattested`], fazendo
-/// o [`ToolRegistry`] em modo fail-closed bloquear ferramentas
-/// `AgencyThreshold::InfrastructuralExecutable`.
-fn derive_model_execution_origin(
+/// Plataformas simuladas (`TeePlatform::Simulated`) nunca recebem recibo TEE
+/// verificado e resultam em [`ModelExecutionOrigin::open_weight_unattested`],
+/// fazendo o [`ToolRegistry`] bloquear ferramentas
+/// `AgencyThreshold::InfrastructuralExecutable` fail-closed.
+fn build_verified_execution_origin(
     attested: &CanonicalIntentEvidence,
     receipt: &VerifiedReceipt,
-) -> ModelExecutionOrigin {
+) -> Result<ModelExecutionOrigin, DaemonError> {
     if matches!(
         receipt.checkpoint.attestation.platform,
         TeePlatform::Simulated
     ) {
-        return ModelExecutionOrigin::open_weight_unattested(attested.model_id.clone());
+        return Ok(ModelExecutionOrigin::open_weight_unattested(
+            attested.model_id.clone(),
+        ));
     }
-    ModelExecutionOrigin::open_weight_with_tee(
-        attested.model_id.clone(),
-        ExecutorDualTeeAttestation {
-            mtace_root_id: attested.tee_quote_digest.clone(),
-            h4_enclave_measurement: attested.tee_measurement_hex.clone(),
-            fs_enclave_measurement: receipt
-                .checkpoint
-                .attestation
-                .enclave_measurement_hex
-                .clone(),
-            dual_tee_verified: true,
-        },
+    let tee_quote = match receipt.checkpoint.attestation.platform {
+        TeePlatform::IntelTdx => format!("TDX:{}", attested.tee_quote_digest),
+        TeePlatform::AwsNitroEnclave | TeePlatform::HsmKms => {
+            format!("0x{}", attested.tee_quote_digest)
+        }
+        TeePlatform::Simulated => unreachable!("tratado acima como open_weight_unattested"),
+    };
+    let normalized_integrity_hash = attested.integrity_hash.to_ascii_lowercase();
+    let anchoring = AttestedEvidentiaryAnchoring {
+        tee_quote,
+        weights_integrity_hash: normalized_integrity_hash.clone(),
+        evidence_digest: hex::encode(receipt.record.hash),
+    };
+    let bundle = OpenWeightBundleSpec {
+        provenance: format!("arkhe-bundle:{}", attested.open_weight_bundle_hash),
+        integrity_hash: normalized_integrity_hash,
+        allowed_interface: AllowedInterface::ExecutableWithTee,
+    };
+    let verified_tee = VerifiedTeeReceipt::verify_anchoring(
+        &anchoring,
+        &bundle,
+        &attested.tee_measurement_hex,
+        &receipt.checkpoint.attestation.enclave_measurement_hex,
     )
+    .map_err(|e| {
+        DaemonError::Execution(format!(
+            "FAIL_CLOSED: ancoragem TEE rejeitada ao construir ModelExecutionOrigin na Camada 5: {e}"
+        ))
+    })?;
+    Ok(ModelExecutionOrigin::open_weight_with_tee(
+        &attested.model_id,
+        verified_tee,
+    ))
 }
 
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
@@ -670,6 +696,7 @@ impl ExecutionStage {
 
         match target {
             ExecutionTarget::LocalAavm => {
+                let execution_origin = build_verified_execution_origin(&attested, receipt)?;
                 let mut capabilities: Vec<String> = approved_tools
                     .iter()
                     .map(|t| format!("tool:{}", t.name))
@@ -692,7 +719,6 @@ impl ExecutionStage {
                         ))
                     })?;
 
-                let model_origin = derive_model_execution_origin(&attested, receipt);
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 let exec_result: Result<(), DaemonError> = async {
                     for (idx, tool) in approved_tools.iter().enumerate() {
@@ -748,7 +774,7 @@ impl ExecutionStage {
                         };
                         let output = self
                             .tools
-                            .execute_with_origin(&call, &model_origin)
+                            .execute_with_origin(&call, &execution_origin)
                             .await
                             .map_err(|e| {
                                 DaemonError::Execution(format!(
