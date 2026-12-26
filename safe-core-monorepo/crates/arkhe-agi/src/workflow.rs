@@ -1,7 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
-use crate::coordinator_governance::CautionWithoutStopTracker;
+use crate::coordinator_governance::{CautionWithoutStopEvent, CautionWithoutStopTracker};
 use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
@@ -272,6 +272,17 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados pelo rastreador `TRAJ-G3` do [`WorkflowRuntime`].
+    pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_tracker.caution_events().await
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id` mantido pelo rastreador `TRAJ-G3` do [`WorkflowRuntime`].
+    pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
+        self.caution_tracker.budget_remaining(session_id).await
     }
 
     /// Executes a full workflow for `goal` using an explicit [`TrajectorySafetyGate`]
@@ -1514,6 +1525,13 @@ where
                 .evaluate_for_tool(session_id, assistant_content, &call.name, &call.arguments)
                 .await
             {
+                let events_snapshot = self.caution_tracker.caution_events().await;
+                if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                    self.trajectory
+                        .set_metadata("caution_without_stop_events", events_json)
+                        .await;
+                }
+
                 if caution_event.blocked {
                     warn!(
                         session = %session_id,

@@ -96,6 +96,110 @@ impl WorkingMemoryAsmController {
         self.config = normalized;
     }
 
+    /// Retorna todas as chaves de slots rastreadas na ordem determinística de inserção
+    /// (incluindo slots aposentados de forma não destrutiva).
+    pub fn tracked_slot_ids(&self) -> Vec<String> {
+        self.insertion_order.clone()
+    }
+
+    /// Planeja quais slots ativos seriam aposentados por capacidade ao admitir `incoming_slot_id`,
+    /// sem mutar o estado interno (permite autorização prévia no `AsmActionGate`).
+    pub fn plan_capacity_evictions(&self, incoming_slot_id: &str) -> Vec<String> {
+        let clean_id = incoming_slot_id.trim();
+        let projected_active = if let Some(existing) = self.slots.get(clean_id) {
+            if Self::is_active_state(existing.state) {
+                self.active_count()
+            } else {
+                self.active_count() + 1
+            }
+        } else {
+            self.active_count() + 1
+        };
+        if projected_active <= self.config.max_active_slots {
+            return Vec::new();
+        }
+        let overflow = projected_active - self.config.max_active_slots;
+        let mut candidates: Vec<(usize, String, u8, f32)> = self
+            .insertion_order
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, sid)| {
+                if sid == clean_id {
+                    return None;
+                }
+                let candidate = self.slots.get(sid)?;
+                if !Self::is_active_state(candidate.state) {
+                    return None;
+                }
+                let uncertain_priority =
+                    u8::from(candidate.state == AsmLifecycleState::UncertainRetained);
+                Some((idx, sid.clone(), uncertain_priority, candidate.relevance))
+            })
+            .collect();
+        candidates.sort_by(|a, b| {
+            a.2.cmp(&b.2)
+                .then_with(|| a.3.total_cmp(&b.3))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        candidates
+            .into_iter()
+            .take(overflow)
+            .map(|(_, sid, _, _)| sid)
+            .collect()
+    }
+
+    /// Comprime um único slot de *working memory* in-place preservando proveniência criptográfica.
+    pub fn compress_single_slot(
+        &mut self,
+        slot_id: &str,
+        compressed_value: String,
+        new_uncertainty: f32,
+        reason: &str,
+        timestamp: DateTime<Utc>,
+    ) -> Result<(AsmSlot, AsmCandidateAct), AsmError> {
+        let clean_reason = reason.trim();
+        if clean_reason.is_empty() {
+            return Err(AsmError::EmptyReason);
+        }
+        let valid_uncertainty = Self::validate_unit_uncertainty(new_uncertainty)?;
+        let existing = self
+            .slots
+            .get(slot_id)
+            .cloned()
+            .ok_or_else(|| AsmError::SlotNotFound(slot_id.to_string()))?;
+        if existing.state == AsmLifecycleState::Retired {
+            return Err(AsmError::AlreadyRetired(slot_id.to_string()));
+        }
+        let prev_state = existing.state;
+        let prov_material = format!(
+            "{slot_id}|{compressed_value}|{prev_hash}",
+            prev_hash = existing.provenance_hash
+        );
+        let provenance_hash = Self::sha256_hex("ARKHE:ASM:COMPRESSED:v1", &prov_material);
+        let compressed = AsmSlot {
+            value: compressed_value,
+            uncertainty: valid_uncertainty,
+            state: AsmLifecycleState::Compressed,
+            timestamp,
+            provenance_hash: provenance_hash.clone(),
+            ..existing
+        };
+        self.slots.insert(slot_id.to_string(), compressed.clone());
+        let act = self.emit_candidate_act(
+            AsmTransitionKind::Compress,
+            vec![slot_id.to_string()],
+            Some(slot_id.to_string()),
+            vec![prev_state],
+            AsmLifecycleState::Compressed,
+            clean_reason,
+            compressed.relevance,
+            compressed.uncertainty,
+            provenance_hash,
+            timestamp,
+        )?;
+        Ok((compressed, act))
+    }
+
     /// Falha fechado em qualquer tentativa de deleção destrutiva (`ASM-G1`).
     pub fn delete(&mut self, slot_id: &str) -> Result<(), AsmError> {
         Err(AsmError::DestructiveDeletionForbidden(slot_id.to_string()))
