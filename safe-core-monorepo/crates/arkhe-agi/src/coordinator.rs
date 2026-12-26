@@ -13,7 +13,8 @@ pub use crate::coordinator_governance::{
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
-    FinalitySubstrate, PinnedToolSchema, Ring3Level, Tool, ToolError, ToolRegistry,
+    FinalitySubstrate, ModelExecutionOrigin, PinnedToolSchema, Ring3Level, Tool, ToolError,
+    ToolRegistry,
 };
 use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::memory::MemoryOrchestrator;
@@ -361,6 +362,22 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn workflow_config(&self) -> &WorkflowConfig {
         self.runtime.config()
+    }
+
+    /// Configura a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
+    pub fn with_model_origin(self, origin: ModelExecutionOrigin) -> Self {
+        self.tools.set_model_origin(Some(origin));
+        self
+    }
+
+    /// Atualiza a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
+    pub fn set_model_origin(&self, origin: Option<ModelExecutionOrigin>) {
+        self.tools.set_model_origin(origin);
+    }
+
+    /// Retorna o snapshot da origem de execução configurada no coordenador.
+    pub fn model_origin(&self) -> Result<Option<ModelExecutionOrigin>, ToolError> {
+        self.tools.model_origin()
     }
 
     /// Registers `tool` so future requests advertise it to the inference engine

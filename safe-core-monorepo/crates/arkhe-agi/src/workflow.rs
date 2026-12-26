@@ -1,7 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
-use crate::executor::{Ring3Level, ToolError, ToolRegistry};
+use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
 use crate::metrics::{MetricsRecorder, PhaseTimings};
@@ -222,6 +222,22 @@ where
     /// Retorna o nível RING 3 configurado no runtime.
     pub fn ring3_level(&self) -> Ring3Level {
         self.ring3_level
+    }
+
+    /// Configura a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
+    pub fn with_model_origin(self, origin: ModelExecutionOrigin) -> Self {
+        self.tools.set_model_origin(Some(origin));
+        self
+    }
+
+    /// Atualiza a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
+    pub fn set_model_origin(&self, origin: Option<ModelExecutionOrigin>) {
+        self.tools.set_model_origin(origin);
+    }
+
+    /// Retorna o snapshot da origem de execução configurada no runtime.
+    pub fn model_origin(&self) -> Result<Option<ModelExecutionOrigin>, ToolError> {
+        self.tools.model_origin()
     }
 
     /// Returns the active [`WorkflowConfig`].
