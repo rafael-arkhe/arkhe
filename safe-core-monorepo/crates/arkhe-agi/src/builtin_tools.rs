@@ -403,7 +403,7 @@ impl Tool for CodeInterpreterTool {
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() {
-/// use arkhe_agi::executor::{FetchUrlTool, Tool, ToolRegistry};
+/// use arkhe_agi::executor::{FetchUrlTool, ModelExecutionOrigin, Tool, ToolRegistry};
 /// use arkhe_inference::ToolCall;
 ///
 /// let mut server = mockito::Server::new_async().await;
@@ -416,13 +416,14 @@ impl Tool for CodeInterpreterTool {
 ///
 /// let registry = ToolRegistry::new();
 /// registry.register(FetchUrlTool::with_base_url(server.url())).await;
+/// let origin = ModelExecutionOrigin::attested_proprietary("anthropic/claude-sonnet-4");
 ///
 /// let call = ToolCall {
 ///     id: "call-1".to_string(),
 ///     name: FetchUrlTool::NAME.to_string(),
 ///     arguments: serde_json::json!({ "url": "/weather" }),
 /// };
-/// assert_eq!(registry.execute(&call).await.unwrap(), "sunny, 22C");
+/// assert_eq!(registry.execute_with_origin(&call, &origin).await.unwrap(), "sunny, 22C");
 ///
 /// // An unknown name is an error, not a panic — `Failed`, never a crash.
 /// let unknown = ToolCall {
@@ -430,7 +431,7 @@ impl Tool for CodeInterpreterTool {
 ///     name: "nope".to_string(),
 ///     arguments: serde_json::json!({}),
 /// };
-/// assert!(registry.execute(&unknown).await.is_err());
+/// assert!(registry.execute_with_origin(&unknown, &origin).await.is_err());
 /// # }
 /// ```
 #[derive(Clone, Debug)]
@@ -1018,11 +1019,12 @@ mod tests {
             .register(FetchUrlTool::with_base_url(origin.url()))
             .await;
 
+        let exec_origin = crate::executor::ModelExecutionOrigin::attested_proprietary("test/fetch");
         let err = registry
-            .execute(&call(
-                FetchUrlTool::NAME,
-                serde_json::json!({"url": "/redirect"}),
-            ))
+            .execute_with_origin(
+                &call(FetchUrlTool::NAME, serde_json::json!({"url": "/redirect"})),
+                &exec_origin,
+            )
             .await
             .unwrap_err();
 

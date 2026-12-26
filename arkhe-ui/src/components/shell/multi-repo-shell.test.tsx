@@ -47,9 +47,11 @@ import {
 } from '../primitives';
 import {
   AppLauncher,
+  DEFAULT_LOGOUT_ERROR_MESSAGE,
   resolveLauncherFocusIndex,
   resolveMenuKeyTransition,
   resolveTriggerKeyTransition,
+  useLogoutAction,
 } from './index';
 
 let activeRoot: Root | null = null;
@@ -985,5 +987,92 @@ describe('arkhe-ui strict CSP and inline-script hygiene', () => {
     expect(viteConfigApp).toContain('X-Content-Type-Options');
     expect(viteConfigApp).toContain('nosniff');
     expect(viteConfigApp).toMatch(/preview\s*:\s*\{/);
+  });
+});
+
+function LogoutHarness({
+  onLogout,
+  errorMessage,
+}: {
+  onLogout: () => Promise<void>;
+  errorMessage?: string;
+}) {
+  const { logoutBusy, logoutError, handleLogout } = useLogoutAction({
+    onLogout,
+    errorMessage,
+  });
+  return (
+    <div>
+      <button
+        type="button"
+        aria-label="Sair da conta"
+        disabled={logoutBusy}
+        aria-busy={logoutBusy || undefined}
+        onClick={() => void handleLogout()}
+      >
+        Sair
+      </button>
+      {logoutError ? <p role="alert">{logoutError}</p> : null}
+    </div>
+  );
+}
+
+describe('useLogoutAction', () => {
+  it('prevents concurrent reentrancy, clears previous logoutError, sets fallback error on failure, and releases logoutBusy in finally', async () => {
+    let resolveFirst: (() => void) | undefined;
+    let rejectFirst: ((reason?: unknown) => void) | undefined;
+    let calls = 0;
+
+    const onLogout = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      });
+    });
+
+    const container = mount(<LogoutHarness onLogout={onLogout} />);
+    const button = container.querySelector('button') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-busy')).toBeNull();
+
+    // Dispara logout e tenta reentrância concorrente enquanto pendente
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+
+    // Falha no logout: exibe erro padrão e libera logoutBusy no finally
+    await act(async () => {
+      rejectFirst?.(new Error('network down'));
+      await Promise.resolve();
+    });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-busy')).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      DEFAULT_LOGOUT_ERROR_MESSAGE,
+    );
+
+    // Nova tentativa limpa logoutError imediatamente antes de resolver
+    act(() => {
+      button.click();
+    });
+    expect(onLogout).toHaveBeenCalledTimes(2);
+    expect(button.disabled).toBe(true);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () => {
+      resolveFirst?.();
+      await Promise.resolve();
+    });
+    expect(button.disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 });

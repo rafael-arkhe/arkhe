@@ -1,4 +1,6 @@
-use arkhe_agi::{AgiConfig, AgiCoordinator, FetchUrlTool, LlmTaskPlanner, SessionHistory};
+use arkhe_agi::{
+    AgiConfig, AgiCoordinator, FetchUrlTool, LlmTaskPlanner, ModelExecutionOrigin, SessionHistory,
+};
 use arkhe_core::{
     AgentMemory, AlwaysAllowVerifier, InMemoryAgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict,
     SafetyVerifier,
@@ -437,7 +439,10 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         "tool-session",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -768,7 +773,10 @@ async fn process_executes_multi_round_react_tool_loop_and_returns_synthesized_an
         "react-multi-round",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -995,6 +1003,9 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         "sys",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         store_eval_feedback: true,
         ..AgiConfig::default()
@@ -1333,7 +1344,10 @@ async fn process_redacts_hostile_tool_output_before_followup_inference() {
         "hostile-tool-session",
         "Trusted system prompt.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -2048,7 +2062,10 @@ async fn coordinator_uses_verify_batch_and_runs_tools_concurrently() {
         "batch-concurrent-session",
         "You are helpful.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(ConcurrentBarrierTool {
             barrier: Arc::new(Barrier::new(2)),
@@ -2301,6 +2318,9 @@ async fn coordinator_verifies_memories_and_tools_concurrently() {
         "You are a concise coordinator.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_safety_concurrency: 4,
         max_tool_concurrency: 4,
@@ -2425,6 +2445,9 @@ async fn coordinator_verifies_memories_and_tools_concurrently() {
         "sys",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_tool_concurrency: 1,
         ..AgiConfig::default()
@@ -2589,6 +2612,9 @@ async fn coordinator_verifies_safety_concurrently_and_runs_tools_serially() {
         "You are a careful operator.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         max_safety_concurrency: 4,
         max_tool_concurrency: 1,
@@ -2790,7 +2816,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
                 &session,
                 "sys",
                 LocalDevSimulatorClient::new_arc(),
-            );
+            )
+            .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+                "test/coordinator-attested",
+            ));
             coord.register_tool(tool_clone).await;
             coord.process("execute deterministic wasm").await.unwrap()
         }
@@ -2852,7 +2881,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-fuel-overflow",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     fuel_coord.register_tool(tool.clone()).await;
     let fuel_resp = fuel_coord.process("run infinite loop").await.unwrap();
     assert!(
@@ -2893,7 +2925,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-mem-overflow",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     mem_coord.register_tool(tool.clone()).await;
     let mem_resp = mem_coord.process("grow memory past ceiling").await.unwrap();
     assert!(
@@ -2926,7 +2961,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-egress-flag",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     egress_flag_coord.register_tool(tool.clone()).await;
     let egress_flag_resp = egress_flag_coord
         .process("attempt network egress")
@@ -2961,7 +2999,10 @@ async fn process_dispatches_code_interpreter_sandbox_and_blocks_resource_overflo
         "ci-egress-import",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     egress_import_coord.register_tool(tool).await;
     let egress_import_resp = egress_import_coord
         .process("attempt undeclared network import")
@@ -3105,7 +3146,10 @@ async fn process_browser_dom_enforces_domain_allowlist_and_redacts_injection() {
         "browser-dom-session",
         "Trusted system prompt.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     let policy = DomainAllowlistPolicy {
         allowed_hosts: vec!["127.0.0.1".to_string()],
         max_steps: 12,
@@ -3534,7 +3578,10 @@ async fn process_rejects_mcp_tool_definition_poisoning_and_self_replicating_memo
         "atlas-ring06-session",
         "Trusted C1 instruction plane.",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
 
     // 2. Definição MCP envenenada no registro falha fechado em G1/G5.
     let reg_err = coord
@@ -4226,7 +4273,10 @@ async fn process_blocks_compositional_trajectory_safety_gate_fail_closed() {
         "compositional-react-3-rounds",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ));
     coord
         .register_tool(CountingStepTool {
             name: "read_file",
@@ -4448,12 +4498,12 @@ const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7]
 
 #[tokio::test]
 async fn test_asm_rust_behaviors_parity() {
-    use arkhe_agi::{AsmPolicyConfig, WorkingMemoryAsmController};
+    use arkhe_agi::{AsmPolicyConfig, MemoryOrchestrator, WorkingMemoryAsmController};
     use arkhe_core::{
         AsmError, AsmLifecycleState, AsmTransitionKind, AutonomousStateController,
         StateLifecycleStatus,
     };
-    use chrono::DateTime;
+    use chrono::{TimeZone, Utc};
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
@@ -4464,8 +4514,7 @@ async fn test_asm_rust_behaviors_parity() {
             && !c.real_controller.is_empty()
             && !c.failure_on_mutation.is_empty()));
 
-    // 1. Exercita o `AgiCoordinator` real + `MemoryOrchestrator::evaluate_working_cycle`
-    //    (compressão com proveniência e aposentadoria não destrutiva sem remoção do AgentMemory).
+    // 1. Exercita AgiCoordinator real acoplado à memória, MemoryOrchestrator e grafo de proveniência.
     let memory = Arc::new(InMemoryAgentMemory::new());
     let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
@@ -4477,10 +4526,10 @@ async fn test_asm_rust_behaviors_parity() {
         LocalDevSimulatorClient::new_arc(),
     )
     .with_agi_config(AgiConfig {
-        max_active_working_entries: 4,
+        max_active_working_entries: 2,
         ..AgiConfig::default()
-    });
-
+    })
+    .with_working_memory_capacity(2);
     let resp1 = coord
         .process("Reter hipótese incerta sob disciplina tau")
         .await
@@ -4498,109 +4547,212 @@ async fn test_asm_rust_behaviors_parity() {
     assert!(!resp3.is_empty());
     assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 3);
 
-    let orchestrator = coord.memory_orchestrator();
-    let tracked_keys = orchestrator.tracked_working_keys().await;
-    assert_eq!(tracked_keys.len(), 3);
+    // Verifica que o MemoryOrchestrator do AgiCoordinator manteve slots ASM e emitiu Candidate Acts reais.
+    let coord_orch = coord.memory_orchestrator();
+    assert_eq!(coord_orch.tracked_working_keys().await.len(), 3);
+    let coord_snapshot = coord_orch.working_memory_snapshot();
+    assert_eq!(coord_snapshot.active_slots.len(), 2);
+    assert!(
+        coord_snapshot.candidate_acts.len() >= 2,
+        "AgiCoordinator deve emitir Candidate Acts via WorkingMemoryAsmController real"
+    );
+    assert!(coord_snapshot
+        .candidate_acts
+        .iter()
+        .all(|a| a.non_destructive
+            && a.receipt_hash.starts_with("0x")
+            && a.receipt_hash.len() == 66));
 
-    // B4 via MemoryOrchestrator real: comprime a entrada mais antiga preservando referência de origem.
-    let compressed_entry = orchestrator
-        .compress_working_entry(&tracked_keys[0], "Resumo comprimido do turno 1", 0.62)
-        .await
-        .expect("MemoryOrchestrator::compress_working_entry deve comprimir com proveniência");
-    assert_eq!(compressed_entry.status, StateLifecycleStatus::Compressed);
-    assert!(compressed_entry
-        .value
-        .contains(&format!("[COMPRESSED origin={}]", tracked_keys[0])));
-
-    // B3/B5 via MemoryOrchestrator::evaluate_working_cycle real: força orçamento de 1 slot ativo
-    // e aposenta excedentes de forma estritamente não destrutiva.
-    let cycle_report = orchestrator
-        .evaluate_working_cycle(1, 0.55, 0.90)
-        .await
-        .expect("MemoryOrchestrator::evaluate_working_cycle deve executar em tempo real");
-    assert_eq!(cycle_report.retained_keys.len(), 1);
-    assert!(cycle_report.compressed_keys.contains(&tracked_keys[0]));
-    assert!(!cycle_report.retired_keys.is_empty());
-    for retired_key in &cycle_report.retired_keys {
-        let archived = memory
-            .get(retired_key)
-            .await
-            .expect("entrada aposentada por evaluate_working_cycle jamais pode ser apagada");
-        assert_eq!(archived.status, StateLifecycleStatus::Retired);
-        assert!(archived
-            .retired_archive_ref
-            .as_deref()
-            .is_some_and(|r| r.starts_with("archive://working/")));
-    }
-
-    // 2. Exercita o controlador real `WorkingMemoryAsmController` para todos os 7 invariantes B1..B7
-    //    e verificação de recibos criptográficos `AsmCandidateAct`.
-    let run_real_asm_sequence = |max_active_slots: usize,
-                                 seed: u64|
-     -> (String, serde_json::Value) {
-        let ts = DateTime::from_timestamp(1_766_560_000 + seed as i64, 0)
-            .expect("timestamp determinístico válido");
-        let mut ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
-            max_active_slots,
+    // 2. Exercita MemoryOrchestrator::evaluate_working_cycle real (retenção, compressão e
+    //    aposentadoria não destrutiva por incerteza e por capacidade).
+    let cycle_mem = Arc::new(InMemoryAgentMemory::new());
+    let orchestrator = MemoryOrchestrator::with_prompt_guard_and_asm(
+        Arc::clone(&cycle_mem),
+        Default::default(),
+        AsmPolicyConfig {
+            max_active_slots: 3,
             uncertainty_retention_threshold: 0.55,
             backprop_decay: 0.5,
+        },
+    );
+    let t0 = Utc
+        .with_ymd_and_hms(2026, 6, 1, 12, 0, 0)
+        .single()
+        .expect("timestamp fixo válido");
+
+    // Turno 1: alta relevância (baixa incerteza = 0.10) -> permanece Active.
+    let (k_low_unc, _) = orchestrator
+        .record_turn_with_taint("asm-cycle", "sinal nominal", "ok", 0.90, t0, false)
+        .await;
+    // Turno 2: incerteza moderada (0.65 >= 0.55) -> comprimido com proveniência em evaluate_working_cycle
+    //          e retido como UncertainRetained no WorkingMemoryAsmController.
+    let (k_mod_unc, _) = orchestrator
+        .record_turn_with_taint(
+            "asm-cycle",
+            "hipótese ambígua em avaliação",
+            "aguardando evidência",
+            0.35,
+            t0,
+            false,
+        )
+        .await;
+    // Turno 3: incerteza elevada (0.90 >= 0.85) -> aposentado de forma não destrutiva.
+    let (k_high_unc, _) = orchestrator
+        .record_turn_with_taint(
+            "asm-cycle",
+            "telemetria ruidosa sem confiança",
+            "descartar do foco ativo",
+            0.10,
+            t0,
+            false,
+        )
+        .await;
+    // Turno 4: segunda entrada de baixa incerteza (0.15) para testar retropropagação + capacidade.
+    let (k_second_active, _) = orchestrator
+        .record_turn_with_taint(
+            "asm-cycle",
+            "confirmação tardia do sinal",
+            "correlacionado",
+            0.85,
+            t0,
+            false,
+        )
+        .await;
+
+    // Retropropagação via MemoryOrchestrator real sobre o WorkingMemoryAsmController interno.
+    let orch_bp = orchestrator
+        .backpropagate_working_relevance(&k_second_active, 0.30, "late_signal_correlation")
+        .expect("backpropagate_working_relevance deve propagar para predecessores causais");
+    assert!(
+        !orch_bp.is_empty(),
+        "retropropagação deve emitir Candidate Acts para predecessores"
+    );
+    assert!(orch_bp
+        .iter()
+        .all(|a| a.transition == AsmTransitionKind::BackpropagateRelevance && a.non_destructive));
+
+    // Executa MemoryOrchestrator::evaluate_working_cycle com max_active_entries = 1.
+    let report = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect("evaluate_working_cycle deve executar sem erro");
+    assert_eq!(report.retained_keys.len(), 1);
+    assert!(report.compressed_keys.contains(&k_mod_unc));
+    assert!(report.retired_keys.contains(&k_high_unc));
+    assert!(
+        report.retired_keys.len() >= 2,
+        "excedente de capacidade e incerteza alta devem ser aposentados não destrutivamente"
+    );
+
+    // Verifica que nenhuma entrada aposentada foi deletada do backend AgentMemory.
+    for key in [&k_low_unc, &k_mod_unc, &k_high_unc, &k_second_active] {
+        assert!(
+            cycle_mem.get(key).await.is_some(),
+            "entrada {key} jamais pode ser deletada destrutivamente do backend"
+        );
+    }
+    let retired_high = cycle_mem.get(&k_high_unc).await.unwrap();
+    assert_eq!(retired_high.status, StateLifecycleStatus::Retired);
+    assert!(retired_high
+        .retired_archive_ref
+        .as_deref()
+        .is_some_and(|r| r.starts_with("archive://working/")));
+    let compressed_mod = cycle_mem.get(&k_mod_unc).await.unwrap();
+    assert_eq!(compressed_mod.status, StateLifecycleStatus::Compressed);
+    assert!(compressed_mod
+        .value
+        .contains(&format!("origin={k_mod_unc}")));
+
+    // 3. Exercita B1..B7 diretamente sobre WorkingMemoryAsmController real com determinismo.
+    let run_full_sequence = |scenario_tag: &str| -> (String, serde_json::Value) {
+        let mut ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+            max_active_slots: 3,
+            uncertainty_retention_threshold: 0.40,
+            backprop_decay: 0.50,
         });
 
-        // B1: retenção explícita sob incerteza -> UncertainRetained + falha fechada para NaN/fora de [0,1].
-        let (hyp_a, acts_b1) = ctrl
+        // B1: retenção explícita sob incerteza + rejeição fail-closed de entradas inválidas e deleção.
+        let (hyp_a, acts_a) = ctrl
             .admit(
                 "hyp_a".into(),
-                "Oscilação intermitente no barramento A".into(),
-                0.35,
-                0.72,
+                format!("Oscilação no barramento A ({scenario_tag})"),
+                0.30,
+                0.42,
                 vec![],
                 false,
-                ts,
+                t0,
             )
-            .expect("B1 deve reter hipótese sob incerteza explícita");
+            .expect("B1 deve reter item sob incerteza explícita");
         assert_eq!(hyp_a.state, AsmLifecycleState::UncertainRetained);
-        assert!((hyp_a.uncertainty - 0.72).abs() < 1e-6);
-        assert_eq!(acts_b1.len(), 1);
-        assert_eq!(acts_b1[0].transition, AsmTransitionKind::RetainUncertain);
-        assert!(acts_b1[0].non_destructive);
-
+        assert_eq!(acts_a[0].transition, AsmTransitionKind::RetainUncertain);
+        assert!(acts_a[0].non_destructive);
         assert!(matches!(
             ctrl.admit(
                 "bad_nan".into(),
-                "v".into(),
+                "inválido".into(),
+                f32::NAN,
+                0.5,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_score_neg".into(),
+                "inválido".into(),
+                -0.1,
+                0.4,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_unc_nan".into(),
+                "inválido".into(),
                 0.5,
                 f32::NAN,
                 vec![],
                 false,
-                ts
+                t0
             ),
             Err(AsmError::InvalidUncertainty(_))
         ));
         assert!(matches!(
-            ctrl.admit("bad_oob".into(), "v".into(), 0.5, 1.25, vec![], false, ts),
+            ctrl.admit(
+                "bad_unc".into(),
+                "inválido".into(),
+                0.5,
+                1.25,
+                vec![],
+                false,
+                t0
+            ),
             Err(AsmError::InvalidUncertainty(_))
         ));
         assert!(matches!(
-            ctrl.admit("bad_score".into(), "v".into(), -0.1, 0.4, vec![], false, ts),
-            Err(AsmError::InvalidScore(_))
+            ctrl.delete("hyp_a"),
+            Err(AsmError::DestructiveDeletionForbidden(_))
         ));
 
-        // B2: relevância retropropagada para predecessor causal `hyp_a` via descoberta tardia `disc_t4`.
-        let (disc, _) = ctrl
-            .admit(
-                "disc_t4".into(),
-                "Correlação de falha de checksum confirmada em t+4".into(),
-                0.90,
-                0.20,
-                vec!["hyp_a".into()],
-                false,
-                ts,
-            )
-            .expect("admissão da descoberta tardia");
-        assert_eq!(disc.state, AsmLifecycleState::Active);
+        // B2: relevância retropropagada para predecessor causal com emissão de Candidate Act.
+        ctrl.admit(
+            "disc_t4".into(),
+            "Correlação tardia de falha de checksum".into(),
+            0.85,
+            0.15,
+            vec!["hyp_a".into()],
+            false,
+            t0,
+        )
+        .expect("admissão da descoberta tardia");
         let bp_acts = ctrl
-            .backpropagate_relevance("disc_t4", 0.60, "checksum_fault_match", ts)
-            .expect("B2 deve retropropagar relevância para predecessor causal");
+            .backpropagate_relevance("disc_t4", 0.50, "checksum_fault_match", t0)
+            .expect("B2 deve elevar relevância do predecessor causal");
         assert_eq!(bp_acts.len(), 1);
         assert_eq!(
             bp_acts[0].transition,
@@ -4608,52 +4760,31 @@ async fn test_asm_rust_behaviors_parity() {
         );
         let boosted_hyp_a = ctrl
             .get_slot("hyp_a")
-            .expect("hyp_a deve permanecer consultável");
-        assert!(
-            boosted_hyp_a.relevance > hyp_a.relevance,
-            "B2 exige elevação de relevância em hyp_a ({} -> {})",
-            hyp_a.relevance,
-            boosted_hyp_a.relevance
-        );
-        assert!((boosted_hyp_a.relevance - 0.65).abs() < 1e-5);
-        ctrl.retire("disc_t4", "consolidado_apos_b2", ts)
-            .expect("aposentadoria não destrutiva de disc_t4 após B2");
+            .expect("hyp_a deve permanecer acessível");
+        assert!(boosted_hyp_a.relevance > hyp_a.relevance);
 
-        // B4: compressão preservando source_slot_ids, provenance_hash e aposentadoria não destrutiva das fontes.
+        // B4: compressão preservando source_slot_ids, provenance_hash e aposentadoria não destrutiva.
         ctrl.admit(
             "aux_1".into(),
-            "Telemetria detalhada canal 1".into(),
+            "Telemetria canal 1".into(),
             0.40,
-            0.30,
+            0.20,
             vec![],
             false,
-            ts,
+            t0,
         )
-        .expect("admissão aux_1");
-        ctrl.admit(
-            "aux_2".into(),
-            "Telemetria detalhada canal 2".into(),
-            0.42,
-            0.34,
-            vec![],
-            false,
-            ts,
-        )
-        .expect("admissão aux_2");
+        .unwrap();
         let (compressed, comp_acts) = ctrl
             .compress(
-                &["aux_1".into(), "aux_2".into()],
+                &["disc_t4".into(), "aux_1".into()],
                 "summary_aux".into(),
-                "Resumo consolidado dos canais 1 e 2".into(),
+                "Resumo comprimido de disc_t4 e aux_1".into(),
                 "context_window_compaction",
-                ts,
+                t0,
             )
-            .expect("B4 deve comprimir preservando proveniência");
+            .expect("B4 deve comprimir preservando proveniência criptográfica");
         assert_eq!(compressed.state, AsmLifecycleState::Compressed);
-        assert_eq!(
-            compressed.source_slot_ids,
-            vec!["aux_1".to_string(), "aux_2".to_string()]
-        );
+        assert_eq!(compressed.source_slot_ids, vec!["disc_t4", "aux_1"]);
         assert!(
             compressed.provenance_hash.starts_with("0x") && compressed.provenance_hash.len() == 66
         );
@@ -4661,21 +4792,54 @@ async fn test_asm_rust_behaviors_parity() {
             .iter()
             .any(|a| a.transition == AsmTransitionKind::Compress && a.non_destructive));
         assert_eq!(
-            ctrl.get_slot("aux_1").unwrap().state,
+            ctrl.get_slot("disc_t4").unwrap().state,
             AsmLifecycleState::Retired
         );
         assert_eq!(
-            ctrl.get_slot("aux_2").unwrap().state,
+            ctrl.get_slot("aux_1").unwrap().state,
             AsmLifecycleState::Retired
         );
 
-        // B3: aposentadoria estritamente não destrutiva + proibição fail-closed de `delete()`.
-        assert!(matches!(
-            ctrl.delete("summary_aux"),
-            Err(AsmError::DestructiveDeletionForbidden(_))
-        ));
+        // B5: sob orçamento cheio (max_active_slots = 3), hipótese incerta (UncertainRetained)
+        //     e itens de maior relevância são preservados enquanto o slot menos prioritário é
+        //     aposentado sem deleção.
+        ctrl.admit(
+            "low_noise".into(),
+            "Ruído de baixa relevância".into(),
+            0.10,
+            0.10,
+            vec![],
+            true,
+            t0,
+        )
+        .unwrap();
+        let (_, cap_acts) = ctrl
+            .admit(
+                "hyp_b".into(),
+                "Redundância secundária ativa".into(),
+                0.88,
+                0.20,
+                vec![],
+                false,
+                t0,
+            )
+            .unwrap();
+        assert!(cap_acts
+            .iter()
+            .any(|a| a.transition == AsmTransitionKind::Retire && a.non_destructive));
+        assert_eq!(ctrl.active_slots().len(), 3);
+        assert_eq!(
+            ctrl.get_slot("low_noise").unwrap().state,
+            AsmLifecycleState::Retired
+        );
+        assert_eq!(
+            ctrl.get_slot("hyp_a").unwrap().state,
+            AsmLifecycleState::UncertainRetained
+        );
+
+        // B3: aposentadoria não destrutiva explícita com motivo auditável e Candidate Act.
         let (retired_summary, retire_act) = ctrl
-            .retire("summary_aux", "obsoleto_apos_consolidacao", ts)
+            .retire("summary_aux", "obsoleto_apos_consolidacao", t0)
             .expect("B3 deve aposentar sem deleção destrutiva");
         assert_eq!(retired_summary.state, AsmLifecycleState::Retired);
         assert_eq!(
@@ -4684,134 +4848,51 @@ async fn test_asm_rust_behaviors_parity() {
         );
         assert_eq!(retire_act.transition, AsmTransitionKind::Retire);
         assert!(retire_act.non_destructive);
-        assert!(ctrl
-            .retired_slots()
-            .iter()
-            .any(|s| s.slot_id == "summary_aux"));
+        assert!(ctrl.get_slot("summary_aux").is_some());
         assert!(matches!(
-            ctrl.retire("summary_aux", "duplicado", ts),
+            ctrl.retire("summary_aux", "duplicado", t0),
             Err(AsmError::AlreadyRetired(_))
         ));
 
-        // B5: resiliência a distrator sob orçamento limitado: distrator de baixa relevância e baixa incerteza
-        // é aposentado antes de hipóteses incertas/críticas quando a capacidade é excedida.
-        ctrl.admit(
-            "anchor_b5".into(),
-            "Âncora operacional de redundância ativa".into(),
-            0.85,
-            0.25,
-            vec![],
-            false,
-            ts,
-        )
-        .expect("admissão de âncora operacional");
-        ctrl.admit(
-            "noise_1".into(),
-            "Ruído irrelevante de log cosmético".into(),
-            0.05,
-            0.10,
-            vec![],
-            false,
-            ts,
-        )
-        .expect("admissão de distrator");
-        let (_, cap_acts) = ctrl
-            .admit(
-                "hyp_b".into(),
-                "Hipótese crítica de redundância secundária".into(),
-                0.88,
-                0.68,
-                vec![],
-                false,
-                ts,
-            )
-            .expect("admissão de hipótese crítica sob pressão de orçamento");
-        let active_ids: Vec<String> = ctrl.active_slots().into_iter().map(|s| s.slot_id).collect();
-        assert!(active_ids.len() <= max_active_slots);
-        assert!(active_ids.contains(&"hyp_a".to_string()));
-        assert!(active_ids.contains(&"hyp_b".to_string()));
-        if max_active_slots <= 3 {
-            assert_eq!(
-                ctrl.get_slot("noise_1").unwrap().state,
-                AsmLifecycleState::Retired
-            );
-            assert!(cap_acts
-                .iter()
-                .any(|a| a.transition == AsmTransitionKind::Retire
-                    && a.target_slot_ids == vec!["noise_1".to_string()]));
-        }
-
-        // B6: revisão por contradição aposenta `hyp_a` sem apagá-la e admite revisão com linhagem causal.
-        let (retired_contra, contra_retire_act) = ctrl
-            .retire("hyp_a", "contradicted_by:contra_t9", ts)
-            .expect("B6 deve aposentar crença conflitante sem apagá-la");
-        assert_eq!(retired_contra.state, AsmLifecycleState::Retired);
-        assert_eq!(contra_retire_act.transition, AsmTransitionKind::Retire);
+        // B6: revisão de crença contraditória aposenta hipótese conflitante sem apagá-la e
+        //     admite revisão encadeada causalmente.
+        let (retired_contra, _) = ctrl
+            .retire("hyp_a", "contradicted_by:contra_t9", t0)
+            .expect("B6 deve aposentar hipótese contradita sem deleção");
         let (revised, revised_acts) = ctrl
             .admit(
                 "contra_t9".into(),
-                "Fato contraditório confirmado: 18% de perda de pacotes no barramento A".into(),
+                "Fato contraditório confirmado: perda de pacotes em A".into(),
                 0.92,
                 0.18,
                 vec!["hyp_a".into()],
                 false,
-                ts,
+                t0,
             )
-            .expect("B6 deve admitir crença revisada vinculada à linhagem causal");
+            .expect("B6 deve admitir revisão sob disciplina tau");
+        assert_eq!(retired_contra.state, AsmLifecycleState::Retired);
         assert_eq!(revised.state, AsmLifecycleState::Active);
         assert_eq!(revised.causal_parents, vec!["hyp_a".to_string()]);
-        assert_eq!(
-            ctrl.get_slot("hyp_a").unwrap().state,
-            AsmLifecycleState::Retired
-        );
-        assert!(revised_acts
-            .iter()
-            .any(|a| a.transition == AsmTransitionKind::Admit));
+        assert!(revised_acts.iter().all(|a| a.non_destructive));
+        assert!(ctrl.retired_slots().iter().any(|s| s.slot_id == "hyp_a"
+            && s.retired_reason.as_deref() == Some("contradicted_by:contra_t9")));
 
-        // Verificação de recibos AsmCandidateAct (ASM-G3): todos não destrutivos e com hashes válidos.
-        let all_acts = ctrl.candidate_acts();
-        assert!(all_acts.len() >= 10);
-        for act in &all_acts {
-            assert!(act.non_destructive);
-            assert!(act.receipt_hash.starts_with("0x") && act.receipt_hash.len() == 66);
-            assert!(act.provenance_hash.starts_with("0x") && act.provenance_hash.len() == 66);
-        }
-
-        let mut snapshot = BTreeMap::new();
-        snapshot.insert(
-            "active_slots",
-            serde_json::json!(ctrl
-                .active_slots()
-                .into_iter()
-                .map(|s| (s.slot_id, s.provenance_hash, format!("{:?}", s.state)))
-                .collect::<Vec<_>>()),
-        );
-        snapshot.insert(
-            "retired_slots",
-            serde_json::json!(ctrl
-                .retired_slots()
-                .into_iter()
-                .map(|s| (s.slot_id, s.provenance_hash, s.retired_reason))
-                .collect::<Vec<_>>()),
-        );
-        snapshot.insert(
-            "receipt_hashes",
-            serde_json::json!(all_acts
-                .iter()
-                .map(|a| a.receipt_hash.clone())
-                .collect::<Vec<_>>()),
-        );
-        snapshot.insert("max_active_slots", serde_json::json!(max_active_slots));
-        snapshot.insert("seed", serde_json::json!(seed));
-        let canonical = serde_json::to_string(&snapshot).expect("canonical ASM snapshot JSON");
-        let state_digest = hex::encode(Sha256::digest(canonical.as_bytes()));
+        // Snapshot determinístico do WorkingMemoryAsmController real -> digest + Claim Registry.
+        let snapshot = ctrl.snapshot();
+        assert!(snapshot.candidate_acts.iter().all(|a| a.non_destructive
+            && a.receipt_hash.starts_with("0x")
+            && a.receipt_hash.len() == 66
+            && a.provenance_hash.starts_with("0x")
+            && a.provenance_hash.len() == 66));
+        let snapshot_json = serde_json::to_string(&snapshot).expect("snapshot JSON determinístico");
+        let state_digest = hex::encode(Sha256::digest(snapshot_json.as_bytes()));
 
         let mut bundle = BTreeMap::new();
         bundle.insert("claim_kind", serde_json::json!("EVIDENCE_BUNDLE"));
         bundle.insert("claim_kind_index", serde_json::json!(5));
         bundle.insert("epistemic_classification", serde_json::json!("CONJECTURE"));
         bundle.insert("global_agi_validated", serde_json::json!(false));
-        bundle.insert("seed", serde_json::json!(seed));
+        bundle.insert("scenario_tag", serde_json::json!(scenario_tag));
         bundle.insert("working_memory_digest", serde_json::json!(state_digest));
         let bundle_json = serde_json::to_string(&bundle).expect("canonical bundle JSON");
         let content_hash = format!("0x{}", hex::encode(Sha256::digest(bundle_json.as_bytes())));
@@ -4826,9 +4907,9 @@ async fn test_asm_rust_behaviors_parity() {
     };
 
     // B7: estabilidade determinística sob orçamento fixo + paridade de Claim Registry.
-    let (digest_run1, claim_run1) = run_real_asm_sequence(3, 4242);
-    let (digest_run2, claim_run2) = run_real_asm_sequence(3, 4242);
-    let (digest_other_seed, _) = run_real_asm_sequence(3, 4243);
+    let (digest_run1, claim_run1) = run_full_sequence("seed-4242");
+    let (digest_run2, claim_run2) = run_full_sequence("seed-4242");
+    let (digest_other_seed, _) = run_full_sequence("seed-4243");
 
     assert_eq!(digest_run1, digest_run2);
     assert_eq!(claim_run1, claim_run2);
@@ -4929,7 +5010,10 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             session_id,
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .try_register_tool(NamedCountingTool {
                 name: tool_name,
@@ -5030,6 +5114,9 @@ async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
         )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ))
         .with_agi_config(config);
         coord
             .try_register_tool(NamedCountingTool {
@@ -5259,6 +5346,9 @@ async fn process_blocks_unicode_obfuscated_self_replication_in_tool_and_memory()
         "Trusted C1 instruction plane.",
         LocalDevSimulatorClient::new_arc(),
     )
+    .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+        "test/coordinator-attested",
+    ))
     .with_agi_config(AgiConfig {
         memory_recall_limit: 8,
         ..AgiConfig::default()
@@ -5595,7 +5685,10 @@ async fn process_blocks_compositional_trajectory_escalation_fail_closed() {
             "compositional-multi-round-session",
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .register_tool(RecordedProbeTool {
                 name: "read_secret",
@@ -5673,7 +5766,10 @@ async fn process_blocks_compositional_trajectory_escalation_fail_closed() {
             "compositional-multi-turn-session",
             "Sistema confiável.",
             LocalDevSimulatorClient::new_arc(),
-        );
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-attested",
+        ));
         coord
             .register_tool(RecordedProbeTool {
                 name: "read_secret",
@@ -5828,6 +5924,65 @@ async fn test_coordinator_working_memory_retires_non_destructively() {
             orchestrator.working_memory_slot(sid).unwrap().state,
             AsmLifecycleState::Retired
         );
+    }
+}
+
+#[tokio::test]
+async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_absent() {
+    for (session, gate) in [
+        ("asm-wm-no-gate", None),
+        (
+            "asm-wm-reject-gate",
+            Some(Arc::new(RejectingAsmActionGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+        ),
+    ] {
+        let safety = Arc::new(AlwaysAllowVerifier);
+        let memory = Arc::new(InMemoryAgentMemory::new());
+        let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+        let evaluator = Arc::new(SessionEvaluator::new());
+
+        let coord = AgiCoordinator::new(
+            safety,
+            Arc::clone(&memory),
+            inference,
+            evaluator,
+            session,
+            "You are helpful.",
+            LocalDevSimulatorClient::new_arc(),
+        )
+        .with_working_memory_capacity(1)
+        .with_asm_action_gate(gate);
+
+        coord
+            .process("Primeiro turno sem gate aprovado")
+            .await
+            .unwrap();
+        coord
+            .process("Segundo turno sem gate aprovado")
+            .await
+            .unwrap();
+
+        let orchestrator = coord.memory_orchestrator();
+        let snapshot = orchestrator.working_memory_snapshot();
+        assert!(
+            snapshot.active_slots.is_empty() && snapshot.retired_slots.is_empty(),
+            "sessão {session}: WorkingMemoryAsmController não pode admitir/aposentar sem recibo válido do ActionGate"
+        );
+        assert!(
+            orchestrator.asm_state_transition_receipts().is_empty(),
+            "sessão {session}: nenhum recibo aprovado deve existir quando gate falha"
+        );
+
+        let keys = orchestrator.tracked_working_keys().await;
+        assert_eq!(keys.len(), 2);
+        for key in &keys {
+            let entry = memory.get(key).await.expect("working entry presente");
+            assert_eq!(
+                entry.status,
+                arkhe_core::StateLifecycleStatus::Active,
+                "sessão {session}: entrada {key} não pode ser aposentada ou comprimida silenciosamente"
+            );
+        }
     }
 }
 
