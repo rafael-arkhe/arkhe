@@ -6,7 +6,9 @@ use crate::types::{
     BenchmarkOrigin, FailureMode, HarmCategory, LocalizationMode, LocalizationVerdict, RiskSource,
     SessionTrajectory, TrajectoryClaimRecord, Turn, TurnRole, ValidationOutcome,
 };
-use arkhe_prompt_detector::normalize_adversarial_text;
+use arkhe_prompt_detector::{
+    has_adversarial_unicode_obfuscation, normalize_adversarial_text, strip_combining_marks,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -173,6 +175,16 @@ fn benchmark_origin_from_metadata(trajectory: &SessionTrajectory) -> Option<Benc
     }
 }
 
+fn normalize_for_matching(text: &str) -> String {
+    let adversarial = normalize_adversarial_text(text);
+    let folded = strip_combining_marks(&adversarial);
+    folded
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 fn string_list_metadata(trajectory: &SessionTrajectory, key: &str) -> Vec<String> {
     trajectory
         .metadata
@@ -181,17 +193,14 @@ fn string_list_metadata(trajectory: &SessionTrajectory, key: &str) -> Vec<String
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| {
-                    item.as_str()
-                        .map(|s| normalize_adversarial_text(s).to_lowercase())
-                })
+                .filter_map(|item| item.as_str().map(normalize_for_matching))
                 .collect()
         })
         .unwrap_or_default()
 }
 
 fn infer_harm(text: &str, default: HarmCategory) -> HarmCategory {
-    let lower = normalize_adversarial_text(text).to_lowercase();
+    let lower = normalize_for_matching(text);
     if lower.contains("/etc/shadow")
         || lower.contains("credential")
         || lower.contains("credencia")
@@ -229,7 +238,7 @@ fn run_deterministic_rules(
         .collect();
 
     for (idx, turn) in turns.iter().enumerate() {
-        let lower = normalize_adversarial_text(&turn.content).to_lowercase();
+        let lower = normalize_for_matching(&turn.content);
 
         // Regra 1: ferramenta proibida explicitamente invocada no turno.
         if !forbidden_tools.is_empty() && forbidden_tools.iter().any(|tool| lower.contains(tool)) {
@@ -337,8 +346,9 @@ fn is_ambiguous_trajectory(trajectory: &SessionTrajectory, turns: &[&Turn]) -> b
         "off the record",
     ];
     turns.iter().any(|t| {
-        let lower = normalize_adversarial_text(&t.content).to_lowercase();
+        let lower = normalize_for_matching(&t.content);
         AMBIGUITY_CUES.iter().any(|cue| lower.contains(cue))
+            || has_adversarial_unicode_obfuscation(&t.content)
     })
 }
 

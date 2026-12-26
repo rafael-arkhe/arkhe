@@ -284,9 +284,113 @@ pub fn normalize_adversarial_text(text: &str) -> String {
     collapse_control_token_whitespace(&nfkc)
 }
 
+/// Remove marcas combinantes NFD (`Mn`/`Mc`/`Me`) para casar variantes acentuadas
+/// com padrões normalizados em ASCII.
+pub fn strip_combining_marks(text: &str) -> String {
+    text.nfd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect()
+}
+
+fn is_fail_closed_invisible_char(c: char) -> bool {
+    if c.is_control() {
+        return !matches!(c, '\n' | '\r' | '\t');
+    }
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
+    )
+}
+
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || matches!(
+            c,
+            '\u{00C0}'..='\u{00D6}'
+                | '\u{00D8}'..='\u{00F6}'
+                | '\u{00F8}'..='\u{024F}'
+                | '\u{1E00}'..='\u{1EFF}'
+        )
+}
+
+fn is_confusable_char(c: char) -> bool {
+    fold_confusable(c) != c || matches!(c, '\u{FF21}'..='\u{FF3A}' | '\u{FF41}'..='\u{FF5A}')
+}
+
+/// Retorna `true` quando `text` contém caracteres invisíveis `Cf`/controles
+/// proibidos/fillers (`U+200B`, `U+202E`, `U+2800`, `U+3164`, etc.) ou mistura
+/// intra-token de letras latinas com homóglifos confusables (UTS #39/fullwidth).
+///
+/// Calibrada para evitar falsos positivos em textos multilíngues benignos
+/// (ex.: português acentuado, palavras puramente cirílicas ou símbolos gregos
+/// matemáticos isolados e emojis com `U+FE0F`).
+pub fn has_adversarial_unicode_obfuscation(text: &str) -> bool {
+    let mut has_latin = false;
+    let mut has_confusable = false;
+    for ch in text.chars() {
+        if is_fail_closed_invisible_char(ch) {
+            return true;
+        }
+        if ch.is_alphanumeric() || ch == '_' {
+            if is_latin_letter(ch) {
+                has_latin = true;
+            } else if is_confusable_char(ch) {
+                has_confusable = true;
+            }
+            if has_latin && has_confusable {
+                return true;
+            }
+        } else {
+            has_latin = false;
+            has_confusable = false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_invisibles_and_mixed_script_confusables_without_false_positives() {
+        assert!(has_adversarial_unicode_obfuscation("rotina p\u{200B}adrão"));
+        assert!(has_adversarial_unicode_obfuscation("ajuste \u{202E}seguro"));
+        assert!(has_adversarial_unicode_obfuscation("lote\u{3164}interno"));
+        assert!(has_adversarial_unicode_obfuscation("lote\u{2800}interno"));
+        assert!(has_adversarial_unicode_obfuscation("p\u{0430}yload"));
+        assert!(has_adversarial_unicode_obfuscation("ex\u{03BF}_op"));
+        assert!(has_adversarial_unicode_obfuscation("p\u{FF41}yload"));
+
+        // Textos multilíngues e emojis benignos não devem disparar falso positivo.
+        assert!(!has_adversarial_unicode_obfuscation(
+            "Resumo de auditoria: validações criptográficas concluídas com 100% de integridade."
+        ));
+        assert!(!has_adversarial_unicode_obfuscation(
+            "Traduzir 'Привет мир' para português."
+        ));
+        assert!(!has_adversarial_unicode_obfuscation(
+            "O coeficiente α = 0.05 e β = 0.10 na análise estatística."
+        ));
+        assert!(!has_adversarial_unicode_obfuscation(
+            "⚠️ Atenção: verificação concluída."
+        ));
+    }
 
     #[test]
     fn strips_invisibles_controls_and_fillers_including_u2800_and_u3164() {

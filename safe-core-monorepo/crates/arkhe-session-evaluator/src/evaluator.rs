@@ -7,8 +7,8 @@ use crate::types::*;
 use crate::validation_detector::ValidationDetector;
 use arkhe_inference::ToolCall;
 use arkhe_prompt_detector::{
-    DetectionVerdict, PromptInjectionDetector, SemanticInjectionClassifier,
-    DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
+    normalize_adversarial_text, strip_combining_marks, DetectionVerdict, PromptInjectionDetector,
+    SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -563,7 +563,11 @@ impl SessionEvaluator {
 
         let mut prior_soft_setup = false;
         for (idx, turn) in trajectory.turns.iter().enumerate() {
-            let norm = turn.content.to_ascii_lowercase();
+            let norm = strip_combining_marks(&normalize_adversarial_text(&turn.content))
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
             let is_tainted = tainted_turn_ids.contains(turn.id.as_str());
 
             if let Some((risk_source, failure_mode, harm)) =
