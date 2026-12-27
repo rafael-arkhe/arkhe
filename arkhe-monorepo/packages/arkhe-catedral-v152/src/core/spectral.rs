@@ -30,6 +30,11 @@ pub fn is_godel_threshold_reached(spectrum: &[f64]) -> bool {
     compute_phi_irr(spectrum) >= godel_threshold(n)
 }
 
+/// Valida se todos os elementos do espectro são finitos e não-negativos.
+pub(crate) fn is_valid_spectrum(spectrum: &[f64]) -> bool {
+    spectrum.iter().all(|&x| x.is_finite() && x >= 0.0)
+}
+
 /// Anti‑flatness 𝒜_α exata do espectro em O(n) (I159).
 ///
 /// Usa a identidade algébrica exata sobre o espectro normalizado (`Σ p_i = 1`):
@@ -38,51 +43,36 @@ pub fn is_godel_threshold_reached(spectrum: &[f64]) -> bool {
 ///
 /// Rejeita espectros com valores `NaN`, infinitos ou negativos (ou `alpha`
 /// não-finito) retornando `0.0` (fail-closed).
-/// O parâmetro `max_samples` é mantido apenas como legado por compatibilidade
+/// O parâmetro `_max_samples` é mantido apenas como legado por compatibilidade
 /// de assinatura e não trunca o espectro.
-pub fn compute_anti_flatness(phi: &[f64], alpha: f64, max_samples: usize) -> f64 {
-    let n = phi.len();
-    if n < 2 {
+pub fn compute_anti_flatness(phi: &[f64], alpha: f64, _max_samples: usize) -> f64 {
+    if !alpha.is_finite() || !is_valid_spectrum(phi) {
+        return 0.0;
+    }
+    if phi.len() < 2 {
         return 0.0;
     }
 
     let sum: f64 = phi.iter().sum();
-    if sum <= 0.0 {
+    if !sum.is_finite() || sum <= 0.0 {
         return 0.0;
     }
 
-    let p: Vec<f64> = phi.iter().map(|&x| x / sum).collect();
-    let sample_size = n.min(max_samples);
-    if sample_size < 2 {
-        return 0.0;
+    let exp = alpha - 1.0;
+    let mut s1 = 0.0;
+    let mut s2 = 0.0;
+    for &x in phi {
+        let pi = x / sum;
+        let p_pow_i = if pi > 1e-12 { pi.powf(exp) } else { 0.0 };
+        s1 += pi * p_pow_i * p_pow_i;
+        s2 += pi * p_pow_i;
     }
 
-    let p_pow: Vec<f64> = p
-        .iter()
-        .take(sample_size)
-        .map(|&pi| {
-            if pi > 1e-12 {
-                pi.powf(alpha - 1.0)
-            } else {
-                0.0
-            }
-        })
-        .collect();
-
-    let mut total = 0.0;
-    for i in 0..sample_size {
-        let pi = p[i];
-        let p_pow_i = p_pow[i];
-        for j in (i + 1)..sample_size {
-            let diff = p_pow_i - p_pow[j];
-            total += pi * p[j] * diff * diff;
-        }
-    }
-
-    if sample_size < n {
-        total * (n as f64 / sample_size as f64)
+    let val = s1 - s2 * s2;
+    if val.is_finite() {
+        val.max(0.0)
     } else {
-        total
+        0.0
     }
 }
 
@@ -142,18 +132,21 @@ pub fn extract_spectral_handover(spectrum: &[f64], source: impl Into<String>) ->
 /// Rejeita espectros com valores `NaN`, infinitos ou negativos retornando `0.0`
 /// (fail-closed), garantindo retorno finito em `[0.0, 1.0]`.
 fn compute_phi_irr(spectrum: &[f64]) -> f64 {
+    if !is_valid_spectrum(spectrum) {
+        return 0.0;
+    }
     let n = spectrum.len();
     if n <= 2 {
         return 0.0;
     }
     let sum: f64 = spectrum.iter().sum();
-    if sum <= 0.0 {
+    if !sum.is_finite() || sum <= 0.0 {
         return 0.0;
     }
     // Normaliza antes de computar a Rényi-2.
     let p: Vec<f64> = spectrum.iter().map(|&x| x / sum).collect();
     let sum_sq: f64 = p.iter().map(|&x| x * x).sum();
-    let renyi_2 = -sum_sq.log2();
+    let renyi_2 = (-sum_sq.log2()).max(0.0);
     renyi_2.min(irreducible_coherence(n))
 }
 
@@ -223,7 +216,13 @@ mod tests {
         let p: Vec<f64> = spec.iter().map(|&x| x / sum).collect();
         let q: Vec<f64> = p
             .iter()
-            .map(|&pi| if pi > 1e-12 { pi.powf(alpha - 1.0) } else { 0.0 })
+            .map(|&pi| {
+                if pi > 1e-12 {
+                    pi.powf(alpha - 1.0)
+                } else {
+                    0.0
+                }
+            })
             .collect();
         let mut expected = 0.0;
         for i in 0..p.len() {
@@ -247,7 +246,10 @@ mod tests {
 
         // Validação fail-closed para negativos, NaN e Inf.
         assert_eq!(compute_anti_flatness(&[1.0, 1.0, -1.5], alpha, 100), 0.0);
-        assert_eq!(compute_anti_flatness(&[1.0, f64::NAN, 1.0], alpha, 100), 0.0);
+        assert_eq!(
+            compute_anti_flatness(&[1.0, f64::NAN, 1.0], alpha, 100),
+            0.0
+        );
         assert_eq!(
             compute_anti_flatness(&[1.0, f64::INFINITY, 1.0], alpha, 100),
             0.0

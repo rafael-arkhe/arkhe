@@ -4,7 +4,7 @@
 //! onde S̃ = −Σ p_i log₂ p_i + log₂ N (entropia espectral), 𝒜 = anti‑flatness
 //! (I159), Φ_crit = limiar de Gödel (I158).
 
-use crate::core::spectral::{compute_anti_flatness, godel_threshold};
+use crate::core::spectral::{compute_anti_flatness, godel_threshold, is_valid_spectrum};
 
 /// Entropia construtiva do espectro (I167).
 pub fn constructive_entropy(
@@ -25,15 +25,19 @@ pub fn constructive_entropy(
 /// Rejeita espectros com valores `NaN`, infinitos ou negativos retornando `0.0`
 /// (fail-closed), garantindo `H(P) >= 0.0` e finitude.
 pub fn spectral_entropy(spectrum: &[f64], n_total: usize) -> f64 {
+    if !is_valid_spectrum(spectrum) {
+        return 0.0;
+    }
     let sum: f64 = spectrum.iter().sum();
-    if sum <= 0.0 {
+    if !sum.is_finite() || sum <= 0.0 {
         return 0.0;
     }
     let p: Vec<f64> = spectrum.iter().map(|&x| x / sum).collect();
     let shannon: f64 = p
         .iter()
         .map(|&pi| if pi > 0.0 { -pi * pi.log2() } else { 0.0 })
-        .sum();
+        .sum::<f64>()
+        .max(0.0);
     let log_n = if n_total > 0 {
         (n_total as f64).log2()
     } else {
