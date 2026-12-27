@@ -183,21 +183,21 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
     }
 
     /// Configura o [`AsmActionGate`] usado para autorizar transições de estado ASM (`None` = fail-closed).
-    pub fn with_asm_action_gate(self, gate: Option<Arc<dyn AsmActionGate>>) -> Self {
-        self.set_asm_action_gate(gate);
+    pub fn with_asm_action_gate(self, action_gate: Option<Arc<dyn AsmActionGate>>) -> Self {
+        self.set_asm_action_gate(action_gate);
         self
     }
 
-    /// Atualiza o [`AsmActionGate`] em runtime (`None` = fail-closed).
-    pub fn set_asm_action_gate(&self, gate: Option<Arc<dyn AsmActionGate>>) {
-        let mut slot = self
+    /// Atualiza o [`AsmActionGate`] compartilhado em runtime (`None` = fail-closed).
+    pub fn set_asm_action_gate(&self, action_gate: Option<Arc<dyn AsmActionGate>>) {
+        let mut guard = self
             .asm_action_gate
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = gate;
+        *guard = action_gate;
     }
 
-    /// Retorna os recibos [`AsmStateTransitionReceipt`] verificados pelo `ActionGate`.
+    /// Retorna todos os [`AsmStateTransitionReceipt`] emitidos durante transições de *working memory*.
     pub fn asm_state_transition_receipts(&self) -> Vec<AsmStateTransitionReceipt> {
         self.asm_state_transition_receipts
             .read()
