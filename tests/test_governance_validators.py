@@ -7,6 +7,8 @@ import pathlib
 import sys
 import unittest
 
+from arkhe_validators import likelihood_analysis
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
 
@@ -14,7 +16,6 @@ if importlib.util.find_spec("arkhe_validators") is not None:
     from arkhe_validators import (
         cluster_client,
         governance_validators,
-        likelihood_analysis,
         toon_ledger,
     )
 else:
@@ -23,7 +24,6 @@ else:
 
     import cluster_client  # noqa: E402
     import governance_validators  # noqa: E402
-    import likelihood_analysis  # noqa: E402
     import toon_ledger  # noqa: E402
 
 

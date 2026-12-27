@@ -9,6 +9,7 @@ import random
 from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum
+from typing import TypedDict
 
 
 class AccessPattern(Enum):
@@ -97,6 +98,38 @@ class AccessResult:
     is_write: bool
 
 
+class SimulationError(TypedDict):
+    """Erro retornado quando o substrato não está registrado."""
+
+    error: str
+
+
+class SimulationResult(TypedDict):
+    """Contrato de métricas da simulação de acessos à hierarquia de memória."""
+
+    substrate_id: int
+    num_accesses: int
+    hits: dict[str, int]
+    misses: dict[str, int]
+    reads: int
+    writes: int
+    dirty_evictions: int
+    writebacks: int
+    cache_hit_rate: float
+    hit_rate: float
+    ram_miss_rate: float
+    avg_latency_cycles: float
+    total_cycles: int
+    bandwidth_gbps: float
+    operational_intensity: float
+    ridge_point: float
+    attainable_tflops: float
+    bound_criterion: str
+    memory_bound: bool
+    working_set_kb: float
+    access_pattern: str
+
+
 class MemoryHierarchyCathedral:
     """
     Hierarquia de Memoria da Catedral — Substrato 967.
@@ -134,6 +167,7 @@ class MemoryHierarchyCathedral:
         # Main memory
         self.ram_latency_cycles = 200
         self.ram_bandwidth_gbps = 51.2  # DDR5-6400
+        self.peak_compute_gflops = 128.0  # 4 GHz * 32 FLOP/ciclo (Roofline)
 
         # Hardware Roofline specification (defaults to DDR5 CPU profile)
         self.roofline_spec: HardwareRooflineSpec = roofline_spec or HardwareRooflineSpec(
@@ -149,7 +183,7 @@ class MemoryHierarchyCathedral:
         # Cathedral substrate memory profiles
         self.substrate_profiles: dict[int, MemoryAccessPattern] = {}
 
-        # Simulated cache state (true O(1) LRU per level: line_addr -> is_dirty)
+        # Estado simulado da cache (LRU O(1) determinístico por nível: line_addr -> dirty)
         self._cache_state: dict[str, OrderedDict[int, bool]] = {
             level.name: OrderedDict() for level in self._data_cache_levels()
         }
@@ -188,14 +222,15 @@ class MemoryHierarchyCathedral:
         data_levels: list[CacheLevel],
         from_idx: int,
         evicted_line: int,
-    ) -> bool:
-        """Propaga linha suja despejada para o próximo nível; retorna True se exigir write-back na RAM."""
+    ) -> tuple[bool, int]:
+        """Propaga linha suja despejada para o próximo nível; retorna (writeback_ram, latencia)."""
         if from_idx + 1 < len(data_levels):
-            next_cache = self._cache_state[data_levels[from_idx + 1].name]
+            next_level = data_levels[from_idx + 1]
+            next_cache = self._cache_state[next_level.name]
             if evicted_line in next_cache:
                 next_cache[evicted_line] = True
-                return False
-        return True
+                return False, next_level.latency_cycles
+        return True, self.ram_latency_cycles
 
     def register_substrate(self, substrate_id: int, profile: MemoryAccessPattern):
         """Register a substrate's memory access pattern."""
@@ -383,7 +418,7 @@ class MemoryHierarchyCathedral:
         substrate_id: int,
         num_accesses: int = 10000,
         seed: int | None = None,
-    ) -> dict:
+    ) -> SimulationResult | SimulationError:
         """
         Simulate memory accesses and report performance metrics.
         """
@@ -394,24 +429,23 @@ class MemoryHierarchyCathedral:
         data_levels = self._data_cache_levels()
         max_lines_by_level = {level.name: self._max_lines(level) for level in data_levels}
 
-        # Reset cache state for clean simulation (true LRU per level)
+        # Reinicia o estado da cache LRU para uma simulação limpa e determinística
         self._cache_state = {level.name: OrderedDict() for level in data_levels}
+        rng = random.Random(seed)
 
-        # Simulate cache hierarchy
         total_cycles = 0
         hits: dict[str, int] = {level.name: 0 for level in data_levels}
         hits["RAM"] = 0
         misses: dict[str, int] = {level.name: 0 for level in data_levels}
         reads = 0
         writes = 0
+        dirty_evictions = 0
         writebacks = 0
 
         line_size = data_levels[0].line_size_bytes
         working_set_bytes = max(line_size, int(profile.working_set_kb * 1024))
-        rng = random.Random(seed) if seed is not None else random
 
         for i in range(num_accesses):
-            # Generate address based on access pattern
             if profile.access_pattern == "sequential":
                 addr = (i * profile.bytes_per_element) % working_set_bytes
             elif profile.access_pattern == "strided":
@@ -421,14 +455,14 @@ class MemoryHierarchyCathedral:
 
             line_addr = addr // line_size
 
-            # Determine if write or read honoring read_write_ratio
+            # Contabiliza leitura vs escrita conforme read_write_ratio
             is_write = rng.random() >= profile.read_write_ratio
             if is_write:
                 writes += 1
             else:
                 reads += 1
 
-            # Check cache hierarchy from fastest to slowest (L1d -> L2 -> L3 [-> VRAM_HBM])
+            # Consulta hierarquia LRU (L1d -> L2 -> L3 [-> VRAM_HBM] -> RAM) com custo de write-back
             hit_idx: int | None = None
             for idx, level in enumerate(data_levels):
                 if line_addr in self._cache_state[level.name]:
@@ -457,9 +491,13 @@ class MemoryHierarchyCathedral:
                         max_lines=max_lines_by_level[promo_level.name],
                     )
                     if evicted is not None and evicted[1]:
-                        if self._propagate_dirty_eviction(data_levels, promo_idx, evicted[0]):
+                        dirty_evictions += 1
+                        went_to_ram, wb_latency = self._propagate_dirty_eviction(
+                            data_levels, promo_idx, evicted[0]
+                        )
+                        latency += wb_latency
+                        if went_to_ram:
                             writebacks += 1
-                            latency += self.ram_latency_cycles
             else:
                 hits["RAM"] += 1
                 for level in data_levels:
@@ -475,24 +513,28 @@ class MemoryHierarchyCathedral:
                         max_lines=max_lines_by_level[insert_level.name],
                     )
                     if evicted is not None and evicted[1]:
-                        if self._propagate_dirty_eviction(data_levels, insert_idx, evicted[0]):
+                        dirty_evictions += 1
+                        went_to_ram, wb_latency = self._propagate_dirty_eviction(
+                            data_levels, insert_idx, evicted[0]
+                        )
+                        latency += wb_latency
+                        if went_to_ram:
                             writebacks += 1
-                            latency += self.ram_latency_cycles
 
             total_cycles += latency
 
-        # Calculate metrics (exclude RAM misses from cache hit_rate)
+        # Métricas de cache excluindo RAM do numerador de cache_hit_rate / hit_rate
         cache_hits = sum(count for level_name, count in hits.items() if level_name != "RAM")
-        hit_rate = cache_hits / num_accesses if num_accesses > 0 else 0.0
+        cache_hit_rate = cache_hits / num_accesses if num_accesses > 0 else 0.0
         ram_miss_rate = hits["RAM"] / num_accesses if num_accesses > 0 else 0.0
         avg_latency = total_cycles / num_accesses if num_accesses > 0 else 0.0
 
-        # Memory bandwidth estimate
+        # Estimativa de largura de banda
         bytes_accessed = num_accesses * profile.bytes_per_element
-        seconds = total_cycles / 4.0e9  # Assume 4GHz
+        seconds = total_cycles / 4.0e9  # Frequência de referência: 4 GHz
         bandwidth_gbps = (bytes_accessed / seconds) / 1e9 if seconds > 0 else 0.0
 
-        # Roofline classification (falls back to ram_miss_rate when flops_per_element == 0)
+        # Classificação Roofline (fallback para ram_miss_rate quando flops_per_element == 0)
         operational_intensity = profile.operational_intensity
         ridge_point = self.roofline_spec.ridge_point
         attainable_tflops = self.roofline_spec.attainable_tflops(operational_intensity)
@@ -509,11 +551,13 @@ class MemoryHierarchyCathedral:
             "num_accesses": num_accesses,
             "hits": hits,
             "misses": misses,
-            "hit_rate": round(hit_rate, 4),
-            "ram_miss_rate": round(ram_miss_rate, 4),
             "reads": reads,
             "writes": writes,
+            "dirty_evictions": dirty_evictions,
             "writebacks": writebacks,
+            "cache_hit_rate": round(cache_hit_rate, 4),
+            "hit_rate": round(cache_hit_rate, 4),
+            "ram_miss_rate": round(ram_miss_rate, 4),
             "avg_latency_cycles": round(avg_latency, 2),
             "total_cycles": total_cycles,
             "bandwidth_gbps": round(bandwidth_gbps, 2),
