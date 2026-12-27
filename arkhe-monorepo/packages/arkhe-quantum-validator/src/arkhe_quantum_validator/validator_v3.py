@@ -46,26 +46,36 @@ class QuantumResilienceValidatorV3:
         qc.measure(range(n), range(n))
         return qc, n, marked
 
-    def validate(self, latent_vector=None, shots: int = 8192, iters: int = 6) -> dict:
+    def validate(
+        self, latent_vector=None, shots: int = 8192, iters: int = 6, seed: int = 42
+    ) -> dict:
         target = "011001"
         if latent_vector and len(latent_vector) == 6:
             target = "".join(str(1 if v > 0.5 else 0) for v in latent_vector)
 
         if self.use_ancilla:
+            if target != "011001":
+                raise ValueError(
+                    f"use_ancilla=True suporta apenas o estado marcado '011001'; recebido '{target}'"
+                )
             from qiskit.qasm2 import load as qasm2_load
 
             qc = qasm2_load(str(self.ancilla_qasm))
-            # ancilla QASM ja e o circuito 6-qubit marcado 011001
-            target = "011001"
         else:
-            qc, _, _ = self._build_corrected_circuit(iters=iters)
+            qc, _, _ = self._build_corrected_circuit(marked=target, iters=iters)
 
         pm = generate_preset_pass_manager(
             optimization_level=1,
             basis_gates=["cx", "t", "tdg", "p", "h", "rz", "x", "ccx", "measure"],
+            seed_transpiler=seed,
         )
         qc_t = pm.run(qc)
-        counts = AerSimulator().run(qc_t, shots=shots).result().get_counts()
+        counts = (
+            AerSimulator(seed_simulator=seed)
+            .run(qc_t, shots=shots, seed_simulator=seed)
+            .result()
+            .get_counts()
+        )
         fidelity = counts.get(target, 0) / shots
 
         qasm_src = None
