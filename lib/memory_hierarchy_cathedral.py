@@ -30,7 +30,7 @@ class CacheLevel:
 
 @dataclass
 class MemoryAccessPattern:
-    """Pattern of memory access for a Cathedral substrate."""
+    """Padrão de acesso à memória (AccessProfile) para um substrato da Catedral."""
 
     substrate_id: int
     working_set_kb: float
@@ -40,6 +40,49 @@ class MemoryAccessPattern:
     read_write_ratio: float  # 0-1 (0=all write, 1=all read)
     stride_bytes: int = 64
     num_threads: int = 1
+    flops_per_element: float = 0.0
+    bytes_per_element: int = 4
+
+    def __post_init__(self) -> None:
+        if self.flops_per_element < 0:
+            raise ValueError("flops_per_element deve ser >= 0")
+        if self.bytes_per_element <= 0:
+            raise ValueError("bytes_per_element deve ser > 0")
+
+    @property
+    def operational_intensity(self) -> float:
+        """Intensidade operacional em FLOPs/byte."""
+        return self.flops_per_element / self.bytes_per_element
+
+
+AccessProfile = MemoryAccessPattern
+
+
+@dataclass(frozen=True)
+class HardwareRooflineSpec:
+    """Especificação Roofline do hardware (pico de computação e largura de banda)."""
+
+    peak_tflops: float
+    peak_bandwidth_gbps: float
+
+    def __post_init__(self) -> None:
+        if self.peak_tflops <= 0:
+            raise ValueError("peak_tflops deve ser > 0")
+        if self.peak_bandwidth_gbps <= 0:
+            raise ValueError("peak_bandwidth_gbps deve ser > 0")
+
+    @property
+    def ridge_point(self) -> float:
+        """Ponto de transição (peak_flops / peak_bw) em FLOPs/byte."""
+        return (self.peak_tflops * 1000.0) / self.peak_bandwidth_gbps
+
+    def is_memory_bound(self, operational_intensity: float) -> bool:
+        """Retorna True se a intensidade operacional estiver abaixo do ridge point."""
+        return operational_intensity < self.ridge_point
+
+    def attainable_tflops(self, operational_intensity: float) -> float:
+        """Desempenho atingível pelo modelo Roofline em TFLOP/s."""
+        return min(self.peak_tflops, (operational_intensity * self.peak_bandwidth_gbps) / 1000.0)
 
 
 @dataclass
@@ -68,7 +111,11 @@ class MemoryHierarchyCathedral:
     955 (Safe-Core-PQC), 276.2 (ARKHE-RTL), 260.2 (ARKHE-JAX)
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        roofline_spec: HardwareRooflineSpec | None = None,
+        vram_hbm: CacheLevel | None = None,
+    ) -> None:
         """Initialize the memory hierarchy model."""
         # Modern CPU cache hierarchy (2026)
         self.cache_hierarchy = [
@@ -78,9 +125,20 @@ class MemoryHierarchyCathedral:
             CacheLevel("L3", 32768, 40, 16, 64, True),  # Shared (32MB)
         ]
 
+        # Optional GPU/accelerator VRAM/HBM level
+        self.vram_hbm: CacheLevel | None = vram_hbm
+        if vram_hbm is not None:
+            self.cache_hierarchy.append(vram_hbm)
+
         # Main memory
         self.ram_latency_cycles = 200
         self.ram_bandwidth_gbps = 51.2  # DDR5-6400
+
+        # Hardware Roofline specification (defaults to DDR5 CPU profile)
+        self.roofline_spec: HardwareRooflineSpec = roofline_spec or HardwareRooflineSpec(
+            peak_tflops=1.0,
+            peak_bandwidth_gbps=self.ram_bandwidth_gbps,
+        )
 
         # NUMA topology (for multi-socket systems)
         self.numa_nodes = 2
