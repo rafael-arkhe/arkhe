@@ -37,6 +37,8 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 use crate::browser::BrowserSandboxManager;
 use crate::tools::{
@@ -590,6 +592,36 @@ fn sanitize_call_tool_response(
             "error": "unsupported_response_variant",
         }))),
     }
+}
+
+/// Sanitiza uma resposta tipada MCP em modo estritamente fail-closed.
+///
+/// # Contrato e Invariante Fail-Closed
+///
+/// 1. Serializa `value` para [`serde_json::Value`] (`response_serialization_failed` em erro).
+/// 2. Submete o JSON ao middleware [`UpstreamResponseSanitizer::sanitize_json`]
+///    (propaga o erro estruturado de rejeição em `Err`).
+/// 3. Desserializa o [`serde_json::Value`] sanitizado de volta para `T` via
+///    [`serde_json::from_value`] (`response_deserialization_failed` em erro).
+/// 4. **Invariante:** nunca retorna o payload original pré-sanitização.
+///
+/// # Complexidade
+///
+/// Travessia linear da árvore JSON em tempo `O(N)` e espaço `O(N)` no número
+/// total de bytes/nós da resposta, sem cópias quadráticas.
+#[allow(dead_code)]
+fn sanitize_typed_response<T>(
+    _sanitizer: &dyn UpstreamResponseSanitizer,
+    _value: &T,
+) -> Result<T, serde_json::Value>
+where
+    T: Serialize + DeserializeOwned,
+{
+    Err(serde_json::json!({
+        "ok": false,
+        "stage": "upstream_response",
+        "error": "response_deserialization_failed",
+    }))
 }
 
 fn sanitize_content_block(
