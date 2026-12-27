@@ -91,7 +91,7 @@ use arkhe_verify::gguf::{
     HEADER_LEN,
 };
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits};
-use arkhe_verify::TrustRoot;
+use arkhe_verify::{TrustRoot, MAX_MANIFEST_FILE_BYTES, MAX_TRUST_ROOT_FILE_BYTES};
 
 mod cli_report;
 
@@ -270,9 +270,10 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let trust_root = match &args.trust_root {
         Some(path) => {
             let path_str = path.display().to_string();
-            let json = fs::read_to_string(path).with_context(|| {
-                t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
-            })?;
+            let json = read_to_string_bounded(path, MAX_TRUST_ROOT_FILE_BYTES, "trust root")
+                .with_context(|| {
+                    t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
+                })?;
             TrustRoot::parse(&json).with_context(|| {
                 t_fmt_for(
                     locale,
@@ -287,9 +288,11 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let manifest = match &args.manifest {
         Some(path) => {
             let path_str = path.display().to_string();
-            Some(fs::read_to_string(path).with_context(|| {
-                t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)])
-            })?)
+            Some(
+                read_to_string_bounded(path, MAX_MANIFEST_FILE_BYTES, "manifesto").with_context(
+                    || t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)]),
+                )?,
+            )
         }
         None => None,
     };
@@ -372,7 +375,6 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
 
 /// Lê até `max_bytes` de `path` como UTF-8 via `File::open` + `.take(max_bytes + 1)`,
 /// falhando fechado se o arquivo exceder o teto configurado.
-#[allow(dead_code)]
 fn read_to_string_bounded(path: &Path, max_bytes: usize, label: &str) -> io::Result<String> {
     let file = fs::File::open(path)?;
     let limit = (max_bytes as u64).saturating_add(1);

@@ -8,14 +8,15 @@
 #![warn(missing_docs)]
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
-    load_ed25519_signing_key_from_path, spawn_witness_mtls_server_with_config, GrpcTransportConfig,
-    MtlsServerConfig, WitnessNodeService,
+    load_ed25519_signing_key_from_path, load_secret_bytes_strict, read_file_bounded,
+    spawn_witness_mtls_server_with_config, GrpcTransportConfig, MtlsServerConfig,
+    WitnessNodeService, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::Serialize;
 
@@ -114,12 +115,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signing_key_path = PathBuf::from(required_env("ARKHE_WITNESS_SIGNING_KEY_PATH")?);
     let pinned_trust_path = PathBuf::from(required_env("ARKHE_WITNESS_PINNED_TRUST_JSON")?);
 
-    let server_cert_pem = std::fs::read(required_env("ARKHE_WITNESS_SERVER_CERT_PEM")?)
-        .map_err(|e| format!("falha ao ler certificado mTLS da testemunha: {e}"))?;
-    let server_key_pem = std::fs::read(required_env("ARKHE_WITNESS_SERVER_KEY_PEM")?)
-        .map_err(|e| format!("falha ao ler chave privada mTLS da testemunha: {e}"))?;
-    let client_ca_pem = std::fs::read(required_env("ARKHE_WITNESS_CLIENT_CA_PEM")?)
-        .map_err(|e| format!("falha ao ler CA de clientes da testemunha: {e}"))?;
+    let server_cert_path = required_env("ARKHE_WITNESS_SERVER_CERT_PEM")?;
+    let server_cert_pem = read_file_bounded(
+        Path::new(&server_cert_path),
+        MAX_PEM_CERT_BUNDLE_BYTES,
+        "certificado mTLS da testemunha",
+    )
+    .map_err(|e| format!("falha ao ler certificado mTLS da testemunha: {e}"))?;
+    let server_key_path = required_env("ARKHE_WITNESS_SERVER_KEY_PEM")?;
+    let server_key_pem = load_secret_bytes_strict(Path::new(&server_key_path))
+        .map_err(|e| format!("falha ao ler chave privada mTLS da testemunha: {e}"))?
+        .to_vec();
+    let client_ca_path = required_env("ARKHE_WITNESS_CLIENT_CA_PEM")?;
+    let client_ca_pem = read_file_bounded(
+        Path::new(&client_ca_path),
+        MAX_PEM_CERT_BUNDLE_BYTES,
+        "CA de clientes da testemunha",
+    )
+    .map_err(|e| format!("falha ao ler CA de clientes da testemunha: {e}"))?;
 
     let allowed_raw = required_env("ARKHE_WITNESS_ALLOWED_SPIFFE_IDS")?;
     let mut allowed_client_spiffe_ids = Vec::new();
@@ -140,7 +153,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signing_key = load_ed25519_signing_key_from_path(&signing_key_path)
         .map_err(|e| format!("falha ao carregar chave Ed25519 da testemunha: {e}"))?;
 
-    let trust_bytes = std::fs::read(&pinned_trust_path).map_err(|e| {
+    let trust_bytes = read_file_bounded(
+        &pinned_trust_path,
+        MAX_CONFIG_JSON_BYTES,
+        "PinnedEnclaveTrust",
+    )
+    .map_err(|e| {
         format!(
             "falha ao ler PinnedEnclaveTrust '{}': {e}",
             pinned_trust_path.display()

@@ -39,7 +39,6 @@ pub const MAX_SIGNING_KEY_FILE_BYTES: usize = 64 * 1024;
 /// - exige arquivo regular;
 /// - exige permissões não mais amplas que `0o600` em Unix (`mode & 0o177 == 0`);
 /// - limita a leitura via `File::open` + `.take(max_bytes + 1)` em buffer zeroizado.
-#[allow(dead_code)]
 pub(crate) fn read_secret_file_strict(
     path: &Path,
     max_bytes: usize,
@@ -239,17 +238,11 @@ impl LocalMlDsa65Signer {
         Self::from_private_key_bytes(arr)
     }
 
-    /// Carrega um assinador ML-DSA-65 a partir de um arquivo local (PEM, hex ou binário).
+    /// Carrega um assinador ML-DSA-65 a partir de um arquivo local (PEM, hex ou binário),
+    /// exigindo permissões `0o600` em Unix e leitura limitada a [`MAX_SIGNING_KEY_FILE_BYTES`].
     pub fn load_from_file(path: &Path) -> Result<Self, VerifyError> {
-        let mut raw = fs::read(path).map_err(|e| {
-            VerifyError::InvalidOvb(format!(
-                "não foi possível ler a chave em '{}': {e}",
-                path.display()
-            ))
-        })?;
-        let res = Self::from_pem_or_bytes(&raw);
-        raw.zeroize();
-        res
+        let raw = read_secret_file_strict(path, MAX_SIGNING_KEY_FILE_BYTES)?;
+        Self::from_pem_or_bytes(&raw)
     }
 
     /// Serializa a chave privada no formato PEM canônico do Arkhe.
