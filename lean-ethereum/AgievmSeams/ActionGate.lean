@@ -2805,4 +2805,159 @@ example :
     r.chat_calls = 1 ∧ r.lastNonce = 5 := by
   decide
 
+/-! ### Extensão de Teto de Gás (`REJECTED_MAX_GAS_UNSET`) e Anti-Griefing de OOM (`REJECTED_GAS_LIMIT_EXCEEDED`)
+    (`contracts/agievm/src/ActionGate.sol:L1171-L1194`) -/
+
+/-- Resultado da resolução fail-closed de `maxGas` e da invocação limitada a gás de
+    `IChatModel.chat` (`ActionGate._resolveMaxGas` / `_invokeChatModel`,
+    `contracts/agievm/src/ActionGate.sol:L1179-L1194`). -/
+structure GasExecutionOutcome where
+  maxGasOk : Bool
+  maxGas : Nat
+  chatOk : Bool
+  gasUsed : Nat
+  deriving Repr, DecidableEq, BEq
+
+/-- Recibo formal com contabilização explícita de gás registrado (`gasRecorded : Nat`),
+    espelhando `ISafetyPlaneV2.recordGasConsumption(req.modelId, gasUsed)` em
+    `contracts/agievm/src/ActionGate.sol:L1186` sem alterar `SafetyPlane.lean`. -/
+structure GasGateReceipt where
+  approved : Bool
+  reasonCode : ReasonCode
+  chat_calls : Nat
+  lastNonce : Nat
+  windowActionCount : Nat
+  gasRecorded : Nat
+  answer : Option Answer
+  deriving Repr, DecidableEq, BEq
+
+/-- Pipeline fail-closed com resolução de `maxGas` e tratamento de `!chatOk` (OOM)
+    alinhado a `contracts/agievm/src/ActionGate.sol:L1171-L1194`:
+    - Se o preflight base (`executeAction`) rejeita, preserva `lastNonce = prevNonce`,
+      `chat_calls = 0` e `gasRecorded = 0`.
+    - Se `!gas.maxGasOk || gas.maxGas == 0`, restaura `lastNonce = prevNonce` antes de
+      retornar `.REJECTED_MAX_GAS_UNSET` com `chat_calls = 0`, `gasRecorded = 0` e `answer = none`.
+    - Caso contrário, invoca `IChatModel.chat` (`chat_calls = 1`), registra `gasRecorded = gas.gasUsed`
+      e mantém `lastNonce = req.nonce` consumido (anti-griefing):
+      - Se `!gas.chatOk`, retorna `.REJECTED_GAS_LIMIT_EXCEEDED` com `approved = false`,
+        `lastNonce = req.nonce`, `gasRecorded = gas.gasUsed` e `answer = none`.
+      - Se `gas.chatOk`, retorna `.APPROVED` com `approved = true`, `lastNonce = req.nonce`,
+        `gasRecorded = gas.gasUsed` e `answer = base.answer`. -/
+def executeActionWithGasOutcome
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (gas : GasExecutionOutcome) : GasGateReceipt :=
+  let base := executeAction registry safetyPlane prevNonce req
+  if !base.approved then
+    { approved := false
+      reasonCode := base.reasonCode
+      chat_calls := 0
+      lastNonce := prevNonce
+      windowActionCount := base.windowActionCount
+      gasRecorded := 0
+      answer := none }
+  else if !gas.maxGasOk || gas.maxGas == 0 then
+    { approved := false
+      reasonCode := .REJECTED_MAX_GAS_UNSET
+      chat_calls := 0
+      lastNonce := prevNonce
+      windowActionCount := base.windowActionCount
+      gasRecorded := 0
+      answer := none }
+  else if !gas.chatOk then
+    { approved := false
+      reasonCode := .REJECTED_GAS_LIMIT_EXCEEDED
+      chat_calls := 1
+      lastNonce := req.nonce
+      windowActionCount := base.windowActionCount
+      gasRecorded := gas.gasUsed
+      answer := none }
+  else
+    { approved := true
+      reasonCode := .APPROVED
+      chat_calls := 1
+      lastNonce := req.nonce
+      windowActionCount := base.windowActionCount
+      gasRecorded := gas.gasUsed
+      answer := base.answer }
+
+/-- Invariante `REJECTED_MAX_GAS_UNSET` (`ActionGate.sol:L1179-L1183`):
+    quando o preflight base é aprovado mas `!gas.maxGasOk || gas.maxGas == 0`,
+    `executeActionWithGasOutcome` bloqueia `IChatModel.chat` (`chat_calls = 0`),
+    restaura `lastNonce = prevNonce`, mantém `gasRecorded = 0`, `answer = none`
+    e retorna `.REJECTED_MAX_GAS_UNSET`. -/
+theorem max_gas_unset_blocks_chat_and_restores_nonce
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (gas : GasExecutionOutcome)
+    (h_base : (executeAction registry safetyPlane prevNonce req).approved = true)
+    (h_unset : gas.maxGasOk = false ∨ gas.maxGas = 0) :
+    let r := executeActionWithGasOutcome registry safetyPlane prevNonce req gas
+    r.approved = false ∧ r.reasonCode = .REJECTED_MAX_GAS_UNSET ∧
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.gasRecorded = 0 ∧ r.answer = none := by
+  have h_cond : (!gas.maxGasOk || (gas.maxGas == 0)) = true := by
+    rcases h_unset with h_ok | h_zero
+    · simp [h_ok]
+    · simp [h_zero]
+  unfold executeActionWithGasOutcome
+  simp [h_base, h_cond]
+
+/-- Invariante `REJECTED_GAS_LIMIT_EXCEEDED` / anti-griefing (`ActionGate.sol:L1184-L1189`):
+    quando o preflight base é aprovado, `maxGas` está configurado (`gas.maxGasOk = true`,
+    `gas.maxGas ≠ 0`) e `IChatModel.chat` falha por limite de gás (`gas.chatOk = false`),
+    `executeActionWithGasOutcome` retorna `.REJECTED_GAS_LIMIT_EXCEEDED`, mantém
+    `lastNonce = req.nonce` consumido (evitando replay gratuito), contabiliza
+    `gasRecorded = gas.gasUsed`, `chat_calls = 1`, `approved = false` e `answer = none`. -/
+theorem chat_oom_consumes_nonce_and_records_gas
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (gas : GasExecutionOutcome)
+    (h_base : (executeAction registry safetyPlane prevNonce req).approved = true)
+    (h_max_ok : gas.maxGasOk = true)
+    (h_max_pos : gas.maxGas ≠ 0)
+    (h_oom : gas.chatOk = false) :
+    let r := executeActionWithGasOutcome registry safetyPlane prevNonce req gas
+    r.approved = false ∧ r.reasonCode = .REJECTED_GAS_LIMIT_EXCEEDED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = req.nonce ∧ r.gasRecorded = gas.gasUsed ∧ r.answer = none := by
+  unfold executeActionWithGasOutcome
+  simp [h_base, h_max_ok, h_max_pos, h_oom]
+
+-- Testemunha negativa GAS-1a: maxGasOk = false -> REJECTED_MAX_GAS_UNSET (chat_calls = 0, lastNonce = 4, gasRecorded = 0)
+example :
+    let r := executeActionWithGasOutcome gateSampleRegistry gateSamplePlane 4 gateValidRequest
+      { maxGasOk := false, maxGas := 0, chatOk := true, gasUsed := 0 }
+    r.approved = false ∧ r.reasonCode = .REJECTED_MAX_GAS_UNSET ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.gasRecorded = 0 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa GAS-1b: maxGas = 0 -> REJECTED_MAX_GAS_UNSET (chat_calls = 0, lastNonce = 4, gasRecorded = 0)
+example :
+    let r := executeActionWithGasOutcome gateSampleRegistry gateSamplePlane 4 gateValidRequest
+      { maxGasOk := true, maxGas := 0, chatOk := true, gasUsed := 0 }
+    r.approved = false ∧ r.reasonCode = .REJECTED_MAX_GAS_UNSET ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 ∧ r.gasRecorded = 0 ∧ r.answer = none := by
+  decide
+
+-- Testemunha negativa GAS-2: chatOk = false (OOM) -> REJECTED_GAS_LIMIT_EXCEEDED (lastNonce = 5 consumido, gasRecorded = 500000)
+example :
+    let r := executeActionWithGasOutcome gateSampleRegistry gateSamplePlane 4 gateValidRequest
+      { maxGasOk := true, maxGas := 500000, chatOk := false, gasUsed := 500000 }
+    r.approved = false ∧ r.reasonCode = .REJECTED_GAS_LIMIT_EXCEEDED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by
+  decide
+
+-- Testemunha positiva GAS-3: maxGasOk = true, maxGas > 0, chatOk = true -> APPROVED (lastNonce = 5, gasRecorded = 120000)
+example :
+    let r := executeActionWithGasOutcome gateSampleRegistry gateSamplePlane 4 gateValidRequest
+      { maxGasOk := true, maxGas := 500000, chatOk := true, gasUsed := 120000 }
+    r.approved = true ∧ r.reasonCode = .APPROVED ∧
+    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 120000 := by
+  decide
+
 end AgievmSeams

@@ -7,6 +7,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use std::time::Duration;
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
     load_ed25519_signing_key_from_path, load_secret_bytes_strict, read_file_bounded,
-    spawn_witness_mtls_server_with_config, GrpcTransportConfig, MtlsServerConfig,
+    spawn_witness_mtls_server_with_config, sync_parent_dir, GrpcTransportConfig, MtlsServerConfig,
     WitnessNodeService, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::Serialize;
@@ -124,8 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .map_err(|e| format!("falha ao ler certificado mTLS da testemunha: {e}"))?;
     let server_key_path = required_env("ARKHE_WITNESS_SERVER_KEY_PEM")?;
     let server_key_pem = load_secret_bytes_strict(Path::new(&server_key_path))
-        .map_err(|e| format!("falha ao ler chave privada mTLS da testemunha: {e}"))?
-        .to_vec();
+        .map_err(|e| format!("falha ao ler chave privada mTLS da testemunha: {e}"))?;
     let client_ca_path = required_env("ARKHE_WITNESS_CLIENT_CA_PEM")?;
     let client_ca_pem = read_file_bounded(
         Path::new(&client_ca_path),
@@ -174,7 +174,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let server_tls = MtlsServerConfig {
         server_cert_chain_pem: server_cert_pem,
-        server_private_key_pem: server_key_pem,
+        server_private_key_pem: server_key_pem.to_vec(),
         client_ca_cert_pem: client_ca_pem,
         allowed_client_spiffe_ids,
     };
@@ -198,8 +198,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let payload = serde_json::to_vec_pretty(&meta)?;
         let tmp_path = format!("{ready_path}.tmp");
-        std::fs::write(&tmp_path, payload)?;
+        let mut tmp_file = std::fs::File::create(&tmp_path)?;
+        tmp_file.write_all(&payload)?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
         std::fs::rename(&tmp_path, &ready_path)?;
+        sync_parent_dir(Path::new(&ready_path))?;
     }
 
     eprintln!(

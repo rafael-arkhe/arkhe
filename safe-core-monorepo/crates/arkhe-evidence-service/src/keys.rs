@@ -49,7 +49,7 @@ pub fn read_file_bounded(
 
 /// Lê até `max_bytes` de `path` como UTF-8 via [`read_file_bounded`],
 /// falhando fechado se o arquivo exceder o limite configurado.
-pub(crate) fn read_file_to_string_bounded(
+pub fn read_file_to_string_bounded(
     path: &Path,
     max_bytes: usize,
     label: &str,
@@ -64,7 +64,7 @@ pub(crate) fn read_file_to_string_bounded(
 }
 
 /// Sincroniza o diretório pai de `path` (`fsync`) após `std::fs::rename` atômico em Unix.
-pub(crate) fn sync_parent_dir(path: &Path) -> Result<(), EvidenceClientError> {
+pub fn sync_parent_dir(path: &Path) -> Result<(), EvidenceClientError> {
     #[cfg(unix)]
     {
         let parent = match path.parent() {

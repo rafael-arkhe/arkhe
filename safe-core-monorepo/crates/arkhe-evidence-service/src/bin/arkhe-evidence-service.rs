@@ -11,6 +11,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence};
 use arkhe_evidence_service::{
-    load_secret_bytes_strict, read_file_bounded, spawn_mtls_service_with_config,
+    load_secret_bytes_strict, read_file_bounded, spawn_mtls_service_with_config, sync_parent_dir,
     GrpcTransportConfig, KmsEnclaveSigner, KmsSessionConfig, KmsSignerConfig, MtlsServerConfig,
     RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService,
     WitnessQuorumAnchor, DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
@@ -35,6 +36,7 @@ struct ReadyMetadata {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RemoteWitnessEntry {
     witness_id: String,
     public_key_hex: String,
@@ -141,8 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .map_err(|e| format!("falha ao ler certificado do servidor: {e}"))?;
     let server_key_path = required_env("ARKHE_EVIDENCE_SERVER_KEY_PEM")?;
     let server_key_pem = load_secret_bytes_strict(Path::new(&server_key_path))
-        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?
-        .to_vec();
+        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?;
     let client_ca_path = required_env("ARKHE_EVIDENCE_CLIENT_CA_PEM")?;
     let client_ca_pem = read_file_bounded(
         Path::new(&client_ca_path),
@@ -183,8 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let outbound_key_pem = match std::env::var("ARKHE_EVIDENCE_OUTBOUND_KEY_PEM") {
         Ok(p) if !p.trim().is_empty() => load_secret_bytes_strict(Path::new(&p))
-            .map_err(|e| format!("falha ao ler chave privada mTLS de saída '{p}': {e}"))?
-            .to_vec(),
+            .map_err(|e| format!("falha ao ler chave privada mTLS de saída '{p}': {e}"))?,
         _ => server_key_pem.clone(),
     };
     let outbound_ca_pem = match std::env::var("ARKHE_EVIDENCE_OUTBOUND_CA_PEM") {
@@ -233,7 +233,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 workload_spiffe_id: workload_spiffe_id.clone(),
                 expected_kms_spiffe_id,
                 client_cert_pem: outbound_cert_pem.clone(),
-                client_key_pem: outbound_key_pem.clone(),
+                client_key_pem: outbound_key_pem.to_vec(),
                 ca_bundle_pem: outbound_ca_pem.clone(),
                 key_id: kms_key_id,
                 public_key_hex: kms_public_key_hex,
@@ -298,7 +298,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     workload_spiffe_id: workload_spiffe_id.clone(),
                     expected_witness_spiffe_id,
                     client_cert_pem: outbound_cert_pem.clone(),
-                    client_key_pem: outbound_key_pem.clone(),
+                    client_key_pem: outbound_key_pem.to_vec(),
                     ca_bundle_pem: outbound_ca_pem.clone(),
                     connect_timeout: witness_connect_timeout,
                     rpc_timeout: witness_rpc_timeout,
@@ -331,7 +331,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let server_tls = MtlsServerConfig {
         server_cert_chain_pem: server_cert_pem,
-        server_private_key_pem: server_key_pem,
+        server_private_key_pem: server_key_pem.to_vec(),
         client_ca_cert_pem: client_ca_pem,
         allowed_client_spiffe_ids,
     };
@@ -348,8 +348,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let payload = serde_json::to_vec_pretty(&meta)?;
         let tmp_path = format!("{ready_path}.tmp");
-        std::fs::write(&tmp_path, payload)?;
+        let mut tmp_file = std::fs::File::create(&tmp_path)?;
+        tmp_file.write_all(&payload)?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
         std::fs::rename(&tmp_path, &ready_path)?;
+        sync_parent_dir(Path::new(&ready_path))?;
     }
 
     eprintln!(

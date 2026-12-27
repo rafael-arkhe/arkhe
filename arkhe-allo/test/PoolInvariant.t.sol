@@ -48,9 +48,10 @@ contract PoolInvariantTest {
     function _check() internal view {
         require(pool.totalDistributed() <= pool.totalAllocated(), "invariant: D <= A");
         require(pool.totalAllocated() <= deposits, "invariant: A <= deposits");
-        uint256 reserved = (pool.totalAllocated() - pool.totalDistributed()) + pool.totalClaimable();
-        require(address(pool).balance >= reserved, "invariant: solvency");
-        require(pool.availableBalance() == address(pool).balance - reserved, "invariant: availableBalance");
+        uint256 locked =
+            (pool.totalAllocated() - pool.totalDistributed()) + pool.totalClaimable() + pool.totalReserved();
+        require(address(pool).balance >= locked, "invariant: solvency");
+        require(pool.availableBalance() == address(pool).balance - locked, "invariant: availableBalance");
     }
 
     /// One deposit/allocate/distribute cycle over fuzzed amounts.
@@ -70,17 +71,28 @@ contract PoolInvariantTest {
         _check();
     }
 
-    /// Many interleaved rounds; the invariant must hold after every operation.
+    /// Many interleaved rounds (deposit, reserve, release, allocate, distribute); the invariant must hold after every operation.
     function testFuzz_manyRounds(uint96[16] calldata xs) public {
         for (uint256 i = 0; i + 2 < xs.length; i += 3) {
             uint256 dep = _bound(xs[i], 1, 1e24);
             vm.deal(address(this), dep);
             pool.deposit{value: dep}();
             deposits += dep;
+            _check();
 
-            uint256 avail = pool.availableBalance();
-            uint256 alloc = _bound(xs[i + 1], 0, avail);
+            uint256 availForReserve = pool.availableBalance();
+            uint256 res = _bound(xs[i] >> 16, 0, availForReserve);
+            if (res > 0) pool.reserveBudget(res);
+            _check();
+
+            uint256 rel = _bound(xs[i + 2] >> 16, 0, pool.totalReserved());
+            if (rel > 0) pool.releaseBudget(rel);
+            _check();
+
+            uint256 allocCapacity = pool.availableBalance() + pool.totalReserved();
+            uint256 alloc = _bound(xs[i + 1], 0, allocCapacity);
             if (alloc > 0) pool.allocate(RCPT, alloc);
+            _check();
 
             uint256 headroom = pool.totalAllocated() - pool.totalDistributed();
             uint256 payout = _bound(xs[i + 2], 0, headroom);
