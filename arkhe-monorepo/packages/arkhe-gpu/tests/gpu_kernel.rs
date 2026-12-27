@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use arkhe_lean_bridge::kernel::{KernelVerdict, LeanKernel, ProofSource};
 
 use arkhe_gpu::{
-    GPU_NUCLEUS_INVARIANTS, GPU_NUCLEUS_LEAN_RELATIVE, MAX_GRID, MAX_THREADS_PER_BLOCK,
-    SIMT_CAP_MS, TILE_CAP_MS,
+    BackendError, GpuBackend, LaunchGeometry3D, LaunchPlan3D, MockGpuBackend, RejectReason, Shape,
+    GPU_NUCLEUS_INVARIANTS, GPU_NUCLEUS_LEAN_RELATIVE, MAX_BLOCK_Z, MAX_GRID, MAX_GRID_YZ,
+    MAX_SHARED_MEM_BYTES, MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS, WARP_SIZE,
 };
 
 /// Resolve o caminho absoluto do núcleo Lean da camada GPU no monorepo.
@@ -68,9 +69,34 @@ fn gpu_constants_parity_with_kernel_accepted_text() {
         text.contains("def simt_cap_ms : Nat := 10000"),
         "simt_cap divergiu"
     );
+    assert!(
+        text.contains("def max_block_z : Nat := 64"),
+        "max_block_z divergiu"
+    );
+    assert!(
+        text.contains("def max_grid_yz : Nat := 65535"),
+        "max_grid_yz divergiu"
+    );
+    assert!(
+        text.contains("def max_shared_mem_bytes : Nat := 49152"),
+        "max_shared_mem_bytes divergiu"
+    );
+    assert!(
+        text.contains("def warp_size : Nat := 32"),
+        "warp_size divergiu"
+    );
     assert_eq!(
-        (MAX_THREADS_PER_BLOCK, MAX_GRID, TILE_CAP_MS, SIMT_CAP_MS),
-        (1024, 2_147_483_647, 5_000, 10_000)
+        (
+            MAX_THREADS_PER_BLOCK,
+            MAX_GRID,
+            TILE_CAP_MS,
+            SIMT_CAP_MS,
+            MAX_BLOCK_Z,
+            MAX_GRID_YZ,
+            MAX_SHARED_MEM_BYTES,
+            WARP_SIZE
+        ),
+        (1024, 2_147_483_647, 5_000, 10_000, 64, 65_535, 49_152, 32)
     );
 }
 
@@ -97,4 +123,85 @@ fn kernel_sound_maps_to_allow_and_in_band_geometry() {
     assert!(!arkhe_gpu::allowed_geometry(1025, 1));
     assert!(!arkhe_gpu::allowed_geometry(1, 2_147_483_648));
     assert!(!arkhe_gpu::tile_duration_ok(5_001));
+}
+
+#[test]
+fn empty_shape_numel_is_zero_and_3d_geometry_enforces_shared_mem() {
+    // 1. Forma vazia deve ter numel == 0 e overflow deve falhar fechado no consumidor MockGpuBackend.
+    let empty = Shape::new(vec![]);
+    assert_eq!(empty.checked_numel(), Some(0));
+    assert_eq!(empty.numel(), 0);
+    assert_eq!(Shape::new(vec![usize::MAX, 2]).checked_numel(), None);
+
+    let mut gpu = MockGpuBackend::new();
+    let empty_id = gpu
+        .allocate(empty)
+        .expect("alocação de forma vazia deve retornar tensor vazio");
+    assert!(
+        gpu.tensor_data(empty_id)
+            .expect("tensor vazio deve existir")
+            .is_empty(),
+        "forma vazia não pode alocar 1 elemento"
+    );
+    assert!(
+        matches!(
+            gpu.allocate(Shape::new(vec![usize::MAX, 2])),
+            Err(BackendError::Runtime(_))
+        ),
+        "overflow de Shape::checked_numel deve falhar fechado na alocação"
+    );
+
+    // 2. Geometria 3D dentro dos limites CUDA (inclusive shared_mem_bytes == 49_152 e warp alinhado).
+    let tensor = gpu
+        .allocate(Shape::new(vec![4]))
+        .expect("alocação válida no MockGpuBackend");
+    let valid_plan = LaunchPlan3D {
+        tensor,
+        geometry: LaunchGeometry3D {
+            block: [32, 2, 1],
+            grid: [2, 1, 1],
+            shared_mem_bytes: MAX_SHARED_MEM_BYTES,
+        },
+        require_warp_aligned: true,
+        duration_ms: 10,
+    };
+    let outcome = gpu
+        .launch_3d(valid_plan)
+        .expect("geometria 3D válida deve ser autorizada");
+    assert_eq!(outcome, arkhe_gpu::backend::LaunchOutcome::Ok);
+    assert_eq!(gpu.tensor_data(tensor).unwrap(), vec![128.0; 4]);
+    assert_eq!(gpu.audit().len(), 1);
+
+    // 3. shared_mem_bytes acima de 49_152 deve ser rejeitado fail-closed sem executar nem auditar.
+    let over_shared_mem = LaunchPlan3D {
+        geometry: LaunchGeometry3D {
+            shared_mem_bytes: MAX_SHARED_MEM_BYTES + 1,
+            ..valid_plan.geometry
+        },
+        ..valid_plan
+    };
+    assert_eq!(
+        gpu.launch_3d(over_shared_mem),
+        Err(BackendError::Governance(
+            RejectReason::SharedMemoryBeyondCap
+        ))
+    );
+    assert_eq!(gpu.audit().len(), 1);
+    assert_eq!(gpu.metrics().launches(), 1);
+
+    // 4. Alinhamento de warp exigido rejeita bloco não múltiplo de 32.
+    let unaligned_warp = LaunchPlan3D {
+        geometry: LaunchGeometry3D {
+            block: [3, 1, 1],
+            grid: [1, 1, 1],
+            shared_mem_bytes: 0,
+        },
+        require_warp_aligned: true,
+        ..valid_plan
+    };
+    assert_eq!(
+        gpu.launch_3d(unaligned_warp),
+        Err(BackendError::Governance(RejectReason::GeometryOutOfBand))
+    );
+    assert_eq!(gpu.audit().len(), 1);
 }
