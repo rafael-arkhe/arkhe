@@ -765,8 +765,8 @@ def test_container_image_digest_pinning_fail_closed() -> None:
         assert GUARD.main(["--repo-root", str(root)]) == 0
 
 
-TestCiSupplyChainGuard.test_container_image_digest_pinning_fail_closed = (
-    lambda self: test_container_image_digest_pinning_fail_closed()
+TestCiSupplyChainGuard.test_container_image_digest_pinning_fail_closed = lambda self: (
+    test_container_image_digest_pinning_fail_closed()
 )
 
 
