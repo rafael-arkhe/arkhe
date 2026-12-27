@@ -194,8 +194,12 @@ def compute_mean_brier_score(risks: list[dict[str, Any]]) -> float | None:
     return round(sum(scores) / len(scores), 12)
 
 
-def validate_risk_register(payload: Any) -> list[str]:
-    """Valida o contrato JSON fechado, limites de calibração e consistência de Brier Score."""
+def validate_risk_register(
+    payload: Any,
+    *,
+    as_of: datetime.date | None = None,
+) -> list[str]:
+    """Valida o contrato JSON fechado, limites de calibração, prazos e consistência de Brier Score."""
     errors: list[str] = []
     if not isinstance(payload, dict):
         return ["raiz: documento deve ser um objeto JSON"]
@@ -308,11 +312,12 @@ def validate_risk_register(payload: Any) -> list[str]:
 
             # Prazo ISO-8601
             due_date = entry.get("due_date")
+            parsed_due_date: datetime.date | None = None
             if not isinstance(due_date, str) or not ISO_DATE_RE.match(due_date):
                 errors.append(f"{ctx}.due_date deve estar no formato ISO YYYY-MM-DD: {due_date!r}")
             else:
                 try:
-                    datetime.date.fromisoformat(due_date)
+                    parsed_due_date = datetime.date.fromisoformat(due_date)
                 except ValueError:
                     errors.append(f"{ctx}.due_date não é uma data calendário válida: {due_date!r}")
 
@@ -323,6 +328,11 @@ def validate_risk_register(payload: Any) -> list[str]:
                 if brier is not None:
                     errors.append(
                         f"{ctx}.brier_score deve ser null enquanto outcome for null (recebido {brier!r})"
+                    )
+                if as_of is not None and parsed_due_date is not None and parsed_due_date < as_of:
+                    errors.append(
+                        f"{ctx}: risco aberto vencido (due_date={due_date} < as_of={as_of.isoformat()}) "
+                        "sem desfecho registrado (outcome=null)"
                     )
             elif isinstance(outcome, bool) or outcome not in (0, 1):
                 errors.append(f"{ctx}.outcome deve ser null, 0 ou 1 (recebido {outcome!r})")
@@ -538,16 +548,20 @@ def test_risk_register_json_rejects_uncalibrated_entries() -> None:
 
 
 def test_production_risk_register_json_is_valid_and_calibrated() -> None:
-    """Valida que `governance/risk-register.v1.json` contém R1..R13 calibrados e válidos."""
+    """Valida que `governance/risk-register.v1.json` contém R1..R13 calibrados, válidos e sem vencidos em aberto."""
     assert RISK_REGISTER_JSON_PATH.is_file(), "governance/risk-register.v1.json não encontrado"
     payload = _load_production_register()
-    assert validate_risk_register(payload) == []
+    assert validate_risk_register(payload, as_of=datetime.date(2026, 12, 27)) == []
 
     risk_ids = [entry["id"] for entry in payload["risks"]]
     expected_ids = [f"R{i}" for i in range(1, 14)]
     assert risk_ids == expected_ids
     assert len(payload["risks"]) == 13
     assert payload["calibration_policy"]["verbal_probabilities_allowed"] is False
+
+    resolved_risks = [entry for entry in payload["risks"] if entry["outcome"] is not None]
+    assert len(resolved_risks) >= 2
+    assert compute_mean_brier_score(payload["risks"]) == pytest.approx(0.2125, abs=1e-6)
 
 
 def test_brier_score_computation_and_resolved_entries() -> None:
@@ -564,6 +578,9 @@ def test_brier_score_computation_and_resolved_entries() -> None:
         compute_brier_score(0.5, True)  # type: ignore[arg-type]
 
     resolved = _load_production_register()
+    for entry in resolved["risks"]:
+        entry["outcome"] = None
+        entry["brier_score"] = None
     resolved["risks"][0]["outcome"] = 1
     resolved["risks"][0]["brier_score"] = compute_brier_score(
         resolved["risks"][0]["probability"], 1
@@ -627,8 +644,8 @@ VALIDATOR_SCRIPT = SCRIPTS_DIR / "check_risk_register_calibration.py"
 
 
 def test_real_risk_register_is_probabilistically_calibrated() -> None:
-    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação."""
-    report = validator.validate_file(REAL_REGISTER_PATH)
+    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação em 2026-12-27."""
+    report = validator.validate_file(REAL_REGISTER_PATH, as_of=datetime.date(2026, 12, 27))
 
     assert report.ok, f"Erros inesperados no registro real: {report.errors}"
     assert report.errors == []
@@ -638,9 +655,95 @@ def test_real_risk_register_is_probabilistically_calibrated() -> None:
         assert validator.MIN_PROBABILITY <= risk.probability <= validator.MAX_PROBABILITY
         assert len(risk.resolution_criterion) >= validator.MIN_CRITERION_LENGTH
         assert risk.state in {"Aberto", "Ocorreu", "Não ocorreu"}
-    assert report.open_count == 13
-    assert report.resolved_count == 0
-    assert report.brier_score is None
+        assert risk.due_date is not None
+    assert report.open_count == 11
+    assert report.resolved_count == 2
+    assert report.brier_score == pytest.approx(0.2125, abs=1e-6)
+
+
+def test_rejects_overdue_open_risk_without_outcome(tmp_path: Path) -> None:
+    """Teste negativo (Guardrail #1): rejeita em modo fail-closed risco aberto com due_date < as_of e outcome=null."""
+    as_of = datetime.date(2026, 12, 27)
+
+    # 1) Contrato JSON: risco aberto vencido falha; resolvido ou futuro passa
+    base = _load_production_register()
+    overdue_json = copy.deepcopy(base)
+    overdue_json["risks"][0]["due_date"] = "2026-12-15"
+    overdue_json["risks"][0]["outcome"] = None
+    overdue_json["risks"][0]["brier_score"] = None
+    json_errors = validate_risk_register(overdue_json, as_of=as_of)
+    assert any("vencido" in err and "2026-12-15" in err for err in json_errors)
+
+    # 2) Validador Markdown: rejeita risco aberto com Prazo < as_of e aceita resolvidos/futuros
+    markdown = """# Registro com Risco Vencido em Aberto
+
+| ID | Risco | Probabilidade | Prazo | Critério de Resolução | Estado |
+|---|---|---|---|---|---|
+| R1 | Risco vencido sem desfecho | 0.65 | 2026-12-15 | Suíte de isolamento do sandbox aprovada no CI até Semana 18 | Aberto |
+| R2 | Risco vencido já resolvido | 0.45 | 2026-12-01 | Portão Verilator aprovado com paridade contra o golden model | Ocorreu |
+| R3 | Risco aberto ainda no prazo | 0.40 | 2026-12-31 | Sem quebra de build ou teste no Domínio A até a data-limite | Aberto |
+"""
+    report = validator.validate_markdown(markdown, source="fixture-vencido.md", as_of=as_of)
+    assert not report.ok
+    assert any("(R1)" in err and "vencido" in err for err in report.errors)
+    assert not any("(R2)" in err for err in report.errors)
+    assert not any("(R3)" in err for err in report.errors)
+
+    # 3) CLI --as-of YYYY-MM-DD: falha em fixture vencida, rejeita data inválida e passa no registro real
+    overdue_file = tmp_path / "overdue_register.md"
+    overdue_file.write_text(markdown, encoding="utf-8")
+    fail_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json",
+            str(overdue_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fail_proc.returncode == 1
+    fail_payload = json.loads(fail_proc.stdout)
+    assert fail_payload["ok"] is False
+    assert any("(R1)" in err and "vencido" in err for err in fail_payload["errors"])
+
+    bad_date_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-02-30",
+            "--json",
+            str(REAL_REGISTER_PATH),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_date_proc.returncode == 1
+    bad_date_payload = json.loads(bad_date_proc.stdout)
+    assert bad_date_payload["ok"] is False
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json",
+            str(REAL_REGISTER_PATH),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    ok_payload = json.loads(ok_proc.stdout)
+    assert ok_payload["ok"] is True
+    assert ok_payload["as_of"] == "2026-12-27"
 
 
 def test_rejects_verbal_only_probability_and_missing_resolution_criterion() -> None:
@@ -761,7 +864,14 @@ def test_rejects_invalid_state_placeholder_criterion_duplicate_ids_and_missing_c
 def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     """CLI retorna 0 com JSON válido no registro real e 1 em registro não calibrado."""
     ok_proc = subprocess.run(
-        [sys.executable, str(VALIDATOR_SCRIPT), "--json", str(REAL_REGISTER_PATH)],
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json",
+            str(REAL_REGISTER_PATH),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -770,7 +880,8 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     payload = json.loads(ok_proc.stdout)
     assert payload["ok"] is True
     assert payload["total_risks"] == 13
-    assert payload["brier_score"] is None
+    assert payload["resolved_count"] == 2
+    assert payload["brier_score"] == pytest.approx(0.2125, abs=1e-6)
 
     bad_file = tmp_path / "bad_register.md"
     bad_file.write_text(
@@ -780,7 +891,7 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     fail_proc = subprocess.run(
-        [sys.executable, str(VALIDATOR_SCRIPT), "--json", str(bad_file)],
+        [sys.executable, str(VALIDATOR_SCRIPT), "--as-of", "2026-12-27", "--json", str(bad_file)],
         capture_output=True,
         text=True,
         check=False,
@@ -791,7 +902,15 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     assert len(fail_payload["errors"]) == 1
 
     flag_proc = subprocess.run(
-        [sys.executable, str(VALIDATOR_SCRIPT), "--file", str(REAL_REGISTER_PATH), "--json"],
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--file",
+            str(REAL_REGISTER_PATH),
+            "--json",
+        ],
         capture_output=True,
         text=True,
         check=False,
