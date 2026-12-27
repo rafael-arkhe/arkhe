@@ -1190,6 +1190,7 @@ async fn federation_services_reject_work_under_l10_quarantine() {
     verify_anchor_response(&anchor_resp, &anc_key.verifying_key()).unwrap();
 
     // 2. Rogue-signed NetworkQuarantineOrder is rejected fail-closed.
+    let now = chrono::Utc::now().timestamp();
     let mut rogue_order = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-rogue-1".into(),
@@ -1198,8 +1199,8 @@ async fn federation_services_reject_work_under_l10_quarantine() {
         reason: "spoofed".into(),
         coherence_score_e6: 999_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_000,
-        expires_at_unix: 1_700_003_600,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut rogue_order, &rogue_key);
@@ -1219,8 +1220,8 @@ async fn federation_services_reject_work_under_l10_quarantine() {
         reason: "emergent_coherence_breach".into(),
         coherence_score_e6: 950_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_100,
-        expires_at_unix: 1_700_003_700,
+        issued_at_unix: now + 100,
+        expires_at_unix: now + 3_700,
         ..Default::default()
     };
     sign_quarantine_order(&mut order, &hub_key);
@@ -1525,6 +1526,7 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
     // 4. `check_not_quarantined_async` must release `active_order.read()` BEFORE auditing:
     //    quarantine the node, fire a rejected RPC (which takes 120ms to audit), and concurrently
     //    apply a second quarantine order (which acquires `active_order.write()`).
+    let now = chrono::Utc::now().timestamp();
     let mut order_1 = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-async-offload-001".into(),
@@ -1533,8 +1535,8 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         reason: "coherence_breach_1".into(),
         coherence_score_e6: 940_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_200,
-        expires_at_unix: 1_700_003_800,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut order_1, &hub_key);
@@ -1569,8 +1571,8 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         reason: "coherence_breach_2".into(),
         coherence_score_e6: 960_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_250,
-        expires_at_unix: 1_700_003_850,
+        issued_at_unix: now + 50,
+        expires_at_unix: now + 3_650,
         ..Default::default()
     };
     sign_quarantine_order(&mut order_2, &hub_key);
@@ -1895,6 +1897,7 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
     }
 
     // Propaga quarentena L10 via FederationQuarantineGrpcService (apply_order_async) e verifica rejeições concorrentes.
+    let now = chrono::Utc::now().timestamp();
     let mut order = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-offload-001".into(),
@@ -1903,8 +1906,8 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
         reason: "offload_test_quarantine".into(),
         coherence_score_e6: 960_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_100,
-        expires_at_unix: 1_700_003_700,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut order, &hub_key);
