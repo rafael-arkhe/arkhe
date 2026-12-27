@@ -19,13 +19,20 @@ import subprocess
 import sys
 import tempfile
 
-from arkhe_validators import likelihood_analysis
-
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GOVERNANCE_DIR = ROOT / "src" / "Governance"
 GOVERNANCE_PY_DIR = ROOT / "tools" / "governance_py"
 VECTORS_PATH = pathlib.Path(__file__).resolve().parent / "differential_vectors.json"
 HARNESS_C = pathlib.Path(__file__).resolve().parent / "c_differential_harness.c"
+
+for _candidate in (
+    ROOT / ".arkhe-validators" / "python" / "arkhe-validators" / "src",
+    ROOT.parent / "arkhe-chain" / "python" / "arkhe-validators" / "src",
+):
+    if _candidate.is_dir() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
+
+from arkhe_validators import likelihood_analysis  # noqa: E402
 
 if importlib.util.find_spec("arkhe_validators") is not None:
     from arkhe_validators import (  # noqa: E402

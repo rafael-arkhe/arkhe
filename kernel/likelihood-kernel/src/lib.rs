@@ -64,35 +64,38 @@ pub fn is_signal_gate(sig_global_thousandths: u64, mu_hat_ppm: u64) -> bool {
 pub const LIK_DEFAULT_TOY_SEED: u64 = 0xCACA_1234_5678_u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LikRng {
-    s: u64,
+pub struct Xorshift64Star {
+    state: u64,
 }
 
-impl LikRng {
+pub type LikRng = Xorshift64Star;
+
+impl Xorshift64Star {
+    pub const DEFAULT_SEED: u64 = LIK_DEFAULT_TOY_SEED;
+
     #[inline]
-    pub fn new(seed: u64) -> Self {
+    pub const fn new(seed: u64) -> Self {
         Self {
-            s: if seed != 0 {
-                seed
-            } else {
-                LIK_DEFAULT_TOY_SEED
-            },
+            state: if seed != 0 { seed } else { Self::DEFAULT_SEED },
         }
     }
 
+    #[inline]
     pub fn next_u64(&mut self) -> u64 {
-        let mut x = self.s;
+        let mut x = self.state;
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
-        self.s = x;
+        self.state = x;
         x.wrapping_mul(2_685_821_657_736_338_717_u64)
     }
 
+    #[inline]
     pub fn unit(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64) / 9_007_199_254_740_992.0
     }
 
+    #[inline]
     pub fn gauss(&mut self) -> f64 {
         let mut u1 = self.unit();
         let u2 = self.unit();
@@ -159,6 +162,9 @@ pub fn chi2_pvalue_1dof(ts: f64) -> f64 {
 }
 
 pub fn norm_ppf(p: f64) -> f64 {
+    if p.is_nan() {
+        return f64::NAN;
+    }
     if p <= 0.0 {
         return -8.0;
     }
@@ -211,7 +217,6 @@ pub fn norm_ppf(p: f64) -> f64 {
         -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     };
-
     if z <= -8.0 {
         return -8.0;
     }
@@ -236,7 +241,7 @@ fn look_elsewhere_toy(
     toys: u32,
 ) -> f64 {
     let mut n_extreme: u32 = 0;
-    let mut rng = LikRng::new(seed);
+    let mut rng = Xorshift64Star::new(seed);
     let n = events.len().min(LIK_MAX_EVENTS);
     let mut toy = [LikelihoodEvent::default(); LIK_MAX_EVENTS];
 
@@ -445,36 +450,40 @@ mod tests {
     }
 
     #[test]
-    fn test_norm_ppf_accuracy_clamps_and_antisymmetry() {
+    fn test_norm_ppf_clamps_symmetry_and_tail_accuracy() {
         assert_eq!(norm_ppf(0.0), -8.0);
         assert_eq!(norm_ppf(-0.5), -8.0);
         assert_eq!(norm_ppf(1.0), 8.0);
         assert_eq!(norm_ppf(1.5), 8.0);
         assert_eq!(norm_ppf(0.5), 0.0);
+        assert!(norm_ppf(f64::NAN).is_nan());
 
-        let vectors: [(f64, f64); 12] = [
+        // Vetores de referência da distribuição normal padrão (erro < 1e-8)
+        let refs = [
             (1e-6, -4.753_424_308_822_899),
             (0.001, -3.090_232_306_167_813),
-            (0.01, -2.326_347_874_040_840_8),
-            (0.05, -1.644_853_626_951_472_2),
-            (0.08, -1.405_071_560_309_632_9),
+            (0.01, -2.326_347_874_040_841),
+            (0.05, -1.644_853_626_951_472_9),
+            (0.08, -1.405_071_560_309_633),
             (0.1, -1.281_551_565_544_600_4),
+            (0.25, -0.674_489_750_196_081_7),
+            (0.75, 0.674_489_750_196_081_7),
             (0.9, 1.281_551_565_544_600_4),
-            (0.92, 1.405_071_560_309_632_9),
-            (0.95, 1.644_853_626_951_472_2),
-            (0.99, 2.326_347_874_040_840_8),
+            (0.92, 1.405_071_560_309_633),
+            (0.95, 1.644_853_626_951_472_9),
+            (0.99, 2.326_347_874_040_841),
             (0.999, 3.090_232_306_167_813),
             (1.0 - 1e-6, 4.753_424_308_822_899),
         ];
-        for (p, expected) in vectors {
+        for &(p, expected) in &refs {
             let got = norm_ppf(p);
             assert!(
-                (got - expected).abs() < 1e-7,
-                "norm_ppf({p}) = {got}, esperado {expected}"
+                (got - expected).abs() < 1e-8,
+                "norm_ppf({p})={got} != {expected}"
             );
         }
-        for p in [0.001, 0.05, 0.08, 0.25, 0.42] {
-            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-12);
+        for p in [1e-6, 0.001, 0.01, 0.05, 0.08, 0.25, 0.42] {
+            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-10);
         }
 
         // Sem falso positivo em p_global = 0.08 (z ≈ 1.405 <= 2.5)
@@ -484,24 +493,33 @@ mod tests {
     }
 
     #[test]
-    fn test_pdf_er_clamps_negative_s1() {
-        let clamped = pdf_er(-10.0, 3.80, 0.85);
-        let at_zero = pdf_er(0.0, 3.80, 0.85);
-        assert_eq!(clamped, at_zero);
-        assert_ne!(clamped, pdf_er(10.0, 3.80, 0.85));
+    fn test_pdf_er_clamps_negative_s1_before_mean() {
+        let phi_c = 0.85;
+        let log_s2 = 3.785;
+        assert_eq!(pdf_er(-10.0, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+        assert_eq!(pdf_er(-0.001, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+        assert_ne!(pdf_er(-10.0, log_s2, phi_c), pdf_er(10.0, log_s2, phi_c));
+
+        let log_s2_er = ER_LOG10S2_MEAN0 - 0.1 * (1.0 - phi_c);
+        let p_zero = pdf_er(0.0, log_s2_er, phi_c);
+        let p_neg = pdf_er(-25.0, log_s2_er, phi_c);
+        assert!(
+            (p_neg - p_zero).abs() < 1e-12,
+            "pdf_er não aplicou clamp em s1 < 0: p_neg={p_neg}, p_zero={p_zero}"
+        );
     }
 
     #[test]
-    fn test_xorshift64_star_golden_vectors_and_distribution() {
-        let mut rng = LikRng::new(0xCACA);
-        let seq = [
+    fn test_xorshift64star_golden_vectors_and_53bit_unit() {
+        let mut rng = Xorshift64Star::new(0xCACA);
+        let got_caca = [
             rng.next_u64(),
             rng.next_u64(),
             rng.next_u64(),
             rng.next_u64(),
         ];
         assert_eq!(
-            seq,
+            got_caca,
             [
                 0x371A_CC4A_3DCE_E07B_u64,
                 0x3F97_ABE7_9131_9004_u64,

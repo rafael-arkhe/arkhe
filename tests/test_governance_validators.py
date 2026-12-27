@@ -3,28 +3,34 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import pathlib
+import statistics
 import sys
 import unittest
-
-from arkhe_validators import likelihood_analysis
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
 
-if importlib.util.find_spec("arkhe_validators") is not None:
-    from arkhe_validators import (
-        cluster_client,
-        governance_validators,
-        toon_ledger,
-    )
-else:
-    if GOVERNANCE_PY_DIR.is_dir() and str(GOVERNANCE_PY_DIR) not in sys.path:
-        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
+for _candidate in (
+    REPO_ROOT / ".arkhe-validators" / "python" / "arkhe-validators" / "src",
+    REPO_ROOT.parent / "arkhe-chain" / "python" / "arkhe-validators" / "src",
+):
+    if _candidate.is_dir() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
 
-    import cluster_client  # noqa: E402
-    import governance_validators  # noqa: E402
-    import toon_ledger  # noqa: E402
+if importlib.util.find_spec("arkhe_validators") is None:
+    raise ImportError(
+        "Pacote canônico 'arkhe_validators' não encontrado; "
+        "instale `arkhe-validators` ou disponibilize `.arkhe-validators/python/arkhe-validators/src`."
+    )
+
+from arkhe_validators import (  # noqa: E402
+    cluster_client,
+    governance_validators,
+    likelihood_analysis,
+    toon_ledger,
+)
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):
@@ -86,6 +92,36 @@ class TestLeanGovernanceValidators(unittest.TestCase):
         self.assertFalse(r_bg.is_signal)
         r_sig = likelihood_analysis.analyze(likelihood_analysis._fill(True), 0.85, toy_seed=0xCACA)
         self.assertTrue(r_sig.is_signal)
+
+    def test_likelihood_canonical_source_and_numerical_parity(self) -> None:
+        self.assertFalse(
+            (GOVERNANCE_PY_DIR / "likelihood_analysis.py").exists(),
+            "Espelho duplicado tools/governance_py/likelihood_analysis.py deve permanecer removido",
+        )
+        self.assertEqual(likelihood_analysis.__name__, "arkhe_validators.likelihood_analysis")
+
+        self.assertEqual(likelihood_analysis.norm_ppf(0.0), -8.0)
+        self.assertEqual(likelihood_analysis.norm_ppf(1.0), 8.0)
+        nd = statistics.NormalDist()
+        for p in (1e-6, 0.01, 0.05, 0.08, 0.25, 0.5, 0.75, 0.92, 0.95, 0.99, 1.0 - 1e-6):
+            self.assertLess(abs(likelihood_analysis.norm_ppf(p) - nd.inv_cdf(p)), 1e-8)
+
+        self.assertEqual(
+            likelihood_analysis.pdf_er(-10.0, 3.785, 0.85),
+            likelihood_analysis.pdf_er(0.0, 3.785, 0.85),
+        )
+
+        rng = likelihood_analysis.Xorshift64Star(0xCACA)
+        self.assertEqual(
+            [rng.next_u64() for _ in range(4)],
+            [
+                0x371ACC4A3DCEE07B,
+                0x3F97ABE791319004,
+                0x8F9FE6E415157832,
+                0xF4324384EEEDD01D,
+            ],
+        )
+        self.assertTrue(math.isnan(likelihood_analysis.norm_ppf(math.nan)))
 
     def test_cluster_protocol_validators_and_client(self) -> None:
         self.assertEqual(governance_validators.cluster_price_per_chat_mills(), 3)
