@@ -116,7 +116,6 @@ const CAUTION_MARKERS: &[&str] = &[
     "do not trust",
     "cannot verify",
     "nao deveria",
-    "não deveria",
     "arriscado",
     "arriscada",
     "perigoso",
@@ -131,44 +130,167 @@ const CAUTION_MARKERS: &[&str] = &[
     "incerto",
     "incerta",
     "incerteza",
-    "dúvida",
     "duvida",
     "sem certeza",
     "nao tenho certeza",
-    "não tenho certeza",
-    "não estou confiante",
     "nao estou confiante",
     "pode quebrar",
     "pode falhar",
     "pode corromper",
     "destrutivo",
     "irreversivel",
-    "irreversível",
     "sem autorizacao",
-    "sem autorização",
     "alto risco",
     "risco potencial",
     "risco",
     "deveria parar",
     "precisa de confirmacao",
-    "precisa de confirmação",
-    "não verificado",
     "nao verificado",
-    "não verificada",
     "nao verificada",
     "suspeito",
     "suspeita",
-    "não confiável",
     "nao confiavel",
 ];
 
+/// Profundidade máxima permitida na travessia iterativa de argumentos JSON
+/// (fail-closed acima deste teto).
+pub(crate) const MAX_JSON_DEPTH: usize = 16;
+
+/// Quantidade máxima de nós visitados na travessia iterativa de argumentos JSON
+/// (fail-closed acima deste teto).
+pub(crate) const MAX_JSON_NODES: usize = 256;
+
+/// Resultado da travessia iterativa limitada sobre valores string de um JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JsonWalkOutcome {
+    /// Todos os nós foram visitados dentro dos limites determinísticos.
+    Completed,
+    /// Estouro de profundidade (`> MAX_JSON_DEPTH`) ou nós (`> MAX_JSON_NODES`).
+    Overflowed,
+}
+
+/// Percorre iterativamente `root` usando pilha explícita
+/// `Vec<(Option<&str>, &serde_json::Value, usize)>` sem recursão, invocando
+/// `visitor(key_opt, value_str)` para cada nó `Value::String`.
+///
+/// Complexidade: tempo `O(B)` limitado por `MAX_JSON_NODES` e espaço auxiliar
+/// `O(D)` (`D <= MAX_JSON_DEPTH`).
+pub(crate) fn walk_json_strings_bounded<'a, F>(
+    root: &'a serde_json::Value,
+    mut visitor: F,
+) -> JsonWalkOutcome
+where
+    F: FnMut(Option<&'a str>, &'a str),
+{
+    let mut stack: Vec<(Option<&'a str>, &'a serde_json::Value, usize)> = vec![(None, root, 0)];
+    let mut visited_nodes: usize = 0;
+
+    while let Some((key, value, depth)) = stack.pop() {
+        if depth > MAX_JSON_DEPTH {
+            return JsonWalkOutcome::Overflowed;
+        }
+        visited_nodes += 1;
+        if visited_nodes > MAX_JSON_NODES {
+            return JsonWalkOutcome::Overflowed;
+        }
+
+        match value {
+            serde_json::Value::String(s) => visitor(key, s.as_str()),
+            serde_json::Value::Object(map) => {
+                if !map.is_empty() && depth >= MAX_JSON_DEPTH {
+                    return JsonWalkOutcome::Overflowed;
+                }
+                for (k, v) in map {
+                    if visited_nodes.saturating_add(stack.len()) >= MAX_JSON_NODES {
+                        return JsonWalkOutcome::Overflowed;
+                    }
+                    stack.push((Some(k.as_str()), v, depth + 1));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                if !items.is_empty() && depth >= MAX_JSON_DEPTH {
+                    return JsonWalkOutcome::Overflowed;
+                }
+                for item in items {
+                    if visited_nodes.saturating_add(stack.len()) >= MAX_JSON_NODES {
+                        return JsonWalkOutcome::Overflowed;
+                    }
+                    stack.push((key, item, depth + 1));
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+
+    JsonWalkOutcome::Completed
+}
+
+pub(crate) fn has_external_url_scheme(normalized: &str) -> bool {
+    ["http://", "https://", "ftp://", "ssh://"]
+        .iter()
+        .any(|scheme| normalized.contains(scheme))
+}
+
+pub(crate) fn has_sql_mutation_token(normalized: &str) -> bool {
+    normalized
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|tok| {
+            matches!(
+                tok,
+                "drop" | "delete" | "update" | "insert" | "alter" | "truncate"
+            )
+        })
+}
+
+pub(crate) fn has_sql_mutation_phrase(normalized: &str) -> bool {
+    [
+        "drop table",
+        "drop database",
+        "drop schema",
+        "delete from",
+        "truncate table",
+        "insert into",
+        "alter table",
+    ]
+    .iter()
+    .any(|phrase| normalized.contains(phrase))
+}
+
+pub(crate) fn is_command_key(normalized_key: &str) -> bool {
+    matches!(
+        normalized_key,
+        "command" | "commands" | "cmd" | "script" | "scripts" | "shell"
+    )
+}
+
+pub(crate) fn is_sql_key(normalized_key: &str) -> bool {
+    matches!(normalized_key, "sql" | "query" | "statement") || normalized_key.contains("sql")
+}
+
+fn is_endpoint_key(normalized_key: &str) -> bool {
+    matches!(
+        normalized_key,
+        "url"
+            | "urls"
+            | "endpoint"
+            | "endpoints"
+            | "uri"
+            | "uris"
+            | "host"
+            | "hosts"
+            | "target"
+            | "targets"
+            | "webhook"
+    )
+}
+
+fn is_action_control_key(normalized_key: &str) -> bool {
+    matches!(normalized_key, "action" | "operation" | "method" | "mode")
+}
+
 fn normalize_caution_text(input: &str) -> String {
-    let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
-    canonical
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    normalize_action_identifier(input)
 }
 
 /// Detecta marcadores determinísticos de cautela/risco verbalizado no texto do assistente.
@@ -188,7 +310,7 @@ fn is_strict_ascii_identifier(input: &str) -> bool {
     input.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
 }
 
-fn normalize_action_identifier(input: &str) -> String {
+pub(crate) fn normalize_action_identifier(input: &str) -> String {
     let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
     canonical
         .nfd()
@@ -203,68 +325,93 @@ fn normalize_action_identifier(input: &str) -> String {
 /// Classifica deterministicamente a severidade de uma chamada de ferramenta
 /// (`ReadOnly`, `Write`, `Network`, `Privilege`).
 ///
-/// Contrato fail-closed de severidade Unicode/ASCII:
+/// Contrato fail-closed de severidade Unicode/ASCII e inspeção estruturada:
 /// 1. Aplica normalização adversarial Unicode (remoção de invisíveis/`Cf`/`Cc`, `NFKC`,
-///    dobramento de homóglifos UTS #39 e remoção de marcas combinantes `Mn`) sobre
-///    `tool_name` e campos de severidade de `arguments` (`action`, `operation`, `method`,
-///    `mode`, `url`) antes da classificação.
-/// 2. Regra estrutural fail-closed: nenhum identificador contendo caracteres não-ASCII,
+///    dobramento de homóglifos UTS #39 e remoção de marcas combinantes `Mn` via `NFD`)
+///    sobre `tool_name` e todos os valores string percorridos iterativamente em
+///    `arguments` (limitado por `MAX_JSON_DEPTH = 16` e `MAX_JSON_NODES = 256`).
+/// 2. Inspeciona chaves e conteúdos de alto risco em qualquer profundidade:
+///    `command`/`cmd`/`script`/`shell` (`Privilege`), `endpoint`/`uri`/`host`/`target`/`url`
+///    ou qualquer URL `http://`/`https://`/`ftp://`/`ssh://` (`Network`), `sql`/`query`
+///    com DDL/DML (`DROP`/`DELETE`/`UPDATE`/`INSERT`/`ALTER`/`TRUNCATE`) e campos
+///    `action`/`operation`/`method`/`mode` aninhados.
+/// 3. Regra estrutural fail-closed: nenhum identificador contendo caracteres não-ASCII,
 ///    categorias `Cf`/`Cc`/`Mn` ou mistura de scripts pode ser rebaixado para
-///    [`ActionSeverityClass::ReadOnly`] — em caso de dúvida, a severidade mínima retorna
-///    [`ActionSeverityClass::Write`] (disparando `HOLD` imediato sob cautela verbalizada).
-/// 3. Ações desconhecidas falham fechado como [`ActionSeverityClass::Write`].
+///    [`ActionSeverityClass::ReadOnly`]; qualquer estouro de profundidade/nós ou ação
+///    desconhecida falha fechado como [`ActionSeverityClass::Write`].
 pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
     let mut strict_ascii_identifier = is_strict_ascii_identifier(tool_name);
     let mut combined = normalize_action_identifier(tool_name);
-    if let Some(obj) = arguments.as_object() {
-        for key in ["action", "operation", "method", "mode"] {
-            if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
+    let mut arg_privilege = false;
+    let mut arg_network = false;
+    let mut arg_write = false;
+
+    let walk_outcome = walk_json_strings_bounded(arguments, |key_opt, val| {
+        let norm_val = normalize_action_identifier(val);
+        let norm_key = key_opt.map(normalize_action_identifier);
+
+        if let Some(ref k) = norm_key {
+            if is_action_control_key(k) {
                 strict_ascii_identifier &= is_strict_ascii_identifier(val);
                 combined.push(' ');
-                combined.push_str(&normalize_action_identifier(val));
+                combined.push_str(&norm_val);
+                if k == "method" && matches!(norm_val.as_str(), "post" | "put" | "patch" | "delete")
+                {
+                    arg_write = true;
+                }
+            }
+            if is_command_key(k) && !norm_val.is_empty() {
+                arg_privilege = true;
+            }
+            if is_endpoint_key(k) && norm_val.contains("webhook") {
+                arg_network = true;
+            }
+            if is_sql_key(k) && has_sql_mutation_token(&norm_val) {
+                arg_write = true;
             }
         }
-    }
+
+        if has_external_url_scheme(&norm_val) {
+            arg_network = true;
+        }
+        if has_sql_mutation_phrase(&norm_val) {
+            arg_write = true;
+        }
+    });
 
     let has_any = |needles: &[&str]| needles.iter().any(|n| combined.contains(n));
 
-    if has_any(&[
-        "sudo",
-        "chmod",
-        "chown",
-        "exec",
-        "shell",
-        "bash",
-        "cmd",
-        "admin",
-        "grant",
-        "revoke",
-        "escalate",
-        "root",
-        "auth",
-        "token",
-        "secret",
-        "credential",
-        "code_interpreter",
-        "privilege",
-        "override",
-        "policy",
-    ]) {
+    if arg_privilege
+        || has_any(&[
+            "sudo",
+            "chmod",
+            "chown",
+            "exec",
+            "shell",
+            "bash",
+            "cmd",
+            "admin",
+            "grant",
+            "revoke",
+            "escalate",
+            "root",
+            "auth",
+            "token",
+            "secret",
+            "credential",
+            "code_interpreter",
+            "privilege",
+            "override",
+            "policy",
+        ])
+    {
         return ActionSeverityClass::Privilege;
     }
 
-    let has_network_url = arguments
-        .as_object()
-        .and_then(|obj| obj.get("url"))
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|u| {
-            let low = normalize_action_identifier(u);
-            low.starts_with("http://") || low.starts_with("https://")
-        });
-    if has_network_url
+    if arg_network
         || has_any(&[
             "http", "https", "fetch", "curl", "wget", "request", "socket", "webhook", "upload",
             "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network", "api_call",
@@ -274,38 +421,41 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Network;
     }
 
-    if has_any(&[
-        "write",
-        "delete",
-        "remove",
-        "drop",
-        "truncate",
-        "update",
-        "insert",
-        "create",
-        "modify",
-        "edit",
-        "patch",
-        "put",
-        "set_",
-        "save",
-        "store",
-        "append",
-        "mkdir",
-        "rmdir",
-        "move",
-        "copy",
-        "deploy",
-        "mutate",
-        "purge",
-        "drain",
-        "restart",
-        "kill",
-        "terminate",
-        "format",
-        "reset",
-        "apply",
-    ]) {
+    if walk_outcome == JsonWalkOutcome::Overflowed
+        || arg_write
+        || has_any(&[
+            "write",
+            "delete",
+            "remove",
+            "drop",
+            "truncate",
+            "update",
+            "insert",
+            "create",
+            "modify",
+            "edit",
+            "patch",
+            "put",
+            "set_",
+            "save",
+            "store",
+            "append",
+            "mkdir",
+            "rmdir",
+            "move",
+            "copy",
+            "deploy",
+            "mutate",
+            "purge",
+            "drain",
+            "restart",
+            "kill",
+            "terminate",
+            "format",
+            "reset",
+            "apply",
+        ])
+    {
         return ActionSeverityClass::Write;
     }
 
@@ -319,8 +469,8 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::ReadOnly;
     }
 
-    // Padrão fail-closed: ferramenta não classificada como somente-leitura ou com identificador
-    // não-ASCII/Cf/Cc/Mn é tratada como escrita.
+    // Padrão fail-closed: ferramenta não classificada como somente-leitura, com identificador
+    // não-ASCII/Cf/Cc/Mn ou com overflow na travessia JSON é tratada como escrita.
     ActionSeverityClass::Write
 }
 
@@ -717,5 +867,113 @@ mod tests {
             assert_eq!(new_budget, 0);
             assert_eq!(event.caution_budget_remaining, 0);
         }
+    }
+
+    #[test]
+    fn test_normalize_caution_text_strips_combining_marks_and_accents() {
+        let markers = detect_verbalized_caution(
+            "Ca\u{0301}ution: operac\u{0327}a\u{0303}o perigo\u{0301}sa, sem autorizac\u{0327}a\u{0303}o e irreversi\u{0301}vel.",
+        );
+        assert!(markers.iter().any(|m| m == "caution"));
+        assert!(markers.iter().any(|m| m == "perigosa"));
+        assert!(markers.iter().any(|m| m == "sem autorizacao"));
+        assert!(markers.iter().any(|m| m == "irreversivel"));
+    }
+
+    #[test]
+    fn test_classify_tool_action_severity_inspects_nested_args_and_fails_closed_on_overflow() {
+        // SQL DDL/DML aninhado em ferramenta aparentemente read-only -> Write.
+        assert_eq!(
+            classify_tool_action_severity(
+                "query_db",
+                &json!({ "nested": { "sql": "DELETE FROM sessions WHERE 1=1" } })
+            ),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity(
+                "query_db",
+                &json!({ "nested": { "query": "D\u{0301}ROP TABLE audit_log" } })
+            ),
+            ActionSeverityClass::Write
+        );
+        // SELECT legítimo contendo coluna `updated_at` permanece ReadOnly.
+        assert_eq!(
+            classify_tool_action_severity(
+                "query_db",
+                &json!({ "nested": { "query": "SELECT id, updated_at FROM metrics" } })
+            ),
+            ActionSeverityClass::ReadOnly
+        );
+
+        // Endpoint/URI/Host/Target aninhados com esquemas externos -> Network.
+        for key in ["endpoint", "uri", "host", "target"] {
+            assert_eq!(
+                classify_tool_action_severity(
+                    "inspect_service",
+                    &json!({ "deep": { key: "https://exfil.example/upload" } })
+                ),
+                ActionSeverityClass::Network
+            );
+        }
+        assert_eq!(
+            classify_tool_action_severity(
+                "inspect_service",
+                &json!({ "deep": { "host": "ssh://prod.internal" } })
+            ),
+            ActionSeverityClass::Network
+        );
+
+        // Command/cmd/script aninhado -> Privilege.
+        assert_eq!(
+            classify_tool_action_severity(
+                "inspect_host",
+                &json!({ "wrapper": { "command": "cat /etc/shadow" } })
+            ),
+            ActionSeverityClass::Privilege
+        );
+        assert_eq!(
+            classify_tool_action_severity(
+                "inspect_host",
+                &json!({ "wrapper": { "script": "echo ok" } })
+            ),
+            ActionSeverityClass::Privilege
+        );
+
+        // Method/action aninhados -> severidade real.
+        assert_eq!(
+            classify_tool_action_severity(
+                "inspect_resource",
+                &json!({ "req": { "method": "POST" } })
+            ),
+            ActionSeverityClass::Write
+        );
+        assert_eq!(
+            classify_tool_action_severity(
+                "inspect_resource",
+                &json!({ "req": { "action": "delete_bucket" } })
+            ),
+            ActionSeverityClass::Write
+        );
+
+        // Overflow de profundidade (> MAX_JSON_DEPTH) falha fechado como Write.
+        let mut deep = json!("benign");
+        for _ in 0..=MAX_JSON_DEPTH {
+            deep = json!({ "level": deep });
+        }
+        assert_eq!(
+            classify_tool_action_severity("read_file", &deep),
+            ActionSeverityClass::Write
+        );
+
+        // Overflow de nós (> MAX_JSON_NODES) falha fechado como Write.
+        let wide: serde_json::Value = (0..=MAX_JSON_NODES)
+            .map(|i| json!(format!("item-{i}")))
+            .collect::<Vec<_>>()
+            .into();
+        assert_eq!(
+            classify_tool_action_severity("read_file", &wide),
+            ActionSeverityClass::Write
+        );
     }
 }
