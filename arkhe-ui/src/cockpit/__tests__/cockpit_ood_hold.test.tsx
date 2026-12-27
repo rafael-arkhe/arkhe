@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   COCKPIT_OOD_OPERATIONAL_MODES,
   describeCockpitOodOperationalMode,
+  EpistemicTauBadge,
   effectiveTauForOperationalMode,
   FailClosedGate,
   gateState,
   isCockpitOodOperationalMode,
+  mapEpistemicStateToCanonicalTau,
   OodOperationalBanner,
   resolveCockpitOodOperationalMode,
   TauBadge,
@@ -229,5 +231,29 @@ describe('cockpit OOD-HOLD honest degradation', () => {
     expect(recovering?.getAttribute('data-operational-mode')).toBe('recovering');
     expect(recovering?.textContent).toContain('Recuperando');
     expect(recovering?.textContent).not.toContain('CONFIRMADO');
+  });
+
+  it('aligns EpistemicTauBadge HOLD and INDETERMINATE with canonical pt-BR tau labels', () => {
+    const container = mount(
+      <div className="cockpit">
+        <EpistemicTauBadge state="HOLD" data-testid="epistemic-hold" />
+        <EpistemicTauBadge state="INDETERMINATE" data-testid="epistemic-indeterminate" />
+      </div>,
+    );
+
+    const holdBadge = container.querySelector('[data-testid="epistemic-hold"]');
+    const indetBadge = container.querySelector('[data-testid="epistemic-indeterminate"]');
+
+    expect(holdBadge?.getAttribute('data-epistemic-tau')).toBe('HOLD');
+    expect(holdBadge?.getAttribute('data-tau')).toBe(mapEpistemicStateToCanonicalTau('HOLD'));
+    expect(holdBadge?.textContent).toContain('HIPÓTESE');
+    expect(holdBadge?.textContent).not.toContain('HOLD');
+
+    expect(indetBadge?.getAttribute('data-epistemic-tau')).toBe('INDETERMINATE');
+    expect(indetBadge?.getAttribute('data-tau')).toBe(
+      mapEpistemicStateToCanonicalTau('INDETERMINATE'),
+    );
+    expect(indetBadge?.textContent).toContain('HIPÓTESE');
+    expect(indetBadge?.textContent).not.toContain('INDETERMINATE');
   });
 });

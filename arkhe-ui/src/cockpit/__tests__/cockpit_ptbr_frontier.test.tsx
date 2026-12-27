@@ -12,7 +12,17 @@ import {
   type SupportedLocale,
   useLocale,
 } from '../../i18n';
-import { CalibratedAbstentionAlert, FailClosedGate, RuleShiftAlert, TauBadge } from '../index';
+import {
+  CANONICAL_TAU_LABELS,
+  CalibratedAbstentionAlert,
+  EPISTEMIC_TAU_LABELS_PT_BR,
+  EPISTEMIC_TAU_STATES,
+  EpistemicTauBadge,
+  FailClosedGate,
+  mapEpistemicStateToCanonicalTau,
+  RuleShiftAlert,
+  TauBadge,
+} from '../index';
 
 function FrontierCockpitHarness({ onAction }: { onAction: () => void }) {
   const { setLocale } = useLocale();
@@ -142,5 +152,70 @@ describe('cockpit pt-BR frontier: mudança de regra em tempo real e abstenção 
     expect(
       container.querySelector('[data-testid="frontier-tau-badge"] .sr-only')?.textContent?.trim(),
     ).toBe(PT_PT.cockpit.tauSrOnlyPrefix);
+  });
+
+  it('unifies_epistemic_tau_labels_with_canonical_ptbr_taxonomy_without_english_literals', async () => {
+    const canonicalSet = new Set<string>(CANONICAL_TAU_LABELS);
+    expect(CANONICAL_TAU_LABELS).toEqual([
+      'CONFIRMADO',
+      'REPORTADO',
+      'DERIVADO',
+      'HIPÓTESE',
+      'NÃO ENCONTRADO',
+    ]);
+
+    for (const state of EPISTEMIC_TAU_STATES) {
+      const label = EPISTEMIC_TAU_LABELS_PT_BR[state];
+      const canonical = mapEpistemicStateToCanonicalTau(state);
+      expect(label).not.toBe('HOLD');
+      expect(label).not.toBe('INDETERMINATE');
+      expect(label).not.toMatch(/\b(HOLD|INDETERMINATE)\b/);
+      expect(canonicalSet.has(canonical)).toBe(true);
+      expect(canonicalSet.has(label)).toBe(true);
+      expect(label).toBe(canonical);
+    }
+
+    // Fail-closed para estado desconhecido
+    expect(mapEpistemicStateToCanonicalTau('DESCONHECIDO')).toBe('HIPÓTESE');
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <main>
+          <EpistemicTauBadge state="VERIFICADO" data-testid="frontier-epistemic-verificado" />
+          <EpistemicTauBadge state="HOLD" data-testid="frontier-epistemic-hold" />
+          <EpistemicTauBadge state="INDETERMINATE" data-testid="frontier-epistemic-indeterminate" />
+          <EpistemicTauBadge
+            state="NAO_DEMONSTRADO"
+            data-testid="frontier-epistemic-nao-demonstrado"
+          />
+        </main>
+      </LocaleProvider>,
+    );
+
+    const badges = [
+      { testId: 'frontier-epistemic-verificado', state: 'VERIFICADO', canonical: 'CONFIRMADO' },
+      { testId: 'frontier-epistemic-hold', state: 'HOLD', canonical: 'HIPÓTESE' },
+      {
+        testId: 'frontier-epistemic-indeterminate',
+        state: 'INDETERMINATE',
+        canonical: 'HIPÓTESE',
+      },
+      {
+        testId: 'frontier-epistemic-nao-demonstrado',
+        state: 'NAO_DEMONSTRADO',
+        canonical: 'NÃO ENCONTRADO',
+      },
+    ] as const;
+
+    for (const item of badges) {
+      const el = container.querySelector(`[data-testid="${item.testId}"]`);
+      expect(el?.getAttribute('data-epistemic-tau')).toBe(item.state);
+      expect(el?.getAttribute('data-tau')).toBe(item.canonical);
+      expect(el?.textContent).toContain(item.canonical);
+      expect(el?.textContent).not.toMatch(/\b(HOLD|INDETERMINATE)\b/);
+    }
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
   });
 });
