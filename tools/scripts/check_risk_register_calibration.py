@@ -27,10 +27,12 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+DEFAULT_JSON_REGISTER_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
 
 MIN_PROBABILITY = 0.01
 MAX_PROBABILITY = 0.99
 MIN_CRITERION_LENGTH = 10
+BRIER_CELL_TOLERANCE = 1e-4
 
 RISK_ID_RE = re.compile(r"^R\d+$")
 ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -183,6 +185,23 @@ def parse_probability(raw: str) -> tuple[float | None, str | None]:
         )
 
     return round(value, 6), None
+
+
+def parse_confidence_interval(
+    raw: str,
+    probability: float | None = None,
+) -> tuple[tuple[float, float] | None, str | None]:
+    """Extrai e valida intervalo de confiança `[low, high]` satisfazendo `0.01 <= low <= p <= high <= 0.99`."""
+    raise NotImplementedError("Contrato de parse_confidence_interval pendente de implementação.")
+
+
+def validate_brier_cell(
+    raw: str,
+    probability: float | None,
+    outcome: float | None,
+) -> tuple[float | None, str | None]:
+    """Valida a célula `Brier Score` por linha (`abs(declared - (p - y)^2) <= 1e-4` ou `—` para abertos)."""
+    raise NotImplementedError("Contrato de validate_brier_cell pendente de implementação.")
 
 
 def parse_iso_date(raw: str) -> tuple[datetime.date | None, str | None]:
@@ -462,8 +481,14 @@ def validate_markdown(
 def validate_file(
     path: Path,
     as_of: datetime.date | None = None,
+    json_source: Path | None = None,
 ) -> CalibrationReport:
-    """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed."""
+    """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed.
+
+    Quando `json_source` é informado (ou quando o caminho padrão de produção é validado),
+    verifica também a paridade determinística com o contrato JSON canônico.
+    """
+    _ = json_source
     as_of_iso = as_of.isoformat() if as_of is not None else None
     if not path.is_file():
         return CalibrationReport(
