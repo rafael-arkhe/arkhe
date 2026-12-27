@@ -57,7 +57,7 @@ use crate::report::{ConsistencyReport, InclusionReport, SetReport};
 /// [`client::RekorClient::log_entry`]. O UUID em si não é modelado aqui porque
 /// nenhum passo da verificação o usa.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogEntry {
     /// A posição da entrada no log.
     pub log_index: u64,
@@ -75,7 +75,7 @@ pub struct LogEntry {
 
 /// O bloco `verification` de uma [`LogEntry`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogEntryVerification {
     /// A prova de inclusão da entrada.
     #[serde(default)]
@@ -100,7 +100,7 @@ pub struct LogEntryVerification {
 /// *signed note*). Não é um erro de transcrição — são dois formatos da mesma
 /// API, e misturá-los produziria uma comparação entre codificações diferentes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InclusionProof {
     /// A posição da folha provada.
     pub log_index: u64,
@@ -138,7 +138,7 @@ impl InclusionProof {
 /// verificação; verificar consistência exigiria um verificador novo no core,
 /// não uma segunda implementação aqui.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConsistencyProof {
     /// A raiz da árvore, em hex.
     pub root_hash: String,

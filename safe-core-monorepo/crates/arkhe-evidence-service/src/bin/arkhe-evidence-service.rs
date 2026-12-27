@@ -33,6 +33,7 @@ struct ReadyMetadata {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RemoteWitnessEntry {
     witness_id: String,
     public_key_hex: String,

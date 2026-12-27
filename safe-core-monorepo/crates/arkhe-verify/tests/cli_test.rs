@@ -587,3 +587,190 @@ fn a_large_sparse_gguf_streams_sha256_with_bounded_memory() {
         }
     }
 }
+
+// --- 9: endurecimento de chave ML-DSA-65, limites de CLI e F0.1 -----------
+
+#[test]
+fn verify_cli_rejects_permissive_mldsa65_key_oversized_manifest_and_unknown_report_fields() {
+    use arkhe_verify::calibration::{CalibratedDecision, CalibrationMetadata};
+    use arkhe_verify::rekor::{
+        ConsistencyProof, InclusionProof, LogEntry, LogEntryVerification,
+    };
+    use arkhe_verify::report::{
+        CalibratedAbstentionProof, GoalConflictAbstentionReport, ReplicationBindingInput,
+        ReplicationBindingReport, VerificationVerdict,
+    };
+    use arkhe_verify::signer::LocalMlDsa65Signer;
+
+    let dir = TempDir::new("hardening-f01");
+
+    // 1. Chave privada ML-DSA-65 com modo 0644, symlink (O_NOFOLLOW) e > 64 KiB devem falhar fechado.
+    let signer = LocalMlDsa65Signer::generate().expect("gerar par ML-DSA-65");
+    let key_path = dir.0.join("signer.key");
+    let pub_path = dir.0.join("signer.pub");
+    signer
+        .save_keypair_files(&key_path, &pub_path, false)
+        .expect("gravar par ML-DSA-65");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644");
+        let err_perm = LocalMlDsa65Signer::load_from_file(&key_path)
+            .err()
+            .expect("chave ML-DSA-65 com modo 0644 deve ser rejeitada");
+        assert!(
+            err_perm.to_string().contains("0600"),
+            "esperada rejeição explícita de permissão 0600, obtido: {err_perm}"
+        );
+
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+            .expect("restaurar 0600");
+        let link_path = dir.0.join("signer-link.key");
+        symlink(&key_path, &link_path).expect("criar symlink");
+        let err_link = LocalMlDsa65Signer::load_from_file(&link_path)
+            .err()
+            .expect("symlink para chave ML-DSA-65 deve ser rejeitado via O_NOFOLLOW");
+        assert!(
+            !err_link.to_string().is_empty(),
+            "erro de symlink não deve ser vazio"
+        );
+    }
+
+    let oversized_key_path = dir.0.join("oversized.key");
+    std::fs::write(&oversized_key_path, vec![b'A'; 64 * 1024 + 128])
+        .expect("gravar chave acima do teto");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&oversized_key_path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod 0600 oversized key");
+    }
+    let err_size = LocalMlDsa65Signer::load_from_file(&oversized_key_path)
+        .err()
+        .expect("chave ML-DSA-65 acima de 64 KiB deve ser rejeitada");
+    assert!(
+        err_size.to_string().contains("65536") || err_size.to_string().contains("limite"),
+        "esperada rejeição por limite de 64 KiB, obtido: {err_size}"
+    );
+
+    // 2. Manifesto e trust-root acima do limite no CLI `arkhe-verify` devem retornar exit code 2.
+    let path = fixture();
+    let oversized_manifest = dir.write("oversized-manifest.json", &" ".repeat(1024 * 1024 + 64));
+    let out_manifest = run(&[
+        path.to_str().expect("caminho UTF-8"),
+        "--manifest",
+        oversized_manifest.to_str().expect("caminho UTF-8"),
+    ]);
+    assert_eq!(
+        code(&out_manifest),
+        2,
+        "manifesto acima do limite deve ser erro de entrada (exit 2)"
+    );
+    let err_manifest = stderr(&out_manifest);
+    assert!(
+        err_manifest.contains("excede o limite"),
+        "esperada mensagem de limite para --manifest, obtido: {err_manifest}"
+    );
+
+    let oversized_trust_root = dir.write("oversized-trust-root.json", &" ".repeat(256 * 1024 + 64));
+    let out_tr = run(&[
+        path.to_str().expect("caminho UTF-8"),
+        "--trust-root",
+        oversized_trust_root.to_str().expect("caminho UTF-8"),
+    ]);
+    assert_eq!(
+        code(&out_tr),
+        2,
+        "trust-root acima do limite deve ser erro de entrada (exit 2)"
+    );
+    let err_tr = stderr(&out_tr);
+    assert!(
+        err_tr.contains("excede o limite"),
+        "esperada mensagem de limite para --trust-root, obtido: {err_tr}"
+    );
+
+    // 3. Campos desconhecidos nos tipos F0.1 de calibration.rs, report.rs e rekor/mod.rs devem falhar fechado.
+    let assert_rejects_unknown = |label: &str, err: serde_json::Error| {
+        assert!(
+            err.to_string().contains("unknown field"),
+            "{label} deveria rejeitar campo desconhecido, obtido: {err}"
+        );
+    };
+
+    assert_rejects_unknown(
+        "CalibratedDecision",
+        serde_json::from_str::<CalibratedDecision>(
+            r#"{"probability":0.9,"uncertainty":0.1,"value":{"Bool":true},"calibration_metadata":null,"extra_f01":1}"#,
+        )
+        .expect_err("CalibratedDecision"),
+    );
+    assert_rejects_unknown(
+        "CalibrationMetadata",
+        serde_json::from_str::<CalibrationMetadata>(
+            r#"{"method":"RLCD","calibrated_at":1,"dataset_hash":null,"evaluation_type":"Independent","extra_f01":1}"#,
+        )
+        .expect_err("CalibrationMetadata"),
+    );
+    assert_rejects_unknown(
+        "CalibratedAbstentionProof",
+        serde_json::from_str::<CalibratedAbstentionProof>(
+            r#"{"invariant_id":"INV-ARKHE-01","formal_theorem":"T","evidence_digest_hex":"00","tau_label":"CONFIRMED","extra_f01":1}"#,
+        )
+        .expect_err("CalibratedAbstentionProof"),
+    );
+    assert_rejects_unknown(
+        "VerificationVerdict::Rejected",
+        serde_json::from_str::<VerificationVerdict>(
+            r#"{"Rejected":{"reason":"r","extra_f01":1}}"#,
+        )
+        .expect_err("VerificationVerdict"),
+    );
+    assert_rejects_unknown(
+        "GoalConflictAbstentionReport",
+        serde_json::from_str::<GoalConflictAbstentionReport>(
+            r#"{"ok":true,"goal_conflict":false,"verdict":"Approved","error":null,"extra_f01":1}"#,
+        )
+        .expect_err("GoalConflictAbstentionReport"),
+    );
+    assert_rejects_unknown(
+        "ReplicationBindingInput",
+        serde_json::from_str::<ReplicationBindingInput>(
+            r#"{"expected_formal_commit_hash":"a","bundle_formal_commit_hash":"a","expected_lean_artifact_sha256":"b","bundle_lean_artifact_sha256":"b","extra_f01":1}"#,
+        )
+        .expect_err("ReplicationBindingInput"),
+    );
+    assert_rejects_unknown(
+        "ReplicationBindingReport",
+        serde_json::from_str::<ReplicationBindingReport>(
+            r#"{"ok":true,"formal_commit_matched":true,"lean_artifact_matched":true,"expected_formal_commit_hash":"a","bundle_formal_commit_hash":"a","expected_lean_artifact_sha256":"b","bundle_lean_artifact_sha256":"b","error":null,"extra_f01":1}"#,
+        )
+        .expect_err("ReplicationBindingReport"),
+    );
+    assert_rejects_unknown(
+        "LogEntry",
+        serde_json::from_str::<LogEntry>(
+            r#"{"logIndex":1,"body":"aGVsbG8=","integratedTime":1,"logID":"ab","extraF01":1}"#,
+        )
+        .expect_err("LogEntry"),
+    );
+    assert_rejects_unknown(
+        "LogEntryVerification",
+        serde_json::from_str::<LogEntryVerification>(r#"{"extraF01":1}"#)
+            .expect_err("LogEntryVerification"),
+    );
+    assert_rejects_unknown(
+        "InclusionProof",
+        serde_json::from_str::<InclusionProof>(
+            r#"{"logIndex":1,"rootHash":"ab","treeSize":2,"extraF01":1}"#,
+        )
+        .expect_err("InclusionProof"),
+    );
+    assert_rejects_unknown(
+        "ConsistencyProof",
+        serde_json::from_str::<ConsistencyProof>(r#"{"rootHash":"ab","extraF01":1}"#)
+            .expect_err("ConsistencyProof"),
+    );
+}
