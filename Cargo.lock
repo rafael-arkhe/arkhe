@@ -954,6 +954,7 @@ dependencies = [
  "hex",
  "llama-cpp-2",
  "mistralrs",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
