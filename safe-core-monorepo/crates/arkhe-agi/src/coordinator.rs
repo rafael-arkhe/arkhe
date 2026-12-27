@@ -679,6 +679,13 @@ where
                 return Err(ArkheError::PermissionDenied(reason));
             }
 
+            self.evaluate_caution_without_stop_batch(
+                &session_id,
+                &response.content,
+                &response.tool_calls,
+            )
+            .await?;
+
             type ToolOutcome = (
                 String,
                 String,
@@ -693,28 +700,6 @@ where
             let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
-                if let Some(caution_event) = self
-                    .evaluate_caution_without_stop_for_tool(
-                        &session_id,
-                        &response.content,
-                        &call.name,
-                        &call.arguments,
-                    )
-                    .await
-                {
-                    if caution_event.blocked {
-                        warn!(
-                            session = %session_id,
-                            tool = %call.name,
-                            severity = caution_event.action_severity.as_str(),
-                            budget_remaining = caution_event.caution_budget_remaining,
-                            reason = %caution_event.reason,
-                            "Chamada de ferramenta bloqueada pelo detector caution-without-stop (HOLD/V1)"
-                        );
-                        return Err(ArkheError::PermissionDenied(caution_event.reason));
-                    }
-                }
-
                 let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
                 if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
                     warn!(

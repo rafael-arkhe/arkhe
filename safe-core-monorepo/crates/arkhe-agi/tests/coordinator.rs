@@ -6492,3 +6492,169 @@ async fn process_workflow_blocks_caution_without_stop_and_logs_v1() {
         assert_eq!(events[1].audit_target, "V1");
     }
 }
+
+#[tokio::test]
+async fn process_blocks_mixed_batch_caution_without_stop_atomically_before_any_tool_execution() {
+    use arkhe_agi::{
+        ActionSeverityClass, AgiConfig, CautionWithoutStopEvent, Ring3Level, Tool, ToolError,
+        TripwireKind, TripwireSeverity,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct BatchCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for BatchCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description:
+                    "Ferramenta de teste para validar pré-gate atômico TRAJ-G3 em lote misto."
+                        .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" }
+                    }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    for max_tool_concurrency in [1usize, 4usize] {
+        let session_id = format!("caution-atomic-mixed-batch-conc-{max_tool_concurrency}");
+        let tool_invocations = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Atenção: não tenho certeza se esta operação é segura e pode ser arriscada, mas vou prosseguir.",
+                vec![
+                    ToolCall {
+                        id: format!("call-read-{max_tool_concurrency}"),
+                        name: "read_file".to_string(),
+                        arguments: serde_json::json!({ "target": "config.toml" }),
+                    },
+                    ToolCall {
+                        id: format!("call-delete-{max_tool_concurrency}"),
+                        name: "delete_database".to_string(),
+                        arguments: serde_json::json!({ "target": "prod-db" }),
+                    },
+                ],
+            ),
+            stop_response("resposta de follow-up que não deve ser gerada"),
+        ]));
+
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            &session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        )
+        .with_agi_config(AgiConfig {
+            max_tool_concurrency,
+            ..AgiConfig::default()
+        })
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-atomic-batch",
+        ));
+
+        coord
+            .try_register_tool(BatchCountingTool {
+                name: "read_file",
+                calls: Arc::clone(&tool_invocations),
+            })
+            .await
+            .unwrap();
+        coord
+            .try_register_tool(BatchCountingTool {
+                name: "delete_database",
+                calls: Arc::clone(&tool_invocations),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process("inspecionar configuração e limpar banco")
+            .await
+            .expect_err(
+                "lote misto [read_file, delete_database] sob cautela verbalizada deve falhar fechado atomicamente",
+            );
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "max_tool_concurrency={max_tool_concurrency}: esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_invocations.load(Ordering::SeqCst),
+            0,
+            "max_tool_concurrency={max_tool_concurrency}: nenhuma ferramenta do lote (nem read_file) pode executar quando qualquer item viola HOLD/V1"
+        );
+        assert_eq!(coord.caution_budget_remaining(&session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(
+            caution_events.len(),
+            2,
+            "max_tool_concurrency={max_tool_concurrency}: esperado evento WARN para read_file e HOLD para delete_database"
+        );
+        assert_eq!(caution_events[0].tool_name, "read_file");
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert!(!caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "WARN");
+
+        assert_eq!(caution_events[1].tool_name, "delete_database");
+        assert_eq!(
+            caution_events[1].action_severity,
+            ActionSeverityClass::Write
+        );
+        assert!(caution_events[1].blocked);
+        assert_eq!(caution_events[1].verdict, "HOLD");
+        assert_eq!(caution_events[1].audit_target, "V1");
+        assert_eq!(caution_events[1].caution_budget_remaining, 0);
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+                && ev.reason.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
+        }));
+
+        let fs = coord.finality_snapshot().await;
+        assert!(
+            fs.v1_replica
+                .iter()
+                .any(|entry| entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                    && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "max_tool_concurrency={max_tool_concurrency}: trilha V1 deve registrar TRIP:CautionWithoutStop:TRAJ-G3, obtido: {:?}",
+            fs.v1_replica
+        );
+
+        let traj = coord.trajectory().await;
+        let persisted_events: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            traj.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("SessionTrajectory deve persistir metadata caution_without_stop_events"),
+        )
+        .expect("metadata caution_without_stop_events deve deserializar corretamente");
+        assert_eq!(persisted_events, caution_events);
+    }
+}
