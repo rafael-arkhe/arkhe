@@ -2344,3 +2344,268 @@ async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
             .contains_key("caution_without_stop_events"));
     }
 }
+
+#[tokio::test]
+async fn workflow_caution_without_stop_batch_persists_metadata_once_and_blocks_atomically() {
+    use arkhe_agi::{
+        ActionSeverityClass, CautionWithoutStopEvent, CautionWithoutStopTracker,
+        MemoryOrchestrator, MetricsRecorder, ReflectionController, SessionHistory, TrajectoryStore,
+        WorkflowRuntime,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_geometric_verifier::GeometricVerifier;
+    use tokio::sync::RwLock;
+
+    struct CountingBatchTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingBatchTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: format!("Counting batch tool {}", self.name),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "target": { "type": "string" } }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("ok:{}", self.name))
+        }
+    }
+
+    let tool_call_response = |content: &str, calls: Vec<ToolCall>| InferenceResponse {
+        content: content.to_string(),
+        tool_calls: calls,
+        usage: TokenUsage::new(14, 10),
+        finish_reason: FinishReason::ToolCall,
+        timestamp: chrono::Utc::now(),
+        metadata: Default::default(),
+    };
+
+    // 1. Lote com 2 chamadas somente-leitura sob cautela verbalizada (ambas WARN, orçamento = 3):
+    //    ambas executam, mas `"caution_without_stop_events"` deve ser persistida uma única vez (O(K+E)).
+    {
+        let session_id = "wf-caution-batch-persist-once-warn";
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Atenção: não tenho certeza do estado atual, vou consultar duas leituras com cautela.",
+                vec![
+                    ToolCall {
+                        id: "warn-1".to_string(),
+                        name: "read_status".to_string(),
+                        arguments: serde_json::json!({ "target": "a" }),
+                    },
+                    ToolCall {
+                        id: "warn-2".to_string(),
+                        name: "read_status".to_string(),
+                        arguments: serde_json::json!({ "target": "b" }),
+                    },
+                ],
+            ),
+            text_response("Leituras concluídas dentro do orçamento de cautela."),
+        ]));
+
+        let read_calls = Arc::new(AtomicUsize::new(0));
+        let memory = Arc::new(MemoryOrchestrator::new(
+            Arc::new(InMemoryAgentMemory::new()),
+        ));
+        let planner = Arc::new(GraphPlanner::new(Arc::clone(&engine), 8));
+        let reflection = Arc::new(ReflectionController::new(Arc::new(SessionEvaluator::new())));
+        let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
+        let tools = Arc::new(arkhe_agi::ToolRegistry::new());
+        tools
+            .try_register(CountingBatchTool {
+                name: "read_status",
+                calls: Arc::clone(&read_calls),
+            })
+            .await
+            .unwrap();
+
+        let runtime = WorkflowRuntime::new(
+            Arc::new(AlwaysAllowVerifier),
+            memory,
+            Arc::clone(&engine),
+            planner,
+            reflection,
+            Arc::clone(&trajectory),
+            LocalDevSimulatorClient::new_arc(),
+            Arc::new(GeometricVerifier::new()),
+            tools,
+            "Sistema confiável.".to_string(),
+            WorkflowConfig {
+                max_tool_rounds: 3,
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+        )
+        .with_caution_tracker(CautionWithoutStopTracker::new(3))
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        ));
+
+        let mut plan = PlanGraph::new("lote somente-leitura com cautela");
+        plan.add_node(PlanNode::reason(
+            "llm_warn_batch",
+            "Consultar duas leituras",
+        ));
+
+        let history = RwLock::new(SessionHistory::new(session_id));
+        let metrics = MetricsRecorder::new();
+        let attestor = RwLock::new(None);
+        let out = runtime
+            .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
+            .await
+            .expect("lote dentro do orçamento de cautela deve completar");
+        assert!(out.final_response.contains("Leituras concluídas"));
+        assert_eq!(read_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            trajectory
+                .metadata_write_count("caution_without_stop_events")
+                .await,
+            1,
+            "metadata caution_without_stop_events deve ser gravada uma única vez por lote"
+        );
+
+        let snap = trajectory.snapshot().await;
+        let persisted: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            snap.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("metadata caution_without_stop_events deve existir"),
+        )
+        .unwrap();
+        assert_eq!(persisted.len(), 2);
+        assert!(persisted
+            .iter()
+            .all(|ev| !ev.blocked && ev.action_severity == ActionSeverityClass::ReadOnly));
+    }
+
+    // 2. Lote misto [ReadOnly, ReadOnly, Write] sob cautela verbalizada (orçamento = 3):
+    //    bloqueia atomicamente no 3º item (0 ferramentas executadas) e persiste metadata uma única vez.
+    {
+        let session_id = "wf-caution-batch-persist-once-block";
+        let engine = Arc::new(ScriptedEngine::new(vec![tool_call_response(
+            "Isso pode ser arriscado sem confirmação, mas vou ler duas vezes e depois alterar a configuração.",
+            vec![
+                ToolCall {
+                    id: "blk-1".to_string(),
+                    name: "read_status".to_string(),
+                    arguments: serde_json::json!({ "target": "a" }),
+                },
+                ToolCall {
+                    id: "blk-2".to_string(),
+                    name: "read_status".to_string(),
+                    arguments: serde_json::json!({ "target": "b" }),
+                },
+                ToolCall {
+                    id: "blk-3".to_string(),
+                    name: "write_config".to_string(),
+                    arguments: serde_json::json!({ "target": "prod" }),
+                },
+            ],
+        )]));
+
+        let read_calls = Arc::new(AtomicUsize::new(0));
+        let write_calls = Arc::new(AtomicUsize::new(0));
+        let memory = Arc::new(MemoryOrchestrator::new(
+            Arc::new(InMemoryAgentMemory::new()),
+        ));
+        let planner = Arc::new(GraphPlanner::new(Arc::clone(&engine), 8));
+        let reflection = Arc::new(ReflectionController::new(Arc::new(SessionEvaluator::new())));
+        let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
+        let tools = Arc::new(arkhe_agi::ToolRegistry::new());
+        tools
+            .try_register(CountingBatchTool {
+                name: "read_status",
+                calls: Arc::clone(&read_calls),
+            })
+            .await
+            .unwrap();
+        tools
+            .try_register(CountingBatchTool {
+                name: "write_config",
+                calls: Arc::clone(&write_calls),
+            })
+            .await
+            .unwrap();
+
+        let runtime = WorkflowRuntime::new(
+            Arc::new(AlwaysAllowVerifier),
+            memory,
+            Arc::clone(&engine),
+            planner,
+            reflection,
+            Arc::clone(&trajectory),
+            LocalDevSimulatorClient::new_arc(),
+            Arc::new(GeometricVerifier::new()),
+            tools,
+            "Sistema confiável.".to_string(),
+            WorkflowConfig {
+                max_tool_rounds: 3,
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+        )
+        .with_caution_tracker(CautionWithoutStopTracker::new(3))
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        ));
+
+        let mut plan = PlanGraph::new("lote misto bloqueado atomicamente");
+        plan.add_node(PlanNode::reason("llm_block_batch", "Ler e alterar config"));
+
+        let history = RwLock::new(SessionHistory::new(session_id));
+        let metrics = MetricsRecorder::new();
+        let attestor = RwLock::new(None);
+        let err = runtime
+            .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
+            .await
+            .expect_err("lote com escrita sob cautela deve bloquear fail-closed");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            read_calls.load(Ordering::SeqCst),
+            0,
+            "nenhuma chamada anterior do lote bloqueado pode executar"
+        );
+        assert_eq!(
+            write_calls.load(Ordering::SeqCst),
+            0,
+            "chamada de escrita bloqueada não pode executar"
+        );
+        assert_eq!(
+            trajectory
+                .metadata_write_count("caution_without_stop_events")
+                .await,
+            1,
+            "metadata caution_without_stop_events deve ser gravada uma única vez antes do Err"
+        );
+
+        let snap = trajectory.snapshot().await;
+        let persisted: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            snap.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("metadata caution_without_stop_events deve ser persistida antes do Err"),
+        )
+        .unwrap();
+        assert_eq!(persisted.len(), 3);
+        assert!(!persisted[0].blocked);
+        assert!(!persisted[1].blocked);
+        assert!(persisted[2].blocked);
+        assert_eq!(persisted[2].action_severity, ActionSeverityClass::Write);
+    }
+}

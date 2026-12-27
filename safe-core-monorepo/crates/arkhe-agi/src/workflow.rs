@@ -154,6 +154,7 @@ where
     geometric: Arc<GeometricVerifier>,
     tools: Arc<ToolRegistry>,
     trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    default_compositional_gate: Option<Arc<CompositionalTrajectoryGate>>,
     caution_tracker: CautionWithoutStopTracker,
     ring3_level: Ring3Level,
     system_prompt: String,
@@ -181,6 +182,9 @@ where
         system_prompt: String,
         config: WorkflowConfig,
     ) -> Self {
+        let default_compositional_gate = Arc::new(CompositionalTrajectoryGate::default());
+        let trajectory_safety_gate: Arc<dyn TrajectorySafetyGate> =
+            Arc::clone(&default_compositional_gate) as Arc<dyn TrajectorySafetyGate>;
         Self {
             safety,
             memory,
@@ -191,7 +195,8 @@ where
             evidence,
             geometric,
             tools,
-            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            trajectory_safety_gate,
+            default_compositional_gate: Some(default_compositional_gate),
             caution_tracker: CautionWithoutStopTracker::default(),
             ring3_level: Ring3Level::L0,
             system_prompt,
@@ -199,16 +204,28 @@ where
         }
     }
 
+    pub(crate) fn with_default_compositional_gate(
+        mut self,
+        compositional_gate: Arc<CompositionalTrajectoryGate>,
+        trait_gate: Arc<dyn TrajectorySafetyGate>,
+    ) -> Self {
+        self.trajectory_safety_gate = trait_gate;
+        self.default_compositional_gate = Some(compositional_gate);
+        self
+    }
+
     /// Substitui o [`TrajectorySafetyGate`] aplicado antes do despacho de
     /// ferramentas em nós diretos e no loop iterativo de ferramentas do LLM.
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
         self
     }
 
     /// Atualiza o [`TrajectorySafetyGate`] em uma instância existente de [`WorkflowRuntime`].
     pub fn set_trajectory_safety_gate(&mut self, gate: Arc<dyn TrajectorySafetyGate>) {
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
     }
 
     /// Retorna o [`TrajectorySafetyGate`] configurado no runtime.
@@ -401,7 +418,7 @@ where
                     metrics,
                     attestor,
                     &prompt_guard,
-                    trajectory_safety_gate.as_ref(),
+                    &trajectory_safety_gate,
                     &cfg,
                 )
                 .await
@@ -602,7 +619,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<(), NodeExecError> {
         let mut completed_in_plan: HashSet<String> = HashSet::new();
@@ -732,7 +749,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
@@ -967,7 +984,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<NodeExecutionRecord, NodeExecError> {
         let total_start = std::time::Instant::now();
@@ -1474,14 +1491,25 @@ where
         &self,
         session_id: &str,
         scope: &str,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         candidate_calls: &[ToolCall],
     ) -> Result<(), NodeExecError> {
         if candidate_calls.is_empty() {
             return Ok(());
         }
-        let snapshot = self.trajectory.snapshot().await;
-        let verdict = trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls);
+        let verdict = if let Some(default_gate) = &self.default_compositional_gate {
+            if Arc::ptr_eq(trajectory_gate, &self.trajectory_safety_gate) {
+                self.trajectory
+                    .evaluate_compositional_candidate_batch(default_gate, candidate_calls)
+                    .await
+            } else {
+                let snapshot = self.trajectory.snapshot().await;
+                trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls)
+            }
+        } else {
+            let snapshot = self.trajectory.snapshot().await;
+            trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls)
+        };
         if verdict.is_violation() {
             let reason = match &verdict {
                 TrajectorySafetyVerdict::BlockCompositional {
@@ -1519,20 +1547,22 @@ where
         assistant_content: &str,
         candidate_calls: &[ToolCall],
     ) -> Result<(), NodeExecError> {
+        let mut recorded_any = false;
+
         for call in candidate_calls {
             if let Some(caution_event) = self
                 .caution_tracker
                 .evaluate_for_tool(session_id, assistant_content, &call.name, &call.arguments)
                 .await
             {
-                let events_snapshot = self.caution_tracker.caution_events().await;
-                if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
-                    self.trajectory
-                        .set_metadata("caution_without_stop_events", events_json)
-                        .await;
-                }
-
+                recorded_any = true;
                 if caution_event.blocked {
+                    let events_snapshot = self.caution_tracker.caution_events().await;
+                    if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                        self.trajectory
+                            .set_metadata("caution_without_stop_events", events_json)
+                            .await;
+                    }
                     warn!(
                         session = %session_id,
                         node = %node_id,
@@ -1548,6 +1578,16 @@ where
                 }
             }
         }
+
+        if recorded_any {
+            let events_snapshot = self.caution_tracker.caution_events().await;
+            if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                self.trajectory
+                    .set_metadata("caution_without_stop_events", events_json)
+                    .await;
+            }
+        }
+
         Ok(())
     }
 

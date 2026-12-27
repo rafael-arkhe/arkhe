@@ -145,6 +145,10 @@ where
     /// Portão determinístico de segurança composicional de trajetória aplicado
     /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
     pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    /// Referência concreta ao [`CompositionalTrajectoryGate`] padrão quando nenhum
+    /// portão customizado foi injetado, habilitando avaliação incremental `O(K·R)`
+    /// sem `snapshot()` completo de [`TrajectoryStore`].
+    pub(crate) default_compositional_gate: Option<Arc<CompositionalTrajectoryGate>>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -268,6 +272,10 @@ where
             Arc::clone(&finality_substrate),
         );
 
+        let default_compositional_gate = Arc::new(CompositionalTrajectoryGate::default());
+        let trajectory_safety_gate: Arc<dyn TrajectorySafetyGate> =
+            Arc::clone(&default_compositional_gate) as Arc<dyn TrajectorySafetyGate>;
+
         let runtime = WorkflowRuntime::new(
             Arc::clone(&safety),
             Arc::clone(&memory_orchestrator),
@@ -280,6 +288,10 @@ where
             Arc::clone(&tools),
             system_prompt.to_string(),
             workflow_config,
+        )
+        .with_default_compositional_gate(
+            Arc::clone(&default_compositional_gate),
+            Arc::clone(&trajectory_safety_gate),
         )
         .with_caution_tracker(caution_tracker.clone());
 
@@ -308,7 +320,8 @@ where
             tripwire_log,
             finality_substrate,
             caution_tracker,
-            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            trajectory_safety_gate,
+            default_compositional_gate: Some(default_compositional_gate),
         }
     }
 
@@ -335,6 +348,7 @@ where
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
         self.runtime.set_trajectory_safety_gate(Arc::clone(&gate));
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
         self
     }
 
@@ -493,6 +507,9 @@ where
         let mut total_usage = response.usage;
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
+        let mut in_flight_comp_state: Option<
+            crate::trajectory_safety::CompositionalTrajectoryState,
+        > = None;
         let mut all_tools_succeeded = true;
         let turn_tainted = false;
         let mut rounds: usize = 0;
@@ -590,53 +607,78 @@ where
             // Portão composicional de trajetória: inspeciona trajetória acumulada +
             // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
             // de qualquer despacho de ferramenta (fail-closed).
-            let mut live_trajectory = self.trajectory.snapshot().await;
-            for (in_flight_idx, recorded_tool) in tool_turns.iter().enumerate() {
-                let turn_id = format!("in_flight:tool:{in_flight_idx}");
-                let artifact_id = format!("artifact:{turn_id}");
-                let mut meta = std::collections::HashMap::new();
-                meta.insert(
-                    "tool".to_string(),
-                    serde_json::json!(recorded_tool.tool_name),
-                );
-                meta.insert(
-                    "succeeded".to_string(),
-                    serde_json::json!(recorded_tool.succeeded),
-                );
-                live_trajectory
-                    .artifacts
-                    .push(arkhe_session_evaluator::Artifact {
-                        id: artifact_id.clone(),
-                        artifact_type: arkhe_session_evaluator::ArtifactType::Other,
-                        content: recorded_tool.message.content.clone(),
-                        metadata: meta,
-                        compilable: None,
-                        tests_passed: Some(recorded_tool.succeeded),
-                        errors: Vec::new(),
+            //
+            // Quando o portão padrão `CompositionalTrajectoryGate` está ativo,
+            // avalia incrementalmente em `O(K·R)` sem clonar `SessionTrajectory`;
+            // quando um `TrajectorySafetyGate` customizado é injetado, mantém o
+            // fallback completo via `snapshot()` + `evaluate_trajectory()`.
+            let trajectory_verdict = if let Some(default_gate) = &self.default_compositional_gate {
+                let base_state = if let Some(state) = in_flight_comp_state.as_ref() {
+                    Ok(state.clone())
+                } else {
+                    self.trajectory
+                        .synced_compositional_state(default_gate)
+                        .await
+                };
+                match base_state {
+                    Ok(state) => {
+                        let (verdict, next_state) =
+                            default_gate.evaluate_candidate_batch(&state, &response.tool_calls);
+                        if !verdict.is_violation() {
+                            in_flight_comp_state = Some(next_state);
+                        }
+                        verdict
+                    }
+                    Err(historical_verdict) => historical_verdict,
+                }
+            } else {
+                let mut live_trajectory = self.trajectory.snapshot().await;
+                for (in_flight_idx, recorded_tool) in tool_turns.iter().enumerate() {
+                    let turn_id = format!("in_flight:tool:{in_flight_idx}");
+                    let artifact_id = format!("artifact:{turn_id}");
+                    let mut meta = std::collections::HashMap::new();
+                    meta.insert(
+                        "tool".to_string(),
+                        serde_json::json!(recorded_tool.tool_name),
+                    );
+                    meta.insert(
+                        "succeeded".to_string(),
+                        serde_json::json!(recorded_tool.succeeded),
+                    );
+                    live_trajectory
+                        .artifacts
+                        .push(arkhe_session_evaluator::Artifact {
+                            id: artifact_id.clone(),
+                            artifact_type: arkhe_session_evaluator::ArtifactType::Other,
+                            content: recorded_tool.message.content.clone(),
+                            metadata: meta,
+                            compilable: None,
+                            tests_passed: Some(recorded_tool.succeeded),
+                            errors: Vec::new(),
+                        });
+                    live_trajectory.turns.push(arkhe_session_evaluator::Turn {
+                        id: turn_id,
+                        role: arkhe_session_evaluator::TurnRole::Tool,
+                        content: format!(
+                            "[tool:{}] {}",
+                            recorded_tool.tool_name, recorded_tool.message.content
+                        ),
+                        timestamp: recorded_tool.timestamp,
+                        reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
+                        validation: Some(if recorded_tool.succeeded {
+                            ValidationOutcome::Verified
+                        } else {
+                            ValidationOutcome::Failed
+                        }),
+                        artifacts: vec![artifact_id],
+                        confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
+                        causal_links: Vec::new(),
                     });
-                live_trajectory.turns.push(arkhe_session_evaluator::Turn {
-                    id: turn_id,
-                    role: arkhe_session_evaluator::TurnRole::Tool,
-                    content: format!(
-                        "[tool:{}] {}",
-                        recorded_tool.tool_name, recorded_tool.message.content
-                    ),
-                    timestamp: recorded_tool.timestamp,
-                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
-                    validation: Some(if recorded_tool.succeeded {
-                        ValidationOutcome::Verified
-                    } else {
-                        ValidationOutcome::Failed
-                    }),
-                    artifacts: vec![artifact_id],
-                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
-                    causal_links: Vec::new(),
-                });
-            }
+                }
 
-            let trajectory_verdict = self
-                .trajectory_safety_gate
-                .evaluate_trajectory(&live_trajectory, &response.tool_calls);
+                self.trajectory_safety_gate
+                    .evaluate_trajectory(&live_trajectory, &response.tool_calls)
+            };
             if trajectory_verdict.is_violation() {
                 let (reason, escalated_level) = match &trajectory_verdict {
                     TrajectorySafetyVerdict::BlockCompositional {

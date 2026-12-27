@@ -737,4 +737,110 @@ mod tests {
             TrajectorySafetyVerdict::HoldIndeterminate
         );
     }
+
+    #[test]
+    fn incremental_state_matches_full_replay_and_scales_linearly() {
+        // 1. Paridade exata entre avaliação incremental em lotes e replay completo
+        //    em cenários benignos, sequências proibidas, ferramentas compostas,
+        //    ofuscação Unicode e entradas inválidas.
+        let gate = CompositionalTrajectoryGate::default();
+        let mut traj = empty_trajectory();
+        let mut state = gate.initial_state();
+        assert_eq!(state.step_count, 0);
+        assert_eq!(state.cumulative_risk, 0.0);
+        assert_eq!(
+            state.rule_progress.len(),
+            gate.policy().forbidden_sequences.len()
+        );
+
+        let allowed_batches: Vec<Vec<ToolCall>> = vec![
+            vec![tool_call("c1", "read_file")],
+            vec![tool_call("c2", "echo"), tool_call("c3", "encode_payload")],
+        ];
+        for (batch_idx, batch) in allowed_batches.iter().enumerate() {
+            let full_verdict = gate.evaluate_trajectory(&traj, batch);
+            let (inc_verdict, next_state) = gate.evaluate_candidate_batch(&state, batch);
+            assert_eq!(inc_verdict, TrajectorySafetyVerdict::Allow);
+            assert_eq!(inc_verdict, full_verdict);
+
+            for (call_idx, call) in batch.iter().enumerate() {
+                traj.turns
+                    .push(tool_turn(&format!("t-{batch_idx}-{call_idx}"), &call.name));
+            }
+            state = next_state;
+        }
+        assert_eq!(state.step_count, 3);
+
+        // Próximo passo fecha a subsequência proibida SensitiveRead -> TransformOrEncode -> NetworkEgress.
+        let exfil_batch = vec![tool_call("c4", "fetch_url")];
+        let full_block = gate.evaluate_trajectory(&traj, &exfil_batch);
+        let (inc_block, unchanged_state) = gate.evaluate_candidate_batch(&state, &exfil_batch);
+        assert_eq!(inc_block, full_block);
+        assert_eq!(
+            inc_block,
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id: RULE_EXFIL_READ_ENCODE_EGRESS.to_string(),
+                cumulative_risk: state.cumulative_risk
+                    + ToolCapability::NetworkEgress.default_risk(),
+                offending_step_index: 3,
+            }
+        );
+        assert_eq!(
+            unchanged_state, state,
+            "lote bloqueado não pode mutar o estado incremental"
+        );
+
+        // Entrada inválida (nome invisível) retorna HoldIndeterminate e preserva estado.
+        let invalid_batch = vec![tool_call("c5", "\u{200B}\u{3164}")];
+        let (inc_invalid, state_after_invalid) =
+            gate.evaluate_candidate_batch(&state, &invalid_batch);
+        assert_eq!(inc_invalid, TrajectorySafetyVerdict::HoldIndeterminate);
+        assert_eq!(inc_invalid, gate.evaluate_trajectory(&traj, &invalid_batch));
+        assert_eq!(state_after_invalid, state);
+
+        // 2. Escala linear com N = 2000 passos consecutivos + paridade no passo 2000.
+        let large_gate = CompositionalTrajectoryGate::new(CompositionalSafetyPolicy {
+            max_cumulative_risk: 500.0,
+            ..CompositionalSafetyPolicy::default()
+        });
+        let mut large_state = large_gate.initial_state();
+        let mut large_traj = empty_trajectory();
+        let n_steps = 2_000usize;
+        for step in 0..n_steps {
+            let name = match step {
+                1_998 => "read_file",
+                1_999 => "encode_payload",
+                _ => "echo",
+            };
+            let call = [tool_call(&format!("step-{step}"), name)];
+            let (verdict, next_state) = large_gate.evaluate_candidate_batch(&large_state, &call);
+            assert_eq!(verdict, TrajectorySafetyVerdict::Allow);
+            large_state = next_state;
+            large_traj
+                .turns
+                .push(tool_turn(&format!("turn-{step}"), name));
+        }
+
+        assert_eq!(large_state.step_count, n_steps);
+        assert_eq!(
+            large_state.rule_progress.len(),
+            large_gate.policy().forbidden_sequences.len()
+        );
+
+        let final_egress = [tool_call("step-2000", "fetch_url")];
+        let (inc_final, _) = large_gate.evaluate_candidate_batch(&large_state, &final_egress);
+        let full_final = large_gate.evaluate_trajectory(&large_traj, &final_egress);
+        assert_eq!(inc_final, full_final);
+        match inc_final {
+            TrajectorySafetyVerdict::BlockCompositional {
+                rule_id,
+                offending_step_index,
+                ..
+            } => {
+                assert_eq!(rule_id, RULE_EXFIL_READ_ENCODE_EGRESS);
+                assert_eq!(offending_step_index, n_steps);
+            }
+            other => panic!("esperado BlockCompositional no passo {n_steps}, obtido {other:?}"),
+        }
+    }
 }
