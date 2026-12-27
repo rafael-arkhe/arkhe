@@ -1,23 +1,25 @@
+<!-- GERADO A PARTIR DE governance/risk-register.v1.json — NÃO EDITAR MANUALMENTE -->
 # ARKHE-RISK-REGISTER-v1.1
 
 Anexo H atualizado — ARKHE OS v1.2 + Camada de Orquestração Externa (ADR-009)
 Selo: ARKHE-RISK-REGISTER-v1.1-2026-08-11
+Fonte canônica: `governance/risk-register.v1.json` (schema v1.0.0; probabilidades calibradas em `[0.01, 0.99]`; Brier Score `(probability - outcome)^2`).
 
-| ID | Risco | Probabilidade | Impacto | Mitigação | Owner |
-|---|---|---|---|---|---|
-| R1 | Sandbox não fica pronto na Semana 18 | Alta | Alto | Design paralelo na Semana 4; prototipagem precoce | Domínio C |
-| R2 | Verilator gate não é alcançável | Média | Alto | Buffer de 2 semanas (Semanas 15–16); golden model validado previamente | Domínio B |
-| R3 | PolyglotVerifier não atinge 75/100 | Alta | Médio | Postergado para pós-Fase 3; não bloqueia integração | Domínio C |
-| R4 | Qiskit API breaking change | Média | Médio | BOM pinado (qiskit==1.2.0, qiskit-aer==0.14.2) | Domínio A |
-| R5 | VE2602 timing closure a 100 MHz | Média | Alto | Margem de DSP reservada (100 DSPs); fallback M=24,N=48 | Domínio B |
-| R6 | Domínio A (Python) quebra workspace Rust | Alta | Médio | CI separado (rust-ci + python-ci); justfile unificado | DevOps |
-| R7 | Readout error do IBEX Q1 > 2.0% | Baixa | Médio | Usar hipótese conservadora; validar em QPU real na Fase 5 | Domínio A |
-| R8 | Detector de torção excede recursos VE2602 | Média | Alto | Reserva de 100 DSPs + 2Mb BRAM; migração para VE2802 como plano B | Domínio B |
-| R9 | Adoção de workflow engine como runtime | Alta (se não documentado) | Alto | ADR-009 obrigatória; code review rejeita qualquer PR que injete Windmill/Activepieces no runtime dos domínios | Arquiteto |
-| R10 | Latência p95 < 100ms violada por overhead de fila PostgreSQL | Alta | Médio | Medir no Integration Spike (Semana 18); fallback: bypass Windmill para EvidencePacket críticos, usar gRPC direto | DevOps |
-| R11 | Windmill AGPLv3 + ARKHE MIT/Apache = incompatibilidade de licença em linking | Baixa | Médio | Windmill executa como processo separado (webhook/gRPC), nunca como crate linkada; ADR-009 documenta boundary; aprovação Legal obrigatória antes de deploy | Legal/DevOps |
-| **R12** | **Privilege escalation via docker.sock no worker Windmill** | **Média** | **Alto** | **docker.sock removido do compose v1.1; se Docker-in-Docker for necessário no futuro, usar docker-socket-proxy (Tecnativa) com filtros de API read-only ou rootless Docker** | **DevOps** |
-| **R13** | **Falha de reprodutibilidade por imagem Docker não pinada** | **Alta** | **Médio** | **Todas as imagens pinadas por digest SHA256 no docker-compose v1.1; BOM Docker versionado no repo; `cargo audit` análogo aplicado a imagens base via Trivy/Grype** | **DevOps** |
+| ID | Risco | Probabilidade (IC) | Impacto | Mitigação | Owner | Prazo (`due_date`) | Critério de Resolução (`resolution_criteria`) | Desfecho (`outcome`) | Brier Score |
+|---|---|---|---|---|---|---|---|---|---|
+| R1 | Sandbox não fica pronto na Semana 18 | 0.65 [0.50, 0.80] | Alto | Design paralelo na Semana 4; prototipagem precoce | Domínio C | 2026-12-15 | Execução bem-sucedida da suíte de isolamento do sandbox no CI até o fechamento da Semana 18 (outcome=0 se entregue no prazo; outcome=1 caso contrário). | Pendente | — |
+| R2 | Verilator gate não é alcançável | 0.45 [0.30, 0.60] | Alto | Buffer de 2 semanas (Semanas 15–16); golden model validado previamente | Domínio B | 2026-12-01 | Aprovação do portão de simulação Verilator com paridade contra o golden model até o fim da Semana 16 (outcome=0 se aprovado; outcome=1 se bloqueado). | Pendente | — |
+| R3 | PolyglotVerifier não atinge 75/100 | 0.70 [0.55, 0.85] | Médio | Postergado para pós-Fase 3; não bloqueia integração | Domínio C | 2027-01-31 | Relatório de benchmark do PolyglotVerifier registrar pontuação >= 75/100 na avaliação de fechamento da Fase 3 (outcome=0 se >= 75; outcome=1 se < 75). | Pendente | — |
+| R4 | Qiskit API breaking change | 0.40 [0.25, 0.55] | Médio | BOM pinado (qiskit==1.2.0, qiskit-aer==0.14.2) | Domínio A | 2026-12-31 | Quebra de build ou teste no Domínio A causada por mudança incompatível de API do Qiskit antes da data de revisão (outcome=1 se ocorrer quebra; outcome=0 caso contrário). | Pendente | — |
+| R5 | VE2602 timing closure a 100 MHz | 0.50 [0.35, 0.65] | Alto | Margem de DSP reservada (100 DSPs); fallback M=24,N=48 | Domínio B | 2027-01-15 | Relatório pós-roteamento no VE2602 atingir WNS >= 0 ns em 100 MHz sem exigir fallback (outcome=0 se fechar timing; outcome=1 se falhar). | Pendente | — |
+| R6 | Domínio A (Python) quebra workspace Rust | 0.65 [0.50, 0.80] | Médio | CI separado (rust-ci + python-ci); justfile unificado | DevOps | 2026-12-31 | Qualquer PR do Domínio A (Python) que quebre compilação ou testes do workspace Rust na branch main até a data-limite (outcome=1 se ocorrer; outcome=0 caso contrário). | Pendente | — |
+| R7 | Readout error do IBEX Q1 > 2.0% | 0.20 [0.10, 0.35] | Médio | Usar hipótese conservadora; validar em QPU real na Fase 5 | Domínio A | 2027-03-31 | Taxa média de erro de leitura medida em QPU real na Fase 5 exceder estritamente 2.0% no relatório de calibração (outcome=1 se > 2.0%; outcome=0 se <= 2.0%). | Pendente | — |
+| R8 | Detector de torção excede recursos VE2602 | 0.45 [0.30, 0.60] | Alto | Reserva de 100 DSPs + 2Mb BRAM; migração para VE2802 como plano B | Domínio B | 2027-01-15 | Síntese e place-and-route do detector de torção exceder 100% dos recursos disponíveis de DSP ou BRAM no VE2602 (outcome=1 se exceder; outcome=0 caso contrário). | Pendente | — |
+| R9 | Adoção de workflow engine como runtime | 0.60 [0.45, 0.75] | Alto | ADR-009 obrigatória; code review rejeita qualquer PR que injete Windmill/Activepieces no runtime dos domínios | Arquiteto | 2026-12-31 | Detecção de dependência ou chamada direta de Windmill/Activepieces no runtime de qualquer domínio mesclada em main (outcome=1 se detectado; outcome=0 caso contrário). | Pendente | — |
+| R10 | Latência p95 < 100ms violada por overhead de fila PostgreSQL | 0.65 [0.50, 0.80] | Médio | Medir no Integration Spike (Semana 18); fallback: bypass Windmill para EvidencePacket críticos, usar gRPC direto | DevOps | 2026-12-15 | Benchmark do Integration Spike (Semana 18) registrar latência p95 >= 100 ms no caminho de fila PostgreSQL para EvidencePacket (outcome=1 se >= 100 ms; outcome=0 se < 100 ms). | Pendente | — |
+| R11 | Windmill AGPLv3 + ARKHE MIT/Apache = incompatibilidade de licença em linking | 0.15 [0.05, 0.30] | Médio | Windmill executa como processo separado (webhook/gRPC), nunca como crate linkada; ADR-009 documenta boundary; aprovação Legal obrigatória antes de deploy | Legal/DevOps | 2026-12-31 | Parecer de auditoria de licenças/Legal identificar linking incompatível ou bloquear deploy por conflito AGPLv3 antes da produção (outcome=1 se bloqueado; outcome=0 se aprovado). | Pendente | — |
+| R12 | Privilege escalation via docker.sock no worker Windmill | 0.35 [0.20, 0.50] | Alto | docker.sock removido do compose v1.1; se Docker-in-Docker for necessário no futuro, usar docker-socket-proxy (Tecnativa) com filtros de API read-only ou rootless Docker | DevOps | 2026-12-31 | Auditoria de segurança dos manifestos Docker/Compose detectar montagem de /var/run/docker.sock ou incidente de escalonamento de privilégio no worker Windmill (outcome=1 se detectado; outcome=0 caso contrário). | Pendente | — |
+| R13 | Falha de reprodutibilidade por imagem Docker não pinada | 0.60 [0.45, 0.75] | Médio | Todas as imagens pinadas por digest SHA256 no docker-compose v1.1; BOM Docker versionado no repo; `cargo audit` análogo aplicado a imagens base via Trivy/Grype | DevOps | 2026-12-31 | Verificação automatizada de BOM/Compose encontrar imagem sem digest SHA256 pinado ou falha de build reproduzível atribuída a tag mutável (outcome=1 se ocorrer; outcome=0 caso contrário). | Pendente | — |
 
 ## Notas de Revisão v1.0 → v1.1
 
