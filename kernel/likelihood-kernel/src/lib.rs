@@ -61,25 +61,38 @@ pub fn is_signal_gate(sig_global_thousandths: u64, mu_hat_ppm: u64) -> bool {
     sig_global_thousandths > 2_500 && mu_hat_ppm > 100_000
 }
 
-struct LikRng {
-    s: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Xorshift64Star {
+    state: u64,
 }
 
-impl LikRng {
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.s;
+impl Xorshift64Star {
+    pub const DEFAULT_SEED: u64 = 0xCACA_1234_5678_u64;
+
+    #[inline]
+    pub const fn new(seed: u64) -> Self {
+        Self {
+            state: if seed != 0 { seed } else { Self::DEFAULT_SEED },
+        }
+    }
+
+    #[inline]
+    pub fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
-        self.s = x;
+        self.state = x;
         x.wrapping_mul(2_685_821_657_736_338_717_u64)
     }
 
-    fn unit(&mut self) -> f64 {
+    #[inline]
+    pub fn unit(&mut self) -> f64 {
         ((self.next_u64() & 0xFFFF_FFFF_FFFF_u64) as f64) / 9_007_199_254_740_992.0
     }
 
-    fn gauss(&mut self) -> f64 {
+    #[inline]
+    pub fn gauss(&mut self) -> f64 {
         let mut u1 = self.unit();
         let u2 = self.unit();
         if u1 < 1e-15 {
@@ -89,7 +102,7 @@ impl LikRng {
     }
 }
 
-fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+pub fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     let mean = NR_LOG10S2_MEAN0 + NR_S1_GAIN * s1 + 0.05 * (phi_c - 0.85);
     let mut sigma = NR_LOG10S2_SIGMA0;
     if phi_c > 0.9 {
@@ -99,7 +112,7 @@ fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
 }
 
-fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+pub fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
     let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     if s1 < 0.0 {
@@ -147,7 +160,7 @@ fn chi2_pvalue_1dof(ts: f64) -> f64 {
     1.0 - libm::erf(libm::sqrt(ts / 2.0))
 }
 
-fn norm_ppf(p: f64) -> f64 {
+pub fn norm_ppf(p: f64) -> f64 {
     if p <= 0.0 {
         return 8.0;
     }
@@ -202,13 +215,7 @@ fn look_elsewhere_toy(
     toys: u32,
 ) -> f64 {
     let mut n_extreme: u32 = 0;
-    let mut rng = LikRng {
-        s: if seed != 0 {
-            seed
-        } else {
-            0xCACA_1234_5678_u64
-        },
-    };
+    let mut rng = Xorshift64Star::new(seed);
     let n = events.len().min(LIK_MAX_EVENTS);
     let mut toy = [LikelihoodEvent::default(); LIK_MAX_EVENTS];
 
@@ -409,5 +416,121 @@ mod tests {
         assert!(is_signal_gate(3_000, 200_000));
         assert!(!is_signal_gate(3_000, 50_000));
         assert!(!is_signal_gate(2_000, 200_000));
+    }
+
+    #[test]
+    fn test_norm_ppf_clamps_symmetry_and_tail_accuracy() {
+        assert_eq!(norm_ppf(0.0), -8.0);
+        assert_eq!(norm_ppf(-0.5), -8.0);
+        assert_eq!(norm_ppf(1.0), 8.0);
+        assert_eq!(norm_ppf(1.5), 8.0);
+        assert_eq!(norm_ppf(0.5), 0.0);
+        assert!(norm_ppf(f64::NAN).is_nan());
+
+        // Vetores de referência da distribuição normal padrão (erro < 1e-8)
+        let refs = [
+            (1e-6, -4.753_424_308_822_899),
+            (0.001, -3.090_232_306_167_813),
+            (0.01, -2.326_347_874_040_841),
+            (0.05, -1.644_853_626_951_472_9),
+            (0.08, -1.405_071_560_309_633),
+            (0.1, -1.281_551_565_544_600_4),
+            (0.25, -0.674_489_750_196_081_7),
+            (0.75, 0.674_489_750_196_081_7),
+            (0.9, 1.281_551_565_544_600_4),
+            (0.92, 1.405_071_560_309_633),
+            (0.95, 1.644_853_626_951_472_9),
+            (0.99, 2.326_347_874_040_841),
+            (0.999, 3.090_232_306_167_813),
+            (1.0 - 1e-6, 4.753_424_308_822_899),
+        ];
+        for &(p, expected) in &refs {
+            let got = norm_ppf(p);
+            assert!(
+                (got - expected).abs() < 1e-8,
+                "norm_ppf({p})={got} != {expected}"
+            );
+        }
+
+        for &p in &[1e-6, 0.01, 0.05, 0.08, 0.25] {
+            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_pdf_er_clamps_negative_s1_before_mean() {
+        let phi_c = 0.85;
+        let log_s2 = 3.785;
+        assert_eq!(pdf_er(-10.0, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+        assert_eq!(pdf_er(-0.001, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+    }
+
+    #[test]
+    fn test_xorshift64star_golden_vectors_and_53bit_unit() {
+        let mut rng = Xorshift64Star::new(0xCACA);
+        let got_caca = [
+            rng.next_u64(),
+            rng.next_u64(),
+            rng.next_u64(),
+            rng.next_u64(),
+        ];
+        assert_eq!(
+            got_caca,
+            [
+                0x371A_CC4A_3DCE_E07B_u64,
+                0x3F97_ABE7_9131_9004_u64,
+                0x8F9F_E6E4_1515_7832_u64,
+                0xF432_4384_EEED_D01D_u64,
+            ]
+        );
+
+        let mut rng_zero = Xorshift64Star::new(0);
+        let got_zero = [
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+        ];
+        assert_eq!(
+            got_zero,
+            [
+                0xA721_7D2B_5A8C_33B1_u64,
+                0xE5AF_D929_C235_94E7_u64,
+                0x1048_0497_498A_7073_u64,
+                0x5B33_DAEE_4309_ECAC_u64,
+            ]
+        );
+
+        let mut rng_u = Xorshift64Star::new(0xCACA);
+        let mut sum_u = 0.0;
+        let mut max_u = 0.0_f64;
+        for _ in 0..2048 {
+            let u = rng_u.unit();
+            assert!((0.0..1.0).contains(&u));
+            sum_u += u;
+            if u > max_u {
+                max_u = u;
+            }
+        }
+        let mean_u = sum_u / 2048.0;
+        assert!(max_u > 0.95, "unit() saturado em {max_u}");
+        assert!((0.45..0.55).contains(&mean_u), "média de unit()={mean_u}");
+
+        let mut rng_g = Xorshift64Star::new(0xCACA);
+        let mut sum_g = 0.0;
+        let mut has_neg = false;
+        let mut has_pos = false;
+        for _ in 0..2048 {
+            let g = rng_g.gauss();
+            sum_g += g;
+            if g < -1.0 {
+                has_neg = true;
+            }
+            if g > 1.0 {
+                has_pos = true;
+            }
+        }
+        assert!(has_neg && has_pos);
+        assert!((sum_g / 2048.0).abs() < 0.1);
     }
 }

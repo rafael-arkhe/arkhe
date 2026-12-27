@@ -25,6 +25,13 @@ GOVERNANCE_PY_DIR = ROOT / "tools" / "governance_py"
 VECTORS_PATH = pathlib.Path(__file__).resolve().parent / "differential_vectors.json"
 HARNESS_C = pathlib.Path(__file__).resolve().parent / "c_differential_harness.c"
 
+for _candidate in (
+    ROOT / ".arkhe-validators" / "python" / "arkhe-validators" / "src",
+    ROOT.parent / "arkhe-chain" / "python" / "arkhe-validators" / "src",
+):
+    if _candidate.is_dir() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
+
 if importlib.util.find_spec("arkhe_validators") is not None:
     from arkhe_validators import (  # noqa: E402
         likelihood_analysis,
@@ -32,11 +39,9 @@ if importlib.util.find_spec("arkhe_validators") is not None:
         toon_ledger,
     )
 else:
-    if str(GOVERNANCE_PY_DIR) not in sys.path:
-        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
-    import likelihood_analysis  # noqa: E402
-    import thermodynamics_simulator  # noqa: E402
-    import toon_ledger  # noqa: E402
+    raise ImportError(
+        "Pacote canônico 'arkhe_validators' não encontrado para run_differential_tests.py."
+    )
 
 
 def run_cmd(
