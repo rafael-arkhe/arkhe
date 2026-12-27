@@ -462,8 +462,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
+    #[tokio::test]
+    async fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
         for forbidden in [
             "https://10.0.0.1",
             "https://172.16.0.1",
@@ -482,6 +482,15 @@ mod tests {
                     Err(RekorError::InvalidBaseUrl(_))
                 ),
                 "RekorClient deve rejeitar host privado/metadata: {forbidden}"
+            );
+
+            let client = RekorClient::with_base_url(forbidden);
+            assert!(
+                matches!(
+                    client.log_entry(0).await,
+                    Err(RekorError::InvalidBaseUrl(_))
+                ),
+                "RekorClient::with_base_url deve falhar fechado em host privado/metadata: {forbidden}"
             );
         }
     }

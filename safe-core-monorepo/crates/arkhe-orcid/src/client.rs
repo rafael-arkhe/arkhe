@@ -490,8 +490,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
+    #[tokio::test]
+    async fn try_with_base_url_rejects_private_cgnat_ula_and_metadata_hosts() {
+        let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
         for forbidden in [
             "https://10.0.0.1/v3.0",
             "https://172.16.0.1/v3.0",
@@ -510,6 +511,12 @@ mod tests {
                     Err(OrcidError::InvalidBaseUrl(_))
                 ),
                 "OrcidClient must reject private/metadata host: {forbidden}"
+            );
+
+            let client = OrcidClient::with_base_url(forbidden);
+            assert!(
+                matches!(client.verify(&id).await, Err(OrcidError::InvalidBaseUrl(_))),
+                "OrcidClient::with_base_url must fail closed on private/metadata host: {forbidden}"
             );
         }
     }

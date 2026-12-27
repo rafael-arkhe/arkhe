@@ -107,6 +107,9 @@ pub trait ArkheChainAdapter: Send + Sync {
     ) -> Result<ToolExecutionOutcome, DaemonError>;
 }
 
+/// Timeout de conexão TCP/TLS padrão para encaminhamento governado ao `arkhe-chain`.
+pub const DEFAULT_CHAIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Timeout padrão para encaminhamento governado ao `arkhe-chain`.
 pub const DEFAULT_CHAIN_DISPATCH_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -197,6 +200,7 @@ impl HttpArkheChainAdapter {
         let (validated_url, allow_loopback) = validate_chain_endpoint(&raw_endpoint)?;
 
         let client = reqwest::Client::builder()
+            .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
