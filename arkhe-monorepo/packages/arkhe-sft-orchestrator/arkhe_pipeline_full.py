@@ -139,20 +139,39 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
     ax1.legend(fontsize=8)
     ax1.grid(alpha=0.3)
 
-    n = result["null"]["n_sims"]
+    null_stats = result["null"]
+    n = null_stats["n_sims"]
     samples = np.asarray(result["null_samples"])
     ax2.hist(
         samples, bins=60, color="tab:gray", alpha=0.8, density=True, label="H0 (PD=0) simulations"
     )
     ax2.axvline(
+        null_stats["mean_null"],
+        color="tab:blue",
+        ls="--",
+        lw=1.4,
+        label=(
+            f"H0 mean={null_stats['mean_null']:.1f}% "
+            f"(P99={null_stats['pd_percentiles']['99']:.1f}%)"
+        ),
+    )
+    ax2.axvline(
         obs["PD"],
         color="tab:red",
         lw=2,
-        label=f"observed PD={obs['PD']:.1f}% (z={result['null']['z_score']:.1f} sigma)",
+        label=(
+            f"observed PD={obs['PD']:.1f}% "
+            f"(Rice={null_stats['pd_rice_debiased']:.1f}%, "
+            f"Z_eq={null_stats['z_eq']:.2f} sigma)"
+        ),
     )
     ax2.set_xlabel("PD [%]")
     ax2.set_ylabel("density")
-    ax2.set_title(f"Null-hypothesis test ({n} sims, p={result['null']['p_value']:.3g})")
+    ax2.set_title(
+        f"Null-hypothesis test ({n} sims, p_mc={null_stats['p_value']:.3g}, "
+        f"p_exact={null_stats['p_value_exact']:.3g})",
+        fontsize=10,
+    )
     ax2.legend(fontsize=8)
     ax2.grid(alpha=0.3)
 
@@ -184,12 +203,13 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
 def validate(result: dict[str, object]) -> dict[str, object]:
     obs_pd = result["observed"]["PD"]
     obs_pa = result["observed"]["PA_deg"]
+    null_stats = result["null"]
     d_pd = obs_pd - PAPER["PD"]
     checks = {
         "PD_within_1sigma": bool(abs(d_pd) <= PAPER["PD_err"]),
         "PD_within_2sigma": bool(abs(d_pd) <= 2 * PAPER["PD_err"]),
         "PA_magnitude_consistent": bool(abs(abs(obs_pa) - PAPER["PA"]) <= 12.0),
-        "null_rejected_p0.01": bool(result["null"]["p_value"] < 0.01),
+        "null_rejected_p0.01": bool(null_stats["p_value"] < 0.01),
         "significance_gt_3sigma": bool(result["observed"]["significance"] > 3.0),
         "MDP_not_exceeded": bool(obs_pd > result["observed"]["MDP99"]),
     }
@@ -201,7 +221,13 @@ def validate(result: dict[str, object]) -> dict[str, object]:
         "obs_PA_deg": obs_pa,
         "obs_PD_err": result["observed"]["PD_err"],
         "obs_significance": result["observed"]["significance"],
-        "p_value": result["null"]["p_value"],
+        "p_value": null_stats["p_value"],
+        "p_value_exact": null_stats["p_value_exact"],
+        "z_eq": null_stats["z_eq"],
+        "mean_null": null_stats["mean_null"],
+        "sigma_rayleigh": null_stats["sigma_rayleigh"],
+        "pd_rice_debiased": null_stats["pd_rice_debiased"],
+        "rice_bias": null_stats["rice_bias"],
     }
     checks["all_pass"] = bool(all(v for k, v in checks.items() if k not in ("summary",)))
     return checks
@@ -292,8 +318,11 @@ def main() -> None:
     )
     print(f"[pipeline] PA={result['observed']['PA_deg']:.1f} deg (paper {PAPER['PA']} deg)")
     print(
-        f"[pipeline] null test: p={result['null']['p_value']:.3g}, "
-        f"z={result['null']['z_score']:.1f} sigma, "
+        f"[pipeline] null test: p_mc={result['null']['p_value']:.3g}, "
+        f"p_exact={result['null']['p_value_exact']:.3g}, "
+        f"z_eq={result['null']['z_eq']:.2f} sigma, "
+        f"mean_null={result['null']['mean_null']:.2f}%, "
+        f"PD_rice={result['null']['pd_rice_debiased']:.1f}%, "
         f"n_sims={result['null']['n_sims']}"
     )
     if "bayes" in result and not result["bayes"].get("skipped"):
