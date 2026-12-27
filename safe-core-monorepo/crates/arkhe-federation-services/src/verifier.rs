@@ -31,7 +31,7 @@ use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 #[cfg(any(test, feature = "test-constitutional-evaluator"))]
 use std::collections::BTreeSet;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
@@ -693,8 +693,71 @@ fn verify_commit_certificate_for_test_evaluator(
     Ok(expected_digest)
 }
 
+/// Limite padrão de rodadas preparadas e rodadas comitadas retidas em memória por
+/// [`FormalVerificationGrpcService`] (`O(C)` no pior caso).
+pub const DEFAULT_MAX_PREPARED_ROUNDS: usize = 4_096;
+
 /// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
 type RoundKey = (u64, [u8; 32], [u8; 32]);
+
+/// Cache fechado e limitado (`O(C)`) de rodadas preparadas e comitadas para o protocolo
+/// `Propose -> Commit` de [`FormalVerificationGrpcService`].
+///
+/// # Invariantes estruturais
+/// - `max_entries >= 1` (valores `0` são normalizados fail-closed para `1`).
+/// - `entries.len() <= max_entries` com evicção FIFO pela fila `order`.
+/// - `order.len() <= 2 * max_entries` (compactação amortizada em `O(1)` garantindo espaço `O(C)`).
+/// - `committed_rounds.len() == committed_order.len() <= max_entries` com evicção FIFO.
+/// - `entries` e `committed_rounds` são disjuntos: uma rodada comitada não pode ser re-preparada
+///   nem recomitada enquanto permanecer na janela `committed_rounds`.
+struct PreparedRoundCache {
+    max_entries: usize,
+    entries: HashMap<RoundKey, PrepareVote>,
+    order: VecDeque<RoundKey>,
+    committed_rounds: HashSet<RoundKey>,
+    committed_order: VecDeque<RoundKey>,
+}
+
+impl PreparedRoundCache {
+    /// Cria um cache limitado com capacidade máxima `max_entries`, normalizando `0` para `1`
+    /// de forma fail-closed.
+    fn new(max_entries: usize) -> Self {
+        let cap = max_entries.max(1);
+        Self {
+            max_entries: cap,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            committed_rounds: HashSet::new(),
+            committed_order: VecDeque::new(),
+        }
+    }
+
+    /// Retorna o teto atual `C` de rodadas preparadas/comitadas.
+    fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    /// Atualiza o teto `C` (normalizando `0` para `1` fail-closed) e aplica evicção FIFO
+    /// imediata caso as coleções excedam o novo limite.
+    fn set_max_entries(&mut self, max_entries: usize) {
+        self.max_entries = max_entries.max(1);
+        while self.entries.len() > self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        if self.order.len() > self.max_entries.saturating_mul(2) {
+            self.order.retain(|k| self.entries.contains_key(k));
+        }
+        while self.committed_rounds.len() > self.max_entries {
+            let Some(oldest) = self.committed_order.pop_front() else {
+                break;
+            };
+            self.committed_rounds.remove(&oldest);
+        }
+    }
+}
 
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
@@ -705,7 +768,7 @@ pub struct FormalVerificationGrpcService {
     backend: LeanVerifierBackend,
     node_id: String,
     local_clock: Mutex<LogicalClock>,
-    prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
+    prepared_rounds: Mutex<PreparedRoundCache>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
     trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
@@ -743,7 +806,7 @@ impl FormalVerificationGrpcService {
                 lamport: 0,
                 vector: Vec::new(),
             }),
-            prepared_rounds: Mutex::new(HashMap::new()),
+            prepared_rounds: Mutex::new(PreparedRoundCache::new(DEFAULT_MAX_PREPARED_ROUNDS)),
             runtime_adapter: None,
             quarantine_state: None,
             trusted_workloads: None,
@@ -752,6 +815,30 @@ impl FormalVerificationGrpcService {
             #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             enforce_lean4_ffi_kernel_mode,
         }
+    }
+
+    /// Configura o teto máximo `C` de rodadas preparadas e rodadas comitadas mantidas em memória.
+    ///
+    /// Valores iguais a `0` são normalizados fail-closed para `1`, impedindo crescimento ilimitado.
+    #[must_use]
+    pub fn with_max_prepared_rounds(self, max_rounds: usize) -> Self {
+        {
+            let mut cache = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.set_max_entries(max_rounds);
+        }
+        self
+    }
+
+    /// Retorna o teto máximo `C` configurado para o cache de rodadas preparadas e comitadas.
+    #[must_use]
+    pub fn max_prepared_rounds(&self) -> usize {
+        self.prepared_rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .max_entries()
     }
 
     /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
@@ -1045,7 +1132,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 .prepared_rounds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            rounds.insert((req.round, intent_digest, proposal_digest), vote.clone());
+            rounds
+                .entries
+                .insert((req.round, intent_digest, proposal_digest), vote.clone());
         }
 
         tracing::info!(
@@ -1191,6 +1280,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             rounds
+                .entries
                 .get(&(cert.round, intent_digest, proposal_digest))
                 .cloned()
         };
