@@ -200,10 +200,29 @@ mod tests {
 
     #[test]
     fn simultaneity_gap() {
-        let lt = LorentzTransform::from_beta(0.8).unwrap();
-        assert!(lt.simultaneity_gap(1.0).abs() > 0.0);
-        let lt_rest = LorentzTransform::from_beta(0.0).unwrap();
-        assert!(lt_rest.simultaneity_gap(1.0).abs() < 1e-12);
+        let cases = [
+            (0.0_f64, 1.0_f64),
+            (0.0, C),
+            (0.8, 1.0),
+            (0.8, C),
+            (-0.6, 1.0),
+            (-0.6, C),
+        ];
+
+        for (beta, delta_x_prime) in cases {
+            let lt = LorentzTransform::from_beta(beta).unwrap();
+            let actual = lt.simultaneity_gap(delta_x_prime);
+            let expected = lt.gamma * lt.beta * delta_x_prime / C;
+            let tol = expected.abs() * 1e-12 + 1e-15;
+            assert!(
+                (actual - expected).abs() <= tol,
+                "beta={beta}, delta_x_prime={delta_x_prime}: expected {expected}, got {actual}"
+            );
+            assert!(
+                (actual - lt.transform_to_rest(0.0, delta_x_prime).0).abs() <= tol,
+                "beta={beta}, delta_x_prime={delta_x_prime}: simultaneity_gap must match transform_to_rest(0.0, delta_x_prime).0"
+            );
+        }
     }
 
     #[test]
