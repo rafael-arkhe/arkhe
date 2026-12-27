@@ -1,0 +1,581 @@
+"""Validador de schema fechado, calibração probabilística, Brier Score e paridade do registro de riscos.
+
+Garante que `governance/risk-register.v1.json` substitua probabilidades verbais não calibradas
+por probabilidades numéricas em `[0.01, 0.99]`, intervalos de confiança, critérios verificáveis
+de resolução (`resolution_criteria`), prazos (`due_date`), desfechos (`outcome`) e Brier Score,
+mantendo paridade determinística com `ARKHE-RISK-REGISTER-v1.1.md`.
+"""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RISK_REGISTER_JSON_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
+RISK_REGISTER_MD_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+
+PROBABILITY_MIN = 0.01
+PROBABILITY_MAX = 0.99
+BRIER_TOLERANCE = 1e-9
+
+ALLOWED_IMPACTS = frozenset({"Baixo", "Médio", "Alto"})
+FORBIDDEN_CRITERIA_PLACEHOLDERS = frozenset({"tbd", "n/a", "na", "todo", "pendente", "-"})
+RISK_ID_RE = re.compile(r"^R[1-9][0-9]*$")
+SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+VERBAL_TABLE_ROW_RE = re.compile(
+    r"^\|\s*\*{0,2}R[1-9][0-9]*\*{0,2}\s*\|[^|]+\|\s*\*{0,2}(Alta|Média|Baixa)\b",
+    re.IGNORECASE,
+)
+
+RISK_REGISTER_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Arkhe Calibrated Risk Register v1",
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "schema_version",
+        "document_id",
+        "title",
+        "subtitle",
+        "seal",
+        "source_markdown",
+        "calibration_policy",
+        "risks",
+        "revision_notes",
+    ],
+    "properties": {
+        "schema_version": {"type": "string", "pattern": SEMVER_RE.pattern},
+        "document_id": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "subtitle": {"type": "string", "minLength": 1},
+        "seal": {"type": "string", "minLength": 1},
+        "source_markdown": {"type": "string", "const": "ARKHE-RISK-REGISTER-v1.1.md"},
+        "calibration_policy": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "probability_min",
+                "probability_max",
+                "brier_formula",
+                "verbal_probabilities_allowed",
+            ],
+            "properties": {
+                "probability_min": {"type": "number", "const": PROBABILITY_MIN},
+                "probability_max": {"type": "number", "const": PROBABILITY_MAX},
+                "brier_formula": {"type": "string", "const": "(probability - outcome)^2"},
+                "verbal_probabilities_allowed": {"type": "boolean", "const": False},
+            },
+        },
+        "risks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "id",
+                    "risk",
+                    "probability",
+                    "confidence_interval",
+                    "impact",
+                    "mitigation",
+                    "owner",
+                    "resolution_criteria",
+                    "due_date",
+                    "outcome",
+                    "brier_score",
+                ],
+                "properties": {
+                    "id": {"type": "string", "pattern": RISK_ID_RE.pattern},
+                    "risk": {"type": "string", "minLength": 5},
+                    "probability": {
+                        "type": "number",
+                        "minimum": PROBABILITY_MIN,
+                        "maximum": PROBABILITY_MAX,
+                    },
+                    "confidence_interval": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": {
+                            "type": "number",
+                            "minimum": PROBABILITY_MIN,
+                            "maximum": PROBABILITY_MAX,
+                        },
+                    },
+                    "impact": {"type": "string", "enum": sorted(ALLOWED_IMPACTS)},
+                    "mitigation": {"type": "string", "minLength": 5},
+                    "owner": {"type": "string", "minLength": 2},
+                    "resolution_criteria": {"type": "string", "minLength": 10},
+                    "due_date": {"type": "string", "pattern": ISO_DATE_RE.pattern},
+                    "outcome": {"type": ["integer", "null"], "enum": [None, 0, 1]},
+                    "brier_score": {
+                        "type": ["number", "null"],
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                    },
+                },
+            },
+        },
+        "revision_notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "note"],
+                "properties": {
+                    "id": {"type": "string", "pattern": RISK_ID_RE.pattern},
+                    "note": {"type": "string", "minLength": 5},
+                },
+            },
+        },
+    },
+}
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Retorna True somente para int/float finito e não booleano."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _check_closed_object_keys(
+    obj: dict[str, Any],
+    required_keys: set[str],
+    context: str,
+    errors: list[str],
+) -> None:
+    """Enforça chaves obrigatórias e `additionalProperties: false` em modo fail-closed."""
+    actual_keys = set(obj.keys())
+    missing = sorted(required_keys - actual_keys)
+    extra = sorted(actual_keys - required_keys)
+    if missing:
+        errors.append(f"{context}: campos obrigatórios ausentes: {missing}")
+    if extra:
+        errors.append(
+            f"{context}: propriedades extras proibidas (additionalProperties=false): {extra}"
+        )
+
+
+def compute_brier_score(probability: float, outcome: int) -> float:
+    """Calcula o Brier Score `(probability - outcome)^2` validando domínio estrito."""
+    if not _is_finite_number(probability) or not (
+        PROBABILITY_MIN <= probability <= PROBABILITY_MAX
+    ):
+        raise ValueError(
+            f"Probabilidade fora do intervalo calibrado [{PROBABILITY_MIN}, {PROBABILITY_MAX}]: {probability!r}"
+        )
+    if isinstance(outcome, bool) or outcome not in (0, 1):
+        raise ValueError(f"Desfecho (outcome) deve ser 0 ou 1, recebido: {outcome!r}")
+    return round((float(probability) - float(outcome)) ** 2, 12)
+
+
+def compute_mean_brier_score(risks: list[dict[str, Any]]) -> float | None:
+    """Retorna o Brier Score médio dos riscos já resolvidos, ou None se nenhum estiver resolvido."""
+    scores = [
+        compute_brier_score(entry["probability"], entry["outcome"])
+        for entry in risks
+        if entry.get("outcome") is not None
+    ]
+    if not scores:
+        return None
+    return round(sum(scores) / len(scores), 12)
+
+
+def validate_risk_register(payload: Any) -> list[str]:
+    """Valida o contrato JSON fechado, limites de calibração e consistência de Brier Score."""
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return ["raiz: documento deve ser um objeto JSON"]
+
+    root_required = set(RISK_REGISTER_SCHEMA["required"])
+    _check_closed_object_keys(payload, root_required, "raiz", errors)
+
+    schema_version = payload.get("schema_version")
+    if not isinstance(schema_version, str) or not SEMVER_RE.match(schema_version):
+        errors.append(f"raiz.schema_version inválido: {schema_version!r}")
+
+    for field in ("document_id", "title", "subtitle", "seal"):
+        val = payload.get(field)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"raiz.{field} deve ser string não vazia")
+
+    if payload.get("source_markdown") != "ARKHE-RISK-REGISTER-v1.1.md":
+        errors.append(f"raiz.source_markdown inválido: {payload.get('source_markdown')!r}")
+
+    # Validar calibration_policy (schema fechado)
+    policy = payload.get("calibration_policy")
+    if not isinstance(policy, dict):
+        errors.append("raiz.calibration_policy deve ser objeto")
+    else:
+        policy_required = set(RISK_REGISTER_SCHEMA["properties"]["calibration_policy"]["required"])
+        _check_closed_object_keys(policy, policy_required, "calibration_policy", errors)
+        if policy.get("probability_min") != PROBABILITY_MIN or isinstance(
+            policy.get("probability_min"), bool
+        ):
+            errors.append(f"calibration_policy.probability_min deve ser {PROBABILITY_MIN}")
+        if policy.get("probability_max") != PROBABILITY_MAX or isinstance(
+            policy.get("probability_max"), bool
+        ):
+            errors.append(f"calibration_policy.probability_max deve ser {PROBABILITY_MAX}")
+        if policy.get("brier_formula") != "(probability - outcome)^2":
+            errors.append("calibration_policy.brier_formula deve ser '(probability - outcome)^2'")
+        if policy.get("verbal_probabilities_allowed") is not False:
+            errors.append("calibration_policy.verbal_probabilities_allowed deve ser false")
+
+    # Validar risks
+    risks = payload.get("risks")
+    risk_required = set(RISK_REGISTER_SCHEMA["properties"]["risks"]["items"]["required"])
+    seen_ids: set[str] = set()
+    if not isinstance(risks, list) or not risks:
+        errors.append("raiz.risks deve ser lista não vazia")
+    else:
+        for idx, entry in enumerate(risks):
+            ctx = f"risks[{idx}]"
+            if not isinstance(entry, dict):
+                errors.append(f"{ctx}: entrada deve ser objeto")
+                continue
+
+            _check_closed_object_keys(entry, risk_required, ctx, errors)
+
+            risk_id = entry.get("id")
+            if not isinstance(risk_id, str) or not RISK_ID_RE.match(risk_id):
+                errors.append(f"{ctx}.id inválido: {risk_id!r}")
+            elif risk_id in seen_ids:
+                errors.append(f"{ctx}.id duplicado: {risk_id!r}")
+            else:
+                seen_ids.add(risk_id)
+
+            for text_field, min_len in (("risk", 5), ("mitigation", 5), ("owner", 2)):
+                val = entry.get(text_field)
+                if not isinstance(val, str) or len(val.strip()) < min_len:
+                    errors.append(f"{ctx}.{text_field} deve ser string com >= {min_len} caracteres")
+
+            if entry.get("impact") not in ALLOWED_IMPACTS:
+                errors.append(f"{ctx}.impact inválido: {entry.get('impact')!r}")
+
+            # Probabilidade numérica estrita em [0.01, 0.99]
+            prob = entry.get("probability")
+            prob_valid = _is_finite_number(prob) and (PROBABILITY_MIN <= prob <= PROBABILITY_MAX)
+            if not prob_valid:
+                errors.append(
+                    f"{ctx}.probability deve ser número finito em [{PROBABILITY_MIN}, {PROBABILITY_MAX}], "
+                    f"recebido: {prob!r}"
+                )
+
+            # Intervalo de confiança calibrável [low, high]
+            ci = entry.get("confidence_interval")
+            if (
+                not isinstance(ci, list)
+                or len(ci) != 2
+                or not _is_finite_number(ci[0])
+                or not _is_finite_number(ci[1])
+            ):
+                errors.append(f"{ctx}.confidence_interval deve ser par numérico [low, high]")
+            else:
+                low, high = float(ci[0]), float(ci[1])
+                if not (PROBABILITY_MIN <= low < high <= PROBABILITY_MAX):
+                    errors.append(
+                        f"{ctx}.confidence_interval fora dos limites ou degenerado: {ci!r}"
+                    )
+                elif prob_valid and not (low <= float(prob) <= high):
+                    errors.append(
+                        f"{ctx}.probability ({prob}) fora do confidence_interval ({ci!r})"
+                    )
+
+            # Critério verificável de resolução
+            criteria = entry.get("resolution_criteria")
+            if (
+                not isinstance(criteria, str)
+                or len(criteria.strip()) < 10
+                or criteria.strip().lower() in FORBIDDEN_CRITERIA_PLACEHOLDERS
+            ):
+                errors.append(
+                    f"{ctx}.resolution_criteria deve conter critério verificável (>= 10 caracteres)"
+                )
+
+            # Prazo ISO-8601
+            due_date = entry.get("due_date")
+            if not isinstance(due_date, str) or not ISO_DATE_RE.match(due_date):
+                errors.append(f"{ctx}.due_date deve estar no formato ISO YYYY-MM-DD: {due_date!r}")
+            else:
+                try:
+                    datetime.date.fromisoformat(due_date)
+                except ValueError:
+                    errors.append(f"{ctx}.due_date não é uma data calendário válida: {due_date!r}")
+
+            # Desfecho e Brier Score
+            outcome = entry.get("outcome")
+            brier = entry.get("brier_score")
+            if outcome is None:
+                if brier is not None:
+                    errors.append(
+                        f"{ctx}.brier_score deve ser null enquanto outcome for null (recebido {brier!r})"
+                    )
+            elif isinstance(outcome, bool) or outcome not in (0, 1):
+                errors.append(f"{ctx}.outcome deve ser null, 0 ou 1 (recebido {outcome!r})")
+            else:
+                if not _is_finite_number(brier) or not (0.0 <= float(brier) <= 1.0):
+                    errors.append(
+                        f"{ctx}.brier_score deve ser número em [0.0, 1.0] quando outcome={outcome}: {brier!r}"
+                    )
+                elif prob_valid:
+                    expected_brier = compute_brier_score(float(prob), int(outcome))
+                    if abs(float(brier) - expected_brier) > BRIER_TOLERANCE:
+                        errors.append(
+                            f"{ctx}.brier_score divergente: esperado {expected_brier}, recebido {brier}"
+                        )
+
+    # Validar revision_notes
+    notes = payload.get("revision_notes")
+    note_required = set(RISK_REGISTER_SCHEMA["properties"]["revision_notes"]["items"]["required"])
+    if not isinstance(notes, list):
+        errors.append("raiz.revision_notes deve ser lista")
+    else:
+        for idx, note_item in enumerate(notes):
+            ctx = f"revision_notes[{idx}]"
+            if not isinstance(note_item, dict):
+                errors.append(f"{ctx}: item deve ser objeto")
+                continue
+            _check_closed_object_keys(note_item, note_required, ctx, errors)
+            note_id = note_item.get("id")
+            if not isinstance(note_id, str) or not RISK_ID_RE.match(note_id):
+                errors.append(f"{ctx}.id inválido: {note_id!r}")
+            elif seen_ids and note_id not in seen_ids:
+                errors.append(f"{ctx}.id referencia risco inexistente: {note_id!r}")
+            note_text = note_item.get("note")
+            if not isinstance(note_text, str) or len(note_text.strip()) < 5:
+                errors.append(f"{ctx}.note deve ser string com >= 5 caracteres")
+
+    return errors
+
+
+def render_risk_register_markdown(payload: dict[str, Any]) -> str:
+    """Renderiza deterministicamente `ARKHE-RISK-REGISTER-v1.1.md` a partir do contrato JSON."""
+    policy = payload["calibration_policy"]
+    lines = [
+        "<!-- GERADO A PARTIR DE governance/risk-register.v1.json — NÃO EDITAR MANUALMENTE -->",
+        f"# {payload['title']}",
+        "",
+        payload["subtitle"],
+        f"Selo: {payload['seal']}",
+        (
+            f"Fonte canônica: `governance/risk-register.v1.json` "
+            f"(schema v{payload['schema_version']}; probabilidades calibradas em "
+            f"`[{policy['probability_min']:.2f}, {policy['probability_max']:.2f}]`; "
+            f"Brier Score `{policy['brier_formula']}`)."
+        ),
+        "",
+        (
+            "| ID | Risco | Probabilidade (IC) | Impacto | Mitigação | Owner | "
+            "Prazo (`due_date`) | Critério de Resolução (`resolution_criteria`) | "
+            "Desfecho (`outcome`) | Brier Score |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for entry in payload["risks"]:
+        ci_low, ci_high = entry["confidence_interval"]
+        prob_cell = f"{entry['probability']:.2f} [{ci_low:.2f}, {ci_high:.2f}]"
+        outcome_cell = "Pendente" if entry["outcome"] is None else str(entry["outcome"])
+        brier_cell = "—" if entry["brier_score"] is None else f"{entry['brier_score']:.4f}"
+        lines.append(
+            f"| {entry['id']} | {entry['risk']} | {prob_cell} | {entry['impact']} | "
+            f"{entry['mitigation']} | {entry['owner']} | {entry['due_date']} | "
+            f"{entry['resolution_criteria']} | {outcome_cell} | {brier_cell} |"
+        )
+
+    lines.extend(["", "## Notas de Revisão v1.0 → v1.1", ""])
+    for note in payload["revision_notes"]:
+        lines.append(f"- **{note['id']}:** {note['note']}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def validate_markdown_parity(payload: dict[str, Any], markdown_text: str) -> list[str]:
+    """Valida ausência de probabilidades verbais na tabela e paridade exata com o JSON."""
+    errors: list[str] = []
+    for line_no, line in enumerate(markdown_text.splitlines(), start=1):
+        if VERBAL_TABLE_ROW_RE.match(line):
+            errors.append(f"linha {line_no}: probabilidade verbal proibida detectada: {line}")
+
+    expected_markdown = render_risk_register_markdown(payload)
+    if markdown_text != expected_markdown:
+        errors.append(
+            "ARKHE-RISK-REGISTER-v1.1.md diverge da visualização gerada a partir de "
+            "governance/risk-register.v1.json"
+        )
+    return errors
+
+
+def _load_production_register() -> dict[str, Any]:
+    return json.loads(RISK_REGISTER_JSON_PATH.read_text(encoding="utf-8"))
+
+
+def test_risk_register_json_rejects_uncalibrated_entries() -> None:
+    """Teste consumidor (Guardrail #1): rejeita probabilidades verbais, limites extremos,
+    critérios ausentes, propriedades extras e Brier Score adulterado em modo fail-closed.
+    """
+    base = _load_production_register()
+    assert validate_risk_register(base) == []
+
+    # 1) Probabilidades verbais legadas ("Alta", "Média", "Baixa", "Alta (se não documentado)")
+    for verbal in ("Alta", "Média", "Baixa", "Alta (se não documentado)"):
+        bad = copy.deepcopy(base)
+        bad["risks"][0]["probability"] = verbal
+        errors = validate_risk_register(bad)
+        assert any("probability" in err for err in errors), f"Esperava rejeição para {verbal!r}"
+
+    # 2) Probabilidades numéricas fora de [0.01, 0.99], NaN, infinito ou booleano
+    for invalid_prob in (0.0, 1.0, 0.009, 0.991, -0.1, 1.5, float("nan"), float("inf"), True):
+        bad = copy.deepcopy(base)
+        bad["risks"][0]["probability"] = invalid_prob
+        errors = validate_risk_register(bad)
+        assert any("probability" in err for err in errors), (
+            f"Esperava rejeição para probabilidade inválida {invalid_prob!r}"
+        )
+
+    # 3) Intervalo de confiança que não contém a probabilidade ou extrapola [0.01, 0.99]
+    bad_ci_unbracketed = copy.deepcopy(base)
+    bad_ci_unbracketed["risks"][0]["confidence_interval"] = [0.7, 0.85]
+    assert any("confidence_interval" in err for err in validate_risk_register(bad_ci_unbracketed))
+
+    bad_ci_bounds = copy.deepcopy(base)
+    bad_ci_bounds["risks"][0]["confidence_interval"] = [0.0, 0.8]
+    assert any("confidence_interval" in err for err in validate_risk_register(bad_ci_bounds))
+
+    # 4) Critério de resolução ausente ou placeholder não verificável
+    for bad_criteria in ("", "   ", "TBD", "N/A", "curto"):
+        bad = copy.deepcopy(base)
+        bad["risks"][0]["resolution_criteria"] = bad_criteria
+        assert any("resolution_criteria" in err for err in validate_risk_register(bad))
+
+    # 5) Data de vencimento inválida
+    for bad_date in ("", "Semana 18", "2026-02-30", "15/12/2026"):
+        bad = copy.deepcopy(base)
+        bad["risks"][0]["due_date"] = bad_date
+        assert any("due_date" in err for err in validate_risk_register(bad))
+
+    # 6) Schema fechado (additionalProperties: false) na raiz, política e risco
+    bad_root_extra = copy.deepcopy(base)
+    bad_root_extra["campo_nao_declarado"] = "proibido"
+    assert any(
+        "additionalProperties=false" in err for err in validate_risk_register(bad_root_extra)
+    )
+
+    bad_risk_extra = copy.deepcopy(base)
+    bad_risk_extra["risks"][0]["verbal_probability"] = "Alta"
+    assert any(
+        "additionalProperties=false" in err for err in validate_risk_register(bad_risk_extra)
+    )
+
+    bad_policy_extra = copy.deepcopy(base)
+    bad_policy_extra["calibration_policy"]["allow_override"] = True
+    assert any(
+        "additionalProperties=false" in err for err in validate_risk_register(bad_policy_extra)
+    )
+
+    # 7) Inconsistência entre outcome e brier_score
+    bad_orphan_brier = copy.deepcopy(base)
+    bad_orphan_brier["risks"][0]["outcome"] = None
+    bad_orphan_brier["risks"][0]["brier_score"] = 0.25
+    assert any("brier_score" in err for err in validate_risk_register(bad_orphan_brier))
+
+    bad_tampered_brier = copy.deepcopy(base)
+    bad_tampered_brier["risks"][0]["probability"] = 0.65
+    bad_tampered_brier["risks"][0]["outcome"] = 1
+    bad_tampered_brier["risks"][0]["brier_score"] = 0.01  # esperado: (0.65 - 1)^2 = 0.1225
+    assert any(
+        "brier_score divergente" in err for err in validate_risk_register(bad_tampered_brier)
+    )
+
+    bad_bool_outcome = copy.deepcopy(base)
+    bad_bool_outcome["risks"][0]["outcome"] = True
+    bad_bool_outcome["risks"][0]["brier_score"] = 0.1225
+    assert any("outcome" in err for err in validate_risk_register(bad_bool_outcome))
+
+
+def test_production_risk_register_json_is_valid_and_calibrated() -> None:
+    """Valida que `governance/risk-register.v1.json` contém R1..R13 calibrados e válidos."""
+    assert RISK_REGISTER_JSON_PATH.is_file(), "governance/risk-register.v1.json não encontrado"
+    payload = _load_production_register()
+    assert validate_risk_register(payload) == []
+
+    risk_ids = [entry["id"] for entry in payload["risks"]]
+    expected_ids = [f"R{i}" for i in range(1, 14)]
+    assert risk_ids == expected_ids
+    assert len(payload["risks"]) == 13
+    assert payload["calibration_policy"]["verbal_probabilities_allowed"] is False
+
+
+def test_brier_score_computation_and_resolved_entries() -> None:
+    """Valida cálculo exato de Brier Score `(p - o)^2` e agregação média em riscos resolvidos."""
+    assert compute_brier_score(0.65, 1) == pytest.approx(0.1225)
+    assert compute_brier_score(0.65, 0) == pytest.approx(0.4225)
+    assert compute_brier_score(0.15, 0) == pytest.approx(0.0225)
+
+    with pytest.raises(ValueError):
+        compute_brier_score(0.0, 0)
+    with pytest.raises(ValueError):
+        compute_brier_score(1.0, 1)
+    with pytest.raises(ValueError):
+        compute_brier_score(0.5, True)  # type: ignore[arg-type]
+
+    resolved = _load_production_register()
+    resolved["risks"][0]["outcome"] = 1
+    resolved["risks"][0]["brier_score"] = compute_brier_score(
+        resolved["risks"][0]["probability"], 1
+    )
+    resolved["risks"][10]["outcome"] = 0
+    resolved["risks"][10]["brier_score"] = compute_brier_score(
+        resolved["risks"][10]["probability"], 0
+    )
+
+    assert validate_risk_register(resolved) == []
+    mean_brier = compute_mean_brier_score(resolved["risks"])
+    assert mean_brier == pytest.approx((0.1225 + 0.0225) / 2)
+
+
+def test_markdown_parity_with_risk_register_json() -> None:
+    """Garante paridade determinística entre JSON e `ARKHE-RISK-REGISTER-v1.1.md`."""
+    payload = _load_production_register()
+    markdown_text = RISK_REGISTER_MD_PATH.read_text(encoding="utf-8")
+    assert validate_markdown_parity(payload, markdown_text) == []
+
+    legacy_verbal_table = (
+        "| ID | Risco | Probabilidade | Impacto | Mitigação | Owner |\n"
+        "|---|---|---|---|---|---|\n"
+        "| R1 | Sandbox não fica pronto na Semana 18 | Alta | Alto | Design paralelo | Domínio C |\n"
+    )
+    parity_errors = validate_markdown_parity(payload, legacy_verbal_table)
+    assert any("probabilidade verbal proibida" in err for err in parity_errors)
+    assert any("diverge da visualização gerada" in err for err in parity_errors)
+
+
+def test_schema_contract_closes_additional_properties() -> None:
+    """Confirma que todos os nós de objeto em `RISK_REGISTER_SCHEMA` declaram `additionalProperties: False`."""
+    object_nodes: list[tuple[str, dict[str, Any]]] = []
+
+    def _collect(node: Any, path: str) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                object_nodes.append((path, node))
+            for key, value in node.items():
+                _collect(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                _collect(item, f"{path}[{idx}]")
+
+    _collect(RISK_REGISTER_SCHEMA, "root")
+    assert len(object_nodes) == 4
+    for path, obj_schema in object_nodes:
+        assert obj_schema.get("additionalProperties") is False, (
+            f"Nó de schema {path} precisa declarar additionalProperties=False"
+        )
