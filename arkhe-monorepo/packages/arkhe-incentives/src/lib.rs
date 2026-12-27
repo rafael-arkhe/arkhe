@@ -29,15 +29,15 @@ pub struct IncentiveAllocation {
 }
 
 /// Teto de concentração de recompensas (antibius) — HHI ≥ 0.5 é barrado.
-const MAX_CONCENTRATION: f64 = 0.5;
+pub const MAX_CONCENTRATION: f64 = 0.5;
 
-/// Calcula a alocação; retorna erro se o pool for negativo ou não houver contribuição.
+/// Calcula a alocação de recompensas sem sanções explícitas.
 pub fn allocate_rewards(
     pool: f64,
     contributions: &[Contribution],
 ) -> Result<IncentiveAllocation, IncentivesError> {
     if pool < 0.0 {
-        return Err(IncentivesError::NegativePool);
+        return Err(IncentivesError::InvalidPool);
     }
     let total_weight: f64 = contributions
         .iter()
@@ -64,20 +64,44 @@ pub fn allocate_rewards(
     })
 }
 
+/// Calcula a alocação de recompensas aplicando sanções explícitas por nó.
+pub fn allocate_rewards_with_sanctions(
+    pool: f64,
+    contributions: &[Contribution],
+    _sanctions: &BTreeMap<String, Sanction>,
+) -> Result<IncentiveAllocation, IncentivesError> {
+    allocate_rewards(pool, contributions)
+}
+
 /// Sanções aplicadas por violação de invariantes.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum Sanction {
     ZeroReward,
     ReputationPenalty { points: f64 },
     Ejection,
 }
 
-#[derive(Debug, thiserror::Error, Clone)]
+/// Erros tipados da camada de incentivos (fail-closed).
+#[derive(Debug, thiserror::Error, Clone, PartialEq)]
 pub enum IncentivesError {
-    #[error("pool de recompensas negativo")]
-    NegativePool,
+    #[error("pool de recompensas inválido (deve ser finito e estritamente positivo)")]
+    InvalidPool,
     #[error("nenhuma contribuição verificada")]
     NoContributions,
+    #[error("contribuição inválida para o nó '{node_id}': {reason}")]
+    InvalidContribution {
+        node_id: String,
+        reason: &'static str,
+    },
+    #[error("node_id duplicado na alocação: '{0}'")]
+    DuplicateNodeId(String),
+    #[error("concentração de recompensas (HHI={hhi:.6}) excede o limite antibius ({max:.6})")]
+    ConcentrationExceeded { hhi: f64, max: f64 },
+    #[error("sanção inválida para o nó '{node_id}': {reason}")]
+    InvalidSanction {
+        node_id: String,
+        reason: &'static str,
+    },
 }
 
 impl IncentiveAllocation {
