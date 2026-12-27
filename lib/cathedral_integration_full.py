@@ -36,6 +36,19 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+try:
+    from .cathedral_dummy_models import (
+        DummyLanguageModel as DummyLanguageModel,
+        DummyTransformerLayer as DummyTransformerLayer,
+        demo_full_integration as demo_full_integration,
+    )
+except ImportError:
+    from cathedral_dummy_models import (
+        DummyLanguageModel as DummyLanguageModel,
+        DummyTransformerLayer as DummyTransformerLayer,
+        demo_full_integration as demo_full_integration,
+    )
+
 warnings.filterwarnings("ignore")
 
 PHI = (1 + np.sqrt(5)) / 2
