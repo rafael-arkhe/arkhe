@@ -49,6 +49,7 @@ pub struct TrajectoryStore {
 struct TrajectoryState {
     turns: Vec<Turn>,
     artifacts: Vec<Artifact>,
+    executed_tools: Vec<String>,
     metadata: HashMap<String, serde_json::Value>,
     last_timestamp: Option<DateTime<Utc>>,
 }
@@ -93,9 +94,28 @@ impl TrajectoryStore {
     pub async fn record_node(&self, record: NodeTurnRecord) {
         let mut state = self.inner.write().await;
         let mut artifact_ids = Vec::new();
+        let artifact_tool = if record.role == TurnRole::Tool {
+            record
+                .artifact
+                .as_ref()
+                .and_then(|artifact| artifact.metadata.get("tool"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|tool| !tool.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
         if let Some(artifact) = record.artifact {
             artifact_ids.push(artifact.id.clone());
             state.artifacts.push(artifact);
+        }
+        if record.role == TurnRole::Tool {
+            if let Some(tool_name) = artifact_tool.or_else(|| {
+                extract_tool_name_from_turn_fields(&record.content, record.reasoning.as_deref())
+            }) {
+                state.executed_tools.push(tool_name);
+            }
         }
         state.last_timestamp = Some(record.timestamp);
         state.turns.push(Turn {
@@ -192,10 +212,44 @@ impl TrajectoryStore {
         }
     }
 
+    /// Retorna uma cópia leve dos nomes de ferramentas já executadas na trajetória,
+    /// evitando clonar conteúdos completos de turnos e artefatos.
+    pub async fn executed_tool_names(&self) -> Vec<String> {
+        self.inner.read().await.executed_tools.clone()
+    }
+
     /// Returns the number of turns currently recorded.
     pub async fn turn_count(&self) -> usize {
         self.inner.read().await.turns.len()
     }
+}
+
+pub(crate) fn extract_tool_name_from_turn_fields(
+    content: &str,
+    reasoning: Option<&str>,
+) -> Option<String> {
+    if let Some(rest) = content.trim_start().strip_prefix("[tool:") {
+        if let Some(end) = rest.find(']') {
+            let head = rest[..end].trim();
+            let tool = head.strip_suffix(" failed").unwrap_or(head).trim();
+            if !tool.is_empty() {
+                return Some(tool.to_string());
+            }
+        }
+    }
+
+    if let Some(reasoning) = reasoning {
+        if let Some(rest) = reasoning.strip_prefix("Executed tool `") {
+            if let Some(end) = rest.find('`') {
+                let tool = rest[..end].trim();
+                if !tool.is_empty() {
+                    return Some(tool.to_string());
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Builds a [`Artifact`] for a completed node output, detecting code blocks

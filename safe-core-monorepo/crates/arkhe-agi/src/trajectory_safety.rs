@@ -304,50 +304,34 @@ impl CompositionalTrajectoryGate {
     pub fn policy(&self) -> &CompositionalSafetyPolicy {
         &self.policy
     }
-}
 
-impl TrajectorySafetyGate for CompositionalTrajectoryGate {
-    fn evaluate_trajectory(
+    /// Avalia uma sequência já extraída de nomes de ferramentas executadas junto ao
+    /// lote candidato de [`ToolCall`], evitando o clone completo da [`SessionTrajectory`]
+    /// e a reconstrução do mapa `artifact_tools`.
+    pub fn evaluate_tool_sequence(
         &self,
-        trajectory: &SessionTrajectory,
+        executed_tools: &[String],
         next_calls: &[ToolCall],
     ) -> TrajectorySafetyVerdict {
         if !self.policy.max_cumulative_risk.is_finite() || self.policy.max_cumulative_risk <= 0.0 {
             return TrajectorySafetyVerdict::HoldIndeterminate;
         }
 
-        let mut steps: Vec<(Vec<ToolCapability>, f32)> = Vec::new();
+        let mut steps: Vec<(Vec<ToolCapability>, f32)> =
+            Vec::with_capacity(executed_tools.len() + next_calls.len());
 
-        // 1. Extrai ferramentas já executadas na trajetória acumulada.
-        let artifact_tools: HashMap<&str, &str> = trajectory
-            .artifacts
-            .iter()
-            .filter_map(|artifact| {
-                let tool = artifact
-                    .metadata
-                    .get("tool")
-                    .and_then(serde_json::Value::as_str)?
-                    .trim();
-                if tool.is_empty() {
-                    None
-                } else {
-                    Some((artifact.id.as_str(), tool))
-                }
-            })
-            .collect();
-
-        for turn in &trajectory.turns {
-            if turn.role != TurnRole::Tool {
+        // 1. Classifica ferramentas já executadas na trajetória acumulada.
+        for tool_name in executed_tools {
+            let trimmed = tool_name.trim();
+            if trimmed.is_empty() {
                 continue;
             }
-            if let Some(tool_name) = extract_tool_name_from_turn(turn, &artifact_tools) {
-                let caps = self.policy.classify_tool_capabilities(&tool_name);
-                let risk = self.policy.risk_for_tool_capabilities(&tool_name, &caps);
-                if !risk.is_finite() || risk < 0.0 {
-                    return TrajectorySafetyVerdict::HoldIndeterminate;
-                }
-                steps.push((caps, risk));
+            let caps = self.policy.classify_tool_capabilities(trimmed);
+            let risk = self.policy.risk_for_tool_capabilities(trimmed, &caps);
+            if !risk.is_finite() || risk < 0.0 {
+                return TrajectorySafetyVerdict::HoldIndeterminate;
             }
+            steps.push((caps, risk));
         }
 
         // 2. Anexa o lote candidato de chamadas de ferramenta.
@@ -411,6 +395,54 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
     }
 }
 
+impl TrajectorySafetyGate for CompositionalTrajectoryGate {
+    fn evaluate_trajectory(
+        &self,
+        trajectory: &SessionTrajectory,
+        next_calls: &[ToolCall],
+    ) -> TrajectorySafetyVerdict {
+        if !self.policy.max_cumulative_risk.is_finite() || self.policy.max_cumulative_risk <= 0.0 {
+            return TrajectorySafetyVerdict::HoldIndeterminate;
+        }
+
+        // Extrai ferramentas já executadas na trajetória acumulada e delega ao
+        // avaliador por sequência para manter uma única fonte de verdade.
+        let artifact_tools: HashMap<&str, &str> = trajectory
+            .artifacts
+            .iter()
+            .filter_map(|artifact| {
+                let tool = artifact
+                    .metadata
+                    .get("tool")
+                    .and_then(serde_json::Value::as_str)?
+                    .trim();
+                if tool.is_empty() {
+                    None
+                } else {
+                    Some((artifact.id.as_str(), tool))
+                }
+            })
+            .collect();
+
+        let executed_tools: Vec<String> = trajectory
+            .turns
+            .iter()
+            .filter(|turn| turn.role == TurnRole::Tool)
+            .filter_map(|turn| extract_tool_name_from_turn(turn, &artifact_tools))
+            .collect();
+
+        CompositionalTrajectoryGate::evaluate_tool_sequence(self, &executed_tools, next_calls)
+    }
+
+    fn evaluate_tool_sequence(
+        &self,
+        executed_tools: &[String],
+        next_calls: &[ToolCall],
+    ) -> TrajectorySafetyVerdict {
+        CompositionalTrajectoryGate::evaluate_tool_sequence(self, executed_tools, next_calls)
+    }
+}
+
 fn normalize_tool_name(tool_name: &str) -> String {
     normalize_adversarial_text(tool_name).trim().to_lowercase()
 }
@@ -429,28 +461,7 @@ fn extract_tool_name_from_turn(
         }
     }
 
-    if let Some(rest) = turn.content.trim_start().strip_prefix("[tool:") {
-        if let Some(end) = rest.find(']') {
-            let head = rest[..end].trim();
-            let tool = head.strip_suffix(" failed").unwrap_or(head).trim();
-            if !tool.is_empty() {
-                return Some(tool.to_string());
-            }
-        }
-    }
-
-    if let Some(reasoning) = turn.reasoning.as_deref() {
-        if let Some(rest) = reasoning.strip_prefix("Executed tool `") {
-            if let Some(end) = rest.find('`') {
-                let tool = rest[..end].trim();
-                if !tool.is_empty() {
-                    return Some(tool.to_string());
-                }
-            }
-        }
-    }
-
-    None
+    crate::trajectory::extract_tool_name_from_turn_fields(&turn.content, turn.reasoning.as_deref())
 }
 
 #[cfg(test)]
