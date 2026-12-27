@@ -158,7 +158,7 @@ jobs:
             -p arkhe-likelihood-kernel \
             -p arkhe-thermodynamics-kernel
 
-      - name: Checkout arkhe-validators
+      - name: Checkout canonical arkhe-validators
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rafael-arkhe/arkhe-chain
@@ -171,6 +171,9 @@ jobs:
           PYTHONPATH: .arkhe-validators/python/arkhe-validators/src:tools/governance_py
         run: |
           set -euo pipefail
+          ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+          export ARKHE_LEAN_LIBDIR
+          export ARKHE_GOVERNANCE_LIB="${PWD}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so"
           python3 tools/governance_py/toon_ledger.py
           python3 -m arkhe_validators.likelihood_analysis
           python3 tools/governance_py/cluster_client.py

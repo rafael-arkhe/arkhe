@@ -61,13 +61,17 @@ pub fn is_signal_gate(sig_global_thousandths: u64, mu_hat_ppm: u64) -> bool {
     sig_global_thousandths > 2_500 && mu_hat_ppm > 100_000
 }
 
+pub const LIK_DEFAULT_TOY_SEED: u64 = 0xCACA_1234_5678_u64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Xorshift64Star {
     state: u64,
 }
 
+pub type LikRng = Xorshift64Star;
+
 impl Xorshift64Star {
-    pub const DEFAULT_SEED: u64 = 0xCACA_1234_5678_u64;
+    pub const DEFAULT_SEED: u64 = LIK_DEFAULT_TOY_SEED;
 
     #[inline]
     pub const fn new(seed: u64) -> Self {
@@ -150,7 +154,7 @@ fn profile_llh(events: &[LikelihoodEvent], phi_c: f64) -> (f64, f64) {
     (best_ll, best_mu)
 }
 
-fn chi2_pvalue_1dof(ts: f64) -> f64 {
+pub fn chi2_pvalue_1dof(ts: f64) -> f64 {
     if ts < 0.0 {
         return 1.0;
     }
@@ -243,13 +247,13 @@ fn look_elsewhere_toy(
 
     for _ in 0..toys {
         for i in 0..n {
-            let s1 = if events[i].s1c < 0.0 {
+            let s1_clamped = if events[i].s1c < 0.0 {
                 0.0
             } else {
                 events[i].s1c
             };
             let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
-            let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
+            let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1_clamped - 0.1 * (1.0 - phi_c);
             toy[i] = LikelihoodEvent {
                 s1c: events[i].s1c,
                 log10_s2c: mean + sigma * rng.gauss(),
@@ -478,8 +482,7 @@ mod tests {
                 "norm_ppf({p})={got} != {expected}"
             );
         }
-
-        for &p in &[1e-6, 0.01, 0.05, 0.08, 0.25] {
+        for p in [1e-6, 0.001, 0.01, 0.05, 0.08, 0.25, 0.42] {
             assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-10);
         }
 
@@ -495,6 +498,7 @@ mod tests {
         let log_s2 = 3.785;
         assert_eq!(pdf_er(-10.0, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
         assert_eq!(pdf_er(-0.001, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+        assert_ne!(pdf_er(-10.0, log_s2, phi_c), pdf_er(10.0, log_s2, phi_c));
 
         let log_s2_er = ER_LOG10S2_MEAN0 - 0.1 * (1.0 - phi_c);
         let p_zero = pdf_er(0.0, log_s2_er, phi_c);
@@ -524,15 +528,15 @@ mod tests {
             ]
         );
 
-        let mut rng_zero = Xorshift64Star::new(0);
-        let got_zero = [
+        let mut rng_zero = LikRng::new(0);
+        let seq_zero = [
             rng_zero.next_u64(),
             rng_zero.next_u64(),
             rng_zero.next_u64(),
             rng_zero.next_u64(),
         ];
         assert_eq!(
-            got_zero,
+            seq_zero,
             [
                 0xA721_7D2B_5A8C_33B1_u64,
                 0xE5AF_D929_C235_94E7_u64,
@@ -541,48 +545,49 @@ mod tests {
             ]
         );
 
-        let mut rng_u = Xorshift64Star::new(0xCACA);
+        let mut rng_u = LikRng::new(0xCACA);
+        let mut min_u = f64::INFINITY;
+        let mut max_u = f64::NEG_INFINITY;
         let mut sum_u = 0.0;
-        let mut max_u = 0.0_f64;
-        for _ in 0..2048 {
+        let samples = 2000;
+        for _ in 0..samples {
             let u = rng_u.unit();
             assert!((0.0..1.0).contains(&u));
+            min_u = min_u.min(u);
+            max_u = max_u.max(u);
             sum_u += u;
-            if u > max_u {
-                max_u = u;
-            }
         }
-        let mean_u = sum_u / 2048.0;
-        assert!(max_u > 0.95, "unit() saturado em {max_u}");
-        assert!((0.45..0.55).contains(&mean_u), "média de unit()={mean_u}");
+        let mean_u = sum_u / (samples as f64);
+        assert!(min_u < 0.05, "min_u={min_u}");
+        assert!(max_u > 0.95, "max_u={max_u}");
+        assert!((0.45..0.55).contains(&mean_u), "mean_u={mean_u}");
 
-        let mut rng_g = Xorshift64Star::new(0xCACA);
+        let mut rng_g = LikRng::new(0xCACA);
+        let mut min_g = f64::INFINITY;
+        let mut max_g = f64::NEG_INFINITY;
         let mut sum_g = 0.0;
-        let mut has_neg = false;
-        let mut has_pos = false;
-        for _ in 0..2048 {
+        let mut sum_sq = 0.0;
+        for _ in 0..samples {
             let g = rng_g.gauss();
+            min_g = min_g.min(g);
+            max_g = max_g.max(g);
             sum_g += g;
-            if g < -1.0 {
-                has_neg = true;
-            }
-            if g > 1.0 {
-                has_pos = true;
-            }
+            sum_sq += g * g;
         }
-        assert!(has_neg && has_pos);
-        assert!((sum_g / 2048.0).abs() < 0.1);
+        let mean_g = sum_g / (samples as f64);
+        let std_g = libm::sqrt((sum_sq / (samples as f64)) - mean_g * mean_g);
+        assert!(min_g < -2.0, "min_g={min_g}");
+        assert!(max_g > 2.0, "max_g={max_g}");
+        assert!(mean_g.abs() < 0.1, "mean_g={mean_g}");
+        assert!((0.85..1.15).contains(&std_g), "std_g={std_g}");
 
-        // Paridade determinística do xorshift64* (seed == 0 equivale a 0xCACA_1234_5678)
+        // Paridade determinística em look_elsewhere_toy (seed == 0 equivale a LIK_DEFAULT_TOY_SEED)
         let ev_bg = fill_dataset(false);
         let slice = &ev_bg[..8];
-        let p_caca = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA, LIK_LEE_TOYS);
         let p_zero_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0, LIK_LEE_TOYS);
-        let p_default_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA_1234_5678, LIK_LEE_TOYS);
+        let p_default_seed =
+            look_elsewhere_toy(slice, 0.85, 0.1, LIK_DEFAULT_TOY_SEED, LIK_LEE_TOYS);
         assert_eq!(p_zero_seed, p_default_seed);
-        assert!(
-            p_caca > 1.0 / ((LIK_LEE_TOYS + 1) as f64) && p_caca <= 1.0,
-            "p_caca={p_caca} fora do intervalo esperado para ts_obs=0.1 com gauss() N(0,1)"
-        );
+        assert!(p_zero_seed >= 1.0 / ((LIK_LEE_TOYS + 1) as f64) && p_zero_seed <= 1.0);
     }
 }

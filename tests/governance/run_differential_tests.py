@@ -32,16 +32,18 @@ for _candidate in (
     if _candidate.is_dir() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
+from arkhe_validators import likelihood_analysis  # noqa: E402
+
 if importlib.util.find_spec("arkhe_validators") is not None:
     from arkhe_validators import (  # noqa: E402
-        likelihood_analysis,
         thermodynamics_simulator,
         toon_ledger,
     )
 else:
-    raise ImportError(
-        "Pacote canônico 'arkhe_validators' não encontrado para run_differential_tests.py."
-    )
+    if str(GOVERNANCE_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(GOVERNANCE_PY_DIR))
+    import thermodynamics_simulator  # noqa: E402
+    import toon_ledger  # noqa: E402
 
 
 def run_cmd(
@@ -120,8 +122,9 @@ def run_python_selftests() -> None:
             if existing_pp
             else str(GOVERNANCE_PY_DIR)
         )
-        for module in ("toon_ledger", "likelihood_analysis", "thermodynamics_simulator"):
+        for module in ("toon_ledger", "thermodynamics_simulator"):
             run_cmd([sys.executable, "-m", module], cwd=ROOT, env=env)
+        run_cmd([sys.executable, "-m", "arkhe_validators.likelihood_analysis"], cwd=ROOT, env=env)
     print("OK: Todos os autotestes Python passaram.")
 
 

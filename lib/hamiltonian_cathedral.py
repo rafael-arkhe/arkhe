@@ -196,7 +196,8 @@ class HamiltonianCathedral:
         H_values = [(p**2) / (2 * self.mass) + self.V(q) for q, p in zip(q_traj, p_traj)]
         H_mean = np.mean(H_values)
         H_std = np.std(H_values)
-        return float(H_std / abs(H_mean)) if H_mean != 0 else 0.0
+        denom = abs(H_mean)
+        return float(H_std / denom) if denom > 1e-12 else float(H_std)
 
     def substrate_mapping(self, q: float) -> int:
         """
