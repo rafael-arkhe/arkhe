@@ -164,6 +164,8 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -479,6 +481,8 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let trusted_intent_digest = sign_work_intent(&mut trusted_intent, &gateway_key);
 
@@ -2252,6 +2256,8 @@ async fn test_federation_servers_enforce_mtls_server_resilience_config_fail_clos
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -2425,6 +2431,8 @@ async fn commit_verdict_rejects_untrusted_or_synthetic_workload_identity_fail_cl
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -2866,6 +2874,8 @@ async fn commit_verdict_rejects_untrusted_verifier_votes_and_client_downgraded_q
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -3201,6 +3211,8 @@ async fn commit_verdict_rejects_replayed_certificate_fail_closed() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -3377,6 +3389,8 @@ async fn commit_verdict_consumes_prepared_round_and_bounds_cache_fail_closed() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -3588,4 +3602,198 @@ async fn commit_verdict_consumes_prepared_round_and_bounds_cache_fail_closed() {
         .expect("rodada 4 deve permanecer no cache limitado")
         .into_inner();
     assert!(commit_r4.verdict.unwrap().approved);
+}
+
+#[tokio::test]
+async fn work_intent_constitutional_signals_tampering_rejected_fail_closed() {
+    use arkhe_federation_proto::{verify_work_intent, ContractError};
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[80u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[81u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[82u8; 32]);
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_600,
+        prompt: "Prepare governed release with constitutional signals.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+        phi_c: Some(0.85),
+        declared_effect: Some("prepare_release".into()),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+    assert_eq!(
+        verify_work_intent(&intent, &gateway_key.verifying_key()).unwrap(),
+        intent_digest
+    );
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut cog_client = CognitionServiceClient::new(cog_ch);
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    // 1. Controle positivo: WorkIntent assinado com phi_c + declared_effect é aceito por Cognition e Verifier.
+    let proposal = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("CognitionGrpcService::propose deve aceitar WorkIntent assinado com phi_c/declared_effect")
+        .into_inner()
+        .proposal
+        .unwrap();
+    verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+    let vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect("FormalVerificationGrpcService::propose_verdict deve aceitar WorkIntent assinado com phi_c/declared_effect")
+        .into_inner()
+        .vote
+        .unwrap();
+    verify_prepare_vote(&vote, &ver_key.verifying_key()).unwrap();
+    assert!(vote.approved);
+
+    // 2. Fail-closed: adulterar phi_c ou declared_effect invalida o digest BLAKE3 e rejeita em ambos os serviços.
+    let mut tampered_phi = intent.clone();
+    tampered_phi.phi_c = Some(0.95);
+    assert!(matches!(
+        verify_work_intent(&tampered_phi, &gateway_key.verifying_key()),
+        Err(ContractError::DigestMismatch { kind: "WorkIntent" })
+    ));
+
+    let mut tampered_effect = intent.clone();
+    tampered_effect.declared_effect = Some("bypass_constitution".into());
+    assert!(matches!(
+        verify_work_intent(&tampered_effect, &gateway_key.verifying_key()),
+        Err(ContractError::DigestMismatch { kind: "WorkIntent" })
+    ));
+
+    for (label, tampered_intent) in [
+        ("phi_c", tampered_phi),
+        ("declared_effect", tampered_effect),
+    ] {
+        let cog_err = cog_client
+            .propose(ProposeRequest {
+                protocol_version: PROTOCOL_VERSION.into(),
+                intent: Some(tampered_intent.clone()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            cog_err.code(),
+            tonic::Code::PermissionDenied,
+            "CognitionGrpcService::propose deve rejeitar adulteração de {label}"
+        );
+        assert!(
+            cog_err
+                .message()
+                .contains("canonical BLAKE3 digest mismatch for WorkIntent"),
+            "mensagem de erro inesperada em CognitionGrpcService::propose para {label}: {}",
+            cog_err.message()
+        );
+
+        let ver_err = ver_client
+            .propose_verdict(ProposeVerdictRequest {
+                protocol_version: PROTOCOL_VERSION.into(),
+                round: 2,
+                intent: Some(tampered_intent),
+                proposal: Some(proposal.clone()),
+                coordinator_clock: Some(coordinator_clock.clone()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            ver_err.code(),
+            tonic::Code::PermissionDenied,
+            "FormalVerificationGrpcService::propose_verdict deve rejeitar adulteração de {label}"
+        );
+        assert!(
+            ver_err
+                .message()
+                .contains("canonical BLAKE3 digest mismatch for WorkIntent"),
+            "mensagem de erro inesperada em FormalVerificationGrpcService::propose_verdict para {label}: {}",
+            ver_err.message()
+        );
+    }
 }
