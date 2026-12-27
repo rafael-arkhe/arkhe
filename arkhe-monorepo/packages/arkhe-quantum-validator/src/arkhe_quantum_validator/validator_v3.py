@@ -188,7 +188,7 @@ class QuantumResilienceValidatorV3:
         latent_vector: Sequence[float] | None = None,
         shots: int = 8192,
         iters: int = 6,
-        seed: int | None = None,
+        seed: int | None = 42,
         target: str | None = None,
     ) -> dict:
         """Executa a validação quântica de resiliência via busca de Grover.
@@ -201,7 +201,8 @@ class QuantumResilienceValidatorV3:
           decomposição ``v-chain`` para o ``target`` arbitrário (sem arquivo QASM estático nem
           sobrescrita fixa de ``target``).
         - Quando ``use_ancilla=False``, propaga ``marked=target`` para o circuito corrigido.
-        - ``seed`` (quando informado) garante determinismo na transpilação e na simulação.
+        - ``seed`` (padrão ``42``; quando informado) garante determinismo na transpilação e na
+          simulação.
         """
         if shots <= 0:
             raise ValueError(f"shots deve ser positivo, obtido {shots}.")
@@ -223,7 +224,12 @@ class QuantumResilienceValidatorV3:
             seed_transpiler=seed,
         )
         qc_t = pm.run(qc)
-        counts = AerSimulator(seed_simulator=seed).run(qc_t, shots=shots).result().get_counts()
+        counts = (
+            AerSimulator(seed_simulator=seed)
+            .run(qc_t, shots=shots, seed_simulator=seed)
+            .result()
+            .get_counts()
+        )
         fidelity = counts.get(resolved_target, 0) / shots
         qasm_src = qasm2.dumps(qc_t)
 

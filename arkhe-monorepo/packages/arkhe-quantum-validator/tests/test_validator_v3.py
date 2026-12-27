@@ -69,6 +69,32 @@ def test_qiskit_decomposition_arbitrary_target() -> None:
         assert result["is_resilient"] is True
 
 
+def test_validate_custom_latent_vector_and_determinism() -> None:
+    validator = QuantumResilienceValidatorV3(use_ancilla=False)
+    latent_vector = [1, 0, 1, 0, 1, 0]
+
+    first = validator.validate(latent_vector=latent_vector, shots=2048, iters=6, seed=42)
+    second = validator.validate(latent_vector=latent_vector, shots=2048, iters=6, seed=42)
+
+    assert first["marked_state"] == "101010"
+    assert first["fidelity"] > 0.9
+    assert first["is_resilient"] is True
+    assert first == second
+
+
+def test_validate_ancilla_default_target_succeeds() -> None:
+    validator = QuantumResilienceValidatorV3(use_ancilla=True)
+
+    first = validator.validate(shots=2048, seed=42)
+    second = validator.validate(latent_vector=[0, 1, 1, 0, 0, 1], shots=2048, seed=42)
+
+    assert first["marked_state"] == "011001"
+    assert first["decomposition"] == "ancilla"
+    assert first["fidelity"] > 0.9
+    assert first["is_resilient"] is True
+    assert first == second
+
+
 def test_validate_deterministic_with_seed() -> None:
     """Opção 1: mesma seed produz fidelidade e circuit_hash idênticos nos dois modos."""
     latent = _vector_from_bitstring("101101")
