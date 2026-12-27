@@ -35,6 +35,7 @@ pub const DEFAULT_WITNESS_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Requisição RPC enviada pelo serviço evidencial a um nó `arkhe-witness-node` sobre mTLS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum WitnessRpcRequest {
     /// Solicita verificação de atestação/equivocação e coassinatura Ed25519 de um checkpoint.
     Cosign {
@@ -45,6 +46,7 @@ pub enum WitnessRpcRequest {
 
 /// Resposta RPC emitida por um nó `arkhe-witness-node`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum WitnessRpcResponse {
     /// Coassinatura Ed25519 emitida pela testemunha após persistir o novo estado em disco.
     Cosignature(WitnessCosignature),
