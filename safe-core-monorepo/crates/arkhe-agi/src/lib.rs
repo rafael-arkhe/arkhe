@@ -7,6 +7,7 @@
 pub mod asm_controller;
 pub mod browser_dom;
 pub mod builtin_tools;
+pub(crate) mod caution_without_stop;
 pub mod compliance;
 pub mod coordinator;
 pub mod coordinator_governance;
