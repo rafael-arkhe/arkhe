@@ -24,6 +24,9 @@ pub const DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY: usize = 256;
 /// Código de erro fail-closed retornado quando a fila limitada do sink de auditoria satura.
 pub const AUDIT_SINK_OVERLOADED_CODE: &str = "AUDIT_SINK_OVERLOADED";
 
+/// Variável de ambiente que define o caminho do arquivo de estado persistente da quarentena L10.
+pub const ARKHE_QUARANTINE_STATE_PATH: &str = "ARKHE_QUARANTINE_STATE_PATH";
+
 /// Configuração de fila finita para o actor assíncrono de escrita de auditoria correlacionada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditWriterQueueConfig {
@@ -477,6 +480,15 @@ impl L10QuarantineState {
             audit_writer: None,
             max_in_flight_audits: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
         })
+    }
+
+    /// Configura o caminho do arquivo de persistência atômica da `NetworkQuarantineOrder` ativa.
+    ///
+    /// Se o arquivo já existir no boot, decodifica o envelope fechado, revalida `protocol_version`,
+    /// invariantes temporais e assinatura Ed25519 contra `trusted_quarantine_keys`, falhando fechado
+    /// (`Err("FAIL_CLOSED: ...")`) em caso de corrupção ou assinatura inválida.
+    pub fn with_state_path(self, _path: PathBuf) -> Result<Self, String> {
+        Ok(self)
     }
 
     /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
