@@ -10,6 +10,36 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
+from .crypto_and_locks_v0616 import (
+    AdjudicationError,
+    AuthorityTrustStore,
+    FaultInjectedError,
+    IntegrityError,
+    KernelFileLock,
+    MultiKernelFileLock,
+    PrincipalSigner,
+    canonical_bytes,
+    canonical_json,
+    sha256_bytes,
+    sha256_file,
+    sha256_json,
+)
+from .domain_semantics_v0616 import (
+    ProjectionV0616,
+    apply_event_semantic,
+    compute_m4_pass,
+    replay_v0616,
+    sign_and_finalize_event,
+)
+from .ledger_v0616 import (
+    AnchorAuthorityService,
+    LedgerV0616,
+    activate_reserved_ledger,
+    quarantine_and_recover_segment,
+    register_new_ledger,
+    reserve_new_ledger,
+)
+
 CONTRACT_VERSION = "0.6.16"
 POLICY_VERSION = "ocrh-policy-v0.6.16"
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
@@ -96,11 +126,34 @@ class LedgerV0616Protocol(Protocol):
 __all__ = [
     "ANCHOR_DEPLOYMENT_SCOPE",
     "AUTHORITY_SCOPE",
+    "AdjudicationError",
     "AnchorAuthorityProtocol",
+    "AnchorAuthorityService",
+    "AuthorityTrustStore",
     "AuthorityTrustStoreProtocol",
     "CANONICAL_SOURCE_SHA256",
     "CONTRACT_VERSION",
+    "FaultInjectedError",
+    "IntegrityError",
+    "KernelFileLock",
+    "LedgerV0616",
     "LedgerV0616Protocol",
+    "MultiKernelFileLock",
     "POLICY_VERSION",
+    "PrincipalSigner",
     "PrincipalSignerProtocol",
+    "ProjectionV0616",
+    "activate_reserved_ledger",
+    "apply_event_semantic",
+    "canonical_bytes",
+    "canonical_json",
+    "compute_m4_pass",
+    "quarantine_and_recover_segment",
+    "register_new_ledger",
+    "replay_v0616",
+    "reserve_new_ledger",
+    "sha256_bytes",
+    "sha256_file",
+    "sha256_json",
+    "sign_and_finalize_event",
 ]
