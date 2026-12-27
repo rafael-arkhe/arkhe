@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, Mutex};
 use zeroize::Zeroizing;
@@ -308,15 +308,32 @@ impl WitnessRuntime {
 pub fn load_witness_state(
     path: &Path,
 ) -> Result<Option<WitnessPersistedState>, EvidenceClientError> {
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(path).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao ler estado persistido da testemunha '{}': {e}",
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(EvidenceClientError::Io(format!(
+                "falha ao abrir estado persistido da testemunha '{}': {e}",
+                path.display()
+            )));
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_WITNESS_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao ler estado persistido da testemunha '{}': {e}",
+                path.display()
+            ))
+        })?;
+    if bytes.len() > MAX_WITNESS_STATE_BYTES {
+        return Err(EvidenceClientError::Serialization(format!(
+            "estado persistido da testemunha '{}' excede o limite máximo de {MAX_WITNESS_STATE_BYTES} bytes",
             path.display()
-        ))
-    })?;
+        )));
+    }
     let state: WitnessPersistedState = serde_json::from_slice(&bytes).map_err(|e| {
         EvidenceClientError::Serialization(format!(
             "estado persistido da testemunha '{}' corrompido: {e}",
@@ -493,11 +510,19 @@ async fn handle_witness_connection(
 
     let (reader_half, mut writer_half) = stream.split();
     let mut reader = BufReader::new(reader_half);
-    let mut line = String::new();
-    match reader.read_line(&mut line).await {
-        Ok(0) | Err(_) => return,
-        Ok(_) => {}
-    }
+    let line = match read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES).await {
+        Ok(Some(line)) => line,
+        Ok(None) => return,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            let resp = WitnessRpcResponse::Error {
+                kind: WitnessErrorKind::Rejected,
+                message: format!("requisição da testemunha rejeitada: {e}"),
+            };
+            let _ = write_witness_response(&mut writer_half, &resp).await;
+            return;
+        }
+        Err(_) => return,
+    };
 
     let resp = match serde_json::from_str::<WitnessRpcRequest>(line.trim()) {
         Ok(req) => runtime.handle_request(req).await,
@@ -508,6 +533,31 @@ async fn handle_witness_connection(
     };
 
     let _ = write_witness_response(&mut writer_half, &resp).await;
+}
+
+async fn read_bounded_line_async<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let mut buf = Vec::new();
+    let n = limited.read_until(b'\n', &mut buf).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("frame RPC da testemunha excede o limite máximo de {max_bytes} bytes"),
+        ));
+    }
+    let line = String::from_utf8(buf).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("frame RPC da testemunha contém UTF-8 inválido: {e}"),
+        )
+    })?;
+    Ok(Some(line))
 }
 
 async fn write_witness_response<W: AsyncWriteExt + Unpin>(
@@ -680,19 +730,27 @@ async fn send_witness_rpc(
         })?;
 
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).await.map_err(|e| {
-            EvidenceClientError::Unavailable(format!(
-                "falha ao ler resposta da testemunha '{}': {e}",
-                socket_path.display()
-            ))
-        })?;
-        if n == 0 {
-            return Err(EvidenceClientError::Unavailable(format!(
-                "testemunha '{}' encerrou conexão sem resposta",
-                socket_path.display()
-            )));
-        }
+        let line = match read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES).await {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "testemunha '{}' encerrou conexão sem resposta",
+                    socket_path.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "resposta da testemunha '{}' rejeitada: {e}",
+                    socket_path.display()
+                )));
+            }
+            Err(e) => {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "falha ao ler resposta da testemunha '{}': {e}",
+                    socket_path.display()
+                )));
+            }
+        };
 
         serde_json::from_str::<WitnessRpcResponse>(line.trim()).map_err(|e| {
             EvidenceClientError::Serialization(format!(

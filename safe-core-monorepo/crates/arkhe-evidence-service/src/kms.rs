@@ -5,7 +5,7 @@
 //! exclusivamente dentro do hardware/serviço KMS e falhando fechado em qualquer
 //! indisponibilidade, timeout ou divergência criptográfica.
 
-use std::io::{BufRead, BufReader, Cursor, ErrorKind, Write};
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -392,30 +392,62 @@ impl KmsEnclaveSigner {
                 }
             })?;
 
-        let mut line = String::new();
-        let n = session.stream.read_line(&mut line).map_err(|e| {
-            if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock {
-                EvidenceClientError::Timeout(format!(
+        let line = match read_bounded_line_sync(&mut session.stream, MAX_KMS_RESPONSE_LINE_BYTES) {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "KMS `{}` encerrou a conexão sem responder",
+                    self.endpoint
+                )));
+            }
+            Err(e) if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock => {
+                return Err(EvidenceClientError::Timeout(format!(
                     "tempo limite aguardando resposta do KMS `{}`",
                     self.endpoint
-                ))
-            } else {
-                EvidenceClientError::Unavailable(format!(
+                )));
+            }
+            Err(e) if e.kind() == ErrorKind::InvalidData => {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "resposta do KMS `{}` rejeitada: {e}",
+                    self.endpoint
+                )));
+            }
+            Err(e) => {
+                return Err(EvidenceClientError::Unavailable(format!(
                     "falha ao ler resposta do KMS `{}`: {e}",
                     self.endpoint
-                ))
+                )));
             }
-        })?;
-        if n == 0 {
-            return Err(EvidenceClientError::Unavailable(format!(
-                "KMS `{}` encerrou a conexão sem responder",
-                self.endpoint
-            )));
-        }
+        };
 
         serde_json::from_str::<KmsSignResponse>(line.trim())
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
     }
+}
+
+fn read_bounded_line_sync<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let mut buf = Vec::new();
+    let n = limited.read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("resposta do KMS excede o limite máximo de {max_bytes} bytes"),
+        ));
+    }
+    let line = String::from_utf8(buf).map_err(|e| {
+        std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("resposta do KMS contém UTF-8 inválido: {e}"),
+        )
+    })?;
+    Ok(Some(line))
 }
 
 impl EnclaveSigner for KmsEnclaveSigner {
