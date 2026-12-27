@@ -90,6 +90,19 @@ class MKELDualSolver(nn.Module):
         self.max_iter = max_iter
         self.lr = lr
 
+    def solve_step(
+        self,
+        beta: torch.Tensor,
+        gram_weighted: torch.Tensor,
+        y: torch.Tensor,
+    ) -> torch.Tensor:
+        """Executa um passo funcional de otimização dual sem `backward()` interno.
+
+        Contrato: recebe `beta` (N,), matriz dual `gram_weighted` (N, N) e rótulos `y` (N,),
+        retornando o próximo `beta` projetado em `[0, C]` com preservação de dispositivo e autograd.
+        """
+        raise NotImplementedError("Implementação vetorizada aplicada no próximo commit.")
+
     def forward(self, K_stack, y, w, eps=1e-4):
         L, N, _ = K_stack.shape
         device = K_stack.device
@@ -162,7 +175,12 @@ class DKES_NTT(nn.Module):
     def w(self):
         return F.softmax(self.w_raw, dim=0)
 
-    def compute_gram_ntt(self, X, gamma):
+    def compute_gram_ntt(self, X: torch.Tensor, gamma: torch.Tensor | float) -> torch.Tensor:
+        """Calcula a matriz de Gram RBF em PyTorch diferenciável sem conversão para NumPy.
+
+        Contrato: preserva dispositivo, dtype e `grad_fn` para `X` e `gamma` tanto para
+        `N <= ntt_threshold` quanto para `N > ntt_threshold`.
+        """
         N = X.shape[0]
         device = X.device
         if N <= self.ntt_threshold or not self.use_ntt:
