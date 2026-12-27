@@ -17,6 +17,7 @@ import {
   type EpistemicTauBadgeTone,
   type EpistemicTauRecord,
   type EpistemicTauState,
+  mapEpistemicStateToCanonicalTau,
   resolveEpistemicTauDescriptor,
 } from './epistemic-tau';
 import {
@@ -61,6 +62,26 @@ import {
   triadState,
 } from './rules';
 
+export {
+  CANONICAL_TAU_LABELS,
+  type CanonicalTauLabel,
+  createEpistemicTauRecord,
+  EPISTEMIC_STATE_TO_CANONICAL_TAU,
+  EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
+  EPISTEMIC_TAU_LABELS_PT_BR,
+  EPISTEMIC_TAU_STATES,
+  type EpistemicTauBadgeTone,
+  type EpistemicTauDescriptor,
+  type EpistemicTauLiveRegionProps,
+  type EpistemicTauPillClass,
+  type EpistemicTauProvenance,
+  type EpistemicTauRecord,
+  type EpistemicTauState,
+  isCanonicalTauLabel,
+  isEpistemicTauState,
+  mapEpistemicStateToCanonicalTau,
+  resolveEpistemicTauDescriptor,
+} from './epistemic-tau';
 export type {
   CockpitCopy,
   CockpitCopyOverrides,
@@ -87,21 +108,6 @@ export type {
   Tau,
   TriadKind,
 };
-export {
-  createEpistemicTauRecord,
-  EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
-  EPISTEMIC_TAU_LABELS_PT_BR,
-  EPISTEMIC_TAU_STATES,
-  type EpistemicTauBadgeTone,
-  type EpistemicTauDescriptor,
-  type EpistemicTauLiveRegionProps,
-  type EpistemicTauPillClass,
-  type EpistemicTauProvenance,
-  type EpistemicTauRecord,
-  type EpistemicTauState,
-  isEpistemicTauState,
-  resolveEpistemicTauDescriptor,
-} from './epistemic-tau';
 export {
   COCKPIT_OOD_OPERATIONAL_MODES,
   cascade,
@@ -212,8 +218,8 @@ export interface EpistemicTauBadgeProps {
 }
 
 /**
- * Emblema acessível do estado epistêmico canônico `τ` (`VERIFICADO | HOLD |
- * INDETERMINATE | NÃO DEMONSTRADO`) em `pt-BR`.
+ * Emblema acessível do estado epistêmico canônico `τ` (`CONFIRMADO | REPORTADO |
+ * DERIVADO | HIPÓTESE | NÃO ENCONTRADO`) em `pt-BR`.
  *
  * Cumpre WCAG 2.2 SC 1.4.1 (texto explícito), SC 1.4.3 (>= 4.5:1) e SC 1.4.11
  * (>= 3:1) nos temas claro e escuro via tokens `--status-*`, além de SC 4.1.3
@@ -229,6 +235,7 @@ export function EpistemicTauBadge({
 }: EpistemicTauBadgeProps) {
   const effectiveState = record ? record.state : state;
   const descriptor = resolveEpistemicTauDescriptor(effectiveState);
+  const canonicalTau = mapEpistemicStateToCanonicalTau(descriptor.state);
   const liveProps = liveRegion ? descriptor.liveRegion : undefined;
   const paddingClass = compact ? 'px-2 py-0.5 text-[0.6875rem]' : 'px-2.5 py-0.5 text-xs';
   const borderStyleClass = descriptor.state === 'VERIFICADO' ? '' : 'border-dashed';
@@ -238,6 +245,7 @@ export function EpistemicTauBadge({
       data-slot="epistemic-tau-badge"
       data-testid={dataTestId}
       data-epistemic-tau={descriptor.state}
+      data-tau={canonicalTau}
       data-epistemic-source={record?.provenance.source}
       data-promotion-blocked={descriptor.blocksPromotion ? 'true' : 'false'}
       className={`inline-flex max-w-full items-center gap-1.5 rounded-full border font-mono font-medium whitespace-normal break-words ${paddingClass} ${EPISTEMIC_TAU_BADGE_STYLE[descriptor.tone]} ${borderStyleClass}${className ? ` ${className}` : ''}`}

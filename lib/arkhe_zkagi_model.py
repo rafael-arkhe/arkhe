@@ -77,6 +77,11 @@ class ZkAGIConfig:
 # =============================================================================
 
 
+def _tensor_digest_bytes(tensor: torch.Tensor) -> bytes:
+    """Retorna bytes contíguos em CPU/float32 independentes de dispositivo e dtype."""
+    return tensor.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy().tobytes()
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -185,7 +190,7 @@ class TransformerBlock(nn.Module):
         self.ffn_norm = RMSNorm(config.dim, config.norm_eps)
         self.attention = GroupedQueryAttention(config)
         self.feed_forward = SwiGLUFFN(config)
-        self.resid_dropout = nn.Dropout(config.dropout) if config.dropout > 0 else nn.Identity()
+        self.attn_dropout = nn.Dropout(config.dropout)
         self.config = config
 
     def forward(
@@ -201,7 +206,7 @@ class TransformerBlock(nn.Module):
         if pantheon_embed is not None and self.layer_id < 3:
             x = x + pantheon_embed.unsqueeze(1) * 0.1
         x = self.attention(x, freqs_cos, freqs_sin, mask)
-        x = self.resid_dropout(x)
+        x = self.attn_dropout(x)
         x = residual + x
 
         residual = x
@@ -340,7 +345,7 @@ class ZkAGI(nn.Module):
         hasher = hashlib.sha3_256()
         for name, param in self.named_parameters():
             hasher.update(name.encode())
-            hasher.update(param.detach().cpu().contiguous().numpy().tobytes()[:128])
+            hasher.update(_tensor_digest_bytes(param)[:128])
         return hasher.hexdigest()
 
     def get_circuit_hash(self) -> str:
@@ -409,7 +414,7 @@ class ZkAGI(nn.Module):
 
                 theosis = out.get("theosis_score")
                 if theosis is not None:
-                    below_threshold = (theosis < theosis_threshold).unsqueeze(-1)
+                    below_threshold = (theosis < theosis_threshold).view(-1, 1, 1)
                     logits = torch.where(below_threshold, logits - 100.0, logits)
 
                 logits = logits[:, -1, :] / temperature
@@ -424,7 +429,7 @@ class ZkAGI(nn.Module):
     def get_tensor_commitments(self) -> dict[str, str]:
         commitments = {}
         for name, param in self.named_parameters():
-            data_bytes = param.detach().cpu().contiguous().numpy().tobytes()
+            data_bytes = _tensor_digest_bytes(param)
             commitments[name] = hashlib.sha3_256(data_bytes).hexdigest()
         return commitments
 

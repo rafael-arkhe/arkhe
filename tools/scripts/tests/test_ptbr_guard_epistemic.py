@@ -192,6 +192,103 @@ def test_ptbr_verbal_locution_passa_a_auditar_not_flagged_while_ptpt_gerund_is_b
     assert blocked_audit["metrics"]["lexicon"]["totalViolations"] == 7
 
 
+def test_epistemic_clarity_rejects_non_canonical_tau_label_in_ui_and_report(
+    tmp_path: Path,
+) -> None:
+    ui_dir = tmp_path / "arkhe-ui" / "src" / "cockpit"
+    ui_dir.mkdir(parents=True)
+    epistemic_ts = ui_dir / "epistemic-tau.ts"
+    epistemic_ts.write_text(
+        "export const EPISTEMIC_TAU_LABELS_PT_BR = Object.freeze({\n"
+        "  VERIFICADO: 'CONFIRMADO',\n"
+        "  HOLD: 'HOLD',\n"
+        "  INDETERMINATE: 'INDETERMINATE',\n"
+        "  NAO_DEMONSTRADO: 'NÃO ENCONTRADO',\n"
+        "});\n",
+        encoding="utf-8",
+    )
+
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True)
+    md_report = reports_dir / "ood_tau_report.md"
+    md_report.write_text(
+        "# Relatório OOD\n\n"
+        "Estado observado fora de distribuição (τ: HOLD) e verificação pendente (τ: UNVERIFIED).\n",
+        encoding="utf-8",
+    )
+
+    eval_dir = tmp_path / "eval"
+    eval_dir.mkdir(parents=True)
+    json_report = eval_dir / "ood_tau_eval.json"
+    json_report.write_text(
+        json.dumps(
+            {
+                "tau": "INDETERMINATE",
+                "summary": "Indicador funcional retido (τ: HOLD).",
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    blocked_out = tmp_path / "audit-non-canonical-tau.json"
+    blocked_proc = _run_ptbr_guard(tmp_path, blocked_out)
+    assert blocked_proc.returncode == 1, blocked_proc.stdout + blocked_proc.stderr
+    assert (
+        "::error file=arkhe-ui/src/cockpit/epistemic-tau.ts,line=3::[epistemic-tau-taxonomy]"
+        in (blocked_proc.stdout)
+    )
+    assert (
+        "::error file=arkhe-ui/src/cockpit/epistemic-tau.ts,line=4::[epistemic-tau-taxonomy]"
+        in (blocked_proc.stdout)
+    )
+    assert "::error file=reports/ood_tau_report.md,line=3::[epistemic-clarity]" in (
+        blocked_proc.stdout
+    )
+    assert "::error file=eval/ood_tau_eval.json," in blocked_proc.stdout
+    assert "canonicalTauLabels" in blocked_proc.stdout
+
+    blocked_audit = json.loads(blocked_out.read_text(encoding="utf-8"))
+    assert blocked_audit["metrics"]["epistemicClarity"]["totalViolations"] == 6
+
+    # Substituir por rótulos exclusivamente canônicos deve passar com 0 violações.
+    epistemic_ts.write_text(
+        "export const EPISTEMIC_TAU_LABELS_PT_BR = Object.freeze({\n"
+        "  VERIFICADO: 'CONFIRMADO',\n"
+        "  HOLD: 'HIPÓTESE',\n"
+        "  INDETERMINATE: 'HIPÓTESE',\n"
+        "  NAO_DEMONSTRADO: 'NÃO ENCONTRADO',\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    md_report.write_text(
+        "# Relatório OOD\n\n"
+        "Estado observado fora de distribuição (τ: HIPÓTESE) e evidência ausente (τ: NÃO ENCONTRADO).\n",
+        encoding="utf-8",
+    )
+    json_report.write_text(
+        json.dumps(
+            {
+                "tau": "DERIVADO",
+                "summary": "Indicador funcional reportado (τ: REPORTADO) e confirmado (τ: CONFIRMADO).",
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    clean_out = tmp_path / "audit-canonical-tau-clean.json"
+    clean_proc = _run_ptbr_guard(tmp_path, clean_out)
+    assert clean_proc.returncode == 0, clean_proc.stdout + clean_proc.stderr
+    clean_audit = json.loads(clean_out.read_text(encoding="utf-8"))
+    assert clean_audit["metrics"]["epistemicClarity"]["scannedFiles"] == 3
+    assert clean_audit["metrics"]["epistemicClarity"]["totalViolations"] == 0
+
+
 def test_epistemic_tau_taxonomy_finding_schema() -> None:
     scripts_dir = str(PTBR_GUARD_SCRIPT.parent)
     if scripts_dir not in sys.path:

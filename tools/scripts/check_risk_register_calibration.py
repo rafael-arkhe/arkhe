@@ -54,6 +54,7 @@ PLACEHOLDER_CRITERIA: frozenset[str] = frozenset(
         "n/a",
         "na",
         "tbd",
+        "todo",
         "a definir",
         "pendente",
         "nenhum",
@@ -471,13 +472,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Caminho do arquivo Markdown de registro de riscos (padrão: ARKHE-RISK-REGISTER-v1.1.md).",
     )
     parser.add_argument(
+        "--file",
+        dest="file_path",
+        type=Path,
+        default=None,
+        help="Caminho alternativo do arquivo Markdown de registro de riscos.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emite relatório estruturado em JSON.",
     )
     args = parser.parse_args(argv)
 
-    report = validate_file(args.path)
+    target_path = args.file_path if args.file_path is not None else args.path
+    report = validate_file(target_path)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:

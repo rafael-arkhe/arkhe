@@ -16,11 +16,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, render } from '../../../test/render';
 import { ActiveTrustRootStrip } from '../ActiveTrustRootStrip';
+import { OvbAuditConsole } from '../OvbAuditConsole';
 import {
   OfflineReplicationVerifier,
   verifyOfflineReplicationBundle,
 } from '../offline-replication-verifier';
-import { OvbAuditConsole } from '../OvbAuditConsole';
 import type { WasmState } from '../verification/shared-ui';
 import type { VerifyApi } from '../verify-adapter';
 import type { OvbVerificationReport } from '../verify-protocol';
@@ -131,10 +131,10 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
 
   it('enforça contrato fail-closed de EpistemicTauState em pt-BR sem antropomorfismo', () => {
     expect(EPISTEMIC_TAU_LABELS_PT_BR).toEqual({
-      VERIFICADO: 'VERIFICADO',
-      HOLD: 'HOLD',
-      INDETERMINATE: 'INDETERMINATE',
-      NAO_DEMONSTRADO: 'NÃO DEMONSTRADO',
+      VERIFICADO: 'CONFIRMADO',
+      HOLD: 'HIPÓTESE',
+      INDETERMINATE: 'HIPÓTESE',
+      NAO_DEMONSTRADO: 'NÃO ENCONTRADO',
     });
 
     // Fail-closed: tentar promover para VERIFICADO sem verificação criptográfica degrada para INDETERMINATE.
@@ -146,7 +146,8 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       },
     });
     expect(downgraded.state).toBe('INDETERMINATE');
-    expect(downgraded.labelPtBr).toBe('INDETERMINATE');
+    expect(downgraded.canonicalTau).toBe('HIPÓTESE');
+    expect(downgraded.labelPtBr).toBe('HIPÓTESE');
 
     // Estado desconhecido degrada para INDETERMINATE.
     expect(resolveEpistemicTauDescriptor('DESCONHECIDO').state).toBe('INDETERMINATE');
@@ -223,7 +224,8 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       '[data-testid="replication-epistemic-tau"]',
     );
     expect(epistemicBadge?.getAttribute('data-epistemic-tau')).toBe('VERIFICADO');
-    expect(epistemicBadge?.textContent).toContain('VERIFICADO');
+    expect(epistemicBadge?.getAttribute('data-tau')).toBe('CONFIRMADO');
+    expect(epistemicBadge?.textContent).toContain('CONFIRMADO');
 
     const positiveLiveRegion = container.querySelector<HTMLElement>(
       '[data-testid="replication-verified-summary"]',
@@ -256,7 +258,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
     ).toBe('NAO_DEMONSTRADO');
     expect(
       container.querySelector('[data-testid="replication-epistemic-tau"]')?.textContent,
-    ).toContain('NÃO DEMONSTRADO');
+    ).toContain('NÃO ENCONTRADO');
     expect(container.querySelector('[data-testid="replication-verified-summary"]')).toBeNull();
     expect(
       container.querySelector('[data-testid="replication-mismatch-summary"]')?.getAttribute('role'),
@@ -276,7 +278,8 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
       null,
     );
     expect(indeterminateResult.epistemicState.state).toBe('INDETERMINATE');
-    expect(indeterminateResult.epistemicState.labelPtBr).toBe('INDETERMINATE');
+    expect(indeterminateResult.epistemicState.canonicalTau).toBe('HIPÓTESE');
+    expect(indeterminateResult.epistemicState.labelPtBr).toBe('HIPÓTESE');
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
@@ -313,7 +316,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
     expect(
       verifiedRender.container.querySelector('[data-testid="wcag-verified-epistemic-tau"]')
         ?.textContent,
-    ).toContain('VERIFICADO');
+    ).toContain('CONFIRMADO');
 
     // Botão de paridade usa disclosure acessível (aria-expanded/aria-controls) sem atributo `title` duplicado
     const parityBtn = verifiedRender.container.querySelector<HTMLButtonElement>(
@@ -355,7 +358,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
     ).toBe('HOLD');
     expect(
       holdRender.container.querySelector('[data-testid="wcag-hold-epistemic-tau"]')?.textContent,
-    ).toContain('HOLD');
+    ).toContain('HIPÓTESE');
 
     // 3. Regras CSS de SC 2.5.8 (>= 24x24px) e disclosure ocultável sem hover-only frágil (SC 1.4.13)
     const verifierCss = readFileSync(resolve(process.cwd(), 'src/app/verifier.css'), {
@@ -378,7 +381,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
         report: makeOvbReport({ ok: true, verdictKind: 'verified' }),
         tamperedReceiptIndex: null,
         expectedState: 'VERIFICADO',
-        expectedLabel: 'VERIFICADO',
+        expectedLabel: 'CONFIRMADO',
       },
       {
         report: makeOvbReport({
@@ -388,13 +391,13 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
         }),
         tamperedReceiptIndex: null,
         expectedState: 'HOLD',
-        expectedLabel: 'HOLD',
+        expectedLabel: 'HIPÓTESE',
       },
       {
         report: makeOvbReport({ ok: false, verdictKind: 'untrusted_signer' }),
         tamperedReceiptIndex: null,
         expectedState: 'INDETERMINATE',
-        expectedLabel: 'INDETERMINATE',
+        expectedLabel: 'HIPÓTESE',
       },
       {
         report: makeOvbReport({
@@ -404,7 +407,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
         }),
         tamperedReceiptIndex: 0,
         expectedState: 'NAO_DEMONSTRADO',
-        expectedLabel: 'NÃO DEMONSTRADO',
+        expectedLabel: 'NÃO ENCONTRADO',
       },
     ] as const;
 

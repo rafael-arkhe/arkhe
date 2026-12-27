@@ -16,6 +16,8 @@ Validates:
 6. CI-to-local parity: every fast Python guardrail script invoked in
    `.github/workflows/*.yml` is registered in `.pre-commit-config.yaml` and
    documented in `AGENTS.md`.
+7. `.github/PULL_REQUEST_TEMPLATE.md` presence and parity with the canonical
+   decision block (reversibility and anti-bias structural dimensions).
 
 Uses only the Python 3.10+ standard library so it can run in any CI runner
 without installing third-party packages.
@@ -55,6 +57,25 @@ YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(.*)$")
 YAML_MAPPING_KEY_RE = re.compile(r"""^([A-Za-z0-9_.-]+|"[^"]+"|'[^']+')\s*:(?:\s+(.*)|\s*)$""")
 YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d*(?:\s+#.*)?$")
 HUB_REPO_SLUG = "rafael-arkhe/arkhe"
+PR_TEMPLATE_DEFAULT_PATH = ".github/PULL_REQUEST_TEMPLATE.md"
+PR_TEMPLATE_DECISION_BLOCK_START = "<!-- BEGIN: arkhe-decision-block -->"
+PR_TEMPLATE_DECISION_BLOCK_END = "<!-- END: arkhe-decision-block -->"
+PR_TEMPLATE_REQUIRED_DECISION_ELEMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("reversibilidade", ("reversibilidade",)),
+    ("plano de rollback / reversão", ("rollback", "reversão", "reversao")),
+    ("anti-viés", ("anti-viés", "anti-vies")),
+    ("alternativas consideradas", ("alternativas",)),
+    ("pré-morte (pre-mortem)", ("pré-morte", "pre-mortem", "pre-morte")),
+    (
+        "critério de falha (fail-closed)",
+        ("fail-closed", "critério de falha", "criterio de falha"),
+    ),
+    ("raio de impacto (blast radius)", ("raio de impacto", "blast radius")),
+    (
+        "evidência falsificável / teste consumidor",
+        ("evidência falsificável", "evidencia falsificavel", "teste consumidor"),
+    ),
+)
 _HUB_SHA_CACHE: dict[tuple[str, str, str], bool | None] = {}
 TOML_ERR_LINE_RE = re.compile(r"\(at line (\d+)")
 CI_PYTHON_GUARDRAIL_RE = re.compile(
@@ -1676,20 +1697,129 @@ def validate_lint_coverage(
     return findings
 
 
+def validate_pr_template(
+    repo_root: Path,
+    pr_template_rel: str = PR_TEMPLATE_DEFAULT_PATH,
+) -> list[Finding]:
+    """Fail-closed validation of `.github/PULL_REQUEST_TEMPLATE.md` and its canonical decision block."""
+    findings: list[Finding] = []
+    template_path = repo_root / pr_template_rel
+    if not template_path.is_file():
+        findings.append(
+            Finding(
+                category="pr-template",
+                file=pr_template_rel,
+                line=1,
+                message=(
+                    f"Arquivo obrigatório '{pr_template_rel}' não encontrado. "
+                    "Copie o template canônico com o bloco decisório (reversibilidade e anti-viés) "
+                    f"de {HUB_REPO_SLUG}/.github/PULL_REQUEST_TEMPLATE.md."
+                ),
+            )
+        )
+        return findings
+
+    content = template_path.read_text(encoding="utf-8")
+    if not content.strip():
+        findings.append(
+            Finding(
+                category="pr-template",
+                file=pr_template_rel,
+                line=1,
+                message=f"Arquivo '{pr_template_rel}' está vazio.",
+            )
+        )
+        return findings
+
+    start_idx = content.find(PR_TEMPLATE_DECISION_BLOCK_START)
+    end_idx = content.find(PR_TEMPLATE_DECISION_BLOCK_END)
+    if start_idx == -1 or end_idx == -1:
+        missing_markers: list[str] = []
+        if start_idx == -1:
+            missing_markers.append(PR_TEMPLATE_DECISION_BLOCK_START)
+        if end_idx == -1:
+            missing_markers.append(PR_TEMPLATE_DECISION_BLOCK_END)
+        findings.append(
+            Finding(
+                category="pr-template",
+                file=pr_template_rel,
+                line=1,
+                message=(
+                    f"Template '{pr_template_rel}' omite o bloco decisório canônico "
+                    f"(marcador(es) ausente(s): {', '.join(missing_markers)}). "
+                    "Restaure o bloco de reversibilidade e anti-viés de "
+                    f"{HUB_REPO_SLUG}/.github/PULL_REQUEST_TEMPLATE.md."
+                ),
+            )
+        )
+        return findings
+
+    start_line = content[:start_idx].count("\n") + 1
+    if end_idx <= start_idx:
+        findings.append(
+            Finding(
+                category="pr-template",
+                file=pr_template_rel,
+                line=start_line,
+                message=(
+                    f"Marcadores do bloco decisório em '{pr_template_rel}' estão fora de ordem "
+                    f"('{PR_TEMPLATE_DECISION_BLOCK_END}' aparece antes de "
+                    f"'{PR_TEMPLATE_DECISION_BLOCK_START}')."
+                ),
+            )
+        )
+        return findings
+
+    block_body = content[start_idx + len(PR_TEMPLATE_DECISION_BLOCK_START) : end_idx].strip()
+    if not block_body:
+        findings.append(
+            Finding(
+                category="pr-template",
+                file=pr_template_rel,
+                line=start_line,
+                message=(
+                    f"Bloco decisório em '{pr_template_rel}' está vazio; inclua as dimensões "
+                    "obrigatórias de reversibilidade e anti-viés."
+                ),
+            )
+        )
+        return findings
+
+    normalized_block = block_body.lower()
+    for label, keywords in PR_TEMPLATE_REQUIRED_DECISION_ELEMENTS:
+        if not any(kw in normalized_block for kw in keywords):
+            findings.append(
+                Finding(
+                    category="pr-template",
+                    file=pr_template_rel,
+                    line=start_line,
+                    message=(
+                        f"Bloco decisório em '{pr_template_rel}' omite a dimensão obrigatória "
+                        f"'{label}' (esperado ao menos um dos termos: {', '.join(keywords)})."
+                    ),
+                )
+            )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Audit pre-commit config, SHA pins, AGENTS.md workflow job references, "
-            "Cargo.toml syntax/duplicate keys, and CI-to-local guardrail parity."
+            "Cargo.toml syntax/duplicate keys, PR template decision-block parity, "
+            "and CI-to-local guardrail parity."
         )
     )
     parser.add_argument("--repo-root", default=".", help="Repository root path.")
     parser.add_argument("--precommit-config", default=".pre-commit-config.yaml")
     parser.add_argument("--agents-path", default="AGENTS.md")
+    parser.add_argument("--pr-template-path", default=PR_TEMPLATE_DEFAULT_PATH)
     parser.add_argument("--workflows-dir", default=".github/workflows")
     parser.add_argument("--validate-precommit", default="true")
     parser.add_argument("--enforce-sha-pins", default="true")
     parser.add_argument("--validate-agents-jobs", default="true")
+    parser.add_argument("--validate-pr-template", default="true")
     parser.add_argument("--validate-toml", default="true")
     parser.add_argument("--validate-conflict-markers", default="true")
     parser.add_argument("--validate-ci-parity", default="true")
@@ -1706,6 +1836,7 @@ def main(argv: list[str] | None = None) -> int:
     do_precommit = _parse_bool(args.validate_precommit)
     do_sha_pins = _parse_bool(args.enforce_sha_pins)
     do_agents_jobs = _parse_bool(args.validate_agents_jobs)
+    do_pr_template = _parse_bool(args.validate_pr_template)
     do_toml = _parse_bool(args.validate_toml)
     do_conflict_markers = _parse_bool(args.validate_conflict_markers)
     do_ci_parity = _parse_bool(args.validate_ci_parity)
@@ -1735,6 +1866,8 @@ def main(argv: list[str] | None = None) -> int:
         findings.extend(
             validate_agents_job_references(repo_root, args.agents_path, args.workflows_dir)
         )
+    if do_pr_template:
+        findings.extend(validate_pr_template(repo_root, args.pr_template_path))
     if do_ci_parity:
         findings.extend(
             validate_ci_local_parity(
@@ -1755,6 +1888,7 @@ def main(argv: list[str] | None = None) -> int:
             "enforce_sha_pins": do_sha_pins,
             "validate_workflow_yaml": do_workflow_yaml,
             "validate_agents_jobs": do_agents_jobs,
+            "validate_pr_template": do_pr_template,
             "validate_ci_parity": do_ci_parity,
             "validate_lint_coverage": do_lint_coverage,
         },

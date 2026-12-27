@@ -15,13 +15,38 @@ export const EPISTEMIC_TAU_STATES = Object.freeze([
 
 export type EpistemicTauState = (typeof EPISTEMIC_TAU_STATES)[number];
 
-/** Rótulos canônicos em `pt-BR` exibidos na interface, sem linguagem antropomórfica. */
-export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, string>> =
+/**
+ * Rótulos canônicos `τ` definidos em `governance/ptbr-glossary.v1.json::epistemicClarity.canonicalTauLabels`.
+ */
+export const CANONICAL_TAU_LABELS = Object.freeze([
+  'CONFIRMADO',
+  'REPORTADO',
+  'DERIVADO',
+  'HIPÓTESE',
+  'NÃO ENCONTRADO',
+] as const);
+
+export type CanonicalTauLabel = (typeof CANONICAL_TAU_LABELS)[number];
+
+/**
+ * Ponte semiótica fail-closed entre `EpistemicTauState` e a taxonomia canônica `τ`.
+ */
+export const EPISTEMIC_STATE_TO_CANONICAL_TAU: Readonly<
+  Record<EpistemicTauState, CanonicalTauLabel>
+> = Object.freeze({
+  VERIFICADO: 'CONFIRMADO',
+  HOLD: 'HIPÓTESE',
+  INDETERMINATE: 'HIPÓTESE',
+  NAO_DEMONSTRADO: 'NÃO ENCONTRADO',
+});
+
+/** Rótulos canônicos em `pt-BR` exibidos na interface, alinhados a `canonicalTauLabels` sem antropomorfismo. */
+export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, CanonicalTauLabel>> =
   Object.freeze({
-    VERIFICADO: 'VERIFICADO',
-    HOLD: 'HOLD',
-    INDETERMINATE: 'INDETERMINATE',
-    NAO_DEMONSTRADO: 'NÃO DEMONSTRADO',
+    VERIFICADO: EPISTEMIC_STATE_TO_CANONICAL_TAU.VERIFICADO,
+    HOLD: EPISTEMIC_STATE_TO_CANONICAL_TAU.HOLD,
+    INDETERMINATE: EPISTEMIC_STATE_TO_CANONICAL_TAU.INDETERMINATE,
+    NAO_DEMONSTRADO: EPISTEMIC_STATE_TO_CANONICAL_TAU.NAO_DEMONSTRADO,
   });
 
 export type EpistemicTauBadgeTone = 'verified' | 'warning' | 'pending' | 'error';
@@ -59,7 +84,8 @@ export interface EpistemicTauProvenance {
 /** Descritor canônico em `pt-BR` e metadados semânticos/WCAG 2.2 para cada estado `τ`. */
 export interface EpistemicTauDescriptor {
   readonly state: EpistemicTauState;
-  readonly labelPtBr: string;
+  readonly canonicalTau: CanonicalTauLabel;
+  readonly labelPtBr: CanonicalTauLabel;
   readonly summaryPtBr: string;
   readonly tone: EpistemicTauBadgeTone;
   readonly pillClass: EpistemicTauPillClass;
@@ -70,7 +96,8 @@ export interface EpistemicTauDescriptor {
 /** Registro completo de estado epistêmico `τ` pronto para consumo pelos componentes da UI. */
 export interface EpistemicTauRecord {
   readonly state: EpistemicTauState;
-  readonly labelPtBr: string;
+  readonly canonicalTau: CanonicalTauLabel;
+  readonly labelPtBr: CanonicalTauLabel;
   readonly justificationPtBr: string;
   readonly provenance: EpistemicTauProvenance;
 }
@@ -80,6 +107,7 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
 > = Object.freeze({
   VERIFICADO: Object.freeze({
     state: 'VERIFICADO',
+    canonicalTau: EPISTEMIC_STATE_TO_CANONICAL_TAU.VERIFICADO,
     labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.VERIFICADO,
     summaryPtBr:
       'Evidência criptográfica e integridade verificadas dentro do envelope operacional.',
@@ -94,6 +122,7 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
   }),
   HOLD: Object.freeze({
     state: 'HOLD',
+    canonicalTau: EPISTEMIC_STATE_TO_CANONICAL_TAU.HOLD,
     labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.HOLD,
     summaryPtBr:
       'Validação retida em HOLD por violação de envelope operacional ou de política; promoção bloqueada.',
@@ -108,6 +137,7 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
   }),
   INDETERMINATE: Object.freeze({
     state: 'INDETERMINATE',
+    canonicalTau: EPISTEMIC_STATE_TO_CANONICAL_TAU.INDETERMINATE,
     labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.INDETERMINATE,
     summaryPtBr:
       'Evidência incompleta ou verificação criptográfica não concluída; não inferir conformidade.',
@@ -122,6 +152,7 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
   }),
   NAO_DEMONSTRADO: Object.freeze({
     state: 'NAO_DEMONSTRADO',
+    canonicalTau: EPISTEMIC_STATE_TO_CANONICAL_TAU.NAO_DEMONSTRADO,
     labelPtBr: EPISTEMIC_TAU_LABELS_PT_BR.NAO_DEMONSTRADO,
     summaryPtBr:
       'Afirmação não demonstrada ou refutada por divergência de integridade ou assinatura inválida.',
@@ -138,6 +169,18 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
 
 export function isEpistemicTauState(value: unknown): value is EpistemicTauState {
   return typeof value === 'string' && (EPISTEMIC_TAU_STATES as readonly string[]).includes(value);
+}
+
+export function isCanonicalTauLabel(value: unknown): value is CanonicalTauLabel {
+  return typeof value === 'string' && (CANONICAL_TAU_LABELS as readonly string[]).includes(value);
+}
+
+/**
+ * Mapeia `EpistemicTauState` para o rótulo canônico `τ` (`governance/ptbr-glossary.v1.json`).
+ * Princípio fail-closed: valores desconhecidos ou ausentes degradam para `HIPÓTESE`.
+ */
+export function mapEpistemicStateToCanonicalTau(state: unknown): CanonicalTauLabel {
+  return isEpistemicTauState(state) ? EPISTEMIC_STATE_TO_CANONICAL_TAU[state] : 'HIPÓTESE';
 }
 
 /**
@@ -169,6 +212,7 @@ export function createEpistemicTauRecord(params: {
 
   return {
     state: effectiveState,
+    canonicalTau: descriptor.canonicalTau,
     labelPtBr: descriptor.labelPtBr,
     justificationPtBr:
       trimmedJustification && trimmedJustification.length > 0
