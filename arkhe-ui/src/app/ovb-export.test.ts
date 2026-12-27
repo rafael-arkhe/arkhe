@@ -167,13 +167,13 @@ describe('ovb-export utilities', () => {
     expect(policyState.degraded).toBe(true);
     expect(policyState.reason.length).toBeGreaterThan(0);
 
-    // Untrusted signer maps to REPORTADO non-degraded state in pt-BR without anglicism
+    // Untrusted signer maps to HIPÓTESE degraded state (aligned with INDETERMINATE) in pt-BR without anglicism
     const untrustedState = resolveOvbTau(
       { ...SAMPLE_REPORT, ok: false, verdictKind: 'untrusted_signer', error: null },
       false,
     );
-    expect(untrustedState.tau).toBe('REPORTADO');
-    expect(untrustedState.degraded).toBe(false);
+    expect(untrustedState.tau).toBe('HIPÓTESE');
+    expect(untrustedState.degraded).toBe(true);
     expect(untrustedState.reason).toContain('raiz de confiança ativa');
     expect(untrustedState.reason.toLowerCase()).not.toContain('trust root');
   });
