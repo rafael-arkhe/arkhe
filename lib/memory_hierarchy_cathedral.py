@@ -8,6 +8,7 @@
 import random
 from dataclasses import dataclass
 from enum import Enum
+from typing import TypedDict
 
 
 class AccessPattern(Enum):
@@ -53,6 +54,35 @@ class AccessResult:
     is_write: bool
 
 
+class SimulationError(TypedDict):
+    """Erro retornado quando o substrato não está registrado."""
+
+    error: str
+
+
+class SimulationResult(TypedDict):
+    """Contrato de métricas da simulação de acessos à hierarquia de memória."""
+
+    substrate_id: int
+    num_accesses: int
+    hits: dict[str, int]
+    misses: dict[str, int]
+    reads: int
+    writes: int
+    dirty_evictions: int
+    cache_hit_rate: float
+    hit_rate: float
+    ram_miss_rate: float
+    avg_latency_cycles: float
+    total_cycles: int
+    bandwidth_gbps: float
+    operational_intensity: float
+    ridge_point: float
+    memory_bound: bool
+    working_set_kb: float
+    access_pattern: str
+
+
 class MemoryHierarchyCathedral:
     """
     Hierarquia de Memoria da Catedral — Substrato 967.
@@ -81,6 +111,7 @@ class MemoryHierarchyCathedral:
         # Main memory
         self.ram_latency_cycles = 200
         self.ram_bandwidth_gbps = 51.2  # DDR5-6400
+        self.peak_compute_gflops = 128.0  # 4 GHz * 32 FLOP/ciclo (Roofline)
 
         # NUMA topology (for multi-socket systems)
         self.numa_nodes = 2
@@ -278,7 +309,12 @@ class MemoryHierarchyCathedral:
             "recommendations": recommendations,
         }
 
-    def simulate_access(self, substrate_id: int, num_accesses: int = 10000) -> dict:
+    def simulate_access(
+        self,
+        substrate_id: int,
+        num_accesses: int = 10000,
+        seed: int | None = None,
+    ) -> SimulationResult | SimulationError:
         """
         Simulate memory accesses and report performance metrics.
         """
