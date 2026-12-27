@@ -9,6 +9,7 @@ pub const ITERATION_RECORD_DOMAIN: &[u8] = b"arkhe-rsi-iteration-record-v2";
 /// Payload canônico em ponto fixo (×10⁶) serializado via RFC 8785 (`serde_jcs`) para
 /// o cálculo determinístico de [`IterationRecord::hash`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalIterationRecordPayload {
     pub schema_version: u16,
     pub iteration: u64,
@@ -33,6 +34,7 @@ impl CanonicalReceiptPayload for CanonicalIterationRecordPayload {
 /// Auto-suficiente para replay: dado o histórico completo de `IterationRecord`s,
 /// é possível reconstruir a sequência de artefatos aplicados sem outra fonte de dados.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IterationRecord {
     pub iteration: u64,
     pub baseline_id: Digest,
@@ -64,7 +66,37 @@ impl IterationRecord {
         checkpoint_status: CheckpointStatus,
         previous_hash: Option<Digest>,
     ) -> Self {
+        Self::try_new(
+            iteration,
+            baseline_id,
+            candidate_id,
+            applied_id,
+            evaluation,
+            checkpoint_status,
+            previous_hash,
+        )
+        .expect(
+            "final_score do IterationRecord deve ser finito e dentro do intervalo de ponto fixo",
+        )
+    }
+
+    /// Constrói um [`IterationRecord`] validando em modo *fail-closed* que o
+    /// `final_score` é finito e representável em ponto fixo canônico.
+    pub fn try_new(
+        iteration: u64,
+        baseline_id: Digest,
+        candidate_id: Option<Digest>,
+        applied_id: Option<Digest>,
+        evaluation: Option<EvaluationResult>,
+        checkpoint_status: CheckpointStatus,
+        previous_hash: Option<Digest>,
+    ) -> Result<Self, RsiError> {
         let final_score = evaluation.as_ref().map(|e| e.score).unwrap_or(0.0);
+        if !final_score.is_finite() {
+            return Err(RsiError::NonFiniteScore {
+                field: "final_score",
+            });
+        }
         let was_applied = applied_id.is_some();
 
         let mut record = Self {
@@ -81,38 +113,31 @@ impl IterationRecord {
             timestamp_secs: now_secs(),
             rollback_id: None,
         };
-        record.hash = record.compute_hash();
-        record
-    }
-
-    /// Constrói um [`IterationRecord`] validando em modo *fail-closed* que o
-    /// `final_score` é finito e representável em ponto fixo canônico.
-    pub fn try_new(
-        iteration: u64,
-        baseline_id: Digest,
-        candidate_id: Option<Digest>,
-        applied_id: Option<Digest>,
-        evaluation: Option<EvaluationResult>,
-        checkpoint_status: CheckpointStatus,
-        previous_hash: Option<Digest>,
-    ) -> Result<Self, RsiError> {
-        Ok(Self::new(
-            iteration,
-            baseline_id,
-            candidate_id,
-            applied_id,
-            evaluation,
-            checkpoint_status,
-            previous_hash,
-        ))
+        record.hash = record.try_compute_hash()?;
+        Ok(record)
     }
 
     /// Constrói o payload canônico em ponto fixo ([`MicroUnit`]) deste registro.
     pub fn canonical_payload(&self) -> CanonicalIterationRecordPayload {
-        let final_score_e6 = MicroUnit::from_f64_checked("final_score", self.final_score).expect(
+        self.try_canonical_payload().expect(
             "final_score do IterationRecord deve ser finito e dentro do intervalo de ponto fixo",
-        );
-        CanonicalIterationRecordPayload {
+        )
+    }
+
+    /// Versão falível de [`Self::canonical_payload`] sem `expect` em caminhos de produção.
+    pub fn try_canonical_payload(&self) -> Result<CanonicalIterationRecordPayload, RsiError> {
+        if !self.final_score.is_finite() {
+            return Err(RsiError::NonFiniteScore {
+                field: "final_score",
+            });
+        }
+        let final_score_e6 =
+            MicroUnit::from_f64_checked("final_score", self.final_score).map_err(|_| {
+                RsiError::NonFiniteScore {
+                    field: "final_score",
+                }
+            })?;
+        Ok(CanonicalIterationRecordPayload {
             schema_version: CanonicalIterationRecordPayload::SCHEMA_VERSION,
             iteration: self.iteration,
             baseline_id_hex: hex::encode(self.baseline_id),
@@ -124,24 +149,20 @@ impl IterationRecord {
             previous_hash_hex: self.previous_hash.map(hex::encode),
             timestamp_secs: self.timestamp_secs,
             rollback_id_hex: self.rollback_id.map(hex::encode),
-        }
-    }
-
-    /// Versão falível de [`Self::canonical_payload`] sem `expect` em caminhos de produção.
-    pub fn try_canonical_payload(&self) -> Result<CanonicalIterationRecordPayload, RsiError> {
-        Ok(self.canonical_payload())
+        })
     }
 
     /// Hash BLAKE3 canônico sobre a serialização RFC 8785 (`serde_jcs`) em ponto fixo.
     pub fn compute_hash(&self) -> Digest {
-        let payload = self.canonical_payload();
-        hash_canonical_jcs(ITERATION_RECORD_DOMAIN, &payload)
+        self.try_compute_hash()
             .expect("serialização JCS canônica de IterationRecord é infalível para campos válidos")
     }
 
     /// Versão falível de [`Self::compute_hash`] sem `expect` em caminhos de produção.
     pub fn try_compute_hash(&self) -> Result<Digest, RsiError> {
-        Ok(self.compute_hash())
+        let payload = self.try_canonical_payload()?;
+        hash_canonical_jcs(ITERATION_RECORD_DOMAIN, &payload)
+            .map_err(|e| RsiError::Backend(format!("falha na serialização canônica JCS: {e}")))
     }
 
     /// Marca este registro como resultado de um rollback, associando-o ao
@@ -149,16 +170,18 @@ impl IterationRecord {
     /// essa mudança — `rollback_id` participa do hash, então setá-lo depois
     /// de `new()` exige recomputar, ou o registro fica com um hash que não
     /// corresponde ao seu próprio conteúdo.
-    pub fn with_rollback(mut self, rollback_id: Digest) -> Self {
-        self.rollback_id = Some(rollback_id);
-        self.hash = self.compute_hash();
-        self
+    pub fn with_rollback(self, rollback_id: Digest) -> Self {
+        self.try_with_rollback(rollback_id).expect(
+            "final_score do IterationRecord deve ser finito e dentro do intervalo de ponto fixo",
+        )
     }
 
     /// Versão falível de [`Self::with_rollback`], recomputando o hash canônico
     /// sem entrar em panic sob `final_score` inválido.
-    pub fn try_with_rollback(self, rollback_id: Digest) -> Result<Self, RsiError> {
-        Ok(self.with_rollback(rollback_id))
+    pub fn try_with_rollback(mut self, rollback_id: Digest) -> Result<Self, RsiError> {
+        self.rollback_id = Some(rollback_id);
+        self.hash = self.try_compute_hash()?;
+        Ok(self)
     }
 
     /// Verifica se este registro encadeia corretamente a partir de `previous`.

@@ -16,6 +16,7 @@ pub enum ArtifactKind {
 /// conteúdo têm sempre o mesmo `id`, o que torna a deduplicação e o
 /// registro de iteração verificáveis por conteúdo, não por contador.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Artifact {
     pub id: Digest,
     pub kind: ArtifactKind,

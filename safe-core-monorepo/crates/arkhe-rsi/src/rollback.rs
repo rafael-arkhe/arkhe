@@ -65,7 +65,7 @@ impl RollbackManager {
                 "um checkpoint sempre se origina de um registro no histórico do mesmo registry",
             );
 
-        let record = IterationRecord::new(
+        let record = IterationRecord::try_new(
             last.iteration + 1,
             target.applied_id,
             None,
@@ -73,8 +73,8 @@ impl RollbackManager {
             target_record.evaluation.clone(),
             CheckpointStatus::RolledBack,
             Some(last.hash),
-        )
-        .with_rollback(target.record_hash);
+        )?
+        .try_with_rollback(target.record_hash)?;
 
         registry.append(record.clone())?;
         Ok(record)
