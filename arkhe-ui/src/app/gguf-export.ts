@@ -1,7 +1,23 @@
+import type { Tau } from '../cockpit/rules';
 import { type MessageCatalog, PT_BR } from '../i18n';
 import { downloadTextFile } from './browser-io';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
 import type { SarifReportingDescriptor } from './ovb-export';
+
+/** Estado epistêmico sincronizado com a disciplina tau na exportação JSON de modelos GGUF. */
+export interface GgufEpistemicState {
+  tau: Tau;
+  degraded: boolean;
+}
+
+/** Documento JSON de verificação GGUF serializado por `formatGgufJson`. */
+export interface GgufJsonReport {
+  schema: 'arkhe.gguf.verification.v1';
+  ok: boolean;
+  epistemic_state: GgufEpistemicState;
+  inspection: ModelInspection;
+  attestation_report: GgufAttestationReport | null;
+}
 
 /** Ocorrência SARIF v2.1.0 para uma verificação GGUF com falha. */
 export interface GgufSarifResult {
