@@ -145,6 +145,10 @@ where
     /// Portão determinístico de segurança composicional de trajetória aplicado
     /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
     pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    /// Referência concreta ao [`CompositionalTrajectoryGate`] padrão quando nenhum
+    /// portão customizado foi injetado, habilitando avaliação incremental `O(K·R)`
+    /// sem `snapshot()` completo de [`TrajectoryStore`].
+    pub(crate) default_compositional_gate: Option<Arc<CompositionalTrajectoryGate>>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -268,6 +272,10 @@ where
             Arc::clone(&finality_substrate),
         );
 
+        let default_compositional_gate = Arc::new(CompositionalTrajectoryGate::default());
+        let trajectory_safety_gate: Arc<dyn TrajectorySafetyGate> =
+            Arc::clone(&default_compositional_gate) as Arc<dyn TrajectorySafetyGate>;
+
         let runtime = WorkflowRuntime::new(
             Arc::clone(&safety),
             Arc::clone(&memory_orchestrator),
@@ -280,6 +288,10 @@ where
             Arc::clone(&tools),
             system_prompt.to_string(),
             workflow_config,
+        )
+        .with_default_compositional_gate(
+            Arc::clone(&default_compositional_gate),
+            Arc::clone(&trajectory_safety_gate),
         )
         .with_caution_tracker(caution_tracker.clone());
 
@@ -308,7 +320,8 @@ where
             tripwire_log,
             finality_substrate,
             caution_tracker,
-            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            trajectory_safety_gate,
+            default_compositional_gate: Some(default_compositional_gate),
         }
     }
 
@@ -335,6 +348,7 @@ where
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
         self.runtime.set_trajectory_safety_gate(Arc::clone(&gate));
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
         self
     }
 
@@ -493,6 +507,9 @@ where
         let mut total_usage = response.usage;
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
+        let mut in_flight_comp_state: Option<
+            crate::trajectory_safety::CompositionalTrajectoryState,
+        > = None;
         let mut all_tools_succeeded = true;
         let turn_tainted = false;
         let mut rounds: usize = 0;
@@ -589,20 +606,44 @@ where
 
             // Portão composicional de trajetória: inspeciona trajetória acumulada +
             // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
-            // de qualquer despacho de ferramenta (fail-closed), evitando clone completo
-            // de SessionTrajectory/Turn/Artifact.
-            let mut executed_tools = self.trajectory.executed_tool_names().await;
-            executed_tools.reserve(tool_turns.len());
-            for recorded_tool in &tool_turns {
-                let tool_name = recorded_tool.tool_name.trim();
-                if !tool_name.is_empty() {
-                    executed_tools.push(tool_name.to_string());
+            // de qualquer despacho de ferramenta (fail-closed).
+            //
+            // Quando o portão padrão `CompositionalTrajectoryGate` está ativo,
+            // avalia incrementalmente em `O(K·R)` sem clonar `SessionTrajectory`;
+            // quando um `TrajectorySafetyGate` customizado é injetado, usa o
+            // fallback leve via `executed_tool_names()` + `evaluate_tool_sequence()`.
+            let trajectory_verdict = if let Some(default_gate) = &self.default_compositional_gate {
+                let base_state = if let Some(state) = in_flight_comp_state.as_ref() {
+                    Ok(state.clone())
+                } else {
+                    self.trajectory
+                        .synced_compositional_state(default_gate)
+                        .await
+                };
+                match base_state {
+                    Ok(state) => {
+                        let (verdict, next_state) =
+                            default_gate.evaluate_candidate_batch(&state, &response.tool_calls);
+                        if !verdict.is_violation() {
+                            in_flight_comp_state = Some(next_state);
+                        }
+                        verdict
+                    }
+                    Err(historical_verdict) => historical_verdict,
                 }
-            }
+            } else {
+                let mut executed_tools = self.trajectory.executed_tool_names().await;
+                executed_tools.reserve(tool_turns.len());
+                for recorded_tool in &tool_turns {
+                    let tool_name = recorded_tool.tool_name.trim();
+                    if !tool_name.is_empty() {
+                        executed_tools.push(tool_name.to_string());
+                    }
+                }
 
-            let trajectory_verdict = self
-                .trajectory_safety_gate
-                .evaluate_tool_sequence(&executed_tools, &response.tool_calls);
+                self.trajectory_safety_gate
+                    .evaluate_tool_sequence(&executed_tools, &response.tool_calls)
+            };
             if trajectory_verdict.is_violation() {
                 let (reason, escalated_level) = match &trajectory_verdict {
                     TrajectorySafetyVerdict::BlockCompositional {
