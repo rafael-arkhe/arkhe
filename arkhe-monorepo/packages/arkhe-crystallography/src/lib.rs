@@ -16,6 +16,89 @@ pub struct AtomSite {
     pub atomic_number: f64,
 }
 
+/// Fração padrão da menor aresta da célula usada como largura gaussiana `sigma`.
+pub const DEFAULT_GAUSSIAN_WIDTH_FRACTION: f64 = 0.12;
+
+/// Número complexo em precisão dupla (`f64`) para fatores de estrutura no espaço recíproco.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Complex {
+    pub re: f64,
+    pub im: f64,
+}
+
+impl Complex {
+    /// Elemento neutro aditivo `0 + 0i`.
+    pub const fn zero() -> Self {
+        Self { re: 0.0, im: 0.0 }
+    }
+
+    /// Constrói `r * e^(i * theta)` a partir da forma polar.
+    pub fn from_polar(r: f64, theta: f64) -> Self {
+        let (sin_t, cos_t) = theta.sin_cos();
+        Self {
+            re: r * cos_t,
+            im: r * sin_t,
+        }
+    }
+
+    /// Conjugado complexo `re - i * im`.
+    pub const fn conj(self) -> Self {
+        Self {
+            re: self.re,
+            im: -self.im,
+        }
+    }
+
+    /// Soma complexa `self + other`.
+    pub const fn add(self, other: Self) -> Self {
+        Self {
+            re: self.re + other.re,
+            im: self.im + other.im,
+        }
+    }
+
+    /// Multiplicação complexa `self * other`.
+    pub const fn mul(self, other: Self) -> Self {
+        Self {
+            re: self.re * other.re - self.im * other.im,
+            im: self.re * other.im + self.im * other.re,
+        }
+    }
+
+    /// Escala por um fator real.
+    pub const fn scale(self, factor: f64) -> Self {
+        Self {
+            re: self.re * factor,
+            im: self.im * factor,
+        }
+    }
+}
+
+/// Grade 3D de fatores de estrutura `F(h, k, l)` no espaço recíproco.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StructureFactors {
+    pub nx: usize,
+    pub ny: usize,
+    pub nz: usize,
+    /// Fatores `F(h, k, l)` armazenados em ordem de bins DFT (`iz * ny * nx + iy * nx + ix`).
+    pub values: Vec<Complex>,
+}
+
+impl StructureFactors {
+    /// Retorna o fator de estrutura `F(h, k, l)` para índices de Miller com sinal.
+    pub fn get(&self, h: isize, k: isize, l: isize) -> Complex {
+        let ix = h.rem_euclid(self.nx as isize) as usize;
+        let iy = k.rem_euclid(self.ny as isize) as usize;
+        let iz = l.rem_euclid(self.nz as isize) as usize;
+        self.values[(iz * self.ny + iy) * self.nx + ix]
+    }
+
+    /// Retorna o componente DC `F(0, 0, 0)`, igual à carga eletrônica total `sum Z_j`.
+    pub fn dc_component(&self) -> Complex {
+        self.get(0, 0, 0)
+    }
+}
+
 /// Grade da célula unitária.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Cell {
@@ -25,6 +108,23 @@ pub struct Cell {
     pub nx: usize,
     pub ny: usize,
     pub nz: usize,
+}
+
+impl Cell {
+    /// Volume da célula unitária `V = a * b * c`.
+    pub fn volume(&self) -> f64 {
+        self.a * self.b * self.c
+    }
+
+    /// Volume de cada voxel da grade `dV = V / (nx * ny * nz)`.
+    pub fn voxel_volume(&self) -> f64 {
+        self.volume() / (self.nx * self.ny * self.nz) as f64
+    }
+
+    /// Largura gaussiana padrão proporcional à menor aresta da célula.
+    pub fn default_sigma(&self) -> f64 {
+        DEFAULT_GAUSSIAN_WIDTH_FRACTION * self.a.min(self.b).min(self.c)
+    }
 }
 
 /// Resultado da análise de densidade eletrônica.
@@ -69,6 +169,29 @@ pub fn compute_electron_density(sites: &[AtomSite], cell: &Cell) -> Vec<f64> {
         }
     }
     out
+}
+
+/// Calcula os fatores de estrutura `F(h, k, l)` no espaço recíproco com fator de forma gaussiano.
+pub fn compute_structure_factors(
+    _sites: &[AtomSite],
+    _cell: &Cell,
+    _sigma: f64,
+) -> StructureFactors {
+    todo!("implementar cálculo de fatores de estrutura no espaço recíproco")
+}
+
+/// Reconstrói a densidade eletrônica `rho(r)` no espaço real via IDFT 3D a partir de `F(h, k, l)`.
+pub fn reconstruct_density(_factors: &StructureFactors, _cell: &Cell) -> Vec<f64> {
+    todo!("implementar reconstrução por IDFT 3D")
+}
+
+/// Diante da grade e da célula unitária, produz um resumo estatístico e checa conservação de carga.
+pub fn analyze_density_in_cell(
+    _density: &[f64],
+    _cell: &Cell,
+    _total_electrons_expected: f64,
+) -> DensityResult {
+    todo!("implementar análise de densidade integrada no volume da célula")
 }
 
 /// Diante da grade, produz um resumo estatístico e checa consistência.
@@ -181,5 +304,85 @@ mod tests {
         let rho = compute_electron_density(&[], &cell);
         let sum: f64 = rho.iter().sum();
         assert!(sum.abs() < 1e-12);
+    }
+
+    #[test]
+    fn charge_conservation_independent_of_grid_and_cell_size() {
+        let configs = [
+            (
+                Cell {
+                    a: 1.0,
+                    b: 1.0,
+                    c: 1.0,
+                    nx: 8,
+                    ny: 8,
+                    nz: 8,
+                },
+                vec![AtomSite {
+                    x: 0.5,
+                    y: 0.5,
+                    z: 0.5,
+                    atomic_number: 8.0,
+                }],
+            ),
+            (
+                Cell {
+                    a: 4.2,
+                    b: 5.5,
+                    c: 6.8,
+                    nx: 12,
+                    ny: 16,
+                    nz: 10,
+                },
+                vec![
+                    AtomSite {
+                        x: 1.1,
+                        y: 2.3,
+                        z: 3.4,
+                        atomic_number: 6.0,
+                    },
+                    AtomSite {
+                        x: 3.0,
+                        y: 4.1,
+                        z: 1.2,
+                        atomic_number: 8.0,
+                    },
+                ],
+            ),
+            (
+                Cell {
+                    a: 10.0,
+                    b: 3.5,
+                    c: 7.25,
+                    nx: 17,
+                    ny: 13,
+                    nz: 11,
+                },
+                vec![
+                    AtomSite {
+                        x: 0.25,
+                        y: 1.75,
+                        z: 5.0,
+                        atomic_number: 14.0,
+                    },
+                    AtomSite {
+                        x: 7.5,
+                        y: 0.5,
+                        z: 2.25,
+                        atomic_number: 14.0,
+                    },
+                ],
+            ),
+        ];
+
+        for (cell, sites) in configs {
+            let expected_charge: f64 = sites.iter().map(|s| s.atomic_number).sum();
+            let rho = compute_electron_density(&sites, &cell);
+            let integrated_charge: f64 = rho.iter().sum::<f64>() * cell.voxel_volume();
+            assert!(
+                (integrated_charge - expected_charge).abs() < 1e-10,
+                "carga integrada {integrated_charge} diverge de {expected_charge} para célula {cell:?}"
+            );
+        }
     }
 }
