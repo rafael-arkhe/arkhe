@@ -45,9 +45,22 @@ impl Verifier {
         delta.is_finite() && delta.abs() <= agi_params::PERTURBATION_BUDGET
     }
 
-    /// Adiciona um novo registro ao histórico, rejeitando-o se algum invariante falhar.
-    pub fn push(&mut self, record: IterationRecord) -> Result<(), RsiError> {
-        let computed = record.compute_hash();
+    /// Valida todos os invariantes para o próximo registro sem mutar o estado
+    /// interno do `Verifier` (`O(1)` esperado em tempo).
+    pub fn validate_next(&self, record: &IterationRecord) -> Result<(), RsiError> {
+        if !self.max_score_drop.is_finite() || self.max_score_drop < 0.0 {
+            return Err(RsiError::InvalidThreshold {
+                field: "max_score_drop",
+            });
+        }
+
+        if !record.final_score.is_finite() {
+            return Err(RsiError::NonFiniteScore {
+                field: "final_score",
+            });
+        }
+
+        let computed = record.try_compute_hash()?;
         if record.hash != computed {
             return Err(RsiError::RecordHashMismatch {
                 declared: record.hash,
@@ -56,14 +69,27 @@ impl Verifier {
         }
 
         if let Some(last) = self.history.last() {
+            if record.iteration <= last.iteration {
+                return Err(RsiError::NonMonotonicIteration {
+                    previous: last.iteration,
+                    current: record.iteration,
+                });
+            }
+
             record.verify_chain(last)?;
+
+            if !last.final_score.is_finite() {
+                return Err(RsiError::NonFiniteScore {
+                    field: "previous.final_score",
+                });
+            }
 
             // Um rollback é, por definição, uma correção para uma queda de score
             // anterior — não faz sentido bloqueá-lo pelo próprio invariante que
             // ele existe para remediar.
             let is_rollback = record.checkpoint_status == CheckpointStatus::RolledBack;
             if !is_rollback
-                && score_drop_exceeds(last.final_score, record.final_score, self.max_score_drop)
+                && score_drop_exceeds(last.final_score, record.final_score, self.max_score_drop)?
             {
                 return Err(RsiError::ScoreDropExceeded {
                     drop: last.final_score - record.final_score,
@@ -78,12 +104,26 @@ impl Verifier {
         }
 
         if let Some(candidate_id) = record.candidate_id {
-            if !self.seen_candidates.insert(candidate_id) {
+            if self.seen_candidates.contains(&candidate_id) {
                 return Err(RsiError::DuplicateCandidate(candidate_id));
             }
         }
 
+        Ok(())
+    }
+
+    /// Efetiva em memória um registro previamente aprovado por [`Self::validate_next`].
+    pub(crate) fn commit_validated(&mut self, record: IterationRecord) {
+        if let Some(candidate_id) = record.candidate_id {
+            self.seen_candidates.insert(candidate_id);
+        }
         self.history.push(record);
+    }
+
+    /// Adiciona um novo registro ao histórico, rejeitando-o se algum invariante falhar.
+    pub fn push(&mut self, record: IterationRecord) -> Result<(), RsiError> {
+        self.validate_next(&record)?;
+        self.commit_validated(record);
         Ok(())
     }
 
@@ -115,9 +155,35 @@ impl Verifier {
     }
 }
 
-/// `true` se a queda de score entre iterações consecutivas ultrapassa o limite permitido.
-fn score_drop_exceeds(previous_score: f64, current_score: f64, max_drop: f64) -> bool {
-    (previous_score - current_score) > max_drop
+/// `Ok(true)` se a queda de score entre iterações consecutivas ultrapassa o limite permitido.
+/// Falha em modo *fail-closed* caso qualquer operando, o limiar ou a diferença seja não finito.
+fn score_drop_exceeds(
+    previous_score: f64,
+    current_score: f64,
+    max_drop: f64,
+) -> Result<bool, RsiError> {
+    if !max_drop.is_finite() || max_drop < 0.0 {
+        return Err(RsiError::InvalidThreshold {
+            field: "max_score_drop",
+        });
+    }
+    if !previous_score.is_finite() {
+        return Err(RsiError::NonFiniteScore {
+            field: "previous.final_score",
+        });
+    }
+    if !current_score.is_finite() {
+        return Err(RsiError::NonFiniteScore {
+            field: "final_score",
+        });
+    }
+    let drop = previous_score - current_score;
+    if !drop.is_finite() {
+        return Err(RsiError::NonFiniteScore {
+            field: "score_drop",
+        });
+    }
+    Ok(drop > max_drop)
 }
 
 #[cfg(test)]

@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 83 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 84 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
   incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 83 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 84 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -40,6 +40,7 @@ inductive ReasonCode where
   | REJECTED_HTN_INVALID_PLAN
   | REJECTED_OOD_HORIZON_VIOLATION
   | REJECTED_PLAN_HALTED
+  | REJECTED_COMPOSITIONAL_RISK
   -- Códigos do MetacognitiveGate (MG-1 a MG-7)
   | AUTHORIZED_FOR_INTEGRATION
   | REJECTED_UNAUTHORIZED_SIGNER
@@ -210,6 +211,7 @@ example : ReasonCode.REJECTED_MODEL_REFUTED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_STALE_POLICY_EPOCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_OOD_HORIZON_VIOLATION.isBlocking = true := by decide
 example : ReasonCode.REJECTED_PLAN_HALTED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_COMPOSITIONAL_RISK.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
 example : ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := by decide
