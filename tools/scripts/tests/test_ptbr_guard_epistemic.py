@@ -190,3 +190,151 @@ def test_ptbr_verbal_locution_passa_a_auditar_not_flagged_while_ptpt_gerund_is_b
 
     blocked_audit = json.loads(blocked_out.read_text(encoding="utf-8"))
     assert blocked_audit["metrics"]["lexicon"]["totalViolations"] == 7
+
+
+def test_epistemic_tau_taxonomy_finding_schema() -> None:
+    scripts_dir = str(PTBR_GUARD_SCRIPT.parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import ptbr_guard  # noqa: PLC0415
+
+    glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    canonical = list(glossary["epistemicClarity"]["canonicalTauLabels"])
+
+    finding = ptbr_guard.build_epistemic_tau_taxonomy_finding(
+        rel="arkhe-ui/src/cockpit/epistemic-tau.ts",
+        line=22,
+        symbol="EPISTEMIC_TAU_LABELS_PT_BR",
+        label="HOLD",
+        canonical_labels=canonical,
+    )
+    assert finding.rule == "epistemic-tau-taxonomy"
+    assert finding.file == "arkhe-ui/src/cockpit/epistemic-tau.ts"
+    assert finding.line == 22
+    assert (
+        finding.fingerprint
+        == "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_LABELS_PT_BR:hold"
+    )
+    assert '"HOLD"' in finding.message
+    assert "CONFIRMADO" in finding.message
+
+
+def test_epistemic_clarity_enforces_canonical_tau_labels(tmp_path: Path) -> None:
+    cockpit_dir = tmp_path / "arkhe-ui" / "src" / "cockpit"
+    cockpit_dir.mkdir(parents=True)
+    i18n_dir = tmp_path / "arkhe-ui" / "src" / "i18n"
+    i18n_dir.mkdir(parents=True)
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True)
+
+    # 1. Arquivos com taxonomia τ canônica devem passar sem violações.
+    (cockpit_dir / "rules.ts").write_text(
+        "export const TAU = Object.freeze([\n"
+        "  'CONFIRMADO',\n"
+        "  'DERIVADO',\n"
+        "  'HIPÓTESE',\n"
+        "  'REPORTADO',\n"
+        "  'NÃO ENCONTRADO',\n"
+        "] as const);\n",
+        encoding="utf-8",
+    )
+    (i18n_dir / "pt-BR.ts").write_text(
+        "export const PT_BR = {\n"
+        "  cockpit: {\n"
+        "    tau: {\n"
+        "      CONFIRMADO: 'CONFIRMADO',\n"
+        "      DERIVADO: 'DERIVADO',\n"
+        "      HIPÓTESE: 'HIPÓTESE',\n"
+        "      REPORTADO: 'REPORTADO',\n"
+        "      'NÃO ENCONTRADO': 'NÃO ENCONTRADO',\n"
+        "    },\n"
+        "    acalTau: {\n"
+        "      CONFIRMADO: 'CONFIRMADO',\n"
+        "      REPORTADO: 'REPORTADO',\n"
+        "      DERIVADO: 'DERIVADO',\n"
+        "      HIPOTESE: 'HIPÓTESE',\n"
+        "      NAO_ENCONTRADO: 'NÃO ENCONTRADO',\n"
+        "    },\n"
+        "  },\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    (reports_dir / "ood_eval_ok.json").write_text(
+        json.dumps({"tau": "DERIVADO", "summary": "Indicador funcional validado."}, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    clean_out = tmp_path / "audit-tau-clean.json"
+    clean_proc = _run_ptbr_guard(tmp_path, clean_out)
+    assert clean_proc.returncode == 0, clean_proc.stdout + clean_proc.stderr
+    clean_audit = json.loads(clean_out.read_text(encoding="utf-8"))
+    assert clean_audit["metrics"]["epistemicClarity"]["totalViolations"] == 0
+
+    # 2. Taxonomia divergente em epistemic-tau.ts e relatório JSON deve falhar com [epistemic-tau-taxonomy].
+    (cockpit_dir / "epistemic-tau.ts").write_text(
+        "export const EPISTEMIC_TAU_STATES = Object.freeze([\n"
+        "  'VERIFICADO',\n"
+        "  'HOLD',\n"
+        "  'INDETERMINATE',\n"
+        "  'NAO_DEMONSTRADO',\n"
+        "] as const);\n\n"
+        "export const EPISTEMIC_TAU_LABELS_PT_BR = Object.freeze({\n"
+        "  VERIFICADO: 'VERIFICADO',\n"
+        "  HOLD: 'HOLD',\n"
+        "  INDETERMINATE: 'INDETERMINATE',\n"
+        "  NAO_DEMONSTRADO: 'NÃO DEMONSTRADO',\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    (reports_dir / "ood_eval_bad.json").write_text(
+        json.dumps({"tau": "HOLD", "summary": "Estado divergente fora do glossário."}, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    fail_out = tmp_path / "audit-tau-fail.json"
+    fail_proc = _run_ptbr_guard(tmp_path, fail_out)
+    assert fail_proc.returncode == 1, fail_proc.stdout + fail_proc.stderr
+    assert (
+        "::error file=arkhe-ui/src/cockpit/epistemic-tau.ts,line=3::[epistemic-tau-taxonomy]"
+        in fail_proc.stdout
+    )
+    assert (
+        "::error file=arkhe-ui/src/cockpit/epistemic-tau.ts,line=10::[epistemic-tau-taxonomy]"
+        in fail_proc.stdout
+    )
+    assert (
+        "::error file=reports/ood_eval_bad.json,line=1::[epistemic-tau-taxonomy]"
+        in fail_proc.stdout
+    )
+    fail_audit = json.loads(fail_out.read_text(encoding="utf-8"))
+    assert fail_audit["metrics"]["epistemicClarity"]["totalViolations"] == 9
+    assert fail_audit["metrics"]["epistemicClarity"]["tauTaxonomyViolations"] == 9
+
+    # 3. Baseline explícito para epistemic-tau.ts permite passar enquanto bloqueia novas regressões.
+    (reports_dir / "ood_eval_bad.json").unlink()
+    baseline_path = tmp_path / ".github" / "ptbr-baseline.json"
+    update_proc = _run_ptbr_guard(
+        tmp_path,
+        tmp_path / "audit-tau-update.json",
+        "--baseline",
+        str(baseline_path),
+        "--update-baseline",
+    )
+    assert update_proc.returncode == 0, update_proc.stdout + update_proc.stderr
+
+    baselined_out = tmp_path / "audit-tau-baselined.json"
+    baselined_proc = _run_ptbr_guard(
+        tmp_path,
+        baselined_out,
+        "--baseline",
+        str(baseline_path),
+        "--fail-on-stale-baseline",
+        "true",
+    )
+    assert baselined_proc.returncode == 0, baselined_proc.stdout + baselined_proc.stderr
+    baselined_audit = json.loads(baselined_out.read_text(encoding="utf-8"))
+    assert baselined_audit["summary"]["baselinedFindings"] == 8
+    assert baselined_audit["summary"]["newRegressions"] == 0
+
