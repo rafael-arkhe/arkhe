@@ -1195,13 +1195,11 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             })?;
 
         let prepared = {
-            let rounds = self
+            let mut rounds = self
                 .prepared_rounds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            rounds
-                .get(&(cert.round, intent_digest, proposal_digest))
-                .cloned()
+            rounds.remove(&(cert.round, intent_digest, proposal_digest))
         };
         let Some(prepared_vote) = prepared else {
             return Err(Status::failed_precondition(
