@@ -6125,6 +6125,10 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
             keys.is_empty(),
             "sessão {session}: working memory unificada não pode admitir chaves sem recibo aprovado"
         );
+        assert!(
+            orchestrator.active_working_entries(10).await.is_empty(),
+            "sessão {session}: working memory não pode ser persistida sem recibo válido do ActionGate"
+        );
     }
 }
 
