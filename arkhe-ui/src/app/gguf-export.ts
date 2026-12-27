@@ -93,21 +93,37 @@ export function buildGgufExportFilename(modelPath: string, suffix: string, ext: 
   return `${stem || 'arkhe-gguf'}-${suffix}.${ext}`;
 }
 
+function resolveGgufExportEpistemicState(
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null,
+): GgufEpistemicState {
+  if (attestationReport) {
+    return attestationReport.ok
+      ? { tau: 'CONFIRMADO', degraded: false }
+      : { tau: 'NÃO ENCONTRADO', degraded: true };
+  }
+  if (inspection.header.ok) {
+    return {
+      tau: 'REPORTADO',
+      degraded: Boolean(inspection.metadata_error),
+    };
+  }
+  return { tau: 'NÃO ENCONTRADO', degraded: true };
+}
+
 /** Serializa o relatório completo de inspeção e atestação GGUF em JSON indentado. */
 export function formatGgufJson(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
 ): string {
-  return JSON.stringify(
-    {
-      schema: 'arkhe.gguf.verification.v1',
-      ok: attestationReport ? attestationReport.ok : inspection.header.ok,
-      inspection,
-      attestation_report: attestationReport,
-    },
-    null,
-    2,
-  );
+  const payload: GgufJsonReport = {
+    schema: 'arkhe.gguf.verification.v1',
+    ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+    epistemic_state: resolveGgufExportEpistemicState(inspection, attestationReport),
+    inspection,
+    attestation_report: attestationReport,
+  };
+  return JSON.stringify(payload, null, 2);
 }
 
 /**
