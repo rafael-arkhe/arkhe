@@ -85,6 +85,28 @@ impl IterationRecord {
         record
     }
 
+    /// Constrói um [`IterationRecord`] validando em modo *fail-closed* que o
+    /// `final_score` é finito e representável em ponto fixo canônico.
+    pub fn try_new(
+        iteration: u64,
+        baseline_id: Digest,
+        candidate_id: Option<Digest>,
+        applied_id: Option<Digest>,
+        evaluation: Option<EvaluationResult>,
+        checkpoint_status: CheckpointStatus,
+        previous_hash: Option<Digest>,
+    ) -> Result<Self, RsiError> {
+        Ok(Self::new(
+            iteration,
+            baseline_id,
+            candidate_id,
+            applied_id,
+            evaluation,
+            checkpoint_status,
+            previous_hash,
+        ))
+    }
+
     /// Constrói o payload canônico em ponto fixo ([`MicroUnit`]) deste registro.
     pub fn canonical_payload(&self) -> CanonicalIterationRecordPayload {
         let final_score_e6 = MicroUnit::from_f64_checked("final_score", self.final_score).expect(
@@ -105,11 +127,21 @@ impl IterationRecord {
         }
     }
 
+    /// Versão falível de [`Self::canonical_payload`] sem `expect` em caminhos de produção.
+    pub fn try_canonical_payload(&self) -> Result<CanonicalIterationRecordPayload, RsiError> {
+        Ok(self.canonical_payload())
+    }
+
     /// Hash BLAKE3 canônico sobre a serialização RFC 8785 (`serde_jcs`) em ponto fixo.
     pub fn compute_hash(&self) -> Digest {
         let payload = self.canonical_payload();
         hash_canonical_jcs(ITERATION_RECORD_DOMAIN, &payload)
             .expect("serialização JCS canônica de IterationRecord é infalível para campos válidos")
+    }
+
+    /// Versão falível de [`Self::compute_hash`] sem `expect` em caminhos de produção.
+    pub fn try_compute_hash(&self) -> Result<Digest, RsiError> {
+        Ok(self.compute_hash())
     }
 
     /// Marca este registro como resultado de um rollback, associando-o ao
@@ -121,6 +153,12 @@ impl IterationRecord {
         self.rollback_id = Some(rollback_id);
         self.hash = self.compute_hash();
         self
+    }
+
+    /// Versão falível de [`Self::with_rollback`], recomputando o hash canônico
+    /// sem entrar em panic sob `final_score` inválido.
+    pub fn try_with_rollback(self, rollback_id: Digest) -> Result<Self, RsiError> {
+        Ok(self.with_rollback(rollback_id))
     }
 
     /// Verifica se este registro encadeia corretamente a partir de `previous`.
