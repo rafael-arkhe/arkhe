@@ -29,8 +29,6 @@ except Exception:
 from extract_ixpe_stokes import extract_stokes
 from magthomscatt_wrapper import fit_m1
 
-DEFAULT_RNG = np.random.default_rng(260115452)
-
 
 def null_pd_samples(
     rng, sigma_q: float, sigma_u: float, stokes_i: float, mu_eff: float, n: int
@@ -83,26 +81,30 @@ def run_null_test(
         comm = MPI.COMM_WORLD
         rank = comm.Get_rank()
         size = comm.Get_size()
-        local = null_pd_samples(DEFAULT_RNG, sQ, sU, stokes_i, mu_eff, n_sims // size)
-        all_samples = None
-        if rank == 0:
-            all_samples = np.concatenate(comm.gather(local, root=0))
+        rank_seeds = np.random.SeedSequence(seed).spawn(size)
+        rng = np.random.default_rng(rank_seeds[rank])
+        local = null_pd_samples(rng, sQ, sU, stokes_i, mu_eff, n_sims // size)
+        gathered = comm.gather(local, root=0)
+        all_samples = np.concatenate(gathered) if rank == 0 else None
     else:
         import multiprocessing as mp
 
         n_cpu = min(16, max(1, (os.cpu_count() or 1) - 1), n_sims)
-        chunk = int(np.ceil(n_sims / n_cpu))
-        tasks = [
-            (int(DEFAULT_RNG.integers(0, 2**31)), chunk, sQ, sU, stokes_i, mu_eff)
-            for _ in range(n_cpu)
-        ]
-        with mp.Pool(n_cpu) as pool:
-            parts = pool.map(_worker_impl, tasks)
-        all_samples = np.concatenate(parts)[:n_sims]
+        if n_cpu == 1:
+            rng = np.random.default_rng(seed)
+            all_samples = null_pd_samples(rng, sQ, sU, stokes_i, mu_eff, n_sims)
+        else:
+            chunk = int(np.ceil(n_sims / n_cpu))
+            child_seeds = np.random.SeedSequence(seed).spawn(n_cpu)
+            tasks = [(child_seed, chunk, sQ, sU, stokes_i, mu_eff) for child_seed in child_seeds]
+            with mp.Pool(n_cpu) as pool:
+                parts = pool.map(_worker_impl, tasks)
+            all_samples = np.concatenate(parts)[:n_sims]
 
-    p_value = float(np.mean(all_samples >= observed_pd))
+    p_value = float((int(np.sum(all_samples >= observed_pd)) + 1) / (len(all_samples) + 1))
+    mu_null = float(np.mean(all_samples))
     sigma = float(np.std(all_samples, ddof=1)) if len(all_samples) > 1 else 0.0
-    z_score = float((observed_pd - 0.0) / sigma) if sigma > 0 else float("inf")
+    z_score = float((observed_pd - mu_null) / sigma) if sigma > 0 else float("inf")
 
     # compare against the analytic M1 model for the binned profile
     prof = energy_binned_pd(data_dir)
@@ -116,6 +118,7 @@ def run_null_test(
             "n_sims": int(len(all_samples)),
             "p_value": p_value,
             "z_score": z_score,
+            "mean_null": mu_null,
             "sigma_null": float(sigma),
             "sigma_Q": float(sQ),
             "sigma_U": float(sU),
