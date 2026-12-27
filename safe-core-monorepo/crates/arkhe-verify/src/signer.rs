@@ -24,13 +24,82 @@ use arkhe_verify_wasm::pqc::ML_DSA_CONTEXT;
 use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Rótulo PEM canônico para chaves privadas ML-DSA-65 do Arkhe.
 pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
 pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
+
+/// Tamanho máximo (em bytes) aceito ao carregar uma chave privada ML-DSA-65 do disco.
+pub const MAX_SIGNING_KEY_FILE_BYTES: usize = 64 * 1024;
+
+/// Lê um arquivo de chave privada com verificação estrita de custódia e teto de leitura:
+/// - exige arquivo regular;
+/// - exige permissões não mais amplas que `0o600` em Unix (`mode & 0o177 == 0`);
+/// - limita a leitura via `File::open` + `.take(max_bytes + 1)` em buffer zeroizado.
+#[allow(dead_code)]
+pub(crate) fn read_secret_file_strict(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Zeroizing<Vec<u8>>, VerifyError> {
+    use std::io::Read;
+
+    let file = fs::File::open(path).map_err(|e| {
+        VerifyError::InvalidOvb(format!(
+            "não foi possível abrir a chave privada em '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let meta = file.metadata().map_err(|e| {
+        VerifyError::InvalidOvb(format!(
+            "não foi possível inspecionar a chave privada em '{}': {e}",
+            path.display()
+        ))
+    })?;
+    if !meta.is_file() {
+        return Err(VerifyError::InvalidOvb(format!(
+            "caminho de chave privada '{}' não é um arquivo regular",
+            path.display()
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o177) != 0 {
+            return Err(VerifyError::InvalidOvb(format!(
+                "arquivo de chave privada '{}' possui permissões {:04o} mais amplas que 0600",
+                path.display(),
+                mode
+            )));
+        }
+    }
+
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut raw = Zeroizing::new(Vec::new());
+    file.take(limit).read_to_end(&mut raw).map_err(|e| {
+        VerifyError::InvalidOvb(format!(
+            "não foi possível ler a chave em '{}': {e}",
+            path.display()
+        ))
+    })?;
+    if raw.len() > max_bytes {
+        return Err(VerifyError::InvalidOvb(format!(
+            "arquivo de chave privada '{}' excede o limite máximo de {max_bytes} bytes",
+            path.display()
+        )));
+    }
+    if raw.is_empty() {
+        return Err(VerifyError::InvalidOvb(format!(
+            "arquivo de chave privada '{}' está vazio",
+            path.display()
+        )));
+    }
+    Ok(raw)
+}
 
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///
@@ -607,5 +676,63 @@ mod tests {
             let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "overwritten private key must keep mode 0600");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_from_file_rejects_permissive_0644_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let signer = LocalMlDsa65Signer::generate().expect("keygen");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("permissive.key");
+        let pub_path = dir.path().join("permissive.pub");
+
+        signer
+            .save_keypair_files(&key_path, &pub_path, false)
+            .expect("save keypair");
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644 on key");
+
+        let err = match LocalMlDsa65Signer::load_from_file(&key_path) {
+            Err(err) => err,
+            Ok(_) => panic!("chave privada ML-DSA-65 com modo 0644 deve ser rejeitada"),
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("0600") && msg.contains("0644"),
+            "mensagem de erro deve apontar permissão 0644 > 0600, obtido: {msg}"
+        );
+    }
+
+    #[test]
+    fn load_from_file_rejects_oversized_key_file() {
+        let signer = LocalMlDsa65Signer::generate().expect("keygen");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("oversized.key");
+        let padded_pem = format!(
+            "{}{}",
+            " ".repeat(MAX_SIGNING_KEY_FILE_BYTES + 64),
+            signer.to_pem()
+        );
+        fs::write(&key_path, padded_pem).expect("write oversized padded pem");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))
+                .expect("chmod 0600 on oversized key");
+        }
+
+        let err = match LocalMlDsa65Signer::load_from_file(&key_path) {
+            Err(err) => err,
+            Ok(_) => {
+                panic!("arquivo de chave acima de MAX_SIGNING_KEY_FILE_BYTES deve ser rejeitado")
+            }
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("limite máximo"),
+            "mensagem de erro deve indicar limite máximo excedido, obtido: {msg}"
+        );
     }
 }

@@ -79,7 +79,7 @@
 use std::borrow::Cow;
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
@@ -368,6 +368,26 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
         return Ok(ExitCode::from(EXIT_GATES));
     }
     Ok(ExitCode::from(EXIT_OK))
+}
+
+/// Lê até `max_bytes` de `path` como UTF-8 via `File::open` + `.take(max_bytes + 1)`,
+/// falhando fechado se o arquivo exceder o teto configurado.
+#[allow(dead_code)]
+fn read_to_string_bounded(path: &Path, max_bytes: usize, label: &str) -> io::Result<String> {
+    let file = fs::File::open(path)?;
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{label} '{}' excede o limite máximo de {max_bytes} bytes",
+                path.display()
+            ),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// Lê até [`HEADER_LEN`] bytes do arquivo e interpreta o cabeçalho com

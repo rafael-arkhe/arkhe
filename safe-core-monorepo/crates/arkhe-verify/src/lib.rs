@@ -142,8 +142,15 @@ pub use sanitize::{
     Rejection, SanitizeLimits, SanitizeReport,
 };
 pub use sarif::{build_sarif_report, SarifBundleOutcome, SARIF_SCHEMA_URI, SARIF_VERSION};
+/// Tamanho máximo (em bytes) aceito ao ler um arquivo JSON de trust root no CLI `arkhe-verify`.
+pub const MAX_TRUST_ROOT_FILE_BYTES: usize = 1024 * 1024;
+
+/// Tamanho máximo (em bytes) aceito ao ler um arquivo JSON de manifesto/atestação no CLI `arkhe-verify`.
+pub const MAX_MANIFEST_FILE_BYTES: usize = 4 * 1024 * 1024;
+
 pub use signer::{
-    ExternalOvbSigner, LocalMlDsa65Signer, OvbSigner, ML_DSA_65_PEM_LABEL, ML_DSA_65_SK_LEN,
+    ExternalOvbSigner, LocalMlDsa65Signer, OvbSigner, MAX_SIGNING_KEY_FILE_BYTES,
+    ML_DSA_65_PEM_LABEL, ML_DSA_65_SK_LEN,
 };
 
 /// Discriminador de suíte criptográfica (`v1-classic` / `v2-pqc`), do core.

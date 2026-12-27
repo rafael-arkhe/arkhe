@@ -15,9 +15,15 @@ use zeroize::Zeroizing;
 /// Tamanho máximo (em bytes) aceito ao carregar um arquivo de segredo/chave em [`load_secret_bytes_strict`].
 pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
 
+/// Tamanho máximo (em bytes) aceito ao carregar cadeias de certificados PEM ou bundles de CA.
+pub const MAX_PEM_CERT_BUNDLE_BYTES: usize = 256 * 1024;
+
+/// Tamanho máximo (em bytes) aceito ao carregar arquivos JSON de configuração e atestação em disco.
+pub const MAX_CONFIG_JSON_BYTES: usize = 1024 * 1024;
+
 /// Lê até `max_bytes` de `path` via `File::open` + `.take(max_bytes + 1)`,
 /// falhando fechado (`Rejected`) se o arquivo exceder o limite configurado.
-pub(crate) fn read_file_bounded(
+pub fn read_file_bounded(
     path: &Path,
     max_bytes: usize,
     label: &str,
