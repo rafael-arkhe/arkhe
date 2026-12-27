@@ -73,7 +73,11 @@ def test_cathedral_breath(hc):
 def test_theosis_conservation(hc):
     t, q, p = hc.integrate(1.0, 0.5, (0, 20), 1000)
     err = hc.theosis_conservation(q, p)
-    assert err < 0.5
+    assert 0.0 <= err < 1e-5
+
+    decay = np.linspace(1.0, 0.0, len(q))
+    dissipative_err = hc.theosis_conservation(q * decay, p * decay)
+    assert dissipative_err > 0.5
 
 
 def test_hamilton_equations(hc):
