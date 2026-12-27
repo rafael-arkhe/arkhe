@@ -29,16 +29,16 @@ interface IDedicatedDomainAllocation {
 }
 
 /// @title DedicatedDomainAllocation — per-domain budgets managed by stewards.
-/// @notice Fixes the original bug where `fundDomain` accepted ETH but never
-///         forwarded it to the pool (so allocations reverted). Here funding
-///         forwards into the pool, and each steward can spend only up to their
-///         own domain's funded budget — even though all domains share one pool.
-contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
+/// @notice Holds unallocated domain ETH in isolated custody inside this contract
+///         (protected from `AlloPool.sweepAvailable`) and forwards ETH to the pool
+///         just-in-time during `allocateToRecipient`. Admin may reclaim unspent
+///         budget from deactivated domains via `reclaimDomainBudget`.
+contract DedicatedDomainAllocation is IDedicatedDomainAllocation, AccessControl, ReentrancyGuard {
     IAlloPool public immutable pool;
 
     struct Domain {
         address steward;
-        uint256 budget; // total ETH funded to this domain
+        uint256 budget; // total ETH funded to this domain (minus reclaimed)
         uint256 spent; // ETH already allocated out
         bool active;
     }
@@ -46,11 +46,6 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
     mapping(bytes32 => Domain) public domains;
     mapping(bytes32 => mapping(address => bool)) public approved;
     bytes32[] public domainIds;
-
-    event DomainCreated(bytes32 indexed id, address indexed steward);
-    event DomainFunded(bytes32 indexed id, address indexed from, uint256 amount);
-    event RecipientApproved(bytes32 indexed id, address indexed recipient);
-    event Allocated(bytes32 indexed id, address indexed recipient, uint256 amount);
 
     constructor(address _pool) {
         pool = IAlloPool(_pool);
@@ -70,13 +65,12 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
         emit DomainCreated(id, steward);
     }
 
-    /// @notice Fund a domain; ETH is forwarded into the pool so allocations are backed.
+    /// @notice Fund a domain; ETH is retained in isolated custody and forwarded to the pool JIT on allocation.
     function fundDomain(bytes32 id) external payable {
         Domain storage d = domains[id];
         require(d.active, "inactive");
         require(msg.value > 0, "zero");
         d.budget += msg.value;
-        pool.deposit{value: msg.value}();
         emit DomainFunded(id, msg.sender, msg.value);
     }
 
@@ -86,7 +80,7 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
         emit RecipientApproved(id, recipient);
     }
 
-    /// @notice Allocate from a domain's budget to an approved recipient, then pay.
+    /// @notice Allocate from a domain's budget to an approved recipient, forwarding ETH to the pool JIT, then pay.
     function allocateToRecipient(bytes32 id, address recipient, uint256 amount) external onlySteward(id) nonReentrant {
         Domain storage d = domains[id];
         require(d.active, "inactive");
@@ -95,6 +89,7 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
         require(d.spent + amount <= d.budget, "over budget"); // per-domain cap
 
         d.spent += amount;
+        pool.deposit{value: amount}();
         pool.allocate(recipient, amount);
         pool.distribute(recipient, amount);
         emit Allocated(id, recipient, amount);
@@ -102,6 +97,26 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
 
     function setActive(bytes32 id, bool active) external onlyRole(DEFAULT_ADMIN_ROLE) {
         domains[id].active = active;
+    }
+
+    /// @notice Reclaim unspent ETH from a deactivated domain back to `to` (CEI + nonReentrant).
+    function reclaimDomainBudget(bytes32 id, address to, uint256 amount)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+        nonReentrant
+    {
+        Domain storage d = domains[id];
+        require(d.steward != address(0), "unknown domain");
+        require(!d.active, "domain active");
+        require(to != address(0), "recipient");
+        require(amount > 0, "amount");
+        uint256 unspent = d.budget - d.spent;
+        require(amount <= unspent, "over unspent");
+
+        d.budget -= amount;
+        (bool ok,) = payable(to).call{value: amount}("");
+        require(ok, "xfer");
+        emit DomainBudgetReclaimed(id, to, amount);
     }
 
     function budgetOf(bytes32 id) external view returns (uint256 budget, uint256 spent) {
