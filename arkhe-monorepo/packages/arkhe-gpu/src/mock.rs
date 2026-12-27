@@ -107,13 +107,16 @@ impl GpuBackend for MockGpuBackend {
     }
 
     fn allocate(&mut self, shape: Shape) -> Result<TensorId, BackendError> {
+        let numel = shape.checked_numel().ok_or_else(|| {
+            BackendError::Runtime("overflow no número de elementos da forma".to_string())
+        })?;
         let id = {
             let mut next = self.next_id.lock().expect("lock de next_id");
             let id = *next;
             *next += 1;
             id
         };
-        let data = vec![0.0; shape.numel()];
+        let data = vec![0.0; numel];
         self.tensors().insert(id, data);
         Ok(TensorId(id))
     }
@@ -127,7 +130,7 @@ impl GpuBackend for MockGpuBackend {
         self.metrics.observe_launch();
         // Execução concreta do mock: preenche o tensor com o total de threads
         // da grelha (valor determinístico derivado do plano — prova de vida).
-        let total = (plan.threads_per_block * plan.grid) as f64;
+        let total = plan.threads_per_block.saturating_mul(plan.grid) as f64;
 
         let failed = {
             let mut flag = self.fail_next_launch.lock().expect("lock de fail_next");

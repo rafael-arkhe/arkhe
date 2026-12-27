@@ -34,16 +34,25 @@ impl Shape {
         &self.dims
     }
 
-    /// N.º total de elementos (`∏ dims`); `0` para forma vazia ou overflow.
+    /// N.º total de elementos (`∏ dims`) com detecção de overflow; retorna
+    /// `Some(0)` para forma vazia e `None` em caso de overflow.
     #[must_use]
-    pub fn numel(&self) -> usize {
+    pub fn checked_numel(&self) -> Option<usize> {
         if self.dims.is_empty() {
-            return 0;
+            return Some(0);
         }
         self.dims
             .iter()
             .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-            .unwrap_or(0)
+    }
+
+    /// N.º total de elementos (`∏ dims`); `0` para forma vazia ou overflow.
+    ///
+    /// Use [`Shape::checked_numel`] para distinguir forma vazia (`Some(0)`)
+    /// de overflow (`None`).
+    #[must_use]
+    pub fn numel(&self) -> usize {
+        self.checked_numel().unwrap_or(0)
     }
 }
 
@@ -55,7 +64,12 @@ mod tests {
     fn shape_numel_and_ids() {
         let s = Shape::new(vec![2, 4, 8]);
         assert_eq!(s.numel(), 64);
+        assert_eq!(s.checked_numel(), Some(64));
         assert_eq!(Shape::new(vec![1024]).numel(), 1024);
+        assert_eq!(Shape::new(vec![]).numel(), 0);
+        assert_eq!(Shape::new(vec![]).checked_numel(), Some(0));
+        assert_eq!(Shape::new(vec![0, usize::MAX]).checked_numel(), Some(0));
+        assert_eq!(Shape::new(vec![usize::MAX, 2]).checked_numel(), None);
         assert_eq!(TensorId(7).raw(), 7);
         assert_eq!(TensorId(7), TensorId(7));
         assert_ne!(TensorId(7), TensorId(8));
