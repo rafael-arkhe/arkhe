@@ -3,11 +3,12 @@
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
     validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
-    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
-    QuarantineAck, PROTOCOL_VERSION,
+    CorrelatedAuditRecord, CrossValidationAttestation, FederationQuarantineService,
+    NetworkQuarantineOrder, OodHoldState, QuarantineAck, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -26,6 +27,346 @@ pub const AUDIT_SINK_OVERLOADED_CODE: &str = "AUDIT_SINK_OVERLOADED";
 
 /// Variável de ambiente que define o caminho do arquivo de estado persistente da quarentena L10.
 pub const ARKHE_QUARANTINE_STATE_PATH: &str = "ARKHE_QUARANTINE_STATE_PATH";
+
+const QUARANTINE_STATE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedWorkloadIdentityBinding {
+    workload_id: String,
+    binary_sha256_hex: String,
+    trusted_base_manifest_digest_hex: String,
+    compiler_version: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedCrossValidationAttestation {
+    protocol_version: String,
+    hub_id: String,
+    region_id: String,
+    subject_digest_hex: String,
+    approved: bool,
+    verdict_code: i32,
+    attested_at_unix: i64,
+    canonical_digest_hex: String,
+    signer_public_key_hex: String,
+    signature_hex: String,
+    workload_identity: Option<PersistedWorkloadIdentityBinding>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedQuarantineOrder {
+    schema_version: u32,
+    protocol_version: String,
+    order_id: String,
+    issuer_hub_id: String,
+    region_id: String,
+    reason: String,
+    coherence_score_e6: u64,
+    threshold_e6: u64,
+    issued_at_unix: i64,
+    expires_at_unix: i64,
+    attestations: Vec<PersistedCrossValidationAttestation>,
+    canonical_digest_hex: String,
+    signer_public_key_hex: String,
+    signature_hex: String,
+    ood_hold_state: i32,
+}
+
+fn decode_hex_field(field: &str, value: &str) -> Result<Vec<u8>, String> {
+    hex::decode(value).map_err(|e| {
+        format!("FAIL_CLOSED: invalid hex field '{field}' in persisted quarantine state: {e}")
+    })
+}
+
+impl PersistedQuarantineOrder {
+    fn from_order(order: &NetworkQuarantineOrder) -> Self {
+        let attestations = order
+            .attestations
+            .iter()
+            .map(|att| PersistedCrossValidationAttestation {
+                protocol_version: att.protocol_version.clone(),
+                hub_id: att.hub_id.clone(),
+                region_id: att.region_id.clone(),
+                subject_digest_hex: hex::encode(&att.subject_digest),
+                approved: att.approved,
+                verdict_code: att.verdict_code,
+                attested_at_unix: att.attested_at_unix,
+                canonical_digest_hex: hex::encode(&att.canonical_digest),
+                signer_public_key_hex: hex::encode(&att.signer_public_key),
+                signature_hex: hex::encode(&att.signature),
+                workload_identity: att.workload_identity.as_ref().map(|w| {
+                    PersistedWorkloadIdentityBinding {
+                        workload_id: w.workload_id.clone(),
+                        binary_sha256_hex: hex::encode(&w.binary_sha256),
+                        trusted_base_manifest_digest_hex: hex::encode(
+                            &w.trusted_base_manifest_digest,
+                        ),
+                        compiler_version: w.compiler_version.clone(),
+                    }
+                }),
+            })
+            .collect();
+
+        Self {
+            schema_version: QUARANTINE_STATE_SCHEMA_VERSION,
+            protocol_version: order.protocol_version.clone(),
+            order_id: order.order_id.clone(),
+            issuer_hub_id: order.issuer_hub_id.clone(),
+            region_id: order.region_id.clone(),
+            reason: order.reason.clone(),
+            coherence_score_e6: order.coherence_score_e6,
+            threshold_e6: order.threshold_e6,
+            issued_at_unix: order.issued_at_unix,
+            expires_at_unix: order.expires_at_unix,
+            attestations,
+            canonical_digest_hex: hex::encode(&order.canonical_digest),
+            signer_public_key_hex: hex::encode(&order.signer_public_key),
+            signature_hex: hex::encode(&order.signature),
+            ood_hold_state: order.ood_hold_state,
+        }
+    }
+
+    fn into_order(self) -> Result<NetworkQuarantineOrder, String> {
+        if self.schema_version != QUARANTINE_STATE_SCHEMA_VERSION {
+            return Err(format!(
+                "FAIL_CLOSED: unsupported quarantine state schema_version {} (expected {})",
+                self.schema_version, QUARANTINE_STATE_SCHEMA_VERSION
+            ));
+        }
+
+        let mut attestations = Vec::with_capacity(self.attestations.len());
+        for att in self.attestations {
+            let workload_identity = match att.workload_identity {
+                Some(w) => Some(WorkloadIdentityBinding {
+                    workload_id: w.workload_id,
+                    binary_sha256: decode_hex_field("binary_sha256_hex", &w.binary_sha256_hex)?,
+                    trusted_base_manifest_digest: decode_hex_field(
+                        "trusted_base_manifest_digest_hex",
+                        &w.trusted_base_manifest_digest_hex,
+                    )?,
+                    compiler_version: w.compiler_version,
+                }),
+                None => None,
+            };
+            attestations.push(CrossValidationAttestation {
+                protocol_version: att.protocol_version,
+                hub_id: att.hub_id,
+                region_id: att.region_id,
+                subject_digest: decode_hex_field("subject_digest_hex", &att.subject_digest_hex)?,
+                approved: att.approved,
+                verdict_code: att.verdict_code,
+                attested_at_unix: att.attested_at_unix,
+                canonical_digest: decode_hex_field(
+                    "canonical_digest_hex",
+                    &att.canonical_digest_hex,
+                )?,
+                signer_public_key: decode_hex_field(
+                    "signer_public_key_hex",
+                    &att.signer_public_key_hex,
+                )?,
+                signature: decode_hex_field("signature_hex", &att.signature_hex)?,
+                workload_identity,
+            });
+        }
+
+        Ok(NetworkQuarantineOrder {
+            protocol_version: self.protocol_version,
+            order_id: self.order_id,
+            issuer_hub_id: self.issuer_hub_id,
+            region_id: self.region_id,
+            reason: self.reason,
+            coherence_score_e6: self.coherence_score_e6,
+            threshold_e6: self.threshold_e6,
+            issued_at_unix: self.issued_at_unix,
+            expires_at_unix: self.expires_at_unix,
+            attestations,
+            canonical_digest: decode_hex_field("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex_field(
+                "signer_public_key_hex",
+                &self.signer_public_key_hex,
+            )?,
+            signature: decode_hex_field("signature_hex", &self.signature_hex)?,
+            ood_hold_state: self.ood_hold_state,
+        })
+    }
+}
+
+fn persist_order_atomically(path: &Path, order: &NetworkQuarantineOrder) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if parent != Path::new(".") {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to create quarantine state directory '{}': {e}",
+                parent.display()
+            )
+        })?;
+    }
+
+    let persisted = PersistedQuarantineOrder::from_order(order);
+    let payload = serde_json::to_vec(&persisted).map_err(|e| {
+        format!("FAIL_CLOSED: failed to serialize NetworkQuarantineOrder for persistence: {e}")
+    })?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("quarantine_state");
+    let tmp_path = parent.join(format!(
+        ".{file_name}.{}-{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+
+    let write_res = (|| -> Result<(), String> {
+        let mut tmp_file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp_path)
+            .map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: failed to open temp quarantine state file '{}': {e}",
+                    tmp_path.display()
+                )
+            })?;
+        tmp_file.write_all(&payload).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to write temp quarantine state file '{}': {e}",
+                tmp_path.display()
+            )
+        })?;
+        tmp_file.sync_all().map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to fsync temp quarantine state file '{}': {e}",
+                tmp_path.display()
+            )
+        })?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "FAIL_CLOSED: failed to atomically rename quarantine state '{}' -> '{}': {e}",
+            tmp_path.display(),
+            path.display()
+        ));
+    }
+
+    let dir = File::open(parent).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: failed to open quarantine state parent directory '{}' for fsync: {e}",
+            parent.display()
+        )
+    })?;
+    dir.sync_all().map_err(|e| {
+        format!(
+            "FAIL_CLOSED: failed to fsync quarantine state parent directory '{}': {e}",
+            parent.display()
+        )
+    })?;
+
+    Ok(())
+}
+
+fn load_persisted_order(
+    path: &Path,
+    trusted_quarantine_keys: &[VerifyingKey],
+    now_unix: i64,
+) -> Result<Option<NetworkQuarantineOrder>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let content = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: failed to read persisted quarantine state '{}': {e}",
+            path.display()
+        )
+    })?;
+    let persisted: PersistedQuarantineOrder = serde_json::from_str(&content).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: corrupted or invalid persisted quarantine state '{}': {e}",
+            path.display()
+        )
+    })?;
+    let order = persisted.into_order()?;
+
+    ensure_protocol_version(&order.protocol_version).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: persisted quarantine state '{}' has invalid protocol_version: {e}",
+            path.display()
+        )
+    })?;
+    verify_quarantine_order_any_trusted(&order, trusted_quarantine_keys).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: persisted quarantine state '{}' failed Ed25519 verification: {e}",
+            path.display()
+        )
+    })?;
+
+    if order.expires_at_unix <= order.issued_at_unix {
+        return Err(format!(
+            "FAIL_CLOSED: persisted quarantine state '{}' has invalid window (expires_at_unix={} <= issued_at_unix={})",
+            path.display(),
+            order.expires_at_unix,
+            order.issued_at_unix
+        ));
+    }
+
+    if order.expires_at_unix <= now_unix {
+        return Ok(None);
+    }
+
+    Ok(Some(order))
+}
+
+#[allow(clippy::result_large_err)]
+fn validate_order_temporal_and_monotonic(
+    incoming: &NetworkQuarantineOrder,
+    current: Option<&NetworkQuarantineOrder>,
+    now_unix: i64,
+) -> Result<(), Status> {
+    if incoming.expires_at_unix <= incoming.issued_at_unix {
+        return Err(Status::failed_precondition(format!(
+            "FAIL_CLOSED: INVALID_QUARANTINE_WINDOW: expires_at_unix ({}) must be greater than issued_at_unix ({})",
+            incoming.expires_at_unix, incoming.issued_at_unix
+        )));
+    }
+    if incoming.expires_at_unix <= now_unix {
+        return Err(Status::failed_precondition(format!(
+            "FAIL_CLOSED: EXPIRED_QUARANTINE_ORDER: expires_at_unix ({}) <= now_unix ({})",
+            incoming.expires_at_unix, now_unix
+        )));
+    }
+    if let Some(active) = current {
+        let is_downgrade = incoming.issued_at_unix < active.issued_at_unix
+            || (incoming.issued_at_unix == active.issued_at_unix
+                && incoming.expires_at_unix < active.expires_at_unix);
+        if is_downgrade {
+            return Err(Status::failed_precondition(format!(
+                "FAIL_CLOSED: STALE_QUARANTINE_ORDER: incoming (issued_at_unix={}, expires_at_unix={}) cannot downgrade active order '{}' (issued_at_unix={}, expires_at_unix={})",
+                incoming.issued_at_unix,
+                incoming.expires_at_unix,
+                active.order_id,
+                active.issued_at_unix,
+                active.expires_at_unix
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Configuração de fila finita para o actor assíncrono de escrita de auditoria correlacionada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,6 +794,8 @@ pub struct L10QuarantineState {
     pub(crate) signing_key: SigningKey,
     pub(crate) trusted_quarantine_keys: Vec<VerifyingKey>,
     pub(crate) active_order: RwLock<Option<NetworkQuarantineOrder>>,
+    pub(crate) state_path: Option<PathBuf>,
+    pub(crate) persist_lock: tokio::sync::Mutex<()>,
     pub(crate) audit_writer: Option<AsyncAuditWriterHandle>,
     pub(crate) max_in_flight_audits: usize,
 }
@@ -477,6 +820,8 @@ impl L10QuarantineState {
             signing_key,
             trusted_quarantine_keys,
             active_order: RwLock::new(None),
+            state_path: None,
+            persist_lock: tokio::sync::Mutex::new(()),
             audit_writer: None,
             max_in_flight_audits: DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY,
         })
@@ -487,7 +832,17 @@ impl L10QuarantineState {
     /// Se o arquivo já existir no boot, decodifica o envelope fechado, revalida `protocol_version`,
     /// invariantes temporais e assinatura Ed25519 contra `trusted_quarantine_keys`, falhando fechado
     /// (`Err("FAIL_CLOSED: ...")`) em caso de corrupção ou assinatura inválida.
-    pub fn with_state_path(self, _path: PathBuf) -> Result<Self, String> {
+    pub fn with_state_path(mut self, path: PathBuf) -> Result<Self, String> {
+        let loaded =
+            load_persisted_order(&path, &self.trusted_quarantine_keys, Utc::now().timestamp())?;
+        if let Some(order) = loaded {
+            let mut guard = self
+                .active_order
+                .write()
+                .map_err(|_| "FAIL_CLOSED: quarantine state lock poisoned".to_string())?;
+            *guard = Some(order);
+        }
+        self.state_path = Some(path);
         Ok(self)
     }
 
@@ -533,7 +888,7 @@ impl L10QuarantineState {
     }
 
     /// Carrega configuração L10 a partir de variáveis de ambiente (`ARKHE_TRUSTED_QUARANTINE_KEYS_HEX`,
-    /// `ARKHE_CORRELATED_AUDIT_PATH`, `ARKHE_NODE_ID`, `ARKHE_REGION_ID`).
+    /// `ARKHE_CORRELATED_AUDIT_PATH`, `ARKHE_QUARANTINE_STATE_PATH`, `ARKHE_NODE_ID`, `ARKHE_REGION_ID`).
     ///
     /// Retorna `Ok(None)` quando nenhuma variável L10 estiver definida. Caso uma esteja definida,
     /// valida todas as entradas em modo fail-closed.
@@ -549,13 +904,17 @@ impl L10QuarantineState {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
+        let state_path_raw = std::env::var(ARKHE_QUARANTINE_STATE_PATH)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
-        if keys_raw.is_none() && audit_path_raw.is_none() {
+        if keys_raw.is_none() && audit_path_raw.is_none() && state_path_raw.is_none() {
             return Ok(None);
         }
 
         let keys_csv = keys_raw.ok_or_else(|| {
-            "FAIL_CLOSED: ARKHE_CORRELATED_AUDIT_PATH requires ARKHE_TRUSTED_QUARANTINE_KEYS_HEX"
+            "FAIL_CLOSED: ARKHE_CORRELATED_AUDIT_PATH/ARKHE_QUARANTINE_STATE_PATH requires ARKHE_TRUSTED_QUARANTINE_KEYS_HEX"
                 .to_string()
         })?;
         let mut trusted = Vec::new();
@@ -600,6 +959,9 @@ impl L10QuarantineState {
         if let Some(path) = audit_path_raw {
             state = state.with_audit_path(PathBuf::from(path))?;
         }
+        if let Some(state_path) = state_path_raw {
+            state = state.with_state_path(PathBuf::from(state_path))?;
+        }
         Ok(Some(Arc::new(state)))
     }
 
@@ -621,16 +983,32 @@ impl L10QuarantineState {
             .and_then(|guard| guard.clone())
     }
 
-    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada, emitindo `QuarantineAck` assinado
-    /// e registrando na trilha correlacionada.
+    /// Valida versão de protocolo, assinatura Ed25519, janela temporal e monotonicidade estrita,
+    /// persiste atomicamente em disco (quando configurado) e atualiza o estado em memória.
     #[allow(clippy::result_large_err)]
-    pub fn apply_order(&self, order: NetworkQuarantineOrder) -> Result<QuarantineAck, Status> {
+    fn validate_and_persist_order(
+        &self,
+        order: NetworkQuarantineOrder,
+        now_unix: i64,
+    ) -> Result<([u8; 32], String, String), Status> {
         ensure_protocol_version(&order.protocol_version)
             .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
 
         let (order_digest, _signer) =
             verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
                 .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        {
+            let guard = self
+                .active_order
+                .read()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            validate_order_temporal_and_monotonic(&order, guard.as_ref(), now_unix)?;
+        }
+
+        if let Some(path) = &self.state_path {
+            persist_order_atomically(path, &order).map_err(Status::internal)?;
+        }
 
         let order_id = order.order_id.clone();
         let reason = order.reason.clone();
@@ -639,8 +1017,79 @@ impl L10QuarantineState {
                 .active_order
                 .write()
                 .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            validate_order_temporal_and_monotonic(&order, guard.as_ref(), now_unix)?;
             *guard = Some(order);
         }
+
+        Ok((order_digest, order_id, reason))
+    }
+
+    /// Variante assíncrona de [`Self::validate_and_persist_order`] que despacha o I/O de disco
+    /// (`write + fsync + rename + dir fsync`) via `tokio::task::spawn_blocking` sem segurar
+    /// `RwLockWriteGuard` durante a escrita.
+    #[allow(clippy::result_large_err)]
+    async fn validate_and_persist_order_async(
+        &self,
+        order: NetworkQuarantineOrder,
+        now_unix: i64,
+    ) -> Result<([u8; 32], String, String), Status> {
+        ensure_protocol_version(&order.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let (order_digest, _signer) =
+            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
+                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        let _persist_guard = self.persist_lock.lock().await;
+        {
+            let guard = self
+                .active_order
+                .read()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            validate_order_temporal_and_monotonic(&order, guard.as_ref(), now_unix)?;
+        }
+
+        if let Some(path) = self.state_path.clone() {
+            let order_for_disk = order.clone();
+            tokio::task::spawn_blocking(move || persist_order_atomically(&path, &order_for_disk))
+                .await
+                .map_err(|e| {
+                    Status::internal(format!(
+                        "FAIL_CLOSED: quarantine persistence task failed: {e}"
+                    ))
+                })?
+                .map_err(Status::internal)?;
+        }
+
+        let order_id = order.order_id.clone();
+        let reason = order.reason.clone();
+        {
+            let mut guard = self
+                .active_order
+                .write()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            validate_order_temporal_and_monotonic(&order, guard.as_ref(), now_unix)?;
+            *guard = Some(order);
+        }
+
+        Ok((order_digest, order_id, reason))
+    }
+
+    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada, emitindo `QuarantineAck` assinado
+    /// e registrando na trilha correlacionada.
+    #[allow(clippy::result_large_err)]
+    pub fn apply_order(&self, order: NetworkQuarantineOrder) -> Result<QuarantineAck, Status> {
+        self.apply_order_at(order, Utc::now().timestamp())
+    }
+
+    /// Variante com relógio injetável (`now_unix`) de [`Self::apply_order`] para validação determinística.
+    #[allow(clippy::result_large_err)]
+    pub fn apply_order_at(
+        &self,
+        order: NetworkQuarantineOrder,
+        now_unix: i64,
+    ) -> Result<QuarantineAck, Status> {
+        let (order_digest, order_id, reason) = self.validate_and_persist_order(order, now_unix)?;
 
         self.emit_audit_record(
             "federation_quarantine",
@@ -656,7 +1105,7 @@ impl L10QuarantineState {
             region_id: self.region_id.clone(),
             order_id,
             quarantine_active: true,
-            acked_at_unix: Utc::now().timestamp(),
+            acked_at_unix: now_unix,
             signer_public_key: Vec::new(),
             signature: Vec::new(),
             ood_hold_state: OodHoldState::Quarantined as i32,
@@ -729,22 +1178,20 @@ impl L10QuarantineState {
         &self,
         order: NetworkQuarantineOrder,
     ) -> Result<QuarantineAck, Status> {
-        ensure_protocol_version(&order.protocol_version)
-            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+        self.apply_order_async_at(order, Utc::now().timestamp())
+            .await
+    }
 
-        let (order_digest, _signer) =
-            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
-                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-
-        let order_id = order.order_id.clone();
-        let reason = order.reason.clone();
-        {
-            let mut guard = self
-                .active_order
-                .write()
-                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-            *guard = Some(order);
-        }
+    /// Variante assíncrona com relógio injetável (`now_unix`) de [`Self::apply_order_async`].
+    #[allow(clippy::result_large_err)]
+    pub async fn apply_order_async_at(
+        &self,
+        order: NetworkQuarantineOrder,
+        now_unix: i64,
+    ) -> Result<QuarantineAck, Status> {
+        let (order_digest, order_id, reason) = self
+            .validate_and_persist_order_async(order, now_unix)
+            .await?;
 
         self.emit_audit_record_async(
             "federation_quarantine",
@@ -761,7 +1208,7 @@ impl L10QuarantineState {
             region_id: self.region_id.clone(),
             order_id,
             quarantine_active: true,
-            acked_at_unix: Utc::now().timestamp(),
+            acked_at_unix: now_unix,
             signer_public_key: Vec::new(),
             signature: Vec::new(),
             ood_hold_state: OodHoldState::Quarantined as i32,
@@ -916,6 +1363,7 @@ mod tests {
         );
         assert_eq!(state.max_in_flight_audits(), 2);
 
+        let now = Utc::now().timestamp();
         let mut order = NetworkQuarantineOrder {
             protocol_version: PROTOCOL_VERSION.into(),
             order_id: "q-unit-1".into(),
@@ -924,8 +1372,8 @@ mod tests {
             reason: "unit_test_quarantine".into(),
             coherence_score_e6: 950_000,
             threshold_e6: 850_000,
-            issued_at_unix: 1_700_000_000,
-            expires_at_unix: 1_700_003_600,
+            issued_at_unix: now,
+            expires_at_unix: now + 3_600,
             ood_hold_state: OodHoldState::Quarantined as i32,
             ..Default::default()
         };
@@ -969,6 +1417,238 @@ mod tests {
             verify_correlated_audit_record(rec, &node_key.verifying_key()).unwrap();
         }
 
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn apply_order_at_enforces_temporal_window_expiration_and_strict_monotonicity() {
+        let node_key = SigningKey::from_bytes(&[71u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[72u8; 32]);
+        let state = L10QuarantineState::new(
+            "node-monotonic".into(),
+            "sa-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap();
+
+        let make_order = |id: &str, issued: i64, expires: i64| {
+            let mut order = NetworkQuarantineOrder {
+                protocol_version: PROTOCOL_VERSION.into(),
+                order_id: id.into(),
+                issuer_hub_id: "hub-1".into(),
+                region_id: "sa-east-1".into(),
+                reason: "test".into(),
+                coherence_score_e6: 950_000,
+                threshold_e6: 850_000,
+                issued_at_unix: issued,
+                expires_at_unix: expires,
+                ood_hold_state: OodHoldState::Quarantined as i32,
+                ..Default::default()
+            };
+            sign_quarantine_order(&mut order, &hub_key);
+            order
+        };
+
+        let now = 2_000_000_000;
+
+        // 1. Janela inválida (expires_at_unix <= issued_at_unix) -> rejeitada fail-closed.
+        let err_invalid_win = state
+            .apply_order_at(make_order("q-bad-win", now, now), now - 10)
+            .unwrap_err();
+        assert_eq!(err_invalid_win.code(), tonic::Code::FailedPrecondition);
+        assert!(err_invalid_win
+            .message()
+            .contains("INVALID_QUARANTINE_WINDOW"));
+        assert!(!state.is_quarantined());
+
+        // 2. Ordem já expirada (expires_at_unix <= now) -> rejeitada fail-closed.
+        let err_expired = state
+            .apply_order_at(make_order("q-expired", now - 100, now), now)
+            .unwrap_err();
+        assert_eq!(err_expired.code(), tonic::Code::FailedPrecondition);
+        assert!(err_expired.message().contains("EXPIRED_QUARANTINE_ORDER"));
+        assert!(!state.is_quarantined());
+
+        // 3. Ordem válida -> aceita.
+        let ack = state
+            .apply_order_at(make_order("q-active", now, now + 3_600), now)
+            .unwrap();
+        assert_eq!(ack.order_id, "q-active");
+        assert!(state.is_quarantined());
+
+        // 4. Downgrade por issued_at_unix menor -> rejeitado.
+        let err_stale_issued = state
+            .apply_order_at(make_order("q-old-issued", now - 1, now + 7_200), now)
+            .unwrap_err();
+        assert_eq!(err_stale_issued.code(), tonic::Code::FailedPrecondition);
+        assert!(err_stale_issued
+            .message()
+            .contains("STALE_QUARANTINE_ORDER"));
+        assert_eq!(
+            state.active_order().map(|o| o.order_id),
+            Some("q-active".into())
+        );
+
+        // 5. Downgrade por mesmo issued_at_unix e expires_at_unix menor -> rejeitado.
+        let err_stale_expires = state
+            .apply_order_at(make_order("q-old-expires", now, now + 1_800), now)
+            .unwrap_err();
+        assert_eq!(err_stale_expires.code(), tonic::Code::FailedPrecondition);
+        assert!(err_stale_expires
+            .message()
+            .contains("STALE_QUARANTINE_ORDER"));
+        assert_eq!(
+            state.active_order().map(|o| o.order_id),
+            Some("q-active".into())
+        );
+
+        // 6. Extensão monotônica (mesmo issued_at_unix, expires_at_unix maior) -> aceita.
+        let ack_ext = state
+            .apply_order_at(make_order("q-extended", now, now + 7_200), now)
+            .unwrap();
+        assert_eq!(ack_ext.order_id, "q-extended");
+        assert_eq!(
+            state.active_order().map(|o| o.order_id),
+            Some("q-extended".into())
+        );
+    }
+
+    #[test]
+    fn with_state_path_rejects_unknown_json_fields_fail_closed() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkhe-quarantine-deny-unknown-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let state_path = tmp_dir.join("state.json");
+
+        let node_key = SigningKey::from_bytes(&[73u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[74u8; 32]);
+        let state = L10QuarantineState::new(
+            "node-deny".into(),
+            "sa-east-1".into(),
+            node_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_state_path(state_path.clone())
+        .unwrap();
+
+        let now = Utc::now().timestamp();
+        let mut order = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-deny-unknown".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "sa-east-1".into(),
+            reason: "test".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now,
+            expires_at_unix: now + 3_600,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut order, &hub_key);
+        state.apply_order(order).unwrap();
+
+        // Injeta campo desconhecido no JSON persistido.
+        let mut val: Value =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".into(), json!(true));
+        std::fs::write(&state_path, serde_json::to_string(&val).unwrap()).unwrap();
+
+        let err = L10QuarantineState::new(
+            "node-deny".into(),
+            "sa-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_state_path(state_path)
+        .expect_err("campo desconhecido deve falhar fechado no boot");
+        assert!(
+            err.contains("FAIL_CLOSED:"),
+            "erro esperado com FAIL_CLOSED:, obtido: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn from_env_loads_quarantine_state_path_and_fails_closed_without_keys() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().expect("env lock");
+
+        let prev_keys = std::env::var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX").ok();
+        let prev_audit = std::env::var("ARKHE_CORRELATED_AUDIT_PATH").ok();
+        let prev_state = std::env::var(ARKHE_QUARANTINE_STATE_PATH).ok();
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkhe-quarantine-env-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let state_path = tmp_dir.join("env_state.json");
+
+        let node_key = SigningKey::from_bytes(&[75u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[76u8; 32]);
+
+        // 1. ARKHE_QUARANTINE_STATE_PATH sem chaves confiáveis -> FAIL_CLOSED.
+        std::env::remove_var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX");
+        std::env::remove_var("ARKHE_CORRELATED_AUDIT_PATH");
+        std::env::set_var(ARKHE_QUARANTINE_STATE_PATH, &state_path);
+        let err = L10QuarantineState::from_env("node-env", node_key.clone())
+            .expect_err("ARKHE_QUARANTINE_STATE_PATH sem chaves deve falhar fechado");
+        assert!(err.contains("FAIL_CLOSED:"));
+
+        // 2. Com chaves confiáveis e estado persistido -> recarrega quarentena no boot.
+        let now = Utc::now().timestamp();
+        let mut order = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-env-persisted".into(),
+            issuer_hub_id: "hub-env".into(),
+            region_id: "sa-east-1".into(),
+            reason: "env_boot_reload".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now,
+            expires_at_unix: now + 3_600,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut order, &hub_key);
+        persist_order_atomically(&state_path, &order).unwrap();
+
+        std::env::set_var(
+            "ARKHE_TRUSTED_QUARANTINE_KEYS_HEX",
+            hex::encode(hub_key.verifying_key().to_bytes()),
+        );
+        let loaded = L10QuarantineState::from_env("node-env", node_key)
+            .unwrap()
+            .expect("from_env deve retornar Some(state)");
+        assert!(loaded.is_quarantined());
+        assert_eq!(
+            loaded.active_order().map(|o| o.order_id),
+            Some("q-env-persisted".into())
+        );
+
+        match prev_keys {
+            Some(v) => std::env::set_var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX", v),
+            None => std::env::remove_var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX"),
+        }
+        match prev_audit {
+            Some(v) => std::env::set_var("ARKHE_CORRELATED_AUDIT_PATH", v),
+            None => std::env::remove_var("ARKHE_CORRELATED_AUDIT_PATH"),
+        }
+        match prev_state {
+            Some(v) => std::env::set_var(ARKHE_QUARANTINE_STATE_PATH, v),
+            None => std::env::remove_var(ARKHE_QUARANTINE_STATE_PATH),
+        }
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
