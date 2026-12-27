@@ -50,7 +50,7 @@ class SyntheticDataset(IterableDataset):
 
     def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
         for _ in range(self.num_samples):
-            x = torch.randint(0, self.vocab_size, (self.seq_len,))
+            x = torch.randint(0, self.vocab_size, (self.seq_len,), generator=self.g)
             yield {"input_ids": x, "labels": x.clone()}
 
 
@@ -96,7 +96,7 @@ class ZkDistillationLoss(nn.Module):
 
         distill = self.alpha * kl + (1.0 - self.alpha) * ce
 
-        theosis_loss = torch.tensor(0.0)
+        theosis_loss = student_logits.new_zeros(())
         if student_theosis is not None and teacher_theosis is not None:
             theosis_loss = (
                 F.mse_loss(student_theosis.view(-1), teacher_theosis.view(-1).detach())
@@ -127,11 +127,8 @@ class PantheonRegularizer(nn.Module):
     def forward(self, model: ZkAGI) -> torch.Tensor:
         pw = model.pantheon.weight
         center_loss = (pw - self.pantheon_center).pow(2).mean()
-        ortho_loss = 0.0
-        for i in range(len(pw)):
-            for j in range(i + 1, len(pw)):
-                dot = (pw[i] * pw[j]).sum()
-                ortho_loss = ortho_loss + dot**2
+        gram = pw @ pw.T
+        ortho_loss = torch.triu(gram, diagonal=1).pow(2).sum()
         return self.strength * center_loss + self.ortho_weight * ortho_loss
 
 

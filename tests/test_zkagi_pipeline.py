@@ -231,9 +231,7 @@ class TestZkVerification:
         assert observed_kwargs[0].get("weights_only") is True
         assert not marker.exists(), "Untrusted pickle callable must never execute"
 
-    def test_verify_model_blocks_pkl_and_pickle_extensions_fail_closed(
-        self, tmp_path, monkeypatch
-    ):
+    def test_verify_model_blocks_pkl_and_pickle_extensions_fail_closed(self, tmp_path, monkeypatch):
         called = False
 
         def _fail_if_called(*args, **kwargs):
@@ -517,6 +515,64 @@ def test_cuda_sync_guard_nesting_and_baseline_restore(monkeypatch):
             assert torch.tensor(3.0).item() == 3.0
         assert state["mode"] == "error"
     assert state["mode"] == "warn"
+
+
+def test_distill_device_and_determinism():
+    """Valida determinismo bit a bit do SyntheticDataset, PantheonRegularizer.to(device) e dispositivo de theosis_loss."""
+    from arkhe_zkagi_distill import PantheonRegularizer, ZkDistillationLoss
+
+    # 1. Igualdade bit a bit entre duas instâncias de SyntheticDataset(seed=42)
+    ds_a = SyntheticDataset(vocab_size=256, seq_len=32, num_samples=8, seed=42)
+    ds_b = SyntheticDataset(vocab_size=256, seq_len=32, num_samples=8, seed=42)
+    samples_a = list(ds_a)
+    samples_b = list(ds_b)
+    assert len(samples_a) == len(samples_b) == 8
+    for sample_a, sample_b in zip(samples_a, samples_b, strict=True):
+        assert torch.equal(sample_a["input_ids"], sample_b["input_ids"])
+        assert torch.equal(sample_a["labels"], sample_b["labels"])
+
+    # 2. PantheonRegularizer como nn.Module com buffer movido via .to(device)
+    target_device = torch.device("cuda" if torch.cuda.is_available() else "meta")
+    cfg = ZkAGIConfig(
+        dim=64,
+        hidden_dim=128,
+        num_layers=1,
+        num_heads=4,
+        num_kv_heads=2,
+        vocab_size=128,
+        max_seq_len=32,
+        pantheon_dim=12,
+    )
+    reg_cpu = PantheonRegularizer(cfg)
+    assert isinstance(reg_cpu, torch.nn.Module)
+    assert "pantheon_center" in dict(reg_cpu.named_buffers())
+
+    # Equivalência numérica exata da forma vetorizada (pw @ pw.T) com a soma par-a-par
+    model_cpu = create_zkagi(cfg)
+    pw = model_cpu.pantheon.weight
+    expected_center = (pw - reg_cpu.pantheon_center).pow(2).mean()
+    expected_ortho = sum(
+        (pw[i] * pw[j]).sum().pow(2) for i in range(len(pw)) for j in range(i + 1, len(pw))
+    )
+    expected_reg = reg_cpu.strength * expected_center + reg_cpu.ortho_weight * expected_ortho
+    actual_reg = reg_cpu(model_cpu)
+    assert torch.allclose(actual_reg, expected_reg, atol=1e-6)
+
+    # Movimentação para meta/cuda preserva o dispositivo do buffer e da perda
+    reg_dev = PantheonRegularizer(cfg).to(target_device)
+    assert reg_dev.pantheon_center.device == target_device
+    model_dev = create_zkagi(cfg).to(target_device)
+    reg_dev_loss = reg_dev(model_dev)
+    assert reg_dev_loss.device == target_device
+
+    # 3. theosis_loss preserva o dispositivo de student_logits quando theosis não é fornecido
+    loss_fn = ZkDistillationLoss()
+    student_logits = torch.empty(2, 4, 32, device=target_device)
+    teacher_logits = torch.empty(2, 4, 32, device=target_device)
+    labels = torch.empty(2, 4, dtype=torch.long, device=target_device)
+    losses = loss_fn(student_logits, teacher_logits, labels)
+    assert losses["theosis_loss"].device == student_logits.device
+    assert losses["loss"].device == student_logits.device
 
 
 if __name__ == "__main__":
