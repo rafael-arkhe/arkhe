@@ -114,8 +114,8 @@ pub fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
 }
 
 pub fn pdf_er(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
-    let s1_clamped = if s1 < 0.0 { 0.0 } else { s1 };
-    let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1_clamped - 0.1 * (1.0 - phi_c);
+    let s1 = s1.max(0.0);
+    let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
     let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     let z = (log_s2 - mean) / (sigma + 1e-12);
     libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
@@ -166,33 +166,33 @@ pub fn norm_ppf(p: f64) -> f64 {
         return 8.0;
     }
     const A: [f64; 6] = [
-        -3.969_683_028_665_376e01,
-        2.209_460_984_245_205e02,
-        -2.759_285_104_469_687e02,
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
         1.383_577_518_672_69e2,
-        -3.066_479_806_614_716e01,
-        2.506_628_277_459_239e00,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239e0,
     ];
     const B: [f64; 5] = [
-        -5.447_609_879_822_406e01,
-        1.615_858_368_580_409e02,
-        -1.556_989_798_598_866e02,
-        6.680_131_188_771_972e01,
-        -1.328_068_155_288_572e01,
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
     ];
     const C: [f64; 6] = [
-        -7.784_894_002_430_293e-03,
-        -3.223_964_580_411_365e-01,
-        -2.400_758_277_161_838e00,
-        -2.549_732_539_343_734e00,
-        4.374_664_141_464_968e00,
-        2.938_163_982_698_783e00,
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838e0,
+        -2.549_732_539_343_734e0,
+        4.374_664_141_464_968e0,
+        2.938_163_982_698_783e0,
     ];
     const D: [f64; 4] = [
-        7.784_695_709_041_462e-03,
-        3.224_671_290_700_398e-01,
-        2.445_134_137_142_996e00,
-        3.754_408_661_907_416e00,
+        7.784_695_709_041_462e-3,
+        3.224_671_290_700_398e-1,
+        2.445_134_137_142_996e0,
+        3.754_408_661_907_416e0,
     ];
     const P_LOW: f64 = 0.02425;
     const P_HIGH: f64 = 1.0 - P_LOW;
@@ -211,7 +211,21 @@ pub fn norm_ppf(p: f64) -> f64 {
         -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     };
-    z.clamp(-8.0, 8.0)
+
+    if z <= -8.0 {
+        return -8.0;
+    }
+    if z >= 8.0 {
+        return 8.0;
+    }
+
+    let e = if p <= 0.5 {
+        0.5 * libm::erfc(-z / core::f64::consts::SQRT_2) - p
+    } else {
+        (1.0 - p) - 0.5 * libm::erfc(z / core::f64::consts::SQRT_2)
+    };
+    let u = e * libm::sqrt(2.0 * PI) * libm::exp(0.5 * z * z);
+    (z - u / (1.0 + 0.5 * z * u)).clamp(-8.0, 8.0)
 }
 
 fn look_elsewhere_toy(
@@ -438,7 +452,8 @@ mod tests {
         assert_eq!(norm_ppf(1.5), 8.0);
         assert_eq!(norm_ppf(0.5), 0.0);
 
-        let vectors: [(f64, f64); 10] = [
+        let vectors: [(f64, f64); 12] = [
+            (1e-6, -4.753_424_308_822_899),
             (0.001, -3.090_232_306_167_813),
             (0.01, -2.326_347_874_040_840_8),
             (0.05, -1.644_853_626_951_472_2),
@@ -449,6 +464,7 @@ mod tests {
             (0.95, 1.644_853_626_951_472_2),
             (0.99, 2.326_347_874_040_840_8),
             (0.999, 3.090_232_306_167_813),
+            (1.0 - 1e-6, 4.753_424_308_822_899),
         ];
         for (p, expected) in vectors {
             let got = norm_ppf(p);
@@ -460,6 +476,11 @@ mod tests {
         for p in [0.001, 0.05, 0.08, 0.25, 0.42] {
             assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-12);
         }
+
+        // Sem falso positivo em p_global = 0.08 (z ≈ 1.405 <= 2.5)
+        let z_p008 = norm_ppf(1.0 - 0.08);
+        let z_p008_thousandths = libm::round(z_p008 * 1_000.0) as u64;
+        assert!(!is_signal_gate(z_p008_thousandths, 200_000));
     }
 
     #[test]
@@ -541,5 +562,14 @@ mod tests {
         assert!(max_g > 2.0, "max_g={max_g}");
         assert!(mean_g.abs() < 0.1, "mean_g={mean_g}");
         assert!((0.85..1.15).contains(&std_g), "std_g={std_g}");
+
+        // Paridade determinística em look_elsewhere_toy (seed == 0 equivale a LIK_DEFAULT_TOY_SEED)
+        let ev_bg = fill_dataset(false);
+        let slice = &ev_bg[..8];
+        let p_zero_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0, LIK_LEE_TOYS);
+        let p_default_seed =
+            look_elsewhere_toy(slice, 0.85, 0.1, LIK_DEFAULT_TOY_SEED, LIK_LEE_TOYS);
+        assert_eq!(p_zero_seed, p_default_seed);
+        assert!(p_zero_seed >= 1.0 / ((LIK_LEE_TOYS + 1) as f64) && p_zero_seed <= 1.0);
     }
 }
