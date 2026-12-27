@@ -12,6 +12,9 @@
 //! arXiv:2510.13956). The model is deterministic and exposes the three
 //! saturation observables consumed by the RF/ELF pipeline.
 
+/// Razão de massa íon/elétron de referência para deutério (`m_D / m_e`).
+const DEUTERIUM_MASS_RATIO: f64 = 1836.0 * 2.0;
+
 /// Deterministic Zakharov saturation integrator.
 #[derive(Debug, Clone, Copy)]
 pub struct ZakharovSaturation {
@@ -19,7 +22,8 @@ pub struct ZakharovSaturation {
     pub electron_temp_ev: f64,
     /// Ion temperature (eV).
     pub ion_temp_ev: f64,
-    /// Ion-to-electron mass ratio.
+    /// Razão de massa íon/elétron (`m_i / m_e`), usada para escalar a frequência
+    /// iônico-acústica (`c_s ∝ 1 / sqrt(m_i / m_e)`, normalizada pelo deutério).
     pub mass_ratio: f64,
     /// Langmuir wave electric-field amplitude.
     pub langmuir_amplitude: f64,
@@ -35,11 +39,10 @@ pub struct ZakharovSaturation {
 
 impl ZakharovSaturation {
     pub fn new(te_ev: f64, ti_ev: f64) -> Self {
-        let mass_ratio = 1836.0 * 2.0; // deuterium
         Self {
             electron_temp_ev: te_ev,
             ion_temp_ev: ti_ev,
-            mass_ratio,
+            mass_ratio: DEUTERIUM_MASS_RATIO,
             langmuir_amplitude: 0.0,
             ion_acoustic_amplitude: 0.0,
             density_cavity_depth: 0.0,
@@ -51,17 +54,22 @@ impl ZakharovSaturation {
     /// Evolve the coupled system by `dt` under a pump of given amplitude.
     pub fn evolve(&mut self, pump_amplitude: f64, dt: f64) {
         let damping = 0.01; // Landau damping
-        let nonlinear_coupling = self.density_cavity_depth * self.langmuir_amplitude;
+
+        // A magnitude |δn/n₀| garante que a transferência para modos iônico-acústicos
+        // sempre drene (nunca amplifique) o campo de Langmuir.
+        let nonlinear_drain =
+            self.density_cavity_depth.abs() * self.langmuir_amplitude * self.ion_acoustic_amplitude;
 
         // Langmuir equation driven by the pump (DPDM / retrocausal signal).
-        let drive = pump_amplitude
-            - damping * self.langmuir_amplitude
-            - nonlinear_coupling * self.ion_acoustic_amplitude;
+        let drive = pump_amplitude - damping * self.langmuir_amplitude - nonlinear_drain;
         self.langmuir_amplitude += drive * dt;
 
-        // Ion-acoustic equation (density) driven by the ponderomotive force.
+        // Equação iônico-acústica (densidade) dirigida pela força ponderomotiva,
+        // com frequência de restauração escalada por `1 / sqrt(mass_ratio / DEUTERIUM_MASS_RATIO)`.
         let ponderomotive_force = -0.5 * self.langmuir_amplitude.powi(2);
+        let mass_scale = (DEUTERIUM_MASS_RATIO / self.mass_ratio.max(1.0)).sqrt();
         let ion_oscillation = (self.electron_temp_ev / self.ion_temp_ev.max(1e-12)).sqrt()
+            * mass_scale
             * self.density_cavity_depth;
         self.density_cavity_depth += (ponderomotive_force - ion_oscillation) * dt;
 
@@ -73,10 +81,13 @@ impl ZakharovSaturation {
             self.ion_acoustic_amplitude += excess * 0.1;
         }
 
-        // Modulational instability: density cavities deepen once triggered.
-        if self.density_cavity_depth > self.modulational_instability_threshold {
+        // Instabilidade modulacional: cavidades negativas (δn/n₀ < 0) aprofundam quando
+        // |δn/n₀| ultrapassa o limiar, com saturação em [-1.0, 0.0] (cavitação total)
+        // para impedir divergência numérica ilimitada em simulações longas.
+        if self.density_cavity_depth.abs() > self.modulational_instability_threshold {
             self.density_cavity_depth *= 1.0 + dt * 0.01;
         }
+        self.density_cavity_depth = self.density_cavity_depth.clamp(-1.0, 0.0);
     }
 
     /// Saturation fraction (0..1) relative to the electron thermal energy.
