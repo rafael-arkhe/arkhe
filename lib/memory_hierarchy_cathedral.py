@@ -6,8 +6,10 @@
 # 2026-05-29
 
 import random
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum
+from typing import TypedDict
 
 
 class AccessPattern(Enum):
@@ -53,6 +55,35 @@ class AccessResult:
     is_write: bool
 
 
+class SimulationError(TypedDict):
+    """Erro retornado quando o substrato não está registrado."""
+
+    error: str
+
+
+class SimulationResult(TypedDict):
+    """Contrato de métricas da simulação de acessos à hierarquia de memória."""
+
+    substrate_id: int
+    num_accesses: int
+    hits: dict[str, int]
+    misses: dict[str, int]
+    reads: int
+    writes: int
+    dirty_evictions: int
+    cache_hit_rate: float
+    hit_rate: float
+    ram_miss_rate: float
+    avg_latency_cycles: float
+    total_cycles: int
+    bandwidth_gbps: float
+    operational_intensity: float
+    ridge_point: float
+    memory_bound: bool
+    working_set_kb: float
+    access_pattern: str
+
+
 class MemoryHierarchyCathedral:
     """
     Hierarquia de Memoria da Catedral — Substrato 967.
@@ -81,6 +112,7 @@ class MemoryHierarchyCathedral:
         # Main memory
         self.ram_latency_cycles = 200
         self.ram_bandwidth_gbps = 51.2  # DDR5-6400
+        self.peak_compute_gflops = 128.0  # 4 GHz * 32 FLOP/ciclo (Roofline)
 
         # NUMA topology (for multi-socket systems)
         self.numa_nodes = 2
@@ -90,11 +122,11 @@ class MemoryHierarchyCathedral:
         # Cathedral substrate memory profiles
         self.substrate_profiles: dict[int, MemoryAccessPattern] = {}
 
-        # Simulated cache state (simplified LRU per level)
-        self._cache_state: dict[str, set] = {
-            "L1d": set(),
-            "L2": set(),
-            "L3": set(),
+        # Estado simulado da cache (LRU determinístico por nível: line_addr -> dirty)
+        self._cache_state: dict[str, OrderedDict[int, bool]] = {
+            "L1d": OrderedDict(),
+            "L2": OrderedDict(),
+            "L3": OrderedDict(),
         }
 
     def register_substrate(self, substrate_id: int, profile: MemoryAccessPattern):
@@ -278,7 +310,34 @@ class MemoryHierarchyCathedral:
             "recommendations": recommendations,
         }
 
-    def simulate_access(self, substrate_id: int, num_accesses: int = 10000) -> dict:
+    def _insert_lru_line(
+        self,
+        level_name: str,
+        line_addr: int,
+        is_dirty: bool,
+        max_lines: int,
+    ) -> bool:
+        """Insere ou promove uma linha na cache LRU e retorna True se despejou linha suja."""
+        cache = self._cache_state[level_name]
+        if line_addr in cache:
+            cache.move_to_end(line_addr)
+            if is_dirty:
+                cache[line_addr] = True
+            return False
+
+        evicted_dirty = False
+        if len(cache) >= max_lines:
+            _, was_dirty = cache.popitem(last=False)
+            evicted_dirty = was_dirty
+        cache[line_addr] = is_dirty
+        return evicted_dirty
+
+    def simulate_access(
+        self,
+        substrate_id: int,
+        num_accesses: int = 10000,
+        seed: int | None = None,
+    ) -> SimulationResult | SimulationError:
         """
         Simulate memory accesses and report performance metrics.
         """
@@ -286,87 +345,142 @@ class MemoryHierarchyCathedral:
         if not profile:
             return {"error": "Substrate not registered"}
 
-        # Reset cache state for clean simulation
-        self._cache_state = {"L1d": set(), "L2": set(), "L3": set()}
+        # Reinicia o estado da cache LRU para uma simulação limpa e determinística
+        self._cache_state = {
+            "L1d": OrderedDict(),
+            "L2": OrderedDict(),
+            "L3": OrderedDict(),
+        }
+        rng = random.Random(seed)
 
-        # Simulate cache hierarchy
+        levels = {level.name: level for level in self.cache_hierarchy}
+        l1d = levels["L1d"]
+        l2 = levels["L2"]
+        l3 = levels["L3"]
+
+        line_size = l1d.line_size_bytes
+        max_l1d_lines = max(1, (l1d.size_kb * 1024) // line_size)
+        max_l2_lines = max(1, (l2.size_kb * 1024) // line_size)
+        max_l3_lines = max(1, (l3.size_kb * 1024) // line_size)
+
         total_cycles = 0
         hits = {"L1d": 0, "L2": 0, "L3": 0, "RAM": 0}
         misses = {"L1d": 0, "L2": 0, "L3": 0}
+        reads = 0
+        writes = 0
+        dirty_evictions = 0
+        ram_writebacks = 0
 
-        working_set_bytes = int(profile.working_set_kb * 1024)
-        line_size = 64
-        max(1, working_set_bytes // line_size)
+        working_set_bytes = max(line_size, int(profile.working_set_kb * 1024))
+        sequential_word_bytes = 8
 
         for i in range(num_accesses):
-            # Generate address based on access pattern
             if profile.access_pattern == "sequential":
-                addr = (i * line_size) % working_set_bytes
+                addr = (i * sequential_word_bytes) % working_set_bytes
             elif profile.access_pattern == "strided":
                 addr = (i * profile.stride_bytes) % working_set_bytes
             else:  # random
-                addr = random.randint(0, max(1, working_set_bytes - line_size))
+                addr = rng.randint(0, working_set_bytes - 1)
 
             line_addr = addr // line_size
 
-            # Determine if write or read
-            random.random() > profile.read_write_ratio
+            # Contabiliza leitura vs escrita conforme read_write_ratio
+            is_write = rng.random() >= profile.read_write_ratio
+            if is_write:
+                writes += 1
+            else:
+                reads += 1
 
-            # Check cache hierarchy (simplified)
+            # Consulta hierarquia LRU (L1d -> L2 -> L3 -> RAM) com custo de write-back
             if line_addr in self._cache_state["L1d"]:
                 hits["L1d"] += 1
-                latency = self.cache_hierarchy[0].latency_cycles
+                latency = l1d.latency_cycles
+                self._cache_state["L1d"].move_to_end(line_addr)
+                if is_write:
+                    self._cache_state["L1d"][line_addr] = True
             elif line_addr in self._cache_state["L2"]:
                 hits["L2"] += 1
                 misses["L1d"] += 1
-                latency = self.cache_hierarchy[2].latency_cycles
-                self._cache_state["L1d"].add(line_addr)
+                latency = l2.latency_cycles
+                self._cache_state["L2"].move_to_end(line_addr)
+                if is_write:
+                    self._cache_state["L2"][line_addr] = True
+                if self._insert_lru_line("L1d", line_addr, is_write, max_l1d_lines):
+                    dirty_evictions += 1
+                    latency += l2.latency_cycles
             elif line_addr in self._cache_state["L3"]:
                 hits["L3"] += 1
                 misses["L1d"] += 1
                 misses["L2"] += 1
-                latency = self.cache_hierarchy[3].latency_cycles
-                self._cache_state["L2"].add(line_addr)
-                self._cache_state["L1d"].add(line_addr)
+                latency = l3.latency_cycles
+                self._cache_state["L3"].move_to_end(line_addr)
+                if is_write:
+                    self._cache_state["L3"][line_addr] = True
+                if self._insert_lru_line("L2", line_addr, is_write, max_l2_lines):
+                    dirty_evictions += 1
+                    latency += l3.latency_cycles
+                if self._insert_lru_line("L1d", line_addr, is_write, max_l1d_lines):
+                    dirty_evictions += 1
+                    latency += l2.latency_cycles
             else:
                 hits["RAM"] += 1
                 misses["L1d"] += 1
                 misses["L2"] += 1
                 misses["L3"] += 1
                 latency = self.ram_latency_cycles
-                self._cache_state["L3"].add(line_addr)
-                self._cache_state["L2"].add(line_addr)
-                self._cache_state["L1d"].add(line_addr)
-
-            # Eviction: simple FIFO-like limit
-            for level_name, max_size in [("L1d", 768), ("L2", 16384), ("L3", 524288)]:
-                if len(self._cache_state[level_name]) > max_size:
-                    to_remove = list(self._cache_state[level_name])[:100]
-                    for r in to_remove:
-                        self._cache_state[level_name].discard(r)
+                if self._insert_lru_line("L3", line_addr, is_write, max_l3_lines):
+                    dirty_evictions += 1
+                    ram_writebacks += 1
+                    latency += self.ram_latency_cycles
+                if self._insert_lru_line("L2", line_addr, is_write, max_l2_lines):
+                    dirty_evictions += 1
+                    latency += l3.latency_cycles
+                if self._insert_lru_line("L1d", line_addr, is_write, max_l1d_lines):
+                    dirty_evictions += 1
+                    latency += l2.latency_cycles
 
             total_cycles += latency
 
-        # Calculate metrics
-        total_hits = sum(hits.values())
-        hit_rate = total_hits / num_accesses if num_accesses > 0 else 0
-        avg_latency = total_cycles / num_accesses if num_accesses > 0 else 0
+        # Métricas de cache excluindo RAM do numerador de cache_hit_rate
+        cache_hits = hits["L1d"] + hits["L2"] + hits["L3"]
+        cache_hit_rate = cache_hits / num_accesses if num_accesses > 0 else 0.0
+        ram_miss_rate = hits["RAM"] / num_accesses if num_accesses > 0 else 0.0
+        avg_latency = total_cycles / num_accesses if num_accesses > 0 else 0.0
 
-        # Memory bandwidth estimate
+        # Estimativa de largura de banda e modelo Roofline (intensidade operacional vs ridge point)
         bytes_accessed = num_accesses * line_size
-        seconds = total_cycles / (4.0e9)  # Assume 4GHz
-        bandwidth_gbps = (bytes_accessed / seconds) / 1e9 if seconds > 0 else 0
+        seconds = total_cycles / 4.0e9  # Frequência de referência: 4 GHz
+        bandwidth_gbps = (bytes_accessed / seconds) / 1e9 if seconds > 0 else 0.0
+
+        ridge_point = self.peak_compute_gflops / self.ram_bandwidth_gbps
+        ram_bytes = (hits["RAM"] + ram_writebacks) * line_size
+        ops_per_access = 8.0
+        if num_accesses == 0:
+            operational_intensity = 0.0
+        elif ram_bytes == 0:
+            operational_intensity = float("inf")
+        else:
+            operational_intensity = (num_accesses * ops_per_access) / ram_bytes
+
+        memory_bound = ram_miss_rate > 0.05 and operational_intensity < ridge_point
 
         return {
             "substrate_id": substrate_id,
             "num_accesses": num_accesses,
             "hits": hits,
             "misses": misses,
-            "hit_rate": round(hit_rate, 4),
+            "reads": reads,
+            "writes": writes,
+            "dirty_evictions": dirty_evictions,
+            "cache_hit_rate": round(cache_hit_rate, 4),
+            "hit_rate": round(cache_hit_rate, 4),
+            "ram_miss_rate": round(ram_miss_rate, 4),
             "avg_latency_cycles": round(avg_latency, 2),
             "total_cycles": total_cycles,
             "bandwidth_gbps": round(bandwidth_gbps, 2),
-            "memory_bound": bandwidth_gbps > self.ram_bandwidth_gbps * 0.8,
+            "operational_intensity": round(operational_intensity, 4),
+            "ridge_point": round(ridge_point, 4),
+            "memory_bound": memory_bound,
             "working_set_kb": profile.working_set_kb,
             "access_pattern": profile.access_pattern,
         }
