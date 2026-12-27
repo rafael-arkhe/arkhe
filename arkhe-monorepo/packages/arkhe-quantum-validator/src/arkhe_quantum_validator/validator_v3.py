@@ -46,7 +46,9 @@ class QuantumResilienceValidatorV3:
         qc.measure(range(n), range(n))
         return qc, n, marked
 
-    def validate(self, latent_vector=None, shots: int = 8192, iters: int = 6) -> dict:
+    def validate(
+        self, latent_vector=None, shots: int = 8192, iters: int = 6, seed: int = 42
+    ) -> dict:
         target = "011001"
         if latent_vector and len(latent_vector) == 6:
             target = "".join(str(1 if v > 0.5 else 0) for v in latent_vector)
