@@ -132,4 +132,91 @@ mod tests {
             z.evolve(1.0, 0.01);
         }
     }
+
+    #[test]
+    fn modulational_instability_triggers_when_cavity_exceeds_threshold() {
+        let mut z_triggered = ZakharovSaturation::new(1.0, 1.0);
+        let mut z_disabled = ZakharovSaturation::new(1.0, 1.0);
+        z_disabled.modulational_instability_threshold = f64::INFINITY;
+
+        for _ in 0..500 {
+            z_triggered.evolve(1.0, 0.01);
+            z_disabled.evolve(1.0, 0.01);
+        }
+
+        assert!(
+            z_triggered.density_cavity_depth < 0.0,
+            "a força ponderomotiva deve escavar cavidades negativas"
+        );
+        assert!(
+            z_triggered.density_cavity_depth.abs() > z_triggered.modulational_instability_threshold,
+            "a magnitude da cavidade deve exceder o limiar de instabilidade modulacional"
+        );
+        assert!(
+            z_triggered.density_cavity_depth < z_disabled.density_cavity_depth,
+            "a instabilidade modulacional deve aprofundar a cavidade negativa em relação a threshold=INFINITY (triggered={}, disabled={})",
+            z_triggered.density_cavity_depth,
+            z_disabled.density_cavity_depth
+        );
+        assert!(
+            (-1.0..=0.0).contains(&z_triggered.density_cavity_depth),
+            "a profundidade da cavidade deve permanecer saturada em [-1.0, 0.0]"
+        );
+
+        // Simulação longa sob bombeio forte deve permanecer finita e saturada em [-1.0, 0.0].
+        let mut z_long = ZakharovSaturation::new(1.0, 1.0);
+        for _ in 0..20_000 {
+            z_long.evolve(5.0, 0.05);
+        }
+        assert!(z_long.density_cavity_depth.is_finite());
+        assert!(
+            (-1.0..=0.0).contains(&z_long.density_cavity_depth),
+            "cavidade divergiu fora de [-1.0, 0.0]: {}",
+            z_long.density_cavity_depth
+        );
+    }
+
+    #[test]
+    fn nonlinear_coupling_drains_not_amplifies_langmuir() {
+        let mut z_with_ion = ZakharovSaturation::new(10.0, 1.0);
+        z_with_ion.langmuir_amplitude = 0.5;
+        z_with_ion.density_cavity_depth = -0.3;
+        z_with_ion.ion_acoustic_amplitude = 0.4;
+
+        let mut z_without_ion = ZakharovSaturation::new(10.0, 1.0);
+        z_without_ion.langmuir_amplitude = 0.5;
+        z_without_ion.density_cavity_depth = -0.3;
+        z_without_ion.ion_acoustic_amplitude = 0.0;
+
+        z_with_ion.evolve(0.5, 0.01);
+        z_without_ion.evolve(0.5, 0.01);
+
+        assert!(
+            z_with_ion.langmuir_amplitude < z_without_ion.langmuir_amplitude,
+            "acoplamento não-linear com ion_acoustic_amplitude > 0 e cavidade negativa deve drenar (nunca amplificar) drive (with_ion={}, without_ion={})",
+            z_with_ion.langmuir_amplitude,
+            z_without_ion.langmuir_amplitude
+        );
+    }
+
+    #[test]
+    fn mass_ratio_scales_ion_acoustic_restoring_force() {
+        let mut z_light = ZakharovSaturation::new(10.0, 1.0);
+        z_light.mass_ratio = 1836.0; // hidrogênio
+
+        let mut z_heavy = ZakharovSaturation::new(10.0, 1.0);
+        z_heavy.mass_ratio = 1836.0 * 4.0; // hélio-4
+
+        for _ in 0..200 {
+            z_light.evolve(0.8, 0.01);
+            z_heavy.evolve(0.8, 0.01);
+        }
+
+        assert!(
+            z_heavy.density_cavity_depth < z_light.density_cavity_depth,
+            "íons mais pesados têm menor frequência de restauração iônico-acústica e cavidade mais profunda (heavy={}, light={})",
+            z_heavy.density_cavity_depth,
+            z_light.density_cavity_depth
+        );
+    }
 }
