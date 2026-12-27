@@ -480,6 +480,22 @@ fn inspect_mcp_arguments(
     )
 }
 
+/// Contrato de sanitização estrutural in-place para payloads de variantes
+/// [`CallToolResponse`] usando [`UpstreamResponseSanitizer`] em modo fail-closed.
+///
+/// Implementações devem sanitizar diretamente os campos textuais conhecidos
+/// (complexidade `O(N)` sem serialização/desserialização do objeto inteiro
+/// quando houver apenas strings simples) e aplicar fallback JSON sobre
+/// metadados arbitrários ou subestruturas heterogêneas.
+pub trait SanitizeCallToolPayload {
+    /// Sanitiza in-place os campos do payload, retornando `Err(Value)` com
+    /// erro estruturado fail-closed caso alguma validação ou sanitização falhe.
+    fn sanitize_in_place(
+        &mut self,
+        sanitizer: &dyn UpstreamResponseSanitizer,
+    ) -> Result<(), serde_json::Value>;
+}
+
 /// Valida e sanitiza uma resposta [`CallToolResponse`] do roteador MCP usando o
 /// middleware [`UpstreamResponseSanitizer`] em modo fail-closed.
 fn sanitize_call_tool_response(
