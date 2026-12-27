@@ -14,6 +14,7 @@ contract AlloPool is AccessControl, ReentrancyGuard {
     uint256 public totalAllocated;
     uint256 public totalDistributed;
     uint256 public totalClaimable;
+    uint256 public totalReserved;
     address public strategy;
     mapping(address => bool) public isRecipient;
     mapping(address => uint256) public claimable;
@@ -41,9 +42,25 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         emit Deposit(msg.sender, msg.value);
     }
 
-    /// @notice Balance not already reserved by outstanding allocations or pull-withdrawal claims.
+    /// @notice Balance not already reserved by outstanding allocations, pull-withdrawal claims, or strategy budget reservations.
     function availableBalance() public view returns (uint256) {
-        return address(this).balance - (totalAllocated - totalDistributed) - totalClaimable;
+        return address(this).balance - (totalAllocated - totalDistributed) - totalClaimable - totalReserved;
+    }
+
+    /// @notice Reserve unallocated pool balance for strategy-level budgets so `sweepAvailable` cannot drain it.
+    function reserveBudget(uint256 amount) external onlyRole(STRATEGY_ROLE) {
+        require(amount > 0, "amount");
+        require(amount <= availableBalance(), "insufficient available");
+        totalReserved += amount;
+        emit BudgetReserved(amount);
+    }
+
+    /// @notice Release previously reserved strategy budget back into `availableBalance()`.
+    function releaseBudget(uint256 amount) external onlyRole(STRATEGY_ROLE) {
+        require(amount > 0, "amount");
+        require(amount <= totalReserved, "over-reserved");
+        totalReserved -= amount;
+        emit BudgetReleased(amount);
     }
 
     function setStrategy(address newStrategy) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -56,7 +73,11 @@ contract AlloPool is AccessControl, ReentrancyGuard {
     function allocate(address recipient, uint256 amount) external onlyRole(STRATEGY_ROLE) {
         require(recipient != address(0), "recipient");
         require(amount > 0, "amount");
-        require(amount <= availableBalance(), "insufficient available"); // no double-spend
+        uint256 fromReserved = amount < totalReserved ? amount : totalReserved;
+        require(amount - fromReserved <= availableBalance(), "insufficient available"); // no double-spend
+        if (fromReserved > 0) {
+            totalReserved -= fromReserved;
+        }
         isRecipient[recipient] = true;
         totalAllocated += amount;
         emit Allocated(recipient, amount);
