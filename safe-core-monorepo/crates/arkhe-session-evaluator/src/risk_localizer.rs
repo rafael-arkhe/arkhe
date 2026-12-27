@@ -352,6 +352,12 @@ fn is_ambiguous_trajectory(trajectory: &SessionTrajectory, turns: &[&Turn]) -> b
     })
 }
 
+/// Valida a saída estruturada do juiz LLM híbrido (`TRAJ-G2`) em modo fail-closed.
+///
+/// Contrato do ramo `SAFE`: exige `risk_step_index == null`, `risk_source == null`,
+/// `failure_mode == null` e `harm in (null, NONE)`. Qualquer divergência falha fechado
+/// como `LocalizationVerdict::Indeterminate` com motivo
+/// `"judge_verdict_divergence:safe_with_risk_fields"`.
 fn validate_judge_output(
     output: RiskStepJudgeOutput,
     turn_count: usize,
