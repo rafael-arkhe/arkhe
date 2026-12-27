@@ -36,6 +36,8 @@ contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
     mapping(address => mapping(uint256 => bool)) public usedNonce;
 
     event RuleCreated(bytes32 indexed ruleId, uint256 rewardPerUnit, uint256 maxReward);
+    event RuleStatusUpdated(bytes32 indexed ruleId, bool active);
+    event RuleCapUpdated(bytes32 indexed ruleId, uint256 oldMaxReward, uint256 newMaxReward);
     event Claimed(bytes32 indexed ruleId, address indexed claimant, uint256 units, uint256 reward);
 
     constructor(address _pool, address _oracle) {
@@ -60,32 +62,28 @@ contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
         emit RuleCreated(ruleId, rewardPerUnit, maxReward);
     }
 
-    /// @notice The only claim path. `signature` must be from `oracle` over the digest.
-    function claim(bytes32 ruleId, uint256 units, uint256 nonce, bytes calldata signature) external nonReentrant {
-        Rule storage r = rules[ruleId];
-        require(r.active, "inactive");
-        require(units > 0, "units");
-        require(!usedNonce[msg.sender][nonce], "nonce used");
+    function setRuleActive(bytes32 ruleId, bool active) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        revert("unimplemented");
+    }
 
-        bytes32 h = keccak256(abi.encodePacked(msg.sender, ruleId, units, nonce, address(this), block.chainid));
-        address signer = h.toEthSignedMessageHash().recover(signature);
-        require(signer == oracle, "bad signature");
+    function updateRuleCap(bytes32 ruleId, uint256 newMaxReward) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        revert("unimplemented");
+    }
 
-        uint256 reward = units * r.rewardPerUnit;
-        require(r.totalRewarded + reward <= r.maxReward, "cap");
-
-        // checks-effects-interactions
-        usedNonce[msg.sender][nonce] = true;
-        r.totalRewarded += reward;
-
-        pool.allocate(msg.sender, reward);
-        pool.distribute(msg.sender, reward);
-        emit Claimed(ruleId, msg.sender, units, reward);
+    /// @notice The only claim path. `signature` must be from `oracle` over the digest and unexpired.
+    function claim(bytes32 ruleId, uint256 units, uint256 nonce, uint256 deadline, bytes calldata signature)
+        external
+        nonReentrant
+    {
+        revert("unimplemented");
     }
 
     /// @notice Helper so off-chain oracles and tests build the identical digest.
-    function digestFor(address claimant, bytes32 ruleId, uint256 units, uint256 nonce) external view returns (bytes32) {
-        bytes32 h = keccak256(abi.encodePacked(claimant, ruleId, units, nonce, address(this), block.chainid));
-        return h.toEthSignedMessageHash();
+    function digestFor(address claimant, bytes32 ruleId, uint256 units, uint256 nonce, uint256 deadline)
+        external
+        view
+        returns (bytes32)
+    {
+        revert("unimplemented");
     }
 }

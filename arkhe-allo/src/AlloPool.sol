@@ -13,13 +13,18 @@ contract AlloPool is AccessControl, ReentrancyGuard {
 
     uint256 public totalAllocated;
     uint256 public totalDistributed;
+    uint256 public totalClaimable;
     address public strategy;
     mapping(address => bool) public isRecipient;
+    mapping(address => uint256) public claimable;
 
     event Deposit(address indexed from, uint256 amount);
     event Allocated(address indexed recipient, uint256 amount);
     event Distributed(address indexed recipient, uint256 amount);
     event StrategyUpdated(address indexed oldStrategy, address indexed newStrategy);
+    event Swept(address indexed to, uint256 amount);
+    event ClaimableCredited(address indexed recipient, uint256 amount);
+    event Claimed(address indexed recipient, uint256 amount);
 
     constructor(address manager) {
         _grantRole(DEFAULT_ADMIN_ROLE, manager);
@@ -63,5 +68,13 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         (bool ok,) = payable(recipient).call{value: amount}("");
         require(ok, "xfer");
         emit Distributed(recipient, amount);
+    }
+
+    function sweepAvailable(address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
+        revert("unimplemented");
+    }
+
+    function claim() external nonReentrant {
+        revert("unimplemented");
     }
 }
