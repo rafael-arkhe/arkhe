@@ -260,7 +260,9 @@ def test_epistemic_clarity_enforces_canonical_tau_labels(tmp_path: Path) -> None
         encoding="utf-8",
     )
     (reports_dir / "ood_eval_ok.json").write_text(
-        json.dumps({"tau": "DERIVADO", "summary": "Indicador funcional validado."}, ensure_ascii=False)
+        json.dumps(
+            {"tau": "DERIVADO", "summary": "Indicador funcional validado."}, ensure_ascii=False
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -288,7 +290,9 @@ def test_epistemic_clarity_enforces_canonical_tau_labels(tmp_path: Path) -> None
         encoding="utf-8",
     )
     (reports_dir / "ood_eval_bad.json").write_text(
-        json.dumps({"tau": "HOLD", "summary": "Estado divergente fora do glossário."}, ensure_ascii=False)
+        json.dumps(
+            {"tau": "HOLD", "summary": "Estado divergente fora do glossário."}, ensure_ascii=False
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -337,4 +341,3 @@ def test_epistemic_clarity_enforces_canonical_tau_labels(tmp_path: Path) -> None
     baselined_audit = json.loads(baselined_out.read_text(encoding="utf-8"))
     assert baselined_audit["summary"]["baselinedFindings"] == 8
     assert baselined_audit["summary"]["newRegressions"] == 0
-

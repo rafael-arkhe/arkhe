@@ -1628,9 +1628,7 @@ def check_epistemic_tau_taxonomy_in_text(
             parsed = json.loads(raw)
         except json.JSONDecodeError:
             return findings, False
-        json_entries = (
-            _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
-        )
+        json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
         found_decl = False
         for key, raw_key, value in sorted(json_entries, key=lambda item: item[0]):
             if raw_key.strip().lower() not in EPISTEMIC_TAU_JSON_KEYS:
@@ -1766,9 +1764,15 @@ def check_epistemic_clarity(
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
-    """Bloqueia linguagem antropomórfica enganosa em catálogos, UI pt-BR e relatórios OOD/avaliação."""
+    """Bloqueia linguagem antropomórfica enganosa e rótulos τ fora de canonicalTauLabels."""
     epistemic_cfg = glossary.get("epistemicClarity") or {}
     forbidden_terms: list[str] = list(epistemic_cfg.get("forbiddenAnthropomorphicUiTerms") or [])
+    canonical_tau_labels: list[str] = [
+        str(label).strip()
+        for label in (epistemic_cfg.get("canonicalTauLabels") or [])
+        if str(label).strip()
+    ]
+    canonical_tau_set: set[str] = set(canonical_tau_labels)
     glossary_files = (
         HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
         if config is not None
@@ -1784,13 +1788,15 @@ def check_epistemic_clarity(
 
     findings: list[Finding] = []
     scanned = 0
+    tau_taxonomy_violations = 0
     files_with_violations: set[str] = set()
 
-    if not compiled_terms:
+    if not compiled_terms and not canonical_tau_labels:
         return findings, {
             "scannedFiles": 0,
             "filesWithViolations": 0,
             "totalViolations": 0,
+            "tauTaxonomyViolations": 0,
         }
 
     for fpath in files:
@@ -1803,15 +1809,37 @@ def check_epistemic_clarity(
             continue
         if _is_valid_parallel_pt_pt_catalog(fpath, rel, repo_root, parallel_pt_pt_catalogs):
             continue
-        if not _is_epistemic_clarity_target(fpath, rel):
+        is_clarity_target = _is_epistemic_clarity_target(fpath, rel)
+        is_tau_source_target = bool(canonical_tau_labels) and _is_epistemic_tau_source_target(
+            fpath, rel
+        )
+        if not is_clarity_target and not is_tau_source_target:
             continue
 
         raw = _read_text_safe(fpath)
         if raw is None:
             continue
 
-        scanned += 1
         suffix = fpath.suffix.lower()
+        has_tau_decl = False
+        if canonical_tau_labels and (is_tau_source_target or suffix == ".json"):
+            tau_findings, has_tau_decl = check_epistemic_tau_taxonomy_in_text(
+                rel=rel,
+                raw=raw,
+                suffix=suffix,
+                canonical_labels=canonical_tau_labels,
+                canonical_set=canonical_tau_set,
+            )
+            if tau_findings:
+                files_with_violations.add(rel)
+                findings.extend(tau_findings)
+                tau_taxonomy_violations += len(tau_findings)
+
+        if is_clarity_target or has_tau_decl:
+            scanned += 1
+
+        if not is_clarity_target or not compiled_terms:
+            continue
 
         if suffix == ".json":
             try:
@@ -1873,6 +1901,7 @@ def check_epistemic_clarity(
         "scannedFiles": scanned,
         "filesWithViolations": len(files_with_violations),
         "totalViolations": len(findings),
+        "tauTaxonomyViolations": tau_taxonomy_violations,
     }
     return findings, metrics
 
