@@ -37,8 +37,10 @@ impl Lattice {
         let a_x = a % self.n;
         let b_y = b / self.n;
         let b_x = b % self.n;
-        let dy = (a_y as isize - b_y as isize).unsigned_abs().min(self.n / 2);
-        let dx = (a_x as isize - b_x as isize).unsigned_abs().min(self.n / 2);
+        let dy_raw = a_y.abs_diff(b_y);
+        let dx_raw = a_x.abs_diff(b_x);
+        let dy = dy_raw.min(self.n - dy_raw);
+        let dx = dx_raw.min(self.n - dx_raw);
         dx + dy
     }
 }
@@ -64,5 +66,66 @@ mod tests {
     fn four_neighbours_per_site() {
         let lat = Lattice::new(5);
         assert!(lat.nbr.iter().all(|n| n.len() == 4));
+    }
+
+    #[test]
+    fn test_periodic_neighbours_have_unit_distance() {
+        for n in [2, 3, 4, 5, 8, 9] {
+            let lat = Lattice::new(n);
+            assert_eq!(
+                lat.dist(0, n - 1),
+                1,
+                "horizontal periodic boundary (0, {}) must have distance 1 for n={n}",
+                n - 1
+            );
+            assert_eq!(
+                lat.dist(0, n * (n - 1)),
+                1,
+                "vertical periodic boundary (0, {}) must have distance 1 for n={n}",
+                n * (n - 1)
+            );
+            for i in 0..lat.size() {
+                for &j in &lat.nbr[i] {
+                    assert_eq!(
+                        lat.dist(i, j),
+                        1,
+                        "neighbour {j} of {i} must have periodic distance 1 for n={n}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn metric_axioms_hold_on_torus() {
+        for n in [4, 5] {
+            let lat = Lattice::new(n);
+            let max_dist = 2 * (n / 2);
+            let size = lat.size();
+
+            for a in 0..size {
+                assert_eq!(lat.dist(a, a), 0, "dist(a, a) must be 0 for a={a}, n={n}");
+                for b in 0..size {
+                    let dab = lat.dist(a, b);
+                    let dba = lat.dist(b, a);
+                    assert_eq!(dab, dba, "symmetry failed for ({a}, {b}), n={n}");
+                    assert!(
+                        dab <= max_dist,
+                        "dist({a}, {b}) = {dab} exceeds torus diameter {max_dist} for n={n}"
+                    );
+                    if a != b {
+                        assert!(dab > 0, "distinct sites ({a}, {b}) must have dist > 0");
+                    }
+                    for c in 0..size {
+                        let dac = lat.dist(a, c);
+                        let dbc = lat.dist(b, c);
+                        assert!(
+                            dac <= dab + dbc,
+                            "triangle inequality failed for ({a}, {b}, {c}) on n={n}: {dac} > {dab} + {dbc}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
