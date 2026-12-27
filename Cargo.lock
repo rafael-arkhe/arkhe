@@ -755,7 +755,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=483459d8d339cf4cbb31b023bcc44213671b56ab#483459d8d339cf4cbb31b023bcc44213671b56ab"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
  "blake3",
  "ed25519-dalek",
