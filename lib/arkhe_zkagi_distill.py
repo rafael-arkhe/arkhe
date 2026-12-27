@@ -32,18 +32,25 @@ logger = logging.getLogger(__name__)
 
 
 class SyntheticDataset(IterableDataset):
+    """Dataset sintético determinístico parametrizado por `seed`.
+
+    Contrato determinístico: duas instâncias criadas com a mesma `seed`
+    produzem sequências de amostras idênticas bit a bit ao iterar via `self.g`.
+    """
+
     def __init__(
         self, vocab_size: int = 32000, seq_len: int = 256, num_samples: int = 1000, seed: int = 42
     ):
         self.vocab_size = vocab_size
         self.seq_len = seq_len
         self.num_samples = num_samples
+        self.seed = seed
         self.g = torch.Generator()
         self.g.manual_seed(seed)
 
     def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
         for _ in range(self.num_samples):
-            x = torch.randint(0, self.vocab_size, (self.seq_len,))
+            x = torch.randint(0, self.vocab_size, (self.seq_len,), generator=self.g)
             yield {"input_ids": x, "labels": x.clone()}
 
 
@@ -89,7 +96,7 @@ class ZkDistillationLoss(nn.Module):
 
         distill = self.alpha * kl + (1.0 - self.alpha) * ce
 
-        theosis_loss = torch.tensor(0.0)
+        theosis_loss = student_logits.new_zeros(())
         if student_theosis is not None and teacher_theosis is not None:
             theosis_loss = (
                 F.mse_loss(student_theosis.view(-1), teacher_theosis.view(-1).detach())
@@ -106,20 +113,22 @@ class ZkDistillationLoss(nn.Module):
         }
 
 
-class PantheonRegularizer:
+class PantheonRegularizer(nn.Module):
+    """Regularizador Pantheon compatível com movimentação de dispositivo via `nn.Module`."""
+
+    pantheon_center: torch.Tensor
+
     def __init__(self, config: ZkAGIConfig, strength: float = 0.01):
+        super().__init__()
         self.strength = strength
-        self.pantheon_center = torch.zeros(config.dim)
+        self.register_buffer("pantheon_center", torch.zeros(config.dim))
         self.ortho_weight = 0.001
 
-    def __call__(self, model: ZkAGI) -> torch.Tensor:
+    def forward(self, model: ZkAGI) -> torch.Tensor:
         pw = model.pantheon.weight
         center_loss = (pw - self.pantheon_center).pow(2).mean()
-        ortho_loss = 0.0
-        for i in range(len(pw)):
-            for j in range(i + 1, len(pw)):
-                dot = (pw[i] * pw[j]).sum()
-                ortho_loss = ortho_loss + dot**2
+        gram = pw @ pw.T
+        ortho_loss = torch.triu(gram, diagonal=1).pow(2).sum()
         return self.strength * center_loss + self.ortho_weight * ortho_loss
 
 
@@ -153,7 +162,7 @@ class ZkDistillationEngine:
             alpha=config.alpha,
             theosis_weight=config.theosis_weight,
         )
-        self.pantheon_reg = PantheonRegularizer(student.config)
+        self.pantheon_reg = PantheonRegularizer(student.config).to(config.device)
         self.optimizer = AdamW(student.parameters(), lr=config.learning_rate)
         self.scheduler = CosineAnnealingWarmRestarts(self.optimizer, T_0=50)
         self.metrics = {}
