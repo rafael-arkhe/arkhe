@@ -29,7 +29,9 @@ from pathlib import Path
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+CONTAINER_DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 
+RULE_UNPINNED_CONTAINER_IMAGE = "unpinned-container-image"
 RULE_AI_UNPINNED_HF_REF = "ai-unpinned-hf-ref"
 RULE_AI_MISSING_DIGEST_PIN = "ai-missing-digest-pin"
 RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
