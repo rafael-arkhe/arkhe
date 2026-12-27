@@ -40,13 +40,13 @@ export const EPISTEMIC_STATE_TO_CANONICAL_TAU: Readonly<
   NAO_DEMONSTRADO: 'NÃO ENCONTRADO',
 });
 
-/** Rótulos canônicos em `pt-BR` exibidos na interface, sem linguagem antropomórfica. */
-export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, string>> =
+/** Rótulos canônicos em `pt-BR` exibidos na interface, alinhados a `canonicalTauLabels` sem antropomorfismo. */
+export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, CanonicalTauLabel>> =
   Object.freeze({
-    VERIFICADO: 'VERIFICADO',
-    HOLD: 'HOLD',
-    INDETERMINATE: 'INDETERMINATE',
-    NAO_DEMONSTRADO: 'NÃO DEMONSTRADO',
+    VERIFICADO: EPISTEMIC_STATE_TO_CANONICAL_TAU.VERIFICADO,
+    HOLD: EPISTEMIC_STATE_TO_CANONICAL_TAU.HOLD,
+    INDETERMINATE: EPISTEMIC_STATE_TO_CANONICAL_TAU.INDETERMINATE,
+    NAO_DEMONSTRADO: EPISTEMIC_STATE_TO_CANONICAL_TAU.NAO_DEMONSTRADO,
   });
 
 export type EpistemicTauBadgeTone = 'verified' | 'warning' | 'pending' | 'error';
@@ -85,7 +85,7 @@ export interface EpistemicTauProvenance {
 export interface EpistemicTauDescriptor {
   readonly state: EpistemicTauState;
   readonly canonicalTau: CanonicalTauLabel;
-  readonly labelPtBr: string;
+  readonly labelPtBr: CanonicalTauLabel;
   readonly summaryPtBr: string;
   readonly tone: EpistemicTauBadgeTone;
   readonly pillClass: EpistemicTauPillClass;
@@ -97,7 +97,7 @@ export interface EpistemicTauDescriptor {
 export interface EpistemicTauRecord {
   readonly state: EpistemicTauState;
   readonly canonicalTau: CanonicalTauLabel;
-  readonly labelPtBr: string;
+  readonly labelPtBr: CanonicalTauLabel;
   readonly justificationPtBr: string;
   readonly provenance: EpistemicTauProvenance;
 }
