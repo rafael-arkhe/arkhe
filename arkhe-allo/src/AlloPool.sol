@@ -25,6 +25,8 @@ contract AlloPool is AccessControl, ReentrancyGuard {
     event Swept(address indexed to, uint256 amount);
     event ClaimableCredited(address indexed recipient, uint256 amount);
     event Claimed(address indexed recipient, uint256 amount);
+    event BudgetReserved(uint256 amount);
+    event BudgetReleased(uint256 amount);
 
     constructor(address manager) {
         _grantRole(DEFAULT_ADMIN_ROLE, manager);

@@ -8,7 +8,10 @@ interface IAlloPool {
     function deposit() external payable;
     function allocate(address, uint256) external;
     function distribute(address, uint256) external;
+    function reserveBudget(uint256) external;
+    function releaseBudget(uint256) external;
     function availableBalance() external view returns (uint256);
+    function totalReserved() external view returns (uint256);
 }
 
 /// @title DedicatedDomainAllocation — per-domain budgets managed by stewards.
@@ -34,6 +37,8 @@ contract DedicatedDomainAllocation is AccessControl, ReentrancyGuard {
     event DomainFunded(bytes32 indexed id, address indexed from, uint256 amount);
     event RecipientApproved(bytes32 indexed id, address indexed recipient);
     event Allocated(bytes32 indexed id, address indexed recipient, uint256 amount);
+    event DomainBudgetReclaimed(bytes32 indexed id, uint256 amount);
+    event DomainBudgetReallocated(bytes32 indexed fromId, bytes32 indexed toId, uint256 amount);
 
     constructor(address _pool) {
         pool = IAlloPool(_pool);
