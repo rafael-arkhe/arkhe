@@ -3,8 +3,8 @@
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
     validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
-    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
-    QuarantineAck, PROTOCOL_VERSION,
+    CorrelatedAuditRecord, CrossValidationAttestation, FederationQuarantineService,
+    NetworkQuarantineOrder, OodHoldState, QuarantineAck, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -228,8 +228,109 @@ impl NdjsonCorrelatedAuditWriter {
     }
 }
 
-/// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
-pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+/// Entrada lida do log NDJSON correlacionado L10, contendo o registro canônico assinado e,
+/// quando presente em eventos `quarantine_applied`, a [`NetworkQuarantineOrder`] assinada.
+#[derive(Debug, Clone)]
+pub struct CorrelatedAuditLogEntry {
+    /// Registro correlacionado assinado e encadeado por BLAKE3.
+    pub record: CorrelatedAuditRecord,
+    /// Ordem de quarentena L10 assinada anexada ao evento `quarantine_applied`, se presente.
+    pub quarantine_order: Option<NetworkQuarantineOrder>,
+}
+
+fn json_get_str(val: &Value, key: &str, ctx: &str) -> Result<String, String> {
+    val.get(key)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| format!("FAIL_CLOSED: missing string field '{key}' in {ctx}"))
+}
+
+fn json_get_hex(val: &Value, key: &str, ctx: &str) -> Result<Vec<u8>, String> {
+    let s = json_get_str(val, key, ctx)?;
+    hex::decode(&s).map_err(|e| format!("FAIL_CLOSED: invalid hex field '{key}' in {ctx}: {e}"))
+}
+
+fn json_get_u64(val: &Value, key: &str, ctx: &str) -> Result<u64, String> {
+    val.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("FAIL_CLOSED: missing u64 field '{key}' in {ctx}"))
+}
+
+fn json_get_i64(val: &Value, key: &str, ctx: &str) -> Result<i64, String> {
+    val.get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("FAIL_CLOSED: missing i64 field '{key}' in {ctx}"))
+}
+
+fn json_get_i32(val: &Value, key: &str, ctx: &str) -> Result<i32, String> {
+    let raw = json_get_i64(val, key, ctx)?;
+    i32::try_from(raw).map_err(|_| format!("FAIL_CLOSED: out-of-range i32 field '{key}' in {ctx}"))
+}
+
+fn parse_workload_identity_json(val: &Value, ctx: &str) -> Result<WorkloadIdentityBinding, String> {
+    Ok(WorkloadIdentityBinding {
+        workload_id: json_get_str(val, "workload_id", ctx)?,
+        binary_sha256: json_get_hex(val, "binary_sha256_hex", ctx)?,
+        trusted_base_manifest_digest: json_get_hex(val, "trusted_base_manifest_digest_hex", ctx)?,
+        compiler_version: json_get_str(val, "compiler_version", ctx)?,
+    })
+}
+
+fn parse_attestation_json(val: &Value, ctx: &str) -> Result<CrossValidationAttestation, String> {
+    let approved = val
+        .get("approved")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("FAIL_CLOSED: missing bool field 'approved' in {ctx}"))?;
+    let workload_identity = match val.get("workload_identity") {
+        None | Some(Value::Null) => None,
+        Some(wi) => Some(parse_workload_identity_json(wi, ctx)?),
+    };
+    Ok(CrossValidationAttestation {
+        protocol_version: json_get_str(val, "protocol_version", ctx)?,
+        hub_id: json_get_str(val, "hub_id", ctx)?,
+        region_id: json_get_str(val, "region_id", ctx)?,
+        subject_digest: json_get_hex(val, "subject_digest_hex", ctx)?,
+        approved,
+        verdict_code: json_get_i32(val, "verdict_code", ctx)?,
+        attested_at_unix: json_get_i64(val, "attested_at_unix", ctx)?,
+        canonical_digest: json_get_hex(val, "canonical_digest_hex", ctx)?,
+        signer_public_key: json_get_hex(val, "signer_public_key_hex", ctx)?,
+        signature: json_get_hex(val, "signature_hex", ctx)?,
+        workload_identity,
+    })
+}
+
+fn parse_quarantine_order_json(val: &Value, ctx: &str) -> Result<NetworkQuarantineOrder, String> {
+    let attestations_val = val
+        .get("attestations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("FAIL_CLOSED: missing array field 'attestations' in {ctx}"))?;
+    let mut attestations = Vec::with_capacity(attestations_val.len());
+    for (att_idx, att_val) in attestations_val.iter().enumerate() {
+        let att_ctx = format!("{ctx}.attestations[{att_idx}]");
+        attestations.push(parse_attestation_json(att_val, &att_ctx)?);
+    }
+    Ok(NetworkQuarantineOrder {
+        protocol_version: json_get_str(val, "protocol_version", ctx)?,
+        order_id: json_get_str(val, "order_id", ctx)?,
+        issuer_hub_id: json_get_str(val, "issuer_hub_id", ctx)?,
+        region_id: json_get_str(val, "region_id", ctx)?,
+        reason: json_get_str(val, "reason", ctx)?,
+        coherence_score_e6: json_get_u64(val, "coherence_score_e6", ctx)?,
+        threshold_e6: json_get_u64(val, "threshold_e6", ctx)?,
+        issued_at_unix: json_get_i64(val, "issued_at_unix", ctx)?,
+        expires_at_unix: json_get_i64(val, "expires_at_unix", ctx)?,
+        attestations,
+        canonical_digest: json_get_hex(val, "canonical_digest_hex", ctx)?,
+        signer_public_key: json_get_hex(val, "signer_public_key_hex", ctx)?,
+        signature: json_get_hex(val, "signature_hex", ctx)?,
+        ood_hold_state: json_get_i32(val, "ood_hold_state", ctx)?,
+    })
+}
+
+/// Lê todas as entradas [`CorrelatedAuditLogEntry`] de um arquivo NDJSON compatível com L10,
+/// preservando o payload assinado de [`NetworkQuarantineOrder`] quando presente.
+pub fn read_correlated_audit_entries(path: &Path) -> Result<Vec<CorrelatedAuditLogEntry>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -239,66 +340,61 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
             path.display()
         )
     })?;
-    let mut records = Vec::new();
+    let mut entries = Vec::new();
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
+        let line_no = idx + 1;
+        let ctx = format!("audit log line {line_no}");
         let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-            format!(
-                "FAIL_CLOSED: invalid JSON in correlated audit log line {}: {e}",
-                idx + 1
-            )
+            format!("FAIL_CLOSED: invalid JSON in correlated audit log line {line_no}: {e}")
         })?;
-        let get_str = |k: &str| -> Result<String, String> {
-            val.get(k)
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| {
-                    format!(
-                        "FAIL_CLOSED: missing string field '{k}' in audit log line {}",
-                        idx + 1
-                    )
-                })
-        };
-        let get_hex = |k: &str| -> Result<Vec<u8>, String> {
-            let s = get_str(k)?;
-            hex::decode(&s).map_err(|e| {
-                format!(
-                    "FAIL_CLOSED: invalid hex field '{k}' in audit log line {}: {e}",
-                    idx + 1
-                )
-            })
-        };
         let logical_clock = val
             .get("logical_clock")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                format!(
-                    "FAIL_CLOSED: missing u64 'logical_clock' in audit log line {}",
-                    idx + 1
-                )
+                format!("FAIL_CLOSED: missing u64 'logical_clock' in audit log line {line_no}")
             })?;
-        records.push(CorrelatedAuditRecord {
-            protocol_version: get_str("protocol_version")?,
-            instance_id: get_str("instance_id")?,
-            region_id: get_str("region_id")?,
-            correlation_id: get_str("correlation_id")?,
+        let record = CorrelatedAuditRecord {
+            protocol_version: json_get_str(&val, "protocol_version", &ctx)?,
+            instance_id: json_get_str(&val, "instance_id", &ctx)?,
+            region_id: json_get_str(&val, "region_id", &ctx)?,
+            correlation_id: json_get_str(&val, "correlation_id", &ctx)?,
             logical_clock,
-            source_component: get_str("source_component")?,
-            stage: get_str("stage")?,
-            intent_digest: get_hex("intent_digest_hex")?,
-            error_code: get_str("error_code")?,
-            payload_digest: get_hex("payload_digest_hex")?,
-            prev_hash: get_hex("prev_hash_hex")?,
-            canonical_digest: get_hex("canonical_digest_hex")?,
-            signer_public_key: get_hex("signer_public_key_hex")?,
-            signature: get_hex("signature_hex")?,
+            source_component: json_get_str(&val, "source_component", &ctx)?,
+            stage: json_get_str(&val, "stage", &ctx)?,
+            intent_digest: json_get_hex(&val, "intent_digest_hex", &ctx)?,
+            error_code: json_get_str(&val, "error_code", &ctx)?,
+            payload_digest: json_get_hex(&val, "payload_digest_hex", &ctx)?,
+            prev_hash: json_get_hex(&val, "prev_hash_hex", &ctx)?,
+            canonical_digest: json_get_hex(&val, "canonical_digest_hex", &ctx)?,
+            signer_public_key: json_get_hex(&val, "signer_public_key_hex", &ctx)?,
+            signature: json_get_hex(&val, "signature_hex", &ctx)?,
             acal_attestation: None,
+        };
+        let quarantine_order = match val.get("quarantine_order") {
+            None | Some(Value::Null) => None,
+            Some(order_val) => Some(parse_quarantine_order_json(
+                order_val,
+                &format!("{ctx}.quarantine_order"),
+            )?),
+        };
+        entries.push(CorrelatedAuditLogEntry {
+            record,
+            quarantine_order,
         });
     }
-    Ok(records)
+    Ok(entries)
+}
+
+/// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
+pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+    Ok(read_correlated_audit_entries(path)?
+        .into_iter()
+        .map(|entry| entry.record)
+        .collect())
 }
 
 enum AuditWriteReply {
