@@ -619,5 +619,156 @@ TestCiSupplyChainGuard.test_accepts_verified_offline_local_snapshot_loader_and_r
 )
 
 
+def test_container_image_digest_pinning_fail_closed() -> None:
+    """Testes consumidores fail-first para fixação de digests @sha256 em imagens de container."""
+    valid_digest = "8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084"
+    pgvector_digest = "e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30"
+    kafka_digest = "4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed"
+    checkout_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        wf_dir = root / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        wf_path = wf_dir / "containers.yml"
+
+        # 1. Fail-first: uses: docker://alpine:3.20 (sem @sha256)
+        wf_path.write_text(
+            "name: Docker Action\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  run:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: docker://alpine:3.20\n",
+            encoding="utf-8",
+        )
+        _, _, findings = GUARD.audit_workflow(root, wf_path)
+        assert any(f.rule == GUARD.RULE_UNPINNED_CONTAINER_IMAGE for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # 2. Fail-first: jobs.<id>.container: ubuntu:24.04 (forma escalar)
+        wf_path.write_text(
+            "name: Container Scalar\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    container: ubuntu:24.04\n"
+            "    steps:\n"
+            f"      - uses: actions/checkout@{checkout_sha}\n",
+            encoding="utf-8",
+        )
+        _, _, findings = GUARD.audit_workflow(root, wf_path)
+        assert any(f.rule == GUARD.RULE_UNPINNED_CONTAINER_IMAGE for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # 3. Fail-first: jobs.<id>.container.image: ubuntu:24.04 (forma mapeamento)
+        wf_path.write_text(
+            "name: Container Mapping\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    container:\n"
+            "      image: ubuntu:24.04\n"
+            "    steps:\n"
+            f"      - uses: actions/checkout@{checkout_sha}\n",
+            encoding="utf-8",
+        )
+        _, _, findings = GUARD.audit_workflow(root, wf_path)
+        assert any(f.rule == GUARD.RULE_UNPINNED_CONTAINER_IMAGE for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # 4. Fail-first: jobs.<id>.services.postgres.image: postgres:16
+        wf_path.write_text(
+            "name: Service Unpinned\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  db-test:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    services:\n"
+            "      postgres:\n"
+            "        image: postgres:16\n"
+            "    steps:\n"
+            f"      - uses: actions/checkout@{checkout_sha}\n",
+            encoding="utf-8",
+        )
+        _, _, findings = GUARD.audit_workflow(root, wf_path)
+        assert any(f.rule == GUARD.RULE_UNPINNED_CONTAINER_IMAGE for f in findings), findings
+        assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        # 5. Negativos de borda: digest curto, hex maiúsculo, sufixo após digest, flow mapping
+        edge_cases = [
+            f"    container: ubuntu:24.04@sha256:{valid_digest[:32]}\n",
+            f"    container: ubuntu:24.04@sha256:{valid_digest.upper()}\n",
+            f"    container: ubuntu:24.04@sha256:{valid_digest}:latest\n",
+            f"    container: @sha256:{valid_digest}\n",
+            "    container: { image: ubuntu:24.04 }\n",
+            "    services:\n      postgres: { image: postgres:16 }\n",
+        ]
+        for snippet in edge_cases:
+            wf_path.write_text(
+                "name: Edge\n"
+                "on: pull_request\n"
+                "jobs:\n"
+                "  edge:\n"
+                "    runs-on: ubuntu-latest\n"
+                + snippet
+                + "    steps:\n"
+                + f"      - uses: actions/checkout@{checkout_sha}\n",
+                encoding="utf-8",
+            )
+            _, _, findings = GUARD.audit_workflow(root, wf_path)
+            assert any(f.rule == GUARD.RULE_UNPINNED_CONTAINER_IMAGE for f in findings), (
+                snippet,
+                findings,
+            )
+
+        # 6. Positivo completo: uses docker://, container escalar, container.image, múltiplos serviços,
+        # comentários inline, aspas e `image:` irrelevante dentro de run/env não geram falso positivo.
+        wf_path.write_text(
+            "name: All Pinned\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  job-a:\n"
+            "    runs-on: ubuntu-latest\n"
+            f'    container: "ubuntu:24.04@sha256:{valid_digest}" # pinned\n'
+            "    steps:\n"
+            f"      - uses: docker://alpine:3.20@sha256:{valid_digest}\n"
+            "      - env:\n"
+            "          image: not-a-container\n"
+            "        run: |\n"
+            "          cat <<'EOF'\n"
+            "          services:\n"
+            "            fake:\n"
+            "              image: alpine:latest\n"
+            "          EOF\n"
+            "  job-b:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    container:\n"
+            f"      image: ubuntu:24.04@sha256:{valid_digest}\n"
+            "      env:\n"
+            "        image: still-env\n"
+            "    services:\n"
+            "      pgvector:\n"
+            f"        image: pgvector/pgvector:pg16@sha256:{pgvector_digest}\n"
+            "      kafka:\n"
+            f"        image: 'apache/kafka:3.9.1@sha256:{kafka_digest}'\n"
+            "    steps:\n"
+            f"      - uses: actions/checkout@{checkout_sha}\n",
+            encoding="utf-8",
+        )
+        ext, pinned, findings = GUARD.audit_workflow(root, wf_path)
+        assert findings == [], findings
+        assert ext == 2 and pinned == 2, (ext, pinned)
+        assert GUARD.main(["--repo-root", str(root)]) == 0
+
+
+TestCiSupplyChainGuard.test_container_image_digest_pinning_fail_closed = lambda self: (
+    test_container_image_digest_pinning_fail_closed()
+)
+
+
 if __name__ == "__main__":
     unittest.main()

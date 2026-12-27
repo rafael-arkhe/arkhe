@@ -239,6 +239,114 @@ mod tests {
     }
 
     #[test]
+    fn test_p4_halo_align_includes_wrapped_boundary_neighbour() {
+        let n = 8;
+        let cfg = PinnedConfig {
+            n,
+            pin_sites: vec![(0, 0.0)],
+            ..PinnedConfig::default()
+        };
+        let mut sim = PinnedSim::new(&cfg);
+        sim.phi.fill(std::f64::consts::FRAC_PI_2);
+        sim.phi[0] = 0.0;
+        // Interior neighbours of (0, 0): (0, 1) and (1, 0) -> cos(0) = +1.0.
+        sim.phi[1] = 0.0;
+        sim.phi[n] = 0.0;
+        // Wrapped periodic boundary neighbours of (0, 0): (0, n-1) and (n-1, 0) -> cos(pi) = -1.0.
+        sim.phi[n - 1] = std::f64::consts::PI;
+        sim.phi[n * (n - 1)] = std::f64::consts::PI;
+
+        let halo = sim.halo_align(1);
+        assert!(
+            halo.abs() < 1e-12,
+            "halo_align(1) must average all 4 periodic neighbours (+1, +1, -1, -1 => 0.0), got {halo}"
+        );
+    }
+
+    #[test]
+    fn p4_translational_invariance_edge_vs_interior() {
+        for n in [8, 9, 10] {
+            let shift = n / 2;
+            let shift_idx = |idx: usize| -> usize {
+                let y = (idx / n + shift) % n;
+                let x = (idx % n + shift) % n;
+                y * n + x
+            };
+
+            // Two pins: one at boundary (0, 0) and a second at (0, 3) so that
+            // both halo_align(1) and nearest_pin_phase across wrapped edges are exercised.
+            // Relative index order is preserved after shifting by (n/2, n/2) for n >= 8
+            // (since n/2 + 3 < n).
+            let edge_pins = vec![(0, 0.35), (3, -1.25)];
+            let interior_pins: Vec<(usize, f64)> = edge_pins
+                .iter()
+                .map(|&(idx, ph)| (shift_idx(idx), ph))
+                .collect();
+
+            let cfg_edge = PinnedConfig {
+                n,
+                pin_sites: edge_pins,
+                seed: 42,
+                ..PinnedConfig::default()
+            };
+            let cfg_interior = PinnedConfig {
+                n,
+                pin_sites: interior_pins,
+                seed: 42,
+                ..PinnedConfig::default()
+            };
+
+            let mut sim_edge = PinnedSim::new(&cfg_edge);
+            let mut sim_interior = PinnedSim::new(&cfg_interior);
+
+            // Construct exact translated phase configuration.
+            let base_phi: Vec<f64> = (0..n * n)
+                .map(|i| wrap_pi(0.17 * (i as f64) - 1.1))
+                .collect();
+            sim_edge.phi.clone_from(&base_phi);
+            for (i, &ph) in base_phi.iter().enumerate() {
+                sim_interior.phi[shift_idx(i)] = ph;
+            }
+            for &(s, p) in &cfg_edge.pin_sites {
+                sim_edge.phi[s] = p;
+            }
+            for &(s, p) in &cfg_interior.pin_sites {
+                sim_interior.phi[s] = p;
+            }
+
+            assert!(
+                (sim_edge.halo_align(1) - sim_interior.halo_align(1)).abs() < 1e-12,
+                "halo_align(1) must be translation-invariant on n={n}: edge={} vs interior={}",
+                sim_edge.halo_align(1),
+                sim_interior.halo_align(1)
+            );
+
+            for i in 0..n * n {
+                let j = shift_idx(i);
+                assert!(
+                    (sim_edge.nearest_pin_phase(i) - sim_interior.nearest_pin_phase(j)).abs()
+                        < 1e-12,
+                    "nearest_pin_phase must be translation-invariant on n={n} for site {i} -> {j}: edge={} vs interior={}",
+                    sim_edge.nearest_pin_phase(i),
+                    sim_interior.nearest_pin_phase(j)
+                );
+            }
+
+            // Also verify invariance persists after RK4 integration.
+            sim_edge.integrate(20);
+            sim_interior.integrate(20);
+            assert!(
+                (sim_edge.halo_align(1) - sim_interior.halo_align(1)).abs() < 1e-12,
+                "halo_align(1) must remain translation-invariant after integration on n={n}"
+            );
+            assert!(
+                (sim_edge.local_align() - sim_interior.local_align()).abs() < 1e-12,
+                "local_align() must remain translation-invariant after integration on n={n}"
+            );
+        }
+    }
+
+    #[test]
     fn halo_align_includes_wrapped_boundary_neighbours() {
         // Pino no canto (0, 0) de uma grade 8x8 com fase 0.0.
         // Os 4 vizinhos periódicos diretos são: direita (1), cima (8), esquerda (7) e baixo (56).

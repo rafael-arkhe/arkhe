@@ -86,6 +86,67 @@ mod tests {
     }
 
     #[test]
+    fn test_periodic_neighbours_have_unit_distance() {
+        for n in [2, 3, 4, 5, 8, 9] {
+            let lat = Lattice::new(n);
+            assert_eq!(
+                lat.dist(0, n - 1),
+                1,
+                "horizontal periodic boundary (0, {}) must have distance 1 for n={n}",
+                n - 1
+            );
+            assert_eq!(
+                lat.dist(0, n * (n - 1)),
+                1,
+                "vertical periodic boundary (0, {}) must have distance 1 for n={n}",
+                n * (n - 1)
+            );
+            for i in 0..lat.size() {
+                for &j in &lat.nbr[i] {
+                    assert_eq!(
+                        lat.dist(i, j),
+                        1,
+                        "neighbour {j} of {i} must have periodic distance 1 for n={n}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn metric_axioms_hold_on_torus() {
+        for n in [4, 5] {
+            let lat = Lattice::new(n);
+            let max_dist = 2 * (n / 2);
+            let size = lat.size();
+
+            for a in 0..size {
+                assert_eq!(lat.dist(a, a), 0, "dist(a, a) must be 0 for a={a}, n={n}");
+                for b in 0..size {
+                    let dab = lat.dist(a, b);
+                    let dba = lat.dist(b, a);
+                    assert_eq!(dab, dba, "symmetry failed for ({a}, {b}), n={n}");
+                    assert!(
+                        dab <= max_dist,
+                        "dist({a}, {b}) = {dab} exceeds torus diameter {max_dist} for n={n}"
+                    );
+                    if a != b {
+                        assert!(dab > 0, "distinct sites ({a}, {b}) must have dist > 0");
+                    }
+                    for c in 0..size {
+                        let dac = lat.dist(a, c);
+                        let dbc = lat.dist(b, c);
+                        assert!(
+                            dac <= dab + dbc,
+                            "triangle inequality failed for ({a}, {b}, {c}) on n={n}: {dac} > {dab} + {dbc}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn periodic_delta_wraps_across_boundary() {
         // Lado par (n = 8)
         assert_eq!(periodic_delta(0, 0, 8), 0);
