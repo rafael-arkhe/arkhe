@@ -39,9 +39,9 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         emit Deposit(msg.sender, msg.value);
     }
 
-    /// @notice Balance not already reserved by outstanding allocations.
+    /// @notice Balance not already reserved by outstanding allocations or pull-withdrawal claims.
     function availableBalance() public view returns (uint256) {
-        return address(this).balance - (totalAllocated - totalDistributed);
+        return address(this).balance - (totalAllocated - totalDistributed) - totalClaimable;
     }
 
     function setStrategy(address newStrategy) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -66,15 +66,33 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         require(totalDistributed + amount <= totalAllocated, "over-allocated");
         totalDistributed += amount;
         (bool ok,) = payable(recipient).call{value: amount}("");
-        require(ok, "xfer");
-        emit Distributed(recipient, amount);
+        if (ok) {
+            emit Distributed(recipient, amount);
+        } else {
+            claimable[recipient] += amount;
+            totalClaimable += amount;
+            emit ClaimableCredited(recipient, amount);
+        }
     }
 
+    /// @notice Withdraws unallocated, non-claimable capital to `to`.
     function sweepAvailable(address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
-        revert("unimplemented");
+        require(to != address(0), "recipient");
+        require(amount > 0, "amount");
+        require(amount <= availableBalance(), "insufficient available");
+        (bool ok,) = payable(to).call{value: amount}("");
+        require(ok, "xfer");
+        emit Swept(to, amount);
     }
 
+    /// @notice Pull-withdrawal for recipients whose direct push distribution failed.
     function claim() external nonReentrant {
-        revert("unimplemented");
+        uint256 amount = claimable[msg.sender];
+        require(amount > 0, "nothing to claim");
+        claimable[msg.sender] = 0;
+        totalClaimable -= amount;
+        (bool ok,) = payable(msg.sender).call{value: amount}("");
+        require(ok, "xfer");
+        emit Claimed(msg.sender, amount);
     }
 }

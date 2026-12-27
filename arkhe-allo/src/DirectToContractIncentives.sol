@@ -14,10 +14,10 @@ interface IAlloPool {
 
 /// @title DirectToContractIncentives — rewards gated by an off-chain oracle signature.
 /// @notice There is NO open claim path. Every claim must carry an oracle signature
-///         over (claimant, ruleId, units, nonce, address(this), chainid). This fixes
+///         over (claimant, ruleId, units, nonce, deadline, address(this), chainid). This fixes
 ///         the original bug #6, where a public `claimReward(units)` let anyone drain
-///         the budget. Per-user nonces prevent signature replay; the domain binding
-///         (this + chainid) prevents cross-contract / cross-chain replay.
+///         the budget. Per-user nonces prevent signature replay; deadlines bound signature
+///         validity; the domain binding (this + chainid) prevents cross-contract / cross-chain replay.
 contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
@@ -56,18 +56,25 @@ contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
         external
         onlyRole(DEFAULT_ADMIN_ROLE)
     {
-        require(!rules[ruleId].active, "exists");
+        require(rules[ruleId].rewardPerUnit == 0, "exists");
         require(rewardPerUnit > 0, "rate");
         rules[ruleId] = Rule(rewardPerUnit, maxReward, 0, true);
         emit RuleCreated(ruleId, rewardPerUnit, maxReward);
     }
 
     function setRuleActive(bytes32 ruleId, bool active) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        revert("unimplemented");
+        require(rules[ruleId].rewardPerUnit > 0, "unknown rule");
+        rules[ruleId].active = active;
+        emit RuleStatusUpdated(ruleId, active);
     }
 
     function updateRuleCap(bytes32 ruleId, uint256 newMaxReward) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        revert("unimplemented");
+        Rule storage r = rules[ruleId];
+        require(r.rewardPerUnit > 0, "unknown rule");
+        require(newMaxReward >= r.totalRewarded, "below rewarded");
+        uint256 oldMaxReward = r.maxReward;
+        r.maxReward = newMaxReward;
+        emit RuleCapUpdated(ruleId, oldMaxReward, newMaxReward);
     }
 
     /// @notice The only claim path. `signature` must be from `oracle` over the digest and unexpired.
@@ -75,7 +82,27 @@ contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
         external
         nonReentrant
     {
-        revert("unimplemented");
+        Rule storage r = rules[ruleId];
+        require(r.active, "inactive");
+        require(block.timestamp <= deadline, "expired");
+        require(units > 0, "units");
+        require(!usedNonce[msg.sender][nonce], "nonce used");
+
+        bytes32 h =
+            keccak256(abi.encodePacked(msg.sender, ruleId, units, nonce, deadline, address(this), block.chainid));
+        address signer = h.toEthSignedMessageHash().recover(signature);
+        require(signer == oracle, "bad signature");
+
+        uint256 reward = units * r.rewardPerUnit;
+        require(r.totalRewarded + reward <= r.maxReward, "cap");
+
+        // checks-effects-interactions
+        usedNonce[msg.sender][nonce] = true;
+        r.totalRewarded += reward;
+
+        pool.allocate(msg.sender, reward);
+        pool.distribute(msg.sender, reward);
+        emit Claimed(ruleId, msg.sender, units, reward);
     }
 
     /// @notice Helper so off-chain oracles and tests build the identical digest.
@@ -84,6 +111,7 @@ contract DirectToContractIncentives is AccessControl, ReentrancyGuard {
         view
         returns (bytes32)
     {
-        revert("unimplemented");
+        bytes32 h = keccak256(abi.encodePacked(claimant, ruleId, units, nonce, deadline, address(this), block.chainid));
+        return h.toEthSignedMessageHash();
     }
 }
