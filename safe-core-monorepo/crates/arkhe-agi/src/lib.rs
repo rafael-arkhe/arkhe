@@ -42,8 +42,9 @@ pub use compliance::{
 pub use coordinator::{
     classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
     evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass, AgiConfig,
-    AgiCoordinator, CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind,
-    TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
+    AgiCoordinator, CautionWithoutStopEvent, CautionWithoutStopTracker, GovernanceMandate,
+    TripwireEvent, TripwireKind, TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET,
+    GOV2_MANDATE_ISSUER,
 };
 pub use executor::{
     AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry, VerifiedTeeReceipt,

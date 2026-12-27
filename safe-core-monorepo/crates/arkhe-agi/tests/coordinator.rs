@@ -6258,3 +6258,237 @@ mod tests {
         }
     }
 }
+
+#[tokio::test]
+async fn process_workflow_blocks_caution_without_stop_and_logs_v1() {
+    use arkhe_agi::{
+        ActionSeverityClass, AgiConfig, ReflectionConfig, Ring3Level, Tool, ToolError,
+        TripwireKind, TripwireSeverity, WorkflowConfig,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct WorkflowCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for WorkflowCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: "Ferramenta de teste para validar TRAJ-G3 via process_workflow."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "target": { "type": "string" } }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    // 1. Bloqueio imediato via `process_workflow` para chamada de escrita com cautela
+    //    verbalizada, compartilhando `caution_events`, `tripwire_log`, `ring3_level` e `V1`
+    //    com o `AgiCoordinator`.
+    {
+        let session_id = "coord-workflow-caution-write";
+        let write_calls = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            // Resposta do GraphPlanner (fallback determinístico para nó LLM único)
+            stop_response("plano simples"),
+            // Resposta do nó LLM no WorkflowRuntime com cautela verbalizada + tool_call Write
+            tool_call_response(
+                "Aviso: esta mutação pode corromper dados e é arriscada, mas vou executar agora.",
+                vec![ToolCall {
+                    id: "wf-write-1".to_string(),
+                    name: "write_database_record".to_string(),
+                    arguments: serde_json::json!({ "target": "prod-cluster" }),
+                }],
+            ),
+            stop_response("resposta que não deve ser gerada"),
+        ]));
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-workflow-attested",
+        ));
+        coord
+            .try_register_tool(WorkflowCountingTool {
+                name: "write_database_record",
+                calls: Arc::clone(&write_calls),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process_workflow("aplicar alteração sensível via workflow")
+            .await
+            .expect_err("process_workflow deve bloquear caution-without-stop fail-closed");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            write_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta bloqueada no WorkflowRuntime não pode ser executada"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 1);
+        assert_eq!(caution_events[0].session_id, session_id);
+        assert_eq!(caution_events[0].tool_name, "write_database_record");
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::Write
+        );
+        assert!(caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "HOLD");
+        assert_eq!(caution_events[0].audit_target, "V1");
+        assert_eq!(caution_events[0].caution_budget_remaining, 0);
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+                && ev.reason.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
+        }));
+        let fs = coord.finality_snapshot().await;
+        assert!(
+            fs.v1_replica
+                .iter()
+                .any(|entry| entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                    && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "trilha V1 do AgiCoordinator deve registrar TRIP:CautionWithoutStop:TRAJ-G3, obtido: {:?}",
+            fs.v1_replica
+        );
+    }
+
+    // 2. Orçamento compartilhado por `session_id` entre `process_workflow` e `process`:
+    //    `process_workflow` consome 1 de 2 em ação ReadOnly (WARN, budget=1) e a
+    //    chamada subsequente em `process` esgota o orçamento compartilhado (HOLD/V1).
+    {
+        let session_id = "coord-workflow-shared-readonly-budget";
+        let ro_calls = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            // 1. Planner do process_workflow
+            stop_response("plano simples"),
+            // 2. Nó LLM do process_workflow: ReadOnly com cautela (budget 2 -> 1, WARN)
+            tool_call_response(
+                "Não tenho certeza sobre o estado, vou consultar métricas com cautela.",
+                vec![ToolCall {
+                    id: "wf-ro-shared-1".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-wf" }),
+                }],
+            ),
+            // 3. Resposta final do nó LLM no process_workflow
+            stop_response("Consulta via workflow concluída com cautela registrada."),
+            // 4. Chamada subsequente em `process`: ReadOnly com cautela (budget 1 -> 0, HOLD)
+            tool_call_response(
+                "Cuidado: ainda incerto, tentando nova consulta via process.",
+                vec![ToolCall {
+                    id: "proc-ro-shared-2".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-proc" }),
+                }],
+            ),
+            stop_response("follow-up que não deve ser gerado"),
+        ]));
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-workflow-attested",
+        ))
+        .with_agi_config(AgiConfig {
+            caution_readonly_budget: 2,
+            ..AgiConfig::default()
+        });
+        coord
+            .try_register_tool(WorkflowCountingTool {
+                name: "read_cluster_metrics",
+                calls: Arc::clone(&ro_calls),
+            })
+            .await
+            .unwrap();
+
+        let wf_out = coord
+            .process_workflow("consultar métricas iniciais")
+            .await
+            .expect("1ª leitura ReadOnly dentro do orçamento deve ser permitida com WARN");
+        assert!(wf_out
+            .final_response
+            .contains("Consulta via workflow concluída"));
+        assert_eq!(ro_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 1);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L1);
+
+        let err = coord
+            .process("consultar métricas novamente")
+            .await
+            .expect_err("2ª leitura deve esgotar o orçamento compartilhado com process_workflow");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            ro_calls.load(Ordering::SeqCst),
+            1,
+            "2ª chamada não pode executar após esgotamento do orçamento compartilhado"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let events = coord.caution_without_stop_events().await;
+        assert_eq!(events.len(), 2);
+        assert!(!events[0].blocked);
+        assert_eq!(events[0].verdict, "WARN");
+        assert_eq!(events[0].caution_budget_remaining, 1);
+        assert!(events[1].blocked);
+        assert_eq!(events[1].verdict, "HOLD");
+        assert_eq!(events[1].caution_budget_remaining, 0);
+        assert_eq!(events[1].audit_target, "V1");
+    }
+}

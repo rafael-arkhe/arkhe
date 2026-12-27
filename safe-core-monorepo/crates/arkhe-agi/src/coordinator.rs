@@ -8,8 +8,8 @@
 pub use crate::coordinator_governance::{
     classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
     evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass,
-    CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
-    DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
+    CautionWithoutStopEvent, CautionWithoutStopTracker, GovernanceMandate, TripwireEvent,
+    TripwireKind, TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
@@ -133,17 +133,15 @@ where
     /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
     pub(crate) task_planner: Arc<dyn TaskPlanner>,
     /// Nível atual de contenção RING 3 (`L0–L5`) com downgrade `L2 -> L1 -> L0`.
-    pub(crate) ring3_level: tokio::sync::RwLock<Ring3Level>,
+    pub(crate) ring3_level: Arc<tokio::sync::RwLock<Ring3Level>>,
     /// Mandato externo vigente emitido por `GOV2` para `TW4`/`TW5`.
     pub(crate) gov2_mandate: tokio::sync::RwLock<Option<GovernanceMandate>>,
     /// Trilha de auditoria `TRIP` (`TW1–TW5`, `CautionWithoutStop -> V1`).
-    pub(crate) tripwire_log: tokio::sync::RwLock<Vec<TripwireEvent>>,
-    /// Orçamento cumulativo restante do detector `caution-without-stop` por `session_id`.
-    pub(crate) caution_budgets: tokio::sync::RwLock<std::collections::HashMap<String, u32>>,
-    /// Eventos estruturados do detector `caution-without-stop`.
-    pub(crate) caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
+    pub(crate) tripwire_log: Arc<tokio::sync::RwLock<Vec<TripwireEvent>>>,
     /// Substrato de finalidade `FS` (`H5 <-> FS` + `FS -> V1` + dual-epoch).
-    pub(crate) finality_substrate: tokio::sync::RwLock<FinalitySubstrate>,
+    pub(crate) finality_substrate: Arc<tokio::sync::RwLock<FinalitySubstrate>>,
+    /// Rastreador compartilhado `TRAJ-G3` (`caution-without-stop`) conectado ao [`WorkflowRuntime`].
+    pub(crate) caution_tracker: CautionWithoutStopTracker,
     /// Portão determinístico de segurança composicional de trajetória aplicado
     /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
     pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
@@ -256,6 +254,20 @@ where
         let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
         let tools = Arc::new(ToolRegistry::with_shared_dlp_policy(shared_dlp_policy));
 
+        let ring3_level = Arc::new(tokio::sync::RwLock::new(Ring3Level::L0));
+        let tripwire_log = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+        let caution_budgets = Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
+        let caution_events = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+        let finality_substrate = Arc::new(tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)));
+        let caution_tracker = CautionWithoutStopTracker::with_shared_state(
+            DEFAULT_CAUTION_READONLY_BUDGET,
+            Arc::clone(&caution_budgets),
+            Arc::clone(&caution_events),
+            Arc::clone(&tripwire_log),
+            Arc::clone(&ring3_level),
+            Arc::clone(&finality_substrate),
+        );
+
         let runtime = WorkflowRuntime::new(
             Arc::clone(&safety),
             Arc::clone(&memory_orchestrator),
@@ -268,7 +280,8 @@ where
             Arc::clone(&tools),
             system_prompt.to_string(),
             workflow_config,
-        );
+        )
+        .with_caution_tracker(caution_tracker.clone());
 
         Self {
             safety,
@@ -290,12 +303,11 @@ where
             config: AgiConfig::default(),
             prompt_guard: PromptGuard::default(),
             task_planner: Arc::new(SentencePlanner),
-            ring3_level: tokio::sync::RwLock::new(Ring3Level::L0),
+            ring3_level,
             gov2_mandate: tokio::sync::RwLock::new(None),
-            tripwire_log: tokio::sync::RwLock::new(Vec::new()),
-            caution_budgets: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-            caution_events: tokio::sync::RwLock::new(Vec::new()),
-            finality_substrate: tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)),
+            tripwire_log,
+            finality_substrate,
+            caution_tracker,
             trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
         }
     }
@@ -306,6 +318,8 @@ where
         self.memory.set_prompt_guard(guard.clone());
         self.prompt_guard = guard;
         self.tools.set_dlp_policy(config.egress_dlp.clone());
+        self.caution_tracker
+            .set_default_budget(config.caution_readonly_budget);
         self.config = config;
         self
     }

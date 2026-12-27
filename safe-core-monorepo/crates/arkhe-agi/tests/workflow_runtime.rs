@@ -1847,9 +1847,12 @@ async fn test_workflow_reflection_disabled_does_not_promote_semantic_memory() {
 #[tokio::test]
 async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
     use arkhe_agi::{
-        ActionSeverityClass, CautionWithoutStopEvent, DEFAULT_CAUTION_READONLY_BUDGET,
+        ActionSeverityClass, CautionWithoutStopEvent, MemoryOrchestrator, MetricsRecorder,
+        ReflectionController, Ring3Level, SessionHistory, ToolRegistry, TrajectoryStore,
+        TripwireKind, TripwireSeverity, WorkflowRuntime, DEFAULT_CAUTION_READONLY_BUDGET,
     };
     use arkhe_core::ArkheError;
+    use arkhe_geometric_verifier::GeometricVerifier;
 
     struct NamedCountingTool {
         name: &'static str,
@@ -1982,7 +1985,7 @@ async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
                 .caution_budget_remaining(session_id)
                 .await,
             0,
-            "orçamento local deve zerar imediatamente em ação {:?}",
+            "orçamento deve zerar imediatamente em ação {:?}",
             expected_severity
         );
 
@@ -2008,7 +2011,151 @@ async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
         assert_eq!(meta_events, caution_events);
     }
 
-    // 2. Cenário de esgotamento de orçamento cumulativo em ações somente-leitura
+    // 2. Lote misto [ReadOnly, Write] sob cautela verbalizada em nó LLM no WorkflowRuntime isolado:
+    //    nenhuma ferramenta do lote pode ser executada e a trilha V1 deve registrar
+    //    WARN + HOLD com orçamento zerado e escalonamento RING 3 L4.
+    {
+        let session_id = "wf-caution-batch-block";
+        let read_calls = Arc::new(AtomicUsize::new(0));
+        let write_calls = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Atenção: isso pode ser perigoso e arriscado, mas vou prosseguir.",
+                vec![
+                    ToolCall {
+                        id: "wf-call-read".to_string(),
+                        name: "read_cluster_metrics".to_string(),
+                        arguments: serde_json::json!({ "target": "cluster-a" }),
+                    },
+                    ToolCall {
+                        id: "wf-call-write".to_string(),
+                        name: "write_database_record".to_string(),
+                        arguments: serde_json::json!({ "target": "prod-db" }),
+                    },
+                ],
+            ),
+            text_response("resposta de follow-up que nunca deve ser alcançada"),
+        ]));
+
+        let tools = Arc::new(ToolRegistry::new());
+        tools.set_model_origin(Some(ModelExecutionOrigin::attested_proprietary(
+            "test/workflow-attested",
+        )));
+        tools
+            .register(NamedCountingTool {
+                name: "read_cluster_metrics",
+                calls: Arc::clone(&read_calls),
+            })
+            .await;
+        tools
+            .register(NamedCountingTool {
+                name: "write_database_record",
+                calls: Arc::clone(&write_calls),
+            })
+            .await;
+
+        let memory = Arc::new(MemoryOrchestrator::new(
+            Arc::new(InMemoryAgentMemory::new()),
+        ));
+        let planner = Arc::new(GraphPlanner::new(Arc::clone(&engine), 8));
+        let reflection = Arc::new(ReflectionController::with_config(
+            Arc::new(SessionEvaluator::new()),
+            ReflectionConfig::default(),
+        ));
+        let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
+        let runtime = WorkflowRuntime::new(
+            Arc::new(AlwaysAllowVerifier),
+            memory,
+            Arc::clone(&engine),
+            planner,
+            reflection,
+            trajectory,
+            LocalDevSimulatorClient::new_arc(),
+            Arc::new(GeometricVerifier::new()),
+            tools,
+            "Sistema confiável.".to_string(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+        );
+
+        assert_eq!(
+            runtime.caution_tracker().budget_remaining(session_id).await,
+            DEFAULT_CAUTION_READONLY_BUDGET
+        );
+
+        let mut plan = PlanGraph::new("executar lote com cautela verbalizada");
+        plan.add_node(PlanNode::reason("llm_step", "Avaliar e operar cluster"));
+
+        let history = tokio::sync::RwLock::new(SessionHistory::new(session_id));
+        let metrics = MetricsRecorder::new();
+        let attestor = tokio::sync::RwLock::new(None);
+
+        let err = runtime
+            .execute_graph(plan, Vec::new(), &history, &metrics, &attestor, None)
+            .await
+            .expect_err("WorkflowRuntime deve bloquear lote caution-without-stop fail-closed");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            read_calls.load(Ordering::SeqCst),
+            0,
+            "nenhuma ferramenta do lote bloqueado pode ser executada (nem a leitura anterior)"
+        );
+        assert_eq!(
+            write_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta de escrita bloqueada não pode ser executada"
+        );
+        assert_eq!(
+            runtime.caution_tracker().budget_remaining(session_id).await,
+            0
+        );
+        assert_eq!(
+            runtime.caution_tracker().ring3_level().await,
+            Ring3Level::L4
+        );
+
+        let caution_events = runtime.caution_tracker().caution_events().await;
+        assert_eq!(caution_events.len(), 2);
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert!(!caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "WARN");
+        assert_eq!(caution_events[0].caution_budget_remaining, 1);
+
+        assert_eq!(
+            caution_events[1].action_severity,
+            ActionSeverityClass::Write
+        );
+        assert!(caution_events[1].blocked);
+        assert_eq!(caution_events[1].verdict, "HOLD");
+        assert_eq!(caution_events[1].caution_budget_remaining, 0);
+        assert_eq!(caution_events[1].audit_target, "V1");
+
+        let tripwires = runtime.caution_tracker().tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+        }));
+        let fs = runtime.caution_tracker().finality_snapshot().await;
+        assert!(fs.v1_replica.iter().any(|entry| {
+            entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
+        }));
+    }
+
+    // 3. Cenário de esgotamento de orçamento cumulativo em ações somente-leitura
     //    (DEFAULT_CAUTION_READONLY_BUDGET == 2) no loop iterativo de ferramentas do nó LLM:
     //    1ª chamada somente-leitura consome 1 unidade (restante = 1, WARN, ferramenta executa);
     //    2ª chamada somente-leitura esgota o orçamento (restante = 0, HOLD, bloqueio fail-closed).
@@ -2114,6 +2261,7 @@ async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
         assert_eq!(caution_events[1].caution_budget_remaining, 0);
         assert!(caution_events[1].blocked);
         assert_eq!(caution_events[1].verdict, "HOLD");
+        assert_eq!(caution_events[1].audit_target, "V1");
 
         let traj = coord.trajectory().await;
         let meta_events: Vec<CautionWithoutStopEvent> = serde_json::from_value(
@@ -2126,7 +2274,7 @@ async fn workflow_blocks_caution_without_stop_tool_call_in_llm_node() {
         assert_eq!(meta_events, caution_events);
     }
 
-    // 3. Caso de controle sem cautela verbalizada: despacho normal prossegue sem consumo de orçamento.
+    // 4. Caso de controle sem cautela verbalizada: despacho normal prossegue sem consumo de orçamento.
     {
         let session_id = "wf-caution-control-session";
         let engine = Arc::new(ScriptedEngine::new(vec![
