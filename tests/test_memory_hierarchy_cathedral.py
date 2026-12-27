@@ -1,11 +1,14 @@
 """Tests for Substrate 967 — Memory Hierarchy Cathedral."""
 
-import sys
+import random
 
 import pytest
 
-sys.path.insert(0, "substrates/967-memory-hierarchy-cathedral")
-from memory_hierarchy_cathedral import MemoryAccessPattern, MemoryHierarchyCathedral
+from lib.memory_hierarchy_cathedral import (
+    MemoryAccessPattern,
+    MemoryHierarchyCathedral,
+    SimulationResult,
+)
 
 
 @pytest.fixture
@@ -141,6 +144,89 @@ class TestMemoryHierarchyCathedral:
     def test_simulate_access_unregistered(self, cathedral):
         sim = cathedral.simulate_access(999)
         assert "error" in sim
+
+    def test_simulate_access_thrashing_is_memory_bound_and_low_hit_rate(self, cathedral):
+        """Regressão: thrashing aleatório de 512 MiB deve ter hit_rate baixo e memory_bound=True."""
+        profile = MemoryAccessPattern(
+            substrate_id=967,
+            working_set_kb=512 * 1024,  # 512 MiB >> L3 (32 MiB)
+            access_pattern="random",
+            temporal_locality=0.05,
+            spatial_locality=0.05,
+            read_write_ratio=0.7,
+        )
+        cathedral.register_substrate(967, profile)
+        sim: SimulationResult = cathedral.simulate_access(967, num_accesses=10000, seed=42)
+
+        assert sim["cache_hit_rate"] < 0.05
+        assert sim["hit_rate"] == sim["cache_hit_rate"]
+        assert sim["ram_miss_rate"] > 0.95
+        assert sim["cache_hit_rate"] + sim["ram_miss_rate"] == pytest.approx(1.0, abs=1e-3)
+        assert sim["operational_intensity"] < sim["ridge_point"]
+        assert sim["memory_bound"] is True
+
+    def test_simulate_access_l1_resident_is_not_memory_bound(self, cathedral):
+        """Conjunto de trabalho residente em L1d não deve ser classificado como memory_bound."""
+        profile = MemoryAccessPattern(
+            substrate_id=968,
+            working_set_kb=16,  # 16 KiB < L1d (48 KiB)
+            access_pattern="sequential",
+            temporal_locality=1.0,
+            spatial_locality=1.0,
+            read_write_ratio=0.9,
+        )
+        cathedral.register_substrate(968, profile)
+        sim = cathedral.simulate_access(968, num_accesses=10000, seed=7)
+
+        assert sim["cache_hit_rate"] > 0.95
+        assert sim["ram_miss_rate"] < 0.05
+        assert sim["memory_bound"] is False
+
+    def test_simulate_access_seed_determinism_and_rng_isolation(self, registered_substrates):
+        """O parâmetro seed deve garantir determinismo sem mutar o estado global de random."""
+        random.seed(12345)
+        expected_global_state = random.getstate()
+
+        sim_a = registered_substrates.simulate_access(276, num_accesses=2000, seed=99)
+        assert random.getstate() == expected_global_state
+
+        sim_b = registered_substrates.simulate_access(276, num_accesses=2000, seed=99)
+        assert sim_a == sim_b
+
+    def test_simulate_access_read_write_and_dirty_evictions(self, cathedral):
+        """Escritas devem contabilizar dirty_evictions e aumentar total_cycles por write-back."""
+        read_only = MemoryAccessPattern(
+            substrate_id=970,
+            working_set_kb=128,  # Excede L1d (48 KiB) para forçar despejos
+            access_pattern="strided",
+            temporal_locality=0.5,
+            spatial_locality=0.5,
+            read_write_ratio=1.0,
+            stride_bytes=64,
+        )
+        write_only = MemoryAccessPattern(
+            substrate_id=971,
+            working_set_kb=128,
+            access_pattern="strided",
+            temporal_locality=0.5,
+            spatial_locality=0.5,
+            read_write_ratio=0.0,
+            stride_bytes=64,
+        )
+        cathedral.register_substrate(970, read_only)
+        cathedral.register_substrate(971, write_only)
+
+        sim_ro = cathedral.simulate_access(970, num_accesses=3000, seed=13)
+        sim_wo = cathedral.simulate_access(971, num_accesses=3000, seed=13)
+
+        assert sim_ro["reads"] == 3000
+        assert sim_ro["writes"] == 0
+        assert sim_ro["dirty_evictions"] == 0
+
+        assert sim_wo["reads"] == 0
+        assert sim_wo["writes"] == 3000
+        assert sim_wo["dirty_evictions"] > 0
+        assert sim_wo["total_cycles"] > sim_ro["total_cycles"]
 
     def test_compare_substrates(self, registered_substrates):
         comp = registered_substrates.compare_substrates([260, 276, 955])
