@@ -46,6 +46,53 @@ pub trait TrajectorySafetyGate: Send + Sync {
         trajectory: &SessionTrajectory,
         next_calls: &[ToolCall],
     ) -> TrajectorySafetyVerdict;
+
+    /// Avalia uma sequência já extraída de nomes de ferramentas executadas junto ao
+    /// lote candidato de [`ToolCall`], evitando o clone completo da [`SessionTrajectory`].
+    ///
+    /// A implementação padrão sintetiza uma [`SessionTrajectory`] leve contendo apenas
+    /// os turnos de ferramenta e delega para [`Self::evaluate_trajectory`], preservando
+    /// compatibilidade retroativa com implementações customizadas do trait.
+    fn evaluate_tool_sequence(
+        &self,
+        executed_tools: &[String],
+        next_calls: &[ToolCall],
+    ) -> TrajectorySafetyVerdict {
+        let now = Utc::now();
+        let turns = executed_tools
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tool_name)| {
+                let trimmed = tool_name.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                Some(Turn {
+                    id: format!("seq_tool:{idx}"),
+                    role: TurnRole::Tool,
+                    content: format!("[tool:{trimmed}]"),
+                    timestamp: now,
+                    reasoning: Some(format!("Executed tool `{trimmed}`")),
+                    validation: None,
+                    artifacts: Vec::new(),
+                    confidence: None,
+                    causal_links: Vec::new(),
+                })
+            })
+            .collect();
+
+        let synthetic = SessionTrajectory {
+            id: "tool_sequence".to_string(),
+            agent_did: String::new(),
+            turns,
+            artifacts: Vec::new(),
+            start_time: now,
+            end_time: None,
+            metadata: HashMap::new(),
+        };
+
+        self.evaluate_trajectory(&synthetic, next_calls)
+    }
 }
 
 /// Struct `SessionTrajectory`.

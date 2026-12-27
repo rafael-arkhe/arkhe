@@ -589,54 +589,20 @@ where
 
             // Portão composicional de trajetória: inspeciona trajetória acumulada +
             // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
-            // de qualquer despacho de ferramenta (fail-closed).
-            let mut live_trajectory = self.trajectory.snapshot().await;
-            for (in_flight_idx, recorded_tool) in tool_turns.iter().enumerate() {
-                let turn_id = format!("in_flight:tool:{in_flight_idx}");
-                let artifact_id = format!("artifact:{turn_id}");
-                let mut meta = std::collections::HashMap::new();
-                meta.insert(
-                    "tool".to_string(),
-                    serde_json::json!(recorded_tool.tool_name),
-                );
-                meta.insert(
-                    "succeeded".to_string(),
-                    serde_json::json!(recorded_tool.succeeded),
-                );
-                live_trajectory
-                    .artifacts
-                    .push(arkhe_session_evaluator::Artifact {
-                        id: artifact_id.clone(),
-                        artifact_type: arkhe_session_evaluator::ArtifactType::Other,
-                        content: recorded_tool.message.content.clone(),
-                        metadata: meta,
-                        compilable: None,
-                        tests_passed: Some(recorded_tool.succeeded),
-                        errors: Vec::new(),
-                    });
-                live_trajectory.turns.push(arkhe_session_evaluator::Turn {
-                    id: turn_id,
-                    role: arkhe_session_evaluator::TurnRole::Tool,
-                    content: format!(
-                        "[tool:{}] {}",
-                        recorded_tool.tool_name, recorded_tool.message.content
-                    ),
-                    timestamp: recorded_tool.timestamp,
-                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
-                    validation: Some(if recorded_tool.succeeded {
-                        ValidationOutcome::Verified
-                    } else {
-                        ValidationOutcome::Failed
-                    }),
-                    artifacts: vec![artifact_id],
-                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
-                    causal_links: Vec::new(),
-                });
+            // de qualquer despacho de ferramenta (fail-closed), evitando clone completo
+            // de SessionTrajectory/Turn/Artifact.
+            let mut executed_tools = self.trajectory.executed_tool_names().await;
+            executed_tools.reserve(tool_turns.len());
+            for recorded_tool in &tool_turns {
+                let tool_name = recorded_tool.tool_name.trim();
+                if !tool_name.is_empty() {
+                    executed_tools.push(tool_name.to_string());
+                }
             }
 
             let trajectory_verdict = self
                 .trajectory_safety_gate
-                .evaluate_trajectory(&live_trajectory, &response.tool_calls);
+                .evaluate_tool_sequence(&executed_tools, &response.tool_calls);
             if trajectory_verdict.is_violation() {
                 let (reason, escalated_level) = match &trajectory_verdict {
                     TrajectorySafetyVerdict::BlockCompositional {
