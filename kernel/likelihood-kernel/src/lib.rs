@@ -61,12 +61,26 @@ pub fn is_signal_gate(sig_global_thousandths: u64, mu_hat_ppm: u64) -> bool {
     sig_global_thousandths > 2_500 && mu_hat_ppm > 100_000
 }
 
-struct LikRng {
+pub const LIK_DEFAULT_TOY_SEED: u64 = 0xCACA_1234_5678_u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LikRng {
     s: u64,
 }
 
 impl LikRng {
-    fn next_u64(&mut self) -> u64 {
+    #[inline]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            s: if seed != 0 {
+                seed
+            } else {
+                LIK_DEFAULT_TOY_SEED
+            },
+        }
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
         let mut x = self.s;
         x ^= x >> 12;
         x ^= x << 25;
@@ -75,11 +89,11 @@ impl LikRng {
         x.wrapping_mul(2_685_821_657_736_338_717_u64)
     }
 
-    fn unit(&mut self) -> f64 {
+    pub fn unit(&mut self) -> f64 {
         ((self.next_u64() & 0xFFFF_FFFF_FFFF_u64) as f64) / 9_007_199_254_740_992.0
     }
 
-    fn gauss(&mut self) -> f64 {
+    pub fn gauss(&mut self) -> f64 {
         let mut u1 = self.unit();
         let u2 = self.unit();
         if u1 < 1e-15 {
@@ -89,7 +103,7 @@ impl LikRng {
     }
 }
 
-fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+pub fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     let mean = NR_LOG10S2_MEAN0 + NR_S1_GAIN * s1 + 0.05 * (phi_c - 0.85);
     let mut sigma = NR_LOG10S2_SIGMA0;
     if phi_c > 0.9 {
@@ -99,7 +113,7 @@ fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
 }
 
-fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+pub fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
     let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     if s1 < 0.0 {
@@ -140,14 +154,14 @@ fn profile_llh(events: &[LikelihoodEvent], phi_c: f64) -> (f64, f64) {
     (best_ll, best_mu)
 }
 
-fn chi2_pvalue_1dof(ts: f64) -> f64 {
+pub fn chi2_pvalue_1dof(ts: f64) -> f64 {
     if ts < 0.0 {
         return 1.0;
     }
     1.0 - libm::erf(libm::sqrt(ts / 2.0))
 }
 
-fn norm_ppf(p: f64) -> f64 {
+pub fn norm_ppf(p: f64) -> f64 {
     if p <= 0.0 {
         return 8.0;
     }
@@ -409,5 +423,118 @@ mod tests {
         assert!(is_signal_gate(3_000, 200_000));
         assert!(!is_signal_gate(3_000, 50_000));
         assert!(!is_signal_gate(2_000, 200_000));
+    }
+
+    #[test]
+    fn test_norm_ppf_accuracy_clamps_and_antisymmetry() {
+        assert_eq!(norm_ppf(0.0), -8.0);
+        assert_eq!(norm_ppf(-0.5), -8.0);
+        assert_eq!(norm_ppf(1.0), 8.0);
+        assert_eq!(norm_ppf(1.5), 8.0);
+        assert_eq!(norm_ppf(0.5), 0.0);
+
+        let vectors: [(f64, f64); 10] = [
+            (0.001, -3.090_232_306_167_813),
+            (0.01, -2.326_347_874_040_840_8),
+            (0.05, -1.644_853_626_951_472_2),
+            (0.08, -1.405_071_560_309_632_9),
+            (0.1, -1.281_551_565_544_600_4),
+            (0.9, 1.281_551_565_544_600_4),
+            (0.92, 1.405_071_560_309_632_9),
+            (0.95, 1.644_853_626_951_472_2),
+            (0.99, 2.326_347_874_040_840_8),
+            (0.999, 3.090_232_306_167_813),
+        ];
+        for (p, expected) in vectors {
+            let got = norm_ppf(p);
+            assert!(
+                (got - expected).abs() < 1e-7,
+                "norm_ppf({p}) = {got}, esperado {expected}"
+            );
+        }
+        for p in [0.001, 0.05, 0.08, 0.25, 0.42] {
+            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_pdf_er_clamps_negative_s1() {
+        let clamped = pdf_er(-10.0, 3.80, 0.85);
+        let at_zero = pdf_er(0.0, 3.80, 0.85);
+        assert_eq!(clamped, at_zero);
+        assert_ne!(clamped, pdf_er(10.0, 3.80, 0.85));
+    }
+
+    #[test]
+    fn test_xorshift64_star_golden_vectors_and_distribution() {
+        let mut rng = LikRng::new(0xCACA);
+        let seq = [
+            rng.next_u64(),
+            rng.next_u64(),
+            rng.next_u64(),
+            rng.next_u64(),
+        ];
+        assert_eq!(
+            seq,
+            [
+                0x371A_CC4A_3DCE_E07B_u64,
+                0x3F97_ABE7_9131_9004_u64,
+                0x8F9F_E6E4_1515_7832_u64,
+                0xF432_4384_EEED_D01D_u64,
+            ]
+        );
+
+        let mut rng_zero = LikRng::new(0);
+        let seq_zero = [
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+            rng_zero.next_u64(),
+        ];
+        assert_eq!(
+            seq_zero,
+            [
+                0xA721_7D2B_5A8C_33B1_u64,
+                0xE5AF_D929_C235_94E7_u64,
+                0x1048_0497_498A_7073_u64,
+                0x5B33_DAEE_4309_ECAC_u64,
+            ]
+        );
+
+        let mut rng_u = LikRng::new(0xCACA);
+        let mut min_u = f64::INFINITY;
+        let mut max_u = f64::NEG_INFINITY;
+        let mut sum_u = 0.0;
+        let samples = 2000;
+        for _ in 0..samples {
+            let u = rng_u.unit();
+            assert!((0.0..1.0).contains(&u));
+            min_u = min_u.min(u);
+            max_u = max_u.max(u);
+            sum_u += u;
+        }
+        let mean_u = sum_u / (samples as f64);
+        assert!(min_u < 0.05, "min_u={min_u}");
+        assert!(max_u > 0.95, "max_u={max_u}");
+        assert!((0.45..0.55).contains(&mean_u), "mean_u={mean_u}");
+
+        let mut rng_g = LikRng::new(0xCACA);
+        let mut min_g = f64::INFINITY;
+        let mut max_g = f64::NEG_INFINITY;
+        let mut sum_g = 0.0;
+        let mut sum_sq = 0.0;
+        for _ in 0..samples {
+            let g = rng_g.gauss();
+            min_g = min_g.min(g);
+            max_g = max_g.max(g);
+            sum_g += g;
+            sum_sq += g * g;
+        }
+        let mean_g = sum_g / (samples as f64);
+        let std_g = libm::sqrt((sum_sq / (samples as f64)) - mean_g * mean_g);
+        assert!(min_g < -2.0, "min_g={min_g}");
+        assert!(max_g > 2.0, "max_g={max_g}");
+        assert!(mean_g.abs() < 0.1, "mean_g={mean_g}");
+        assert!((0.85..1.15).contains(&std_g), "std_g={std_g}");
     }
 }
