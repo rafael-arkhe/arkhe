@@ -34,10 +34,16 @@ impl Shape {
         &self.dims
     }
 
-    /// N.º total de elementos (`∏ dims`); `0` para forma vazia.
+    /// N.º total de elementos (`∏ dims`); `0` para forma vazia ou overflow.
     #[must_use]
     pub fn numel(&self) -> usize {
-        self.dims.iter().product()
+        if self.dims.is_empty() {
+            return 0;
+        }
+        self.dims
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .unwrap_or(0)
     }
 }
 
@@ -53,5 +59,16 @@ mod tests {
         assert_eq!(TensorId(7).raw(), 7);
         assert_eq!(TensorId(7), TensorId(7));
         assert_ne!(TensorId(7), TensorId(8));
+    }
+
+    #[test]
+    fn shape_numel_empty_returns_zero() {
+        assert_eq!(Shape::new(vec![]).numel(), 0);
+    }
+
+    #[test]
+    fn shape_numel_overflow_returns_zero() {
+        assert_eq!(Shape::new(vec![usize::MAX, 2]).numel(), 0);
+        assert_eq!(Shape::new(vec![2, 0, 8]).numel(), 0);
     }
 }
