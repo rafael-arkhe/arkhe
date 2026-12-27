@@ -480,14 +480,14 @@ describe('OvbAuditConsole ACAL TauBadge', () => {
     } as unknown as OvbVerificationReport;
   }
 
-  it('mapeia verified -> CONFIRMADO, untrusted_signer -> REPORTADO e integrity_violation -> NÃO ENCONTRADO degradado', () => {
+  it('mapeia verified -> CONFIRMADO, untrusted_signer -> HIPÓTESE degradado e integrity_violation -> NÃO ENCONTRADO degradado', () => {
     const cases: Array<{
       kind: OvbVerificationReport['verdictKind'];
       expectedTau: string;
       expectedDegraded: boolean;
     }> = [
       { kind: 'verified', expectedTau: 'CONFIRMADO', expectedDegraded: false },
-      { kind: 'untrusted_signer', expectedTau: 'REPORTADO', expectedDegraded: false },
+      { kind: 'untrusted_signer', expectedTau: 'HIPÓTESE', expectedDegraded: true },
       { kind: 'integrity_violation', expectedTau: 'NÃO ENCONTRADO', expectedDegraded: true },
     ];
 
