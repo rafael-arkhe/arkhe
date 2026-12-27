@@ -377,7 +377,9 @@ impl AutonomousStateController for WorkingMemoryAsmController {
         )?];
 
         // Aposenta excedentes de forma estritamente não destrutiva quando a capacidade é excedida.
-        while self.active_count() > self.config.max_active_slots {
+        let active_total = self.active_count();
+        let overflow = active_total.saturating_sub(self.config.max_active_slots);
+        if overflow > 0 {
             let mut candidates: Vec<(usize, String, u8, f32)> = self
                 .insertion_order
                 .iter()
@@ -396,21 +398,27 @@ impl AutonomousStateController for WorkingMemoryAsmController {
                 })
                 .collect();
 
-            if candidates.is_empty() {
-                break;
+            if !candidates.is_empty() {
+                let k = overflow.min(candidates.len());
+                let cmp = |a: &(usize, String, u8, f32), b: &(usize, String, u8, f32)| {
+                    a.2.cmp(&b.2)
+                        .then_with(|| a.3.total_cmp(&b.3))
+                        .then_with(|| a.0.cmp(&b.0))
+                };
+                if k < candidates.len() {
+                    candidates.select_nth_unstable_by(k - 1, cmp);
+                }
+                let victims = &mut candidates[..k];
+                victims.sort_by(cmp);
+                for (_, victim_id, _, _) in victims.iter() {
+                    let (_, retire_act) = self.retire(
+                        victim_id,
+                        "working_memory_capacity_non_destructive_retire",
+                        timestamp,
+                    )?;
+                    emitted.push(retire_act);
+                }
             }
-            candidates.sort_by(|a, b| {
-                a.2.cmp(&b.2)
-                    .then_with(|| a.3.total_cmp(&b.3))
-                    .then_with(|| a.0.cmp(&b.0))
-            });
-            let victim_id = candidates[0].1.clone();
-            let (_, retire_act) = self.retire(
-                &victim_id,
-                "working_memory_capacity_non_destructive_retire",
-                timestamp,
-            )?;
-            emitted.push(retire_act);
         }
 
         Ok((slot, emitted))
@@ -503,9 +511,10 @@ impl AutonomousStateController for WorkingMemoryAsmController {
             return Err(AsmError::EmptyReason);
         }
 
-        let mut unique_ids = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::with_capacity(slot_ids.len());
+        let mut unique_ids = Vec::with_capacity(slot_ids.len());
         for sid in slot_ids {
-            if !unique_ids.contains(sid) {
+            if seen.insert(sid.as_str()) {
                 unique_ids.push(sid.clone());
             }
         }

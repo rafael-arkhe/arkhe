@@ -4971,6 +4971,269 @@ async fn test_asm_rust_behaviors_parity() {
 }
 
 #[tokio::test]
+async fn test_asm_multi_slot_eviction_order_and_compress_dedup() {
+    use arkhe_agi::{AsmPolicyConfig, MemoryOrchestrator, WorkingMemoryAsmController};
+    use arkhe_core::{AsmError, AsmLifecycleState, AsmTransitionKind, AutonomousStateController};
+    use chrono::{TimeZone, Utc};
+
+    let t0 = Utc
+        .with_ymd_and_hms(2026, 6, 2, 10, 0, 0)
+        .single()
+        .expect("timestamp fixo válido");
+
+    // 1. Evicção multi-slot (K > 1) após redução de max_active_slots via set_config:
+    //    verifica ordem determinística exata (uncertain_priority, relevance, insertion_order).
+    let mut ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+        max_active_slots: 8,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+
+    // idx 0: UncertainRetained (prio=1, rel=0.05)
+    ctrl.admit(
+        "slot_a_unc_low".into(),
+        "incerta baixa relevância".into(),
+        0.05,
+        0.70,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 1: Active (prio=0, rel=0.20) — empate de relevância com idx 4
+    ctrl.admit(
+        "slot_b_act_tie1".into(),
+        "ativa empate 1".into(),
+        0.20,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 2: Active (prio=0, rel=0.80)
+    ctrl.admit(
+        "slot_c_act_high".into(),
+        "ativa alta relevância".into(),
+        0.80,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 3: Active (prio=0, rel=0.10) — menor relevância entre ativos
+    ctrl.admit(
+        "slot_d_act_low".into(),
+        "ativa baixa relevância".into(),
+        0.10,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 4: Active (prio=0, rel=0.20) — empate de relevância com idx 1 (deve sair depois)
+    ctrl.admit(
+        "slot_e_act_tie2".into(),
+        "ativa empate 2".into(),
+        0.20,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 5: UncertainRetained (prio=1, rel=0.15)
+    ctrl.admit(
+        "slot_f_unc_mid".into(),
+        "incerta relevância média".into(),
+        0.15,
+        0.65,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+
+    // Reduz capacidade para 3 e admite novo slot -> 7 ativos -> K = 4 evicções simultâneas.
+    ctrl.set_config(AsmPolicyConfig {
+        max_active_slots: 3,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+    let (_, acts_k4) = ctrl
+        .admit(
+            "slot_g_incoming".into(),
+            "nova entrada prioritária".into(),
+            0.95,
+            0.05,
+            vec![],
+            false,
+            t0,
+        )
+        .unwrap();
+
+    assert_eq!(acts_k4.len(), 5, "deve emitir 1 Admit + 4 Retire");
+    assert_eq!(acts_k4[0].transition, AsmTransitionKind::Admit);
+    let retired_order_k4: Vec<String> = acts_k4[1..]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert!(a.non_destructive);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(
+        retired_order_k4,
+        vec![
+            "slot_d_act_low",
+            "slot_b_act_tie1",
+            "slot_e_act_tie2",
+            "slot_c_act_high",
+        ]
+    );
+    assert_eq!(ctrl.active_slots().len(), 3);
+    assert_eq!(ctrl.retired_slots().len(), 4);
+    assert_eq!(
+        ctrl.get_slot("slot_a_unc_low").unwrap().state,
+        AsmLifecycleState::UncertainRetained
+    );
+    assert_eq!(
+        ctrl.get_slot("slot_f_unc_mid").unwrap().state,
+        AsmLifecycleState::UncertainRetained
+    );
+
+    // Caso de borda K == candidates.len(): reduz para 1 e admite mais 1 -> evicta todos os 3 anteriores.
+    ctrl.set_config(AsmPolicyConfig {
+        max_active_slots: 1,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+    let (_, acts_k_all) = ctrl
+        .admit(
+            "slot_h_final".into(),
+            "entrada final".into(),
+            0.99,
+            0.05,
+            vec![],
+            false,
+            t0,
+        )
+        .unwrap();
+    assert_eq!(acts_k_all.len(), 4, "deve emitir 1 Admit + 3 Retire");
+    let retired_order_all: Vec<String> = acts_k_all[1..]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert!(a.non_destructive);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(
+        retired_order_all,
+        vec!["slot_g_incoming", "slot_a_unc_low", "slot_f_unc_mid"]
+    );
+    assert_eq!(ctrl.active_slots().len(), 1);
+    assert_eq!(ctrl.retired_slots().len(), 7);
+
+    // 2. Deduplicação em compress() com múltiplos duplicados preservando ordem de primeira ocorrência.
+    let mut comp_ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+        max_active_slots: 8,
+        uncertainty_retention_threshold: 0.55,
+        backprop_decay: 0.5,
+    });
+    for (sid, rel) in [
+        ("dup_1", 0.30_f32),
+        ("dup_2", 0.50_f32),
+        ("dup_3", 0.70_f32),
+    ] {
+        comp_ctrl
+            .admit(
+                sid.into(),
+                format!("valor {sid}"),
+                rel,
+                0.20,
+                vec![],
+                false,
+                t0,
+            )
+            .unwrap();
+    }
+
+    assert!(matches!(
+        comp_ctrl.compress(
+            &["dup_1".into(), "dup_1".into(), "dup_1".into()],
+            "sum_fail".into(),
+            "insuficiente".into(),
+            "dedup_single",
+            t0,
+        ),
+        Err(AsmError::InsufficientSlotsForCompression(1))
+    ));
+
+    let (summary, comp_acts) = comp_ctrl
+        .compress(
+            &[
+                "dup_2".into(),
+                "dup_1".into(),
+                "dup_2".into(),
+                "dup_3".into(),
+                "dup_1".into(),
+                "dup_3".into(),
+            ],
+            "sum_dedup".into(),
+            "resumo deduplicado".into(),
+            "dedup_preserve_order",
+            t0,
+        )
+        .unwrap();
+    assert_eq!(summary.state, AsmLifecycleState::Compressed);
+    assert_eq!(summary.source_slot_ids, vec!["dup_2", "dup_1", "dup_3"]);
+    assert_eq!(comp_acts.len(), 4, "3 Retire deduplicados + 1 Compress");
+    let comp_retire_order: Vec<String> = comp_acts[..3]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(comp_retire_order, vec!["dup_2", "dup_1", "dup_3"]);
+    assert_eq!(comp_acts[3].transition, AsmTransitionKind::Compress);
+
+    // 3. Consumidor MemoryOrchestrator exercitando compress_working_slots com duplicados.
+    let mem = Arc::new(InMemoryAgentMemory::new());
+    let orchestrator = MemoryOrchestrator::with_prompt_guard_and_asm(
+        Arc::clone(&mem),
+        Default::default(),
+        AsmPolicyConfig {
+            max_active_slots: 6,
+            uncertainty_retention_threshold: 0.55,
+            backprop_decay: 0.5,
+        },
+    );
+    let (k1, _) = orchestrator
+        .record_turn_with_taint("asm-dedup", "entrada 1", "resp 1", 0.80, t0, false)
+        .await;
+    let (k2, _) = orchestrator
+        .record_turn_with_taint("asm-dedup", "entrada 2", "resp 2", 0.85, t0, false)
+        .await;
+    let (orch_summary, orch_acts) = orchestrator
+        .compress_working_slots(
+            &[k2.clone(), k1.clone(), k2.clone(), k1.clone()],
+            "orch-sum-dedup".to_string(),
+            "resumo orquestrador".to_string(),
+            "orch_dedup_test",
+        )
+        .expect("compress_working_slots deve deduplicar preservando ordem");
+    assert_eq!(orch_summary.source_slot_ids, vec![k2, k1]);
+    assert_eq!(orch_acts.len(), 3, "2 Retire deduplicados + 1 Compress");
+}
+
+#[tokio::test]
 async fn process_blocks_caution_without_stop_tool_call_and_logs_v1() {
     use arkhe_agi::{
         ActionSeverityClass, AgiConfig, Ring3Level, Tool, ToolError, TripwireKind, TripwireSeverity,
