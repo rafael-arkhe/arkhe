@@ -1,4 +1,8 @@
-import { createEpistemicTauRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+import {
+  type CanonicalTauLabel,
+  createEpistemicTauRecord,
+  type EpistemicTauRecord,
+} from '../cockpit/epistemic-tau';
 import type { Tau } from '../cockpit/rules';
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
@@ -85,11 +89,28 @@ export interface CliOvbVerificationReport {
 export const VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION =
   'arkhe.ovb.diagnostic-bundle.v1' as const;
 
+/**
+ * Rótulo canônico `τ` compartilhado entre `OvbEpistemicState` (exportação)
+ * e `EpistemicTauRecord` (emblema canônico da interface).
+ */
+export type OvbCanonicalTauLabel = Extract<CanonicalTauLabel, Tau>;
+
 /** Estado epistêmico sincronizado com a disciplina tau da interface. */
 export interface OvbEpistemicState {
-  tau: Tau;
+  tau: OvbCanonicalTauLabel;
   degraded: boolean;
   reason: string;
+}
+
+/**
+ * Verifica o invariante de paridade entre `OvbEpistemicState` e `EpistemicTauRecord`:
+ * ambos devem projetar exatamente o mesmo rótulo canônico `τ`.
+ */
+export function isOvbEpistemicTauConsistent(
+  state: OvbEpistemicState,
+  record: EpistemicTauRecord,
+): boolean {
+  return record.canonicalTau === state.tau && record.labelPtBr === state.tau;
 }
 
 /**
