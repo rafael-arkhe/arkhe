@@ -60,6 +60,38 @@ def tile_cap_ms : Nat := 5000
 /-- Capa de duração da track SIMT (10 s) — resposta `gpu_rules.pl`. -/
 def simt_cap_ms : Nat := 10000
 
+/-- Cap máx. de block.z (CUDA: 64) — G-07 3D. -/
+def max_block_z : Nat := 64
+
+/-- Cap máx. de grid.y e grid.z (CUDA: 65535) — G-07 3D. -/
+def max_grid_yz : Nat := 65535
+
+/-- Cap máx. de memória compartilhada estática por bloco (48 KiB = 49152 B). -/
+def max_shared_mem_bytes : Nat := 49152
+
+/-- Tamanho do warp CUDA (32 threads). -/
+def warp_size : Nat := 32
+
+/-- Geometria de lançamento 3D CUDA — espelho de `governance.rs::LaunchGeometry3D`. -/
+structure LaunchGeometry3D where
+  block_x : Nat
+  block_y : Nat
+  block_z : Nat
+  grid_x : Nat
+  grid_y : Nat
+  grid_z : Nat
+  shared_mem_bytes : Nat
+
+/-- Total de threads por bloco na geometria 3D. -/
+def block_threads_3d (g : LaunchGeometry3D) : Nat :=
+  g.block_x * g.block_y * g.block_z
+
+/-- Total de elementos de uma forma tensorial; 0 para forma vazia. -/
+def shape_numel : List Nat → Nat
+  | [] => 0
+  | [d] => d
+  | d :: ds => d * shape_numel ds
+
 /- ==========================================================================
    Modelo do registo de auditoria
    ========================================================================== -/
@@ -152,6 +184,46 @@ theorem I536D_geometry_positive (threads grid : Nat) (ha : allowed_geometry thre
   rcases ha with ⟨ht, ⟨_, ⟨hg, _⟩⟩⟩
   exact And.intro ht hg
 
+/-- Geometria 3D autorizada (G-07 CUDA 3D + memória compartilhada + alinhamento
+    opcional de warp). Espelho de `governance.rs::allowed_geometry_3d`. -/
+def allowed_geometry_3d (g : LaunchGeometry3D) (require_warp_aligned : Bool) : Prop :=
+  0 < g.block_x ∧
+  0 < g.block_y ∧
+  0 < g.block_z ∧
+  g.block_z ≤ max_block_z ∧
+  block_threads_3d g ≤ max_threads_per_block ∧
+  0 < g.grid_x ∧
+  g.grid_x ≤ max_grid ∧
+  0 < g.grid_y ∧
+  g.grid_y ≤ max_grid_yz ∧
+  0 < g.grid_z ∧
+  g.grid_z ≤ max_grid_yz ∧
+  g.shared_mem_bytes ≤ max_shared_mem_bytes ∧
+  (require_warp_aligned = false ∨ block_threads_3d g % warp_size = 0)
+
+/-- I536-E: uma geometria 3D autorizada nunca excede o cap de memória
+    compartilhada estática por bloco (49152 B). -/
+theorem I536E_geometry_3d_shared_mem_within_band
+    (g : LaunchGeometry3D) (w : Bool) (ha : allowed_geometry_3d g w) :
+    g.shared_mem_bytes ≤ max_shared_mem_bytes := by
+  exact ha.2.2.2.2.2.2.2.2.2.2.2.1
+
+/-- I536-F: uma geometria 3D autorizada respeita o cap de threads por bloco
+    (≤ 1024) e block.z ≤ 64. -/
+theorem I536F_geometry_3d_threads_and_z_within_band
+    (g : LaunchGeometry3D) (w : Bool) (ha : allowed_geometry_3d g w) :
+    block_threads_3d g ≤ max_threads_per_block ∧ g.block_z ≤ max_block_z := by
+  exact And.intro ha.2.2.2.2.1 ha.2.2.2.1
+
+/-- I536-G: quando o alinhamento de warp é exigido, o total de threads por
+    bloco é múltiplo de 32. -/
+theorem I536G_geometry_3d_warp_aligned
+    (g : LaunchGeometry3D) (ha : allowed_geometry_3d g true) :
+    block_threads_3d g % warp_size = 0 := by
+  cases ha.2.2.2.2.2.2.2.2.2.2.2.2 with
+  | inl hfalse => cases hfalse
+  | inr hmod => exact hmod
+
 /- ==========================================================================
    I537 — CONTENÇÃO CONTABILÍSTICA DA AUDITORIA
    ========================================================================== -/
@@ -222,6 +294,9 @@ theorem I538A_temporal_band_closed_under_retention (d k : Nat)
 #check I536B_threads_within_band
 #check I536C_grid_within_band
 #check I536D_geometry_positive
+#check I536E_geometry_3d_shared_mem_within_band
+#check I536F_geometry_3d_threads_and_z_within_band
+#check I536G_geometry_3d_warp_aligned
 #check I537A_violations_le_launches
 #check I537B_wellformed_has_no_violations
 #check I538A_temporal_band_closed_under_retention

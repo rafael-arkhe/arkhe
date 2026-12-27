@@ -20,6 +20,84 @@ pub const TILE_CAP_MS: u64 = 5_000;
 /// Capa de duração da track SIMT (10 s) — resposta `gpu_rules.pl`.
 pub const SIMT_CAP_MS: u64 = 10_000;
 
+/// Cap máx. de `block.z` (CUDA: 64) — G-07 3D.
+pub const MAX_BLOCK_Z: u32 = 64;
+
+/// Cap máx. de `grid.y` e `grid.z` (CUDA: 65535) — G-07 3D.
+pub const MAX_GRID_YZ: u32 = 65_535;
+
+/// Cap máx. de memória compartilhada estática por bloco (48 KiB = 49152 B).
+pub const MAX_SHARED_MEM_BYTES: u32 = 49_152;
+
+/// Tamanho do warp CUDA (32 threads).
+pub const WARP_SIZE: u64 = 32;
+
+/// Geometria de lançamento 3D CUDA (bloco, grade e memória compartilhada).
+/// Espelho de `LaunchGeometry3D` no núcleo Lean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchGeometry3D {
+    /// Dimensões `(x, y, z)` do bloco de threads.
+    pub block: [u32; 3],
+    /// Dimensões `(x, y, z)` da grade de blocos.
+    pub grid: [u32; 3],
+    /// Memória compartilhada estática por bloco em bytes (≤ 49152 B).
+    pub shared_mem_bytes: u32,
+}
+
+impl LaunchGeometry3D {
+    /// Total de threads por bloco (`block.x * block.y * block.z`) com checagem
+    /// de overflow.
+    #[must_use]
+    pub fn threads_per_block(&self) -> Option<u64> {
+        u64::from(self.block[0])
+            .checked_mul(u64::from(self.block[1]))?
+            .checked_mul(u64::from(self.block[2]))
+    }
+
+    /// Total de blocos na grade (`grid.x * grid.y * grid.z`) com checagem de
+    /// overflow.
+    #[must_use]
+    pub fn total_blocks(&self) -> Option<u64> {
+        u64::from(self.grid[0])
+            .checked_mul(u64::from(self.grid[1]))?
+            .checked_mul(u64::from(self.grid[2]))
+    }
+}
+
+/// Geometria de lançamento 3D autorizada (G-07 CUDA 3D): valida limites de
+/// bloco (`x*y*z ≤ 1024`, `z ≤ 64`), grade (`x ≤ 2³¹−1`, `y/z ≤ 65535`),
+/// memória compartilhada (`≤ 49152 B`) e política opcional de alinhamento de
+/// warp (`threads % 32 == 0`). Espelho de `allowed_geometry_3d` no núcleo Lean.
+#[must_use]
+pub fn allowed_geometry_3d(geom: LaunchGeometry3D, require_warp_aligned: bool) -> bool {
+    if geom.block[0] == 0 || geom.block[1] == 0 || geom.block[2] == 0 || geom.block[2] > MAX_BLOCK_Z
+    {
+        return false;
+    }
+    let Some(threads) = geom.threads_per_block() else {
+        return false;
+    };
+    if threads == 0 || threads > MAX_THREADS_PER_BLOCK {
+        return false;
+    }
+    if geom.grid[0] == 0
+        || u64::from(geom.grid[0]) > MAX_GRID
+        || geom.grid[1] == 0
+        || geom.grid[1] > MAX_GRID_YZ
+        || geom.grid[2] == 0
+        || geom.grid[2] > MAX_GRID_YZ
+    {
+        return false;
+    }
+    if geom.shared_mem_bytes > MAX_SHARED_MEM_BYTES {
+        return false;
+    }
+    if require_warp_aligned && threads % WARP_SIZE != 0 {
+        return false;
+    }
+    true
+}
+
 /// Geometria de lançamento autorizada (G-07): threads e grelha dentro da banda
 /// constitucional. Espelho de `allowed_geometry` no núcleo Lean.
 #[must_use]
@@ -44,6 +122,8 @@ pub fn simt_duration_ok(ms: u64) -> bool {
 pub enum RejectReason {
     /// `threads` ou `grid` fora da banda inteira de geometria G-07.
     GeometryOutOfBand,
+    /// Memória compartilhada por bloco acima do limite CUDA (49152 B).
+    SharedMemoryBeyondCap,
     /// Duração acima da capa da track (Tile 5 s / SIMT 10 s).
     DurationBeyondCap,
 }
@@ -79,6 +159,27 @@ impl LaunchDecision {
 #[must_use]
 pub fn evaluate(threads: u64, grid: u64, duration_ms: u64, track_cap_ms: u64) -> LaunchDecision {
     if !allowed_geometry(threads, grid) {
+        return LaunchDecision::Reject(RejectReason::GeometryOutOfBand);
+    }
+    if duration_ms > track_cap_ms {
+        return LaunchDecision::Reject(RejectReason::DurationBeyondCap);
+    }
+    LaunchDecision::Allow
+}
+
+/// Decide um lançamento 3D: geometria CUDA 3D na banda G-07, memória
+/// compartilhada dentro do limite e duração na capa da track.
+#[must_use]
+pub fn evaluate_3d(
+    geom: LaunchGeometry3D,
+    require_warp_aligned: bool,
+    duration_ms: u64,
+    track_cap_ms: u64,
+) -> LaunchDecision {
+    if geom.shared_mem_bytes > MAX_SHARED_MEM_BYTES {
+        return LaunchDecision::Reject(RejectReason::SharedMemoryBeyondCap);
+    }
+    if !allowed_geometry_3d(geom, require_warp_aligned) {
         return LaunchDecision::Reject(RejectReason::GeometryOutOfBand);
     }
     if duration_ms > track_cap_ms {
@@ -194,5 +295,67 @@ mod tests {
             LaunchDecision::Reject(RejectReason::DurationBeyondCap)
         );
         assert_eq!(evaluate(32, 1, 5_000, TILE_CAP_MS), LaunchDecision::Allow);
+    }
+
+    #[test]
+    fn geometry_3d_exact_cuda_limits_and_warp_policy() {
+        let valid = LaunchGeometry3D {
+            block: [16, 1, 64],
+            grid: [2_147_483_647, 65_535, 65_535],
+            shared_mem_bytes: MAX_SHARED_MEM_BYTES,
+        };
+        assert!(allowed_geometry_3d(valid, true));
+        assert!(allowed_geometry_3d(valid, false));
+
+        // block.z > 64 rejeitado mesmo com threads <= 1024
+        let bad_bz = LaunchGeometry3D {
+            block: [1, 1, 65],
+            grid: [1, 1, 1],
+            shared_mem_bytes: 0,
+        };
+        assert!(!allowed_geometry_3d(bad_bz, false));
+
+        // block.x * block.y * block.z > 1024 rejeitado
+        let bad_threads = LaunchGeometry3D {
+            block: [32, 33, 1],
+            grid: [1, 1, 1],
+            shared_mem_bytes: 0,
+        };
+        assert!(!allowed_geometry_3d(bad_threads, false));
+
+        // grid.y / grid.z > 65535 rejeitado
+        let bad_gy = LaunchGeometry3D {
+            block: [32, 1, 1],
+            grid: [1, 65_536, 1],
+            shared_mem_bytes: 0,
+        };
+        assert!(!allowed_geometry_3d(bad_gy, true));
+        let bad_gz = LaunchGeometry3D {
+            block: [32, 1, 1],
+            grid: [1, 1, 65_536],
+            shared_mem_bytes: 0,
+        };
+        assert!(!allowed_geometry_3d(bad_gz, true));
+
+        // shared_mem_bytes > 49_152 rejeitado
+        let bad_smem = LaunchGeometry3D {
+            block: [32, 1, 1],
+            grid: [1, 1, 1],
+            shared_mem_bytes: MAX_SHARED_MEM_BYTES + 1,
+        };
+        assert!(!allowed_geometry_3d(bad_smem, true));
+        assert_eq!(
+            evaluate_3d(bad_smem, true, 10, TILE_CAP_MS),
+            LaunchDecision::Reject(RejectReason::SharedMemoryBeyondCap)
+        );
+
+        // alinhamento opcional de warp (32)
+        let unaligned = LaunchGeometry3D {
+            block: [3, 1, 1],
+            grid: [1, 1, 1],
+            shared_mem_bytes: 0,
+        };
+        assert!(allowed_geometry_3d(unaligned, false));
+        assert!(!allowed_geometry_3d(unaligned, true));
     }
 }
