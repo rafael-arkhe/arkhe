@@ -342,10 +342,11 @@ class ZkAGI(nn.Module):
                 nn.init.zeros_(param)
 
     def _compute_circuit_hash(self) -> str:
-        param_bytes = b""
+        hasher = hashlib.sha3_256()
         for name, param in self.named_parameters():
-            param_bytes += name.encode() + _tensor_digest_bytes(param)[:128]
-        return hashlib.sha3_256(param_bytes).hexdigest()
+            hasher.update(name.encode())
+            hasher.update(_tensor_digest_bytes(param)[:128])
+        return hasher.hexdigest()
 
     def get_circuit_hash(self) -> str:
         return self._circuit_hash
@@ -415,11 +416,6 @@ class ZkAGI(nn.Module):
                 if theosis is not None:
                     below_threshold = (theosis < theosis_threshold).view(-1, 1, 1)
                     logits = torch.where(below_threshold, logits - 100.0, logits)
-                    if logger.isEnabledFor(logging.WARNING) and bool(below_threshold.any()):
-                        logger.warning(
-                            "theosis=%.4f below threshold, masking",
-                            theosis.mean().item(),
-                        )
 
                 logits = logits[:, -1, :] / temperature
                 if top_k > 0:

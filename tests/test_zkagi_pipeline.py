@@ -439,5 +439,85 @@ def test_zkagi_train_mode_preserves_nonzero_gradients_and_device_safe_hash():
     assert not model.training
 
 
+# ===========================================================================
+# 5. CUDA SYNC GUARDS & RANK 1 REGRESSION TESTS
+# ===========================================================================
+
+
+def test_forward_forbids_implicit_cuda_sync(cuda_sync_guard):
+    """Garante que `ZkAGI.forward()` e `generate()` não executam `.item()`/`.numpy()` síncronos."""
+    model = create_validation_model()
+    x = torch.randint(0, 100, (1, 16))
+
+    # Controle negativo: o guarda deve bloquear chamadas síncronas dentro do escopo.
+    with cuda_sync_guard():
+        with pytest.raises(RuntimeError, match="Sincronização CUDA implícita proibida"):
+            _ = torch.tensor(1.0).item()
+        with pytest.raises(RuntimeError, match="Sincronização CUDA implícita proibida"):
+            _ = torch.tensor([1.0]).numpy()
+
+    model.eval()
+    with cuda_sync_guard(), torch.no_grad():
+        out_eval = model(x, pantheon_active=True, retrocausal=True)
+        generated = model.generate(x[:, :8], max_new_tokens=2, temperature=1.0)
+    assert out_eval["logits"].shape == (1, 16, 32000)
+    assert out_eval["theosis_score"] is not None
+    assert isinstance(out_eval["plasma_seed"], int)
+    assert generated.shape == (1, 10)
+
+    model.train()
+    with cuda_sync_guard():
+        out_train = model(x, pantheon_active=True, retrocausal=False)
+    assert out_train["logits"].shape == (1, 16, 32000)
+
+
+def test_train_mode_does_not_zero_attention_when_dropout_is_zero():
+    """Com dropout=0.0, `train()` não deve zerar a saída da atenção em TransformerBlock."""
+    model = create_validation_model()
+    assert model.config.dropout == 0.0
+    x = torch.randint(0, 100, (1, 12))
+
+    model.eval()
+    with torch.no_grad():
+        logits_eval = model(x, pantheon_active=True, retrocausal=False)["logits"]
+
+    model.train()
+    with torch.no_grad():
+        logits_train = model(x, pantheon_active=True, retrocausal=False)["logits"]
+
+    assert torch.allclose(logits_train, logits_eval, atol=1e-6)
+
+
+def test_circuit_hash_handles_non_contiguous_parameters():
+    """`_compute_circuit_hash()` deve aceitar parâmetros não contíguos sem falhar."""
+    model = create_validation_model()
+    with torch.no_grad():
+        t_param = model.layers[0].attention.q_proj.weight.detach().t()
+        assert not t_param.is_contiguous()
+        model.layers[0].attention.q_proj.weight = torch.nn.Parameter(t_param)
+
+    digest = model._compute_circuit_hash()
+    assert isinstance(digest, str)
+    assert len(digest) == 64
+
+
+def test_cuda_sync_guard_nesting_and_baseline_restore(monkeypatch):
+    """Valida aninhamento `forbid_cuda_sync`/`allow_cuda_sync` e restauração do baseline."""
+    from conftest import _sync_debug_arbiter, allow_cuda_sync, forbid_cuda_sync
+
+    assert not _sync_debug_arbiter._stacks
+    state = {"mode": "warn"}
+    monkeypatch.setattr(torch.cuda, "set_sync_debug_mode", lambda m: state.__setitem__("mode", m))
+    monkeypatch.setattr(torch.cuda, "get_sync_debug_mode", lambda: state["mode"])
+
+    with forbid_cuda_sync():
+        assert state["mode"] == "error"
+        with allow_cuda_sync():
+            assert state["mode"] == "default"
+            assert torch.tensor(3.0).item() == 3.0
+        assert state["mode"] == "error"
+    assert state["mode"] == "warn"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])
