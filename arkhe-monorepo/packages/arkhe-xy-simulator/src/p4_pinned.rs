@@ -345,4 +345,58 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn halo_align_includes_wrapped_boundary_neighbours() {
+        // Pino no canto (0, 0) de uma grade 8x8 com fase 0.0.
+        // Os 4 vizinhos periódicos diretos são: direita (1), cima (8), esquerda (7) e baixo (56).
+        let cfg = PinnedConfig {
+            n: 8,
+            pin_sites: vec![(0, 0.0)],
+            ..PinnedConfig::default()
+        };
+        let mut sim = PinnedSim::new(&cfg);
+        sim.phi.fill(0.0);
+        // Alinha (1, 0) e (0, 1) com o pino (cos = +1) e opõe (7, 0) e (0, 7) (cos = -1).
+        // Sem correção de envolvimento periódico em Lattice::dist, 7 e 56 ficavam fora do halo
+        // (dist == 4), produzindo halo_align(1) == 1.0 em vez da média exata 0.0.
+        sim.phi[1] = 0.0;
+        sim.phi[8] = 0.0;
+        sim.phi[7] = std::f64::consts::PI;
+        sim.phi[56] = std::f64::consts::PI;
+
+        assert!(
+            sim.halo_align(1).abs() < 1e-12,
+            "halo_align(1) deve incluir os vizinhos de borda 7 e 56, obtido {}",
+            sim.halo_align(1)
+        );
+    }
+
+    #[test]
+    fn nearest_pin_phase_wraps_across_boundary() {
+        // Dois pinos na linha 0 de uma grade 8x8: (0, 0) com fase 0.0 e (4, 0) com fase PI.
+        // O sítio (7, 0) está a distância periódica 1 de (0, 0) e a distância 3 de (4, 0).
+        let cfg = PinnedConfig {
+            n: 8,
+            pin_sites: vec![(0, 0.0), (4, std::f64::consts::PI)],
+            ..PinnedConfig::default()
+        };
+        let sim = PinnedSim::new(&cfg);
+        assert!(
+            (sim.nearest_pin_phase(7) - 0.0).abs() < 1e-12,
+            "sítio de borda 7 deve escolher o pino 0 (distância periódica 1)"
+        );
+
+        // Mesmo cenário ao longo do eixo Y: pinos em (0, 0) e (0, 4) = índice 32.
+        let cfg_y = PinnedConfig {
+            n: 8,
+            pin_sites: vec![(0, 0.0), (32, std::f64::consts::PI)],
+            ..PinnedConfig::default()
+        };
+        let sim_y = PinnedSim::new(&cfg_y);
+        assert!(
+            (sim_y.nearest_pin_phase(56) - 0.0).abs() < 1e-12,
+            "sítio de borda 56 deve escolher o pino 0 (distância periódica 1)"
+        );
+    }
 }
