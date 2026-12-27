@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 84 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 85 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
   incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
 -/
 
 namespace AgievmSeams
 
-/-- Os 84 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 85 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -33,6 +33,7 @@ inductive ReasonCode where
   | REJECTED_POLICY_SCOPE_MISMATCH
   | REJECTED_STALE_POLICY_EPOCH
   | REJECTED_GAS_LIMIT_EXCEEDED
+  | REJECTED_MAX_GAS_UNSET
   -- Códigos da extensão on-chain de verificação de passos HTN (Stage 1/3)
   | REJECTED_HTN_STEP_OUT_OF_ORDER
   | REJECTED_HTN_PARENT_NOT_ANCHORED
@@ -198,6 +199,7 @@ example : ReasonCode.REJECTED_UNAUTHORIZED_ISSUER.isBlocking = true := by decide
 example : ReasonCode.REJECTED_IDENTITY_POLICY_MISMATCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_POLICY_SCOPE_MISMATCH.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GAS_LIMIT_EXCEEDED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MAX_GAS_UNSET.isBlocking = true := by decide
 example : ReasonCode.REJECTED_HTN_STEP_OUT_OF_ORDER.isBlocking = true := by decide
 example : ReasonCode.REJECTED_HTN_PARENT_NOT_ANCHORED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_HTN_VERIFIER_UNSET.isBlocking = true := by decide
