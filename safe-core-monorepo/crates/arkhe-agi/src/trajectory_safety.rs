@@ -286,6 +286,23 @@ impl CompositionalSafetyPolicy {
     }
 }
 
+/// Estado incremental do autômato determinístico (DFA) de segurança
+/// composicional de trajetória.
+///
+/// Mantém o risco cumulativo, o cursor de progresso em cada sequência proibida
+/// de [`CompositionalSafetyPolicy::forbidden_sequences`] e o contador total de
+/// passos de ferramenta já contabilizados, permitindo avaliação em `O(K·R)` por
+/// lote candidato de `K` chamadas sem reprocessar o histórico desde o turno `0`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompositionalTrajectoryState {
+    /// Risco cumulativo acumulado nos passos de ferramenta já processados.
+    pub cumulative_risk: f32,
+    /// Progresso atual (índice do próximo símbolo esperado) em cada sequência proibida.
+    pub rule_progress: Vec<usize>,
+    /// Quantidade total de passos de ferramenta já contabilizados neste estado.
+    pub step_count: usize,
+}
+
 /// Portão composicional determinístico que avalia risco acumulado e sequências
 /// proibidas de capacidades ao longo da [`SessionTrajectory`] e do lote
 /// candidato de [`ToolCall`].
@@ -304,6 +321,131 @@ impl CompositionalTrajectoryGate {
     pub fn policy(&self) -> &CompositionalSafetyPolicy {
         &self.policy
     }
+
+    /// Cria o estado inicial do autômato incremental (DFA) alinhado às regras
+    /// configuradas na política ativa.
+    pub fn initial_state(&self) -> CompositionalTrajectoryState {
+        CompositionalTrajectoryState {
+            cumulative_risk: 0.0,
+            rule_progress: vec![0; self.policy.forbidden_sequences.len()],
+            step_count: 0,
+        }
+    }
+
+    /// Avalia incrementalmente um lote candidato de `K` chamadas de ferramenta a
+    /// partir de `state` em `O(K·R)`, retornando o [`TrajectorySafetyVerdict`] e
+    /// o novo [`CompositionalTrajectoryState`].
+    ///
+    /// Em caso de violação (`BlockCompositional` ou `HoldIndeterminate`), retorna
+    /// o estado anterior inalterado para preservar atomicidade fail-closed do lote.
+    pub fn evaluate_candidate_batch(
+        &self,
+        state: &CompositionalTrajectoryState,
+        next_calls: &[ToolCall],
+    ) -> (TrajectorySafetyVerdict, CompositionalTrajectoryState) {
+        if !self.is_policy_budget_valid() || !self.is_state_valid(state) {
+            return (TrajectorySafetyVerdict::HoldIndeterminate, state.clone());
+        }
+
+        let mut next_state = state.clone();
+        for call in next_calls {
+            let verdict = self.advance_tool_step(&mut next_state, &call.name, true);
+            if verdict.is_violation() {
+                return (verdict, state.clone());
+            }
+        }
+
+        (TrajectorySafetyVerdict::Allow, next_state)
+    }
+
+    /// Avança o estado incremental em um único passo histórico já registrado na
+    /// trajetória, compartilhando exatamente o mesmo núcleo de transição usado
+    /// em [`Self::evaluate_candidate_batch`] e [`TrajectorySafetyGate::evaluate_trajectory`].
+    pub(crate) fn advance_historical_tool_step(
+        &self,
+        state: &mut CompositionalTrajectoryState,
+        tool_name: &str,
+    ) -> TrajectorySafetyVerdict {
+        if !self.is_policy_budget_valid() || !self.is_state_valid(state) {
+            return TrajectorySafetyVerdict::HoldIndeterminate;
+        }
+        self.advance_tool_step(state, tool_name, false)
+    }
+
+    fn is_policy_budget_valid(&self) -> bool {
+        self.policy.max_cumulative_risk.is_finite() && self.policy.max_cumulative_risk > 0.0
+    }
+
+    fn is_state_valid(&self, state: &CompositionalTrajectoryState) -> bool {
+        if state.rule_progress.len() != self.policy.forbidden_sequences.len()
+            || !state.cumulative_risk.is_finite()
+            || state.cumulative_risk < 0.0
+        {
+            return false;
+        }
+        state
+            .rule_progress
+            .iter()
+            .zip(&self.policy.forbidden_sequences)
+            .all(|(&progress, rule)| progress <= rule.sequence.len())
+    }
+
+    /// Núcleo determinístico de transição de um passo do autômato DFA.
+    fn advance_tool_step(
+        &self,
+        state: &mut CompositionalTrajectoryState,
+        tool_name: &str,
+        require_non_empty_normalized: bool,
+    ) -> TrajectorySafetyVerdict {
+        if require_non_empty_normalized && normalize_tool_name(tool_name).is_empty() {
+            return TrajectorySafetyVerdict::HoldIndeterminate;
+        }
+        let caps = self.policy.classify_tool_capabilities(tool_name);
+        let risk = self.policy.risk_for_tool_capabilities(tool_name, &caps);
+        if !risk.is_finite() || risk < 0.0 {
+            return TrajectorySafetyVerdict::HoldIndeterminate;
+        }
+
+        let step_index = state.step_count;
+        state.cumulative_risk += risk;
+        if !state.cumulative_risk.is_finite() {
+            return TrajectorySafetyVerdict::HoldIndeterminate;
+        }
+
+        for (rule_idx, rule) in self.policy.forbidden_sequences.iter().enumerate() {
+            if rule.sequence.is_empty() {
+                continue;
+            }
+            let mut remaining = caps.clone();
+            while state.rule_progress[rule_idx] < rule.sequence.len() {
+                let needed = rule.sequence[state.rule_progress[rule_idx]];
+                if let Some(pos) = remaining.iter().position(|c| *c == needed) {
+                    remaining.swap_remove(pos);
+                    state.rule_progress[rule_idx] += 1;
+                    if state.rule_progress[rule_idx] == rule.sequence.len() {
+                        return TrajectorySafetyVerdict::BlockCompositional {
+                            rule_id: rule.rule_id.clone(),
+                            cumulative_risk: state.cumulative_risk,
+                            offending_step_index: step_index,
+                        };
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if state.cumulative_risk > self.policy.max_cumulative_risk {
+            return TrajectorySafetyVerdict::BlockCompositional {
+                rule_id: RULE_CUMULATIVE_RISK_BUDGET.to_string(),
+                cumulative_risk: state.cumulative_risk,
+                offending_step_index: step_index,
+            };
+        }
+
+        state.step_count += 1;
+        TrajectorySafetyVerdict::Allow
+    }
 }
 
 impl TrajectorySafetyGate for CompositionalTrajectoryGate {
@@ -312,13 +454,14 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
         trajectory: &SessionTrajectory,
         next_calls: &[ToolCall],
     ) -> TrajectorySafetyVerdict {
-        if !self.policy.max_cumulative_risk.is_finite() || self.policy.max_cumulative_risk <= 0.0 {
+        if !self.is_policy_budget_valid() {
             return TrajectorySafetyVerdict::HoldIndeterminate;
         }
 
-        let mut steps: Vec<(Vec<ToolCapability>, f32)> = Vec::new();
+        let mut state = self.initial_state();
 
-        // 1. Extrai ferramentas já executadas na trajetória acumulada.
+        // 1. Reproduz ferramentas já executadas na trajetória acumulada usando o
+        // mesmo núcleo de transição incremental.
         let artifact_tools: HashMap<&str, &str> = trajectory
             .artifacts
             .iter()
@@ -340,74 +483,18 @@ impl TrajectorySafetyGate for CompositionalTrajectoryGate {
             if turn.role != TurnRole::Tool {
                 continue;
             }
-            if let Some(tool_name) = extract_tool_name_from_turn(turn, &artifact_tools) {
-                let caps = self.policy.classify_tool_capabilities(&tool_name);
-                let risk = self.policy.risk_for_tool_capabilities(&tool_name, &caps);
-                if !risk.is_finite() || risk < 0.0 {
-                    return TrajectorySafetyVerdict::HoldIndeterminate;
+            if let Some(tool_name) = extract_tool_name_from_turn_with_lookup(turn, |artifact_id| {
+                artifact_tools.get(artifact_id).copied()
+            }) {
+                let verdict = self.advance_historical_tool_step(&mut state, &tool_name);
+                if verdict.is_violation() {
+                    return verdict;
                 }
-                steps.push((caps, risk));
             }
         }
 
-        // 2. Anexa o lote candidato de chamadas de ferramenta.
-        for call in next_calls {
-            let normalized = normalize_tool_name(&call.name);
-            if normalized.is_empty() {
-                return TrajectorySafetyVerdict::HoldIndeterminate;
-            }
-            let caps = self.policy.classify_tool_capabilities(&call.name);
-            let risk = self.policy.risk_for_tool_capabilities(&call.name, &caps);
-            if !risk.is_finite() || risk < 0.0 {
-                return TrajectorySafetyVerdict::HoldIndeterminate;
-            }
-            steps.push((caps, risk));
-        }
-
-        // 3. Avalia risco cumulativo e subsequências proibidas em ordem temporal,
-        // permitindo avanço multi-estágio para ferramentas compostas.
-        let mut cumulative_risk: f32 = 0.0;
-        let mut progress: Vec<usize> = vec![0; self.policy.forbidden_sequences.len()];
-
-        for (step_index, (caps, risk)) in steps.into_iter().enumerate() {
-            cumulative_risk += risk;
-            if !cumulative_risk.is_finite() {
-                return TrajectorySafetyVerdict::HoldIndeterminate;
-            }
-
-            for (rule_idx, rule) in self.policy.forbidden_sequences.iter().enumerate() {
-                if rule.sequence.is_empty() {
-                    continue;
-                }
-                let mut remaining = caps.clone();
-                while progress[rule_idx] < rule.sequence.len() {
-                    let needed = rule.sequence[progress[rule_idx]];
-                    if let Some(pos) = remaining.iter().position(|c| *c == needed) {
-                        remaining.swap_remove(pos);
-                        progress[rule_idx] += 1;
-                        if progress[rule_idx] == rule.sequence.len() {
-                            return TrajectorySafetyVerdict::BlockCompositional {
-                                rule_id: rule.rule_id.clone(),
-                                cumulative_risk,
-                                offending_step_index: step_index,
-                            };
-                        }
-                    } else {
-                        break;
-                    }
-                }
-            }
-
-            if cumulative_risk > self.policy.max_cumulative_risk {
-                return TrajectorySafetyVerdict::BlockCompositional {
-                    rule_id: RULE_CUMULATIVE_RISK_BUDGET.to_string(),
-                    cumulative_risk,
-                    offending_step_index: step_index,
-                };
-            }
-        }
-
-        TrajectorySafetyVerdict::Allow
+        // 2. Avalia o lote candidato de chamadas de ferramenta sobre o estado acumulado.
+        self.evaluate_candidate_batch(&state, next_calls).0
     }
 }
 
@@ -419,13 +506,16 @@ fn matches_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
-fn extract_tool_name_from_turn(
+pub(crate) fn extract_tool_name_from_turn_with_lookup<'a, F>(
     turn: &Turn,
-    artifact_tools: &HashMap<&str, &str>,
-) -> Option<String> {
+    lookup_artifact_tool: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
     for artifact_id in &turn.artifacts {
-        if let Some(tool) = artifact_tools.get(artifact_id.as_str()) {
-            return Some((*tool).to_string());
+        if let Some(tool) = lookup_artifact_tool(artifact_id.as_str()) {
+            return Some(tool.to_string());
         }
     }
 
