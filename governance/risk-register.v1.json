@@ -185,7 +185,7 @@
   "revision_notes": [
     {
       "id": "R11",
-      "note": "Probabilidade reduzida de \"Média\" para \"Baixa\" após adoção da cláusula de processo separado no ADR-009 v1.1 e remoção de qualquer possibilidade de linking."
+      "note": "Probabilidade reduzida de \"Média\" para \"Baixa\" (`0.15`) após adoção da cláusula de processo separado no ADR-009 v1.1 e remoção de qualquer possibilidade de linking."
     },
     {
       "id": "R12",
