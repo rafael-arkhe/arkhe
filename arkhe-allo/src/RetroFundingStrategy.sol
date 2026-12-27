@@ -11,6 +11,28 @@ interface IAlloPool {
     function availableBalance() external view returns (uint256);
 }
 
+/// @title IRetroFundingStrategy — interface canônica para financiamento retroativo com pesos normalizados e quórum.
+interface IRetroFundingStrategy {
+    event EvaluatorAdded(address indexed evaluator);
+    event ProjectRegistered(address indexed project);
+    event Scored(address indexed evaluator, address indexed project, uint256 score);
+    event BallotSubmitted(address indexed evaluator, uint256 projectCount, uint256 totalRawScore);
+    event Finalized(uint256 fundingPool, uint256 totalNormalizedScore);
+    event RoundCancelled(uint256 participatingEvaluators, uint256 minEvaluatorQuorum);
+    event Claimed(address indexed project, uint256 amount);
+
+    function scoringDeadline() external view returns (uint256);
+    function minEvaluatorQuorum() external view returns (uint256);
+    function participatingEvaluators() external view returns (uint256);
+    function cancelled() external view returns (bool);
+
+    function submitScore(address project, uint256 score) external;
+    function submitBallot(address[] calldata ballotProjects, uint256[] calldata scores) external;
+    function finalize() external;
+    function cancelRound() external;
+    function claim(address project) external;
+}
+
 /// @title RetroFundingStrategy — retroactive rewards proportional to evaluator scores.
 /// @notice Fixes the original bug where the evaluator set was hard-capped at exactly 3
 ///         (evaluators 4+ were locked out). Here the evaluator set is dynamic and
