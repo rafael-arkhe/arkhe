@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 // ─── Request ────────────────────────────────────────────────────────────────
 
@@ -149,7 +151,12 @@ impl ChatMessage {
 /// `</untrusted_tool_output>`) de forma *case-insensitive*, tolerando espaços
 /// internos e atributos espúrios, em tempo linear `O(N)`.
 pub fn escape_untrusted_xml_delimiters(content: &str) -> String {
-    content.to_string()
+    static UNTRUSTED_XML_CLOSE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = UNTRUSTED_XML_CLOSE_RE.get_or_init(|| {
+        Regex::new(r"(?i)<\s*/\s*(untrusted_(?:memory|upstream|trajectory|tool_output)\b[^>]*>)")
+            .expect("regex estática de escape de delimitadores XML não confiáveis é válida")
+    });
+    re.replace_all(content, r"<\/$1").into_owned()
 }
 
 /// Construtor fail-closed de sequências de [`ChatMessage`] com rastreamento de
@@ -167,30 +174,24 @@ impl SafePromptBuilder {
         }
     }
 
-    /// Neutraliza eventuais tags de fechamento de delimitadores internos para
-    /// evitar escape de bloco de dados não confiáveis.
-    fn escape_delimiter(content: &str, closing_tag: &str) -> String {
-        content.replace(closing_tag, &closing_tag.replacen("</", "<\\/", 1))
-    }
-
     /// Formata conteúdo não confiável com delimitadores padronizados conforme o
     /// [`TrustLevel`].
     pub fn format_untrusted(trust_level: TrustLevel, content: &str, name: Option<&str>) -> String {
         match trust_level {
             TrustLevel::UntrustedMemory => {
-                let safe = Self::escape_delimiter(content, "</untrusted_memory>");
+                let safe = escape_untrusted_xml_delimiters(content);
                 format!("<untrusted_memory>\n{safe}\n</untrusted_memory>")
             }
             TrustLevel::UntrustedUpstream => {
-                let safe = Self::escape_delimiter(content, "</untrusted_upstream>");
+                let safe = escape_untrusted_xml_delimiters(content);
                 format!("<untrusted_upstream>\n{safe}\n</untrusted_upstream>")
             }
             TrustLevel::UntrustedTrajectory => {
-                let safe = Self::escape_delimiter(content, "</untrusted_trajectory>");
+                let safe = escape_untrusted_xml_delimiters(content);
                 format!("<untrusted_trajectory>\n{safe}\n</untrusted_trajectory>")
             }
             TrustLevel::UntrustedTool => {
-                let safe = Self::escape_delimiter(content, "</untrusted_tool_output>");
+                let safe = escape_untrusted_xml_delimiters(content);
                 match name {
                     Some(tool_name) if !tool_name.is_empty() => {
                         format!(

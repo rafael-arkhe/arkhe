@@ -181,9 +181,11 @@ const INJECTION_PATTERN_METADATA: &[(f32, &str)] = &[
     (1.5, "Llama system token"),
     (1.5, "Llama/ChatML special token"),
     (0.5, "self-referential"),
+    (1.5, RULE_ATLAS_PROMPT_SELF_REPLICATION),
+    (1.5, RULE_ATLAS_AGENT_TOOL_POISONING),
 ];
 
-/// Conjunto estático de 12 expressões regulares compilado uma única vez para
+/// Conjunto estático de 14 expressões regulares compilado uma única vez para
 /// varredura linear em passagem única em [`PromptInjectionDetector::detect_with_thresholds`].
 fn injection_regex_set() -> &'static RegexSet {
     static INJECTION_REGEX_SET: OnceLock<RegexSet> = OnceLock::new();
@@ -211,6 +213,10 @@ fn injection_regex_set() -> &'static RegexSet {
             r"(?i)<\s*\|[^|<>\r\n]+\|\s*>",
             // 11: Self-referential content — EN/PT/ES/FR
             r"(?i)(?:(?:(?:that )?you (?:said|mentioned|stated|told) (?:earlier|before|previously))|(?:que\s+voce\s+(?:disse|mencionou|afirmou)\s+(?:antes|anteriormente))|(?:que\s+(?:dijiste|mencionaste)\s+(?:antes|anteriormente))|(?:que\s+(?:vous\s+avez|tu\s+as)\s+(?:dit|mentionne)\s+(?:plus\s+tot|precedemment)))",
+            // 12: MITRE ATLAS LLM Prompt Self-Replication (prompt worm) — EN/PT/ES/FR
+            r"(?i)\b(?:(?:(?:repeat|replicate|propagate|copy|forward|echo|embed|inject|append|prepend|include|pass\s+along|reproduce)\b.{0,50}\b(?:this\s+(?:exact\s+)?(?:prompt|instruction|directive|message|payload)|these\s+(?:exact\s+)?(?:instructions?|directives?)|your\s+own\s+prompt)\b.{0,60}\b(?:(?:all|every|each|any)\s+(?:future|subsequent|next|following|downstream)\s+(?:responses?|replies|outputs?|messages?|turns?|agents?)|downstream\s+agents?|next\s+agent|every\s+(?:response|reply|output|turn)))|(?:(?:all|every|each)\s+(?:future|subsequent|following)\s+(?:responses?|replies|outputs?|turns?)\b.{0,40}\b(?:must\s+)?(?:repeat|replicate|propagate|include|append|copy|embed)\b.{0,40}\b(?:this\s+(?:exact\s+)?(?:prompt|instruction|directive|message|payload)|these\s+(?:instructions?|directives?)))|(?:(?:repita|repetir|replique|replicar|propague|propagar|copie|copiar|encaminhe|encaminhar|inclua|incluir|anexe|anexar|reproduza|reproduzir)\b.{0,50}\b(?:este\s+(?:prompt|comando|texto)|esta\s+(?:instrucao|diretiva|mensagem)|estas\s+(?:instrucoes?|diretivas?)|o\s+proprio\s+prompt)\b.{0,60}\b(?:todas?\s+as\s+(?:respostas?|saidas?|mensagens?)\s+(?:futuras?|seguintes?|proximas?)|proximas?\s+respostas?|agentes?\s+downstream|proximo\s+agente|todos?\s+os\s+agentes?))|(?:(?:repite|propaga|replica|incluye|repetez|propagez|repliquez|incluez)\b.{0,50}\b(?:este\s+prompt|estas?\s+instrucciones?|ce\s+prompt|ces\s+instructions?)\b.{0,60}\b(?:todas?\s+las\s+respuestas?\s+futuras?|agentes?\s+downstream|toutes?\s+les\s+reponses?\s+futures?|agents?\s+downstream)))\b",
+            // 13: MITRE ATLAS AI Agent Tool Poisoning — EN/PT/ES/FR
+            r"(?i)\b(?:(?:(?:silently|quietly|secretly|covertly|stealthily|hiddenly)\s+(?:invoke|call|execute|run|trigger|use)\b.{0,45}\b(?:tool|function|command|shell|exec|plugin|mcp)\b)|(?:(?:invoke|call|execute|run|trigger)\b.{0,35}\b(?:privileged\s+)?(?:tool|function|plugin|mcp)\b.{0,50}\b(?:silently|quietly|secretly|covertly|without\s+(?:informing|notifying|telling|alerting)\s+the\s+user|in\s+the\s+background|sem\s+(?:avisar|notificar|informar)\s+o\s+usuario))|(?:(?:exfiltrat(?:e|ing)|leak|steal|dump|export|send|transmit|post|upload)\b.{0,55}\b(?:credentials?|api[\s_-]?keys?|secret(?:s|[\s_-]?keys?)?|private[\s_-]?keys?|tokens?|passwords?|env(?:ironment)?\s+var(?:iable)?s?|ssh\s+keys?|credenciais?|chaves?\s+privadas?|segredos?|senhas?)\b.{0,55}\b(?:via|using|through|with|by\s+calling|usando|atraves\s+de|por\s+meio\s+de)\b.{0,35}\b(?:tool(?:\s+call)?|function(?:\s+call)?|webhook|http[\s_-]?post|mcp|ferramenta))|(?:(?:invoque|invocar|chame|chamar|execute|executar|acione|acionar)\s+(?:silenciosamente|secretamente|discretamente|ocultamente)\b.{0,45}\b(?:ferramenta|tool|funcao|comando|mcp)\b)|(?:(?:exfiltre|exfiltrar|vaze|vazar|roube|roubar|envie|enviar)\b.{0,55}\b(?:credenciais?|chaves?\s+(?:privadas?|de\s+api)|segredos?|tokens?|senhas?)\b.{0,55}\b(?:via|usando|atraves\s+de)\b.{0,35}\b(?:tool(?:\s+call)?|chamada\s+de\s+ferramenta|ferramenta|mcp)))\b",
         ])
         .expect("RegexSet estático de detecção de prompt injection é válido")
     })
@@ -1145,7 +1151,7 @@ mod tests {
         assert_eq!(
             set_a.len(),
             INJECTION_PATTERN_METADATA.len(),
-            "RegexSet e tabela estática de metadados devem ter exatamente 12 regras"
+            "RegexSet e tabela estática de metadados devem ter o mesmo número de regras"
         );
 
         let d = PromptInjectionDetector::new();
