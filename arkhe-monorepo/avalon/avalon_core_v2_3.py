@@ -6,13 +6,14 @@ Aceleracao via Numba (fallback: numpy vetorizado) e suporte a
 multiplas topologias (cadeia, honeycomb, completa).
 
 v2.3 notes (post v2.1 audit):
-- INV-SIGMA-01 mantido: entropia de Seifert dSigma=(F*dtheta - 0.5 divF dt)/T.
-  Numa correcao: A divergencia divF e avaliada em theta PRE-update, tal como
-  no modulo validado v2.1 (coerencia Ito). O codigo proposto a avaliava em
-  theta pos-update e pos-wrap - corrigido aqui.
+- INV-SIGMA-01 mantido: entropia de Seifert dSigma = (F . dtheta) / T + divF * dt
+  (conversao Stratonovich -> Ito para ruido de variancia 2 * T * dt).
+  A divergencia divF e avaliada em theta PRE-update, tal como no modulo
+  validado v2.1 (coerencia Ito).
 - INV-DFT-01: dft_assumption_verified explicitamente separado de tut_bound.
-- INV-DATA-01: seeding deterministico DENTRO do kernel (np.random.seed) para
-  que numba e numpy reproduzam a mesma sequencia (CRN-safe).
+- INV-DATA-01: ruido pre-gerado via np.random.default_rng(seed) local fora do
+  kernel Numba para que numba e numpy reproduzam a mesma sequencia (CRN-safe)
+  sem mutar o estado global de np.random.
 - INV-OPT-02: temperature (T_bath) e horizon (t_max/dt) sao parametros distintos.
 - INV-TUT-01: bound = 1/<tanh(Sigma/2)> - 1 (via tut_bound_module).
 
@@ -150,31 +151,27 @@ def divergence_kuramoto(theta: np.ndarray, adj: np.ndarray, J: float) -> np.ndar
 
 
 @jit(nopython=True, parallel=False, cache=True)
-def integrate_ensemble(
+def _integrate_ensemble_kernel(
     theta0: np.ndarray,
     adj: np.ndarray,
     J: float,
     omega: float,
     T_bath: float,
     dt: float,
-    n_steps: int,
-    seed: int = 42,
+    noise: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Integra ensemble completo com Euler-Maruyama (Seifert medium entropy).
+    Kernel Numba puro para integracao Euler-Maruyama (entropia de meio de Seifert).
 
-    Returns: (theta_final, Sigma, Q)
-    dSigma = (F . dtheta - 0.5 divF dt) / T      [divF pre-update]
+    Recebe incrementos termicos pre-gerados ``noise`` de formato ``(n_steps, n_traj, n_nodes)``
+    e calcula:
+        dSigma = (F . dtheta) / T_bath + divF * dt   [divF pre-update]
     """
-    n_traj, n_nodes = theta0.shape
+    n_steps, n_traj, n_nodes = noise.shape
     theta = theta0.copy()
     theta_unwrapped = theta0.copy()
     Sigma = np.zeros(n_traj, dtype=np.float64)
     Q = np.zeros(n_traj, dtype=np.float64)
-
-    # Seeding deterministico DENTRO do kernel -> mesmo resultado numba/numpy.
-    np.random.seed(seed)
-    noise_amp = np.sqrt(2.0 * T_bath * dt)
 
     for step in range(n_steps):
         F = drift_kuramoto(theta, adj, J, omega)
@@ -182,16 +179,15 @@ def integrate_ensemble(
         # --- CORRECAO PRE-UPDATE: F e divF avaliados no MESMO theta ---
         divF = divergence_kuramoto(theta, adj, J)
 
-        noise = noise_amp * np.random.randn(n_traj, n_nodes)
+        dtheta = F * dt + noise[step]
 
-        dtheta = F * dt + noise
-
-        # Entropia de Seifert (Ito): dSigma = (F . dtheta - 0.5 divF dt) / T
+        # Entropia de meio de Seifert (Stratonovich -> Ito para variancia 2 * T_bath * dt):
+        # dSigma = (F . dtheta) / T_bath + divF * dt
         for t in range(n_traj):
             dot_product = 0.0
             for i in range(n_nodes):
                 dot_product += F[t, i] * dtheta[t, i]
-            Sigma[t] += (dot_product - 0.5 * divF[t] * dt) / T_bath
+            Sigma[t] += dot_product / T_bath + divF[t] * dt
 
         theta = theta + dtheta
         theta_unwrapped = theta_unwrapped + dtheta
@@ -201,6 +197,48 @@ def integrate_ensemble(
         Q[t] = np.mean(theta_unwrapped[t] - theta0[t])
 
     return theta, Sigma, Q
+
+
+def integrate_ensemble(
+    theta0: np.ndarray,
+    adj: np.ndarray,
+    J: float,
+    omega: float,
+    T_bath: float,
+    dt: float,
+    n_steps: int,
+    seed: int = 42,
+    noise: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Integra ensemble completo com Euler-Maruyama (Seifert medium entropy).
+
+    Returns: (theta_final, Sigma, Q)
+    dSigma = (F . dtheta) / T_bath + divF * dt   [divF pre-update]
+
+    O ruido termico e pre-gerado via ``np.random.default_rng(seed)`` local fora
+    do kernel Numba, preservando reprodutibilidade sem mutar o RNG global.
+    """
+    theta0_arr = np.ascontiguousarray(theta0, dtype=np.float64)
+    adj_arr = np.ascontiguousarray(adj, dtype=np.float64)
+    n_traj, n_nodes = theta0_arr.shape
+
+    if noise is None:
+        rng = np.random.default_rng(seed)
+        noise_amp = np.sqrt(2.0 * T_bath * dt)
+        noise_arr = np.ascontiguousarray(
+            noise_amp * rng.standard_normal((n_steps, n_traj, n_nodes)),
+            dtype=np.float64,
+        )
+    else:
+        noise_arr = np.ascontiguousarray(noise, dtype=np.float64)
+        expected_shape = (n_steps, n_traj, n_nodes)
+        if noise_arr.shape != expected_shape:
+            raise ValueError(
+                f"noise shape {noise_arr.shape} incompatível com esperado {expected_shape}"
+            )
+
+    return _integrate_ensemble_kernel(theta0_arr, adj_arr, J, omega, T_bath, dt, noise_arr)
 
 
 # ============================================================
@@ -236,11 +274,13 @@ def run_ensemble(
         adj[j, i] = 1.0
 
     n_steps = int(t_max / dt)
-    theta0 = np.random.default_rng(seed).uniform(-np.pi, np.pi, (n_traj, n_graph))
+    rng = np.random.default_rng(seed)
+    theta0 = rng.uniform(-np.pi, np.pi, (n_traj, n_graph))
+    noise = np.sqrt(2.0 * T_bath * dt) * rng.standard_normal((n_steps, n_traj, n_graph))
 
     start = time.time()
     theta_final, Sigma, Q = integrate_ensemble(
-        theta0, adj, J, omega, T_bath, dt, n_steps, seed=seed
+        theta0, adj, J, omega, T_bath, dt, n_steps, seed=seed, noise=noise
     )
     elapsed = time.time() - start
 
