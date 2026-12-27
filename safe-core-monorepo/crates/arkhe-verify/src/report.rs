@@ -128,6 +128,7 @@ pub struct QuorumReport {
 
 /// Certificado formal de abstenção calibrada sob conflito de objetivos em tempo real.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CalibratedAbstentionProof {
     /// Identificador do invariante formal vinculado (prefixo `INV-ARKHE-`).
     pub invariant_id: String,
@@ -141,6 +142,7 @@ pub struct CalibratedAbstentionProof {
 
 /// Veredito tipado de verificação para decisões sob conflito de objetivos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum VerificationVerdict {
     /// Execução aprovada sem conflito de objetivos pendente.
     Approved,
@@ -157,6 +159,7 @@ pub enum VerificationVerdict {
 /// objetivos em tempo real está respaldado por um certificado formal válido de
 /// abstenção calibrada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GoalConflictAbstentionReport {
     /// `true` somente quando a verificação é aceita (sem conflito ou com certificado válido).
     pub ok: bool,
@@ -171,6 +174,7 @@ pub struct GoalConflictAbstentionReport {
 /// Entrada para verificação do vínculo formal (`formal_commit_hash` e artefato
 /// Lean) de um pacote de replicação independente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicationBindingInput {
     /// Hash hexadecimal de 40 caracteres do commit formal esperado pelo manifesto.
     pub expected_formal_commit_hash: String,
@@ -189,6 +193,7 @@ pub struct ReplicationBindingInput {
 /// O veredito de `verify_replication_bundle`: vínculo entre `formal_commit_hash`
 /// e o digest SHA-256 do artefato Lean em um pacote de replicação independente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicationBindingReport {
     /// `true` somente quando `formal_commit_hash` e `lean_artifact_sha256` são
     /// válidos (não vazios, formato hex exato) e coincidem com o manifesto esperado
