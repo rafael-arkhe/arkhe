@@ -112,10 +112,8 @@ pub fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
     libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
 }
 
-pub fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
-    if s1 < 0.0 {
-        s1 = 0.0;
-    }
+pub fn pdf_er(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+    let s1 = s1.max(0.0);
     let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
     let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     let z = (log_s2 - mean) / (sigma + 1e-12);
@@ -215,7 +213,20 @@ pub fn norm_ppf(p: f64) -> f64 {
         -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     };
-    z.clamp(-8.0, 8.0)
+    if z <= -8.0 {
+        return -8.0;
+    }
+    if z >= 8.0 {
+        return 8.0;
+    }
+
+    let e = if p <= 0.5 {
+        0.5 * libm::erfc(-z / core::f64::consts::SQRT_2) - p
+    } else {
+        (1.0 - p) - 0.5 * libm::erfc(z / core::f64::consts::SQRT_2)
+    };
+    let u = e * libm::sqrt(2.0 * PI) * libm::exp(0.5 * z * z);
+    (z - u / (1.0 + 0.5 * z * u)).clamp(-8.0, 8.0)
 }
 
 fn look_elsewhere_toy(
@@ -471,6 +482,11 @@ mod tests {
         for &p in &[1e-6, 0.01, 0.05, 0.08, 0.25] {
             assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-10);
         }
+
+        // Sem falso positivo em p_global = 0.08 (z ≈ 1.405 <= 2.5)
+        let z_p008 = norm_ppf(1.0 - 0.08);
+        let z_p008_thousandths = libm::round(z_p008 * 1_000.0) as u64;
+        assert!(!is_signal_gate(z_p008_thousandths, 200_000));
     }
 
     #[test]
@@ -479,6 +495,14 @@ mod tests {
         let log_s2 = 3.785;
         assert_eq!(pdf_er(-10.0, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
         assert_eq!(pdf_er(-0.001, log_s2, phi_c), pdf_er(0.0, log_s2, phi_c));
+
+        let log_s2_er = ER_LOG10S2_MEAN0 - 0.1 * (1.0 - phi_c);
+        let p_zero = pdf_er(0.0, log_s2_er, phi_c);
+        let p_neg = pdf_er(-25.0, log_s2_er, phi_c);
+        assert!(
+            (p_neg - p_zero).abs() < 1e-12,
+            "pdf_er não aplicou clamp em s1 < 0: p_neg={p_neg}, p_zero={p_zero}"
+        );
     }
 
     #[test]
@@ -548,5 +572,17 @@ mod tests {
         }
         assert!(has_neg && has_pos);
         assert!((sum_g / 2048.0).abs() < 0.1);
+
+        // Paridade determinística do xorshift64* (seed == 0 equivale a 0xCACA_1234_5678)
+        let ev_bg = fill_dataset(false);
+        let slice = &ev_bg[..8];
+        let p_caca = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA, LIK_LEE_TOYS);
+        let p_zero_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0, LIK_LEE_TOYS);
+        let p_default_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA_1234_5678, LIK_LEE_TOYS);
+        assert_eq!(p_zero_seed, p_default_seed);
+        assert!(
+            p_caca > 1.0 / ((LIK_LEE_TOYS + 1) as f64) && p_caca <= 1.0,
+            "p_caca={p_caca} fora do intervalo esperado para ts_obs=0.1 com gauss() N(0,1)"
+        );
     }
 }
