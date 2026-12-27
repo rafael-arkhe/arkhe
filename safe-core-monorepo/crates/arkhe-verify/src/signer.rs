@@ -12,7 +12,9 @@
 //!   provedores KMS ou HSM externos.
 
 use std::fs;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arkhe_crypto_pqc::HybridSigningKey;
 use arkhe_pqc_core::{
@@ -24,13 +26,16 @@ use arkhe_verify_wasm::pqc::ML_DSA_CONTEXT;
 use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Rótulo PEM canônico para chaves privadas ML-DSA-65 do Arkhe.
 pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
 pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
+
+/// Tamanho máximo (em bytes) aceito ao carregar um arquivo de chave privada ML-DSA-65.
+pub const MAX_SECRET_KEY_FILE_BYTES: usize = 64 * 1024;
 
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///
@@ -170,17 +175,26 @@ impl LocalMlDsa65Signer {
         Self::from_private_key_bytes(arr)
     }
 
-    /// Carrega um assinador ML-DSA-65 a partir de um arquivo local (PEM, hex ou binário).
+    /// Carrega um assinador ML-DSA-65 a partir de um arquivo local (PEM, hex ou binário)
+    /// aplicando falha fechada: anti-symlink (`O_NOFOLLOW`), arquivo regular, permissões
+    /// `mode & 0o177 == 0` em Unix, teto de `64 KiB` e buffer `Zeroizing`.
     pub fn load_from_file(path: &Path) -> Result<Self, VerifyError> {
-        let mut raw = fs::read(path).map_err(|e| {
+        let file = open_secret_file_strict(path)?;
+        let mut raw = Zeroizing::new(Vec::new());
+        let limit = (MAX_SECRET_KEY_FILE_BYTES as u64).saturating_add(1);
+        file.take(limit).read_to_end(&mut raw).map_err(|e| {
             VerifyError::InvalidOvb(format!(
                 "não foi possível ler a chave em '{}': {e}",
                 path.display()
             ))
         })?;
-        let res = Self::from_pem_or_bytes(&raw);
-        raw.zeroize();
-        res
+        if raw.len() > MAX_SECRET_KEY_FILE_BYTES {
+            return Err(VerifyError::InvalidOvb(format!(
+                "arquivo de chave privada '{}' excede o limite máximo de {MAX_SECRET_KEY_FILE_BYTES} bytes",
+                path.display()
+            )));
+        }
+        Self::from_pem_or_bytes(&raw)
     }
 
     /// Serializa a chave privada no formato PEM canônico do Arkhe.
@@ -206,129 +220,291 @@ impl LocalMlDsa65Signer {
         encode_hex(&self.public_key)
     }
 
-    /// Grava o par de chaves em disco: chave privada em PEM (`0600` em Unix) e
-    /// chave pública em hexadecimal minúsculo.
+    /// Grava o par de chaves em disco de forma atômica: arquivos temporários
+    /// (`0600` em Unix para a chave privada) + `sync_all` + commit atômico
+    /// (`hard_link`/`rename`) + `sync_parent_dir`.
     ///
-    /// Quando `overwrite` é `false`, usa criação exclusiva (`create_new(true)`)
-    /// para recusar sobrescrita de forma atômica (sem janela TOCTOU), retornando
-    /// erro explícito `AlreadyExists` sem alterar arquivos existentes.
+    /// Quando `overwrite` é `false`, recusa sobrescrita de forma atômica
+    /// (sem janela TOCTOU), retornando erro explícito `AlreadyExists` sem
+    /// alterar arquivos existentes nem deixar arquivos temporários órfãos.
     pub fn save_keypair_files(
         &self,
         key_path: &Path,
         pub_path: &Path,
         overwrite: bool,
     ) -> Result<(), VerifyError> {
-        let mut key_file = open_key_file(key_path, overwrite, true)?;
-        let mut pub_file = match open_key_file(pub_path, overwrite, false) {
-            Ok(file) => file,
+        if !overwrite {
+            if key_path.exists() {
+                return Err(already_exists_error(key_path, true));
+            }
+            if pub_path.exists() {
+                return Err(already_exists_error(pub_path, false));
+            }
+        }
+
+        let pem = Zeroizing::new(self.to_pem());
+        let pub_hex = format!("{}\n", self.public_key_hex());
+
+        let tmp_key_path = write_atomic_temp_file(key_path, pem.as_bytes(), true)?;
+        let tmp_pub_path = match write_atomic_temp_file(pub_path, pub_hex.as_bytes(), false) {
+            Ok(p) => p,
             Err(err) => {
-                drop(key_file);
-                if !overwrite {
-                    let _ = fs::remove_file(key_path);
-                }
+                let _ = fs::remove_file(&tmp_key_path);
                 return Err(err);
             }
         };
 
-        let mut pem = self.to_pem();
-        let write_key_res = write_all_bytes(&mut key_file, key_path, pem.as_bytes(), true);
-        pem.zeroize();
-        if let Err(err) = write_key_res {
-            drop(key_file);
-            drop(pub_file);
+        if let Err(err) = commit_temp_file(&tmp_key_path, key_path, overwrite, true) {
+            let _ = fs::remove_file(&tmp_key_path);
+            let _ = fs::remove_file(&tmp_pub_path);
+            return Err(err);
+        }
+
+        if let Err(err) = commit_temp_file(&tmp_pub_path, pub_path, overwrite, false) {
+            let _ = fs::remove_file(&tmp_pub_path);
             if !overwrite {
                 let _ = fs::remove_file(key_path);
-                let _ = fs::remove_file(pub_path);
             }
             return Err(err);
         }
 
-        let pub_hex = format!("{}\n", self.public_key_hex());
-        if let Err(err) = write_all_bytes(&mut pub_file, pub_path, pub_hex.as_bytes(), false) {
-            drop(key_file);
-            drop(pub_file);
-            if !overwrite {
-                let _ = fs::remove_file(key_path);
-                let _ = fs::remove_file(pub_path);
-            }
-            return Err(err);
+        sync_parent_dir(key_path)?;
+        if key_path.parent() != pub_path.parent() {
+            sync_parent_dir(pub_path)?;
         }
         Ok(())
     }
 }
 
-fn open_key_file(path: &Path, overwrite: bool, secret: bool) -> Result<fs::File, VerifyError> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true);
-    if overwrite {
-        opts.create(true).truncate(true);
-    } else {
-        opts.create_new(true);
-    }
-
+fn open_secret_file_strict(path: &Path) -> Result<fs::File, VerifyError> {
     #[cfg(unix)]
-    if secret {
+    let file = {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-
-    let file = opts.open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            let label = if secret {
-                "chave privada"
-            } else {
-                "chave pública"
-            };
-            VerifyError::InvalidOvb(format!(
-                "arquivo de {label} já existe em '{}' (AlreadyExists): use --force apenas quando a substituição for intencional",
-                path.display()
-            ))
-        } else {
-            let label = if secret {
-                "chave privada"
-            } else {
-                "chave pública"
-            };
-            VerifyError::InvalidOvb(format!(
-                "não foi possível criar o arquivo de {label} '{}': {e}",
-                path.display()
-            ))
-        }
-    })?;
-
-    #[cfg(unix)]
-    if secret && overwrite {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
             .map_err(|e| {
                 VerifyError::InvalidOvb(format!(
-                    "não foi possível aplicar permissões 0600 à chave privada '{}': {e}",
+                    "não foi possível abrir a chave privada '{}' (O_NOFOLLOW): {e}",
                     path.display()
                 ))
-            })?;
+            })?
+    };
+
+    #[cfg(not(unix))]
+    let file = {
+        let sym_meta = fs::symlink_metadata(path).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível inspecionar a chave privada '{}': {e}",
+                path.display()
+            ))
+        })?;
+        if sym_meta.file_type().is_symlink() {
+            return Err(VerifyError::InvalidOvb(format!(
+                "arquivo de chave privada '{}' não pode ser symlink",
+                path.display()
+            )));
+        }
+        fs::File::open(path).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível abrir a chave privada '{}': {e}",
+                path.display()
+            ))
+        })?
+    };
+
+    let meta = file.metadata().map_err(|e| {
+        VerifyError::InvalidOvb(format!(
+            "não foi possível inspecionar metadados da chave privada '{}': {e}",
+            path.display()
+        ))
+    })?;
+    if !meta.is_file() {
+        return Err(VerifyError::InvalidOvb(format!(
+            "caminho de chave privada '{}' não é um arquivo regular",
+            path.display()
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o177) != 0 {
+            return Err(VerifyError::InvalidOvb(format!(
+                "arquivo de chave privada '{}' possui permissões {:04o} mais amplas que 0600",
+                path.display(),
+                mode
+            )));
+        }
     }
 
     Ok(file)
 }
 
-fn write_all_bytes(
-    file: &mut fs::File,
-    path: &Path,
+fn already_exists_error(path: &Path, secret: bool) -> VerifyError {
+    let label = if secret {
+        "chave privada"
+    } else {
+        "chave pública"
+    };
+    VerifyError::InvalidOvb(format!(
+        "arquivo de {label} já existe em '{}' (AlreadyExists): use --force apenas quando a substituição for intencional",
+        path.display()
+    ))
+}
+
+fn unique_temp_path(target: &Path) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let parent = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stem = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("keypair");
+    parent.join(format!(".{stem}.tmp.{}.{seq}", std::process::id()))
+}
+
+fn write_atomic_temp_file(
+    target: &Path,
     data: &[u8],
     secret: bool,
-) -> Result<(), VerifyError> {
-    use std::io::Write;
-    file.write_all(data).map_err(|e| {
-        let label = if secret {
-            "chave privada"
-        } else {
-            "chave pública"
-        };
+) -> Result<PathBuf, VerifyError> {
+    let label = if secret {
+        "chave privada"
+    } else {
+        "chave pública"
+    };
+    let tmp_path = unique_temp_path(target);
+
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+        if secret {
+            opts.mode(0o600);
+        }
+    }
+
+    let mut file = opts.open(&tmp_path).map_err(|e| {
         VerifyError::InvalidOvb(format!(
-            "não foi possível gravar a {label} em '{}': {e}",
-            path.display()
+            "não foi possível criar arquivo temporário de {label} '{}': {e}",
+            tmp_path.display()
         ))
-    })
+    })?;
+
+    #[cfg(unix)]
+    if secret {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(VerifyError::InvalidOvb(format!(
+                "não foi possível aplicar permissões 0600 à chave privada '{}': {e}",
+                tmp_path.display()
+            )));
+        }
+    }
+
+    if let Err(e) = file.write_all(data) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(VerifyError::InvalidOvb(format!(
+            "não foi possível gravar a {label} em '{}': {e}",
+            tmp_path.display()
+        )));
+    }
+
+    if let Err(e) = file.sync_all() {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(VerifyError::InvalidOvb(format!(
+            "não foi possível sincronizar o arquivo temporário de {label} '{}': {e}",
+            tmp_path.display()
+        )));
+    }
+
+    drop(file);
+    Ok(tmp_path)
+}
+
+fn commit_temp_file(
+    tmp_path: &Path,
+    target: &Path,
+    overwrite: bool,
+    secret: bool,
+) -> Result<(), VerifyError> {
+    let label = if secret {
+        "chave privada"
+    } else {
+        "chave pública"
+    };
+    if overwrite {
+        fs::rename(tmp_path, target).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível substituir o arquivo de {label} '{}': {e}",
+                target.display()
+            ))
+        })
+    } else {
+        match fs::hard_link(tmp_path, target) {
+            Ok(()) => {
+                let _ = fs::remove_file(tmp_path);
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(already_exists_error(target, secret))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                if target.exists() {
+                    return Err(already_exists_error(target, secret));
+                }
+                fs::rename(tmp_path, target).map_err(|re| {
+                    VerifyError::InvalidOvb(format!(
+                        "não foi possível gravar o arquivo de {label} '{}': {re}",
+                        target.display()
+                    ))
+                })
+            }
+            Err(e) => Err(VerifyError::InvalidOvb(format!(
+                "não foi possível publicar o arquivo de {label} '{}': {e}",
+                target.display()
+            ))),
+        }
+    }
+}
+
+fn sync_parent_dir(path: &Path) -> Result<(), VerifyError> {
+    #[cfg(unix)]
+    {
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let dir = fs::File::open(parent).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível abrir o diretório pai '{}' para sincronização: {e}",
+                parent.display()
+            ))
+        })?;
+        dir.sync_all().map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível sincronizar o diretório pai '{}': {e}",
+                parent.display()
+            ))
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }
 
 impl OvbSigner for LocalMlDsa65Signer {

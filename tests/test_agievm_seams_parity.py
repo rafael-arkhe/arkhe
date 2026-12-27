@@ -1935,7 +1935,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     ag_path.write_text(original_ag, encoding="utf-8")
 
     def test_gas_budget_and_chat_oom_invariants_fail_closed_when_removed(self) -> None:
-        """Falha com rc=1 se `recordGasConsumption`, `executeActionWithGasBudget`, teoremas ou testemunhas de `maxGas`/`!chatOk` forem removidos."""
+        """Falha com rc=1 se `recordGasConsumption`, `executeActionWithGasOutcome`, `executeActionWithGasBudget`, teoremas ou testemunhas de `maxGas`/`!chatOk` forem removidos."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
@@ -1980,10 +1980,34 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
             ag_mutations = (
                 (
-                    "remove_execute_action_with_gas_budget",
-                    "def executeActionWithGasBudget",
-                    "def executeActionWithGasBudgetRemoved",
-                    "executeActionWithGasBudget",
+                    "remove_gas_execution_outcome_struct",
+                    "structure GasExecutionOutcome where",
+                    "structure GasExecutionOutcomeRemoved where",
+                    "GasExecutionOutcome",
+                ),
+                (
+                    "remove_gas_recorded_field",
+                    "  gasRecorded : Nat\n",
+                    "",
+                    "gasRecorded",
+                ),
+                (
+                    "remove_execute_action_with_gas_outcome",
+                    "def executeActionWithGasOutcome",
+                    "def executeActionWithGasOutcomeRemoved",
+                    "executeActionWithGasOutcome",
+                ),
+                (
+                    "remove_max_gas_unset_reason_from_exec",
+                    "      reasonCode := .REJECTED_MAX_GAS_UNSET\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_MAX_GAS_UNSET",
+                ),
+                (
+                    "remove_gas_limit_exceeded_reason_from_exec",
+                    "      reasonCode := .REJECTED_GAS_LIMIT_EXCEEDED\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
                 ),
                 (
                     "remove_max_gas_unset_theorem",
@@ -1992,7 +2016,33 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "max_gas_unset_blocks_chat_and_restores_nonce",
                 ),
                 (
-                    "remove_chat_oom_theorem",
+                    "remove_chat_oom_consumes_theorem",
+                    "theorem chat_oom_consumes_nonce_and_records_gas",
+                    "theorem chat_oom_consumes_nonce_and_records_gas_removed",
+                    "chat_oom_consumes_nonce_and_records_gas",
+                ),
+                (
+                    "remove_gas_oom_negative_witness",
+                    "    r.approved = false ∧ r.reasonCode = .REJECTED_GAS_LIMIT_EXCEEDED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "    r.approved = true ∧ r.reasonCode = .APPROVED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
+                ),
+                (
+                    "remove_execute_action_with_gas_budget",
+                    "def executeActionWithGasBudget",
+                    "def executeActionWithGasBudgetRemoved",
+                    "executeActionWithGasBudget",
+                ),
+                (
+                    "remove_max_gas_budget_unset_theorem",
+                    "theorem max_gas_budget_unset_blocks_chat_and_restores_nonce",
+                    "theorem max_gas_budget_unset_blocks_chat_and_restores_nonce_removed",
+                    "max_gas_budget_unset_blocks_chat_and_restores_nonce",
+                ),
+                (
+                    "remove_chat_oom_records_theorem",
                     "theorem chat_oom_records_gas_and_consumes_nonce",
                     "theorem chat_oom_records_gas_and_consumes_nonce_removed",
                     "chat_oom_records_gas_and_consumes_nonce",
@@ -2003,13 +2053,14 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     mutated = original_ag.replace(target, replacement, 1)
                     self.assertNotEqual(mutated, original_ag)
                     ag_path.write_text(mutated, encoding="utf-8")
+
                     proc = _run_parity(manifest, seams_dir, root_module)
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(expected_err, proc.stderr)
                     ag_path.write_text(original_ag, encoding="utf-8")
 
             # Remover testemunhas negativas/positivas (`example ... := by decide`) deve falhar com rc=1.
-            gas_witness_marker = "-- Testemunha negativa GAS-1a:"
+            gas_witness_marker = "-- Testemunha negativa GAS-BUDGET-1a:"
             self.assertIn(gas_witness_marker, original_ag)
             prefix, witnesses_section = original_ag.split(gas_witness_marker, 1)
             for code in ("REJECTED_MAX_GAS_UNSET", "REJECTED_GAS_LIMIT_EXCEEDED"):

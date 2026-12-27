@@ -2,8 +2,9 @@
 """Documentation hygiene guard for onboarding guides.
 
 Verifica links Markdown relativos e caminhos locais entre crases (`path/to/file`)
-nos documentos de onboarding (por padrão: README.md, docs/INDEX.md e
-arkhe-ui/README.md) contra a árvore do repositório.
+nos documentos de onboarding (por padrão: README.md, docs/INDEX.md,
+arkhe-ui/README.md, docs/specs/*.md, ADRs PQC e docs/orbe/**/*.md) contra a árvore
+do repositório, além de validar referências `tools/scripts/<arquivo>.py` no README.md.
 
 Usa apenas a biblioteca padrão do Python (sem dependências externas e sem
 requisições HTTP em rede).
@@ -32,7 +33,9 @@ PQC_ADR_DOCS = (
     "safe-core-monorepo/docs/decisions/ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md",
 )
 
-DEFAULT_DOCS = (
+ORBE_DOCS_DIR = "docs/orbe"
+
+STATIC_DEFAULT_DOCS = (
     "README.md",
     "docs/INDEX.md",
     "arkhe-ui/README.md",
@@ -46,6 +49,30 @@ DEFAULT_DOCS = (
     "docs/specs/arkhe-verify-wasm-zk-identity.md",
     *PQC_ADR_DOCS,
 )
+
+
+def discover_orbe_docs(root: Path = ROOT) -> tuple[str, ...]:
+    """Discover all Markdown files under `docs/orbe/` in deterministic POSIX order."""
+    orbe_dir = root / ORBE_DOCS_DIR
+    if not orbe_dir.is_dir():
+        return ()
+    return tuple(
+        sorted(
+            path.relative_to(root).as_posix() for path in orbe_dir.rglob("*.md") if path.is_file()
+        )
+    )
+
+
+def discover_default_docs(root: Path = ROOT) -> tuple[str, ...]:
+    """Return canonical default documentation files, including `docs/orbe/**/*.md`."""
+    docs = list(STATIC_DEFAULT_DOCS)
+    for doc_rel in discover_orbe_docs(root):
+        if doc_rel not in docs:
+            docs.append(doc_rel)
+    return tuple(docs)
+
+
+DEFAULT_DOCS = discover_default_docs(ROOT)
 
 # Saídas de build não rastreadas pelo git que podem ser citadas legitimamente
 # nos guias de desenvolvimento (ex.: dist/, dist-app/, pkg-web/, storybook-static/).
@@ -119,6 +146,9 @@ CARGO_CMD_RE = re.compile(
 )
 CARGO_PKG_FLAG_RE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9._<>/${}-]+)")
 CARGO_BIN_FLAG_RE = re.compile(r"(?:^|\s)--bin(?:\s+|=)([A-Za-z0-9._<>/${}-]+)")
+TOOLS_SCRIPT_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])(?:\./)?(tools/scripts/[A-Za-z0-9_.-]+\.py)\b"
+)
 
 # External / non-repo CLI tools legitimately referenced in onboarding docs.
 ALLOWED_EXTERNAL_CLI_BINARIES = frozenset(
@@ -467,6 +497,18 @@ def check_document(
                     ):
                         errors.append((lineno, "missing-cli-binary", cli_name))
 
+    # 4. In README.md, verify that every `tools/scripts/<file>.py` reference exists on disk
+    if doc_rel == "README.md":
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for script_match in TOOLS_SCRIPT_REF_RE.finditer(line):
+                script_rel = script_match.group(1)
+                if not (root / script_rel).is_file():
+                    if not any(
+                        err_line == lineno and err_target == script_rel
+                        for err_line, _, err_target in errors
+                    ):
+                        errors.append((lineno, "missing-tools-script", script_rel))
+
     return errors
 
 
@@ -579,16 +621,17 @@ def main() -> int:
     parser.add_argument(
         "--files",
         nargs="+",
-        default=list(DEFAULT_DOCS),
+        default=None,
         help="Repository-relative Markdown files to validate.",
     )
     parsed = parser.parse_args()
+    files = list(parsed.files) if parsed.files is not None else list(discover_default_docs(ROOT))
 
     repo_tree = build_repo_tree(ROOT)
     cargo_packages, cargo_binaries = discover_cargo_manifests(ROOT)
     total_errors = 0
 
-    for doc_rel in parsed.files:
+    for doc_rel in files:
         doc_errors = check_document(doc_rel, ROOT, repo_tree, cargo_binaries, cargo_packages)
         for lineno, kind, target in doc_errors:
             total_errors += 1
@@ -597,7 +640,7 @@ def main() -> int:
                 f"in {doc_rel}:{lineno}"
             )
 
-    if any(doc_rel in PQC_ADR_DOCS for doc_rel in parsed.files):
+    if any(doc_rel in PQC_ADR_DOCS for doc_rel in files):
         for doc_rel, lineno, kind, detail in check_pqc_adr_sync(ROOT):
             total_errors += 1
             print(f"::error file={doc_rel},line={lineno}::{kind}: {detail}")
@@ -605,11 +648,11 @@ def main() -> int:
     if total_errors > 0:
         print(
             f"docs-hygiene FAILED: {total_errors} broken local reference(s) or drift error(s) "
-            f"across {len(parsed.files)} file(s)."
+            f"across {len(files)} file(s)."
         )
         return 1
 
-    print(f"ok: docs-hygiene passed ({len(parsed.files)} file(s) checked, 0 broken paths).")
+    print(f"ok: docs-hygiene passed ({len(files)} file(s) checked, 0 broken paths).")
     return 0
 
 
