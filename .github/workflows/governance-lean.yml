@@ -158,13 +158,21 @@ jobs:
             -p arkhe-likelihood-kernel \
             -p arkhe-thermodynamics-kernel
 
+      - name: Checkout arkhe-validators
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          sparse-checkout: python/arkhe-validators
+          path: .arkhe-validators
+          persist-credentials: false
+
       - name: Run Python ctypes validator selftests, parity suite, and integration tests
         env:
-          PYTHONPATH: tools/governance_py
+          PYTHONPATH: .arkhe-validators/python/arkhe-validators/src:tools/governance_py
         run: |
           set -euo pipefail
           python3 tools/governance_py/toon_ledger.py
-          python3 tools/governance_py/likelihood_analysis.py
+          python3 -m arkhe_validators.likelihood_analysis
           python3 tools/governance_py/cluster_client.py
           python3 tools/governance_py/thermodynamics_simulator.py
           python3 -m unittest discover -s tests -p test_governance_validators.py -v

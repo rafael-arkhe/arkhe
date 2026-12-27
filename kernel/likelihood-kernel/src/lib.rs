@@ -88,7 +88,7 @@ impl Xorshift64Star {
 
     #[inline]
     pub fn unit(&mut self) -> f64 {
-        ((self.next_u64() & 0xFFFF_FFFF_FFFF_u64) as f64) / 9_007_199_254_740_992.0
+        ((self.next_u64() >> 11) as f64) / 9_007_199_254_740_992.0
     }
 
     #[inline]
@@ -113,12 +113,11 @@ pub fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
 }
 
 pub fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
-    let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
-    let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     if s1 < 0.0 {
         s1 = 0.0;
     }
-    let _ = s1;
+    let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
+    let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
     let z = (log_s2 - mean) / (sigma + 1e-12);
     libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
 }
@@ -161,50 +160,62 @@ fn chi2_pvalue_1dof(ts: f64) -> f64 {
 }
 
 pub fn norm_ppf(p: f64) -> f64 {
-    if p <= 0.0 {
-        return 8.0;
+    if p.is_nan() {
+        return f64::NAN;
     }
-    if p >= 1.0 {
+    if p <= 0.0 {
         return -8.0;
     }
-    const A: [f64; 4] = [
-        2.50662823884,
-        -18.61500062529,
-        41.39119773534,
-        -25.44106049637,
+    if p >= 1.0 {
+        return 8.0;
+    }
+    const A: [f64; 6] = [
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
+        1.383_577_518_672_69e2,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239e0,
     ];
-    const B: [f64; 4] = [
-        -8.47351093090,
-        23.08336743743,
-        -21.06224101826,
-        3.13082909833,
+    const B: [f64; 5] = [
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
     ];
-    const C: [f64; 4] = [
-        0.3374754822726147,
-        0.9761690190917186,
-        0.1607979714918209,
-        0.0276438810333863,
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838e0,
+        -2.549_732_539_343_734e0,
+        4.374_664_141_464_968e0,
+        2.938_163_982_698_783e0,
     ];
     const D: [f64; 4] = [
-        0.0032915721918257,
-        0.0002198789931803,
-        0.0000199943176875,
-        0.0000002752296141,
+        7.784_695_709_041_462e-3,
+        3.224_671_290_700_398e-1,
+        2.445_134_137_142_996e0,
+        3.754_408_661_907_416e0,
     ];
-    let q = p - 0.5;
-    if q.abs() < 0.42 {
+    const P_LOW: f64 = 0.02425;
+    const P_HIGH: f64 = 1.0 - P_LOW;
+
+    let z = if p < P_LOW {
+        let q = libm::sqrt(-2.0 * libm::log(p));
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    } else if p <= P_HIGH {
+        let q = p - 0.5;
         let r = q * q;
-        return q * (((A[3] * r + A[2]) * r + A[1]) * r + A[0])
-            / ((((B[3] * r + B[2]) * r + B[1]) * r + B[0]) * r + 1.0);
-    }
-    let mut rv = if p > 0.5 { 1.0 - p } else { p };
-    if rv < 1e-300 {
-        return if p > 0.5 { 8.0 } else { -8.0 };
-    }
-    rv = libm::sqrt(-2.0 * libm::log(rv));
-    let z = (((C[3] * rv + C[2]) * rv + C[1]) * rv + C[0])
-        / ((((D[3] * rv + D[2]) * rv + D[1]) * rv + D[0]) * rv + 1.0);
-    if p > 0.5 { z } else { -z }
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        let q = libm::sqrt(-2.0 * libm::log(1.0 - p));
+        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    };
+    z.clamp(-8.0, 8.0)
 }
 
 fn look_elsewhere_toy(
@@ -221,8 +232,13 @@ fn look_elsewhere_toy(
 
     for _ in 0..toys {
         for i in 0..n {
+            let s1 = if events[i].s1c < 0.0 {
+                0.0
+            } else {
+                events[i].s1c
+            };
             let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
-            let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * events[i].s1c - 0.1 * (1.0 - phi_c);
+            let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
             toy[i] = LikelihoodEvent {
                 s1c: events[i].s1c,
                 log10_s2c: mean + sigma * rng.gauss(),
@@ -453,7 +469,7 @@ mod tests {
         }
 
         for &p in &[1e-6, 0.01, 0.05, 0.08, 0.25] {
-            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-12);
+            assert!((norm_ppf(1.0 - p) + norm_ppf(p)).abs() < 1e-10);
         }
     }
 
