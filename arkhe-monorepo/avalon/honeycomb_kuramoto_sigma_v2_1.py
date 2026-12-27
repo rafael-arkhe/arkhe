@@ -217,40 +217,57 @@ def compute_tut_for_honeycomb(
 def test_i6_equilibrium_entropy() -> bool:
     """
     INV-SIGMA-01 / I6 Sanity Test:
-    For J=0, omega=0, the system is in equilibrium. The drift F=0, therefore
-    the medium entropy production must be approximately zero.
+    For coupled thermal equilibrium (J=1.0, omega=0.0), detailed balance holds
+    and the stationary mean medium entropy production <Sigma_m>_eq must be
+    approximately zero independent of temperature T.
 
-    The old (buggy) formula would give Sigma ~ N * t / dt (thousands).
+    A wrong Ito-Stratonovich conversion introduces a spurious drift proportional
+    to <div*F> * t_max (hundreds of units for J=1.0) that grows as T decreases.
     """
     G = build_honeycomb(radius=2)
     N = G.number_of_nodes()
-    model = HoneycombKuramotoSigma(
-        graph=G,
-        J=0.0,  # No coupling -> equilibrium
-        temperature=1.0,
-        omega_std=0.0,  # No frequency disorder -> equilibrium
-        seed=42,
-    )
-
-    # Run single trajectory
-    theta0 = np.zeros(N)
-    result = model.run_trajectory(theta0, t_max=10.0, dt=0.05)
+    temperatures = (1.0, 0.5)
+    n_traj = 20
+    burn_in_t = 3.0
+    t_max = 4.0
+    dt = 0.005
+    tolerance = 5.0
 
     print("=" * 60)
-    print("I6 SANITY TEST: Equilibrium Entropy Production")
+    print("I6 SANITY TEST: Coupled Equilibrium Entropy Production")
     print("=" * 60)
     print(f"Nodes (N):        {N}")
-    print(f"Steps:            {int(10.0 / 0.05)}")
-    print("J:                0.0 (equilibrium)")
+    print(f"Steps per traj:   {int(t_max / dt)} (dt={dt})")
+    print("J:                1.0 (coupled equilibrium)")
     print("omega_std:        0.0 (equilibrium)")
-    print(f"Sigma computed:   {result.Sigma:.6f}")
-    print("Expected:         ~ 0 (equilibrium)")
 
-    if abs(result.Sigma) < 1.0:
-        print("I6 TEST PASSED - Equilibrium yields Sigma ~ 0")
+    all_passed = True
+    for temp in temperatures:
+        model = HoneycombKuramotoSigma(
+            graph=G,
+            J=1.0,
+            temperature=temp,
+            omega_std=0.0,
+            seed=42,
+        )
+        sigmas = []
+        for _ in range(n_traj):
+            burn_in = model.run_trajectory(np.zeros(N), t_max=burn_in_t, dt=dt)
+            result = model.run_trajectory(burn_in.theta_final, t_max=t_max, dt=dt)
+            sigmas.append(result.Sigma)
+
+        mean_sigma = float(np.mean(sigmas))
+        print(
+            f"T={temp:<4.1f} -> <Sigma>_eq = {mean_sigma:+.6f} (expected ~ 0, |mean| < {tolerance})"
+        )
+        if abs(mean_sigma) >= tolerance:
+            all_passed = False
+
+    if all_passed:
+        print("I6 TEST PASSED - Coupled equilibrium yields <Sigma>_eq ~ 0 across temperatures")
         return True
     else:
-        print("I6 TEST FAILED - Equilibrium yields large Sigma (bug detected)")
+        print("I6 TEST FAILED - Coupled equilibrium yields large <Sigma>_eq (bug detected)")
         return False
 
 

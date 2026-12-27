@@ -16,6 +16,12 @@ from avalon_stochastic_tut_v2_1 import (  # noqa: E402
     SimulationConfig,
     build_honeycomb,
 )
+from honeycomb_kuramoto_sigma_v2_1 import (  # noqa: E402
+    HoneycombKuramotoSigma,
+)
+from honeycomb_kuramoto_sigma_v2_1 import (  # noqa: E402
+    test_i6_equilibrium_entropy as run_i6_equilibrium_entropy,
+)
 
 
 def test_force_matches_negative_gradient_of_potential() -> None:
@@ -156,3 +162,55 @@ def test_protocol_work_midpoint_pre_wrap_no_branch_cut_jump() -> None:
             f"Salto espúrio de ramo ao cruzar +-pi (omega={omega_val}): "
             f"ΔW obtido={observed_diff:.8f}, esperado={expected_diff:.8f}"
         )
+
+
+def _kuramoto_equilibrium_hamiltonian(
+    adj: np.ndarray, coupling_j: float, theta: np.ndarray
+) -> float:
+    """Hamiltoniano de acoplamento H(theta) = -J Sum_<i,j> cos(theta_j - theta_i) para omega=0."""
+    diff = theta[None, :] - theta[:, None]
+    return -0.5 * coupling_j * float(np.sum(adj * np.cos(diff)))
+
+
+def test_honeycomb_kuramoto_coupled_equilibrium_entropy_zero_across_temperatures() -> None:
+    """Valida <Sigma_m>_eq ~= 0 e identidade de Seifert em equilíbrio acoplado (J=1, omega=0) para T=1.0 e T=0.5."""
+    graph = build_honeycomb(2)
+    n_nodes = graph.number_of_nodes()
+    dt = 0.005
+    burn_in_t = 3.0
+    t_max = 4.0
+    n_traj = 20
+
+    for temperature in (1.0, 0.5):
+        model = HoneycombKuramotoSigma(
+            graph=graph,
+            J=1.0,
+            temperature=temperature,
+            omega_std=0.0,
+            seed=42,
+        )
+        sigmas: list[float] = []
+        seifert_residuals: list[float] = []
+        for _ in range(n_traj):
+            burn_in = model.run_trajectory(np.zeros(n_nodes), t_max=burn_in_t, dt=dt)
+            h_start = _kuramoto_equilibrium_hamiltonian(model.adj, model.J, burn_in.theta_final)
+            result = model.run_trajectory(burn_in.theta_final, t_max=t_max, dt=dt)
+            h_end = _kuramoto_equilibrium_hamiltonian(model.adj, model.J, result.theta_final)
+            sigmas.append(float(result.Sigma))
+            seifert_residuals.append(float(result.Sigma) + (h_end - h_start) / temperature)
+
+        mean_sigma = float(np.mean(sigmas))
+        mean_residual = float(np.mean(seifert_residuals))
+        assert abs(mean_sigma) < 5.0, (
+            f"Entropia de meio espúria em equilíbrio acoplado (J=1.0, omega=0, T={temperature}): "
+            f"<Sigma_m>_eq={mean_sigma:.3f} (esperado ~0)"
+        )
+        assert abs(mean_residual) < 5.0, (
+            f"Violação da identidade de Seifert Sigma_m + ΔH/T ~= 0 (T={temperature}): "
+            f"resíduo médio={mean_residual:.3f}"
+        )
+
+
+def test_honeycomb_kuramoto_i6_sanity_test_coupled_equilibrium() -> None:
+    """Garante que o teste de sanidade I6 embutido valida equilíbrio acoplado e aprova após correção."""
+    assert run_i6_equilibrium_entropy() is True
