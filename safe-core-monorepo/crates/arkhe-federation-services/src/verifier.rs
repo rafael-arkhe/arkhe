@@ -705,6 +705,7 @@ pub struct FormalVerificationGrpcService {
     backend: LeanVerifierBackend,
     node_id: String,
     local_clock: Mutex<LogicalClock>,
+    /// Rodadas preparadas aguardando confirmação *one-shot* em `commit_verdict`.
     prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
@@ -1065,6 +1066,14 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         }))
     }
 
+    /// Confirma o veredito formal de uma rodada preparada mediante `CommitCertificate` válido.
+    ///
+    /// # Contrato *one-shot* (anti-replay)
+    /// Após validar criptograficamente o `CommitCertificate` (identidade mTLS, versão de
+    /// protocolo, quórum confiável, assinaturas Ed25519 e `WorkloadIdentityBinding`), a entrada
+    /// correspondente em `prepared_rounds` para `(round, intent_digest, proposal_digest)` deve
+    /// ser consumida uma única vez (*one-shot*). Qualquer reenvio (*replay*) subsequente do
+    /// mesmo `CommitCertificate` deve falhar fechado com `tonic::Code::FailedPrecondition`.
     async fn commit_verdict(
         &self,
         request: Request<CommitVerdictRequest>,
