@@ -94,7 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.allowed_peers.clone(),
         client,
     )?
-    .with_trusted_workloads(trusted_workloads)
+    .try_with_trusted_workloads(trusted_workloads)?
     .with_runtime_adapter(runtime_adapter)
     .with_quarantine_state(quarantine_state);
 
