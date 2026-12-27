@@ -1507,6 +1507,52 @@ EPISTEMIC_REPORT_PATH_TOKEN_RE = re.compile(
     r"(?:[/_.-]|$)",
     re.IGNORECASE,
 )
+EPISTEMIC_TAU_TAXONOMY_RULE = "epistemic-tau-taxonomy"
+EPISTEMIC_TAU_SOURCE_EXTENSIONS: frozenset[str] = frozenset({".ts", ".tsx", ".js", ".mjs"})
+EPISTEMIC_TAU_EN_FILENAMES: frozenset[str] = frozenset(
+    {
+        "en.ts",
+        "en.tsx",
+        "en.js",
+        "en.mjs",
+        "en-us.ts",
+        "en_us.ts",
+        "en-us.tsx",
+        "en_us.tsx",
+        "en-us.js",
+        "en_us.js",
+        "en-us.mjs",
+        "en_us.mjs",
+    }
+)
+EPISTEMIC_TAU_JSON_KEYS: frozenset[str] = frozenset(
+    {"tau", "taulabel", "tau_label", "canonical_tau_label"}
+)
+TAU_ARRAY_DECL_RE = re.compile(
+    r"\b(?:export\s+)?const\s+"
+    r"(?P<name>(?:[A-Z0-9_]*_)?TAU(?:_(?:STATES|LABELS)(?:_[A-Z0-9_]+)?)?)"
+    r"(?:\s*:\s*[^=]+?)?\s*=\s*"
+    r"(?:Object\.freeze\s*\(\s*)?\[(?P<body>[^\]]*)\]",
+    re.DOTALL,
+)
+TAU_OBJECT_CONST_DECL_RE = re.compile(
+    r"\b(?:export\s+)?const\s+"
+    r"(?P<name>(?:[A-Z0-9_]*_)?TAU_LABELS(?:_[A-Z0-9_]+)?)"
+    r"(?:\s*:\s*[^=]+?)?\s*=\s*"
+    r"(?:Object\.freeze\s*\(\s*)?\{(?P<body>[^{}]*)\}",
+    re.DOTALL,
+)
+TAU_OBJECT_PROP_DECL_RE = re.compile(
+    r"\b(?P<name>acalTau|tau)\s*:\s*(?:Object\.freeze\s*\(\s*)?\{(?P<body>[^{}]*)\}",
+    re.DOTALL,
+)
+JS_STRING_LITERAL_RE = re.compile(
+    r"""(?P<quote>['"])(?P<value>(?:\\.|(?!(?P=quote))[^\\\n])*)(?P=quote)"""
+)
+JS_OBJECT_STRING_PAIR_RE = re.compile(
+    r"""(?:['"](?P<qkey>[^'"]+)['"]|(?P<ikey>[A-Za-zÀ-ÖØ-öø-ÿ_$][\wÀ-ÖØ-öø-ÿ$-]*))"""
+    r"""\s*:\s*(?P<quote>['"])(?P<value>(?:\\.|(?!(?P=quote))[^\\\n])*)(?P=quote)"""
+)
 
 
 def _strip_js_comments_preserving_lines(text: str) -> str:
@@ -1519,6 +1565,139 @@ def _compile_epistemic_term_regex(term: str) -> re.Pattern[str]:
     prefix = r"(?<!\w)" if term and term[0].isalnum() else ""
     suffix = r"(?!\w)" if term and term[-1].isalnum() else ""
     return re.compile(f"{prefix}{re.escape(term)}{suffix}", re.IGNORECASE)
+
+
+def _is_epistemic_tau_source_target(fpath: Path, rel: str) -> bool:
+    """Identifica módulos JS/TS de produção elegíveis para auditoria de taxonomia τ."""
+    suffix = fpath.suffix.lower()
+    if suffix not in EPISTEMIC_TAU_SOURCE_EXTENSIONS:
+        return False
+    name_lower = fpath.name.lower()
+    if any(name_lower.endswith(s) for s in MINIFIED_JS_SUFFIXES):
+        return False
+    if rel.startswith("docs/en/"):
+        return False
+    if name_lower in EPISTEMIC_TAU_EN_FILENAMES or name_lower.endswith(
+        (".en.ts", ".en.tsx", ".en.js", ".en.mjs")
+    ):
+        return False
+    if PT_PT_LOCALE_FILE_RE.match(fpath.name):
+        return False
+    parts = [part.lower() for part in rel.split("/")[:-1]]
+    if any(part in LOCALE_FORMAT_TEST_DIRS for part in parts):
+        return False
+    return True
+
+
+def build_epistemic_tau_taxonomy_finding(
+    rel: str,
+    line: int,
+    symbol: str,
+    label: str,
+    canonical_labels: list[str] | tuple[str, ...],
+) -> Finding:
+    """Constrói o finding canônico da regra `epistemic-tau-taxonomy`."""
+    expected = ", ".join(canonical_labels)
+    return Finding(
+        rule=EPISTEMIC_TAU_TAXONOMY_RULE,
+        file=rel,
+        line=line,
+        message=(
+            f'Rótulo τ não canônico "{label}" em "{symbol}" '
+            "(regra ACAL epistemicClarity.canonicalTauLabels); "
+            f"use exclusivamente um dos rótulos canônicos: {expected}."
+        ),
+        fingerprint=f"{EPISTEMIC_TAU_TAXONOMY_RULE}:{rel}:{symbol}:{label.casefold()}",
+    )
+
+
+def check_epistemic_tau_taxonomy_in_text(
+    rel: str,
+    raw: str,
+    suffix: str,
+    canonical_labels: list[str],
+    canonical_set: set[str],
+) -> tuple[list[Finding], bool]:
+    """Audita rótulos τ declarados em JSON ou JS/TS contra `canonicalTauLabels`."""
+    findings: list[Finding] = []
+    if not canonical_labels:
+        return findings, False
+
+    if suffix == ".json":
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return findings, False
+        json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
+        found_decl = False
+        for key, raw_key, value in sorted(json_entries, key=lambda item: item[0]):
+            if raw_key.strip().lower() not in EPISTEMIC_TAU_JSON_KEYS:
+                continue
+            label = value.strip()
+            if not label:
+                continue
+            found_decl = True
+            if label not in canonical_set:
+                line_no = _find_json_key_line(raw, raw_key) if raw_key else 1
+                findings.append(
+                    build_epistemic_tau_taxonomy_finding(
+                        rel=rel,
+                        line=line_no,
+                        symbol=key,
+                        label=label,
+                        canonical_labels=canonical_labels,
+                    )
+                )
+        return findings, found_decl
+
+    if suffix not in EPISTEMIC_TAU_SOURCE_EXTENSIONS:
+        return findings, False
+
+    sanitized = _strip_js_comments_preserving_lines(raw)
+    found_decl = False
+
+    for match in TAU_ARRAY_DECL_RE.finditer(sanitized):
+        found_decl = True
+        symbol = match.group("name")
+        body = match.group("body")
+        body_offset = match.start("body")
+        for item_match in JS_STRING_LITERAL_RE.finditer(body):
+            label = item_match.group("value").strip()
+            if not label or label in canonical_set:
+                continue
+            line_no = sanitized[: body_offset + item_match.start("value")].count("\n") + 1
+            findings.append(
+                build_epistemic_tau_taxonomy_finding(
+                    rel=rel,
+                    line=line_no,
+                    symbol=symbol,
+                    label=label,
+                    canonical_labels=canonical_labels,
+                )
+            )
+
+    for pattern in (TAU_OBJECT_CONST_DECL_RE, TAU_OBJECT_PROP_DECL_RE):
+        for match in pattern.finditer(sanitized):
+            symbol = match.group("name")
+            body = match.group("body")
+            body_offset = match.start("body")
+            for pair_match in JS_OBJECT_STRING_PAIR_RE.finditer(body):
+                found_decl = True
+                label = pair_match.group("value").strip()
+                if not label or label in canonical_set:
+                    continue
+                line_no = sanitized[: body_offset + pair_match.start("value")].count("\n") + 1
+                findings.append(
+                    build_epistemic_tau_taxonomy_finding(
+                        rel=rel,
+                        line=line_no,
+                        symbol=symbol,
+                        label=label,
+                        canonical_labels=canonical_labels,
+                    )
+                )
+
+    return findings, found_decl
 
 
 def _is_epistemic_report_target(fpath: Path, rel: str) -> bool:
@@ -1585,9 +1764,15 @@ def check_epistemic_clarity(
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
-    """Bloqueia linguagem antropomórfica enganosa em catálogos, UI pt-BR e relatórios OOD/avaliação."""
+    """Bloqueia linguagem antropomórfica enganosa e rótulos τ fora de canonicalTauLabels."""
     epistemic_cfg = glossary.get("epistemicClarity") or {}
     forbidden_terms: list[str] = list(epistemic_cfg.get("forbiddenAnthropomorphicUiTerms") or [])
+    canonical_tau_labels: list[str] = [
+        str(label).strip()
+        for label in (epistemic_cfg.get("canonicalTauLabels") or [])
+        if str(label).strip()
+    ]
+    canonical_tau_set: set[str] = set(canonical_tau_labels)
     glossary_files = (
         HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
         if config is not None
@@ -1603,13 +1788,15 @@ def check_epistemic_clarity(
 
     findings: list[Finding] = []
     scanned = 0
+    tau_taxonomy_violations = 0
     files_with_violations: set[str] = set()
 
-    if not compiled_terms:
+    if not compiled_terms and not canonical_tau_labels:
         return findings, {
             "scannedFiles": 0,
             "filesWithViolations": 0,
             "totalViolations": 0,
+            "tauTaxonomyViolations": 0,
         }
 
     for fpath in files:
@@ -1622,15 +1809,37 @@ def check_epistemic_clarity(
             continue
         if _is_valid_parallel_pt_pt_catalog(fpath, rel, repo_root, parallel_pt_pt_catalogs):
             continue
-        if not _is_epistemic_clarity_target(fpath, rel):
+        is_clarity_target = _is_epistemic_clarity_target(fpath, rel)
+        is_tau_source_target = bool(canonical_tau_labels) and _is_epistemic_tau_source_target(
+            fpath, rel
+        )
+        if not is_clarity_target and not is_tau_source_target:
             continue
 
         raw = _read_text_safe(fpath)
         if raw is None:
             continue
 
-        scanned += 1
         suffix = fpath.suffix.lower()
+        has_tau_decl = False
+        if canonical_tau_labels and (is_tau_source_target or suffix == ".json"):
+            tau_findings, has_tau_decl = check_epistemic_tau_taxonomy_in_text(
+                rel=rel,
+                raw=raw,
+                suffix=suffix,
+                canonical_labels=canonical_tau_labels,
+                canonical_set=canonical_tau_set,
+            )
+            if tau_findings:
+                files_with_violations.add(rel)
+                findings.extend(tau_findings)
+                tau_taxonomy_violations += len(tau_findings)
+
+        if is_clarity_target or has_tau_decl:
+            scanned += 1
+
+        if not is_clarity_target or not compiled_terms:
+            continue
 
         if suffix == ".json":
             try:
@@ -1692,6 +1901,7 @@ def check_epistemic_clarity(
         "scannedFiles": scanned,
         "filesWithViolations": len(files_with_violations),
         "totalViolations": len(findings),
+        "tauTaxonomyViolations": tau_taxonomy_violations,
     }
     return findings, metrics
 
