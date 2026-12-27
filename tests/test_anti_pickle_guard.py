@@ -93,6 +93,36 @@ def test_assert_not_pickle_artifact_covers_extensions_and_protocols_0_to_5() -> 
     assert_not_pickle_artifact("model.safetensors", st_bytes)
 
 
+def test_verify_zkagi_imports_with_minimal_torch_stub_without_nn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Contrato de importação: `lib/verify_zkagi.py` deve carregar sem `torch.nn` em hosts CPU."""
+    torch_stub = types.ModuleType("torch")
+    torch_stub.Tensor = _DummyTensor  # type: ignore[attr-defined]
+    torch_stub.load = lambda *_a, **_kw: {}  # type: ignore[attr-defined]
+    assert not hasattr(torch_stub, "nn")
+    assert not hasattr(torch_stub, "device")
+
+    model_stub = types.ModuleType("arkhe_zkagi_model")
+    model_stub.ZkAGI = object  # type: ignore[attr-defined]
+    model_stub.ZkAGIConfig = object  # type: ignore[attr-defined]
+    model_stub.create_validation_model = lambda: None  # type: ignore[attr-defined]
+    model_stub.create_zkagi = lambda _cfg=None: None  # type: ignore[attr-defined]
+
+    module_name = "_verify_zkagi_stub_contract"
+    monkeypatch.setitem(sys.modules, "torch", torch_stub)
+    monkeypatch.setitem(sys.modules, "arkhe_zkagi_model", model_stub)
+
+    spec = importlib.util.spec_from_file_location(module_name, _LIB_DIR / "verify_zkagi.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    spec.loader.exec_module(module)
+
+    assert callable(module._load_checkpoint_state)
+    assert callable(module._resolve_model_device)
+
+
 def test_model_loaders_reject_pickle_extension_and_disguised_magic_bytes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
