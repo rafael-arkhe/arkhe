@@ -3,10 +3,6 @@
   "glossaryVersion": "1.0.0",
   "entries": [
     "docs-language:AGENTS.md",
-    "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_LABELS_PT_BR:hold",
-    "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_LABELS_PT_BR:indeterminate",
-    "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_LABELS_PT_BR:não demonstrado",
-    "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_LABELS_PT_BR:verificado",
     "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_STATES:hold",
     "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_STATES:indeterminate",
     "epistemic-tau-taxonomy:arkhe-ui/src/cockpit/epistemic-tau.ts:EPISTEMIC_TAU_STATES:nao_demonstrado",

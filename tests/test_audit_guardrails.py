@@ -387,5 +387,103 @@ def test_model_artifact_scanner_blocks_malicious_pickle_opcodes_and_corrupt_safe
     assert ci_supply_chain_guard.scan_safetensors_bytes(mismatch_st).safe is False
 
 
+class TestAuditGuardrailsPrTemplateParity(unittest.TestCase):
+    """Testes consumidores fail-closed para paridade de .github/PULL_REQUEST_TEMPLATE.md."""
+
+    def _write(self, root: Path, rel: str, content: str) -> None:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    def _canonical_template(self) -> str:
+        repo_root = Path(__file__).resolve().parents[1]
+        return (repo_root / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+
+    def test_fails_closed_when_consumer_repo_omits_pr_template(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_path = root / "report.json"
+
+            rc = audit_guardrails.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-toml",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                    "--validate-pr-template",
+                    "true",
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "fail")
+            self.assertTrue(report["checks"]["validate_pr_template"])
+            self.assertEqual(report["finding_count"], 1)
+            self.assertEqual(report["findings"][0]["category"], "pr-template")
+            self.assertEqual(report["findings"][0]["file"], ".github/PULL_REQUEST_TEMPLATE.md")
+
+    def test_fails_closed_when_consumer_repo_omits_reversibility_and_antibias_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                ".github/PULL_REQUEST_TEMPLATE.md",
+                "## Resumo\n\nDescreva as mudanças.\n\n## Testes\n\n- [ ] Unitários\n",
+            )
+
+            findings = audit_guardrails.validate_pr_template(root)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].category, "pr-template")
+            self.assertIn(audit_guardrails.PR_TEMPLATE_DECISION_BLOCK_START, findings[0].message)
+
+    def test_fails_closed_when_reversibility_or_antibias_clauses_are_removed_from_block(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                ".github/PULL_REQUEST_TEMPLATE.md",
+                "\n".join(
+                    [
+                        "## Resumo",
+                        "",
+                        audit_guardrails.PR_TEMPLATE_DECISION_BLOCK_START,
+                        "## Bloco Decisório",
+                        "- Raio de impacto (blast radius): módulo X",
+                        audit_guardrails.PR_TEMPLATE_DECISION_BLOCK_END,
+                        "",
+                    ]
+                ),
+            )
+
+            findings = audit_guardrails.validate_pr_template(root)
+            messages = "\n".join(f.message for f in findings)
+            self.assertTrue(all(f.category == "pr-template" for f in findings))
+            self.assertIn("reversibilidade", messages)
+            self.assertIn("anti-viés", messages)
+
+    def test_passes_with_canonical_hub_pr_template_and_real_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root, ".github/PULL_REQUEST_TEMPLATE.md", self._canonical_template())
+            self.assertEqual(audit_guardrails.validate_pr_template(root), [])
+
+        repo_root = Path(__file__).resolve().parents[1]
+        self.assertEqual(audit_guardrails.validate_pr_template(repo_root), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1526,7 +1526,7 @@ EPISTEMIC_TAU_EN_FILENAMES: frozenset[str] = frozenset(
     }
 )
 EPISTEMIC_TAU_JSON_KEYS: frozenset[str] = frozenset(
-    {"tau", "taulabel", "tau_label", "canonical_tau_label"}
+    {"tau", "taulabel", "tau_label", "canonicaltau", "canonical_tau", "canonical_tau_label"}
 )
 TAU_ARRAY_DECL_RE = re.compile(
     r"\b(?:export\s+)?const\s+"
@@ -1537,13 +1537,13 @@ TAU_ARRAY_DECL_RE = re.compile(
 )
 TAU_OBJECT_CONST_DECL_RE = re.compile(
     r"\b(?:export\s+)?const\s+"
-    r"(?P<name>(?:[A-Z0-9_]*_)?TAU_LABELS(?:_[A-Z0-9_]+)?)"
+    r"(?P<name>(?:[A-Z0-9_]*_)?(?:TAU_LABELS(?:_[A-Z0-9_]+)?|CANONICAL_TAU))"
     r"(?:\s*:\s*[^=]+?)?\s*=\s*"
     r"(?:Object\.freeze\s*\(\s*)?\{(?P<body>[^{}]*)\}",
     re.DOTALL,
 )
 TAU_OBJECT_PROP_DECL_RE = re.compile(
-    r"\b(?P<name>acalTau|tau)\s*:\s*(?:Object\.freeze\s*\(\s*)?\{(?P<body>[^{}]*)\}",
+    r"\b(?P<name>acalTau|tauLabels|tau)\s*:\s*(?:Object\.freeze\s*\(\s*)?\{(?P<body>[^{}]*)\}",
     re.DOTALL,
 )
 JS_STRING_LITERAL_RE = re.compile(
@@ -1717,10 +1717,16 @@ def _is_epistemic_report_target(fpath: Path, rel: str) -> bool:
 def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
     if _is_epistemic_report_target(fpath, rel):
         return True
-    if not _is_i18n_file(rel):
-        return False
     suffix = fpath.suffix.lower()
     name_lower = fpath.name.lower()
+    if (
+        suffix in {".ts", ".tsx", ".js", ".mjs"}
+        and "epistemic" in name_lower
+        and "tau" in name_lower
+    ):
+        return True
+    if not _is_i18n_file(rel):
+        return False
     if suffix == ".json":
         if name_lower in EN_CATALOG_NAMES or name_lower.endswith((".en.json", ".en-us.json")):
             return False
@@ -1732,6 +1738,11 @@ def _is_epistemic_clarity_target(fpath: Path, rel: str) -> bool:
     if suffix in {".html", ".htm"}:
         return _is_template_fragment(rel)
     return False
+
+
+INLINE_TAU_LABEL_RE = re.compile(
+    r"τ\s*:\s*([A-ZÀ-Ý]{2,}[A-ZÀ-Ý0-9_-]*(?:\s+[A-ZÀ-Ý]{2,}[A-ZÀ-Ý0-9_-]*)*)"
+)
 
 
 def _iter_json_string_entries(
@@ -1773,6 +1784,7 @@ def check_epistemic_clarity(
         if str(label).strip()
     ]
     canonical_tau_set: set[str] = set(canonical_tau_labels)
+    canonical_tau_display = ", ".join(canonical_tau_labels)
     glossary_files = (
         HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
         if config is not None
@@ -1838,7 +1850,7 @@ def check_epistemic_clarity(
         if is_clarity_target or has_tau_decl:
             scanned += 1
 
-        if not is_clarity_target or not compiled_terms:
+        if not is_clarity_target or (not compiled_terms and not canonical_tau_set):
             continue
 
         if suffix == ".json":
@@ -1868,6 +1880,28 @@ def check_epistemic_clarity(
                                 fingerprint=f"epistemic-clarity:{rel}:{key}:{term.casefold()}",
                             )
                         )
+                if canonical_tau_set:
+                    for tau_match in INLINE_TAU_LABEL_RE.finditer(value):
+                        candidate = tau_match.group(1).strip()
+                        if candidate not in canonical_tau_set:
+                            line_no = _find_json_key_line(raw, raw_key) if raw_key else 1
+                            files_with_violations.add(rel)
+                            findings.append(
+                                Finding(
+                                    rule="epistemic-clarity",
+                                    file=rel,
+                                    line=line_no,
+                                    message=(
+                                        f'Chave "{key}" contém rótulo τ não canônico '
+                                        f'"{candidate}" (regra ACAL epistemicClarity); '
+                                        f"use apenas canonicalTauLabels ({canonical_tau_display})."
+                                    ),
+                                    fingerprint=(
+                                        f"epistemic-clarity:{rel}:non-canonical-tau:"
+                                        f"{key}:{candidate.casefold()}"
+                                    ),
+                                )
+                            )
             continue
 
         if suffix in {".html", ".htm"}:
@@ -1896,6 +1930,33 @@ def check_epistemic_clarity(
                         fingerprint=f"epistemic-clarity:{rel}:{term.casefold()}",
                     )
                 )
+
+        if canonical_tau_set:
+            seen_non_canonical: set[tuple[str, int]] = set()
+            for tau_match in INLINE_TAU_LABEL_RE.finditer(sanitized):
+                candidate = tau_match.group(1).strip()
+                if candidate not in canonical_tau_set:
+                    line_no = sanitized[: tau_match.start()].count("\n") + 1
+                    dedup_key = (candidate.casefold(), line_no)
+                    if dedup_key in seen_non_canonical:
+                        continue
+                    seen_non_canonical.add(dedup_key)
+                    files_with_violations.add(rel)
+                    findings.append(
+                        Finding(
+                            rule="epistemic-clarity",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Rótulo τ não canônico "{candidate}" '
+                                "(regra ACAL epistemicClarity); "
+                                f"use apenas canonicalTauLabels ({canonical_tau_display})."
+                            ),
+                            fingerprint=(
+                                f"epistemic-clarity:{rel}:non-canonical-tau:{candidate.casefold()}"
+                            ),
+                        )
+                    )
 
     metrics: dict[str, Any] = {
         "scannedFiles": scanned,

@@ -19,7 +19,8 @@ const FORBIDDEN_PATTERNS = [
   {
     id: 'waitForTimeout',
     regex: /\bwaitForTimeout\b/,
-    reason: 'evite sleeps fixos (waitForTimeout); aguarde estado observável via waitFor() ou expect()',
+    reason:
+      'evite sleeps fixos (waitForTimeout); aguarde estado observável via waitFor() ou expect()',
   },
   {
     id: 'test.skip(',
@@ -61,7 +62,7 @@ function extractActiveYamlJobBlock(workflowYaml, jobName) {
   const startMatch = workflowYaml.match(new RegExp(`^  ${escaped}:\\s*$`, 'm'));
   if (!startMatch || startMatch.index === undefined) return null;
   const afterStart = workflowYaml.slice(startMatch.index + startMatch[0].length);
-  const nextJobMatch = afterStart.match(/\r?\n  [A-Za-z0-9_-]+:\s*(?:\r?\n|$)/);
+  const nextJobMatch = afterStart.match(/\r?\n {2}[A-Za-z0-9_-]+:\s*(?:\r?\n|$)/);
   const rawBlock =
     nextJobMatch && nextJobMatch.index !== undefined
       ? afterStart.slice(0, nextJobMatch.index)
@@ -72,7 +73,7 @@ function extractActiveYamlJobBlock(workflowYaml, jobName) {
     .join('\n');
 }
 
-export function scanPlaywrightSource(source, fileLabel) {
+function scanPlaywrightSource(source, fileLabel) {
   const violations = [];
   const lines = source.split(/\r?\n/);
   for (let idx = 0; idx < lines.length; idx += 1) {
@@ -94,13 +95,13 @@ export function scanPlaywrightSource(source, fileLabel) {
 
 test('detector de determinismo Playwright falha fechado para todos os padrões proibidos', () => {
   const cleanSource = [
-    "await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });",
+    "await page.goto('http://127.0.0.1:6006/', { waitUntil: 'domcontentloaded' });",
     "await page.getByRole('heading', { level: 1 }).waitFor();",
   ].join('\n');
   assert.deepEqual(scanPlaywrightSource(cleanSource, 'clean.spec.ts'), []);
 
   const badSource = [
-    "await page.goto(`${origin}/`, { waitUntil: 'networkidle' });",
+    "await page.goto('http://127.0.0.1:6006/', { waitUntil: 'networkidle' });",
     'await page.waitForTimeout(250);',
     "test.skip('flaky', async () => {});",
     "test.fixme('pendente', async () => {});",

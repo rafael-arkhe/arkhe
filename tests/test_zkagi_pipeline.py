@@ -24,7 +24,13 @@ from arkhe_zkagi_distill import (
     ZkDistillationEngine,
     export_gguf_proto,
 )
-from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
+from arkhe_zkagi_model import (
+    ZkAGI,
+    ZkAGIConfig,
+    _tensor_digest_bytes,
+    create_validation_model,
+    create_zkagi,
+)
 from verify_zkagi import TensorCommitmentVerifier, verify_model
 
 
@@ -372,6 +378,65 @@ class TestZkMetadata:
         assert any("Pantheon" in f for f in features)
         assert any("PLONK" in f for f in features)
         assert any("Theosis" in f for f in features)
+
+
+def test_zkagi_train_mode_preserves_nonzero_gradients_and_device_safe_hash():
+    """Garante gradientes não nulos em train(), hash seguro por dtype/stride e generate em batch."""
+    config = ZkAGIConfig(
+        dim=64,
+        hidden_dim=128,
+        num_layers=2,
+        num_heads=4,
+        num_kv_heads=2,
+        vocab_size=256,
+        max_seq_len=64,
+        pantheon_dim=12,
+        retrocausal_depth=2,
+        theosis_head=True,
+        dropout=0.0,
+    )
+    model = create_zkagi(config)
+    assert isinstance(model.layers[0].attn_dropout, torch.nn.Dropout)
+
+    model.train()
+    x = torch.randint(0, 256, (2, 8))
+    out = model(x, pantheon_active=True, retrocausal=False)
+    assert isinstance(out["plasma_seed"], int)
+    assert 0 <= out["plasma_seed"] < (2**31 - 1)
+
+    loss = out["logits"].float().pow(2).mean()
+    loss.backward()
+
+    for layer in model.layers:
+        for proj in (
+            layer.attention.q_proj,
+            layer.attention.k_proj,
+            layer.attention.v_proj,
+            layer.attention.o_proj,
+        ):
+            assert proj.weight.grad is not None
+            assert proj.weight.grad.abs().sum().item() > 0.0
+
+    # Digest seguro para bfloat16, não contíguo e com requires_grad=True
+    bf16_non_contig = torch.randn(4, 8, dtype=torch.bfloat16, requires_grad=True).transpose(0, 1)
+    assert not bf16_non_contig.is_contiguous()
+    digest = _tensor_digest_bytes(bf16_non_contig)
+    assert len(digest) == 4 * 8 * 4
+
+    bf16_model = create_zkagi(config).to(dtype=torch.bfloat16)
+    circuit_hash = bf16_model._compute_circuit_hash()
+    assert len(circuit_hash) == 64
+
+    # generate() com batch_size > 1 e theosis abaixo do limiar (sem condição morta self.training)
+    generated = model.generate(
+        x,
+        max_new_tokens=2,
+        temperature=1.0,
+        top_k=10,
+        theosis_threshold=1.1,
+    )
+    assert generated.shape == (2, 10)
+    assert not model.training
 
 
 if __name__ == "__main__":
