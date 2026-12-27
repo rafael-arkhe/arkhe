@@ -15,6 +15,10 @@ on:
         description: "Verificar se os workflows e jobs de CI citados em AGENTS.md existem"
         type: boolean
         default: true
+      validate_pr_template:
+        description: "Validar presença e paridade do bloco decisório (reversibilidade e anti-viés) em .github/PULL_REQUEST_TEMPLATE.md"
+        type: boolean
+        default: true
       validate_toml:
         description: "Validar sintaxe TOML, chaves duplicadas, membros de workspace, dependências de features e marcadores de conflito"
         type: boolean
@@ -35,6 +39,10 @@ on:
         description: "Caminho do arquivo AGENTS.md relativo à raiz do repositório"
         type: string
         default: "AGENTS.md"
+      pr_template_path:
+        description: "Caminho do arquivo .github/PULL_REQUEST_TEMPLATE.md relativo à raiz do repositório"
+        type: string
+        default: ".github/PULL_REQUEST_TEMPLATE.md"
       workflows_dir:
         description: "Diretório de workflows do GitHub Actions relativo à raiz do repositório"
         type: string
@@ -58,7 +66,7 @@ permissions:
 
 jobs:
   guardrail-audit:
-    name: Guardrail Hub Audit (pre-commit · SHA pins · AGENTS.md)
+    name: Guardrail Hub Audit (pre-commit · SHA pins · AGENTS.md · PR template)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,10 +116,12 @@ jobs:
           VALIDATE_PRECOMMIT: ${{ inputs.validate_precommit }}
           ENFORCE_SHA_PINS: ${{ inputs.enforce_sha_pins }}
           VALIDATE_AGENTS_JOBS: ${{ inputs.validate_agents_jobs }}
+          VALIDATE_PR_TEMPLATE: ${{ inputs.validate_pr_template }}
           VALIDATE_TOML: ${{ inputs.validate_toml }}
           VALIDATE_LINT_COVERAGE: ${{ inputs.validate_lint_coverage }}
           PRECOMMIT_CONFIG_PATH: ${{ inputs.precommit_config_path }}
           AGENTS_PATH: ${{ inputs.agents_path }}
+          PR_TEMPLATE_PATH: ${{ inputs.pr_template_path }}
           WORKFLOWS_DIR: ${{ inputs.workflows_dir }}
           REPO_NAME: ${{ github.repository }}
         run: |
@@ -127,10 +137,12 @@ jobs:
             --repository-name "${REPO_NAME}" \
             --precommit-config "${PRECOMMIT_CONFIG_PATH:-.pre-commit-config.yaml}" \
             --agents-path "${AGENTS_PATH:-AGENTS.md}" \
+            --pr-template-path "${PR_TEMPLATE_PATH:-.github/PULL_REQUEST_TEMPLATE.md}" \
             --workflows-dir "${WORKFLOWS_DIR:-.github/workflows}" \
             --validate-precommit "${VALIDATE_PRECOMMIT:-true}" \
             --enforce-sha-pins "${ENFORCE_SHA_PINS:-true}" \
             --validate-agents-jobs "${VALIDATE_AGENTS_JOBS:-true}" \
+            --validate-pr-template "${VALIDATE_PR_TEMPLATE:-true}" \
             --validate-toml "${VALIDATE_TOML:-true}" \
             --validate-ci-parity true \
             --validate-lint-coverage "${VALIDATE_LINT_COVERAGE:-true}" \
