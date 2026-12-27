@@ -15,6 +15,7 @@ Brier Score determinístico: `BS = (1 / N) * Σ (p_i - y_i)^2`.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import re
@@ -32,6 +33,7 @@ MAX_PROBABILITY = 0.99
 MIN_CRITERION_LENGTH = 10
 
 RISK_ID_RE = re.compile(r"^R\d+$")
+ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 SEPARATOR_CELL_RE = re.compile(r"^:?-{3,}:?$")
 PROBABILITY_RE = re.compile(
     r"^\s*(?:p\s*=\s*)?([+-]?\d+(?:[.,]\d+)?)\s*(%?)\s*(?:\(([^()]*)\))?\s*$",
@@ -66,7 +68,7 @@ PLACEHOLDER_CRITERIA: frozenset[str] = frozenset(
 
 @dataclass(frozen=True)
 class RiskEntry:
-    """Entrada validada de risco com probabilidade numérica e estado de resolução."""
+    """Entrada validada de risco com probabilidade numérica, prazo e estado de resolução."""
 
     risk_id: str
     line_number: int
@@ -76,6 +78,7 @@ class RiskEntry:
     resolution_criterion: str
     state: str
     outcome: float | None
+    due_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,12 +93,14 @@ class CalibrationReport:
     brier_score: float | None
     risks: list[RiskEntry]
     errors: list[str]
+    as_of: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o relatório para dicionário compatível com JSON."""
         return {
             "ok": self.ok,
             "path": self.path,
+            "as_of": self.as_of,
             "total_risks": self.total_risks,
             "open_count": self.open_count,
             "resolved_count": self.resolved_count,
@@ -180,6 +185,23 @@ def parse_probability(raw: str) -> tuple[float | None, str | None]:
     return round(value, 6), None
 
 
+def parse_iso_date(raw: str) -> tuple[datetime.date | None, str | None]:
+    """Valida e converte uma data estritamente no formato ISO-8601 `YYYY-MM-DD`."""
+    cleaned = _strip_markdown(raw)
+    if not ISO_DATE_RE.match(cleaned):
+        return (
+            None,
+            f"FAIL_CLOSED: data inválida {cleaned!r} (esperado formato ISO YYYY-MM-DD).",
+        )
+    try:
+        return datetime.date.fromisoformat(cleaned), None
+    except ValueError:
+        return (
+            None,
+            f"FAIL_CLOSED: data calendário inválida {cleaned!r} (esperado formato ISO YYYY-MM-DD).",
+        )
+
+
 def compute_brier_score(risks: list[RiskEntry]) -> float | None:
     """Calcula o Brier Score para os riscos resolvidos (`Ocorreu` ou `Não ocorreu`)."""
     resolved = [risk for risk in risks if risk.outcome is not None]
@@ -223,10 +245,15 @@ def _extract_tables(content: str) -> list[tuple[int, list[str], list[tuple[int, 
     return tables
 
 
-def validate_markdown(content: str, source: str = "<memory>") -> CalibrationReport:
+def validate_markdown(
+    content: str,
+    source: str = "<memory>",
+    as_of: datetime.date | None = None,
+) -> CalibrationReport:
     """Valida o conteúdo Markdown de um registro de riscos em modo fail-closed."""
     errors: list[str] = []
     risks: list[RiskEntry] = []
+    as_of_iso = as_of.isoformat() if as_of is not None else None
 
     tables = _extract_tables(content)
     if not tables:
@@ -236,6 +263,7 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
         return CalibrationReport(
             ok=False,
             path=source,
+            as_of=as_of_iso,
             total_risks=0,
             open_count=0,
             resolved_count=0,
@@ -259,6 +287,7 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
         return CalibrationReport(
             ok=False,
             path=source,
+            as_of=as_of_iso,
             total_risks=0,
             open_count=0,
             resolved_count=0,
@@ -277,6 +306,11 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
     if criterion_col is None:
         criterion_col = header_map.get("resolucao")
     state_col = header_map.get("estado")
+    due_date_col = header_map.get("prazo")
+    if due_date_col is None:
+        due_date_col = header_map.get("due_date")
+    if due_date_col is None:
+        due_date_col = header_map.get("due date")
 
     missing_cols: list[str] = []
     if id_col is None:
@@ -298,6 +332,7 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
         return CalibrationReport(
             ok=False,
             path=source,
+            as_of=as_of_iso,
             total_risks=0,
             open_count=0,
             resolved_count=0,
@@ -368,6 +403,27 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
         else:
             canonical_state, outcome = state_info
 
+        parsed_due_date: datetime.date | None = None
+        due_date_str: str | None = None
+        if due_date_col is not None:
+            raw_due_date = _strip_markdown(cells[due_date_col])
+            parsed_due_date, due_date_err = parse_iso_date(raw_due_date)
+            if due_date_err is not None:
+                errors.append(f"linha {line_no} ({risk_id}): prazo inválido: {due_date_err}")
+            else:
+                due_date_str = raw_due_date
+                if (
+                    as_of is not None
+                    and state_info is not None
+                    and outcome is None
+                    and parsed_due_date is not None
+                    and parsed_due_date < as_of
+                ):
+                    errors.append(
+                        f"FAIL_CLOSED: linha {line_no} ({risk_id}): risco aberto vencido "
+                        f"(Prazo {raw_due_date} < {as_of.isoformat()}) sem desfecho registrado (outcome=null)."
+                    )
+
         if prob_value is not None and state_info is not None and description:
             risks.append(
                 RiskEntry(
@@ -379,6 +435,7 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
                     resolution_criterion=criterion,
                     state=canonical_state,
                     outcome=outcome,
+                    due_date=due_date_str,
                 )
             )
 
@@ -392,6 +449,7 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
     return CalibrationReport(
         ok=len(errors) == 0,
         path=source,
+        as_of=as_of_iso,
         total_risks=len(seen_ids),
         open_count=open_count,
         resolved_count=resolved_count,
@@ -401,12 +459,17 @@ def validate_markdown(content: str, source: str = "<memory>") -> CalibrationRepo
     )
 
 
-def validate_file(path: Path) -> CalibrationReport:
+def validate_file(
+    path: Path,
+    as_of: datetime.date | None = None,
+) -> CalibrationReport:
     """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed."""
+    as_of_iso = as_of.isoformat() if as_of is not None else None
     if not path.is_file():
         return CalibrationReport(
             ok=False,
             path=str(path),
+            as_of=as_of_iso,
             total_risks=0,
             open_count=0,
             resolved_count=0,
@@ -421,6 +484,7 @@ def validate_file(path: Path) -> CalibrationReport:
         return CalibrationReport(
             ok=False,
             path=str(path),
+            as_of=as_of_iso,
             total_risks=0,
             open_count=0,
             resolved_count=0,
@@ -429,7 +493,7 @@ def validate_file(path: Path) -> CalibrationReport:
             errors=[f"FAIL_CLOSED: erro ao ler {path}: {exc}"],
         )
 
-    return validate_markdown(content, source=str(path))
+    return validate_markdown(content, source=str(path), as_of=as_of)
 
 
 def _format_text_report(report: CalibrationReport) -> str:
@@ -479,6 +543,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Caminho alternativo do arquivo Markdown de registro de riscos.",
     )
     parser.add_argument(
+        "--as-of",
+        dest="as_of",
+        type=str,
+        default=None,
+        help=(
+            "Data de referência ISO YYYY-MM-DD para detectar riscos abertos vencidos "
+            "(due_date < as_of com outcome=null). Padrão: data atual."
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emite relatório estruturado em JSON.",
@@ -486,7 +560,29 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     target_path = args.file_path if args.file_path is not None else args.path
-    report = validate_file(target_path)
+    if args.as_of is not None:
+        as_of_date, as_of_err = parse_iso_date(args.as_of)
+        if as_of_err is not None or as_of_date is None:
+            report = CalibrationReport(
+                ok=False,
+                path=str(target_path),
+                as_of=args.as_of,
+                total_risks=0,
+                open_count=0,
+                resolved_count=0,
+                brier_score=None,
+                risks=[],
+                errors=[f"--as-of inválido: {as_of_err}"],
+            )
+            if args.json:
+                print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(_format_text_report(report))
+            return 1
+    else:
+        as_of_date = datetime.date.today()
+
+    report = validate_file(target_path, as_of=as_of_date)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:

@@ -22,8 +22,8 @@
       "owner": "Domínio C",
       "resolution_criteria": "Execução bem-sucedida da suíte de isolamento do sandbox no CI até o fechamento da Semana 18 (outcome=0 se entregue no prazo; outcome=1 caso contrário).",
       "due_date": "2026-12-15",
-      "outcome": null,
-      "brier_score": null
+      "outcome": 1,
+      "brier_score": 0.1225
     },
     {
       "id": "R2",
@@ -35,8 +35,8 @@
       "owner": "Domínio B",
       "resolution_criteria": "Aprovação do portão de simulação Verilator com paridade contra o golden model até o fim da Semana 16 (outcome=0 se aprovado; outcome=1 se bloqueado).",
       "due_date": "2026-12-01",
-      "outcome": null,
-      "brier_score": null
+      "outcome": 1,
+      "brier_score": 0.3025
     },
     {
       "id": "R3",
@@ -138,7 +138,7 @@
       "mitigation": "Medir no Integration Spike (Semana 18); fallback: bypass Windmill para EvidencePacket críticos, usar gRPC direto",
       "owner": "DevOps",
       "resolution_criteria": "Benchmark do Integration Spike (Semana 18) registrar latência p95 >= 100 ms no caminho de fila PostgreSQL para EvidencePacket (outcome=1 se >= 100 ms; outcome=0 se < 100 ms).",
-      "due_date": "2026-12-15",
+      "due_date": "2027-01-31",
       "outcome": null,
       "brier_score": null
     },
@@ -194,6 +194,18 @@
     {
       "id": "R13",
       "note": "Adicionado. O docker-compose v1.0 usava tag `:main` mutável, violando o princípio de Reprodutibilidade do ARKHE v1.2. Corrigido na v1.1 com pinagem por digest SHA256."
+    },
+    {
+      "id": "R1",
+      "note": "Resolvido em auditoria (2026-12-27): `outcome=1` (`brier_score=0.1225`). A suíte de isolamento do sandbox de Domínio C (fuel/epoch) não foi entregue no CI até o prazo de 2026-12-15."
+    },
+    {
+      "id": "R2",
+      "note": "Resolvido em auditoria (2026-12-27): `outcome=1` (`brier_score=0.3025`). Conforme `arkhe-soc-rtl/README.md`, a simulação RTL/Verilator permanece pendente de simulador e sem workflow de CI até o prazo de 2026-12-01."
+    },
+    {
+      "id": "R10",
+      "note": "Reprogramado em auditoria (2026-12-27): prazo atualizado de `2026-12-15` para `2027-01-31` mantendo `outcome=null`. Nenhum benchmark de latência p95 em fila PostgreSQL foi executado no Integration Spike até o prazo original (evitando fabricação de medição); a ADR-009 mantém o `EvidenceBus` fora da fila PostgreSQL."
     }
   ]
 }
