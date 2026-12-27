@@ -5,8 +5,14 @@ Verifica que todas as entradas `R*` de `ARKHE-RISK-REGISTER-v1.1.md` (ou outro a
 Markdown compatível) declaram:
 - probabilidade numérica calibrável `p ∈ [0.01, 0.99]` (decimal ou percentual `%`),
   rejeitando rótulos exclusivamente verbais (`Alta`, `Média`, `Baixa`, etc.);
+- intervalo de confiança numérico `[low, high]` com `0.01 <= low <= p <= high <= 0.99`
+  (quando a coluna estiver presente);
 - critério objetivo de resolução (`Critério de Resolução` ou `Resolução`);
-- estado canônico (`Aberto`, `Ocorreu` ou `Não ocorreu`).
+- estado canônico (`Aberto`, `Ocorreu` ou `Não ocorreu`);
+- `Brier Score` declarado por linha compatível com `(p - y)^2` (tolerância `1e-4`) para
+  riscos resolvidos e marcador `—` para riscos abertos (quando a coluna estiver presente);
+- paridade determinística com `governance/risk-register.v1.json` via `--json-source`
+  (habilitada por padrão para `ARKHE-RISK-REGISTER-v1.1.md`).
 
 Quando há riscos resolvidos (`Ocorreu` -> y=1; `Não ocorreu` -> y=0), calcula o
 Brier Score determinístico: `BS = (1 / N) * Σ (p_i - y_i)^2`.
@@ -27,16 +33,26 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+DEFAULT_JSON_REGISTER_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
 
 MIN_PROBABILITY = 0.01
 MAX_PROBABILITY = 0.99
 MIN_CRITERION_LENGTH = 10
+BRIER_CELL_TOLERANCE = 1e-4
 
 RISK_ID_RE = re.compile(r"^R\d+$")
 ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 SEPARATOR_CELL_RE = re.compile(r"^:?-{3,}:?$")
 PROBABILITY_RE = re.compile(
     r"^\s*(?:p\s*=\s*)?([+-]?\d+(?:[.,]\d+)?)\s*(%?)\s*(?:\(([^()]*)\))?\s*$",
+    re.IGNORECASE,
+)
+CONFIDENCE_INTERVAL_RE = re.compile(
+    r"^\[\s*([+-]?\d+(?:[.,]\d+)?)\s*(%?)\s*[,;]\s*([+-]?\d+(?:[.,]\d+)?)\s*(%?)\s*\]$"
+)
+BRIER_VALUE_RE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
+VERBAL_TABLE_ROW_RE = re.compile(
+    r"^\|\s*\*{0,2}R[1-9][0-9]*\*{0,2}\s*\|[^|]+\|\s*\*{0,2}(Alta|Média|Baixa)\b",
     re.IGNORECASE,
 )
 
@@ -79,6 +95,8 @@ class RiskEntry:
     state: str
     outcome: float | None
     due_date: str | None = None
+    confidence_interval: tuple[float, float] | None = None
+    declared_brier_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +203,118 @@ def parse_probability(raw: str) -> tuple[float | None, str | None]:
     return round(value, 6), None
 
 
+def parse_confidence_interval(
+    raw: str,
+    probability: float | None = None,
+) -> tuple[tuple[float, float] | None, str | None]:
+    """Extrai e valida intervalo de confiança `[low, high]` satisfazendo `0.01 <= low <= p <= high <= 0.99`."""
+    cleaned = _strip_markdown(raw)
+    if not cleaned:
+        return None, "FAIL_CLOSED: intervalo de confiança vazio."
+
+    match = CONFIDENCE_INTERVAL_RE.match(cleaned)
+    if not match:
+        return (
+            None,
+            f"FAIL_CLOSED: intervalo de confiança sem formato numérico válido: {cleaned!r} "
+            f"(esperado [low, high] com {MIN_PROBABILITY:.2f} <= low <= p <= high <= {MAX_PROBABILITY:.2f}).",
+        )
+
+    low_str, low_pct, high_str, high_pct = match.groups()
+    try:
+        low = float(low_str.replace(",", "."))
+        high = float(high_str.replace(",", "."))
+    except ValueError:
+        return None, f"FAIL_CLOSED: valor numérico inválido no intervalo de confiança: {cleaned!r}."
+
+    if low_pct == "%":
+        low /= 100.0
+    if high_pct == "%":
+        high /= 100.0
+
+    if (
+        not math.isfinite(low)
+        or not math.isfinite(high)
+        or low < MIN_PROBABILITY
+        or low > MAX_PROBABILITY
+        or high < MIN_PROBABILITY
+        or high > MAX_PROBABILITY
+    ):
+        return (
+            None,
+            f"FAIL_CLOSED: intervalo de confiança fora dos limites calibráveis "
+            f"[{MIN_PROBABILITY:.2f}, {MAX_PROBABILITY:.2f}]: {cleaned!r} "
+            f"(low={low:.4f}, high={high:.4f}).",
+        )
+
+    if low > high:
+        return (
+            None,
+            f"FAIL_CLOSED: intervalo de confiança invertido (low > high): {cleaned!r} "
+            f"(low={low:.4f}, high={high:.4f}).",
+        )
+
+    low_r = round(low, 6)
+    high_r = round(high, 6)
+    if probability is not None:
+        prob_r = round(probability, 6)
+        if not (low_r <= prob_r <= high_r):
+            return (
+                None,
+                f"FAIL_CLOSED: intervalo de confiança {cleaned!r} não contém a probabilidade "
+                f"p={prob_r:.4f} (esperado {MIN_PROBABILITY:.2f} <= low <= p <= high <= {MAX_PROBABILITY:.2f}).",
+            )
+
+    return (low_r, high_r), None
+
+
+def validate_brier_cell(
+    raw: str,
+    probability: float | None,
+    outcome: float | None,
+) -> tuple[float | None, str | None]:
+    """Valida a célula `Brier Score` por linha (`abs(declared - (p - y)^2) <= 1e-4` ou `—` para abertos)."""
+    cleaned = _strip_markdown(raw)
+    if outcome is None:
+        if cleaned != "—":
+            return (
+                None,
+                f"FAIL_CLOSED: Brier Score de risco aberto deve usar o marcador '—' "
+                f"(recebido {cleaned!r}).",
+            )
+        return None, None
+
+    if not cleaned or not BRIER_VALUE_RE.match(cleaned):
+        return (
+            None,
+            f"FAIL_CLOSED: Brier Score inválido para risco resolvido: {cleaned!r} "
+            "(esperado valor numérico em [0.0, 1.0]).",
+        )
+
+    try:
+        declared = float(cleaned.replace(",", "."))
+    except ValueError:
+        return None, f"FAIL_CLOSED: valor numérico inválido em Brier Score: {cleaned!r}."
+
+    if not math.isfinite(declared) or declared < 0.0 or declared > 1.0:
+        return (
+            None,
+            f"FAIL_CLOSED: Brier Score fora do domínio [0.0, 1.0]: {cleaned!r}.",
+        )
+
+    if probability is not None:
+        expected = (probability - outcome) ** 2
+        if abs(declared - expected) > BRIER_CELL_TOLERANCE:
+            return (
+                None,
+                f"FAIL_CLOSED: Brier Score declarado divergente "
+                f"(declarado={declared:.4f}, esperado={expected:.4f}, "
+                f"tolerância={BRIER_CELL_TOLERANCE:g}).",
+            )
+
+    return round(declared, 6), None
+
+
 def parse_iso_date(raw: str) -> tuple[datetime.date | None, str | None]:
     """Valida e converte uma data estritamente no formato ISO-8601 `YYYY-MM-DD`."""
     cleaned = _strip_markdown(raw)
@@ -211,6 +341,95 @@ def compute_brier_score(risks: list[RiskEntry]) -> float | None:
         (risk.probability - risk.outcome) ** 2 for risk in resolved if risk.outcome is not None
     )
     return round(total / len(resolved), 6)
+
+
+def render_risk_register_markdown(payload: dict[str, Any]) -> str:
+    """Renderiza deterministicamente `ARKHE-RISK-REGISTER-v1.1.md` a partir do contrato JSON."""
+    policy = payload["calibration_policy"]
+    lines = [
+        "<!-- GERADO A PARTIR DE governance/risk-register.v1.json — NÃO EDITAR MANUALMENTE -->",
+        f"# {payload['title']}",
+        "",
+        payload["subtitle"],
+        f"Selo: {payload['seal']}",
+        (
+            f"Fonte canônica: `governance/risk-register.v1.json` "
+            f"(schema v{payload['schema_version']}; probabilidades calibradas em "
+            f"`[{policy['probability_min']:.2f}, {policy['probability_max']:.2f}]`; "
+            f"Brier Score `{policy['brier_formula']}`)."
+        ),
+        "",
+        (
+            "| ID | Risco | Probabilidade | Intervalo de Confiança | Impacto | Mitigação | "
+            "Owner | Prazo | Critério de Resolução | Estado | Brier Score |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for entry in payload["risks"]:
+        ci_low, ci_high = entry["confidence_interval"]
+        prob_cell = f"{entry['probability']:.2f}"
+        ci_cell = f"[{ci_low:.2f}, {ci_high:.2f}]"
+        if entry["outcome"] is None:
+            state_cell = "Aberto"
+        elif entry["outcome"] == 1:
+            state_cell = "Ocorreu"
+        else:
+            state_cell = "Não ocorreu"
+        brier_cell = "—" if entry["brier_score"] is None else f"{entry['brier_score']:.4f}"
+        lines.append(
+            f"| {entry['id']} | {entry['risk']} | {prob_cell} | {ci_cell} | {entry['impact']} | "
+            f"{entry['mitigation']} | {entry['owner']} | {entry['due_date']} | "
+            f"{entry['resolution_criteria']} | {state_cell} | {brier_cell} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Calibração Probabilística e Métrica de Resolução",
+            "",
+            (
+                "- **Fonte canônica e probabilidade numérica obrigatória:** cada risco `R*` em "
+                "`governance/risk-register.v1.json` declara probabilidade calibrável "
+                "`p ∈ [0.01, 0.99]` e intervalo de confiança explícito. Rótulos exclusivamente "
+                "verbais sem âncora numérica são rejeitados pelo contrato JSON e pelo validador "
+                "`tools/scripts/check_risk_register_calibration.py`."
+            ),
+            (
+                "- **Critério de Resolução e Estado:** cada risco possui critério objetivo de "
+                "verificação (`resolution_criteria`), prazo (`due_date`) e estado canônico em "
+                "`{Aberto, Ocorreu, Não ocorreu}`."
+            ),
+            (
+                "- **Brier Score:** para os `N` riscos resolvidos (`Ocorreu` ⇒ `y_i = 1`; "
+                "`Não ocorreu` ⇒ `y_i = 0`), a calibração é medida por "
+                "`BS = (1 / N) * Σ (p_i - y_i)^2` (menor é melhor; `0.00` indica calibração perfeita)."
+            ),
+            "",
+            "## Notas de Revisão v1.0 → v1.1",
+            "",
+        ]
+    )
+    for note in payload["revision_notes"]:
+        lines.append(f"- **{note['id']}:** {note['note']}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def validate_markdown_parity(payload: dict[str, Any], markdown_text: str) -> list[str]:
+    """Valida ausência de probabilidades verbais na tabela e paridade exata com o JSON."""
+    errors: list[str] = []
+    for line_no, line in enumerate(markdown_text.splitlines(), start=1):
+        if VERBAL_TABLE_ROW_RE.match(line):
+            errors.append(f"linha {line_no}: probabilidade verbal proibida detectada: {line}")
+
+    expected_markdown = render_risk_register_markdown(payload)
+    if markdown_text != expected_markdown:
+        source_md = payload.get("source_markdown", "ARKHE-RISK-REGISTER-v1.1.md")
+        errors.append(
+            f"{source_md} diverge da visualização gerada a partir de "
+            "governance/risk-register.v1.json"
+        )
+    return errors
 
 
 def _extract_tables(content: str) -> list[tuple[int, list[str], list[tuple[int, list[str]]]]]:
@@ -311,6 +530,18 @@ def validate_markdown(
         due_date_col = header_map.get("due_date")
     if due_date_col is None:
         due_date_col = header_map.get("due date")
+    ic_col = header_map.get("intervalo de confianca")
+    if ic_col is None:
+        ic_col = header_map.get("ic")
+    if ic_col is None:
+        ic_col = header_map.get("confidence_interval")
+    if ic_col is None:
+        ic_col = header_map.get("confidence interval")
+    brier_col = header_map.get("brier score")
+    if brier_col is None:
+        brier_col = header_map.get("brier_score")
+    if brier_col is None:
+        brier_col = header_map.get("brier")
 
     missing_cols: list[str] = []
     if id_col is None:
@@ -424,6 +655,20 @@ def validate_markdown(
                         f"(Prazo {raw_due_date} < {as_of.isoformat()}) sem desfecho registrado (outcome=null)."
                     )
 
+        ci_value: tuple[float, float] | None = None
+        if ic_col is not None:
+            raw_ci = _strip_markdown(cells[ic_col])
+            ci_value, ci_err = parse_confidence_interval(raw_ci, prob_value)
+            if ci_err is not None:
+                errors.append(f"linha {line_no} ({risk_id}): {ci_err}")
+
+        declared_brier: float | None = None
+        if brier_col is not None and state_info is not None:
+            raw_brier = _strip_markdown(cells[brier_col])
+            declared_brier, brier_err = validate_brier_cell(raw_brier, prob_value, outcome)
+            if brier_err is not None:
+                errors.append(f"linha {line_no} ({risk_id}): {brier_err}")
+
         if prob_value is not None and state_info is not None and description:
             risks.append(
                 RiskEntry(
@@ -436,6 +681,8 @@ def validate_markdown(
                     state=canonical_state,
                     outcome=outcome,
                     due_date=due_date_str,
+                    confidence_interval=ci_value,
+                    declared_brier_score=declared_brier,
                 )
             )
 
@@ -462,8 +709,13 @@ def validate_markdown(
 def validate_file(
     path: Path,
     as_of: datetime.date | None = None,
+    json_source: Path | None = None,
 ) -> CalibrationReport:
-    """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed."""
+    """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed.
+
+    Quando `json_source` é informado (ou quando o caminho padrão de produção é validado),
+    verifica também a paridade determinística com o contrato JSON canônico.
+    """
     as_of_iso = as_of.isoformat() if as_of is not None else None
     if not path.is_file():
         return CalibrationReport(
@@ -493,7 +745,61 @@ def validate_file(
             errors=[f"FAIL_CLOSED: erro ao ler {path}: {exc}"],
         )
 
-    return validate_markdown(content, source=str(path), as_of=as_of)
+    report = validate_markdown(content, source=str(path), as_of=as_of)
+
+    effective_json_source = json_source
+    if effective_json_source is None and path.resolve() == DEFAULT_REGISTER_PATH.resolve():
+        effective_json_source = DEFAULT_JSON_REGISTER_PATH
+
+    if effective_json_source is None:
+        return report
+
+    parity_errors: list[str] = []
+    if not effective_json_source.is_file():
+        parity_errors.append(
+            f"FAIL_CLOSED: fonte JSON canônica não encontrada: {effective_json_source}"
+        )
+    else:
+        try:
+            payload = json.loads(effective_json_source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            parity_errors.append(
+                f"FAIL_CLOSED: erro ao carregar fonte JSON {effective_json_source}: {exc}"
+            )
+        else:
+            if not isinstance(payload, dict):
+                parity_errors.append(
+                    f"FAIL_CLOSED: fonte JSON {effective_json_source} deve conter um objeto raiz."
+                )
+            else:
+                try:
+                    raw_parity_errors = validate_markdown_parity(payload, content)
+                except (KeyError, TypeError, ValueError) as exc:
+                    parity_errors.append(
+                        f"FAIL_CLOSED: estrutura JSON incompatível em {effective_json_source}: {exc}"
+                    )
+                else:
+                    for err in raw_parity_errors:
+                        if err.startswith("FAIL_CLOSED:"):
+                            parity_errors.append(err)
+                        else:
+                            parity_errors.append(f"FAIL_CLOSED: {err}")
+
+    if not parity_errors:
+        return report
+
+    combined_errors = [*report.errors, *parity_errors]
+    return CalibrationReport(
+        ok=False,
+        path=report.path,
+        as_of=report.as_of,
+        total_risks=report.total_risks,
+        open_count=report.open_count,
+        resolved_count=report.resolved_count,
+        brier_score=report.brier_score,
+        risks=report.risks,
+        errors=combined_errors,
+    )
 
 
 def _format_text_report(report: CalibrationReport) -> str:
@@ -553,6 +859,16 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--json-source",
+        dest="json_source",
+        type=Path,
+        default=None,
+        help=(
+            "Caminho opcional do contrato JSON canônico para validar paridade JSON↔Markdown "
+            "(habilitado por padrão para ARKHE-RISK-REGISTER-v1.1.md com governance/risk-register.v1.json)."
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emite relatório estruturado em JSON.",
@@ -582,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         as_of_date = datetime.date.today()
 
-    report = validate_file(target_path, as_of=as_of_date)
+    report = validate_file(target_path, as_of=as_of_date, json_source=args.json_source)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:

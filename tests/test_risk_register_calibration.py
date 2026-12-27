@@ -23,8 +23,16 @@ from typing import Any
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_risk_register_calibration as validator  # noqa: E402
+
 RISK_REGISTER_JSON_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
 RISK_REGISTER_MD_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+REAL_REGISTER_PATH = RISK_REGISTER_MD_PATH
+VALIDATOR_SCRIPT = SCRIPTS_DIR / "check_risk_register_calibration.py"
 
 PROBABILITY_MIN = 0.01
 PROBABILITY_MAX = 0.99
@@ -35,10 +43,9 @@ FORBIDDEN_CRITERIA_PLACEHOLDERS = frozenset({"tbd", "n/a", "na", "todo", "penden
 RISK_ID_RE = re.compile(r"^R[1-9][0-9]*$")
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-VERBAL_TABLE_ROW_RE = re.compile(
-    r"^\|\s*\*{0,2}R[1-9][0-9]*\*{0,2}\s*\|[^|]+\|\s*\*{0,2}(Alta|Média|Baixa)\b",
-    re.IGNORECASE,
-)
+VERBAL_TABLE_ROW_RE = validator.VERBAL_TABLE_ROW_RE
+render_risk_register_markdown = validator.render_risk_register_markdown
+validate_markdown_parity = validator.validate_markdown_parity
 
 RISK_REGISTER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -372,94 +379,6 @@ def validate_risk_register(
     return errors
 
 
-def render_risk_register_markdown(payload: dict[str, Any]) -> str:
-    """Renderiza deterministicamente `ARKHE-RISK-REGISTER-v1.1.md` a partir do contrato JSON."""
-    policy = payload["calibration_policy"]
-    lines = [
-        "<!-- GERADO A PARTIR DE governance/risk-register.v1.json — NÃO EDITAR MANUALMENTE -->",
-        f"# {payload['title']}",
-        "",
-        payload["subtitle"],
-        f"Selo: {payload['seal']}",
-        (
-            f"Fonte canônica: `governance/risk-register.v1.json` "
-            f"(schema v{payload['schema_version']}; probabilidades calibradas em "
-            f"`[{policy['probability_min']:.2f}, {policy['probability_max']:.2f}]`; "
-            f"Brier Score `{policy['brier_formula']}`)."
-        ),
-        "",
-        (
-            "| ID | Risco | Probabilidade | Intervalo de Confiança | Impacto | Mitigação | "
-            "Owner | Prazo | Critério de Resolução | Estado | Brier Score |"
-        ),
-        "|---|---|---|---|---|---|---|---|---|---|---|",
-    ]
-    for entry in payload["risks"]:
-        ci_low, ci_high = entry["confidence_interval"]
-        prob_cell = f"{entry['probability']:.2f}"
-        ci_cell = f"[{ci_low:.2f}, {ci_high:.2f}]"
-        if entry["outcome"] is None:
-            state_cell = "Aberto"
-        elif entry["outcome"] == 1:
-            state_cell = "Ocorreu"
-        else:
-            state_cell = "Não ocorreu"
-        brier_cell = "—" if entry["brier_score"] is None else f"{entry['brier_score']:.4f}"
-        lines.append(
-            f"| {entry['id']} | {entry['risk']} | {prob_cell} | {ci_cell} | {entry['impact']} | "
-            f"{entry['mitigation']} | {entry['owner']} | {entry['due_date']} | "
-            f"{entry['resolution_criteria']} | {state_cell} | {brier_cell} |"
-        )
-
-    lines.extend(
-        [
-            "",
-            "## Calibração Probabilística e Métrica de Resolução",
-            "",
-            (
-                "- **Fonte canônica e probabilidade numérica obrigatória:** cada risco `R*` em "
-                "`governance/risk-register.v1.json` declara probabilidade calibrável "
-                "`p ∈ [0.01, 0.99]` e intervalo de confiança explícito. Rótulos exclusivamente "
-                "verbais sem âncora numérica são rejeitados pelo contrato JSON e pelo validador "
-                "`tools/scripts/check_risk_register_calibration.py`."
-            ),
-            (
-                "- **Critério de Resolução e Estado:** cada risco possui critério objetivo de "
-                "verificação (`resolution_criteria`), prazo (`due_date`) e estado canônico em "
-                "`{Aberto, Ocorreu, Não ocorreu}`."
-            ),
-            (
-                "- **Brier Score:** para os `N` riscos resolvidos (`Ocorreu` ⇒ `y_i = 1`; "
-                "`Não ocorreu` ⇒ `y_i = 0`), a calibração é medida por "
-                "`BS = (1 / N) * Σ (p_i - y_i)^2` (menor é melhor; `0.00` indica calibração perfeita)."
-            ),
-            "",
-            "## Notas de Revisão v1.0 → v1.1",
-            "",
-        ]
-    )
-    for note in payload["revision_notes"]:
-        lines.append(f"- **{note['id']}:** {note['note']}")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def validate_markdown_parity(payload: dict[str, Any], markdown_text: str) -> list[str]:
-    """Valida ausência de probabilidades verbais na tabela e paridade exata com o JSON."""
-    errors: list[str] = []
-    for line_no, line in enumerate(markdown_text.splitlines(), start=1):
-        if VERBAL_TABLE_ROW_RE.match(line):
-            errors.append(f"linha {line_no}: probabilidade verbal proibida detectada: {line}")
-
-    expected_markdown = render_risk_register_markdown(payload)
-    if markdown_text != expected_markdown:
-        errors.append(
-            "ARKHE-RISK-REGISTER-v1.1.md diverge da visualização gerada a partir de "
-            "governance/risk-register.v1.json"
-        )
-    return errors
-
-
 def _load_production_register() -> dict[str, Any]:
     return json.loads(RISK_REGISTER_JSON_PATH.read_text(encoding="utf-8"))
 
@@ -631,16 +550,6 @@ def test_schema_contract_closes_additional_properties() -> None:
         assert obj_schema.get("additionalProperties") is False, (
             f"Nó de schema {path} precisa declarar additionalProperties=False"
         )
-
-
-SCRIPTS_DIR = REPO_ROOT / "tools" / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-import check_risk_register_calibration as validator  # noqa: E402
-
-REAL_REGISTER_PATH = RISK_REGISTER_MD_PATH
-VALIDATOR_SCRIPT = SCRIPTS_DIR / "check_risk_register_calibration.py"
 
 
 def test_real_risk_register_is_probabilistically_calibrated() -> None:
@@ -935,3 +844,184 @@ def test_accepts_resolucao_alias_and_rejects_todo_placeholder() -> None:
     assert any("(R2)" in err and "critério objetivo de resolução" in err for err in report.errors)
     assert report.resolved_count == 1
     assert report.brier_score == pytest.approx(0.0625, abs=1e-6)
+
+
+def test_rejects_tampered_brier_score_in_markdown() -> None:
+    """Teste negativo (Guardrail #1): rejeita Brier Score adulterado ou incompatível com o estado."""
+    base_md = REAL_REGISTER_PATH.read_text(encoding="utf-8")
+
+    # 1) Brier Score adulterado em risco resolvido (R1: p=0.65, Ocorreu => esperado 0.1225)
+    tampered_resolved = base_md.replace("| Ocorreu | 0.1225 |", "| Ocorreu | 0.9999 |", 1)
+    assert tampered_resolved != base_md
+    report_resolved = validator.validate_markdown(
+        tampered_resolved,
+        source="fixture-brier-adulterado.md",
+        as_of=datetime.date(2026, 12, 27),
+    )
+    assert not report_resolved.ok
+    assert any("(R1)" in err and "Brier Score" in err for err in report_resolved.errors)
+
+    # 2) Brier Score numérico preenchido em risco aberto (deve ser marcador '—')
+    tampered_open = base_md.replace("| Aberto | — |", "| Aberto | 0.2500 |", 1)
+    assert tampered_open != base_md
+    report_open = validator.validate_markdown(
+        tampered_open,
+        source="fixture-brier-aberto.md",
+        as_of=datetime.date(2026, 12, 27),
+    )
+    assert not report_open.ok
+    assert any("(R3)" in err and "marcador '—'" in err for err in report_open.errors)
+
+    # 3) Contrato direto de validate_brier_cell (tolerância 1e-4 e marcador '—')
+    ok_val, ok_err = validator.validate_brier_cell("0.1225", 0.65, 1.0)
+    assert ok_err is None
+    assert ok_val == pytest.approx(0.1225, abs=1e-6)
+
+    open_val, open_err = validator.validate_brier_cell("—", 0.70, None)
+    assert open_val is None
+    assert open_err is None
+
+    bad_val, bad_err = validator.validate_brier_cell("0.1227", 0.65, 1.0)
+    assert bad_val is None
+    assert bad_err is not None and bad_err.startswith("FAIL_CLOSED:")
+
+    missing_resolved_val, missing_resolved_err = validator.validate_brier_cell("—", 0.65, 1.0)
+    assert missing_resolved_val is None
+    assert missing_resolved_err is not None and missing_resolved_err.startswith("FAIL_CLOSED:")
+
+
+def test_rejects_inverted_or_non_enclosing_confidence_interval() -> None:
+    """Teste negativo (Guardrail #1): rejeita IC invertido, fora dos limites ou que não contenha p."""
+    base_md = REAL_REGISTER_PATH.read_text(encoding="utf-8")
+
+    # 1) IC invertido em R3 ([0.90, 0.10] com p=0.70)
+    inverted_md = base_md.replace("| 0.70 | [0.55, 0.85] |", "| 0.70 | [0.90, 0.10] |", 1)
+    assert inverted_md != base_md
+    report_inverted = validator.validate_markdown(
+        inverted_md,
+        source="fixture-ic-invertido.md",
+        as_of=datetime.date(2026, 12, 27),
+    )
+    assert not report_inverted.ok
+    assert any("(R3)" in err and "invertido" in err for err in report_inverted.errors)
+
+    # 2) IC válido em ordem mas que não contém p=0.70 ([0.10, 0.40])
+    non_enclosing_md = base_md.replace("| 0.70 | [0.55, 0.85] |", "| 0.70 | [0.10, 0.40] |", 1)
+    report_non_enclosing = validator.validate_markdown(
+        non_enclosing_md,
+        source="fixture-ic-nao-contem-p.md",
+        as_of=datetime.date(2026, 12, 27),
+    )
+    assert not report_non_enclosing.ok
+    assert any("(R3)" in err and "não contém" in err for err in report_non_enclosing.errors)
+
+    # 3) Contrato direto de parse_confidence_interval (limites [0.01, 0.99] e inclusão de p)
+    ci_ok, err_ok = validator.parse_confidence_interval("[0.55, 0.85]", 0.70)
+    assert err_ok is None
+    assert ci_ok == (0.55, 0.85)
+
+    for raw_bad, prob in (
+        ("[0.90, 0.10]", 0.70),
+        ("[0.10, 0.40]", 0.70),
+        ("[0.00, 0.80]", 0.50),
+        ("[0.20, 1.00]", 0.50),
+    ):
+        ci_bad, err_bad = validator.parse_confidence_interval(raw_bad, prob)
+        assert ci_bad is None
+        assert err_bad is not None and err_bad.startswith("FAIL_CLOSED:")
+
+
+def test_rejects_verbal_confidence_interval() -> None:
+    """Teste negativo (Guardrail #1): rejeita IC verbal ('Alta', 'Média', 'N/A', vazio)."""
+    base_md = REAL_REGISTER_PATH.read_text(encoding="utf-8")
+
+    verbal_md = base_md.replace("| 0.70 | [0.55, 0.85] |", "| 0.70 | Alta |", 1)
+    assert verbal_md != base_md
+    report_verbal = validator.validate_markdown(
+        verbal_md,
+        source="fixture-ic-verbal.md",
+        as_of=datetime.date(2026, 12, 27),
+    )
+    assert not report_verbal.ok
+    assert any("(R3)" in err and "intervalo de confiança" in err for err in report_verbal.errors)
+
+    for verbal_ci in ("Alta", "Média", "Baixa", "N/A", "0.55-0.85", ""):
+        ci_val, ci_err = validator.parse_confidence_interval(verbal_ci, 0.70)
+        assert ci_val is None
+        assert ci_err is not None and ci_err.startswith("FAIL_CLOSED:")
+
+
+def test_cli_rejects_json_markdown_drift(tmp_path: Path) -> None:
+    """Teste negativo/integração (Guardrail #1): CLI falha fechado quando Markdown diverge do JSON."""
+    json_copy = tmp_path / "risk-register.v1.json"
+    md_copy = tmp_path / "ARKHE-RISK-REGISTER-v1.1.md"
+    json_text = RISK_REGISTER_JSON_PATH.read_text(encoding="utf-8")
+    md_text = REAL_REGISTER_PATH.read_text(encoding="utf-8")
+    json_copy.write_text(json_text, encoding="utf-8")
+    md_copy.write_text(md_text, encoding="utf-8")
+
+    # 1) Cópia sincronizada passa com --json-source
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json-source",
+            str(json_copy),
+            "--json",
+            str(md_copy),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    assert json.loads(ok_proc.stdout)["ok"] is True
+
+    # 2) Drift silencioso no Markdown (internamente calibrado, mas divergente do JSON) falha fechado
+    drifted_md = md_text.replace("| 0.70 | [0.55, 0.85] |", "| 0.72 | [0.55, 0.85] |", 1)
+    assert drifted_md != md_text
+    md_copy.write_text(drifted_md, encoding="utf-8")
+
+    drift_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json-source",
+            str(json_copy),
+            "--json",
+            str(md_copy),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drift_proc.returncode == 1
+    drift_payload = json.loads(drift_proc.stdout)
+    assert drift_payload["ok"] is False
+    assert any("diverge da visualização gerada" in err for err in drift_payload["errors"])
+
+    # 3) --json-source inexistente falha fechado
+    missing_json = tmp_path / "nao-existe.json"
+    missing_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-27",
+            "--json-source",
+            str(missing_json),
+            "--json",
+            str(md_copy),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_proc.returncode == 1
+    missing_payload = json.loads(missing_proc.stdout)
+    assert missing_payload["ok"] is False
+    assert any("fonte JSON canônica não encontrada" in err for err in missing_payload["errors"])
