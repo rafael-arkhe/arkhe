@@ -700,6 +700,24 @@ pub const DEFAULT_MAX_PREPARED_ROUNDS: usize = 4_096;
 /// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
 type RoundKey = (u64, [u8; 32], [u8; 32]);
 
+/// Erro retornado ao registrar uma rodada preparada em [`PreparedRoundCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreparedRoundError {
+    /// A chave `(round, intent_digest, proposal_digest)` já está preparada ou já foi comitada.
+    AlreadyPreparedOrCommitted,
+}
+
+/// Erro retornado ao consumir uma rodada preparada para commit em [`PreparedRoundCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConsumeRoundError {
+    /// A rodada já foi comitada anteriormente (proteção contra replay).
+    AlreadyCommitted,
+    /// Não existe voto preparado correspondente à rodada no cache.
+    NotPrepared,
+    /// O voto preparado foi rejeitado (`approved == false`) e não pode ser comitado.
+    NotApproved,
+}
+
 /// Cache fechado e limitado (`O(C)`) de rodadas preparadas e comitadas para o protocolo
 /// `Propose -> Commit` de [`FormalVerificationGrpcService`].
 ///
@@ -756,6 +774,67 @@ impl PreparedRoundCache {
             };
             self.committed_rounds.remove(&oldest);
         }
+    }
+
+    /// Insere uma rodada preparada em `O(1)` amortizado, rejeitando duplicatas ou rodadas já
+    /// comitadas e aplicando evicção FIFO da entrada mais antiga ao atingir `max_entries`.
+    fn insert_prepared(
+        &mut self,
+        key: RoundKey,
+        vote: PrepareVote,
+    ) -> Result<(), PreparedRoundError> {
+        if self.committed_rounds.contains(&key) || self.entries.contains_key(&key) {
+            return Err(PreparedRoundError::AlreadyPreparedOrCommitted);
+        }
+        while self.entries.len() >= self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, vote);
+        self.order.push_back(key);
+        if self.order.len() > self.max_entries.saturating_mul(2) {
+            self.order.retain(|k| self.entries.contains_key(k));
+        }
+        Ok(())
+    }
+
+    /// Consome uma rodada preparada aprovada em `O(1)` amortizado (`entries.remove(&key)`) e a
+    /// registra em `committed_rounds` para impedir replay e re-proposta.
+    fn consume_approved_for_commit(
+        &mut self,
+        key: RoundKey,
+    ) -> Result<PrepareVote, ConsumeRoundError> {
+        if self.committed_rounds.contains(&key) {
+            return Err(ConsumeRoundError::AlreadyCommitted);
+        }
+        match self.entries.get(&key) {
+            None => return Err(ConsumeRoundError::NotPrepared),
+            Some(vote) if !vote.approved => return Err(ConsumeRoundError::NotApproved),
+            Some(_) => {}
+        }
+        let prepared_vote = self
+            .entries
+            .remove(&key)
+            .ok_or(ConsumeRoundError::NotPrepared)?;
+        self.record_committed(key);
+        Ok(prepared_vote)
+    }
+
+    /// Registra a chave comitada em `committed_rounds` com evicção FIFO limitada a `max_entries`.
+    fn record_committed(&mut self, key: RoundKey) {
+        if self.committed_rounds.contains(&key) {
+            return;
+        }
+        while self.committed_rounds.len() >= self.max_entries {
+            let Some(oldest) = self.committed_order.pop_front() else {
+                break;
+            };
+            self.committed_rounds.remove(&oldest);
+        }
+        self.committed_rounds.insert(key);
+        self.committed_order.push_back(key);
     }
 }
 
@@ -1133,8 +1212,10 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             rounds
-                .entries
-                .insert((req.round, intent_digest, proposal_digest), vote.clone());
+                .insert_prepared((req.round, intent_digest, proposal_digest), vote.clone())
+                .map_err(|PreparedRoundError::AlreadyPreparedOrCommitted| {
+                    Status::already_exists("FAIL_CLOSED: round already prepared or committed")
+                })?;
         }
 
         tracing::info!(
@@ -1274,26 +1355,25 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 Status::invalid_argument("FAIL_CLOSED: invalid proposal_digest length")
             })?;
 
-        let prepared = {
-            let rounds = self
+        let prepared_vote = {
+            let mut rounds = self
                 .prepared_rounds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             rounds
-                .entries
-                .get(&(cert.round, intent_digest, proposal_digest))
-                .cloned()
+                .consume_approved_for_commit((cert.round, intent_digest, proposal_digest))
+                .map_err(|err| match err {
+                    ConsumeRoundError::AlreadyCommitted => Status::already_exists(
+                        "FAIL_CLOSED: CommitCertificate round already committed",
+                    ),
+                    ConsumeRoundError::NotPrepared => Status::failed_precondition(
+                        "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
+                    ),
+                    ConsumeRoundError::NotApproved => Status::failed_precondition(
+                        "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
+                    ),
+                })?
         };
-        let Some(prepared_vote) = prepared else {
-            return Err(Status::failed_precondition(
-                "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
-            ));
-        };
-        if !prepared_vote.approved {
-            return Err(Status::failed_precondition(
-                "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
-            ));
-        }
 
         let _ = self.tick_clock(Some(commit_clock));
         let mut verdict = FormalVerdict {
@@ -1744,6 +1824,99 @@ mod tests {
                 expected_approved,
                 "caso {label}: aprovação inesperada"
             );
+        }
+    }
+
+    #[test]
+    fn prepared_round_cache_bounds_memory_and_prevents_replay_and_overwrite() {
+        let make_vote = |round: u64, approved: bool| PrepareVote {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            round,
+            intent_digest: vec![round as u8; 32],
+            proposal_digest: vec![(round + 10) as u8; 32],
+            verdict_code: if approved {
+                ProtoVerdictCode::Ok as i32
+            } else {
+                ProtoVerdictCode::SafetyLow as i32
+            },
+            approved,
+            kernel_scale: FIXED_POINT_SCALE,
+            kernel_mode: "lean4-constitutional-evaluator".to_string(),
+            reason: if approved { "OK" } else { "SAFETY_LOW" }.to_string(),
+            logical_clock: None,
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+
+        // Normalização fail-closed: 0 -> 1.
+        let zero_cache = PreparedRoundCache::new(0);
+        assert_eq!(zero_cache.max_entries(), 1);
+
+        let ver_key = SigningKey::from_bytes(&[10u8; 32]);
+        let intent_key = SigningKey::from_bytes(&[11u8; 32]);
+        let cog_key = SigningKey::from_bytes(&[12u8; 32]);
+        let svc_zero = FormalVerificationGrpcService::new(
+            ver_key,
+            intent_key.verifying_key(),
+            cog_key.verifying_key(),
+            Vec::new(),
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_max_prepared_rounds(0);
+        assert_eq!(svc_zero.max_prepared_rounds(), 1);
+
+        // Capacidade C = 2: rejeita duplicata, evicta FIFO e impede replay pós-commit.
+        let mut cache = PreparedRoundCache::new(2);
+        let k1 = (1, [1u8; 32], [11u8; 32]);
+        let k2 = (2, [2u8; 32], [12u8; 32]);
+        let k3 = (3, [3u8; 32], [13u8; 32]);
+
+        cache.insert_prepared(k1, make_vote(1, true)).unwrap();
+        assert_eq!(
+            cache.insert_prepared(k1, make_vote(1, true)),
+            Err(PreparedRoundError::AlreadyPreparedOrCommitted)
+        );
+        cache.insert_prepared(k2, make_vote(2, false)).unwrap();
+
+        // Voto não aprovado não deve ser consumido nem marcado como comitado.
+        assert_eq!(
+            cache.consume_approved_for_commit(k2),
+            Err(ConsumeRoundError::NotApproved)
+        );
+        assert!(cache.entries.contains_key(&k2));
+        assert!(!cache.committed_rounds.contains(&k2));
+
+        // 3a proposta evicta a mais antiga (k1) via FIFO.
+        cache.insert_prepared(k3, make_vote(3, true)).unwrap();
+        assert_eq!(cache.entries.len(), 2);
+        assert!(!cache.entries.contains_key(&k1));
+        assert_eq!(
+            cache.consume_approved_for_commit(k1),
+            Err(ConsumeRoundError::NotPrepared)
+        );
+
+        // Commit consome k3 e bloqueia replay e re-proposta.
+        let consumed = cache.consume_approved_for_commit(k3).unwrap();
+        assert_eq!(consumed.round, 3);
+        assert_eq!(
+            cache.consume_approved_for_commit(k3),
+            Err(ConsumeRoundError::AlreadyCommitted)
+        );
+        assert_eq!(
+            cache.insert_prepared(k3, make_vote(3, true)),
+            Err(PreparedRoundError::AlreadyPreparedOrCommitted)
+        );
+
+        // Estresse de espaço O(C): mesmo após muitas inserções/commits, order e committed_rounds permanecem limitados.
+        for round in 10u64..110u64 {
+            let key = (round, [round as u8; 32], [(round + 1) as u8; 32]);
+            cache.insert_prepared(key, make_vote(round, true)).unwrap();
+            let _ = cache.consume_approved_for_commit(key).unwrap();
+            assert!(cache.entries.len() <= 2);
+            assert!(cache.order.len() <= 4);
+            assert!(cache.committed_rounds.len() <= 2);
+            assert_eq!(cache.committed_rounds.len(), cache.committed_order.len());
         }
     }
 }
