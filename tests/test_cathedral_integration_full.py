@@ -71,6 +71,14 @@ class TestDummyLanguageModel:
             out = model(input_ids)
         assert out.shape == (1, 1, 256)
 
+    def test_seq_len_exceeds_max_raises(self):
+        model = DummyLanguageModel(vocab_size=32, hidden_dim=16, num_layers=1)
+        model.eval()
+        input_ids = torch.zeros((1, 129), dtype=torch.long)
+        with pytest.raises(ValueError, match="max_seq_len|seq_len"):
+            with torch.no_grad():
+                model(input_ids)
+
 
 class TestDummyTransformerLayer:
     def test_forward(self):
@@ -133,6 +141,60 @@ class TestStethoscope1081:
         assert t["active"] is False
         assert t["total_captured"] > 0
         s.detach()
+
+    def test_extract_cls_vs_last_token_and_bfloat16(self):
+        class _IdentityLayerModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.layers = torch.nn.ModuleList([torch.nn.Identity()])
+
+            def forward(self, x):
+                return self.layers[0](x)
+
+        model = _IdentityLayerModel()
+        # Sequência com 3 tokens distintos: índice 0 (CLS) = 1.0, índice 1 = 5.0, índice -1 = 9.0
+        seq_f32 = torch.stack(
+            [
+                torch.full((1, 4), 1.0, dtype=torch.float32),
+                torch.full((1, 4), 5.0, dtype=torch.float32),
+                torch.full((1, 4), 9.0, dtype=torch.float32),
+            ],
+            dim=1,
+        )
+
+        # extract_cls=True deve capturar índice 0 (1.0)
+        s_cls = Stethoscope1081(target_layer=0, extract_cls=True)
+        s_cls.attach(model)
+        s_cls.start()
+        model(seq_f32)
+        # Transferência lazy: antes de get_latest(), mantém tensor detached sem stall D2H
+        assert isinstance(s_cls._captured[-1]["hidden"], torch.Tensor)
+        cls_captured = s_cls.get_latest(n=1)[0]
+        assert isinstance(cls_captured, np.ndarray)
+        assert np.allclose(cls_captured, np.full((1, 4), 1.0, dtype=np.float32))
+        s_cls.detach()
+
+        # extract_cls=False deve capturar índice -1 (9.0)
+        s_last = Stethoscope1081(target_layer=0, extract_cls=False)
+        s_last.attach(model)
+        s_last.start()
+        model(seq_f32)
+        last_captured = s_last.get_latest(n=1)[0]
+        assert isinstance(last_captured, np.ndarray)
+        assert np.allclose(last_captured, np.full((1, 4), 9.0, dtype=np.float32))
+        s_last.detach()
+
+        # Saída torch.bfloat16 deve ser capturada e convertida sem TypeError
+        seq_bf16 = seq_f32.to(dtype=torch.bfloat16)
+        s_bf16 = Stethoscope1081(target_layer=0, extract_cls=True)
+        s_bf16.attach(model)
+        s_bf16.start()
+        model(seq_bf16)
+        bf16_captured = s_bf16.get_latest(n=1)[0]
+        assert isinstance(bf16_captured, np.ndarray)
+        assert bf16_captured.dtype == np.float32
+        assert np.allclose(bf16_captured, np.full((1, 4), 1.0, dtype=np.float32))
+        s_bf16.detach()
 
 
 class TestSINDyBridge1089:

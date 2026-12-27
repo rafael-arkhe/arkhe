@@ -100,6 +100,13 @@ class Stethoscope1081:
         self._active = False
         self._layer_names: list[str] = []
 
+    @staticmethod
+    def _to_numpy(tensor: torch.Tensor) -> np.ndarray:
+        detached = tensor.detach()
+        if detached.dtype == torch.bfloat16:
+            detached = detached.to(dtype=torch.float32)
+        return detached.cpu().numpy()
+
     def attach(self, model):
         self.detach()
         self._layer_names = []
@@ -111,15 +118,19 @@ class Stethoscope1081:
                 if isinstance(output, tuple):
                     output = output[0]
                 if output.dim() == 3:
-                    hidden = output[:, -1, :].detach().cpu().numpy()
+                    token_idx = 0 if self.extract_cls else -1
+                    selected = output[:, token_idx, :].detach().clone()
                 else:
-                    hidden = output.detach().cpu().numpy()
+                    selected = output.detach().clone()
+                hidden: torch.Tensor | np.ndarray = (
+                    selected if self.defer_cpu_transfer else self._to_numpy(selected)
+                )
                 self._captured.append(
                     {
                         "layer": layer_idx,
                         "timestamp": time.time(),
                         "hidden": hidden,
-                        "shape": list(hidden.shape),
+                        "shape": list(selected.shape),
                     }
                 )
 
@@ -178,7 +189,14 @@ class Stethoscope1081:
 
     def get_latest(self, n: int = 1) -> list[np.ndarray]:
         """Retorna os últimos `n` estados ocultos capturados como `np.ndarray`."""
-        return [e["hidden"] for e in list(self._captured)[-n:]]
+        result: list[np.ndarray] = []
+        for entry in list(self._captured)[-n:]:
+            hidden = entry["hidden"]
+            if isinstance(hidden, torch.Tensor):
+                hidden = self._to_numpy(hidden)
+                entry["hidden"] = hidden
+            result.append(hidden)
+        return result
 
     def get_telemetry(self):
         return {
@@ -889,8 +907,14 @@ class DummyLanguageModel(nn.Module):
         self.lm_head = nn.Linear(hidden_dim, vocab_size)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        seq_len = input_ids.size(1)
+        max_seq_len = self.pos_encoding.size(1)
+        if seq_len > max_seq_len:
+            raise ValueError(
+                f"seq_len ({seq_len}) excede o limite suportado max_seq_len ({max_seq_len})"
+            )
         x = self.embedding(input_ids)
-        x = x + self.pos_encoding[:, : input_ids.size(1), :]
+        x = x + self.pos_encoding[:, :seq_len, :]
         for layer in self.layers:
             x = layer(x)
         return self.lm_head(x)
