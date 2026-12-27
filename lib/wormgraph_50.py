@@ -223,7 +223,7 @@ class HyperdimensionalManifold(nn.Module):
 
 
 class BinduConsciousnessCore(nn.Module):
-    def __init__(self, dim: int, num_layers: int = 4):
+    def __init__(self, dim: int, num_layers: int = 4, recursion_depth: int = 3):
         super().__init__()
         self.dim = dim
         self.self_pointer = nn.Parameter(torch.randn(dim) * 0.01)
@@ -231,13 +231,13 @@ class BinduConsciousnessCore(nn.Module):
             nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True),
             num_layers=num_layers,
         )
-        self.recursion_depth = nn.Parameter(torch.tensor(3.0))
+        self.recursion_depth: int = max(1, min(7, int(recursion_depth)))
         self.agency_gate = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
     def forward(self, state_emb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         B = state_emb.shape[0]
         pointer = self.self_pointer.unsqueeze(0).expand(B, -1)
-        depth = int(torch.clamp(self.recursion_depth, 1, 7).item())
+        depth = max(1, min(7, int(self.recursion_depth)))
         x = state_emb + pointer
         for _ in range(depth):
             x = self.coherence_field(x.unsqueeze(1)).squeeze(1)
@@ -395,7 +395,7 @@ class LiquidEconomyLayer(nn.Module):
     def __init__(self, dim: int):
         super().__init__()
         self.dim = dim
-        self.treasury = nn.Parameter(torch.tensor(1e6))
+        self.register_buffer("treasury", torch.tensor(1e6))
         self.stake_pool = nn.Linear(dim, 1)
         self.reward_oracle = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
@@ -493,7 +493,10 @@ class OmniscientSolverV5(nn.Module):
         self.retrocausal_cache: deque = deque(maxlen=1000)
 
     def solve(
-        self, query_emb: torch.Tensor, domain_hint: str | None = None
+        self,
+        query_emb: torch.Tensor,
+        domain_hint: str | None = None,
+        materialize_host: bool = True,
     ) -> tuple[torch.Tensor, str]:
         B = query_emb.shape[0]
         if domain_hint and domain_hint in self.domain_specialists:
@@ -652,6 +655,7 @@ class WormGraph50(nn.Module):
         fmri: torch.Tensor | None = None,
         query: str | None = None,
         reality: RealityLayer = RealityLayer.PHYSICAL,
+        collect_host_metrics: bool = False,
     ) -> ManifoldState:
         t0 = time.perf_counter()
         state.reality_layer = reality

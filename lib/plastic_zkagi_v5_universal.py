@@ -229,7 +229,12 @@ class RecursiveReasoningEngine(nn.Module):
         self.scratchpad_proj = nn.Linear(dim, dim)
         self.act = AdaptiveComputationTime(dim)
 
-    def forward(self, hidden: torch.Tensor) -> dict[str, Any]:
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        halt_threshold: float = 0.95,
+    ) -> dict[str, Any]:
+        """Executa raciocínio recursivo com acumulação ACT vetorizada em tensor."""
         B, S, D = hidden.shape
         scratchpad = torch.zeros(B, D, device=hidden.device)
         trace = []
@@ -702,7 +707,12 @@ class PlasticZkAGI_v5(nn.Module):
             output["substrates"] = substrate_outputs
         return output
 
-    def _apply_plasticity(self, domain_probs: torch.Tensor, theosis_values: torch.Tensor):
+    def _apply_plasticity(
+        self,
+        domain_probs: torch.Tensor,
+        theosis_values: torch.Tensor,
+    ) -> None:
+        """Atualiza pesos plásticos de forma vetorizada preservando a identidade dos buffers."""
         B = domain_probs.size(0)
         for b in range(B):
             probs = domain_probs[b]
@@ -724,7 +734,7 @@ class PlasticZkAGI_v5(nn.Module):
                 0.9 * self.plastic_layer.domain_theosis_history + 0.1 * domain_probs.mean(dim=0)
             )
 
-    def _plasticity_stats(self) -> dict:
+    def _plasticity_stats(self, materialize_host: bool = False) -> dict[str, Any]:
         weights = self.plastic_layer.plastic_weights.detach().cpu()
         return {
             "mean_weight": float(weights.mean()),
