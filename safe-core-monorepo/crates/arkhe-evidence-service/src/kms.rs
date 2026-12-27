@@ -35,6 +35,9 @@ pub const DEFAULT_KMS_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Tempo de vida máximo padrão da sessão mTLS persistente do KMS/HSM antes de exigir novo handshake SPIFFE.
 pub const DEFAULT_KMS_MAX_CONNECTION_AGE: Duration = Duration::from_secs(240);
 
+/// Tamanho máximo (em bytes) aceito para uma linha de resposta NDJSON retornada pelo KMS/HSM.
+pub const MAX_KMS_RESPONSE_LINE_BYTES: usize = 64 * 1024;
+
 /// Política de reutilização da sessão mTLS persistente de [`KmsEnclaveSigner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KmsSessionConfig {
@@ -61,6 +64,7 @@ struct KmsSession {
 
 /// Requisição RPC de assinatura enviada ao endpoint KMS/HSM sobre mTLS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KmsSignRequest {
     /// Identificador opaco da chave `ML-DSA-65` gerenciada no KMS/HSM.
     pub key_id: String,
@@ -72,6 +76,7 @@ pub struct KmsSignRequest {
 
 /// Resposta RPC retornada pelo endpoint KMS/HSM.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum KmsSignResponse {
     /// Assinatura `ML-DSA-65` gerada pelo KMS/HSM em hexadecimal.
     Signature {
@@ -737,6 +742,147 @@ mod tests {
             "reconexão após EOF deve contabilizar exatamente 2 handshakes mTLS"
         );
         assert_eq!(accepted_conns.load(Ordering::Relaxed), 2);
+
+        server_thread.join().expect("server thread");
+    }
+
+    #[test]
+    fn kms_enclave_signer_rejects_oversized_response_and_unknown_fields_fail_closed() {
+        // 1. Contratos JSON do KMS devem rejeitar campos desconhecidos.
+        let bad_req =
+            "{\"key_id\":\"k\",\"context_hex\":\"00\",\"message_hex\":\"00\",\"extra\":1}";
+        assert!(
+            serde_json::from_str::<KmsSignRequest>(bad_req).is_err(),
+            "KmsSignRequest deve rejeitar campo desconhecido"
+        );
+        let bad_resp = "{\"Signature\":{\"signature_hex\":\"00\",\"extra\":true}}";
+        assert!(
+            serde_json::from_str::<KmsSignResponse>(bad_resp).is_err(),
+            "KmsSignResponse deve rejeitar campo desconhecido"
+        );
+
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "Arkhe KMS Bounds Test CA");
+        let ca_key = KeyPair::generate().expect("ca key");
+        let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+
+        let sign_leaf = |cn: &str, spiffe: &str| -> (Vec<u8>, Vec<u8>) {
+            let mut params = CertificateParams::default();
+            params.distinguished_name.push(DnType::CommonName, cn);
+            params.subject_alt_names = vec![
+                SanType::DnsName("localhost".try_into().expect("dns")),
+                SanType::URI(spiffe.try_into().expect("uri")),
+            ];
+            let key = KeyPair::generate().expect("leaf key");
+            let cert = params
+                .signed_by(&key, &ca_cert, &ca_key)
+                .expect("sign leaf");
+            (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+        };
+
+        let kms_spiffe = "spiffe://arkhe.local/ns/kms/sa/hsm-bounds";
+        let svc_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-bounds";
+        let (kms_cert, kms_key) = sign_leaf("kms-bounds", kms_spiffe);
+        let (svc_cert, svc_key) = sign_leaf("svc-bounds", svc_spiffe);
+        let ca_pem = ca_cert.pem().into_bytes();
+
+        let (kms_pk, kms_sk) = generate_ml_dsa_65_keypair().expect("ml-dsa-65");
+        let kms_pk_bytes = kms_pk.to_bytes();
+        let kms_pk_hex = hex::encode(kms_pk_bytes);
+        let measurement = "kms-bounds-measurement".to_string();
+        let report_data_hex = hex::encode(derive_report_data(&kms_pk_bytes));
+
+        let att_root = SigningKey::from_bytes(&[0x77u8; 32]);
+        let att_msg = TeeAttestationEvidence::signing_bytes(
+            TeePlatform::HsmKms,
+            &measurement,
+            &report_data_hex,
+        );
+        let att_sig = att_root.sign(&att_msg);
+        let attestation = TeeAttestationEvidence {
+            platform: TeePlatform::HsmKms,
+            enclave_measurement_hex: measurement,
+            report_data_hex,
+            attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            tdx_quote_bytes: None,
+        };
+
+        let server_cfg = MtlsServerConfig {
+            server_cert_chain_pem: kms_cert,
+            server_private_key_pem: kms_key,
+            client_ca_cert_pem: ca_pem.clone(),
+            allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(svc_spiffe).unwrap()],
+        };
+        let rustls_server = server_cfg.build_rustls_config().expect("server tls");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind kms bounds mock");
+        let addr = listener.local_addr().expect("kms addr");
+
+        // Conexão 1: retorna resposta com campo desconhecido.
+        // Conexão 2: retorna assinatura válida com padding acima de MAX_KMS_RESPONSE_LINE_BYTES.
+        let server_thread = std::thread::spawn(move || {
+            for mode in ["unknown_field", "oversized"] {
+                let (tcp, _) = listener.accept().expect("accept");
+                let conn =
+                    rustls::ServerConnection::new(Arc::clone(&rustls_server)).expect("server conn");
+                let mut stream = BufReader::new(StreamOwned::new(conn, tcp));
+                let mut line = String::new();
+                let n = stream.read_line(&mut line).expect("read req");
+                assert!(n > 0);
+                let req: KmsSignRequest = serde_json::from_str(line.trim()).expect("parse req");
+                let msg = hex::decode(&req.message_hex).expect("msg hex");
+                let ctx = hex::decode(&req.context_hex).expect("ctx hex");
+                let sig_hex = hex::encode(kms_sk.sign(&msg, &ctx).expect("sign"));
+
+                let resp = if mode == "unknown_field" {
+                    format!(
+                        "{{\"Signature\":{{\"signature_hex\":\"{sig_hex}\",\"extra\":true}}}}\n"
+                    )
+                } else {
+                    let prefix = format!("{{\"Signature\":{{\"signature_hex\":\"{sig_hex}\"}}");
+                    let suffix = "}\n";
+                    let pad = (MAX_KMS_RESPONSE_LINE_BYTES + 64)
+                        .saturating_sub(prefix.len() + suffix.len());
+                    format!("{prefix}{}{suffix}", " ".repeat(pad))
+                };
+                let _ = stream.get_mut().write_all(resp.as_bytes());
+                let _ = stream.get_mut().flush();
+            }
+        });
+
+        let signer = KmsEnclaveSigner::new(KmsSignerConfig {
+            endpoint: addr.to_string(),
+            server_name: "localhost".to_string(),
+            workload_spiffe_id: SpiffeIdentity::parse(svc_spiffe).unwrap(),
+            expected_kms_spiffe_id: SpiffeIdentity::parse(kms_spiffe).unwrap(),
+            client_cert_pem: svc_cert,
+            client_key_pem: svc_key,
+            ca_bundle_pem: ca_pem,
+            key_id: "kms-bounds-key".to_string(),
+            public_key_hex: kms_pk_hex,
+            attestation,
+            attestation_root_public_key_hex: hex::encode(att_root.verifying_key().to_bytes()),
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(5),
+        })
+        .expect("kms signer");
+
+        // 2. Resposta mTLS com campo desconhecido deve ser rejeitada (Serialization).
+        let err_unknown = signer
+            .sign_checkpoint_bytes(b"checkpoint-unknown-field")
+            .expect_err("resposta KMS com campo desconhecido deve falhar fechado");
+        assert!(matches!(err_unknown, EvidenceClientError::Serialization(_)));
+
+        // 3. Resposta mTLS acima de MAX_KMS_RESPONSE_LINE_BYTES deve falhar fechado (Rejected).
+        let err_oversized = signer
+            .sign_checkpoint_bytes(b"checkpoint-oversized-response")
+            .expect_err("resposta KMS acima de MAX_KMS_RESPONSE_LINE_BYTES deve falhar fechado");
+        assert!(
+            matches!(err_oversized, EvidenceClientError::Rejected(_)),
+            "esperado EvidenceClientError::Rejected para resposta acima do limite, obtido {err_oversized:?}"
+        );
 
         server_thread.join().expect("server thread");
     }

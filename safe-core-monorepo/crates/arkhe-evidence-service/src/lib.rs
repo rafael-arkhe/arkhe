@@ -36,7 +36,7 @@ pub use keys::{
 pub use kms::{
     KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
     DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_IDLE_TIMEOUT, DEFAULT_KMS_MAX_CONNECTION_AGE,
-    DEFAULT_KMS_RPC_TIMEOUT,
+    DEFAULT_KMS_RPC_TIMEOUT, MAX_KMS_RESPONSE_LINE_BYTES,
 };
 pub use service::{
     spawn_mtls_service, spawn_mtls_service_with_config, MtlsServerConfig, MtlsServerHandle,
@@ -58,4 +58,5 @@ pub use witness_node::{
 pub use witness_socket::{
     current_process_uid, load_witness_state, spawn_witness_unix_server, RemoteSocketWitness,
     WitnessPersistedState, WitnessServerConfig, WitnessServerHandle, DEFAULT_WITNESS_IO_TIMEOUT,
+    MAX_WITNESS_RPC_LINE_BYTES, MAX_WITNESS_STATE_BYTES,
 };
