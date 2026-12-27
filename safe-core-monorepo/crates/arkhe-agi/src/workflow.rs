@@ -1503,12 +1503,12 @@ where
                     .evaluate_compositional_candidate_batch(default_gate, candidate_calls)
                     .await
             } else {
-                let snapshot = self.trajectory.snapshot().await;
-                trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls)
+                let executed_tools = self.trajectory.executed_tool_names().await;
+                trajectory_gate.evaluate_tool_sequence(&executed_tools, candidate_calls)
             }
         } else {
-            let snapshot = self.trajectory.snapshot().await;
-            trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls)
+            let executed_tools = self.trajectory.executed_tool_names().await;
+            trajectory_gate.evaluate_tool_sequence(&executed_tools, candidate_calls)
         };
         if verdict.is_violation() {
             let reason = match &verdict {
@@ -1548,6 +1548,7 @@ where
         candidate_calls: &[ToolCall],
     ) -> Result<(), NodeExecError> {
         let mut recorded_any = false;
+        let mut blocked_error: Option<NodeExecError> = None;
 
         for call in candidate_calls {
             if let Some(caution_event) = self
@@ -1556,13 +1557,8 @@ where
                 .await
             {
                 recorded_any = true;
+
                 if caution_event.blocked {
-                    let events_snapshot = self.caution_tracker.caution_events().await;
-                    if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
-                        self.trajectory
-                            .set_metadata("caution_without_stop_events", events_json)
-                            .await;
-                    }
                     warn!(
                         session = %session_id,
                         node = %node_id,
@@ -1572,9 +1568,10 @@ where
                         reason = %caution_event.reason,
                         "Chamada de ferramenta no WorkflowRuntime bloqueada pelo detector caution-without-stop (HOLD/V1)"
                     );
-                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(
+                    blocked_error = Some(NodeExecError::Fatal(ArkheError::PermissionDenied(
                         caution_event.reason,
                     )));
+                    break;
                 }
             }
         }
@@ -1588,6 +1585,9 @@ where
             }
         }
 
+        if let Some(err) = blocked_error {
+            return Err(err);
+        }
         Ok(())
     }
 
