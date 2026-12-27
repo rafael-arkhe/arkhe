@@ -45,7 +45,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+from strict_json_f01 import StrictJsonError, dumps_strict_json, parse_strict_json  # noqa: E402
 
 INDUCTIVE_REASON_CODE_RE = re.compile(
     r"^\s*inductive\s+ReasonCode\s+where\b(.*?)(?:^\s*deriving\b|^\s*(?:def|theorem|lemma|structure|inductive|end)\b|\Z)",
@@ -1049,7 +1049,7 @@ def verify_seams_manifest_integrity(
     recorded_seams_sha = seams.get("seams_sha256")
     seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
     computed_seams_sha = hashlib.sha256(
-        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        dumps_strict_json(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()
     if not isinstance(recorded_seams_sha, str) or recorded_seams_sha != computed_seams_sha:
         errors.append(
