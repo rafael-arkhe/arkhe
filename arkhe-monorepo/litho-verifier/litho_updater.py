@@ -350,20 +350,26 @@ def read_bounded_response(
 
 
 def fetch_url(url: str, timeout: int = 15) -> str | None:
-    """Busca conteúdo HTML de uma URL."""
+    """Busca conteúdo HTML de uma URL HTTPS pública com proteção anti-SSRF."""
     try:
+        validated_url = validate_outbound_https_url(url)
         req = urllib.request.Request(
-            url,
+            validated_url,
             headers={
                 "User-Agent": "Mozilla/5.0 (LithoVerifier/3.1.0; Research Bot)",
                 "Accept": "text/html,application/xhtml+xml",
                 "Accept-Language": "en-US,en;q=0.9",
             },
         )
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response.read().decode("utf-8", errors="replace")
+        opener = urllib.request.build_opener(NoRedirectHandler())
+        with opener.open(req, timeout=timeout) as response:
+            body = read_bounded_response(response, MAX_RESPONSE_BYTES)
+            return body.decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         logger.warning(f"HTTP {e.code} em {url}")
+        return None
+    except OutboundEgressError as e:
+        logger.warning(f"URL bloqueada por política anti-SSRF ({url}): {e}")
         return None
     except Exception as e:
         logger.warning(f"Erro ao buscar {url}: {e}")
