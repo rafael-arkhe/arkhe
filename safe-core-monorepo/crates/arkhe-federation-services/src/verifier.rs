@@ -1743,6 +1743,8 @@ mod tests {
                     counter: 1,
                 }],
             }),
+            phi_c: None,
+            declared_effect: None,
         };
         let intent_digest = sign_work_intent(&mut intent, &intent_key);
 
