@@ -199,6 +199,53 @@ class TestCheckDocsHygiene(unittest.TestCase):
                 [(e[0], e[2]) for e in errors], [(cdh.PQC_ADR_DOCS[0], "pqc-adr-suite-drift")]
             )
 
+    def test_default_docs_includes_orbe_markdown_files(self) -> None:
+        self.assertIn("docs/orbe/01-conceituacao/PRD.md", cdh.DEFAULT_DOCS)
+        self.assertIn("docs/orbe/02-design/Mechanical_Drawings.md", cdh.DEFAULT_DOCS)
+        self.assertIn("docs/orbe/README.md", cdh.DEFAULT_DOCS)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orbe_doc = root / "docs" / "orbe" / "99-extra" / "Guia.md"
+            orbe_doc.parent.mkdir(parents=True, exist_ok=True)
+            orbe_doc.write_text("# Guia\n", encoding="utf-8")
+            discovered = cdh.discover_default_docs(root)
+            self.assertIn("docs/orbe/99-extra/Guia.md", discovered)
+
+    def test_rejects_nonexistent_tools_script_in_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            existing_script = root / "tools" / "scripts" / "ptbr_guard.py"
+            existing_script.parent.mkdir(parents=True, exist_ok=True)
+            existing_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+
+            doc = root / "README.md"
+            doc.write_text(
+                "# Demo\n\n"
+                "```bash\n"
+                "python3 tools/scripts/ptbr_guard.py\n"
+                "python3 tools/scripts/check_ptbr_hygiene.py\n"
+                "```\n\n"
+                "Execute tools/scripts/missing_guard.py ou veja "
+                "https://github.com/rafael-arkhe/arkhe/blob/main/tools/scripts/remote_only.py.\n"
+                "Padrão genérico: tools/scripts/<arquivo>.py e tools/scripts/*.py.\n",
+                encoding="utf-8",
+            )
+            errors = cdh.check_document(
+                "README.md",
+                root,
+                {"README.md", "tools/scripts/ptbr_guard.py"},
+                cargo_binaries={"arkhe"},
+                cargo_packages={"arkhe-cli"},
+            )
+            self.assertEqual(
+                errors,
+                [
+                    (5, "missing-tools-script", "tools/scripts/check_ptbr_hygiene.py"),
+                    (8, "missing-tools-script", "tools/scripts/missing_guard.py"),
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
