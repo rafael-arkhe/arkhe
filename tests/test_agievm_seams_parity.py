@@ -1934,6 +1934,80 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertIn(expected_err, proc.stderr)
                     ag_path.write_text(original_ag, encoding="utf-8")
 
+    def test_gas_budget_and_chat_oom_invariants_fail_closed_when_removed(self) -> None:
+        """Falha fechado (rc=1) se executeActionWithGasOutcome, teoremas ou testemunhas de maxGas/OOM forem removidos."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            ag_path = seams_dir / "ActionGate.lean"
+            original_ag = ag_path.read_text(encoding="utf-8")
+
+            ok_proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            mutations = (
+                (
+                    "remove_gas_execution_outcome_struct",
+                    "structure GasExecutionOutcome where",
+                    "structure GasExecutionOutcomeRemoved where",
+                    "GasExecutionOutcome",
+                ),
+                (
+                    "remove_gas_recorded_field",
+                    "  gasRecorded : Nat\n",
+                    "",
+                    "gasRecorded",
+                ),
+                (
+                    "remove_execute_action_with_gas_outcome",
+                    "def executeActionWithGasOutcome",
+                    "def executeActionWithGasOutcomeRemoved",
+                    "executeActionWithGasOutcome",
+                ),
+                (
+                    "remove_max_gas_unset_reason_from_exec",
+                    "      reasonCode := .REJECTED_MAX_GAS_UNSET\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_MAX_GAS_UNSET",
+                ),
+                (
+                    "remove_gas_limit_exceeded_reason_from_exec",
+                    "      reasonCode := .REJECTED_GAS_LIMIT_EXCEEDED\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
+                ),
+                (
+                    "remove_max_gas_unset_theorem",
+                    "theorem max_gas_unset_blocks_chat_and_restores_nonce",
+                    "theorem max_gas_unset_blocks_chat_and_restores_nonce_removed",
+                    "max_gas_unset_blocks_chat_and_restores_nonce",
+                ),
+                (
+                    "remove_chat_oom_theorem",
+                    "theorem chat_oom_consumes_nonce_and_records_gas",
+                    "theorem chat_oom_consumes_nonce_and_records_gas_removed",
+                    "chat_oom_consumes_nonce_and_records_gas",
+                ),
+                (
+                    "remove_gas_oom_negative_witness",
+                    "    r.approved = false ∧ r.reasonCode = .REJECTED_GAS_LIMIT_EXCEEDED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "    r.approved = true ∧ r.reasonCode = .APPROVED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
+                ),
+            )
+            for label, target, replacement, expected_err in mutations:
+                with self.subTest(mutation=label):
+                    mutated = original_ag.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_ag)
+                    ag_path.write_text(mutated, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
 
 if __name__ == "__main__":
     unittest.main()
