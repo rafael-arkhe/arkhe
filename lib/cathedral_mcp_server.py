@@ -219,7 +219,12 @@ def _detect_prompt_injection(text: str) -> str | None:
     return None
 
 
-def _inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) -> str | None:
+def inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) -> str | None:
+    """Inspeciona recursivamente um payload MCP em modo fail-closed.
+
+    Retorna uma string de motivo em caso de rejeição ou ``None`` quando o payload
+    está dentro dos limites de profundidade/tamanho e livre de padrões bloqueados.
+    """
     if _depth > MAX_MCP_NESTING_DEPTH:
         return f"nesting_depth_exceeded:{field}"
     if isinstance(value, str):
@@ -233,20 +238,23 @@ def _inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) 
         for k, v in value.items():
             key_path = f"{field}.{k}"
             if isinstance(k, str):
-                key_err = _inspect_mcp_payload(k, field=f"{field}.<key>", _depth=_depth + 1)
+                key_err = inspect_mcp_payload(k, field=f"{field}.<key>", _depth=_depth + 1)
                 if key_err is not None:
                     return key_err
-            val_err = _inspect_mcp_payload(v, field=key_path, _depth=_depth + 1)
+            val_err = inspect_mcp_payload(v, field=key_path, _depth=_depth + 1)
             if val_err is not None:
                 return val_err
         return None
     if isinstance(value, (list, tuple)):
         for idx, item in enumerate(value):
-            item_err = _inspect_mcp_payload(item, field=f"{field}[{idx}]", _depth=_depth + 1)
+            item_err = inspect_mcp_payload(item, field=f"{field}[{idx}]", _depth=_depth + 1)
             if item_err is not None:
                 return item_err
         return None
     return None
+
+
+_inspect_mcp_payload = inspect_mcp_payload
 
 
 def validate_dkes_gram_inputs(

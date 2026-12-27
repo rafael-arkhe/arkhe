@@ -34,13 +34,22 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
 try:
-    from cathedral_mcp_server import validate_dkes_gram_inputs
+    from cathedral_mcp_server import (
+        GooseMCPCathedralServer,
+        inspect_mcp_payload,
+        validate_dkes_gram_inputs,
+    )
 except ImportError:
-    from lib.cathedral_mcp_server import validate_dkes_gram_inputs
+    from lib.cathedral_mcp_server import (
+        GooseMCPCathedralServer,
+        inspect_mcp_payload,
+        validate_dkes_gram_inputs,
+    )
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
@@ -455,7 +464,10 @@ class AntigravityMCPCathedralServer:
     )
     """
 
-    def __init__(self):
+    def __init__(self, alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None):
+        self.alignment_evaluator = alignment_evaluator
+        self._payload_inspector = inspect_mcp_payload
+        self._gate_server = GooseMCPCathedralServer(alignment_evaluator=alignment_evaluator)
         self.tools = CathedralToolsForAntigravity()
         self.seal = self._compute_seal()
         self.invocation_log = deque(maxlen=1000)
