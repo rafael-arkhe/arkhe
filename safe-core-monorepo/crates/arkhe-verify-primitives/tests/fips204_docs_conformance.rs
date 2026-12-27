@@ -453,9 +453,9 @@ fn test_adr_pqc_consumer_count_matches_workspace_manifests() {
             marker.internal, actual_count, actual_consumers
         );
 
-        assert!(
-            marker.pending_fips204_satellites <= 1,
-            "{rel} must not regress `pending-fips204-satellites` above 1 after arkhe-solana#246 (got {})",
+        assert_eq!(
+            marker.pending_fips204_satellites, 0,
+            "{rel} must not regress `pending-fips204-satellites` above 0 after rbb-arkhe migration (got {})",
             marker.pending_fips204_satellites
         );
 
