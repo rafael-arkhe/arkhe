@@ -218,7 +218,14 @@ class StochasticResilienceValidator:
         self.window = NonTautologicalWindow()
         self.history = []
 
-    def validate(self, protocol_runner, p_error_base=P_ERROR_BASE, verbose=True):
+    def validate(
+        self,
+        protocol_runner,
+        p_error_base=P_ERROR_BASE,
+        verbose=True,
+        seed: int | None = None,
+        rng: np.random.Generator | None = None,
+    ):
         results = []
         for seed in range(self.n_seeds):
             # Adiciona pequena variação no p_error para explorar a janela
