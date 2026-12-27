@@ -12,6 +12,9 @@ use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey, ML_DSA_65_SK
 use ed25519_dalek::SigningKey;
 use zeroize::Zeroizing;
 
+/// Tamanho máximo (em bytes) aceito ao carregar um arquivo de segredo/chave em [`load_secret_bytes_strict`].
+pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
+
 /// Lê um arquivo de segredo verificando estritamente permissões `0o600` (ou mais restritas) em Unix.
 ///
 /// Rejeita arquivos inexistentes, não regulares (como diretórios ou FIFOs) ou com

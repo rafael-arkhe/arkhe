@@ -41,6 +41,9 @@ pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
 /// Tamanho máximo padrão de lote para group-commit no worker de persistência.
 pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
 
+/// Tamanho máximo (em bytes) aceito ao carregar o arquivo WAL evidencial na inicialização.
+pub const MAX_WAL_FILE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PersistWorkerConfig {

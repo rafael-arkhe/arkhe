@@ -192,11 +192,15 @@ impl HardwareSealingKeyProvider for TdxHardwareSealingKeyProvider {
     }
 }
 
+/// Tamanho máximo (em bytes) aceito ao carregar um [`SealedKeyBlob`] selado em disco.
+pub const MAX_SEALED_KEY_BLOB_BYTES: usize = 16 * 1024;
+
 /// Blob autenticado e cifrado contendo a semente `ML-DSA-65` selada por hardware.
 ///
 /// Usa fluxo cifrado BLAKE3 com nonce aleatório de 24 bytes + MAC BLAKE3 autenticado
 /// (verificado em tempo constante) cobrindo versão, contexto AAD, nonce e texto cifrado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SealedKeyBlob {
     /// Versão do formato do blob selado (`1`).
     pub version: u32,

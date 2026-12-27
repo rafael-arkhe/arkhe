@@ -26,8 +26,12 @@ use crate::grpc_server::{build_grpc_server_builder, spawn_spiffe_tls_incoming};
 use crate::service::MtlsServerConfig;
 use crate::witness::{WitnessRpcRequest, WitnessRpcResponse};
 
+/// Tamanho máximo (em bytes) aceito ao carregar arquivo de chave Ed25519 da testemunha.
+pub const MAX_WITNESS_KEY_FILE_BYTES: usize = 4 * 1024;
+
 /// Estado durável persistido em disco por cada nó `arkhe-witness-node`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessDiskState {
     /// Último `tree_size` coassinado por esta testemunha (`0` quando ainda não coassinou).
     pub last_tree_size: u64,

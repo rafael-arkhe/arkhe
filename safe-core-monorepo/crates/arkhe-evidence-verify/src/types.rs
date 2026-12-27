@@ -100,6 +100,7 @@ pub enum EvidenceVerifyError {
 
 /// Um registro imutável da cadeia evidencial, com carimbo monotônico emitido pelo enclave TEE.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvidenceRecord {
     /// Posição do registro na cadeia.
     pub index: u64,
@@ -225,6 +226,7 @@ impl EvidenceRecord {
 
 /// Plataforma de hardware TEE ou HSM que custodía a chave `ML-DSA-65` não exportável.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum TeePlatform {
     /// AWS Nitro Enclaves.
     AwsNitroEnclave,
@@ -263,6 +265,7 @@ pub fn derive_enclave_report_data(public_key_bytes: &[u8]) -> [u8; 64] {
 /// Resultado detalhado da verificação de uma atestação Intel TDX DCAP,
 /// expondo explicitamente uso de cache local degradado (`degraded`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TdxAttestationVerification {
     /// Resultado completo retornado por [`arkhe_tee::TdxVerifier`].
     pub quote_verification: QuoteVerification,
@@ -277,6 +280,7 @@ pub struct TdxAttestationVerification {
 /// Evidência de atestação remota de hardware vinculando medição do enclave (`MRTD`/`PCR0`)
 /// e a chave pública `ML-DSA-65` via `report_data`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TeeAttestationEvidence {
     /// Plataforma de hardware TEE/HSM.
     pub platform: TeePlatform,
@@ -549,6 +553,7 @@ impl TeeAttestationEvidence {
 
 /// Coassinatura emitida por uma testemunha externa independente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessCosignature {
     /// Identificador único da testemunha.
     pub witness_id: String,
@@ -575,6 +580,7 @@ impl WitnessCosignature {
 
 /// Testemunha externa confiável com chave pública Ed25519 fixada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustedWitness {
     /// Identificador da testemunha.
     pub witness_id: String,
@@ -586,6 +592,7 @@ pub struct TrustedWitness {
 ///
 /// Nunca confia em `SignedCheckpoint.public_key_hex` de forma isolada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinnedEnclaveTrust {
     /// Plataforma TEE/HSM esperada.
     pub expected_platform: TeePlatform,
@@ -623,6 +630,7 @@ pub struct PinnedEnclaveTrust {
 /// Checkpoint MMR assinado por `ML-DSA-65` no enclave TEE, acompanhado de
 /// atestação remota de hardware e coassinaturas do quórum de testemunhas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedCheckpoint {
     /// Tamanho atual da árvore MMR.
     pub tree_size: u64,
@@ -805,6 +813,7 @@ impl SignedCheckpoint {
 /// Recibo imutável emitido pelo serviço evidencial remoto após assinatura no enclave
 /// e coassinatura do quórum de testemunhas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvidentialReceipt {
     /// Registro anexado com carimbo monotônico do enclave.
     pub record: EvidenceRecord,

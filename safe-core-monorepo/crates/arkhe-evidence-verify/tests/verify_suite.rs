@@ -619,3 +619,120 @@ async fn release_or_default_build_rejects_synthetic_ed25519_for_all_platforms() 
         );
     }
 }
+
+#[test]
+fn f01_evidence_receipt_and_checkpoint_reject_unknown_fields() {
+    use arkhe_evidence_verify::{
+        record_leaf_digest, Blake3Mmr, EvidenceRecord, EvidentialReceipt, SignedCheckpoint,
+        TdxAttestationVerification, TrustedWitness, WitnessCosignature, GENESIS_HASH, PROFILE_ID,
+    };
+
+    fn assert_rejects_unknown_field<T>(valid: &T, label: &str)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug,
+    {
+        let mut val = serde_json::to_value(valid).expect("serialize valid fixture");
+        // Round-trip válido deve suceder.
+        let _: T = serde_json::from_value(val.clone())
+            .unwrap_or_else(|e| panic!("{label}: JSON válido deveria desserializar: {e}"));
+
+        val.as_object_mut()
+            .unwrap_or_else(|| panic!("{label}: esperado objeto JSON"))
+            .insert(
+                "unexpected_f01_field".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        let err = serde_json::from_value::<T>(val)
+            .expect_err(&format!("{label}: campo desconhecido deve ser rejeitado (F0.1)"));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("unknown field"),
+            "{label}: esperado erro de campo desconhecido, obtido: {msg}"
+        );
+    }
+
+    let record = EvidenceRecord::build(0, b"f01-strict-schema".to_vec(), 1_700_000_001, GENESIS_HASH);
+    assert_rejects_unknown_field(&record, "EvidenceRecord");
+
+    let attestation = TeeAttestationEvidence {
+        platform: TeePlatform::IntelTdx,
+        enclave_measurement_hex: "aa".repeat(48),
+        report_data_hex: "bb".repeat(64),
+        attestation_chain_sig_hex: "cc".repeat(64),
+        tdx_quote_bytes: None,
+    };
+    assert_rejects_unknown_field(&attestation, "TeeAttestationEvidence");
+
+    let cosig = WitnessCosignature {
+        witness_id: "witness-1".to_string(),
+        public_key_hex: "11".repeat(32),
+        signature_hex: "22".repeat(64),
+    };
+    assert_rejects_unknown_field(&cosig, "WitnessCosignature");
+
+    let trusted_witness = TrustedWitness {
+        witness_id: "witness-1".to_string(),
+        public_key_hex: "11".repeat(32),
+    };
+    assert_rejects_unknown_field(&trusted_witness, "TrustedWitness");
+
+    let trust = PinnedEnclaveTrust {
+        expected_platform: TeePlatform::IntelTdx,
+        expected_measurement_hex: "aa".repeat(48),
+        attestation_root_public_key_hex: "33".repeat(32),
+        pinned_public_key_hex: "44".repeat(32),
+        trusted_witnesses: vec![trusted_witness],
+        witness_quorum_threshold: 1,
+        expected_rtmr_hex: None,
+        tdx_pccs_url: None,
+        tdx_collateral_cache_dir: None,
+        tdx_collateral_ttl_secs: None,
+        tdx_offline_cache_only: false,
+        require_hardware_tdx_quote: false,
+    };
+    assert_rejects_unknown_field(&trust, "PinnedEnclaveTrust");
+
+    let mut mmr = Blake3Mmr::new();
+    let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+    mmr.push_leaf(leaf_digest);
+    let mmr_root = mmr.root();
+    let inclusion_proof = mmr.inclusion_proof(0).expect("inclusion proof");
+
+    let checkpoint = SignedCheckpoint {
+        tree_size: 1,
+        mmr_root_hex: hex::encode(mmr_root),
+        latest_record_hash_hex: hex::encode(record.hash),
+        timestamp: record.timestamp,
+        public_key_hex: "44".repeat(32),
+        signature_hex: "55".repeat(64),
+        attestation,
+        witness_cosignatures: vec![cosig],
+    };
+    assert_rejects_unknown_field(&checkpoint, "SignedCheckpoint");
+
+    let receipt = EvidentialReceipt {
+        record,
+        tree_size: 1,
+        mmr_profile: PROFILE_ID.to_string(),
+        mmr_root_hex: hex::encode(mmr_root),
+        leaf_digest_hex: hex::encode(leaf_digest),
+        inclusion_proof,
+        checkpoint,
+    };
+    assert_rejects_unknown_field(&receipt, "EvidentialReceipt");
+
+    // TeePlatform (enum) deve rejeitar variante/estrutura desconhecida.
+    assert!(serde_json::from_str::<TeePlatform>(r#""UnknownPlatform""#).is_err());
+    assert!(serde_json::from_str::<TeePlatform>(r#"{"IntelTdx":{"extra":1}}"#).is_err());
+
+    // TdxAttestationVerification deve rejeitar campo desconhecido antes de campos ausentes.
+    let tdx_err = serde_json::from_str::<TdxAttestationVerification>(
+        r#"{"unexpected_f01_field":true}"#,
+    )
+    .expect_err("TdxAttestationVerification deve rejeitar campo desconhecido (F0.1)");
+    assert!(
+        tdx_err.to_string().contains("unknown field"),
+        "TdxAttestationVerification: esperado erro de campo desconhecido, obtido: {tdx_err}"
+    );
+}
+
