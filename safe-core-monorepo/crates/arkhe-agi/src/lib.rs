@@ -12,6 +12,7 @@ pub mod compliance;
 pub mod coordinator;
 pub mod coordinator_governance;
 pub mod coordinator_workflow;
+pub(crate) mod execution_origin;
 pub mod executor;
 pub mod finality;
 pub mod geometry;
