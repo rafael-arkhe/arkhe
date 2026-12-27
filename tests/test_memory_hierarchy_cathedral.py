@@ -5,7 +5,13 @@ import sys
 import pytest
 
 sys.path.insert(0, "substrates/967-memory-hierarchy-cathedral")
-from memory_hierarchy_cathedral import MemoryAccessPattern, MemoryHierarchyCathedral
+from memory_hierarchy_cathedral import (
+    AccessProfile,
+    CacheLevel,
+    HardwareRooflineSpec,
+    MemoryAccessPattern,
+    MemoryHierarchyCathedral,
+)
 
 
 @pytest.fixture
@@ -161,3 +167,215 @@ class TestMemoryHierarchyCathedral:
             assert "rule" in rule
             assert "cathedral_mapping" in rule
             assert "substrates" in rule
+
+    def test_roofline_classifies_gemv_memory_bound_and_gemm_compute_bound(self):
+        """Guardrail #1: Roofline classifica GEMV como memory-bound e GEMM como compute-bound."""
+        h100_spec = HardwareRooflineSpec(peak_tflops=989.0, peak_bandwidth_gbps=3350.0)
+        cathedral = MemoryHierarchyCathedral(roofline_spec=h100_spec)
+
+        # GEMV FP32: 2 FLOPs por elemento / 4 bytes = 0.5 FLOPs/byte << ridge_point (~295.22)
+        gemv = AccessProfile(
+            substrate_id=1001,
+            working_set_kb=4096,
+            access_pattern="sequential",
+            temporal_locality=0.2,
+            spatial_locality=0.95,
+            read_write_ratio=0.9,
+            flops_per_element=2.0,
+            bytes_per_element=4,
+        )
+        # GEMM FP32 bloqueado: 2000 FLOPs por elemento / 4 bytes = 500.0 FLOPs/byte > ridge_point (~295.22)
+        gemm = AccessProfile(
+            substrate_id=1002,
+            working_set_kb=4096,
+            access_pattern="sequential",
+            temporal_locality=0.95,
+            spatial_locality=0.95,
+            read_write_ratio=0.9,
+            flops_per_element=2000.0,
+            bytes_per_element=4,
+        )
+        cathedral.register_substrate(gemv.substrate_id, gemv)
+        cathedral.register_substrate(gemm.substrate_id, gemm)
+
+        gemv_sim = cathedral.simulate_access(gemv.substrate_id, num_accesses=500, seed=42)
+        gemm_sim = cathedral.simulate_access(gemm.substrate_id, num_accesses=500, seed=42)
+
+        assert gemv_sim["bound_criterion"] == "roofline"
+        assert gemv_sim["operational_intensity"] == pytest.approx(0.5)
+        assert gemv_sim["ridge_point"] == pytest.approx(h100_spec.ridge_point, rel=1e-4)
+        assert gemv_sim["operational_intensity"] < gemv_sim["ridge_point"]
+        assert gemv_sim["memory_bound"] is True
+
+        assert gemm_sim["bound_criterion"] == "roofline"
+        assert gemm_sim["operational_intensity"] == pytest.approx(500.0)
+        assert gemm_sim["operational_intensity"] >= gemm_sim["ridge_point"]
+        assert gemm_sim["memory_bound"] is False
+        assert gemm_sim["attainable_tflops"] == pytest.approx(h100_spec.peak_tflops)
+
+    def test_hit_rate_excludes_ram_misses(self, cathedral):
+        """Acessos que vão à RAM não podem ser contados como hits de cache."""
+        streaming_64b = AccessProfile(
+            substrate_id=1010,
+            working_set_kb=65536,  # 64 MB > L3 (32 MB)
+            access_pattern="sequential",
+            temporal_locality=0.0,
+            spatial_locality=0.0,
+            read_write_ratio=1.0,
+            bytes_per_element=64,  # 1 linha inteira por acesso -> 100% miss compulsório
+        )
+        cathedral.register_substrate(streaming_64b.substrate_id, streaming_64b)
+        sim = cathedral.simulate_access(streaming_64b.substrate_id, num_accesses=500, seed=42)
+
+        assert sim["hits"]["RAM"] == 500
+        assert sim["hit_rate"] == 0.0
+        assert sim["ram_miss_rate"] == 1.0
+        assert sim["hit_rate"] + sim["ram_miss_rate"] == pytest.approx(1.0)
+
+    def test_lru_evicts_least_recently_used_line(self, cathedral):
+        """LRU real mantém linha re-acessada recentemente e despeja a menos usada."""
+        max_l1 = cathedral._max_lines(cathedral.cache_hierarchy[0])  # 768 linhas
+        # Preenche L1d com linhas 0..max_l1-1
+        for line in range(max_l1):
+            evicted = cathedral._touch_cache_line("L1d", line, is_write=False, max_lines=max_l1)
+            assert evicted is None
+
+        # Re-acessa linha 0 (move para MRU); agora linha 1 passa a ser LRU
+        evicted = cathedral._touch_cache_line("L1d", 0, is_write=False, max_lines=max_l1)
+        assert evicted is None
+
+        # Inserção da linha max_l1 deve despejar linha 1 (LRU), preservando linha 0
+        evicted = cathedral._touch_cache_line("L1d", max_l1, is_write=False, max_lines=max_l1)
+        assert evicted == (1, False)
+        assert 0 in cathedral._cache_state["L1d"]
+        assert 1 not in cathedral._cache_state["L1d"]
+
+    def test_memory_bound_fallback_uses_ram_miss_rate_when_flops_zero(self, cathedral):
+        """Quando flops_per_element == 0, memory_bound usa ram_miss_rate (sem inversão)."""
+        l1_resident = AccessProfile(
+            substrate_id=1020,
+            working_set_kb=16,  # Cabe em L1d (48 KB)
+            access_pattern="sequential",
+            temporal_locality=0.95,
+            spatial_locality=0.95,
+            read_write_ratio=1.0,
+            flops_per_element=0.0,
+            bytes_per_element=4,
+        )
+        ram_thrashing = AccessProfile(
+            substrate_id=1021,
+            working_set_kb=65536,  # 64 MB > L3 (32 MB)
+            access_pattern="random",
+            temporal_locality=0.0,
+            spatial_locality=0.0,
+            read_write_ratio=1.0,
+            flops_per_element=0.0,
+            bytes_per_element=64,
+        )
+        cathedral.register_substrate(l1_resident.substrate_id, l1_resident)
+        cathedral.register_substrate(ram_thrashing.substrate_id, ram_thrashing)
+
+        sim_l1 = cathedral.simulate_access(l1_resident.substrate_id, num_accesses=1000, seed=42)
+        sim_ram = cathedral.simulate_access(ram_thrashing.substrate_id, num_accesses=1000, seed=42)
+
+        assert sim_l1["bound_criterion"] == "ram_miss_rate"
+        assert sim_l1["ram_miss_rate"] <= 0.2
+        assert sim_l1["memory_bound"] is False
+
+        assert sim_ram["bound_criterion"] == "ram_miss_rate"
+        assert sim_ram["ram_miss_rate"] > 0.2
+        assert sim_ram["memory_bound"] is True
+
+    def test_read_write_ratio_tracks_reads_writes_and_writebacks(self):
+        """read_write_ratio controla leituras, escritas e penalidade de write-back sujo."""
+        # Cache pequeno para forçar despejos sujos do último nível para a RAM
+        cathedral = MemoryHierarchyCathedral()
+        cathedral.cache_hierarchy = [
+            CacheLevel("L1d", 1, 4, 4, 64, False),  # 16 linhas
+            CacheLevel("L1i", 1, 4, 4, 64, False),
+            CacheLevel("L2", 2, 12, 8, 64, False),  # 32 linhas
+            CacheLevel("L3", 4, 40, 8, 64, True),  # 64 linhas
+        ]
+
+        read_only = AccessProfile(
+            substrate_id=1030,
+            working_set_kb=16,  # 256 linhas > L3 (64 linhas)
+            access_pattern="sequential",
+            temporal_locality=0.1,
+            spatial_locality=0.5,
+            read_write_ratio=1.0,
+            bytes_per_element=64,
+        )
+        write_only = AccessProfile(
+            substrate_id=1031,
+            working_set_kb=16,
+            access_pattern="sequential",
+            temporal_locality=0.1,
+            spatial_locality=0.5,
+            read_write_ratio=0.0,
+            bytes_per_element=64,
+        )
+        cathedral.register_substrate(read_only.substrate_id, read_only)
+        cathedral.register_substrate(write_only.substrate_id, write_only)
+
+        sim_ro = cathedral.simulate_access(read_only.substrate_id, num_accesses=200, seed=42)
+        sim_wo = cathedral.simulate_access(write_only.substrate_id, num_accesses=200, seed=42)
+
+        assert sim_ro["reads"] == 200
+        assert sim_ro["writes"] == 0
+        assert sim_ro["writebacks"] == 0
+
+        assert sim_wo["reads"] == 0
+        assert sim_wo["writes"] == 200
+        assert sim_wo["writebacks"] > 0
+        assert sim_wo["total_cycles"] > sim_ro["total_cycles"]
+
+    def test_optional_vram_hbm_level(self):
+        """Nível opcional VRAM_HBM integra footprint e simulação sem quebrar o padrão CPU."""
+        hbm3 = CacheLevel(
+            "VRAM_HBM",
+            size_kb=131072,
+            latency_cycles=120,
+            associativity=16,
+            line_size_bytes=64,
+            shared=True,
+        )
+        h100_spec = HardwareRooflineSpec(peak_tflops=989.0, peak_bandwidth_gbps=3350.0)
+        cathedral = MemoryHierarchyCathedral(roofline_spec=h100_spec, vram_hbm=hbm3)
+
+        assert cathedral.cache_hierarchy[-1].name == "VRAM_HBM"
+        profile = AccessProfile(
+            substrate_id=1040,
+            working_set_kb=65536,  # 64 MB: excede L3 (32 MB), cabe em VRAM_HBM (128 MB)
+            access_pattern="sequential",
+            temporal_locality=0.8,
+            spatial_locality=0.9,
+            read_write_ratio=0.9,
+            flops_per_element=4.0,
+            bytes_per_element=4,
+        )
+        cathedral.register_substrate(profile.substrate_id, profile)
+
+        fp = cathedral.cache_footprint(profile.substrate_id)
+        assert fp["optimal_cache"]["level"] == "VRAM_HBM"
+
+        sim = cathedral.simulate_access(profile.substrate_id, num_accesses=200, seed=42)
+        assert "VRAM_HBM" in sim["hits"]
+        assert "VRAM_HBM" in sim["misses"]
+        assert sim["memory_bound"] is True
+
+    def test_contract_validation_fail_closed(self):
+        """Validações fail-closed para AccessProfile e HardwareRooflineSpec."""
+        assert AccessProfile is MemoryAccessPattern
+
+        with pytest.raises(ValueError, match="bytes_per_element"):
+            AccessProfile(1, 64, "sequential", 0.5, 0.5, 0.5, bytes_per_element=0)
+
+        with pytest.raises(ValueError, match="flops_per_element"):
+            AccessProfile(1, 64, "sequential", 0.5, 0.5, 0.5, flops_per_element=-1.0)
+
+        with pytest.raises(ValueError, match="peak_tflops"):
+            HardwareRooflineSpec(peak_tflops=0.0, peak_bandwidth_gbps=100.0)
+
+        with pytest.raises(ValueError, match="peak_bandwidth_gbps"):
+            HardwareRooflineSpec(peak_tflops=10.0, peak_bandwidth_gbps=-5.0)

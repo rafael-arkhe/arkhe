@@ -6,6 +6,7 @@
 # 2026-05-29
 
 import random
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum
 
@@ -148,12 +149,53 @@ class MemoryHierarchyCathedral:
         # Cathedral substrate memory profiles
         self.substrate_profiles: dict[int, MemoryAccessPattern] = {}
 
-        # Simulated cache state (simplified LRU per level)
-        self._cache_state: dict[str, set] = {
-            "L1d": set(),
-            "L2": set(),
-            "L3": set(),
+        # Simulated cache state (true O(1) LRU per level: line_addr -> is_dirty)
+        self._cache_state: dict[str, OrderedDict[int, bool]] = {
+            level.name: OrderedDict() for level in self._data_cache_levels()
         }
+
+    def _data_cache_levels(self) -> list[CacheLevel]:
+        """Retorna os níveis de cache de dados (exclui L1i; inclui VRAM_HBM se configurado)."""
+        return [level for level in self.cache_hierarchy if level.name != "L1i"]
+
+    @staticmethod
+    def _max_lines(level: CacheLevel) -> int:
+        """Capacidade máxima do nível de cache em linhas."""
+        return max(1, (level.size_kb * 1024) // level.line_size_bytes)
+
+    def _touch_cache_line(
+        self,
+        level_name: str,
+        line_addr: int,
+        is_write: bool,
+        max_lines: int,
+    ) -> tuple[int, bool] | None:
+        """Atualiza posição LRU da linha e despeja a menos recentemente usada se exceder capacidade."""
+        cache = self._cache_state[level_name]
+        if line_addr in cache:
+            cache.move_to_end(line_addr)
+            if is_write:
+                cache[line_addr] = True
+            return None
+
+        cache[line_addr] = is_write
+        if len(cache) > max_lines:
+            return cache.popitem(last=False)
+        return None
+
+    def _propagate_dirty_eviction(
+        self,
+        data_levels: list[CacheLevel],
+        from_idx: int,
+        evicted_line: int,
+    ) -> bool:
+        """Propaga linha suja despejada para o próximo nível; retorna True se exigir write-back na RAM."""
+        if from_idx + 1 < len(data_levels):
+            next_cache = self._cache_state[data_levels[from_idx + 1].name]
+            if evicted_line in next_cache:
+                next_cache[evicted_line] = True
+                return False
+        return True
 
     def register_substrate(self, substrate_id: int, profile: MemoryAccessPattern):
         """Register a substrate's memory access pattern."""
@@ -336,7 +378,12 @@ class MemoryHierarchyCathedral:
             "recommendations": recommendations,
         }
 
-    def simulate_access(self, substrate_id: int, num_accesses: int = 10000) -> dict:
+    def simulate_access(
+        self,
+        substrate_id: int,
+        num_accesses: int = 10000,
+        seed: int | None = None,
+    ) -> dict:
         """
         Simulate memory accesses and report performance metrics.
         """
@@ -344,76 +391,118 @@ class MemoryHierarchyCathedral:
         if not profile:
             return {"error": "Substrate not registered"}
 
-        # Reset cache state for clean simulation
-        self._cache_state = {"L1d": set(), "L2": set(), "L3": set()}
+        data_levels = self._data_cache_levels()
+        max_lines_by_level = {level.name: self._max_lines(level) for level in data_levels}
+
+        # Reset cache state for clean simulation (true LRU per level)
+        self._cache_state = {level.name: OrderedDict() for level in data_levels}
 
         # Simulate cache hierarchy
         total_cycles = 0
-        hits = {"L1d": 0, "L2": 0, "L3": 0, "RAM": 0}
-        misses = {"L1d": 0, "L2": 0, "L3": 0}
+        hits: dict[str, int] = {level.name: 0 for level in data_levels}
+        hits["RAM"] = 0
+        misses: dict[str, int] = {level.name: 0 for level in data_levels}
+        reads = 0
+        writes = 0
+        writebacks = 0
 
-        working_set_bytes = int(profile.working_set_kb * 1024)
-        line_size = 64
-        max(1, working_set_bytes // line_size)
+        line_size = data_levels[0].line_size_bytes
+        working_set_bytes = max(line_size, int(profile.working_set_kb * 1024))
+        rng = random.Random(seed) if seed is not None else random
 
         for i in range(num_accesses):
             # Generate address based on access pattern
             if profile.access_pattern == "sequential":
-                addr = (i * line_size) % working_set_bytes
+                addr = (i * profile.bytes_per_element) % working_set_bytes
             elif profile.access_pattern == "strided":
                 addr = (i * profile.stride_bytes) % working_set_bytes
             else:  # random
-                addr = random.randint(0, max(1, working_set_bytes - line_size))
+                addr = rng.randint(0, working_set_bytes - 1)
 
             line_addr = addr // line_size
 
-            # Determine if write or read
-            random.random() > profile.read_write_ratio
+            # Determine if write or read honoring read_write_ratio
+            is_write = rng.random() >= profile.read_write_ratio
+            if is_write:
+                writes += 1
+            else:
+                reads += 1
 
-            # Check cache hierarchy (simplified)
-            if line_addr in self._cache_state["L1d"]:
-                hits["L1d"] += 1
-                latency = self.cache_hierarchy[0].latency_cycles
-            elif line_addr in self._cache_state["L2"]:
-                hits["L2"] += 1
-                misses["L1d"] += 1
-                latency = self.cache_hierarchy[2].latency_cycles
-                self._cache_state["L1d"].add(line_addr)
-            elif line_addr in self._cache_state["L3"]:
-                hits["L3"] += 1
-                misses["L1d"] += 1
-                misses["L2"] += 1
-                latency = self.cache_hierarchy[3].latency_cycles
-                self._cache_state["L2"].add(line_addr)
-                self._cache_state["L1d"].add(line_addr)
+            # Check cache hierarchy from fastest to slowest (L1d -> L2 -> L3 [-> VRAM_HBM])
+            hit_idx: int | None = None
+            for idx, level in enumerate(data_levels):
+                if line_addr in self._cache_state[level.name]:
+                    hit_idx = idx
+                    break
+
+            if hit_idx is not None:
+                hit_level = data_levels[hit_idx]
+                hits[hit_level.name] += 1
+                for miss_idx in range(hit_idx):
+                    misses[data_levels[miss_idx].name] += 1
+                latency = hit_level.latency_cycles
+
+                self._touch_cache_line(
+                    hit_level.name,
+                    line_addr,
+                    is_write=(is_write and hit_idx == 0),
+                    max_lines=max_lines_by_level[hit_level.name],
+                )
+                for promo_idx in range(hit_idx - 1, -1, -1):
+                    promo_level = data_levels[promo_idx]
+                    evicted = self._touch_cache_line(
+                        promo_level.name,
+                        line_addr,
+                        is_write=(is_write and promo_idx == 0),
+                        max_lines=max_lines_by_level[promo_level.name],
+                    )
+                    if evicted is not None and evicted[1]:
+                        if self._propagate_dirty_eviction(data_levels, promo_idx, evicted[0]):
+                            writebacks += 1
+                            latency += self.ram_latency_cycles
             else:
                 hits["RAM"] += 1
-                misses["L1d"] += 1
-                misses["L2"] += 1
-                misses["L3"] += 1
+                for level in data_levels:
+                    misses[level.name] += 1
                 latency = self.ram_latency_cycles
-                self._cache_state["L3"].add(line_addr)
-                self._cache_state["L2"].add(line_addr)
-                self._cache_state["L1d"].add(line_addr)
 
-            # Eviction: simple FIFO-like limit
-            for level_name, max_size in [("L1d", 768), ("L2", 16384), ("L3", 524288)]:
-                if len(self._cache_state[level_name]) > max_size:
-                    to_remove = list(self._cache_state[level_name])[:100]
-                    for r in to_remove:
-                        self._cache_state[level_name].discard(r)
+                for insert_idx in range(len(data_levels) - 1, -1, -1):
+                    insert_level = data_levels[insert_idx]
+                    evicted = self._touch_cache_line(
+                        insert_level.name,
+                        line_addr,
+                        is_write=(is_write and insert_idx == 0),
+                        max_lines=max_lines_by_level[insert_level.name],
+                    )
+                    if evicted is not None and evicted[1]:
+                        if self._propagate_dirty_eviction(data_levels, insert_idx, evicted[0]):
+                            writebacks += 1
+                            latency += self.ram_latency_cycles
 
             total_cycles += latency
 
-        # Calculate metrics
-        total_hits = sum(hits.values())
-        hit_rate = total_hits / num_accesses if num_accesses > 0 else 0
-        avg_latency = total_cycles / num_accesses if num_accesses > 0 else 0
+        # Calculate metrics (exclude RAM misses from cache hit_rate)
+        cache_hits = sum(count for level_name, count in hits.items() if level_name != "RAM")
+        hit_rate = cache_hits / num_accesses if num_accesses > 0 else 0.0
+        ram_miss_rate = hits["RAM"] / num_accesses if num_accesses > 0 else 0.0
+        avg_latency = total_cycles / num_accesses if num_accesses > 0 else 0.0
 
         # Memory bandwidth estimate
-        bytes_accessed = num_accesses * line_size
-        seconds = total_cycles / (4.0e9)  # Assume 4GHz
-        bandwidth_gbps = (bytes_accessed / seconds) / 1e9 if seconds > 0 else 0
+        bytes_accessed = num_accesses * profile.bytes_per_element
+        seconds = total_cycles / 4.0e9  # Assume 4GHz
+        bandwidth_gbps = (bytes_accessed / seconds) / 1e9 if seconds > 0 else 0.0
+
+        # Roofline classification (falls back to ram_miss_rate when flops_per_element == 0)
+        operational_intensity = profile.operational_intensity
+        ridge_point = self.roofline_spec.ridge_point
+        attainable_tflops = self.roofline_spec.attainable_tflops(operational_intensity)
+
+        if profile.flops_per_element > 0:
+            memory_bound = self.roofline_spec.is_memory_bound(operational_intensity)
+            bound_criterion = "roofline"
+        else:
+            memory_bound = ram_miss_rate > 0.2
+            bound_criterion = "ram_miss_rate"
 
         return {
             "substrate_id": substrate_id,
@@ -421,10 +510,18 @@ class MemoryHierarchyCathedral:
             "hits": hits,
             "misses": misses,
             "hit_rate": round(hit_rate, 4),
+            "ram_miss_rate": round(ram_miss_rate, 4),
+            "reads": reads,
+            "writes": writes,
+            "writebacks": writebacks,
             "avg_latency_cycles": round(avg_latency, 2),
             "total_cycles": total_cycles,
             "bandwidth_gbps": round(bandwidth_gbps, 2),
-            "memory_bound": bandwidth_gbps > self.ram_bandwidth_gbps * 0.8,
+            "operational_intensity": round(operational_intensity, 4),
+            "ridge_point": round(ridge_point, 4),
+            "attainable_tflops": round(attainable_tflops, 4),
+            "bound_criterion": bound_criterion,
+            "memory_bound": memory_bound,
             "working_set_kb": profile.working_set_kb,
             "access_pattern": profile.access_pattern,
         }
@@ -466,6 +563,8 @@ class MemoryHierarchyCathedral:
         hr = simulation.get("hit_rate", "N/A")
         al = simulation.get("avg_latency_cycles", "N/A")
         bw = simulation.get("bandwidth_gbps", "N/A")
+        oi = simulation.get("operational_intensity", 0.0)
+        rp = simulation.get("ridge_point", "N/A")
         mb = simulation.get("memory_bound", False)
         mb_str = "YES" if mb else "NO"
 
@@ -483,6 +582,7 @@ class MemoryHierarchyCathedral:
             "  Hit Rate: " + str(hr),
             "  Avg Latency: " + str(al) + " cycles",
             "  Bandwidth: " + str(bw) + " GB/s",
+            "  Operational Intensity: " + str(oi) + " FLOPs/byte (Ridge Point: " + str(rp) + ")",
             "  Memory Bound: " + mb_str,
             "",
             "  OPTIMIZATION RECOMMENDATIONS",
