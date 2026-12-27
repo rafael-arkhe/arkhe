@@ -186,7 +186,7 @@ class FloquetHoneycombKuramoto:
 
         coupling_to_protocol = -drive * np.sum(theta)
 
-        intrinsic_frequency = self.config.omega * np.sum(theta)
+        intrinsic_frequency = -self.config.omega * np.sum(theta)
 
         return interaction + confinement + coupling_to_protocol + intrinsic_frequency
 
@@ -209,14 +209,11 @@ class FloquetHoneycombKuramoto:
         theta_unwrapped = theta.copy()  # Track unwrapped for Q
 
         work = 0.0
-        self.potential(theta, 0.0)
 
         previous_protocol = self.protocol(0.0)
 
         for step in range(steps):
             time = step * self.config.dt
-
-            self.protocol(time)
 
             drift = self.drift(theta, time)
 
@@ -225,8 +222,10 @@ class FloquetHoneycombKuramoto:
             ) * self.rng.standard_normal(self.n)
 
             dtheta = drift * self.config.dt + noise
+            theta_prev = theta_unwrapped
             theta_new = theta + dtheta
-            theta_unwrapped = theta_unwrapped + dtheta
+            theta_unwrapped = theta_prev + dtheta
+            theta_mid = 0.5 * (theta_prev + theta_unwrapped)
 
             # Wrap for dynamics
             theta = np.mod(theta_new + np.pi, 2 * np.pi) - np.pi
@@ -234,11 +233,11 @@ class FloquetHoneycombKuramoto:
             next_time = time + self.config.dt
             next_protocol = self.protocol(next_time)
 
-            # Midpoint approximation to protocol work:
-            # dW = dH/dL * dL
+            # Midpoint approximation to protocol work (pre-wrap unwrapped coordinates):
+            # dW = (dV/dlambda) * dlambda
             delta_protocol = next_protocol - previous_protocol
 
-            dH_dlambda = -np.sum(theta)
+            dH_dlambda = -np.sum(theta_mid)
 
             work += dH_dlambda * delta_protocol
 
