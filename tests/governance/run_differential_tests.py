@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 
+from arkhe_validators import likelihood_analysis
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GOVERNANCE_DIR = ROOT / "src" / "Governance"
 GOVERNANCE_PY_DIR = ROOT / "tools" / "governance_py"
@@ -27,14 +29,12 @@ HARNESS_C = pathlib.Path(__file__).resolve().parent / "c_differential_harness.c"
 
 if importlib.util.find_spec("arkhe_validators") is not None:
     from arkhe_validators import (  # noqa: E402
-        likelihood_analysis,
         thermodynamics_simulator,
         toon_ledger,
     )
 else:
     if str(GOVERNANCE_PY_DIR) not in sys.path:
         sys.path.insert(0, str(GOVERNANCE_PY_DIR))
-    import likelihood_analysis  # noqa: E402
     import thermodynamics_simulator  # noqa: E402
     import toon_ledger  # noqa: E402
 
@@ -115,8 +115,9 @@ def run_python_selftests() -> None:
             if existing_pp
             else str(GOVERNANCE_PY_DIR)
         )
-        for module in ("toon_ledger", "likelihood_analysis", "thermodynamics_simulator"):
+        for module in ("toon_ledger", "thermodynamics_simulator"):
             run_cmd([sys.executable, "-m", module], cwd=ROOT, env=env)
+        run_cmd([sys.executable, "-m", "arkhe_validators.likelihood_analysis"], cwd=ROOT, env=env)
     print("OK: Todos os autotestes Python passaram.")
 
 
