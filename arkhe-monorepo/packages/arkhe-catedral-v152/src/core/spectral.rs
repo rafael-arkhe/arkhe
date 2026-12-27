@@ -30,7 +30,16 @@ pub fn is_godel_threshold_reached(spectrum: &[f64]) -> bool {
     compute_phi_irr(spectrum) >= godel_threshold(n)
 }
 
-/// Anti‑flatness 𝒜_α do espectro  (I159).
+/// Anti‑flatness 𝒜_α exata do espectro em O(n) (I159).
+///
+/// Usa a identidade algébrica exata sobre o espectro normalizado (`Σ p_i = 1`):
+/// `𝒜_α = Σ_{i<j} p_i p_j (q_i - q_j)² = (Σ p_i q_i²) - (Σ p_i q_i)²`,
+/// onde `q_i = p_i^(α - 1)` se `p_i > 1e-12`, senão `0.0`.
+///
+/// Rejeita espectros com valores `NaN`, infinitos ou negativos (ou `alpha`
+/// não-finito) retornando `0.0` (fail-closed).
+/// O parâmetro `max_samples` é mantido apenas como legado por compatibilidade
+/// de assinatura e não trunca o espectro.
 pub fn compute_anti_flatness(phi: &[f64], alpha: f64, max_samples: usize) -> f64 {
     let n = phi.len();
     if n < 2 {
@@ -128,6 +137,10 @@ pub fn extract_spectral_handover(spectrum: &[f64], source: impl Into<String>) ->
     }
 }
 
+/// Rényi-2 do espectro normalizado, limitado por Φ_irr universal (I157).
+///
+/// Rejeita espectros com valores `NaN`, infinitos ou negativos retornando `0.0`
+/// (fail-closed), garantindo retorno finito em `[0.0, 1.0]`.
 fn compute_phi_irr(spectrum: &[f64]) -> f64 {
     let n = spectrum.len();
     if n <= 2 {
@@ -197,5 +210,51 @@ mod tests {
         assert!(h.phi_irr > 0.0);
         assert!(h.phi_crit > 0.0);
         assert!(!h.shells.is_empty());
+    }
+
+    #[test]
+    fn test_anti_flatness_exact_on_500() {
+        let mut spec = vec![1.0; 500];
+        spec[105] = 100.0;
+        let alpha = 1.5;
+
+        // Referência exata par-a-par O(n^2) sem truncamento.
+        let sum: f64 = spec.iter().sum();
+        let p: Vec<f64> = spec.iter().map(|&x| x / sum).collect();
+        let q: Vec<f64> = p
+            .iter()
+            .map(|&pi| if pi > 1e-12 { pi.powf(alpha - 1.0) } else { 0.0 })
+            .collect();
+        let mut expected = 0.0;
+        for i in 0..p.len() {
+            for j in (i + 1)..p.len() {
+                let d = q[i] - q[j];
+                expected += p[i] * p[j] * d * d;
+            }
+        }
+
+        let got = compute_anti_flatness(&spec, alpha, 100);
+        assert!(
+            got > 0.0,
+            "pico no índice 105 não pode ser truncado por max_samples=100"
+        );
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "divergência numérica: got={got}, expected={expected}"
+        );
+        // max_samples é legado e não altera o resultado.
+        assert!((compute_anti_flatness(&spec, alpha, 1) - expected).abs() < 1e-12);
+
+        // Validação fail-closed para negativos, NaN e Inf.
+        assert_eq!(compute_anti_flatness(&[1.0, 1.0, -1.5], alpha, 100), 0.0);
+        assert_eq!(compute_anti_flatness(&[1.0, f64::NAN, 1.0], alpha, 100), 0.0);
+        assert_eq!(
+            compute_anti_flatness(&[1.0, f64::INFINITY, 1.0], alpha, 100),
+            0.0
+        );
+        assert_eq!(compute_anti_flatness(&[0.2, 0.8], f64::NAN, 100), 0.0);
+        assert_eq!(compute_phi_irr(&[1.0, 1.0, -1.5]), 0.0);
+        assert_eq!(compute_phi_irr(&[1.0, f64::NAN, 1.0]), 0.0);
+        assert_eq!(compute_phi_irr(&[1.0, f64::INFINITY, 1.0]), 0.0);
     }
 }

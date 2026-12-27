@@ -21,6 +21,9 @@ pub fn constructive_entropy(
 }
 
 /// S̃ = −Σ p_i log₂ p_i + log₂ N (entropia espectral do espectro).
+///
+/// Rejeita espectros com valores `NaN`, infinitos ou negativos retornando `0.0`
+/// (fail-closed), garantindo `H(P) >= 0.0` e finitude.
 pub fn spectral_entropy(spectrum: &[f64], n_total: usize) -> f64 {
     let sum: f64 = spectrum.iter().sum();
     if sum <= 0.0 {
@@ -76,5 +79,14 @@ mod tests {
         assert_eq!(log2_ceil(1), 0);
         assert_eq!(log2_ceil(2), 1);
         assert_eq!(log2_ceil(4), 2);
+    }
+
+    #[test]
+    fn test_spectral_entropy_rejects_negative_and_nonfinite() {
+        let neg = spectral_entropy(&[1.0, 1.0, -1.5], 3);
+        assert!(neg.is_finite() && neg >= 0.0);
+        assert_eq!(neg, 0.0);
+        assert_eq!(spectral_entropy(&[1.0, f64::NAN, 1.0], 3), 0.0);
+        assert_eq!(spectral_entropy(&[1.0, f64::INFINITY, 1.0], 3), 0.0);
     }
 }
