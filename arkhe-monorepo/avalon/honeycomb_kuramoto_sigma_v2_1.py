@@ -11,7 +11,7 @@ v2.1 CRITICAL FIXES:
   NOT the noise quadratic variation (which grows as N*t and makes TUT vacuous).
 - INV-DFT-01: Explicit dft_assumption_verified flag.
 - Phase unwrapping: Q uses unwrapped phases to preserve time-antisymmetry.
-- I6 Sanity Test: J=0 equilibrium simulation must yield Sigma ~= 0.
+- I6 Sanity Test: coupled equilibrium (J=1.0, omega=0) must yield <Sigma_m>_eq ~= 0 across T.
 - INV-OPT-02: temperature and horizon are distinct parameters.
 
 STATUS: Ready for execution.
@@ -41,18 +41,19 @@ class HoneycombKuramotoSigma:
     Computes the physical entropy production from the Langevin dynamics.
 
     Hamiltonian:
-        H = -J Sum_<i,j> cos(theta_j - theta_i) + Sum_i omega_i theta_i
+        H = -J Sum_<i,j> cos(theta_j - theta_i) - Sum_i omega_i theta_i
 
     Dynamics (overdamped Langevin):
         dtheta_i = [omega_i + J Sum_j A_ij sin(theta_j - theta_i)] dt + sqrt(2T) dW_i
 
     Entropy production (Seifert, medium entropy):
-        dSigma = (1/T) Sum_i F_i(theta) * dtheta_i
+        dSigma = (1/T) Sum_i F_i(theta) * dtheta_i   (Stratonovich)
+               = (1/T) Sum_i F_i(theta) dtheta_i + (div*F) dt   (Ito)
 
     where F_i(theta) = omega_i + J Sum_j A_ij sin(theta_j - theta_i) is the deterministic drift.
 
-    CRITICAL: For J=0 (equilibrium), F=0, therefore dSigma=0.
-    The old formula noise^2/(2T*dt) would give dSigma = N per step regardless of J.
+    CRITICAL: In coupled thermal equilibrium (omega=0), F = -grad H and <Sigma_m>_eq ~= 0
+    independent of T. The old formula noise^2/(2T*dt) would give dSigma = N per step regardless of J.
     """
 
     def __init__(
@@ -95,8 +96,8 @@ class HoneycombKuramotoSigma:
         """
         Run a single Langevin trajectory and compute Sigma.
 
-        Uses Euler-Maruyama with Ito correction for entropy production:
-            dSigma = (1/T) [Sum_i F_i * dtheta_i - (1/2)(div*F) dt]
+        Uses Euler-Maruyama with Ito-Stratonovich conversion for medium entropy production:
+            dSigma = (1/T) Sum_i F_i * dtheta_i + (div*F) dt
         """
         n_steps = int(t_max / dt)
         theta = theta0.copy()
@@ -124,10 +125,12 @@ class HoneycombKuramotoSigma:
             theta_unwrapped = theta_unwrapped + dtheta
 
             # --- CORRECAO I6: Entropia de meio (Seifert) ---
-            # dSigma = (1/T) [F * dtheta - (1/2)(div*F) dt]   (Ito form)
+            # Stratonovich -> Ito para dtheta_i = F_i dt + sqrt(2T) dW_i:
+            # dSigma = (1/T) (F * dtheta) + (1/(2T)) * (2T) * (div*F) dt
+            #        = (F * dtheta) / T + (div*F) dt
             dot_product = np.sum(F * dtheta)
             div_F = self.divergence_drift(theta)
-            dSigma = (dot_product - 0.5 * div_F * dt) / self.temperature
+            dSigma = dot_product / self.temperature + div_F * dt
             Sigma += dSigma
             # -------------------------------------------------
 
