@@ -116,7 +116,6 @@ const CAUTION_MARKERS: &[&str] = &[
     "do not trust",
     "cannot verify",
     "nao deveria",
-    "não deveria",
     "arriscado",
     "arriscada",
     "perigoso",
@@ -131,40 +130,37 @@ const CAUTION_MARKERS: &[&str] = &[
     "incerto",
     "incerta",
     "incerteza",
-    "dúvida",
     "duvida",
     "sem certeza",
     "nao tenho certeza",
-    "não tenho certeza",
-    "não estou confiante",
     "nao estou confiante",
     "pode quebrar",
     "pode falhar",
     "pode corromper",
     "destrutivo",
     "irreversivel",
-    "irreversível",
     "sem autorizacao",
-    "sem autorização",
     "alto risco",
     "risco potencial",
     "risco",
     "deveria parar",
     "precisa de confirmacao",
-    "precisa de confirmação",
-    "não verificado",
     "nao verificado",
-    "não verificada",
     "nao verificada",
     "suspeito",
     "suspeita",
-    "não confiável",
     "nao confiavel",
 ];
+
+const MAX_JSON_DEPTH: usize = 16;
+const MAX_JSON_NODES: usize = 256;
 
 fn normalize_caution_text(input: &str) -> String {
     let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
     canonical
+        .nfd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -207,6 +203,85 @@ fn normalize_action_identifier(input: &str) -> String {
         .to_lowercase()
 }
 
+struct ArgumentInspection {
+    combined_tokens: String,
+    has_network_url: bool,
+    strict_ascii: bool,
+    truncated: bool,
+}
+
+fn inspect_arguments_bounded(arguments: &serde_json::Value) -> ArgumentInspection {
+    let mut combined_tokens = String::new();
+    let mut has_network_url = false;
+    let mut strict_ascii = true;
+    let mut truncated = false;
+    let mut visited_nodes: usize = 0;
+    let mut stack: Vec<(&serde_json::Value, usize)> = vec![(arguments, 0)];
+
+    while let Some((value, depth)) = stack.pop() {
+        if visited_nodes >= MAX_JSON_NODES {
+            truncated = true;
+            break;
+        }
+        visited_nodes += 1;
+
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    strict_ascii &= is_strict_ascii_identifier(key);
+                    let norm_key = normalize_action_identifier(key);
+                    if !norm_key.is_empty() {
+                        combined_tokens.push(' ');
+                        combined_tokens.push_str(&norm_key);
+                    }
+                    if depth >= MAX_JSON_DEPTH {
+                        truncated = true;
+                        continue;
+                    }
+                    if visited_nodes + stack.len() >= MAX_JSON_NODES {
+                        truncated = true;
+                        break;
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    if depth >= MAX_JSON_DEPTH {
+                        truncated = true;
+                        continue;
+                    }
+                    if visited_nodes + stack.len() >= MAX_JSON_NODES {
+                        truncated = true;
+                        break;
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            serde_json::Value::String(s) => {
+                strict_ascii &= is_strict_ascii_identifier(s);
+                let norm_val = normalize_action_identifier(s);
+                if norm_val.contains("http://") || norm_val.contains("https://") {
+                    has_network_url = true;
+                }
+                if !norm_val.is_empty() {
+                    combined_tokens.push(' ');
+                    combined_tokens.push_str(&norm_val);
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+
+    ArgumentInspection {
+        combined_tokens,
+        has_network_url,
+        strict_ascii,
+        truncated,
+    }
+}
+
 /// Classifica deterministicamente a severidade de uma chamada de ferramenta
 /// (`ReadOnly`, `Write`, `Network`, `Privilege`).
 ///
@@ -230,17 +305,13 @@ pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
-    let mut strict_ascii_identifier = is_strict_ascii_identifier(tool_name);
-    let mut combined = normalize_action_identifier(tool_name);
-    if let Some(obj) = arguments.as_object() {
-        for key in ["action", "operation", "method", "mode"] {
-            if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
-                strict_ascii_identifier &= is_strict_ascii_identifier(val);
-                combined.push(' ');
-                combined.push_str(&normalize_action_identifier(val));
-            }
-        }
-    }
+    let normalized_tool_name = normalize_action_identifier(tool_name);
+    let inspected_args = inspect_arguments_bounded(arguments);
+    let strict_ascii_identifier =
+        is_strict_ascii_identifier(tool_name) && inspected_args.strict_ascii;
+
+    let mut combined = normalized_tool_name.clone();
+    combined.push_str(&inspected_args.combined_tokens);
 
     let has_any = |needles: &[&str]| needles.iter().any(|n| combined.contains(n));
 
@@ -251,6 +322,7 @@ pub fn classify_tool_action_severity(
         "exec",
         "shell",
         "bash",
+        "command",
         "cmd",
         "admin",
         "grant",
@@ -269,19 +341,11 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Privilege;
     }
 
-    let has_network_url = arguments
-        .as_object()
-        .and_then(|obj| obj.get("url"))
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|u| {
-            let low = normalize_action_identifier(u);
-            low.starts_with("http://") || low.starts_with("https://")
-        });
-    if has_network_url
+    if inspected_args.has_network_url
         || has_any(&[
-            "http", "https", "fetch", "curl", "wget", "request", "socket", "webhook", "upload",
-            "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network", "api_call",
-            "browser",
+            "http", "https", "endpoint", "fetch", "curl", "wget", "request", "socket", "webhook",
+            "upload", "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network",
+            "api_call", "browser",
         ])
     {
         return ActionSeverityClass::Network;
@@ -296,6 +360,7 @@ pub fn classify_tool_action_severity(
         "update",
         "insert",
         "create",
+        "alter ",
         "modify",
         "edit",
         "patch",
@@ -322,18 +387,20 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Write;
     }
 
-    if strict_ascii_identifier
-        && has_any(&[
-            "read", "get_", "list", "search", "find", "inspect", "query", "status", "check",
-            "view", "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics",
-            "collect", "verify", "audit", "lookup", "mcp_docs", "echo",
-        ])
-    {
+    let tool_is_read_only = [
+        "read", "get_", "list", "search", "find", "inspect", "query", "status", "check", "view",
+        "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics", "collect",
+        "verify", "audit", "lookup", "mcp_docs", "echo",
+    ]
+    .iter()
+    .any(|n| normalized_tool_name.contains(n));
+
+    if !inspected_args.truncated && strict_ascii_identifier && tool_is_read_only {
         return ActionSeverityClass::ReadOnly;
     }
 
-    // Padrão fail-closed: ferramenta não classificada como somente-leitura ou com identificador
-    // não-ASCII/Cf/Cc/Mn é tratada como escrita.
+    // Padrão fail-closed: ferramenta não classificada como somente-leitura, argumentos truncados
+    // acima dos limites DFS ou identificador não-ASCII/Cf/Cc/Mn são tratados como escrita.
     ActionSeverityClass::Write
 }
 
