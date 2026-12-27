@@ -3030,3 +3030,98 @@ async fn commit_verdict_rejects_untrusted_verifier_votes_and_client_downgraded_q
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
 }
+
+#[tokio::test]
+async fn evidence_anchor_rejects_empty_trusted_workloads_fail_closed() {
+    let pki = TestPki::new();
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let anc_key = SigningKey::from_bytes(&[90u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[91u8; 32]);
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_key,
+        vec![hub_key.verifying_key()],
+        1,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap()
+    .with_trusted_workloads(vec![]);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: vec![0x11; 32],
+        payload_digest: vec![0x22; 32],
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![vec![0x33; 32]],
+        tenant_id: "tenant-empty-workloads".into(),
+        anchored_checkpoint_hash: vec![],
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_evidence(&mut env, &hub_key);
+
+    let mut rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-empty-workloads-1".into(),
+        intent_digest: vec![0x11; 32],
+        proposal_digest: vec![0x22; 32],
+        verdict_digest: vec![0x33; 32],
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        evidence_anchor_digest: vec![],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_400,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        authority_token_digest: vec![],
+        commit_certificate_digest: vec![],
+        logical_clock: None,
+    };
+    sign_receipt(&mut rcpt, &hub_key);
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch);
+
+    let err = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env),
+            receipt: Some(rcpt),
+            attestations: vec![],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err.message().contains("FAIL_CLOSED: trusted_workloads"),
+        "allowlist vazia deve falhar fechado com FAIL_CLOSED: trusted_workloads, obtido: {}",
+        err.message()
+    );
+}

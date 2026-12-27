@@ -3,9 +3,11 @@
 
 use crate::config::validate_production_workload_binding;
 use arkhe_evidence_client::EvidentialClient;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use arkhe_federation_proto::verify_attestation;
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_anchor_response, validate_request_peer_identity,
-    verify_attestation, verify_attestation_with_trusted_workloads, verify_evidence, verify_receipt,
+    verify_attestation_with_trusted_workloads, verify_evidence, verify_receipt,
     AnchorReceiptRequest, AnchorReceiptResponse, EvidenceAnchorService, WorkloadIdentityBinding,
     PROTOCOL_VERSION,
 };
@@ -16,8 +18,39 @@ use std::sync::Arc;
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 
+/// Resolve a allowlist `trusted_workloads` sob política fail-closed para `anchor_receipt`.
+///
+/// Invariante de produção:
+/// - Quando `require_trusted_workloads == true` (builds de produção sem `test` nem
+///   `feature = "test-constitutional-evaluator"`), `trusted_workloads` é obrigatório e não pode
+///   ser vazio; `None` e `Some(&[])` retornam erro fail-closed para mapeamento em
+///   [`Status::failed_precondition`].
+/// - Quando `require_trusted_workloads == false` (builds de teste), `Some(&[])` continua sendo
+///   rejeitado em modo fail-closed, enquanto `None` é preservado apenas para compatibilidade com
+///   a suíte legada `mtls_services.rs`.
+pub fn resolve_anchor_trusted_workloads(
+    trusted_workloads: Option<&[WorkloadIdentityBinding]>,
+    require_trusted_workloads: bool,
+) -> Result<Option<&[WorkloadIdentityBinding]>, &'static str> {
+    if require_trusted_workloads {
+        let trusted = trusted_workloads.filter(|w| !w.is_empty()).ok_or(
+            "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção",
+        )?;
+        return Ok(Some(trusted));
+    }
+
+    match trusted_workloads {
+        Some([]) => Err("FAIL_CLOSED: trusted_workloads não pode ser vazio"),
+        Some(trusted) => Ok(Some(trusted)),
+        None => Ok(None),
+    }
+}
+
 /// Serviço gRPC que ancora `EvidenceEnvelope` e `ExecutionReceipt` no `arkhe-evidence-service`
 /// usando exclusivamente a trait [`EvidentialClient`] com verificação de quórum multi-hub (`k-of-n`).
+///
+/// Invariante fail-closed de produção: em builds sem `cfg(any(test, feature = "test-constitutional-evaluator"))`,
+/// `trusted_workloads` deve estar configurado e não vazio para aceitar qualquer chamada `anchor_receipt`.
 pub struct EvidenceAnchorGrpcService {
     signing_key: SigningKey,
     trusted_hub_signers: Vec<VerifyingKey>,
@@ -70,10 +103,27 @@ impl EvidenceAnchorGrpcService {
     }
 
     /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `anchor_receipt`.
+    ///
+    /// Nota: uma allowlist vazia (`vec![]`) será rejeitada em tempo de execução por `anchor_receipt`
+    /// em modo fail-closed. Prefira [`Self::try_with_trusted_workloads`] para falhar fechado já na
+    /// construção do serviço.
     #[must_use]
     pub fn with_trusted_workloads(mut self, workloads: Vec<WorkloadIdentityBinding>) -> Self {
         self.trusted_workloads = Some(workloads);
         self
+    }
+
+    /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `anchor_receipt`,
+    /// falhando fechado se `workloads` estiver vazio.
+    pub fn try_with_trusted_workloads(
+        mut self,
+        workloads: Vec<WorkloadIdentityBinding>,
+    ) -> Result<Self, String> {
+        if workloads.is_empty() {
+            return Err("FAIL_CLOSED: trusted_workloads não pode ser vazio".into());
+        }
+        self.trusted_workloads = Some(workloads);
+        Ok(self)
     }
 
     /// Retorna a allowlist fechada de identidades de workload confiáveis, quando configurada.
@@ -168,6 +218,21 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
             ))
         })?;
 
+        #[cfg(not(any(test, feature = "test-constitutional-evaluator")))]
+        let Some(trusted_workloads) =
+            resolve_anchor_trusted_workloads(self.trusted_workloads.as_deref(), true)
+                .map_err(Status::failed_precondition)?
+        else {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção",
+            ));
+        };
+
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        let trusted_workloads =
+            resolve_anchor_trusted_workloads(self.trusted_workloads.as_deref(), false)
+                .map_err(Status::failed_precondition)?;
+
         let mut verified_attestation_signers: HashSet<[u8; 32]> = HashSet::new();
         for att in &req.attestations {
             if !att.approved {
@@ -188,10 +253,16 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
                 continue;
             }
             for vk in &self.trusted_hub_signers {
-                let verified = match self.trusted_workloads.as_deref() {
+                #[cfg(not(any(test, feature = "test-constitutional-evaluator")))]
+                let verified =
+                    verify_attestation_with_trusted_workloads(att, vk, trusted_workloads);
+
+                #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+                let verified = match trusted_workloads {
                     Some(trusted) => verify_attestation_with_trusted_workloads(att, vk, trusted),
                     None => verify_attestation(att, vk),
                 };
+
                 if verified.is_ok() {
                     verified_attestation_signers.insert(vk.to_bytes());
                     break;
@@ -257,5 +328,103 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
         );
 
         Ok(Response::new(response))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_evidence_client::FailClosedClient;
+
+    fn sample_workload() -> WorkloadIdentityBinding {
+        WorkloadIdentityBinding {
+            workload_id: "arkhe-verifier:prod-hub-1".into(),
+            binary_sha256: vec![0x11; 32],
+            trusted_base_manifest_digest: vec![0x22; 32],
+            compiler_version: "rustc 1.85.0".into(),
+        }
+    }
+
+    #[test]
+    fn resolve_anchor_trusted_workloads_production_rejects_none_and_empty() {
+        let err_none = resolve_anchor_trusted_workloads(None, true).unwrap_err();
+        assert!(
+            err_none.contains(
+                "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção"
+            ),
+            "mensagem inesperada para None em produção: {err_none}"
+        );
+
+        let err_empty = resolve_anchor_trusted_workloads(Some(&[]), true).unwrap_err();
+        assert!(
+            err_empty.contains(
+                "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção"
+            ),
+            "mensagem inesperada para Some(&[]) em produção: {err_empty}"
+        );
+
+        let workloads = [sample_workload()];
+        let resolved = resolve_anchor_trusted_workloads(Some(&workloads), true)
+            .expect("allowlist não vazia deve ser aceita em produção");
+        assert_eq!(resolved, Some(workloads.as_slice()));
+    }
+
+    #[test]
+    fn resolve_anchor_trusted_workloads_test_mode_rejects_empty_and_allows_none() {
+        let err_empty = resolve_anchor_trusted_workloads(Some(&[]), false).unwrap_err();
+        assert!(
+            err_empty.contains("FAIL_CLOSED: trusted_workloads não pode ser vazio"),
+            "mensagem inesperada para Some(&[]) em teste: {err_empty}"
+        );
+
+        assert_eq!(
+            resolve_anchor_trusted_workloads(None, false)
+                .expect("None deve permanecer compatível em builds de teste"),
+            None
+        );
+
+        let workloads = [sample_workload()];
+        assert_eq!(
+            resolve_anchor_trusted_workloads(Some(&workloads), false)
+                .expect("allowlist não vazia deve ser aceita em teste"),
+            Some(workloads.as_slice())
+        );
+    }
+
+    #[test]
+    fn try_with_trusted_workloads_rejects_empty_fail_closed() {
+        let anchor_key = SigningKey::from_bytes(&[1u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[2u8; 32]);
+
+        let svc = EvidenceAnchorGrpcService::try_new(
+            anchor_key.clone(),
+            vec![hub_key.verifying_key()],
+            1,
+            vec!["runtime.arkhe.local".into()],
+            Arc::new(FailClosedClient::new("test")),
+        )
+        .unwrap();
+
+        let err = match svc.try_with_trusted_workloads(vec![]) {
+            Ok(_) => panic!("allowlist vazia deve falhar fechado"),
+            Err(err) => err,
+        };
+        assert!(
+            err.contains("FAIL_CLOSED: trusted_workloads"),
+            "mensagem inesperada: {err}"
+        );
+
+        let workloads = vec![sample_workload()];
+        let svc_ok = EvidenceAnchorGrpcService::try_new(
+            anchor_key,
+            vec![hub_key.verifying_key()],
+            1,
+            vec!["runtime.arkhe.local".into()],
+            Arc::new(FailClosedClient::new("test")),
+        )
+        .unwrap()
+        .try_with_trusted_workloads(workloads.clone())
+        .expect("allowlist não vazia deve ser aceita");
+        assert_eq!(svc_ok.trusted_workloads(), Some(workloads.as_slice()));
     }
 }
