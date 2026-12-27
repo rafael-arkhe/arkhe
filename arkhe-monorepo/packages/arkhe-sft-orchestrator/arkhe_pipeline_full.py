@@ -169,7 +169,8 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
     ax2.set_ylabel("density")
     ax2.set_title(
         f"Null-hypothesis test ({n} sims, p_mc={null_stats['p_value']:.3g}, "
-        f"p_exact={null_stats['p_value_exact']:.3g})"
+        f"p_exact={null_stats['p_value_exact']:.3g})",
+        fontsize=10,
     )
     ax2.legend(fontsize=8)
     ax2.grid(alpha=0.3)
