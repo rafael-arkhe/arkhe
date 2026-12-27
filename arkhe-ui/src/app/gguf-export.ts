@@ -76,12 +76,66 @@ export interface GgufEpistemicState {
  * do relatório de atestação (quando presente), do desfecho de inferência e do estado de obsolescência.
  */
 export function resolveGgufTau(
-  _inspection: ModelInspection,
-  _attestationReport: GgufAttestationReport | null = null,
-  _inferenceOutcome: GgufInferenceOutcome | null = null,
-  _isStale = false,
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null = null,
+  inferenceOutcome: GgufInferenceOutcome | null = null,
+  isStale = false,
 ): GgufEpistemicState {
-  throw new Error('resolveGgufTau ainda não implementado');
+  if (inferenceOutcome?.kind === 'calibrated_abstention') {
+    return {
+      tau: 'HIPÓTESE',
+      degraded: false,
+      note: inferenceOutcome.ruleChange.holdLabel ?? 'HOLD',
+      reason: 'calibrated-abstention',
+      cryptographically_verified: false,
+    };
+  }
+  if (inferenceOutcome?.kind === 'runtime_error' || !inspection.header.ok) {
+    return {
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'runtime-error',
+      cryptographically_verified: false,
+    };
+  }
+  if (attestationReport !== null) {
+    if (isStale) {
+      return {
+        tau: 'HIPÓTESE',
+        degraded: true,
+        reason: 'stale',
+        cryptographically_verified: false,
+      };
+    }
+    if (attestationReport.ok) {
+      return {
+        tau: 'CONFIRMADO',
+        degraded: false,
+        reason: 'verified',
+        cryptographically_verified: true,
+      };
+    }
+    return {
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'failed',
+      cryptographically_verified: false,
+    };
+  }
+  if (inspection.metadata_error) {
+    return {
+      tau: 'HIPÓTESE',
+      degraded: true,
+      reason: 'attention',
+      cryptographically_verified: false,
+    };
+  }
+  return {
+    tau: 'REPORTADO',
+    degraded: false,
+    reason: 'header-valid',
+    cryptographically_verified: false,
+  };
 }
 
 /** Ocorrência SARIF v2.1.0 para uma verificação GGUF com falha. */
@@ -133,7 +187,7 @@ export interface GgufSarifLog {
         attestation_verified: boolean | null;
       };
     }>;
-    properties?: {
+    properties: {
       epistemicTau: Tau;
       epistemicDegraded: boolean;
       epistemicReason: GgufEpistemicReason;
@@ -169,12 +223,14 @@ export function buildGgufExportFilename(modelPath: string, suffix: string, ext: 
 export function formatGgufJson(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
-  _inferenceOutcome: GgufInferenceOutcome | null = null,
+  inferenceOutcome: GgufInferenceOutcome | null = null,
 ): string {
+  const epistemicState = resolveGgufTau(inspection, attestationReport, inferenceOutcome);
   return JSON.stringify(
     {
       schema: 'arkhe.gguf.verification.v1',
       ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+      epistemic_state: epistemicState,
       inspection,
       attestation_report: attestationReport,
     },
@@ -190,8 +246,9 @@ export function formatGgufJson(
 export function formatGgufCsv(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
-  _inferenceOutcome: GgufInferenceOutcome | null = null,
+  inferenceOutcome: GgufInferenceOutcome | null = null,
 ): string {
+  const epistemicState = resolveGgufTau(inspection, attestationReport, inferenceOutcome);
   const header = 'section,key,value_type,value,truncated';
   const rows: string[][] = [
     ['summary', 'path', 'string', inspection.path, 'false'],
@@ -221,6 +278,19 @@ export function formatGgufCsv(
         : '',
       'false',
     ],
+    ['epistemic', 'tau', 'string', epistemicState.tau, 'false'],
+    ['epistemic', 'degraded', 'bool', String(epistemicState.degraded), 'false'],
+    ['epistemic', 'reason', 'string', epistemicState.reason, 'false'],
+    [
+      'epistemic',
+      'cryptographically_verified',
+      'bool',
+      String(epistemicState.cryptographically_verified),
+      'false',
+    ],
+    ...(epistemicState.note !== undefined
+      ? [['epistemic', 'note', 'string', epistemicState.note, 'false']]
+      : []),
   ];
 
   if (attestationReport) {
@@ -262,8 +332,9 @@ export function toGgufSarifLog(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
   catalog: MessageCatalog = PT_BR,
-  _inferenceOutcome: GgufInferenceOutcome | null = null,
+  inferenceOutcome: GgufInferenceOutcome | null = null,
 ): GgufSarifLog {
+  const epistemicState = resolveGgufTau(inspection, attestationReport, inferenceOutcome);
   const sarifMessages = catalog.app.ggufWorkbench.sarif;
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: GgufSarifResult[] = [];
@@ -273,7 +344,7 @@ export function toGgufSarifLog(
     ruleId: string,
     name: string,
     shortDescription: string,
-    level: 'error' | 'warning',
+    level: 'error' | 'warning' | 'note',
     messageText: string,
     stage: string,
   ) => {
@@ -374,6 +445,17 @@ export function toGgufSarifLog(
     }
   }
 
+  if (attestationReport === null) {
+    addFinding(
+      'gguf.attestation.unattested',
+      'gguf_attestation_unattested',
+      sarifMessages.unattestedShortDescription,
+      'note',
+      sarifMessages.unattestedMessage,
+      'attestation',
+    );
+  }
+
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
@@ -404,6 +486,13 @@ export function toGgufSarifLog(
             },
           },
         ],
+        properties: {
+          epistemicTau: epistemicState.tau,
+          epistemicDegraded: epistemicState.degraded,
+          epistemicReason: epistemicState.reason,
+          cryptographicallyVerified: epistemicState.cryptographically_verified,
+          ...(epistemicState.note !== undefined ? { epistemicNote: epistemicState.note } : {}),
+        },
       },
     ],
   };

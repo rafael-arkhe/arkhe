@@ -1263,6 +1263,9 @@ export const EN: MessageCatalog = {
         },
         attestationFailedShortDescription: 'GGUF attestation verification failed',
         attestationFailedFallback: 'GGUF attestation rejected.',
+        unattestedShortDescription: 'GGUF model without cryptographic attestation',
+        unattestedMessage:
+          'GGUF header inspected without verified cryptographic attestation (τ: REPORTADO; cryptographically_verified=false).',
       },
     },
   },
