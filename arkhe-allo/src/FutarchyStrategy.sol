@@ -4,6 +4,21 @@ pragma solidity ^0.8.24;
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
+/// @title IFutarchyStrategy — interface canônica do mercado de decisão com TWAP e resgate LP.
+interface IFutarchyStrategy {
+    event MarketCreated(bytes32 indexed id, uint256 liquidity, uint256 resolutionTime);
+    event Bought(bytes32 indexed id, address indexed trader, bool yes, uint256 ethIn, uint256 sharesOut);
+    event Resolved(bytes32 indexed id, bool outcomeYes);
+    event Redeemed(bytes32 indexed id, address indexed trader, uint256 payout);
+    event LpSurplusWithdrawn(bytes32 indexed id, address indexed to, uint256 amount);
+
+    function buy(bytes32 id, bool yes, uint256 ethIn, uint256 minSharesOut, uint256 deadline) external payable;
+    function resolve(bytes32 id) external;
+    function withdrawLpSurplus(bytes32 id, address to) external;
+    function twapYesPrice(bytes32 id) external view returns (uint256);
+    function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
+}
+
 /// @title FutarchyStrategy — binary decision market with a constant-product AMM.
 /// @notice Omen/Gnosis-style fixed-product market maker (FPMM):
 ///   * A buy mints a "complete set" (equal YES+NO into the pool) from the ETH in,
