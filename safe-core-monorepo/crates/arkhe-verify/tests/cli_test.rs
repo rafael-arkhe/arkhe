@@ -593,9 +593,7 @@ fn a_large_sparse_gguf_streams_sha256_with_bounded_memory() {
 #[test]
 fn verify_cli_rejects_permissive_mldsa65_key_oversized_manifest_and_unknown_report_fields() {
     use arkhe_verify::calibration::{CalibratedDecision, CalibrationMetadata};
-    use arkhe_verify::rekor::{
-        ConsistencyProof, InclusionProof, LogEntry, LogEntryVerification,
-    };
+    use arkhe_verify::rekor::{ConsistencyProof, InclusionProof, LogEntry, LogEntryVerification};
     use arkhe_verify::report::{
         CalibratedAbstentionProof, GoalConflictAbstentionReport, ReplicationBindingInput,
         ReplicationBindingReport, VerificationVerdict,
@@ -723,10 +721,8 @@ fn verify_cli_rejects_permissive_mldsa65_key_oversized_manifest_and_unknown_repo
     );
     assert_rejects_unknown(
         "VerificationVerdict::Rejected",
-        serde_json::from_str::<VerificationVerdict>(
-            r#"{"Rejected":{"reason":"r","extra_f01":1}}"#,
-        )
-        .expect_err("VerificationVerdict"),
+        serde_json::from_str::<VerificationVerdict>(r#"{"Rejected":{"reason":"r","extra_f01":1}}"#)
+            .expect_err("VerificationVerdict"),
     );
     assert_rejects_unknown(
         "GoalConflictAbstentionReport",
