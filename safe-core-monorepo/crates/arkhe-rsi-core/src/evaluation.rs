@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 /// Resultado da avaliação de um artefato candidato.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvaluationResult {
     pub score: f64,
     pub metrics: HashMap<String, f64>,

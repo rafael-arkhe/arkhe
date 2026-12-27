@@ -672,7 +672,7 @@ impl CognitiveStage {
 
             let mut state = Arc::clone(&self.rsi_registry).lock_owned().await;
             let hash_hex = tokio::task::spawn_blocking(move || {
-                let record = IterationRecord::new(
+                let record = IterationRecord::try_new(
                     state.next_iteration,
                     state.baseline_id,
                     Some(candidate_id),
@@ -680,7 +680,8 @@ impl CognitiveStage {
                     Some(eval),
                     CheckpointStatus::Pending,
                     state.last_hash,
-                );
+                )
+                .map_err(|e| DaemonError::Cognition(format!("registro RSI inválido: {e}")))?;
                 let record_hash = record.hash;
                 let hash_hex = hex::encode(record_hash);
                 state

@@ -92,17 +92,15 @@ impl Registry {
         })
     }
 
-    /// Valida e persiste um novo registro. Se a validação falhar, nada é
-    /// escrito no backend.
-    ///
-    /// Isto assume que `backend.append` não falha depois que a validação já
-    /// passou — verdadeiro para `InMemoryRegistryBackend`. Um backend que possa
-    /// falhar de fato (disco cheio, rede fora) precisaria de uma transação
-    /// (ou de um log de intenção) para manter essa garantia; hoje não existe.
+    /// Valida em modo não-mutante (`Verifier::validate_next`), persiste no
+    /// backend e só então efetiva o estado em memória (`Verifier` e
+    /// `CheckpointStore`), evitando divergência memória↔disco em falha de I/O
+    /// ou rejeição do backend.
     pub fn append(&mut self, record: IterationRecord) -> Result<(), RsiError> {
-        self.verifier.push(record.clone())?;
+        self.verifier.validate_next(&record)?;
         self.backend.append(&record)?;
         self.checkpoints.record_if_validated(&record);
+        self.verifier.commit_validated(record);
         Ok(())
     }
 
