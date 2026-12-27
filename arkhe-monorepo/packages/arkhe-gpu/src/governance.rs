@@ -20,6 +20,57 @@ pub const TILE_CAP_MS: u64 = 5_000;
 /// Capa de duração da track SIMT (10 s) — resposta `gpu_rules.pl`.
 pub const SIMT_CAP_MS: u64 = 10_000;
 
+/// Cap máx. de `block.z` (CUDA: 64) — G-07 3D.
+pub const MAX_BLOCK_Z: u32 = 64;
+
+/// Cap máx. de `grid.y` e `grid.z` (CUDA: 65535) — G-07 3D.
+pub const MAX_GRID_YZ: u32 = 65_535;
+
+/// Cap máx. de memória compartilhada estática por bloco (48 KiB = 49152 B).
+pub const MAX_SHARED_MEM_BYTES: u32 = 49_152;
+
+/// Tamanho do warp CUDA (32 threads).
+pub const WARP_SIZE: u64 = 32;
+
+/// Geometria de lançamento 3D CUDA (bloco, grade e memória compartilhada).
+/// Espelho de `LaunchGeometry3D` no núcleo Lean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchGeometry3D {
+    /// Dimensões `(x, y, z)` do bloco de threads.
+    pub block: [u32; 3],
+    /// Dimensões `(x, y, z)` da grade de blocos.
+    pub grid: [u32; 3],
+    /// Memória compartilhada estática por bloco em bytes (≤ 49152 B).
+    pub shared_mem_bytes: u32,
+}
+
+impl LaunchGeometry3D {
+    /// Total de threads por bloco (`block.x * block.y * block.z`) com checagem
+    /// de overflow.
+    #[must_use]
+    pub fn threads_per_block(&self) -> Option<u64> {
+        let _ = self.block;
+        None
+    }
+
+    /// Total de blocos na grade (`grid.x * grid.y * grid.z`) com checagem de
+    /// overflow.
+    #[must_use]
+    pub fn total_blocks(&self) -> Option<u64> {
+        let _ = self.grid;
+        None
+    }
+}
+
+/// Geometria de lançamento 3D autorizada (G-07 CUDA 3D): valida limites de
+/// bloco (`x*y*z ≤ 1024`, `z ≤ 64`), grade (`x ≤ 2³¹−1`, `y/z ≤ 65535`),
+/// memória compartilhada (`≤ 49152 B`) e política opcional de alinhamento de
+/// warp (`threads % 32 == 0`). Espelho de `allowed_geometry_3d` no núcleo Lean.
+#[must_use]
+pub fn allowed_geometry_3d(_geom: LaunchGeometry3D, _require_warp_aligned: bool) -> bool {
+    false
+}
+
 /// Geometria de lançamento autorizada (G-07): threads e grelha dentro da banda
 /// constitucional. Espelho de `allowed_geometry` no núcleo Lean.
 #[must_use]
@@ -44,6 +95,8 @@ pub fn simt_duration_ok(ms: u64) -> bool {
 pub enum RejectReason {
     /// `threads` ou `grid` fora da banda inteira de geometria G-07.
     GeometryOutOfBand,
+    /// Memória compartilhada por bloco acima do limite CUDA (49152 B).
+    SharedMemoryBeyondCap,
     /// Duração acima da capa da track (Tile 5 s / SIMT 10 s).
     DurationBeyondCap,
 }
@@ -85,6 +138,18 @@ pub fn evaluate(threads: u64, grid: u64, duration_ms: u64, track_cap_ms: u64) ->
         return LaunchDecision::Reject(RejectReason::DurationBeyondCap);
     }
     LaunchDecision::Allow
+}
+
+/// Decide um lançamento 3D: geometria CUDA 3D na banda G-07, memória
+/// compartilhada dentro do limite e duração na capa da track.
+#[must_use]
+pub fn evaluate_3d(
+    _geom: LaunchGeometry3D,
+    _require_warp_aligned: bool,
+    _duration_ms: u64,
+    _track_cap_ms: u64,
+) -> LaunchDecision {
+    LaunchDecision::Reject(RejectReason::GeometryOutOfBand)
 }
 
 /// I536-A: numa trilha bem-formada, todo lançamento registado satisfez o

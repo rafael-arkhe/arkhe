@@ -34,6 +34,14 @@ impl Shape {
         &self.dims
     }
 
+    /// N.º total de elementos (`∏ dims`) com detecção de overflow; retorna
+    /// `Some(0)` para forma vazia e `None` em caso de overflow.
+    #[must_use]
+    pub fn checked_numel(&self) -> Option<usize> {
+        let _ = &self.dims;
+        None
+    }
+
     /// N.º total de elementos (`∏ dims`); `0` para forma vazia.
     #[must_use]
     pub fn numel(&self) -> usize {

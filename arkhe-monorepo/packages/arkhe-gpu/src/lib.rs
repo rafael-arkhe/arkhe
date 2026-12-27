@@ -64,24 +64,28 @@ pub mod mock;
 pub mod tensor;
 
 pub use audit::{AuditEntry, LaunchAudit, LaunchOutcome, LaunchStatus};
-pub use backend::{BackendError, BackendKind, GpuBackend, LaunchPlan};
+pub use backend::{BackendError, BackendKind, GpuBackend, LaunchPlan, LaunchPlan3D};
 pub use governance::{
-    allowed_geometry, i536a_wellformed_entries_satisfied, i536b_threads_within_band,
-    i536c_grid_within_band, i536d_geometry_positive, i537a_violations_le_launches,
-    i537b_wellformed_has_no_violations, i538a_temporal_band_closed_under_retention,
-    simt_duration_ok, tile_duration_ok, LaunchDecision, RejectReason, MAX_GRID,
-    MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS,
+    allowed_geometry, allowed_geometry_3d, evaluate_3d, i536a_wellformed_entries_satisfied,
+    i536b_threads_within_band, i536c_grid_within_band, i536d_geometry_positive,
+    i537a_violations_le_launches, i537b_wellformed_has_no_violations,
+    i538a_temporal_band_closed_under_retention, simt_duration_ok, tile_duration_ok, LaunchDecision,
+    LaunchGeometry3D, RejectReason, MAX_BLOCK_Z, MAX_GRID, MAX_GRID_YZ, MAX_SHARED_MEM_BYTES,
+    MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS, WARP_SIZE,
 };
 pub use mock::MockGpuBackend;
-pub use tensor::TensorId;
+pub use tensor::{Shape, TensorId};
 
 /// Nomes exatos das invariantes do núcleo GPU (ordem do `#check` em
 /// `src/lean/GpuInvariantsNucleus.lean` — consumido pelo teste FFI).
-pub const GPU_NUCLEUS_INVARIANTS: [&str; 7] = [
+pub const GPU_NUCLEUS_INVARIANTS: [&str; 10] = [
     "I536A_wellformed_entries_satisfied",
     "I536B_threads_within_band",
     "I536C_grid_within_band",
     "I536D_geometry_positive",
+    "I536E_geometry_3d_shared_mem_within_band",
+    "I536F_geometry_3d_threads_and_z_within_band",
+    "I536G_geometry_3d_warp_aligned",
     "I537A_violations_le_launches",
     "I537B_wellformed_has_no_violations",
     "I538A_temporal_band_closed_under_retention",
