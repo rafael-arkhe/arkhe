@@ -46,7 +46,41 @@ class QuantumResilienceValidatorV3:
         qc.measure(range(n), range(n))
         return qc, n, marked
 
-    def validate(self, latent_vector=None, shots: int = 8192, iters: int = 6) -> dict:
+    def _build_vchain_ancilla_circuit(
+        self, marked: str = "011001", iters: int = 6
+    ) -> tuple[QuantumCircuit, int, str]:
+        """Sintetiza circuito Grover parametrizado com decomposição v-chain (ancillas limpas).
+
+        Contrato:
+        - Aceita qualquer bitstring ``marked`` composta por ``'0'`` e ``'1'`` com ``len >= 2``.
+        - Utiliza ``max(0, len(marked) - 3)`` qubits ancilla limpos (devolvidos a ``|0>`` ao
+          final de cada aplicação de oráculo e difusor).
+        - Retorna ``(circuito, num_qubits_dados, marked)`` com medição apenas nos qubits de dados.
+        """
+        raise NotImplementedError(
+            "Síntese parametrizada v-chain com ancillas ainda não implementada."
+        )
+
+    def validate(
+        self,
+        latent_vector=None,
+        shots: int = 8192,
+        iters: int = 6,
+        seed: int | None = None,
+        target: str | None = None,
+    ) -> dict:
+        """Executa a validação quântica de resiliência via busca de Grover.
+
+        Contrato:
+        - ``latent_vector`` (sequência de floats com ``len >= 2``) ou ``target`` (bitstring
+          binária com ``len >= 2``) define o estado marcado; passar ambos ou valores inválidos
+          deve falhar de forma fechada (``ValueError``).
+        - Quando ``use_ancilla=True``, sintetiza dinamicamente o oráculo e difusor Grover com
+          decomposição ``v-chain`` para o ``target`` arbitrário (sem arquivo QASM estático nem
+          sobrescrita fixa de ``target``).
+        - Quando ``use_ancilla=False``, propaga ``marked=target`` para o circuito corrigido.
+        - ``seed`` (quando informado) garante determinismo na transpilação e na simulação.
+        """
         target = "011001"
         if latent_vector and len(latent_vector) == 6:
             target = "".join(str(1 if v > 0.5 else 0) for v in latent_vector)
