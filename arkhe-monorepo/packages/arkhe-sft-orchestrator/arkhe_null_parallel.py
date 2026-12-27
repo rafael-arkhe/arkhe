@@ -167,9 +167,8 @@ def run_null_test(
         local_n = base + (1 if rank < rem else 0)
         local_rng = np.random.default_rng(child_seeds[rank])
         local = null_pd_samples(local_rng, sQ, sU, stokes_i, mu_eff, local_n)
-        all_samples = None
-        if rank == 0:
-            all_samples = np.concatenate(comm.gather(local, root=0))
+        gathered = comm.gather(local, root=0)
+        all_samples = np.concatenate(gathered) if rank == 0 else None
     else:
         import multiprocessing as mp
 

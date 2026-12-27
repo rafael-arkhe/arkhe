@@ -270,3 +270,20 @@ def test_pipeline_rejects_legacy_gaussian_null_contract(tmp_path: Path) -> None:
 
     with pytest.raises(KeyError):
         pipeline_mod.build_figure(legacy_result, str(tmp_path / "legacy.png"))
+
+
+def test_run_null_test_single_worker_determinism(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Garante determinismo quando ``os.cpu_count()`` resulta em 1 worker local."""
+    obs = _synthetic_obs(observed_pd=10.0)
+    _patch_extraction(monkeypatch, obs)
+    monkeypatch.setattr(null_mod.os, "cpu_count", lambda: 1)
+
+    res_1 = null_mod.run_null_test("/synthetic", n_sims=500, seed=42)
+    res_2 = null_mod.run_null_test("/synthetic", n_sims=500, seed=42)
+
+    assert np.array_equal(res_1["null_samples"], res_2["null_samples"])
+    assert res_1["null"] == res_2["null"]
+    assert "mean_null" in res_1["null"]
+    assert "z_eq" in res_1["null"]
+    assert "z_score" not in res_1["null"]
+    assert res_1["null"]["p_value"] >= 1.0 / 501.0
