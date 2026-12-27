@@ -142,17 +142,17 @@ pub struct WorkingCycleReport {
 /// Coordinates layered retrieval, turn persistence, consolidation, active ASM
 /// working-memory lifecycle management, and score updates.
 pub struct MemoryOrchestrator<M: AgentMemory> {
-    memory: Arc<M>,
+    pub(super) memory: Arc<M>,
     /// `(working_key, episodic_key, weight)` links recorded per turn for FI-124 `memory_graph`.
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
     /// Deterministic prompt-injection guard screening values before persistence.
     prompt_guard: std::sync::RwLock<PromptGuard>,
     /// Controlador autônomo de *working memory* em tempo real (`ASM-G1..G3`) — fonte única de verdade.
-    asm_controller: std::sync::RwLock<WorkingMemoryAsmController>,
+    pub(super) asm_controller: std::sync::RwLock<WorkingMemoryAsmController>,
     /// Fronteira de autorização fail-closed (`ActionGate`) para transições ASM (`None` = bloqueia).
-    asm_action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
+    pub(super) asm_action_gate: std::sync::RwLock<Option<Arc<dyn AsmActionGate>>>,
     /// Recibos verificáveis do `AsmActionGate` registrados em todas as tentativas de transição ASM.
-    asm_state_transition_receipts: std::sync::RwLock<Vec<AsmStateTransitionReceipt>>,
+    pub(super) asm_state_transition_receipts: std::sync::RwLock<Vec<AsmStateTransitionReceipt>>,
 }
 
 impl<M: AgentMemory> MemoryOrchestrator<M> {

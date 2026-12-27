@@ -19,6 +19,7 @@ pub mod geometry;
 pub mod graph_planner;
 pub mod invariant_gate;
 pub mod memory;
+mod memory_working;
 pub mod metrics;
 pub mod planner;
 pub mod prompt_guard;
