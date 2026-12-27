@@ -32,9 +32,9 @@ pub use registry::{
     ModelLicense, ModelRegistry, OpenWeightBundleSpec,
 };
 pub use types::{
-    ChatMessage, ChatRole, FinishReason, InferenceRequest, InferenceResponse, PromptBuilderError,
-    SafePromptBuilder, SamplingParams, StreamChunk, StreamEvent, TokenUsage, ToolCall,
-    ToolDefinition, TrustLevel,
+    escape_untrusted_xml_delimiters, ChatMessage, ChatRole, FinishReason, InferenceRequest,
+    InferenceResponse, PromptBuilderError, SafePromptBuilder, SamplingParams, StreamChunk,
+    StreamEvent, TokenUsage, ToolCall, ToolDefinition, TrustLevel,
 };
 
 /// Type alias `InferenceResult`.
