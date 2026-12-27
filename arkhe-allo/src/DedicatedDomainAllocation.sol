@@ -11,6 +11,23 @@ interface IAlloPool {
     function availableBalance() external view returns (uint256);
 }
 
+/// @title IDedicatedDomainAllocation — interface canônica de alocação por domínio com custódia JIT e resgate de orçamento.
+interface IDedicatedDomainAllocation {
+    event DomainCreated(bytes32 indexed id, address indexed steward);
+    event DomainFunded(bytes32 indexed id, address indexed from, uint256 amount);
+    event RecipientApproved(bytes32 indexed id, address indexed recipient);
+    event Allocated(bytes32 indexed id, address indexed recipient, uint256 amount);
+    event DomainBudgetReclaimed(bytes32 indexed id, address indexed to, uint256 amount);
+
+    function createDomain(bytes32 id, address steward) external;
+    function fundDomain(bytes32 id) external payable;
+    function approveRecipient(bytes32 id, address recipient) external;
+    function allocateToRecipient(bytes32 id, address recipient, uint256 amount) external;
+    function setActive(bytes32 id, bool active) external;
+    function reclaimDomainBudget(bytes32 id, address to, uint256 amount) external;
+    function budgetOf(bytes32 id) external view returns (uint256 budget, uint256 spent);
+}
+
 /// @title DedicatedDomainAllocation — per-domain budgets managed by stewards.
 /// @notice Fixes the original bug where `fundDomain` accepted ETH but never
 ///         forwarded it to the pool (so allocations reverted). Here funding
