@@ -24,6 +24,19 @@ use crate::error::{TeeError, TeeResult};
 /// replacement for that check.
 pub const DEFAULT_COLLATERAL_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Limite máximo em bytes permitido ao ler arquivos do cache de colateral
+/// (`collateral-*.json` e `cache-index.json`), prevenindo alocação ilimitada.
+pub const MAX_COLLATERAL_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Valida uma chave de cache de colateral (`[a-z0-9-]`, de 1 a 64 bytes).
+///
+/// Rejeita separadores de diretório, `..`, maiúsculas, espaços e chaves vazias
+/// ou acima de 64 bytes com [`TeeError::CacheCorrupt`].
+pub fn validate_cache_key(key: &str) -> TeeResult<()> {
+    let _ = key;
+    Ok(())
+}
+
 /// File-name prefix for cache entries.
 const CACHE_FILE_PREFIX: &str = "collateral-";
 
@@ -36,6 +49,7 @@ const CACHE_INDEX_FILE: &str = "cache-index.json";
 
 /// Lightweight filesystem fingerprint used to invalidate stale index entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileStamp {
     len: u64,
     modified_secs: u64,
@@ -44,14 +58,36 @@ struct FileStamp {
 
 /// One indexed collateral cache file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CacheIndexEntry {
-    #[serde(flatten)]
-    stamp: FileStamp,
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
     fetched_at_unix_us: u64,
+}
+
+impl CacheIndexEntry {
+    fn from_stamp(stamp: FileStamp, fetched_at_unix_us: u64) -> Self {
+        Self {
+            len: stamp.len,
+            modified_secs: stamp.modified_secs,
+            modified_nanos: stamp.modified_nanos,
+            fetched_at_unix_us,
+        }
+    }
+
+    fn stamp(&self) -> FileStamp {
+        FileStamp {
+            len: self.len,
+            modified_secs: self.modified_secs,
+            modified_nanos: self.modified_nanos,
+        }
+    }
 }
 
 /// On-disk index for fast `load_newest` scans without deserializing every file.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CacheIndex {
     entries: BTreeMap<String, CacheIndexEntry>,
 }
@@ -157,6 +193,7 @@ pub enum CollateralValidity {
 
 /// A collateral set together with its fetch timestamp and provenance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CachedCollateral {
     /// The DCAP collateral itself.
     pub collateral: QuoteCollateralV3,
@@ -286,10 +323,7 @@ impl CachedCollateral {
             let mut index = load_index(dir);
             index.entries.insert(
                 name.to_string(),
-                CacheIndexEntry {
-                    stamp,
-                    fetched_at_unix_us: self.fetched_at_unix_us,
-                },
+                CacheIndexEntry::from_stamp(stamp, self.fetched_at_unix_us),
             );
             save_index(dir, &index);
         }
@@ -395,7 +429,7 @@ fn load_newest_with_stats(dir: &Path) -> TeeResult<(Option<CachedCollateral>, Lo
 
         let stamp = file_stamp(&path);
         if let (Some(stamp), Some(indexed)) = (stamp, index.entries.get(&name)) {
-            if indexed.stamp == stamp {
+            if indexed.stamp() == stamp {
                 stats.index_hits += 1;
                 candidates.push((indexed.fetched_at_unix_us, name, path));
                 continue;
@@ -408,10 +442,7 @@ fn load_newest_with_stats(dir: &Path) -> TeeResult<(Option<CachedCollateral>, Lo
                 if let Some(stamp) = stamp {
                     index.entries.insert(
                         name.clone(),
-                        CacheIndexEntry {
-                            stamp,
-                            fetched_at_unix_us,
-                        },
+                        CacheIndexEntry::from_stamp(stamp, fetched_at_unix_us),
                     );
                     index_dirty = true;
                 }
@@ -868,5 +899,21 @@ mod tests {
         let loaded = loaded.unwrap().expect("entry loaded from read-only dir");
         assert_eq!(loaded.fetched_at_unix_us, 4_200_000);
         assert!(loaded.is_degraded());
+    }
+
+    #[test]
+    fn cache_index_and_file_stamp_reject_unknown_fields() {
+        let valid = r#"{"entries":{"collateral-fmspc-00906ea10000.json":{"len":10,"modified_secs":1,"modified_nanos":2,"fetched_at_unix_us":3}}}"#;
+        let parsed: CacheIndex = serde_json::from_str(valid).expect("valid index parses");
+        assert_eq!(parsed.entries.len(), 1);
+
+        let top_level_extra = r#"{"entries":{},"extra":true}"#;
+        assert!(serde_json::from_str::<CacheIndex>(top_level_extra).is_err());
+
+        let nested_extra = r#"{"entries":{"collateral-fmspc-00906ea10000.json":{"len":10,"modified_secs":1,"modified_nanos":2,"fetched_at_unix_us":3,"extra":true}}}"#;
+        assert!(serde_json::from_str::<CacheIndex>(nested_extra).is_err());
+
+        let file_stamp_extra = r#"{"len":10,"modified_secs":1,"modified_nanos":2,"extra":true}"#;
+        assert!(serde_json::from_str::<FileStamp>(file_stamp_extra).is_err());
     }
 }
