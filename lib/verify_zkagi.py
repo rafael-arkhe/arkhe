@@ -45,6 +45,24 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 
+def _resolve_model_device(model: torch.nn.Module) -> torch.device:
+    first_param = next(model.parameters(), None)
+    return first_param.device if first_param is not None else torch.device("cpu")
+
+
+def _reduce_theosis_score(
+    score: torch.Tensor | None,
+) -> tuple[float | None, list[float] | None]:
+    if score is None:
+        return None, None
+    detached = score.detach().float()
+    if detached.numel() == 0:
+        return None, []
+    per_sample = [float(v) for v in detached.reshape(-1).cpu().tolist()]
+    scalar = float(detached.mean().item()) if detached.numel() > 1 else float(detached.item())
+    return scalar, per_sample
+
+
 class TensorCommitmentVerifier:
     def __init__(self, model: ZkAGI, expected_commitments: dict[str, str] | None = None):
         self.model = model
@@ -72,19 +90,31 @@ class TensorCommitmentVerifier:
         expected = self.model._circuit_hash
         return computed == expected
 
-    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> dict:
+    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> dict[str, object]:
+        """Verifica consistência da cabeça Theosis com suporte a `batch_size >= 1`.
+
+        Contrato:
+            - Alinha `input_ids` ao `device` dos parâmetros do modelo antes do forward.
+            - Quando `theosis_score` possui múltiplos elementos (`numel() > 1`), reduz via
+              média (`theosis_score.mean().item()`) para `theosis_active` / `theosis_passive`
+              e expõe os valores individuais em `theosis_active_per_sample` /
+              `theosis_passive_per_sample`.
+        """
         self.model.eval()
+        device = _resolve_model_device(self.model)
+        aligned_input = input_ids.to(device=device)
         with torch.no_grad():
-            out = self.model(input_ids, pantheon_active=True, retrocausal=False)
-            out2 = self.model(input_ids, pantheon_active=False, retrocausal=False)
+            out = self.model(aligned_input, pantheon_active=True, retrocausal=False)
+            out2 = self.model(aligned_input, pantheon_active=False, retrocausal=False)
+
+        active_scalar, active_per_sample = _reduce_theosis_score(out["theosis_score"])
+        passive_scalar, passive_per_sample = _reduce_theosis_score(out2["theosis_score"])
 
         return {
-            "theosis_active": out["theosis_score"].item()
-            if out["theosis_score"] is not None
-            else None,
-            "theosis_passive": out2["theosis_score"].item()
-            if out2["theosis_score"] is not None
-            else None,
+            "theosis_active": active_scalar,
+            "theosis_passive": passive_scalar,
+            "theosis_active_per_sample": active_per_sample,
+            "theosis_passive_per_sample": passive_per_sample,
             "pantheon_active": out["pantheon_active"],
             "logits_shape": list(out["logits"].shape),
         }
@@ -137,6 +167,12 @@ def verify_model(
     validation_mode: bool = True,
     check_theosis: bool = True,
 ) -> dict:
+    """Executa o pipeline completo de verificação do modelo `ZkAGI`.
+
+    Contrato:
+        - Tensores sintéticos de entrada devem respeitar o `device` do modelo e
+          `vocab_limit = min(100, getattr(model.config, "vocab_size", 100))`.
+    """
     results = {"passed": 0, "failed": 0, "checks": []}
 
     if validation_mode:
@@ -188,16 +224,21 @@ def verify_model(
     _check("ZK proof generated", True)
     logger.info(f"  ZK proof (PLONK): {zk_proof['proof_hex'][:16]}...")
 
+    device = _resolve_model_device(model)
+    vocab_limit = min(100, max(1, int(getattr(getattr(model, "config", None), "vocab_size", 100))))
+
     if check_theosis:
-        x = torch.randint(0, 100, (1, 32))
+        x = torch.randint(0, vocab_limit, (1, 32), device=device)
         theosis = verifier.verify_theosis_consistency(x)
         has_theosis = theosis["theosis_active"] is not None
         _check("Theosis head active", has_theosis)
         if has_theosis:
-            level = model.theosis_head.classify_p_level(torch.tensor(theosis["theosis_active"]))
+            level = model.theosis_head.classify_p_level(
+                torch.tensor(theosis["theosis_active"], device=device)
+            )
             logger.info(f"  Theosis score: {theosis['theosis_active']:.4f} -> {level}")
 
-    x = torch.randint(0, 100, (1, 64))
+    x = torch.randint(0, vocab_limit, (1, 64), device=device)
     with torch.no_grad():
         out = model(x, pantheon_active=True)
     _check(

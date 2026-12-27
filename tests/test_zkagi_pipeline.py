@@ -296,6 +296,53 @@ class TestZkVerification:
         assert results["verified"]
         assert results["passed"] >= 6
 
+    def test_verify_theosis_consistency_batch_gt_1_and_device_dispatch(self, monkeypatch):
+        small_cfg = ZkAGIConfig(
+            dim=64,
+            num_layers=1,
+            num_heads=4,
+            num_kv_heads=2,
+            vocab_size=16,
+            max_seq_len=128,
+        )
+        small_model = create_zkagi(small_cfg)
+        small_model.eval()
+
+        # 1) verify_theosis_consistency com batch_size > 1 não deve falhar em .item()
+        verifier = TensorCommitmentVerifier(small_model)
+        batch_input = torch.randint(0, small_cfg.vocab_size, (4, 16))
+        theosis_res = verifier.verify_theosis_consistency(batch_input)
+        assert isinstance(theosis_res["theosis_active"], float)
+        assert isinstance(theosis_res["theosis_passive"], float)
+        assert isinstance(theosis_res["theosis_active_per_sample"], list)
+        assert isinstance(theosis_res["theosis_passive_per_sample"], list)
+        assert len(theosis_res["theosis_active_per_sample"]) == 4
+        assert len(theosis_res["theosis_passive_per_sample"]) == 4
+        assert theosis_res["theosis_active"] == pytest.approx(
+            sum(theosis_res["theosis_active_per_sample"]) / 4.0
+        )
+        assert theosis_res["logits_shape"] == [4, 16, small_cfg.vocab_size]
+
+        # 2) verify_model deve alinhar device e vocab_size < 100 ao modelo
+        observed_calls: list[tuple[tuple, dict]] = []
+        real_randint = torch.randint
+
+        def _spy_randint(*args, **kwargs):
+            observed_calls.append((args, dict(kwargs)))
+            return real_randint(*args, **kwargs)
+
+        monkeypatch.setattr(verify_zkagi, "create_validation_model", lambda: small_model)
+        monkeypatch.setattr(verify_zkagi.torch, "randint", _spy_randint)
+
+        expected_device = next(small_model.parameters()).device
+        results = verify_model(validation_mode=True, check_theosis=True)
+        assert results["verified"] is True
+        assert len(observed_calls) >= 2
+        for args, kwargs in observed_calls:
+            high = args[1] if len(args) >= 2 else kwargs.get("high")
+            assert high <= small_cfg.vocab_size
+            assert kwargs.get("device") == expected_device
+
 
 # ===========================================================================
 # 3. DISTILLATION TESTS
