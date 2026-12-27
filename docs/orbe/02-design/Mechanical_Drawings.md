@@ -103,6 +103,6 @@
 | G-code corrigido | `Orbe_Helmholtz_100mm_corrigido.gcode` | Gerado |
 | G-code original | `Orbe_Helmholtz.gcode` | Referência |
 | Script de correção | `patch_orbe_gcode.py` | Gerado |
-| Modelo 3D (CAD) | `03-fabricacao/orbe_helmholtz.scad` | Gerado (OpenSCAD parametrizado) |
+| Modelo 3D (CAD) | `../03-fabricacao/orbe_helmholtz.scad` | Gerado (OpenSCAD parametrizado) |
 | STL anel Z+ | `03-fabricacao/orbe_ring_ZP.stl` | Gerado (manifold válido) |
 | STL anel Z- | `03-fabricacao/orbe_ring_ZM.stl` | Gerado (manifold válido) |

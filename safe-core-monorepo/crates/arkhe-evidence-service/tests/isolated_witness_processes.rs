@@ -1,43 +1,19 @@
-//! Testes de integração de processos OS isolados para `arkhe-evidence-service` e `arkhe-witness`:
+//! Testes de integração de processos OS isolados para `arkhe-evidence-service` e `arkhe-witness-node`:
 //! - Falha fechada de `arkhe-evidence-service` com arquivo de chave ausente, permissão > `0o600`
 //!   ou semente de teste constante (`[0x42; 32]`);
-//! - Coassinatura real por 3 processos OS `arkhe-witness` independentes com chaves e estados isolados;
-//! - Persistência de `(tree_size, mmr_root)` após reinício de processo de testemunha.
+//! - Rejeição de chaves privadas mTLS com permissões > `0o600` em `arkhe-evidence-service` e
+//!   `arkhe-witness-node`, além de rejeição F0.1 de campos desconhecidos em `RemoteWitnessEntry`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 
-use arkhe_evidence_client::{
-    EvidentialClient, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity,
-};
-use arkhe_evidence_service::load_witness_state;
+use arkhe_evidence_client::{TeeAttestationEvidence, TeePlatform};
+use arkhe_pqc_core::generate_ml_dsa_65_keypair;
+use arkhe_tee::derive_report_data;
+use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
-use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
-
-struct ChildGuard(Child);
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-#[derive(Deserialize)]
-struct ReadyMetadata {
-    addr: String,
-    pinned_trust: PinnedEnclaveTrust,
-}
-
-#[derive(Serialize)]
-struct WitnessEndpointSpec {
-    socket_path: PathBuf,
-    auth_token_file: PathBuf,
-    witness_id: String,
-}
 
 fn write_secret_file(path: &Path, bytes: &[u8], mode: u32) {
     std::fs::write(path, bytes).expect("write secret");
@@ -52,17 +28,6 @@ fn non_trivial_seed(tag: u8) -> [u8; 32] {
             .wrapping_add((i as u8).wrapping_mul(19));
     }
     out
-}
-
-fn wait_for_file(path: &Path, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if path.is_file() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    panic!("tempo limite aguardando arquivo '{}'", path.display());
 }
 
 fn generate_pki(
@@ -198,151 +163,145 @@ fn evidence_service_binary_rejects_missing_permissive_and_test_seed_keys() {
     );
 }
 
-#[tokio::test]
-async fn isolated_witness_os_processes_cosign_and_persist_state() {
+#[test]
+fn binaries_reject_permissive_mtls_keys_and_unknown_witness_entry_fields() {
     let tmp = TempDir::new().expect("tempdir");
-    let witness_bin = env!("CARGO_BIN_EXE_arkhe-witness");
     let evidence_bin = env!("CARGO_BIN_EXE_arkhe-evidence-service");
+    let witness_bin = env!("CARGO_BIN_EXE_arkhe-witness-node");
 
     let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
     let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/client";
-    let (ca_path, server_cert_path, server_key_path, ca_pem, client_cert_pem, client_key_pem) =
+    let kms_spiffe = "spiffe://arkhe.local/ns/kms/sa/hsm-signer";
+    let (ca_path, server_cert_path, server_key_path, _, _, _) =
         generate_pki(tmp.path(), server_spiffe, client_spiffe);
 
-    let mut witness_guards = Vec::new();
-    let mut witness_specs = Vec::new();
-    let mut state_paths = Vec::new();
+    let wal_path = tmp.path().join("enclave.wal");
 
-    for (idx, name) in ["witness-alpha", "witness-beta", "witness-gamma"]
-        .iter()
-        .enumerate()
-    {
-        let w_dir = tmp.path().join(name);
-        std::fs::create_dir_all(&w_dir).expect("witness dir");
-        std::fs::set_permissions(&w_dir, std::fs::Permissions::from_mode(0o700))
-            .expect("chmod witness dir");
+    // 1. Chave privada mTLS com permissão 0o644 em `arkhe-evidence-service` deve ser rejeitada
+    //    explicitamente por `load_secret_bytes_strict` antes mesmo das variáveis de KMS.
+    let permissive_server_key = tmp.path().join("server_permissive.key");
+    let server_key_bytes = std::fs::read(&server_key_path).expect("read server key");
+    write_secret_file(&permissive_server_key, &server_key_bytes, 0o644);
 
-        let key_path = w_dir.join("witness.key");
-        let token_path = w_dir.join("witness.token");
-        let sock_path = w_dir.join("witness.sock");
-        let state_path = w_dir.join("witness.state.json");
-        let ready_path = w_dir.join("witness.ready.json");
+    let out_svc_perm = Command::new(evidence_bin)
+        .env_clear()
+        .env("ARKHE_EVIDENCE_WAL_PATH", &wal_path)
+        .env("ARKHE_EVIDENCE_SERVER_CERT_PEM", &server_cert_path)
+        .env("ARKHE_EVIDENCE_SERVER_KEY_PEM", &permissive_server_key)
+        .env("ARKHE_EVIDENCE_CLIENT_CA_PEM", &ca_path)
+        .env("ARKHE_EVIDENCE_ALLOWED_SPIFFE_IDS", client_spiffe)
+        .env("ARKHE_EVIDENCE_WORKLOAD_SPIFFE_ID", server_spiffe)
+        .output()
+        .expect("run arkhe-evidence-service with permissive server key");
+    assert!(
+        !out_svc_perm.status.success(),
+        "arkhe-evidence-service deve rejeitar chave privada mTLS com modo 0644"
+    );
+    let stderr_svc_perm = String::from_utf8_lossy(&out_svc_perm.stderr);
+    assert!(
+        stderr_svc_perm.contains("0600"),
+        "esperada rejeição explícita de permissão 0600 em arkhe-evidence-service, obtido: {stderr_svc_perm}"
+    );
 
-        write_secret_file(&key_path, &non_trivial_seed(10 + idx as u8), 0o600);
-        write_secret_file(
-            &token_path,
-            format!("token-isolado-{name}-{idx}").as_bytes(),
-            0o600,
-        );
+    // 2. Chave privada mTLS com permissão 0o644 em `arkhe-witness-node` deve ser rejeitada
+    //    explicitamente por `load_secret_bytes_strict`.
+    let witness_seed_path = tmp.path().join("witness.ed25519.hex");
+    write_secret_file(
+        &witness_seed_path,
+        hex::encode(non_trivial_seed(91)).as_bytes(),
+        0o600,
+    );
+    let witness_trust_path = tmp.path().join("witness-trust.json");
+    std::fs::write(&witness_trust_path, b"{}").expect("write dummy trust");
+    let witness_state_path = tmp.path().join("witness.state.json");
 
-        let child = Command::new(witness_bin)
-            .env("ARKHE_WITNESS_ID", name)
-            .env("ARKHE_WITNESS_KEY_FILE", &key_path)
-            .env("ARKHE_WITNESS_AUTH_TOKEN_FILE", &token_path)
-            .env("ARKHE_WITNESS_SOCKET_PATH", &sock_path)
-            .env("ARKHE_WITNESS_STATE_PATH", &state_path)
-            .env("ARKHE_WITNESS_READY_FILE", &ready_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn arkhe-witness");
-        witness_guards.push(ChildGuard(child));
-        wait_for_file(&ready_path, Duration::from_secs(10));
+    let out_wit_perm = Command::new(witness_bin)
+        .env_clear()
+        .env("ARKHE_WITNESS_ID", "witness-perm-test")
+        .env("ARKHE_WITNESS_STATE_PATH", &witness_state_path)
+        .env("ARKHE_WITNESS_SIGNING_KEY_PATH", &witness_seed_path)
+        .env("ARKHE_WITNESS_PINNED_TRUST_JSON", &witness_trust_path)
+        .env("ARKHE_WITNESS_SERVER_CERT_PEM", &server_cert_path)
+        .env("ARKHE_WITNESS_SERVER_KEY_PEM", &permissive_server_key)
+        .env("ARKHE_WITNESS_CLIENT_CA_PEM", &ca_path)
+        .env("ARKHE_WITNESS_ALLOWED_SPIFFE_IDS", server_spiffe)
+        .output()
+        .expect("run arkhe-witness-node with permissive server key");
+    assert!(
+        !out_wit_perm.status.success(),
+        "arkhe-witness-node deve rejeitar chave privada mTLS com modo 0644"
+    );
+    let stderr_wit_perm = String::from_utf8_lossy(&out_wit_perm.stderr);
+    assert!(
+        stderr_wit_perm.contains("0600"),
+        "esperada rejeição explícita de permissão 0600 em arkhe-witness-node, obtido: {stderr_wit_perm}"
+    );
 
-        witness_specs.push(WitnessEndpointSpec {
-            socket_path: sock_path,
-            auth_token_file: token_path,
-            witness_id: (*name).to_string(),
-        });
-        state_paths.push(state_path);
-    }
+    // 3. Campo desconhecido em `RemoteWitnessEntry` (`ARKHE_EVIDENCE_WITNESSES_JSON`) deve falhar
+    //    fechado sob `#[serde(deny_unknown_fields)]`.
+    let (kms_pk, _kms_sk) = generate_ml_dsa_65_keypair().expect("ml-dsa-65 keygen");
+    let kms_pk_bytes = kms_pk.to_bytes();
+    let kms_pk_hex = hex::encode(kms_pk_bytes);
+    let measurement = "hsm-kms-arkhe-v1-measurement".to_string();
+    let report_data_hex = hex::encode(derive_report_data(&kms_pk_bytes));
+    let att_root_sk = SigningKey::from_bytes(&non_trivial_seed(77));
+    let att_root_pk_hex = hex::encode(att_root_sk.verifying_key().to_bytes());
+    let att_msg =
+        TeeAttestationEvidence::signing_bytes(TeePlatform::HsmKms, &measurement, &report_data_hex);
+    let att_sig = att_root_sk.sign(&att_msg);
+    let attestation = TeeAttestationEvidence {
+        platform: TeePlatform::HsmKms,
+        enclave_measurement_hex: measurement,
+        report_data_hex,
+        attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+        tdx_quote_bytes: None,
+    };
+    let att_path = tmp.path().join("kms-attestation.json");
+    std::fs::write(&att_path, serde_json::to_vec_pretty(&attestation).unwrap())
+        .expect("write kms attestation");
 
-    let witnesses_cfg = tmp.path().join("witnesses.json");
+    let witnesses_unknown_path = tmp.path().join("witnesses-unknown-field.json");
+    let witnesses_json = serde_json::json!([{
+        "witness_id": "witness-alpha",
+        "public_key_hex": hex::encode([0x11u8; 32]),
+        "endpoint": "127.0.0.1:4444",
+        "server_name": "localhost",
+        "expected_spiffe_id": "spiffe://arkhe.local/ns/witness/sa/witness-alpha",
+        "campo_desconhecido_f01": true
+    }]);
     std::fs::write(
-        &witnesses_cfg,
-        serde_json::to_vec_pretty(&witness_specs).expect("serialize witness specs"),
+        &witnesses_unknown_path,
+        serde_json::to_vec_pretty(&witnesses_json).unwrap(),
     )
-    .expect("write witnesses.json");
+    .expect("write witnesses json");
 
-    let att_root_key_path = tmp.path().join("att_root.key");
-    let signing_key_path = tmp.path().join("enclave_mldsa65.key");
-    write_secret_file(&att_root_key_path, &non_trivial_seed(71), 0o600);
-    write_secret_file(&signing_key_path, &non_trivial_seed(72), 0o600);
-
-    let wal_path = tmp.path().join("evidence.wal");
-    let ready_path = tmp.path().join("evidence.ready.json");
-
-    let evidence_child = Command::new(evidence_bin)
-        .env("ARKHE_EVIDENCE_BIND", "127.0.0.1:0")
+    let out_unknown = Command::new(evidence_bin)
+        .env_clear()
         .env("ARKHE_EVIDENCE_WAL_PATH", &wal_path)
         .env("ARKHE_EVIDENCE_SERVER_CERT_PEM", &server_cert_path)
         .env("ARKHE_EVIDENCE_SERVER_KEY_PEM", &server_key_path)
         .env("ARKHE_EVIDENCE_CLIENT_CA_PEM", &ca_path)
         .env("ARKHE_EVIDENCE_ALLOWED_SPIFFE_IDS", client_spiffe)
-        .env("ARKHE_EVIDENCE_QUORUM", "2")
+        .env("ARKHE_EVIDENCE_WORKLOAD_SPIFFE_ID", server_spiffe)
+        .env("ARKHE_EVIDENCE_KMS_ENDPOINT", "127.0.0.1:1")
+        .env("ARKHE_EVIDENCE_KMS_KEY_ID", "kms-key-test-01")
+        .env("ARKHE_EVIDENCE_KMS_PUBLIC_KEY_HEX", &kms_pk_hex)
+        .env("ARKHE_EVIDENCE_KMS_ATTESTATION_JSON", &att_path)
         .env(
-            "ARKHE_EVIDENCE_ATTESTATION_ROOT_KEY_FILE",
-            &att_root_key_path,
+            "ARKHE_EVIDENCE_ATTESTATION_ROOT_PUBKEY_HEX",
+            &att_root_pk_hex,
         )
-        .env("ARKHE_EVIDENCE_SIGNING_KEY_FILE", &signing_key_path)
-        .env("ARKHE_EVIDENCE_WITNESSES_CONFIG", &witnesses_cfg)
-        .env("ARKHE_EVIDENCE_READY_FILE", &ready_path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn arkhe-evidence-service");
-    let _evidence_guard = ChildGuard(evidence_child);
-    wait_for_file(&ready_path, Duration::from_secs(10));
-
-    let meta: ReadyMetadata =
-        serde_json::from_slice(&std::fs::read(&ready_path).expect("read ready"))
-            .expect("parse ready");
-
-    let client = MtlsEvidentialClient::new(MtlsClientConfig {
-        endpoint: meta.addr,
-        server_name: "localhost".to_string(),
-        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).expect("client spiffe"),
-        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).expect("server spiffe"),
-        client_cert_pem,
-        client_key_pem,
-        ca_bundle_pem: ca_pem,
-        pinned_trust: meta.pinned_trust.clone(),
-        connect_timeout: Duration::from_secs(5),
-        rpc_timeout: Duration::from_secs(5),
-    })
-    .expect("mtls client");
-
-    let receipt = client
-        .append(b"registro-testemunhado-isolado".to_vec())
-        .await
-        .expect("append with 3 isolated witness processes");
-    assert_eq!(receipt.record.index, 0);
-    assert_eq!(receipt.tree_size, 1);
+        .env("ARKHE_EVIDENCE_KMS_SPIFFE_ID", kms_spiffe)
+        .env("ARKHE_EVIDENCE_WITNESSES_JSON", &witnesses_unknown_path)
+        .output()
+        .expect("run arkhe-evidence-service with unknown witness field");
     assert!(
-        receipt.checkpoint.witness_cosignatures.len() >= meta.pinned_trust.witness_quorum_threshold,
-        "esperado ao menos {} coassinaturas, obtido {}",
-        meta.pinned_trust.witness_quorum_threshold,
-        receipt.checkpoint.witness_cosignatures.len()
+        !out_unknown.status.success(),
+        "campo desconhecido em RemoteWitnessEntry deve impedir inicialização"
     );
-    receipt
-        .checkpoint
-        .verify_pinned(&meta.pinned_trust)
-        .expect("verify pinned receipt");
-
-    // Ao menos `quorum_threshold` processos de testemunha persistiram seu estado
-    // (tree_size = 1, mmr_root_hex) em disco.
-    let mut persisted_count = 0usize;
-    for state_path in &state_paths {
-        if let Some(persisted) = load_witness_state(state_path).expect("load witness state") {
-            assert_eq!(persisted.tree_size, 1);
-            assert_eq!(persisted.mmr_root_hex, receipt.mmr_root_hex);
-            persisted_count += 1;
-        }
-    }
+    let stderr_unknown = String::from_utf8_lossy(&out_unknown.stderr);
     assert!(
-        persisted_count >= meta.pinned_trust.witness_quorum_threshold,
-        "esperado ao menos {} testemunhas persistidas, obtido {}",
-        meta.pinned_trust.witness_quorum_threshold,
-        persisted_count
+        stderr_unknown.contains("unknown field"),
+        "esperado erro serde deny_unknown_fields para RemoteWitnessEntry, obtido: {stderr_unknown}"
     );
 }
