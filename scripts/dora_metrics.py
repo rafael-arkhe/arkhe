@@ -88,6 +88,17 @@ FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
 DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
 )
+MTTR_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "incidents_count",
+        "recovered_incidents_count",
+        "unrecovered_incidents_count",
+        "unrecovered_workflows",
+        "median_minutes",
+        "p95_minutes",
+        "mean_minutes",
+    }
+)
 
 
 def _validate_closed_keys(
@@ -218,6 +229,7 @@ class MttrMetric:
     median_minutes: float | None
     p95_minutes: float | None
     mean_minutes: float | None
+    unrecovered_workflows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -365,6 +377,41 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                     ):
                         if not isinstance(cfr.get(key), int):
                             errors.append(f"{w_prefix}.change_failure_rate.{key} deve ser inteiro.")
+                mttr = win_data.get("mttr")
+                if isinstance(mttr, dict):
+                    unknown_mttr_keys = sorted(set(mttr.keys()) - MTTR_ALLOWED_KEYS)
+                    if unknown_mttr_keys:
+                        errors.append(
+                            f"{w_prefix}.mttr contém chave(s) desconhecida(s): {unknown_mttr_keys}."
+                        )
+                    for key in (
+                        "incidents_count",
+                        "recovered_incidents_count",
+                        "unrecovered_incidents_count",
+                    ):
+                        if not isinstance(mttr.get(key), int) or isinstance(mttr.get(key), bool):
+                            errors.append(f"{w_prefix}.mttr.{key} deve ser inteiro.")
+                    unrecovered_wfs = mttr.get("unrecovered_workflows")
+                    if not isinstance(unrecovered_wfs, list) or not all(
+                        isinstance(wf, str) and bool(wf.strip()) for wf in unrecovered_wfs
+                    ):
+                        errors.append(
+                            f"{w_prefix}.mttr.unrecovered_workflows deve ser lista de strings não vazias."
+                        )
+                    else:
+                        if unrecovered_wfs != sorted(set(unrecovered_wfs)):
+                            errors.append(
+                                f"{w_prefix}.mttr.unrecovered_workflows deve estar ordenado sem duplicatas."
+                            )
+                        if (
+                            isinstance(mttr.get("unrecovered_incidents_count"), int)
+                            and not isinstance(mttr.get("unrecovered_incidents_count"), bool)
+                            and len(unrecovered_wfs) != mttr["unrecovered_incidents_count"]
+                        ):
+                            errors.append(
+                                f"{w_prefix}.mttr.unrecovered_workflows deve ter o mesmo tamanho "
+                                "que unrecovered_incidents_count."
+                            )
 
         classified_runs = repo_entry.get("classified_runs")
         if not isinstance(classified_runs, list):

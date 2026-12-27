@@ -537,12 +537,28 @@ def test_unrecovered_incident_and_schema_validation_rejection() -> None:
     assert mttr.incidents_count == 1
     assert mttr.recovered_incidents_count == 0
     assert mttr.unrecovered_incidents_count == 1
+    assert mttr.unrecovered_workflows == ("CI",)
     assert mttr.median_minutes is None
+
+    valid_payload = report.to_dict()
+    assert dora_metrics.validate_dora_report_schema(valid_payload) == []
 
     bad_payload = report.to_dict()
     bad_payload["schema_version"] = "dora-report.v0"
     errors = dora_metrics.validate_dora_report_schema(bad_payload)
     assert any("schema_version" in err for err in errors)
+
+    # Rejeição fail-closed quando unrecovered_workflows diverge de unrecovered_incidents_count
+    mismatch_payload = report.to_dict()
+    mismatch_payload["repositories"][0]["windows"]["7d"]["mttr"]["unrecovered_workflows"] = []
+    mismatch_errors = dora_metrics.validate_dora_report_schema(mismatch_payload)
+    assert any("unrecovered_workflows" in err for err in mismatch_errors)
+
+    # Rejeição fail-closed para chave desconhecida em mttr
+    extra_key_payload = report.to_dict()
+    extra_key_payload["repositories"][0]["windows"]["7d"]["mttr"]["unexpected_mttr_key"] = True
+    extra_key_errors = dora_metrics.validate_dora_report_schema(extra_key_payload)
+    assert any("unexpected_mttr_key" in err for err in extra_key_errors)
 
 
 def test_cli_resolves_gh_token_fallback_when_github_token_absent(tmp_path: Path) -> None:
@@ -1036,3 +1052,187 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
     valid_report["extra_root_key"] = "forbidden"
     schema_errors = dora_metrics.validate_dora_report_schema(valid_report)
     assert any("extra_root_key" in err for err in schema_errors)
+
+
+def test_cli_multi_workflow_green_sha_and_partitioned_mttr(tmp_path: Path) -> None:
+    """Consumidor CLI garante isolamento multi-workflow em green_shas, MTTR e resumo Markdown."""
+    fixture = {
+        "repositories": [
+            {
+                "repository": "rafael-arkhe/arkhe",
+                "default_branch": "main",
+                "releases": [],
+                "pull_requests": [
+                    {
+                        "number": 501,
+                        "created_at": "2026-12-20T09:50:00Z",
+                        "merged_at": "2026-12-20T10:00:00Z",
+                        "merge_commit_sha": "sha-mixed-501",
+                        "base_ref": "main",
+                    }
+                ],
+                "workflow_runs": [
+                    # Mesmo SHA: Lint passa, mas CI falha por code_regression -> NÃO é merge verde
+                    {
+                        "id": 90001,
+                        "name": "Lint",
+                        "head_branch": "main",
+                        "head_sha": "sha-mixed-501",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:01:00Z",
+                        "run_started_at": "2026-12-20T10:01:05Z",
+                        "updated_at": "2026-12-20T10:02:00Z",
+                        "jobs": [],
+                    },
+                    {
+                        "id": 90002,
+                        "name": "CI",
+                        "head_branch": "main",
+                        "head_sha": "sha-mixed-501",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-20T10:01:10Z",
+                        "run_started_at": "2026-12-20T10:01:15Z",
+                        "updated_at": "2026-12-20T10:05:00Z",
+                        "jobs": [
+                            {
+                                "id": 99002,
+                                "name": "pytest",
+                                "conclusion": "failure",
+                                "steps": [
+                                    {
+                                        "name": "Run pytest",
+                                        "status": "completed",
+                                        "conclusion": "failure",
+                                        "started_at": "2026-12-20T10:02:00Z",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    # Sucesso de Lint posterior NÃO pode fechar incidente aberto do workflow CI
+                    {
+                        "id": 90003,
+                        "name": "Lint",
+                        "head_branch": "main",
+                        "head_sha": "sha-followup-502",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:10:00Z",
+                        "run_started_at": "2026-12-20T10:10:05Z",
+                        "updated_at": "2026-12-20T10:11:00Z",
+                        "jobs": [],
+                    },
+                    # Workflow Security abre incidente às 10:20 e recupera às 10:40 (MTTR = 20.0 min)
+                    {
+                        "id": 90004,
+                        "name": "Security",
+                        "head_branch": "main",
+                        "head_sha": "sha-followup-502",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-20T10:15:00Z",
+                        "run_started_at": "2026-12-20T10:15:05Z",
+                        "updated_at": "2026-12-20T10:20:00Z",
+                        "jobs": [
+                            {
+                                "id": 99004,
+                                "name": "audit",
+                                "conclusion": "failure",
+                                "steps": [
+                                    {
+                                        "name": "cargo audit",
+                                        "status": "completed",
+                                        "conclusion": "failure",
+                                        "started_at": "2026-12-20T10:16:00Z",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    # Workflow Docs também abre incidente e permanece degradado (testa ordenação determinística)
+                    {
+                        "id": 90005,
+                        "name": "Docs",
+                        "head_branch": "main",
+                        "head_sha": "sha-followup-502",
+                        "conclusion": "failure",
+                        "created_at": "2026-12-20T10:25:00Z",
+                        "run_started_at": "2026-12-20T10:25:05Z",
+                        "updated_at": "2026-12-20T10:30:00Z",
+                        "jobs": [
+                            {
+                                "id": 99005,
+                                "name": "docs-hygiene",
+                                "conclusion": "failure",
+                                "steps": [
+                                    {
+                                        "name": "check_docs_hygiene",
+                                        "status": "completed",
+                                        "conclusion": "failure",
+                                        "started_at": "2026-12-20T10:26:00Z",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "id": 90006,
+                        "name": "Security",
+                        "head_branch": "main",
+                        "head_sha": "sha-followup-503",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T10:35:00Z",
+                        "run_started_at": "2026-12-20T10:35:05Z",
+                        "updated_at": "2026-12-20T10:40:00Z",
+                        "jobs": [],
+                    },
+                ],
+            }
+        ]
+    }
+
+    fixture_file = tmp_path / "multi_workflow_fixture.json"
+    output_json = tmp_path / "dora-report.v1.json"
+    summary_md = tmp_path / "step-summary.md"
+    fixture_file.write_text(json.dumps(fixture), encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "--output-json",
+            str(output_json),
+            "--summary-out",
+            str(summary_md),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI falhou: stdout={proc.stdout}\nstderr={proc.stderr}"
+
+    payload = json.loads(output_json.read_text(encoding="utf-8"))
+    assert dora_metrics.validate_dora_report_schema(payload) == []
+
+    win_7d = payload["repositories"][0]["windows"]["7d"]
+    assert win_7d["deployment_frequency"]["green_main_merges_count"] == 0
+    assert win_7d["deployment_frequency"]["deployments_count"] == 0
+
+    mttr = win_7d["mttr"]
+    assert mttr["incidents_count"] == 3
+    assert mttr["recovered_incidents_count"] == 1
+    assert mttr["unrecovered_incidents_count"] == 2
+    assert mttr["unrecovered_workflows"] == ["CI", "Docs"]
+    assert mttr["median_minutes"] == pytest.approx(20.0)
+    assert mttr["mean_minutes"] == pytest.approx(20.0)
+    assert mttr["p95_minutes"] == pytest.approx(20.0)
+
+    md_text = summary_md.read_text(encoding="utf-8")
+    assert "Workflows degradados" in md_text
+    assert "`CI`" in md_text
+    assert "`Docs`" in md_text
+    assert "`Security`" not in md_text.split("Workflows degradados na branch principal")[1]
