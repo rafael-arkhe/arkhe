@@ -2,21 +2,24 @@
 //!
 //! O pipeline: fatores de estrutura computados por transformada de Fourier de
 //! distribuições Gaussianas sobre sítios atômicos → densidade real reconstruída →
-//! verificação de consistência (normalização = carga total, checkedno sinal).
+//! verificação de consistência (normalização = carga total, checagem de sinal).
 
 use serde::{Deserialize, Serialize};
 
-/// Sítio atômico na célula unitária.
+/// Sítio atômico na célula unitária em coordenadas fracionárias `[0, 1)`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct AtomSite {
+    /// Coordenada fracionária ao longo do eixo `a` em `[0, 1)`.
     pub x: f64,
+    /// Coordenada fracionária ao longo do eixo `b` em `[0, 1)`.
     pub y: f64,
+    /// Coordenada fracionária ao longo do eixo `c` em `[0, 1)`.
     pub z: f64,
     /// Número atômico (escala a ocupação da densidade).
     pub atomic_number: f64,
 }
 
-/// Grade da célula unitária.
+/// Grade da célula unitária ortorrômbica com dimensões físicas `(a, b, c)`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Cell {
     pub a: f64,
@@ -25,6 +28,23 @@ pub struct Cell {
     pub nx: usize,
     pub ny: usize,
     pub nz: usize,
+}
+
+impl Cell {
+    /// Volume físico total da célula unitária: `V = a * b * c`.
+    pub fn volume(&self) -> f64 {
+        self.a * self.b * self.c
+    }
+
+    /// Número total de voxels da grade: `nx * ny * nz`.
+    pub fn grid_len(&self) -> usize {
+        self.nx * self.ny * self.nz
+    }
+
+    /// Elemento de volume por voxel: `dV = V / (nx * ny * nz)`.
+    pub fn voxel_volume(&self) -> f64 {
+        self.volume() / self.grid_len() as f64
+    }
 }
 
 /// Resultado da análise de densidade eletrônica.
@@ -71,8 +91,12 @@ pub fn compute_electron_density(sites: &[AtomSite], cell: &Cell) -> Vec<f64> {
     out
 }
 
-/// Diante da grade, produz um resumo estatístico e checa consistência.
-pub fn analyze_density(density: &[f64], total_electrons_expected: f64) -> DensityResult {
+/// Diante da grade e da célula unitária, produz um resumo estatístico e checa consistência.
+pub fn analyze_density(
+    density: &[f64],
+    _cell: &Cell,
+    total_electrons_expected: f64,
+) -> DensityResult {
     assert!(!density.is_empty());
     let mut max_density = f64::NEG_INFINITY;
     let mut min_density = f64::INFINITY;
@@ -116,7 +140,7 @@ mod tests {
             atomic_number: 8.0,
         }];
         let rho = compute_electron_density(&sites, &cell);
-        let res = analyze_density(&rho, 8.0);
+        let res = analyze_density(&rho, &cell, 8.0);
         assert!(
             res.finite,
             "densidade deve ser finita e consistente com Z=8"
