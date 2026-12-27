@@ -302,11 +302,7 @@ impl ReflectionController {
         let candidate_digest = candidate.digest();
         candidate_acts.push(candidate.clone());
 
-        let active_gate = self
-            .action_gate
-            .read()
-            .ok()
-            .and_then(|guard| guard.clone());
+        let active_gate = self.action_gate.read().ok().and_then(|guard| guard.clone());
         let receipt = match active_gate {
             Some(gate) => gate.authorize_state_transition(&candidate),
             None => AsmStateTransitionReceipt {

@@ -190,3 +190,30 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     fail_payload = json.loads(fail_proc.stdout)
     assert fail_payload["ok"] is False
     assert len(fail_payload["errors"]) == 1
+
+    flag_proc = subprocess.run(
+        [sys.executable, str(VALIDATOR_SCRIPT), "--file", str(REAL_REGISTER_PATH), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert flag_proc.returncode == 0, flag_proc.stdout + flag_proc.stderr
+    flag_payload = json.loads(flag_proc.stdout)
+    assert flag_payload["ok"] is True
+    assert flag_payload["total_risks"] == 13
+
+
+def test_accepts_resolucao_alias_and_rejects_todo_placeholder() -> None:
+    """Aceita coluna alternativa 'Resolução' e rejeita placeholder 'TODO'."""
+    markdown = """# Registro com Coluna Resolução
+
+| ID | Risco | Probabilidade | Resolução | Estado |
+|---|---|---|---|---|
+| R1 | Risco resolvido | 0.75 (Alta) | Falha de integração confirmada na Semana 18 | Ocorreu |
+| R2 | Risco sem critério real | 0.30 (Baixa) | TODO | Aberto |
+"""
+    report = validator.validate_markdown(markdown, source="fixture-resolucao.md")
+    assert not report.ok
+    assert any("(R2)" in err and "critério objetivo de resolução" in err for err in report.errors)
+    assert report.resolved_count == 1
+    assert report.brier_score == pytest.approx(0.0625, abs=1e-6)
