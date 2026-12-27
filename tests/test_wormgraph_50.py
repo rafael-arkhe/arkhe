@@ -271,3 +271,77 @@ def test_metrics():
     m.wormholes.set(42)
     assert float(m.theosis._value.get()) == 0.9
     assert float(m.wormholes._value.get()) == 42.0
+
+
+# --- GUARDRAIL #1: ZERO HOST SYNC & BUFFER VALIDITY ---
+def test_wormgraph_no_host_sync_in_forward_and_valid_buffers(monkeypatch, state):
+    cfg = WormGraphConfig(
+        dim=64,
+        num_heads=4,
+        num_layers=2,
+        moe_num_experts=4,
+        moe_top_k=2,
+        enable_quantum_tunnel=False,
+        enable_neuromorphic_backend=True,
+        enable_meta_compiler=True,
+        enable_reality_bridge=True,
+        enable_liquid_economy=True,
+        enable_quantum_surface_code=True,
+        neuromorphic_dt=1e-3,
+        neuromorphic_threshold=0.0,
+        liquid_time_constant=0.5,
+        liquid_sparsity=0.7,
+    )
+    model = WormGraph50(cfg)
+
+    econ_buffers = dict(model.economy.named_buffers())
+    econ_params = dict(model.economy.named_parameters())
+    assert "treasury" in econ_buffers
+    assert "treasury" not in econ_params
+    assert isinstance(model.bindu.recursion_depth, int)
+    assert "recursion_depth" not in dict(model.bindu.named_parameters())
+
+    small_state = ManifoldState(
+        embeddings={d: np.random.randn(64).astype(np.float32) * 0.1 for d in Domain},
+        metric_tensor={d: np.eye(64, dtype=np.float32) for d in Domain},
+        attention_potential={d: 0.5 for d in Domain},
+        active_wormholes={},
+        theosis=0.7,
+        entropy=0.85,
+        quantum_phase=0.0,
+        temporal_anchor="GENESIS",
+        reality_layer=RealityLayer.PHYSICAL,
+        economy_balance=100.0,
+    )
+    tokens = torch.randint(0, 1000, (1, 16))
+    treasury_id_before = id(model.economy.treasury)
+
+    def _forbid_item(self, *args, **kwargs):
+        raise AssertionError("torch.Tensor.item() proibido no hot-path de WormGraph50.forward")
+
+    def _forbid_numpy(self, *args, **kwargs):
+        raise AssertionError("torch.Tensor.numpy() proibido no hot-path de WormGraph50.forward")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(torch.Tensor, "item", _forbid_item)
+        mp.setattr(torch.Tensor, "numpy", _forbid_numpy)
+        out = model(
+            small_state,
+            tokens=tokens,
+            query="verificar hot-path sem sincronização",
+            reality=RealityLayer.AUGMENTED,
+            collect_host_metrics=False,
+        )
+        assert isinstance(out, ManifoldState)
+        assert all(isinstance(v, torch.Tensor) for v in out.embeddings.values())
+        assert id(model.economy.treasury) == treasury_id_before
+
+    # Materialização sob demanda quando collect_host_metrics=True
+    out_host = model(
+        out,
+        tokens=tokens,
+        query="materializar métricas no host",
+        reality=RealityLayer.AUGMENTED,
+        collect_host_metrics=True,
+    )
+    assert all(isinstance(v, np.ndarray) for v in out_host.embeddings.values())

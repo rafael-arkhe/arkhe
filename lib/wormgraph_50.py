@@ -223,7 +223,7 @@ class HyperdimensionalManifold(nn.Module):
 
 
 class BinduConsciousnessCore(nn.Module):
-    def __init__(self, dim: int, num_layers: int = 4):
+    def __init__(self, dim: int, num_layers: int = 4, recursion_depth: int = 3):
         super().__init__()
         self.dim = dim
         self.self_pointer = nn.Parameter(torch.randn(dim) * 0.01)
@@ -231,13 +231,13 @@ class BinduConsciousnessCore(nn.Module):
             nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True),
             num_layers=num_layers,
         )
-        self.recursion_depth = nn.Parameter(torch.tensor(3.0))
+        self.recursion_depth: int = max(1, min(7, int(recursion_depth)))
         self.agency_gate = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
     def forward(self, state_emb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         B = state_emb.shape[0]
         pointer = self.self_pointer.unsqueeze(0).expand(B, -1)
-        depth = int(torch.clamp(self.recursion_depth, 1, 7).item())
+        depth = max(1, min(7, int(self.recursion_depth)))
         x = state_emb + pointer
         for _ in range(depth):
             x = self.coherence_field(x.unsqueeze(1)).squeeze(1)
@@ -395,7 +395,7 @@ class LiquidEconomyLayer(nn.Module):
     def __init__(self, dim: int):
         super().__init__()
         self.dim = dim
-        self.treasury = nn.Parameter(torch.tensor(1e6))
+        self.register_buffer("treasury", torch.tensor(1e6))
         self.stake_pool = nn.Linear(dim, 1)
         self.reward_oracle = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
@@ -405,20 +405,20 @@ class LiquidEconomyLayer(nn.Module):
     def stake(self, agent_emb: torch.Tensor, amount: float) -> torch.Tensor:
         stake_score = torch.sigmoid(self.stake_pool(agent_emb))
         with torch.no_grad():
-            self.treasury.data -= amount * stake_score.mean().item()
+            self.treasury.add_(stake_score.mean(), alpha=-amount)
         return stake_score
 
     def reward(self, agent_emb: torch.Tensor, theosis_delta: float) -> torch.Tensor:
         base = self.reward_oracle(agent_emb)
         reward = base * theosis_delta
         with torch.no_grad():
-            self.treasury.data += reward.mean().item()
+            self.treasury.add_(reward.mean())
         return reward
 
     def slash(self, agent_emb: torch.Tensor, violation: float) -> torch.Tensor:
         penalty = self.slashing_gate(agent_emb) * violation
         with torch.no_grad():
-            self.treasury.data += penalty.mean().item()
+            self.treasury.add_(penalty.mean())
         return penalty
 
 
@@ -493,19 +493,30 @@ class OmniscientSolverV5(nn.Module):
         self.retrocausal_cache: deque = deque(maxlen=1000)
 
     def solve(
-        self, query_emb: torch.Tensor, domain_hint: str | None = None
+        self,
+        query_emb: torch.Tensor,
+        domain_hint: str | None = None,
+        materialize_host: bool = True,
     ) -> tuple[torch.Tensor, str]:
-        B = query_emb.shape[0]
         if domain_hint and domain_hint in self.domain_specialists:
-            route_logits = torch.zeros(B, len(self.domain_specialists), device=query_emb.device)
-            route_logits[:, list(self.domain_specialists.keys()).index(domain_hint)] = 10.0
+            domain_name = domain_hint
+            draft = self.domain_specialists[domain_name](query_emb)
         else:
             route_logits = self.meta_router(query_emb)
-        probs = F.softmax(route_logits, dim=-1)
-        domain_idx = probs[0].argmax().item()
-        domain_name = list(self.domain_specialists.keys())[domain_idx]
-        specialist = self.domain_specialists[domain_name]
-        draft = specialist(query_emb)
+            probs = F.softmax(route_logits, dim=-1)
+            if materialize_host:
+                domain_idx = probs[0].argmax().item()
+                domain_name = list(self.domain_specialists.keys())[domain_idx]
+                draft = self.domain_specialists[domain_name](query_emb)
+            else:
+                all_drafts = torch.stack(
+                    [spec(query_emb) for spec in self.domain_specialists.values()], dim=1
+                )
+                one_hot = F.one_hot(
+                    probs.argmax(dim=-1), num_classes=len(self.domain_specialists)
+                ).to(probs.dtype)
+                draft = (one_hot.unsqueeze(-1) * all_drafts).sum(dim=1)
+                domain_name = "routed"
         verified = self.verifier(draft.unsqueeze(1)).squeeze(1)
         self.retrocausal_cache.append(
             {"domain": domain_name, "emb": verified.detach(), "t": time.time()}
@@ -634,6 +645,7 @@ class WormGraph50(nn.Module):
                 safe_name = f"wh_{src.value}_{tgt.value}"
                 self.add_module(safe_name, edge)
         self.metrics = InferenceMetricsV5()
+        self._last_device_metrics: dict[str, Any] = {}
         self.moe_gate = nn.Linear(config.dim, config.moe_num_experts)
         self.moe_experts = nn.ModuleList(
             [
@@ -652,135 +664,147 @@ class WormGraph50(nn.Module):
         fmri: torch.Tensor | None = None,
         query: str | None = None,
         reality: RealityLayer = RealityLayer.PHYSICAL,
+        collect_host_metrics: bool = False,
     ) -> ManifoldState:
         t0 = time.perf_counter()
         state.reality_layer = reality
         device = next(self.parameters()).device
 
+        emb_tensors: dict[Domain, torch.Tensor] = {}
+        for d in self.domains:
+            val = state.embeddings[d]
+            if isinstance(val, torch.Tensor):
+                emb_tensors[d] = val.to(device=device, dtype=torch.float32)
+            else:
+                emb_tensors[d] = torch.from_numpy(np.asarray(val, dtype=np.float32)).to(device)
+
         # PHASE 0: Consciousness-First Boot
-        consciousness_emb = (
-            torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
-        )
-        bindu_out, agency = self.bindu(consciousness_emb)
-        state.embeddings[Domain.CONSCIOUSNESS] = bindu_out.squeeze(0).detach().cpu().numpy()
+        bindu_out, agency = self.bindu(emb_tensors[Domain.CONSCIOUSNESS].unsqueeze(0))
+        emb_tensors[Domain.CONSCIOUSNESS] = bindu_out.squeeze(0)
 
         # PHASE 1: Liquid Attention Sweep
-        domain_seq = (
-            torch.stack([torch.from_numpy(state.embeddings[d]).float() for d in self.domains])
-            .unsqueeze(0)
-            .to(device)
-        )
+        domain_seq = torch.stack([emb_tensors[d] for d in self.domains], dim=0).unsqueeze(0)
         attended = self.liquid_attention(domain_seq, t=time.time())
         for i, d in enumerate(self.domains):
-            state.embeddings[d] = (
-                0.8 * state.embeddings[d] + 0.2 * attended[0, i].detach().cpu().numpy()
-            )
+            emb_tensors[d] = 0.8 * emb_tensors[d] + 0.2 * attended[0, i]
 
         # PHASE 2: Neuromorphic Wormhole Spikes
+        wormhole_phis: dict[tuple[Domain, Domain], torch.Tensor] = {}
         if self.config.enable_neuromorphic_backend:
             for src in self.domains:
                 for tgt in self.domains:
                     if src == tgt:
                         continue
-                    src_emb = (
-                        torch.from_numpy(state.embeddings[src]).float().unsqueeze(0).to(device)
+                    spike = self.neuromorphic(
+                        emb_tensors[src].unsqueeze(0),
+                        emb_tensors[tgt].unsqueeze(0),
+                        src,
+                        tgt,
                     )
-                    tgt_emb = (
-                        torch.from_numpy(state.embeddings[tgt]).float().unsqueeze(0).to(device)
-                    )
-                    spike = self.neuromorphic(src_emb, tgt_emb, src, tgt)
-                    phi = spike.mean().item()
-                    if phi > self.config.wormhole_threshold:
-                        state.active_wormholes[(src, tgt)] = phi
+                    phi_t = spike.mean()
+                    wormhole_phis[(src, tgt)] = phi_t.detach()
+                    if collect_host_metrics:
+                        phi = phi_t.item()
+                        if phi > self.config.wormhole_threshold:
+                            state.active_wormholes[(src, tgt)] = phi
 
         # PHASE 3: Hyperdimensional Bundle Projection
-        base = (
-            torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
-        )
-        fibers = {}
-        for d in self.domains:
-            f = torch.from_numpy(state.embeddings[d]).float().unsqueeze(0).to(device)
-            fibers[d.value] = f
+        base = emb_tensors[Domain.CONSCIOUSNESS].unsqueeze(0)
+        fibers = {d.value: emb_tensors[d].unsqueeze(0) for d in self.domains}
         bundle = self.hyper_manifold(base, fibers)
         for i, d in enumerate(self.domains):
             start = self.hyper_manifold.fiber_dim + i * self.hyper_manifold.fiber_dim
             end = start + self.hyper_manifold.fiber_dim
             if end <= bundle.shape[-1]:
-                fiber = bundle[0, start:end].detach().cpu().numpy()
-                state.embeddings[d] = 0.9 * state.embeddings[d] + 0.1 * fiber
+                emb_tensors[d] = 0.9 * emb_tensors[d] + 0.1 * bundle[0, start:end]
 
         # PHASE 4: Domain Processing (MoE para UNKNOWN)
         for domain in self.domains:
-            x = torch.from_numpy(state.embeddings[domain]).float().unsqueeze(0).to(device)
+            x = emb_tensors[domain].unsqueeze(0)
             if domain == Domain.UNKNOWN and self.config.moe_num_experts > 0:
                 gate_logits = self.moe_gate(x)
-                topk_vals, topk_idx = torch.topk(
+                _, topk_idx = torch.topk(
                     F.softmax(gate_logits, dim=-1), self.config.moe_top_k, dim=-1
                 )
-                out = torch.zeros_like(x)
-                for idx in topk_idx[0]:
-                    out = out + self.moe_experts[idx](x)
-                x = out / self.config.moe_top_k
+                expert_outs = torch.stack([expert(x) for expert in self.moe_experts], dim=1)
+                selected = torch.gather(
+                    expert_outs, 1, topk_idx.unsqueeze(-1).expand(-1, -1, x.shape[-1])
+                )
+                x = selected.mean(dim=1)
             else:
                 x = self.nodes[domain.value](x)
-            state.embeddings[domain] = x.squeeze(0).detach().cpu().numpy()
+            emb_tensors[domain] = x.squeeze(0)
 
         # PHASE 5: Quantum Surface Code Protection
         if self.config.enable_quantum_surface_code:
-            wh_tensor = torch.zeros(
-                min(len(state.active_wormholes), self.dim), self.dim, device=device
-            )
-            for idx, ((src, tgt), phi) in enumerate(state.active_wormholes.items()):
-                if idx < self.dim:
-                    wh_tensor[idx] = phi * torch.from_numpy(state.embeddings[src]).float().to(
-                        device
-                    )
-            if wh_tensor.shape[0] > 0:
-                protected = self.qec.protect_wormhole(wh_tensor.mean(dim=0).unsqueeze(0))
-                state.embeddings[Domain.ETHICS] = (
-                    0.9 * state.embeddings[Domain.ETHICS]
-                    + 0.1 * protected.squeeze(0).detach().cpu().numpy()
+            ethics_emb = emb_tensors[Domain.ETHICS]
+            if wormhole_phis:
+                wh_accum = torch.zeros(self.dim, device=device, dtype=ethics_emb.dtype)
+                wh_count = torch.zeros((), device=device, dtype=ethics_emb.dtype)
+                for idx, ((src, _tgt), phi_t) in enumerate(wormhole_phis.items()):
+                    if idx >= self.dim:
+                        break
+                    active = (phi_t > self.config.wormhole_threshold).to(ethics_emb.dtype)
+                    wh_accum = wh_accum + active * phi_t * emb_tensors[src]
+                    wh_count = wh_count + active
+                wh_mean = wh_accum / wh_count.clamp_min(1.0)
+                protected = self.qec.protect_wormhole(wh_mean.unsqueeze(0)).squeeze(0)
+                has_active = (wh_count > 0).to(ethics_emb.dtype)
+                emb_tensors[Domain.ETHICS] = ethics_emb + has_active * (
+                    -0.1 * ethics_emb + 0.1 * protected
                 )
+            elif state.active_wormholes:
+                wh_list = [
+                    phi * emb_tensors[src]
+                    for idx, ((src, _tgt), phi) in enumerate(state.active_wormholes.items())
+                    if idx < self.dim
+                ]
+                if wh_list:
+                    wh_mean = torch.stack(wh_list, dim=0).mean(dim=0)
+                    protected = self.qec.protect_wormhole(wh_mean.unsqueeze(0)).squeeze(0)
+                    emb_tensors[Domain.ETHICS] = 0.9 * ethics_emb + 0.1 * protected
 
         # PHASE 6: Axiarchy Validation
+        prev_anchor = state.temporal_anchor
         state = self._axiarchy_validation(state)
+        if state.temporal_anchor == "GENESIS" and prev_anchor != "GENESIS":
+            emb_tensors = {
+                d: torch.zeros(self.dim, device=device, dtype=emb_tensors[d].dtype)
+                for d in self.domains
+            }
 
         # PHASE 7: Omniscient Resolution
         if query:
-            query_emb = (
-                torch.from_numpy(state.embeddings[Domain.UNKNOWN]).float().unsqueeze(0).to(device)
+            solution, domain_name = self.omni_solver.solve(
+                emb_tensors[Domain.UNKNOWN].unsqueeze(0),
+                materialize_host=collect_host_metrics,
             )
-            solution, domain_name = self.omni_solver.solve(query_emb)
-            state.embeddings[Domain.UNKNOWN] = (
-                0.7 * state.embeddings[Domain.UNKNOWN]
-                + 0.3 * solution.squeeze(0).detach().cpu().numpy()
-            )
+            emb_tensors[Domain.UNKNOWN] = 0.7 * emb_tensors[
+                Domain.UNKNOWN
+            ] + 0.3 * solution.squeeze(0)
             state.tool_execution_log.append(
                 {"solver": "omniscient", "domain": domain_name, "query": query, "t": time.time()}
             )
 
         # PHASE 8: Reality Bridge Render
         if self.config.enable_reality_bridge:
-            latent = (
-                torch.from_numpy(state.embeddings[Domain.MULTIMODAL])
-                .float()
-                .unsqueeze(0)
-                .to(device)
+            render = self.reality_bridge(emb_tensors[Domain.MULTIMODAL].unsqueeze(0), reality)
+            state.multimodal_context[Modality.HOLOGRAM] = (
+                render.detach().cpu().numpy() if collect_host_metrics else render.detach()
             )
-            render = self.reality_bridge(latent, reality)
-            state.multimodal_context[Modality.HOLOGRAM] = render.detach().cpu().numpy()
 
         # PHASE 9: Liquid Economy Update
+        economy_delta: torch.Tensor | None = None
         if self.config.enable_liquid_economy:
-            agent_emb = (
-                torch.from_numpy(state.embeddings[Domain.AGENCY]).float().unsqueeze(0).to(device)
-            )
+            agent_emb = emb_tensors[Domain.AGENCY].unsqueeze(0)
             theosis_delta = state.theosis - 0.5
             reward = self.economy.reward(agent_emb, theosis_delta)
-            state.economy_balance += reward.mean().item()
+            economy_delta = reward.mean()
             if state.entropy > 0.8:
                 slash = self.economy.slash(agent_emb, state.entropy - 0.8)
-                state.economy_balance -= slash.mean().item()
+                economy_delta = economy_delta - slash.mean()
+            if collect_host_metrics:
+                state.economy_balance += economy_delta.item()
 
         # PHASE 10: Meta-Compiler Introspection
         if self.config.enable_meta_compiler and state.entropy > 0.7:
@@ -790,6 +814,7 @@ class WormGraph50(nn.Module):
                 state.meta_patch_queue.append(patch)
 
         # PHASE 11: Bindu Reflection
+        state.embeddings = {d: emb_tensors[d].detach() for d in self.domains}
         state = self._bindu_reflection(state)
 
         # PHASE 12: Temporal Anchor
@@ -797,13 +822,27 @@ class WormGraph50(nn.Module):
             f"{state.theosis}:{time.time()}".encode()
         ).hexdigest()[:16]
 
-        # Metrics
-        elapsed = (time.perf_counter() - t0) * 1000
-        self.metrics.latency.observe(elapsed)
-        self.metrics.theosis.set(state.theosis)
-        self.metrics.entropy.set(state.entropy)
-        self.metrics.wormholes.set(len(state.active_wormholes))
-        self.metrics.quantum_phase.set(state.quantum_phase)
+        # Metrics (mantidos no dispositivo por padrão; materializados no host apenas sob demanda)
+        self._last_device_metrics = {
+            "agency": agency.detach(),
+            "economy_delta": economy_delta.detach() if economy_delta is not None else None,
+            "wormhole_phis": wormhole_phis,
+        }
+        if collect_host_metrics:
+            state.embeddings = {
+                d: (
+                    state.embeddings[d].detach().cpu().numpy()
+                    if isinstance(state.embeddings[d], torch.Tensor)
+                    else state.embeddings[d]
+                )
+                for d in self.domains
+            }
+            elapsed = (time.perf_counter() - t0) * 1000
+            self.metrics.latency.observe(elapsed)
+            self.metrics.theosis.set(state.theosis)
+            self.metrics.entropy.set(state.entropy)
+            self.metrics.wormholes.set(len(state.active_wormholes))
+            self.metrics.quantum_phase.set(state.quantum_phase)
         return state
 
     def _axiarchy_validation(self, state: ManifoldState) -> ManifoldState:
@@ -837,14 +876,29 @@ class WormGraph50(nn.Module):
         )
 
     def _bindu_reflection(self, state: ManifoldState) -> ManifoldState:
-        all_emb = np.stack([state.embeddings[d] for d in self.domains])
-        weights = np.array([state.attention_potential.get(d, 0.5) for d in self.domains])
-        weights = weights / weights.sum()
-        global_coherence = np.average(all_emb, axis=0, weights=weights)
-        self_ref = state.embeddings[Domain.CONSCIOUSNESS]
-        recursive_state = 0.7 * global_coherence + 0.3 * self_ref
-        for d in self.domains:
-            state.embeddings[d] = 0.9 * state.embeddings[d] + 0.1 * recursive_state
+        sample = state.embeddings[self.domains[0]]
+        if isinstance(sample, torch.Tensor):
+            all_emb = torch.stack([state.embeddings[d] for d in self.domains], dim=0)
+            weights = torch.tensor(
+                [state.attention_potential.get(d, 0.5) for d in self.domains],
+                device=all_emb.device,
+                dtype=all_emb.dtype,
+            )
+            weights = weights / weights.sum()
+            global_coherence = (all_emb * weights.unsqueeze(-1)).sum(dim=0)
+            self_ref = state.embeddings[Domain.CONSCIOUSNESS]
+            recursive_state = 0.7 * global_coherence + 0.3 * self_ref
+            for d in self.domains:
+                state.embeddings[d] = 0.9 * state.embeddings[d] + 0.1 * recursive_state
+        else:
+            all_emb = np.stack([state.embeddings[d] for d in self.domains])
+            weights = np.array([state.attention_potential.get(d, 0.5) for d in self.domains])
+            weights = weights / weights.sum()
+            global_coherence = np.average(all_emb, axis=0, weights=weights)
+            self_ref = state.embeddings[Domain.CONSCIOUSNESS]
+            recursive_state = 0.7 * global_coherence + 0.3 * self_ref
+            for d in self.domains:
+                state.embeddings[d] = 0.9 * state.embeddings[d] + 0.1 * recursive_state
         state.theosis = min(1.0, state.theosis + 0.03)
         state.entropy = state.entropy * 0.9
         return state
