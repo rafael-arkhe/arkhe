@@ -13,13 +13,18 @@ contract AlloPool is AccessControl, ReentrancyGuard {
 
     uint256 public totalAllocated;
     uint256 public totalDistributed;
+    uint256 public totalClaimable;
     address public strategy;
     mapping(address => bool) public isRecipient;
+    mapping(address => uint256) public claimable;
 
     event Deposit(address indexed from, uint256 amount);
     event Allocated(address indexed recipient, uint256 amount);
     event Distributed(address indexed recipient, uint256 amount);
     event StrategyUpdated(address indexed oldStrategy, address indexed newStrategy);
+    event Swept(address indexed to, uint256 amount);
+    event ClaimableCredited(address indexed recipient, uint256 amount);
+    event Claimed(address indexed recipient, uint256 amount);
 
     constructor(address manager) {
         _grantRole(DEFAULT_ADMIN_ROLE, manager);
@@ -34,9 +39,9 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         emit Deposit(msg.sender, msg.value);
     }
 
-    /// @notice Balance not already reserved by outstanding allocations.
+    /// @notice Balance not already reserved by outstanding allocations or pull-withdrawal claims.
     function availableBalance() public view returns (uint256) {
-        return address(this).balance - (totalAllocated - totalDistributed);
+        return address(this).balance - (totalAllocated - totalDistributed) - totalClaimable;
     }
 
     function setStrategy(address newStrategy) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -61,7 +66,33 @@ contract AlloPool is AccessControl, ReentrancyGuard {
         require(totalDistributed + amount <= totalAllocated, "over-allocated");
         totalDistributed += amount;
         (bool ok,) = payable(recipient).call{value: amount}("");
+        if (ok) {
+            emit Distributed(recipient, amount);
+        } else {
+            claimable[recipient] += amount;
+            totalClaimable += amount;
+            emit ClaimableCredited(recipient, amount);
+        }
+    }
+
+    /// @notice Withdraws unallocated, non-claimable capital to `to`.
+    function sweepAvailable(address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
+        require(to != address(0), "recipient");
+        require(amount > 0, "amount");
+        require(amount <= availableBalance(), "insufficient available");
+        (bool ok,) = payable(to).call{value: amount}("");
         require(ok, "xfer");
-        emit Distributed(recipient, amount);
+        emit Swept(to, amount);
+    }
+
+    /// @notice Pull-withdrawal for recipients whose direct push distribution failed.
+    function claim() external nonReentrant {
+        uint256 amount = claimable[msg.sender];
+        require(amount > 0, "nothing to claim");
+        claimable[msg.sender] = 0;
+        totalClaimable -= amount;
+        (bool ok,) = payable(msg.sender).call{value: amount}("");
+        require(ok, "xfer");
+        emit Claimed(msg.sender, amount);
     }
 }
