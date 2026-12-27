@@ -26,7 +26,7 @@ contract FutarchyTest {
         vm.deal(who, amt);
         (uint256 y0, uint256 n0) = fut.balances(M, who);
         vm.prank(who);
-        fut.buy{value: amt}(M, yes, amt);
+        fut.buy{value: amt}(M, yes, amt, 0, block.timestamp + 1 hours);
         (uint256 y1, uint256 n1) = fut.balances(M, who);
         sharesOut = yes ? (y1 - y0) : (n1 - n0);
     }
@@ -65,11 +65,11 @@ contract FutarchyTest {
 
     /// REDEMPTION: winners get 1:1, losers get 0, contract stays solvent.
     function testRedeemPaysWinnersAndIsSolvent() public {
-        uint256 yShares = _buy(address(0xBEEF), true, 10 ether);
+        uint256 yShares = _buy(address(0xBEEF), true, 20 ether);
         _buy(address(0xCAFE), false, 10 ether);
 
         vm.warp(block.timestamp + 2 days);
-        fut.resolve(M, true); // YES wins
+        fut.resolve(M); // YES wins via TWAP (> 0.5)
 
         // YES holder redeems 1:1
         vm.prank(address(0xBEEF));
@@ -93,5 +93,111 @@ contract FutarchyTest {
         uint256 p1 = fut.yesPrice(M);
         // moved by less than 1e-6 of full scale
         _req(p1 - p0 < 1e12, "dust buy moved price too much");
+    }
+
+    /// LP SURPLUS: LP recovers seed + AMM surplus after resolution without breaking winner redemptions.
+    function testLpCanWithdrawSeedAndSurplusWithoutBreakingRedeem() public {
+        address lp = address(0x1001);
+        uint256 yShares = _buy(address(0xBEEF), true, 20 ether);
+        _buy(address(0xCAFE), false, 10 ether);
+
+        // Cannot withdraw before resolution.
+        vm.expectRevert(bytes("not resolved"));
+        fut.withdrawLpSurplus(M, lp);
+
+        vm.warp(block.timestamp + 2 days);
+        fut.resolve(M);
+
+        uint256 collateralBefore = fut.collateralOf(M);
+        uint256 expectedSurplus = collateralBefore - yShares;
+        _req(expectedSurplus > 0, "expected positive LP surplus");
+
+        // Withdraw LP surplus BEFORE winner redeems.
+        fut.withdrawLpSurplus(M, lp);
+        _req(lp.balance == expectedSurplus, "LP surplus payout mismatch");
+        _req(fut.collateralOf(M) == yShares, "remaining collateral != outstanding winning shares");
+
+        // Second withdrawal must revert (cannot touch winners' collateral).
+        vm.expectRevert(bytes("no surplus"));
+        fut.withdrawLpSurplus(M, lp);
+
+        // Winner still redeems 100% 1:1.
+        vm.prank(address(0xBEEF));
+        fut.redeem(M);
+        _req(address(0xBEEF).balance == yShares, "winner redemption broken after LP withdraw");
+        _req(fut.collateralOf(M) == 0, "collateral should be fully settled");
+        _req(address(fut).balance == 0, "ETH balance should be fully settled");
+    }
+
+    /// INVARIANT k & TRADER PROTECTION: Math.ceilDiv prevents k erosion; minSharesOut and deadline revert.
+    function testInvariantKNeverDecreasesAndSlippageReverts() public {
+        (uint256 ry0, uint256 rn0) = fut.reserves(M);
+        uint256 k0 = ry0 * rn0;
+
+        // 1-wei buy erodes k under floor division, must preserve reserveYes * reserveNo >= k0 under ceilDiv.
+        _buy(address(0x11), true, 1);
+        (uint256 ry1, uint256 rn1) = fut.reserves(M);
+        _req(ry1 * rn1 >= k0, "k eroded on 1-wei YES buy");
+
+        _buy(address(0x12), false, 3);
+        (uint256 ry2, uint256 rn2) = fut.reserves(M);
+        _req(ry2 * rn2 >= k0, "k eroded on 3-wei NO buy");
+
+        _buy(address(0x13), true, 17 ether + 7);
+        (uint256 ry3, uint256 rn3) = fut.reserves(M);
+        _req(ry3 * rn3 >= k0, "k eroded on large YES buy");
+
+        // Slippage protection: minSharesOut > quoteBuy must revert.
+        uint256 quoted = fut.quoteBuy(M, true, 5 ether);
+        vm.deal(address(0x14), 5 ether);
+        vm.prank(address(0x14));
+        vm.expectRevert(bytes("slippage"));
+        fut.buy{value: 5 ether}(M, true, 5 ether, quoted + 1, block.timestamp + 1 hours);
+
+        // Deadline protection: expired deadline must revert.
+        vm.warp(block.timestamp + 10);
+        vm.prank(address(0x14));
+        vm.expectRevert(bytes("expired"));
+        fut.buy{value: 5 ether}(M, true, 5 ether, 0, block.timestamp - 1);
+
+        // Exact minSharesOut at exact deadline succeeds.
+        vm.prank(address(0x14));
+        fut.buy{value: 5 ether}(M, true, 5 ether, quoted, block.timestamp);
+        (uint256 yGot,) = fut.balances(M, address(0x14));
+        _req(yGot == quoted, "exact minSharesOut buy mismatch");
+    }
+
+    /// TWAP RESOLUTION: outcome is derived from accumulated TWAP price, resisting last-minute spot manipulation.
+    function testResolveDerivedFromTwapPrice() public {
+        // Push YES price well above 0.5 and hold for 23 hours.
+        _buy(address(0xA1), true, 40 ether);
+        _req(fut.yesPrice(M) > 0.6e18, "YES price should exceed 0.6");
+        vm.warp(block.timestamp + 23 hours);
+
+        // Last-hour attacker crashes spot YES price below 0.5.
+        _buy(address(0xBAD), false, 100 ether);
+        _req(fut.yesPrice(M) < 0.5e18, "spot YES price should be manipulated below 0.5");
+
+        // Advance past resolutionTime: TWAP must still be > 0.5 -> YES wins.
+        vm.warp(block.timestamp + 2 days);
+        uint256 twapYes = fut.twapYesPrice(M);
+        _req(twapYes > 0.5e18, "TWAP should stay > 0.5 despite late spot crash");
+
+        fut.resolve(M);
+        (bool resolvedYes, bool outcomeYes) = fut.outcome(M);
+        _req(resolvedYes && outcomeYes, "TWAP > 0.5 must resolve to YES");
+
+        // Symmetric NO market: sustained NO pressure resolves to NO.
+        bytes32 mNo = keccak256("proposal-no");
+        fut.createMarket{value: 100 ether}(mNo, 1 days);
+        vm.deal(address(0xA2), 40 ether);
+        vm.prank(address(0xA2));
+        fut.buy{value: 40 ether}(mNo, false, 40 ether, 0, block.timestamp + 1 hours);
+
+        vm.warp(block.timestamp + 2 days);
+        _req(fut.twapYesPrice(mNo) < 0.5e18, "NO-heavy market TWAP must be < 0.5");
+        fut.resolve(mNo);
+        (bool resolvedNo, bool outcomeNo) = fut.outcome(mNo);
+        _req(resolvedNo && !outcomeNo, "TWAP < 0.5 must resolve to NO");
     }
 }
