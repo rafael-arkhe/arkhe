@@ -3125,3 +3125,177 @@ async fn evidence_anchor_rejects_empty_trusted_workloads_fail_closed() {
         err.message()
     );
 }
+
+#[tokio::test]
+async fn commit_verdict_rejects_replayed_certificate_fail_closed() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[95u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[96u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[97u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:test-one-shot".into(),
+        binary_sha256: vec![0x31; 32],
+        trusted_base_manifest_digest: vec![0x42; 32],
+        compiler_version: "rustc-1.100.1".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_workloads(vec![trusted_workload.clone()]);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![4u8; 32],
+        parameters_digest: vec![5u8; 32],
+        context_refs: vec![],
+        request_identity: vec![6u8; 32],
+        claimed_created_at: 1_735_000_500,
+        prompt: "Verify one-shot CommitCertificate replay rejection.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote deve ser retornado");
+    let vote_clock = vote.logical_clock.as_ref().unwrap();
+    let commit_clock = advance_logical_clock(Some(vote_clock), Some(&coordinator_clock), "commit");
+
+    let mut cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock),
+        votes: vec![vote],
+        canonical_digest: vec![],
+        workload_identity: Some(trusted_workload),
+    };
+    cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+
+    // Primeiro commit deve ser aceito e consumir a rodada preparada em modo one-shot.
+    let first_resp = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert.clone()),
+        })
+        .await
+        .expect("primeiro commit_verdict com CommitCertificate válido deve ser aceito")
+        .into_inner();
+    let verdict = first_resp
+        .verdict
+        .expect("FormalVerdict deve ser retornado no primeiro commit");
+    verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+    assert!(verdict.approved);
+    assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+
+    // Replay imediato do mesmo CommitCertificate deve falhar fechado com FailedPrecondition.
+    let replay_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert),
+        })
+        .await
+        .expect_err("replay do mesmo CommitCertificate deve ser rejeitado fail-closed");
+    assert_eq!(replay_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        replay_err.message().contains("FAIL_CLOSED:")
+            && replay_err.message().contains("no prepared vote"),
+        "replay deve falhar fechado com FAIL_CLOSED e ausência de rodada preparada, obtido: {}",
+        replay_err.message()
+    );
+}
