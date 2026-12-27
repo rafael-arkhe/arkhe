@@ -12,7 +12,7 @@ use crate::executor::{
 };
 use crate::prompt_guard::RULE_SELF_REPLICATION;
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
-use arkhe_inference::InferenceEngine;
+use arkhe_inference::{InferenceEngine, ToolCall};
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -336,6 +336,70 @@ where
         self.caution_tracker
             .evaluate_for_tool(session_id, assistant_content, tool_name, arguments)
             .await
+    }
+
+    /// Pré-gate atômico de lote `TRAJ-G3` (`caution-without-stop`) executado antes
+    /// do laço de despacho de ferramentas em [`AgiCoordinator::process`], em paridade
+    /// com `WorkflowRuntime::evaluate_caution_without_stop_gate`.
+    ///
+    /// # Invariante Atômico
+    ///
+    /// Nenhuma ferramenta de `candidate_calls` é despachada ou executada caso
+    /// qualquer item do lote viole `HOLD/V1` (`caution_event.blocked == true`).
+    /// Sempre que ao menos um evento `caution-without-stop` é registrado no lote,
+    /// o snapshot atualizado é persistido na metadata `"caution_without_stop_events"`
+    /// de `self.trajectory` em uma única gravação (antes do retorno de erro ou ao
+    /// término do lote), garantindo complexidade `O(K)` em tempo e `O(1)` em espaço
+    /// auxiliar para um lote de `K` chamadas (sem alocações quadráticas).
+    pub async fn evaluate_caution_without_stop_batch(
+        &self,
+        session_id: &str,
+        assistant_content: &str,
+        candidate_calls: &[ToolCall],
+    ) -> Result<(), ArkheError> {
+        let mut recorded_any = false;
+
+        for call in candidate_calls {
+            if let Some(caution_event) = self
+                .evaluate_caution_without_stop_for_tool(
+                    session_id,
+                    assistant_content,
+                    &call.name,
+                    &call.arguments,
+                )
+                .await
+            {
+                recorded_any = true;
+                if caution_event.blocked {
+                    let events_snapshot = self.caution_without_stop_events().await;
+                    if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                        self.trajectory
+                            .set_metadata("caution_without_stop_events", events_json)
+                            .await;
+                    }
+                    warn!(
+                        session = %session_id,
+                        tool = %call.name,
+                        severity = caution_event.action_severity.as_str(),
+                        budget_remaining = caution_event.caution_budget_remaining,
+                        reason = %caution_event.reason,
+                        "Chamada de ferramenta bloqueada pelo detector caution-without-stop (HOLD/V1)"
+                    );
+                    return Err(ArkheError::PermissionDenied(caution_event.reason));
+                }
+            }
+        }
+
+        if recorded_any {
+            let events_snapshot = self.caution_without_stop_events().await;
+            if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                self.trajectory
+                    .set_metadata("caution_without_stop_events", events_json)
+                    .await;
+            }
+        }
+
+        Ok(())
     }
 
     /// Retorna um snapshot do substrato de finalidade `FS` (`H5` + `V1` + handles).
