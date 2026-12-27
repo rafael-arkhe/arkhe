@@ -19,10 +19,15 @@ pub mod hardware;
 pub mod network;
 pub mod verification;
 
-pub use core::entropy::constructive_entropy;
+pub use core::entropy::{
+    constructive_entropy, log2_ceil, spectral_entropy, try_constructive_entropy,
+    try_spectral_entropy,
+};
 pub use core::spectral::{
     compute_anti_flatness, diadic_shell, godel_threshold, handover_level, irreducible_coherence,
-    is_godel_threshold_reached, organize_in_shells,
+    is_godel_threshold_reached, organize_in_shells, try_compute_anti_flatness, try_compute_phi_irr,
+    try_extract_spectral_handover, try_is_godel_threshold_reached, try_organize_in_shells,
+    CatedralV152Error,
 };
 pub use hardware::{
     framer::{crc16_xmodem, Z1TFramer},
