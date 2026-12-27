@@ -228,6 +228,7 @@ pub fn mountain_layout(total_leaves: u64) -> Vec<(u64, u64, u32)> {
 
 /// Versioned `AKG-MMR-v2` O(log N) inclusion proof.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InclusionProof {
     /// Normative profile identifier. Must be `"AKG-MMR-v2"`.
     pub profile: String,
@@ -254,6 +255,7 @@ impl InclusionProof {
 /// Proves that the MMR of size `N` strictly extends the MMR of size `M` without modifying
 /// or deleting any of the first `M` leaves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConsistencyProof {
     /// Normative profile identifier. Must be `"AKG-MMR-v2"`.
     pub profile: String,
@@ -3079,5 +3081,102 @@ mod tests {
         assert_eq!(noop_delta.delta_nodes_len(), 0);
         base.apply_delta(noop_delta).unwrap();
         assert_eq!(base, snapshot);
+    }
+
+    #[test]
+    fn inclusion_and_consistency_proofs_reject_unknown_fields_fail_closed() {
+        use serde::de::value::{Error as ValueError, MapDeserializer, SeqDeserializer};
+        use serde::de::IntoDeserializer;
+
+        #[derive(Clone)]
+        enum TestVal {
+            Str(&'static str),
+            U64(u64),
+            EmptySeq,
+            Bool(bool),
+        }
+
+        impl<'de> serde::Deserializer<'de> for TestVal {
+            type Error = ValueError;
+
+            fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+            where
+                V: serde::de::Visitor<'de>,
+            {
+                match self {
+                    Self::Str(s) => visitor.visit_str(s),
+                    Self::U64(n) => visitor.visit_u64(n),
+                    Self::EmptySeq => {
+                        let seq: SeqDeserializer<core::iter::Empty<u8>, ValueError> =
+                            SeqDeserializer::new(core::iter::empty());
+                        visitor.visit_seq(seq)
+                    }
+                    Self::Bool(b) => visitor.visit_bool(b),
+                }
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                tuple_struct map struct enum identifier ignored_any
+            }
+        }
+
+        impl<'de> IntoDeserializer<'de, ValueError> for TestVal {
+            type Deserializer = Self;
+
+            fn into_deserializer(self) -> Self::Deserializer {
+                self
+            }
+        }
+
+        let valid_inclusion = vec![
+            ("profile", TestVal::Str(PROFILE_ID)),
+            ("leaf_index", TestVal::U64(0)),
+            ("total_leaves", TestVal::U64(1)),
+            ("hashes", TestVal::EmptySeq),
+            ("directions", TestVal::EmptySeq),
+        ];
+        let parsed_inclusion = InclusionProof::deserialize(MapDeserializer::<_, ValueError>::new(
+            valid_inclusion.clone().into_iter(),
+        ))
+        .expect("valid InclusionProof map must deserialize");
+        assert_eq!(parsed_inclusion.profile, PROFILE_ID);
+
+        let mut inclusion_with_extra = valid_inclusion;
+        inclusion_with_extra.push(("campo_desconhecido_f01", TestVal::Bool(true)));
+        let inclusion_err = InclusionProof::deserialize(MapDeserializer::<_, ValueError>::new(
+            inclusion_with_extra.into_iter(),
+        ))
+        .expect_err("FAIL_CLOSED: InclusionProof must reject unknown fields");
+        assert!(
+            inclusion_err.to_string().contains("unknown field"),
+            "unexpected error for InclusionProof: {inclusion_err}"
+        );
+
+        let valid_consistency = vec![
+            ("profile", TestVal::Str(PROFILE_ID)),
+            ("old_size", TestVal::U64(1)),
+            ("new_size", TestVal::U64(2)),
+            ("old_peaks", TestVal::EmptySeq),
+            ("right_siblings", TestVal::EmptySeq),
+            ("new_peaks", TestVal::EmptySeq),
+        ];
+        let parsed_consistency = ConsistencyProof::deserialize(
+            MapDeserializer::<_, ValueError>::new(valid_consistency.clone().into_iter()),
+        )
+        .expect("valid ConsistencyProof map must deserialize");
+        assert_eq!(parsed_consistency.profile, PROFILE_ID);
+
+        let mut consistency_with_extra = valid_consistency;
+        consistency_with_extra.push(("campo_desconhecido_f01", TestVal::Bool(true)));
+        let consistency_err = ConsistencyProof::deserialize(MapDeserializer::<_, ValueError>::new(
+            consistency_with_extra.into_iter(),
+        ))
+        .expect_err("FAIL_CLOSED: ConsistencyProof must reject unknown fields");
+        assert!(
+            consistency_err.to_string().contains("unknown field"),
+            "unexpected error for ConsistencyProof: {consistency_err}"
+        );
     }
 }
