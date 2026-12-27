@@ -16,8 +16,39 @@ use std::sync::Arc;
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 
+/// Resolve a allowlist `trusted_workloads` sob política fail-closed para `anchor_receipt`.
+///
+/// Invariante de produção:
+/// - Quando `require_trusted_workloads == true` (builds de produção sem `test` nem
+///   `feature = "test-constitutional-evaluator"`), `trusted_workloads` é obrigatório e não pode
+///   ser vazio; `None` e `Some(&[])` retornam erro fail-closed para mapeamento em
+///   [`Status::failed_precondition`].
+/// - Quando `require_trusted_workloads == false` (builds de teste), `Some(&[])` continua sendo
+///   rejeitado em modo fail-closed, enquanto `None` é preservado apenas para compatibilidade com
+///   a suíte legada `mtls_services.rs`.
+pub fn resolve_anchor_trusted_workloads(
+    trusted_workloads: Option<&[WorkloadIdentityBinding]>,
+    require_trusted_workloads: bool,
+) -> Result<Option<&[WorkloadIdentityBinding]>, &'static str> {
+    if require_trusted_workloads {
+        let trusted = trusted_workloads.filter(|w| !w.is_empty()).ok_or(
+            "FAIL_CLOSED: trusted_workloads é obrigatório e não pode ser vazio em produção",
+        )?;
+        return Ok(Some(trusted));
+    }
+
+    match trusted_workloads {
+        Some([]) => Err("FAIL_CLOSED: trusted_workloads não pode ser vazio"),
+        Some(trusted) => Ok(Some(trusted)),
+        None => Ok(None),
+    }
+}
+
 /// Serviço gRPC que ancora `EvidenceEnvelope` e `ExecutionReceipt` no `arkhe-evidence-service`
 /// usando exclusivamente a trait [`EvidentialClient`] com verificação de quórum multi-hub (`k-of-n`).
+///
+/// Invariante fail-closed de produção: em builds sem `cfg(any(test, feature = "test-constitutional-evaluator"))`,
+/// `trusted_workloads` deve estar configurado e não vazio para aceitar qualquer chamada `anchor_receipt`.
 pub struct EvidenceAnchorGrpcService {
     signing_key: SigningKey,
     trusted_hub_signers: Vec<VerifyingKey>,
@@ -70,10 +101,27 @@ impl EvidenceAnchorGrpcService {
     }
 
     /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `anchor_receipt`.
+    ///
+    /// Nota: uma allowlist vazia (`vec![]`) será rejeitada em tempo de execução por `anchor_receipt`
+    /// em modo fail-closed. Prefira [`Self::try_with_trusted_workloads`] para falhar fechado já na
+    /// construção do serviço.
     #[must_use]
     pub fn with_trusted_workloads(mut self, workloads: Vec<WorkloadIdentityBinding>) -> Self {
         self.trusted_workloads = Some(workloads);
         self
+    }
+
+    /// Configura a allowlist fechada de identidades de workload confiáveis aceitas em `anchor_receipt`,
+    /// falhando fechado se `workloads` estiver vazio.
+    pub fn try_with_trusted_workloads(
+        mut self,
+        workloads: Vec<WorkloadIdentityBinding>,
+    ) -> Result<Self, String> {
+        if workloads.is_empty() {
+            return Err("FAIL_CLOSED: trusted_workloads não pode ser vazio".into());
+        }
+        self.trusted_workloads = Some(workloads);
+        Ok(self)
     }
 
     /// Retorna a allowlist fechada de identidades de workload confiáveis, quando configurada.
