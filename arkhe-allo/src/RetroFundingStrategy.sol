@@ -11,21 +11,42 @@ interface IAlloPool {
     function availableBalance() external view returns (uint256);
 }
 
+/// @title IRetroFundingStrategy — interface de orçamento fixo por avaliador, prazo e quórum.
+interface IRetroFundingStrategy {
+    event RoundCancelled(uint256 fundingPool, uint256 participatingEvaluators);
+
+    function MAX_POINTS_PER_EVALUATOR() external view returns (uint256);
+    function scoringDeadline() external view returns (uint256);
+    function minEvaluatorQuorum() external view returns (uint256);
+    function participatingEvaluatorCount() external view returns (uint256);
+    function cancelled() external view returns (bool);
+    function evaluatorPointsUsed(address evaluator) external view returns (uint256);
+    function cancelRound() external;
+}
+
 /// @title RetroFundingStrategy — retroactive rewards proportional to evaluator scores.
 /// @notice Fixes the original bug where the evaluator set was hard-capped at exactly 3
 ///         (evaluators 4+ were locked out). Here the evaluator set is dynamic and
-///         unbounded; each evaluator scores each project once, and the funding pool is
-///         split in proportion to total score.
+///         unbounded; each evaluator allocates a fixed 100-point budget across projects
+///         before `scoringDeadline`, and the funding pool is split in O(N) proportion
+///         to total score once `minEvaluatorQuorum` is met.
 contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
     bytes32 public constant EVALUATOR_ROLE = keccak256("EVALUATOR_ROLE");
+    uint256 public constant MAX_POINTS_PER_EVALUATOR = 100;
 
     IAlloPool public immutable pool;
     uint256 public fundingPool; // ETH held in the AlloPool, to be split
     uint256 public totalScoreSum;
+    uint256 public scoringDeadline;
+    uint256 public minEvaluatorQuorum;
+    uint256 public participatingEvaluatorCount;
     bool public finalized;
+    bool public cancelled;
 
     address[] public evaluators;
     mapping(address => bool) public isEvaluator;
+    mapping(address => uint256) public evaluatorPointsUsed;
+    mapping(address => bool) public hasParticipated;
 
     address[] public projects;
     mapping(address => bool) public isProject;
@@ -39,9 +60,15 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
     event Scored(address indexed evaluator, address indexed project, uint256 score);
     event Finalized(uint256 fundingPool, uint256 totalScoreSum);
     event Claimed(address indexed project, uint256 amount);
+    event RoundCancelled(uint256 fundingPool, uint256 participatingEvaluators);
 
-    constructor(address _pool) {
+    constructor(address _pool, uint256 _scoringDuration, uint256 _minEvaluatorQuorum) {
+        require(_pool != address(0), "pool");
+        require(_scoringDuration > 0, "duration");
+        require(_minEvaluatorQuorum > 0, "quorum");
         pool = IAlloPool(_pool);
+        scoringDeadline = block.timestamp + _scoringDuration;
+        minEvaluatorQuorum = _minEvaluatorQuorum;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
     }
 

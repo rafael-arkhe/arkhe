@@ -22,7 +22,7 @@ contract RetroFundingTest {
 
     function setUp() public {
         pool = new AlloPool(address(this));
-        retro = new RetroFundingStrategy(address(pool));
+        retro = new RetroFundingStrategy(address(pool), 1 days, 1);
         pool.setStrategy(address(retro));
         vm.deal(address(this), 1000 ether);
         retro.fund{value: 100 ether}();
