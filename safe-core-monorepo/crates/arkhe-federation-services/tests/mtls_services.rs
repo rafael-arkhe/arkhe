@@ -3299,3 +3299,293 @@ async fn commit_verdict_rejects_replayed_certificate_fail_closed() {
         replay_err.message()
     );
 }
+
+#[tokio::test]
+async fn commit_verdict_consumes_prepared_round_and_bounds_cache_fail_closed() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[95u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[96u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[97u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:bounded-replay-test".into(),
+        binary_sha256: vec![0x71; 32],
+        trusted_base_manifest_digest: vec![0x82; 32],
+        compiler_version: "rustc-1.100.1".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_workloads(vec![trusted_workload.clone()])
+    .with_max_prepared_rounds(2);
+    assert_eq!(ver_svc.max_prepared_rounds(), 2);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![4u8; 32],
+        parameters_digest: vec![5u8; 32],
+        context_refs: vec![],
+        request_identity: vec![6u8; 32],
+        claimed_created_at: 1_735_000_500,
+        prompt: "Verify one-shot commit consumption and bounded prepared round cache.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let build_cert = |round: u64, vote: arkhe_federation_proto::PrepareVote| {
+        let vote_clock = vote.logical_clock.clone().unwrap();
+        let commit_clock =
+            advance_logical_clock(Some(&vote_clock), Some(&coordinator_clock), "commit");
+        let mut cert = CommitCertificate {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            quorum_threshold: 1,
+            total_verifiers: 1,
+            commit_clock: Some(commit_clock),
+            votes: vec![vote],
+            canonical_digest: vec![],
+            workload_identity: Some(trusted_workload.clone()),
+        };
+        cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+        cert
+    };
+
+    // Prepara a rodada 1 e verifica que sobrescrita silenciosa antes do commit também falha fechado.
+    let vote_r1 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote da rodada 1 deve ser retornado");
+    let dup_prepared_err = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(dup_prepared_err.code(), tonic::Code::AlreadyExists);
+    assert!(dup_prepared_err
+        .message()
+        .contains("FAIL_CLOSED: round already prepared or committed"));
+
+    // (a) Primeiro commit_verdict da rodada 1 é aceito; segundo com o mesmo CommitCertificate falha fechado.
+    let cert_r1 = build_cert(1, vote_r1);
+    let commit_r1 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1.clone()),
+        })
+        .await
+        .expect("primeiro commit_verdict da rodada 1 deve ser aceito")
+        .into_inner();
+    let verdict_r1 = commit_r1.verdict.expect("FormalVerdict deve ser retornado");
+    verify_verdict(&verdict_r1, &ver_key.verifying_key()).unwrap();
+    assert!(verdict_r1.approved);
+
+    let replay_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            replay_err.code(),
+            tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition
+        ),
+        "replay de CommitCertificate deve falhar fechado com AlreadyExists/FailedPrecondition, obtido: {:?}",
+        replay_err
+    );
+    assert!(replay_err.message().contains("FAIL_CLOSED:"));
+
+    // (b) Re-envio de propose_verdict para a mesma chave já comitada falha fechado.
+    let repropose_err = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(repropose_err.code(), tonic::Code::AlreadyExists);
+    assert!(repropose_err
+        .message()
+        .contains("FAIL_CLOSED: round already prepared or committed"));
+
+    // (c) Exceder max_prepared_rounds (C = 2) com 3 propostas distintas (rodadas 2, 3 e 4)
+    // evicta a rodada mais antiga (rodada 2) e mantém apenas as 2 mais recentes (3 e 4).
+    let vote_r2 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+    let vote_r3 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 3,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+    let vote_r4 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 4,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+
+    // Rodada 2 foi evictada ao inserir a rodada 4 -> commit_verdict deve falhar fechado.
+    let evicted_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(2, vote_r2)),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(evicted_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        evicted_err
+            .message()
+            .contains("FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round"),
+        "rodada mais antiga evictada deve falhar fechado, obtido: {}",
+        evicted_err.message()
+    );
+
+    // Controle positivo: rodadas 3 e 4 permanecem válidas no cache limitado e podem ser comitadas.
+    let commit_r3 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(3, vote_r3)),
+        })
+        .await
+        .expect("rodada 3 deve permanecer no cache limitado")
+        .into_inner();
+    assert!(commit_r3.verdict.unwrap().approved);
+
+    let commit_r4 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(4, vote_r4)),
+        })
+        .await
+        .expect("rodada 4 deve permanecer no cache limitado")
+        .into_inner();
+    assert!(commit_r4.verdict.unwrap().approved);
+}
