@@ -268,7 +268,7 @@ jobs:
         if: matrix.path == 'lean-ethereum'
         working-directory: ${{ github.workspace }}
         env:
-          ARKHE_CHAIN_MANIFEST_SHA256: c52103259613d86001be81dc69bf5c78ddc81e253aac4cbe54defbc531249c10
+          ARKHE_CHAIN_MANIFEST_SHA256: 2517728d7b8cb8f4b97e1fd7163c6e205c617a04a8bd3d314d40ca89a00c735a
         run: |
           set -euo pipefail
           (cd lean-ethereum && lake build DistributedCommitProtocol)
