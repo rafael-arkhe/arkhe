@@ -44,12 +44,11 @@ pub struct WitnessDiskState {
 pub fn load_ed25519_signing_key_from_path(
     path: impl AsRef<Path>,
 ) -> Result<SigningKey, EvidenceClientError> {
-    let raw = std::fs::read_to_string(path.as_ref()).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao ler chave privada Ed25519 da testemunha '{}': {e}",
-            path.as_ref().display()
-        ))
-    })?;
+    let raw = crate::keys::read_file_to_string_bounded(
+        path.as_ref(),
+        MAX_WITNESS_KEY_FILE_BYTES,
+        "chave privada Ed25519 da testemunha",
+    )?;
     let trimmed = raw.trim();
     let seed = decode_32(trimmed)?;
     Ok(SigningKey::from_bytes(&seed))
@@ -59,12 +58,11 @@ fn load_disk_state(path: &Path) -> Result<WitnessDiskState, EvidenceClientError>
     if !path.exists() {
         return Ok(WitnessDiskState::default());
     }
-    let bytes = std::fs::read(path).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao ler estado persistido da testemunha '{}': {e}",
-            path.display()
-        ))
-    })?;
+    let bytes = crate::keys::read_file_bounded(
+        path,
+        crate::witness_socket::MAX_WITNESS_STATE_BYTES,
+        "estado persistido da testemunha",
+    )?;
     serde_json::from_slice(&bytes).map_err(|e| {
         EvidenceClientError::Serialization(format!(
             "estado persistido da testemunha '{}' inválido: {e}",
@@ -106,6 +104,7 @@ fn persist_disk_state_atomic(
 
     std::fs::rename(&tmp_path, path)
         .map_err(|e| EvidenceClientError::Io(format!("falha ao promover estado atômico: {e}")))?;
+    crate::keys::sync_parent_dir(path)?;
     Ok(())
 }
 

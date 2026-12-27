@@ -642,8 +642,9 @@ fn f01_evidence_receipt_and_checkpoint_reject_unknown_fields() {
                 "unexpected_f01_field".to_string(),
                 serde_json::Value::Bool(true),
             );
-        let err = serde_json::from_value::<T>(val)
-            .expect_err(&format!("{label}: campo desconhecido deve ser rejeitado (F0.1)"));
+        let err = serde_json::from_value::<T>(val).expect_err(&format!(
+            "{label}: campo desconhecido deve ser rejeitado (F0.1)"
+        ));
         let msg = err.to_string();
         assert!(
             msg.contains("unknown field"),
@@ -651,7 +652,12 @@ fn f01_evidence_receipt_and_checkpoint_reject_unknown_fields() {
         );
     }
 
-    let record = EvidenceRecord::build(0, b"f01-strict-schema".to_vec(), 1_700_000_001, GENESIS_HASH);
+    let record = EvidenceRecord::build(
+        0,
+        b"f01-strict-schema".to_vec(),
+        1_700_000_001,
+        GENESIS_HASH,
+    );
     assert_rejects_unknown_field(&record, "EvidenceRecord");
 
     let attestation = TeeAttestationEvidence {
@@ -726,13 +732,11 @@ fn f01_evidence_receipt_and_checkpoint_reject_unknown_fields() {
     assert!(serde_json::from_str::<TeePlatform>(r#"{"IntelTdx":{"extra":1}}"#).is_err());
 
     // TdxAttestationVerification deve rejeitar campo desconhecido antes de campos ausentes.
-    let tdx_err = serde_json::from_str::<TdxAttestationVerification>(
-        r#"{"unexpected_f01_field":true}"#,
-    )
-    .expect_err("TdxAttestationVerification deve rejeitar campo desconhecido (F0.1)");
+    let tdx_err =
+        serde_json::from_str::<TdxAttestationVerification>(r#"{"unexpected_f01_field":true}"#)
+            .expect_err("TdxAttestationVerification deve rejeitar campo desconhecido (F0.1)");
     assert!(
         tdx_err.to_string().contains("unknown field"),
         "TdxAttestationVerification: esperado erro de campo desconhecido, obtido: {tdx_err}"
     );
 }
-

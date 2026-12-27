@@ -357,12 +357,13 @@ impl TdxEnclaveSigner {
         let mut sealing_key = sealing_provider.derive_sealing_key(aad)?;
 
         let mut seed = if sealed_key_path.exists() {
-            let raw = std::fs::read(sealed_key_path).map_err(|e| {
+            let raw = crate::keys::read_file_bounded(
+                sealed_key_path,
+                MAX_SEALED_KEY_BLOB_BYTES,
+                "chave selada",
+            )
+            .inspect_err(|_| {
                 sealing_key.zeroize();
-                EvidenceClientError::Io(format!(
-                    "falha ao ler chave selada '{}': {e}",
-                    sealed_key_path.display()
-                ))
             })?;
             let blob: SealedKeyBlob = serde_json::from_slice(&raw).map_err(|e| {
                 sealing_key.zeroize();
@@ -525,6 +526,7 @@ fn persist_sealed_blob(path: &Path, blob: &SealedKeyBlob) -> Result<(), Evidence
         .and_then(|()| file.sync_all())
         .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
     std::fs::rename(&tmp_path, path).map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+    crate::keys::sync_parent_dir(path)?;
     Ok(())
 }
 

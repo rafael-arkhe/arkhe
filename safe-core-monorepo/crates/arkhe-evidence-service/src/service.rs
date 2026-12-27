@@ -506,13 +506,20 @@ fn open_wal_append_file(path: &Path) -> std::io::Result<File> {
 fn load_wal_records_sync(
     wal_path: &Path,
 ) -> Result<(Vec<EvidenceRecord>, Blake3Mmr, u64), EvidenceClientError> {
+    load_wal_records_sync_bounded(wal_path, MAX_WAL_FILE_BYTES)
+}
+
+fn load_wal_records_sync_bounded(
+    wal_path: &Path,
+    max_bytes: usize,
+) -> Result<(Vec<EvidenceRecord>, Blake3Mmr, u64), EvidenceClientError> {
     let mut records = Vec::new();
     let mut mmr = Blake3Mmr::new();
     let mut max_ts: u64 = 0;
 
     if wal_path.exists() {
-        let content = std::fs::read_to_string(wal_path)
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+        let content =
+            crate::keys::read_file_to_string_bounded(wal_path, max_bytes, "WAL evidencial")?;
         for line in content.lines() {
             if line.trim().is_empty() {
                 continue;
@@ -1368,5 +1375,31 @@ mod tests {
         ));
 
         service.shutdown_pipeline().await;
+    }
+
+    #[test]
+    fn load_wal_records_sync_rejects_oversized_wal_file() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let wal_path = tmp.path().join("oversized.wal");
+        let rec =
+            EvidenceRecord::build(0, b"wal-bounded-test".to_vec(), 1_700_000_001, GENESIS_HASH);
+        let line = format!("{}\n", serde_json::to_string(&rec).expect("serialize rec"));
+        let padded = format!("{}{line}", " ".repeat(256));
+        std::fs::write(&wal_path, &padded).expect("write wal");
+
+        // Dentro do limite: carrega normalmente.
+        let (records, mmr, max_ts) =
+            load_wal_records_sync_bounded(&wal_path, padded.len()).expect("wal dentro do limite");
+        assert_eq!(records.len(), 1);
+        assert_eq!(mmr.len(), 1);
+        assert_eq!(max_ts, 1_700_000_001);
+
+        // Acima do limite: falha fechado com Rejected.
+        let err = load_wal_records_sync_bounded(&wal_path, padded.len() - 1)
+            .expect_err("WAL acima do limite deve falhar fechado");
+        assert!(
+            matches!(err, EvidenceClientError::Rejected(_)),
+            "esperado Rejected para WAL excedente, obtido: {err:?}"
+        );
     }
 }
