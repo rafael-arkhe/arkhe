@@ -79,7 +79,7 @@
 use std::borrow::Cow;
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
@@ -109,6 +109,12 @@ pub(crate) const EXIT_GATES: u8 = 1;
 
 /// Exit code de sucesso.
 const EXIT_OK: u8 = 0;
+
+/// Tamanho máximo (em bytes) aceito para o arquivo `--trust-root`.
+const MAX_TRUST_ROOT_BYTES: usize = 256 * 1024;
+
+/// Tamanho máximo (em bytes) aceito para o arquivo `--manifest`.
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 /// Verificação de um modelo GGUF: executa o pipeline da casca nativa de
 /// `arkhe-verify` sobre um arquivo e reporta cada gate.
@@ -270,9 +276,10 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let trust_root = match &args.trust_root {
         Some(path) => {
             let path_str = path.display().to_string();
-            let json = fs::read_to_string(path).with_context(|| {
-                t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
-            })?;
+            let json = read_to_string_bounded(path, MAX_TRUST_ROOT_BYTES, "trust root")
+                .with_context(|| {
+                    t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
+                })?;
             TrustRoot::parse(&json).with_context(|| {
                 t_fmt_for(
                     locale,
@@ -287,9 +294,11 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let manifest = match &args.manifest {
         Some(path) => {
             let path_str = path.display().to_string();
-            Some(fs::read_to_string(path).with_context(|| {
-                t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)])
-            })?)
+            Some(
+                read_to_string_bounded(path, MAX_MANIFEST_BYTES, "manifesto").with_context(
+                    || t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)]),
+                )?,
+            )
         }
         None => None,
     };
@@ -368,6 +377,23 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
         return Ok(ExitCode::from(EXIT_GATES));
     }
     Ok(ExitCode::from(EXIT_OK))
+}
+
+/// Lê até `max_bytes` de `path` como UTF-8 via `File::open` + `.take(max_bytes + 1)`,
+/// falhando fechado se o arquivo exceder o limite configurado.
+fn read_to_string_bounded(path: &Path, max_bytes: usize, label: &str) -> Result<String> {
+    let file = fs::File::open(path)?;
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        bail!(
+            "{label} '{}' excede o limite máximo de {max_bytes} bytes",
+            path.display()
+        );
+    }
+    String::from_utf8(bytes)
+        .with_context(|| format!("{label} '{}' não contém UTF-8 válido", path.display()))
 }
 
 /// Lê até [`HEADER_LEN`] bytes do arquivo e interpreta o cabeçalho com

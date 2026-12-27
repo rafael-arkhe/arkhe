@@ -550,12 +550,12 @@ def _compute_window_metrics(
         for rel in snapshot.releases
         if not rel.is_draft and window_start <= _parse_iso_utc(rel.published_at) <= window_end
     ]
-    success_shas = {
+    success_shas: set[str] = {
         run.head_sha
         for run, cls in classified_default_runs
         if cls == RunFailureClass.SUCCESS and run.head_sha
     }
-    failed_shas = {
+    failed_shas: set[str] = {
         run.head_sha
         for run, cls in classified_default_runs
         if cls == RunFailureClass.CODE_REGRESSION and run.head_sha

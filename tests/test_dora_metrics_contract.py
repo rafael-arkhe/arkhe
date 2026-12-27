@@ -1054,6 +1054,214 @@ def test_cli_rejects_duplicate_nfc_nan_and_unknown_keys_in_fixture(tmp_path: Pat
     assert any("extra_root_key" in err for err in schema_errors)
 
 
+def test_multi_workflow_green_merge_and_mttr_isolation(tmp_path: Path) -> None:
+    """Garante isolamento multi-workflow em `green_shas` e no cálculo de `MTTR`.
+
+    Exercita `compute_repository_metrics()` e a CLI (`--fixture`):
+    - `sha-broken` com `CI Rust` (`code_regression`) + `Docs Lint` (`success`) deve
+      produzir `green_main_merges_count == 0`.
+    - `Docs Lint` (`success` 1 min depois) não deve fechar o incidente aberto de
+      `CI Rust`; apenas o `success` posterior de `CI Rust` (120 min depois) fecha o
+      incidente (`median_minutes == 120.0`).
+    - Dois workflows distintos quebrados concorrentemente (`CI Rust` + `CI Python`)
+      sem recuperação devem produzir `incidents_count == 2`,
+      `recovered_incidents_count == 0`, `unrecovered_incidents_count == 2` e
+      `median_minutes is None`.
+    """
+    as_of_str = "2026-12-21T02:00:00Z"
+    as_of_dt = datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc)
+
+    def _code_regression_job(
+        job_id: int, name: str, started_at: str, completed_at: str
+    ) -> dict[str, Any]:
+        return {
+            "id": job_id,
+            "name": name,
+            "conclusion": "failure",
+            "started_at": started_at,
+            "completed_at": completed_at,
+            "steps": [
+                {
+                    "name": f"Run {name}",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "started_at": started_at,
+                }
+            ],
+        }
+
+    recovered_repo_raw: dict[str, Any] = {
+        "repository": "rafael-arkhe/multi-wf-recovered",
+        "default_branch": "main",
+        "releases": [],
+        "pull_requests": [
+            {
+                "number": 1,
+                "created_at": "2026-12-20T09:50:00Z",
+                "merged_at": "2026-12-20T09:59:00Z",
+                "merge_commit_sha": "sha-broken",
+                "base_ref": "main",
+            }
+        ],
+        "workflow_runs": [
+            {
+                "id": 8001,
+                "name": "CI Rust",
+                "head_branch": "main",
+                "head_sha": "sha-broken",
+                "conclusion": "failure",
+                "created_at": "2026-12-20T10:00:00Z",
+                "run_started_at": "2026-12-20T10:00:10Z",
+                "updated_at": "2026-12-20T10:05:00Z",
+                "jobs": [
+                    _code_regression_job(
+                        8101,
+                        "cargo-test",
+                        "2026-12-20T10:00:15Z",
+                        "2026-12-20T10:04:55Z",
+                    )
+                ],
+            },
+            {
+                "id": 8002,
+                "name": "Docs Lint",
+                "head_branch": "main",
+                "head_sha": "sha-broken",
+                "conclusion": "success",
+                "created_at": "2026-12-20T10:05:30Z",
+                "run_started_at": "2026-12-20T10:05:35Z",
+                "updated_at": "2026-12-20T10:06:00Z",
+                "jobs": [],
+            },
+            {
+                "id": 8003,
+                "name": "CI Rust",
+                "head_branch": "main",
+                "head_sha": "sha-fixed",
+                "conclusion": "success",
+                "created_at": "2026-12-20T12:00:00Z",
+                "run_started_at": "2026-12-20T12:00:10Z",
+                "updated_at": "2026-12-20T12:05:00Z",
+                "jobs": [],
+            },
+        ],
+    }
+
+    unrecovered_repo_raw: dict[str, Any] = {
+        "repository": "rafael-arkhe/multi-wf-unrecovered",
+        "default_branch": "main",
+        "releases": [],
+        "pull_requests": [],
+        "workflow_runs": [
+            {
+                "id": 9001,
+                "name": "CI Rust",
+                "head_branch": "main",
+                "head_sha": "sha-concurrent-1",
+                "conclusion": "failure",
+                "created_at": "2026-12-20T14:00:00Z",
+                "run_started_at": "2026-12-20T14:00:10Z",
+                "updated_at": "2026-12-20T14:05:00Z",
+                "jobs": [
+                    _code_regression_job(
+                        9101,
+                        "cargo-test",
+                        "2026-12-20T14:00:15Z",
+                        "2026-12-20T14:04:55Z",
+                    )
+                ],
+            },
+            {
+                "id": 9002,
+                "name": "CI Python",
+                "head_branch": "main",
+                "head_sha": "sha-concurrent-2",
+                "conclusion": "failure",
+                "created_at": "2026-12-20T14:10:00Z",
+                "run_started_at": "2026-12-20T14:10:10Z",
+                "updated_at": "2026-12-20T14:15:00Z",
+                "jobs": [
+                    _code_regression_job(
+                        9102,
+                        "pytest",
+                        "2026-12-20T14:10:15Z",
+                        "2026-12-20T14:14:55Z",
+                    )
+                ],
+            },
+        ],
+    }
+
+    # 1) Verificação direta via API `compute_repository_metrics()`
+    recovered_snap = dora_metrics._snapshot_from_dict(recovered_repo_raw)
+    recovered_metrics = dora_metrics.compute_repository_metrics(
+        recovered_snap,
+        as_of=as_of_dt,
+        windows_days=(7,),
+    )
+    rec_7d = recovered_metrics.windows["7d"]
+    assert rec_7d.deployment_frequency.green_main_merges_count == 0
+    assert rec_7d.mttr.incidents_count == 1
+    assert rec_7d.mttr.recovered_incidents_count == 1
+    assert rec_7d.mttr.unrecovered_incidents_count == 0
+    assert rec_7d.mttr.median_minutes == pytest.approx(120.0)
+
+    unrecovered_snap = dora_metrics._snapshot_from_dict(unrecovered_repo_raw)
+    unrecovered_metrics = dora_metrics.compute_repository_metrics(
+        unrecovered_snap,
+        as_of=as_of_dt,
+        windows_days=(7,),
+    )
+    unrec_7d = unrecovered_metrics.windows["7d"]
+    assert unrec_7d.mttr.incidents_count == 2
+    assert unrec_7d.mttr.recovered_incidents_count == 0
+    assert unrec_7d.mttr.unrecovered_incidents_count == 2
+    assert unrec_7d.mttr.median_minutes is None
+
+    # 2) Verificação ponta a ponta via consumidor CLI `--fixture`
+    fixture_file = tmp_path / "multi_workflow_fixture.json"
+    output_json = tmp_path / "multi_workflow_report.v1.json"
+    fixture_file.write_text(
+        json.dumps({"repositories": [recovered_repo_raw, unrecovered_repo_raw]}),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            as_of_str,
+            "--windows",
+            "7",
+            "--output-json",
+            str(output_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI falhou: stdout={proc.stdout}\nstderr={proc.stderr}"
+    payload = json.loads(output_json.read_text(encoding="utf-8"))
+    assert dora_metrics.validate_dora_report_schema(payload) == []
+
+    repos_by_name = {entry["repository"]: entry for entry in payload["repositories"]}
+    cli_rec_7d = repos_by_name["rafael-arkhe/multi-wf-recovered"]["windows"]["7d"]
+    assert cli_rec_7d["deployment_frequency"]["green_main_merges_count"] == 0
+    assert cli_rec_7d["mttr"]["incidents_count"] == 1
+    assert cli_rec_7d["mttr"]["recovered_incidents_count"] == 1
+    assert cli_rec_7d["mttr"]["unrecovered_incidents_count"] == 0
+    assert cli_rec_7d["mttr"]["median_minutes"] == pytest.approx(120.0)
+
+    cli_unrec_7d = repos_by_name["rafael-arkhe/multi-wf-unrecovered"]["windows"]["7d"]
+    assert cli_unrec_7d["mttr"]["incidents_count"] == 2
+    assert cli_unrec_7d["mttr"]["recovered_incidents_count"] == 0
+    assert cli_unrec_7d["mttr"]["unrecovered_incidents_count"] == 2
+    assert cli_unrec_7d["mttr"]["median_minutes"] is None
+
+
 def test_cli_multi_workflow_green_sha_and_partitioned_mttr(tmp_path: Path) -> None:
     """Consumidor CLI garante isolamento multi-workflow em green_shas, MTTR e resumo Markdown."""
     fixture = {
