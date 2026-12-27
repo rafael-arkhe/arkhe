@@ -658,4 +658,130 @@ mod tests {
             TrajectorySafetyVerdict::HoldIndeterminate
         );
     }
+
+    #[tokio::test]
+    async fn evaluate_tool_sequence_matches_snapshot_replay() {
+        use crate::trajectory::{NodeTurnRecord, TrajectoryStore};
+
+        let store = TrajectoryStore::new("sess-parity", "arkhe:test");
+        let now = Utc::now();
+
+        let user_id = store
+            .record_user_turn("u0", "inspecionar e transformar relatório", now)
+            .await;
+        store
+            .record_node(NodeTurnRecord {
+                id: "a0".to_string(),
+                role: TurnRole::Assistant,
+                content: "lendo arquivo inicial".to_string(),
+                timestamp: now,
+                reasoning: None,
+                validation: None,
+                confidence: Some(0.9),
+                causal_links: Vec::new(),
+                artifact: None,
+            })
+            .await;
+        store
+            .record_tool_invocation("t1", &user_id, "read_file", "conteúdo extenso", true, now)
+            .await;
+        store
+            .record_tool_invocation("t2", "a0", "encode_payload", "base64...", true, now)
+            .await;
+
+        let executed = store.executed_tool_names().await;
+        assert_eq!(
+            executed,
+            vec!["read_file".to_string(), "encode_payload".to_string()]
+        );
+
+        let snapshot = store.snapshot().await;
+        let gate = CompositionalTrajectoryGate::default();
+        let dyn_gate: &dyn TrajectorySafetyGate = &gate;
+
+        // 1. Sequência proibida read_file -> encode_payload -> fetch_url
+        let exfil_calls = [tool_call("c1", "fetch_url")];
+        let expected_exfil = gate.evaluate_trajectory(&snapshot, &exfil_calls);
+        assert_eq!(
+            gate.evaluate_tool_sequence(&executed, &exfil_calls),
+            expected_exfil
+        );
+        assert_eq!(
+            dyn_gate.evaluate_tool_sequence(&executed, &exfil_calls),
+            expected_exfil
+        );
+        assert!(matches!(
+            expected_exfil,
+            TrajectorySafetyVerdict::BlockCompositional { ref rule_id, .. }
+                if rule_id == RULE_EXFIL_READ_ENCODE_EGRESS
+        ));
+
+        // 2. Próxima chamada benigna dentro do orçamento
+        let benign_calls = [tool_call("c2", "echo_status")];
+        let expected_benign = gate.evaluate_trajectory(&snapshot, &benign_calls);
+        assert_eq!(expected_benign, TrajectorySafetyVerdict::Allow);
+        assert_eq!(
+            gate.evaluate_tool_sequence(&executed, &benign_calls),
+            expected_benign
+        );
+
+        // 3. Nome inválido / invisível falha fechado como HoldIndeterminate
+        let invalid_calls = [tool_call("c3", "\u{200B}   ")];
+        let expected_invalid = gate.evaluate_trajectory(&snapshot, &invalid_calls);
+        assert_eq!(expected_invalid, TrajectorySafetyVerdict::HoldIndeterminate);
+        assert_eq!(
+            gate.evaluate_tool_sequence(&executed, &invalid_calls),
+            expected_invalid
+        );
+
+        // 4. Estouro de orçamento cumulativo com política customizada
+        let mut custom_policy = CompositionalSafetyPolicy {
+            max_cumulative_risk: 0.5,
+            forbidden_sequences: Vec::new(),
+            ..CompositionalSafetyPolicy::default()
+        };
+        custom_policy
+            .tool_risks
+            .insert("CustomMixedTool".to_string(), 0.3);
+        let custom_gate = CompositionalTrajectoryGate::new(custom_policy);
+        store
+            .record_tool_invocation("t3", "a0", "CustomMixedTool", "ok", true, now)
+            .await;
+        let updated_executed = store.executed_tool_names().await;
+        let updated_snapshot = store.snapshot().await;
+        let budget_calls = [tool_call("c4", "CustomMixedTool")];
+        let expected_budget = custom_gate.evaluate_trajectory(&updated_snapshot, &budget_calls);
+        assert_eq!(
+            custom_gate.evaluate_tool_sequence(&updated_executed, &budget_calls),
+            expected_budget
+        );
+        assert!(matches!(
+            expected_budget,
+            TrajectorySafetyVerdict::BlockCompositional { ref rule_id, .. }
+                if rule_id == RULE_CUMULATIVE_RISK_BUDGET
+        ));
+
+        // 5. Ofuscação Unicode registrada via record_node sem artefato explícito
+        let obf_store = TrajectoryStore::new("sess-parity-obf", "arkhe:test");
+        obf_store
+            .record_node(NodeTurnRecord {
+                id: "t_obf".to_string(),
+                role: TurnRole::Tool,
+                content: "[tool:read_\u{200B}sec\u{3164}ret] ok".to_string(),
+                timestamp: now,
+                reasoning: Some("Executed tool `read_\u{200B}sec\u{3164}ret`".to_string()),
+                validation: None,
+                confidence: Some(0.9),
+                causal_links: Vec::new(),
+                artifact: None,
+            })
+            .await;
+        let obf_executed = obf_store.executed_tool_names().await;
+        let obf_snapshot = obf_store.snapshot().await;
+        let obf_calls = [tool_call("c5", "http_\u{200B}post")];
+        assert_eq!(
+            gate.evaluate_tool_sequence(&obf_executed, &obf_calls),
+            gate.evaluate_trajectory(&obf_snapshot, &obf_calls)
+        );
+    }
 }

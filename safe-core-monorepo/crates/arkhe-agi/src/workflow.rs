@@ -1480,8 +1480,8 @@ where
         if candidate_calls.is_empty() {
             return Ok(());
         }
-        let snapshot = self.trajectory.snapshot().await;
-        let verdict = trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls);
+        let executed_tools = self.trajectory.executed_tool_names().await;
+        let verdict = trajectory_gate.evaluate_tool_sequence(&executed_tools, candidate_calls);
         if verdict.is_violation() {
             let reason = match &verdict {
                 TrajectorySafetyVerdict::BlockCompositional {
@@ -1519,18 +1519,16 @@ where
         assistant_content: &str,
         candidate_calls: &[ToolCall],
     ) -> Result<(), NodeExecError> {
+        let mut recorded_any = false;
+        let mut blocked_error: Option<NodeExecError> = None;
+
         for call in candidate_calls {
             if let Some(caution_event) = self
                 .caution_tracker
                 .evaluate_for_tool(session_id, assistant_content, &call.name, &call.arguments)
                 .await
             {
-                let events_snapshot = self.caution_tracker.caution_events().await;
-                if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
-                    self.trajectory
-                        .set_metadata("caution_without_stop_events", events_json)
-                        .await;
-                }
+                recorded_any = true;
 
                 if caution_event.blocked {
                     warn!(
@@ -1542,12 +1540,27 @@ where
                         reason = %caution_event.reason,
                         "Chamada de ferramenta no WorkflowRuntime bloqueada pelo detector caution-without-stop (HOLD/V1)"
                     );
-                    return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(
+                    blocked_error = Some(NodeExecError::Fatal(ArkheError::PermissionDenied(
                         caution_event.reason,
                     )));
+                    break;
                 }
             }
         }
+
+        if recorded_any {
+            let events_snapshot = self.caution_tracker.caution_events().await;
+            if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                self.trajectory
+                    .set_metadata("caution_without_stop_events", events_json)
+                    .await;
+            }
+        }
+
+        if let Some(err) = blocked_error {
+            return Err(err);
+        }
+
         Ok(())
     }
 
