@@ -77,6 +77,11 @@ class ZkAGIConfig:
 # =============================================================================
 
 
+def _tensor_digest_bytes(tensor: torch.Tensor) -> bytes:
+    """Retorna bytes contíguos em CPU/float32 independentes de dispositivo e dtype."""
+    return tensor.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy().tobytes()
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -185,6 +190,7 @@ class TransformerBlock(nn.Module):
         self.ffn_norm = RMSNorm(config.dim, config.norm_eps)
         self.attention = GroupedQueryAttention(config)
         self.feed_forward = SwiGLUFFN(config)
+        self.attn_dropout = nn.Dropout(config.dropout)
         self.config = config
 
     def forward(
