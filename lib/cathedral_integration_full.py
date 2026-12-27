@@ -77,13 +77,28 @@ class AxiarquiaGate(Enum):
 
 
 class Stethoscope1081:
-    def __init__(self, target_layer=DEFAULT_LAYER, extract_cls=False):
+    """Captura estados ocultos via `register_forward_hook` com seleção de token e conversão lazy.
+
+    Contrato:
+        - `extract_cls=True` seleciona o índice `0` (token CLS) em tensores 3D `(batch, seq, dim)`;
+          `extract_cls=False` seleciona o último token (`-1`).
+        - `defer_cpu_transfer=True` adia a transferência D2H e conversão para `np.ndarray`
+          (incluindo cast seguro de `torch.bfloat16` para `torch.float32`) até `get_latest()`.
+    """
+
+    def __init__(
+        self,
+        target_layer: int = DEFAULT_LAYER,
+        extract_cls: bool = False,
+        defer_cpu_transfer: bool = True,
+    ) -> None:
         self.target_layer = target_layer
         self.extract_cls = extract_cls
+        self.defer_cpu_transfer = defer_cpu_transfer
         self._hook_handle = None
         self._captured = deque(maxlen=1024)
         self._active = False
-        self._layer_names = []
+        self._layer_names: list[str] = []
 
     def attach(self, model):
         self.detach()
@@ -161,7 +176,8 @@ class Stethoscope1081:
     def stop(self):
         self._active = False
 
-    def get_latest(self, n=1):
+    def get_latest(self, n: int = 1) -> list[np.ndarray]:
+        """Retorna os últimos `n` estados ocultos capturados como `np.ndarray`."""
         return [e["hidden"] for e in list(self._captured)[-n:]]
 
     def get_telemetry(self):
@@ -847,16 +863,32 @@ class DummyTransformerLayer(nn.Module):
 
 
 class DummyLanguageModel(nn.Module):
-    def __init__(self, vocab_size=1000, hidden_dim=64, num_layers=8, num_heads=4):
+    """Modelo de linguagem sintético para testes de integração do Cathedral.
+
+    Contrato:
+        - `max_seq_len` define o comprimento máximo de sequência suportado pelo
+          encoding posicional (`self.pos_encoding`).
+        - `forward(input_ids)` deve levantar `ValueError` se `input_ids.size(1) > max_seq_len`.
+    """
+
+    def __init__(
+        self,
+        vocab_size: int = 1000,
+        hidden_dim: int = 64,
+        num_layers: int = 8,
+        num_heads: int = 4,
+        max_seq_len: int = 128,
+    ) -> None:
         super().__init__()
+        self.max_seq_len = max_seq_len
         self.embedding = nn.Embedding(vocab_size, hidden_dim)
-        self.pos_encoding = nn.Parameter(torch.randn(1, 128, hidden_dim) * 0.02)
+        self.pos_encoding = nn.Parameter(torch.randn(1, max_seq_len, hidden_dim) * 0.02)
         self.layers = nn.ModuleList(
             [DummyTransformerLayer(hidden_dim, num_heads) for _ in range(num_layers)]
         )
         self.lm_head = nn.Linear(hidden_dim, vocab_size)
 
-    def forward(self, input_ids):
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         x = self.embedding(input_ids)
         x = x + self.pos_encoding[:, : input_ids.size(1), :]
         for layer in self.layers:

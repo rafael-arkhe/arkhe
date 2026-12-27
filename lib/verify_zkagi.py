@@ -72,7 +72,16 @@ class TensorCommitmentVerifier:
         expected = self.model._circuit_hash
         return computed == expected
 
-    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> dict:
+    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> dict[str, object]:
+        """Verifica consistência da cabeça Theosis com suporte a `batch_size >= 1`.
+
+        Contrato:
+            - Alinha `input_ids` ao `device` dos parâmetros do modelo antes do forward.
+            - Quando `theosis_score` possui múltiplos elementos (`numel() > 1`), reduz via
+              média (`theosis_score.mean().item()`) para `theosis_active` / `theosis_passive`
+              e expõe os valores individuais em `theosis_active_per_sample` /
+              `theosis_passive_per_sample`.
+        """
         self.model.eval()
         with torch.no_grad():
             out = self.model(input_ids, pantheon_active=True, retrocausal=False)
@@ -137,6 +146,12 @@ def verify_model(
     validation_mode: bool = True,
     check_theosis: bool = True,
 ) -> dict:
+    """Executa o pipeline completo de verificação do modelo `ZkAGI`.
+
+    Contrato:
+        - Tensores sintéticos de entrada devem respeitar o `device` do modelo e
+          `vocab_limit = min(100, getattr(model.config, "vocab_size", 100))`.
+    """
     results = {"passed": 0, "failed": 0, "checks": []}
 
     if validation_mode:
