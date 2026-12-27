@@ -1,4 +1,11 @@
-"""Testes consumidores de calibração probabilística do ARKHE Risk Register."""
+"""Testes consumidores da calibração probabilística do registro de riscos.
+
+Garante que `ARKHE-RISK-REGISTER-v1.1.md` e o validador
+`tools/scripts/check_risk_register_calibration.py` operam em modo fail-closed:
+rejeitam probabilidades exclusivamente verbais, valores fora de `[0.01, 0.99]`,
+critérios de resolução ausentes/vazios e estados inválidos, além de calcular o
+Brier Score determinístico para riscos resolvidos.
+"""
 
 from __future__ import annotations
 
@@ -10,145 +17,203 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_PATH = REPO_ROOT / "tools" / "scripts" / "check_risk_register_calibration.py"
-RISK_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+SCRIPTS_DIR = REPO_ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-sys.path.insert(0, str(REPO_ROOT / "tools" / "scripts"))
+import check_risk_register_calibration as validator  # noqa: E402
 
-import check_risk_register_calibration as calibration  # noqa: E402
+REAL_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
+VALIDATOR_SCRIPT = SCRIPTS_DIR / "check_risk_register_calibration.py"
 
 
 def test_real_risk_register_is_probabilistically_calibrated() -> None:
-    """Garante que o registro real ARKHE-RISK-REGISTER-v1.1.md está calibrado."""
-    result = calibration.validate_risk_register_file(RISK_REGISTER_PATH)
-    assert result.is_valid, f"Erros de calibração no registro real: {result.errors}"
-    assert result.errors == ()
-    assert len(result.entries) == 13
-    assert [entry.risk_id for entry in result.entries] == [f"R{i}" for i in range(1, 14)]
+    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação."""
+    report = validator.validate_file(REAL_REGISTER_PATH)
 
-    for entry in result.entries:
-        assert calibration.PROBABILITY_MIN <= entry.probability <= calibration.PROBABILITY_MAX
-        assert len(entry.resolution_criterion) >= calibration.MIN_RESOLUTION_LENGTH
-        assert entry.state in {"Aberto", "Ocorreu", "Não ocorreu"}
+    assert report.ok, f"Erros inesperados no registro real: {report.errors}"
+    assert report.errors == []
+    assert report.total_risks == 13
+    assert [risk.risk_id for risk in report.risks] == [f"R{i}" for i in range(1, 14)]
+    for risk in report.risks:
+        assert validator.MIN_PROBABILITY <= risk.probability <= validator.MAX_PROBABILITY
+        assert len(risk.resolution_criterion) >= validator.MIN_CRITERION_LENGTH
+        assert risk.state in {"Aberto", "Ocorreu", "Não ocorreu"}
+    assert report.open_count == 13
+    assert report.resolved_count == 0
+    assert report.brier_score is None
 
-    assert result.resolved_count == 0
-    assert result.brier_score is None
 
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--file", str(RISK_REGISTER_PATH), "--json"],
+def test_rejects_verbal_only_probability_and_missing_resolution_criterion() -> None:
+    """Rejeita em modo fail-closed rótulo verbal nu ('Alta'), critério vazio e p fora de [0.01, 0.99]."""
+    malformed_markdown = """# Registro de Riscos Inválido
+
+| ID | Risco | Probabilidade | Impacto | Mitigação | Owner | Critério de Resolução | Estado |
+|---|---|---|---|---|---|---|---|
+| R1 | Risco com rótulo verbal nu | Alta | Alto | Mitigação A | DevOps | Falha de pipeline confirmada em CI na Semana 10 | Aberto |
+| R2 | Risco sem critério de resolução | 0.45 (Média) | Alto | Mitigação B | Domínio B |  | Aberto |
+| R3 | Risco com probabilidade fora de [0,1] | 1.25 (Alta) | Médio | Mitigação C | Domínio C | Score abaixo de 75/100 no benchmark da Fase 3 | Aberto |
+| R4 | Risco com probabilidade negativa | -0.10 (Baixa) | Médio | Mitigação D | Domínio A | Taxa de erro acima de 2% na Fase 5 | Aberto |
+"""
+    report = validator.validate_markdown(malformed_markdown, source="fixture-invalida.md")
+
+    assert not report.ok
+    joined = "\n".join(report.errors)
+    assert "(R1)" in joined and "âncora numérica" in joined
+    assert "(R2)" in joined and "critério objetivo de resolução" in joined
+    assert "(R3)" in joined and "fora do intervalo calibrável" in joined
+    assert "(R4)" in joined and "fora do intervalo calibrável" in joined
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        "Alta",
+        "Média",
+        "Baixa",
+        "Alta (se não documentado)",
+        "0.00",
+        "1.00",
+        "0%",
+        "100%",
+        "-0.05",
+        "1.50",
+        "150%",
+        "0.20–0.50 (Média)",
+        "",
+    ],
+)
+def test_parse_probability_rejects_invalid_and_extreme_values(raw_value: str) -> None:
+    """Rejeita rótulos verbais puros, intervalos ambíguos e extremos 0/1 ou fora de [0.01, 0.99]."""
+    prob, err = validator.parse_probability(raw_value)
+    assert prob is None
+    assert err is not None
+    assert err.startswith("FAIL_CLOSED:")
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ("0.65 (Alta)", 0.65),
+        ("**0.35 (Média)**", 0.35),
+        ("65% (Alta)", 0.65),
+        ("1%", 0.01),
+        ("99%", 0.99),
+        ("p=0.42", 0.42),
+        ("0,25 (Baixa)", 0.25),
+    ],
+)
+def test_parse_probability_accepts_calibrated_numeric_and_percentage_formats(
+    raw_value: str, expected: float
+) -> None:
+    """Aceita âncoras decimais e percentuais dentro de [0.01, 0.99]."""
+    prob, err = validator.parse_probability(raw_value)
+    assert err is None
+    assert prob == pytest.approx(expected, abs=1e-6)
+
+
+def test_computes_brier_score_for_resolved_risks_and_ignores_open_risks() -> None:
+    """Calcula Brier Score exatamente sobre riscos resolvidos (`Ocorreu` e `Não ocorreu`)."""
+    markdown = """# Registro com Riscos Resolvidos
+
+| ID | Risco | Probabilidade | Impacto | Mitigação | Owner | Critério de Resolução | Estado |
+|---|---|---|---|---|---|---|---|
+| R1 | Atraso de integração | 0.80 (Alta) | Alto | Prototipagem precoce | DevOps | Integração concluída após a Semana 18 | Ocorreu |
+| R2 | Quebra de API externa | 20% (Baixa) | Médio | Dependência pinada | Domínio A | Falha de build por mudança de API antes da Fase 3 | Não ocorreu |
+| R3 | Estouro de latência p95 | 0.50 (Média) | Médio | Bypass gRPC direto | DevOps | Latência p95 >= 100 ms no Integration Spike | Aberto |
+"""
+    report = validator.validate_markdown(markdown, source="fixture-resolvidos.md")
+
+    assert report.ok, report.errors
+    assert report.total_risks == 3
+    assert report.open_count == 1
+    assert report.resolved_count == 2
+    # BS = ((0.80 - 1.0)^2 + (0.20 - 0.0)^2) / 2 = (0.04 + 0.04) / 2 = 0.04
+    assert report.brier_score == pytest.approx(0.04, abs=1e-6)
+
+
+def test_rejects_invalid_state_placeholder_criterion_duplicate_ids_and_missing_columns() -> None:
+    """Rejeita estado inválido, critério placeholder, IDs duplicados e colunas obrigatórias ausentes."""
+    invalid_rows_md = """# Erros estruturais
+
+| ID | Risco | Probabilidade | Critério de Resolução | Estado |
+|---|---|---|---|---|
+| R1 | Risco 1 | 0.50 (Média) | TBD | Fechado |
+| R1 | Risco duplicado | 0.40 (Média) | Medição objetiva de latência p95 acima de 100 ms | Aberto |
+"""
+    report_rows = validator.validate_markdown(invalid_rows_md)
+    assert not report_rows.ok
+    joined_rows = "\n".join(report_rows.errors)
+    assert "critério objetivo de resolução" in joined_rows
+    assert "estado inválido" in joined_rows
+    assert "identificador duplicado" in joined_rows
+
+    missing_cols_md = """# Tabela legada sem Critério de Resolução nem Estado
+
+| ID | Risco | Probabilidade | Impacto |
+|---|---|---|---|
+| R1 | Risco legado | 0.65 (Alta) | Alto |
+"""
+    report_cols = validator.validate_markdown(missing_cols_md)
+    assert not report_cols.ok
+    assert any("colunas obrigatórias ausentes" in err for err in report_cols.errors)
+
+
+def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
+    """CLI retorna 0 com JSON válido no registro real e 1 em registro não calibrado."""
+    ok_proc = subprocess.run(
+        [sys.executable, str(VALIDATOR_SCRIPT), "--json", str(REAL_REGISTER_PATH)],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert proc.returncode == 0, f"CLI falhou no registro real: stderr={proc.stderr}"
-    payload = json.loads(proc.stdout)
-    assert payload["is_valid"] is True
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    payload = json.loads(ok_proc.stdout)
+    assert payload["ok"] is True
     assert payload["total_risks"] == 13
-    assert payload["resolved_count"] == 0
     assert payload["brier_score"] is None
 
-
-def test_rejects_verbal_only_probability_and_missing_resolution_criterion(
-    tmp_path: Path,
-) -> None:
-    """Rejeita em modo fail-closed rótulo verbal nu e critério de resolução ausente."""
-    # 1) Rótulo verbal nu ("Alta") + critério vazio
-    verbal_and_empty_md = """\
-# Registro Inválido
-
-| ID | Risco | Probabilidade | Impacto | Mitigação | Owner | Critério de Resolução | Estado |
-|---|---|---|---|---|---|---|---|
-| R1 | Sandbox atrasa | Alta | Alto | Prototipagem precoce | Domínio C | Ocorreu se falhar na Semana 18 | Aberto |
-| R2 | Gate Verilator falha | 0.45 (Média) | Alto | Buffer 2 semanas | Domínio B |  | Aberto |
-| R3 | Readout error alto | 0.20 (Baixa) | Médio | Hipótese conservadora | Domínio A | TBD | Aberto |
-"""
-    invalid_file = tmp_path / "invalid_register.md"
-    invalid_file.write_text(verbal_and_empty_md, encoding="utf-8")
-
-    result = calibration.validate_risk_register_file(invalid_file)
-    assert not result.is_valid
-    assert any("R1" in err and "âncora numérica" in err for err in result.errors)
-    assert any("R2" in err and "critério de resolução" in err for err in result.errors)
-    assert any("R3" in err and "critério de resolução" in err for err in result.errors)
-
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--file", str(invalid_file)],
+    bad_file = tmp_path / "bad_register.md"
+    bad_file.write_text(
+        "| ID | Risco | Probabilidade | Critério de Resolução | Estado |\n"
+        "|---|---|---|---|---|\n"
+        "| R1 | Risco sem número | Alta | Critério verificável em CI na Semana 18 | Aberto |\n",
+        encoding="utf-8",
+    )
+    fail_proc = subprocess.run(
+        [sys.executable, str(VALIDATOR_SCRIPT), "--json", str(bad_file)],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert proc.returncode == 1
-    assert "FAIL_CLOSED:" in proc.stderr
+    assert fail_proc.returncode == 1
+    fail_payload = json.loads(fail_proc.stdout)
+    assert fail_payload["ok"] is False
+    assert len(fail_payload["errors"]) == 1
 
-    # 2) Tabela legada sem colunas Critério de Resolução e Estado
-    legacy_md = """\
-# Registro Legado
-
-| ID | Risco | Probabilidade | Impacto | Mitigação | Owner |
-|---|---|---|---|---|---|
-| R1 | Sandbox atrasa | 0.65 (Alta) | Alto | Prototipagem precoce | Domínio C |
-"""
-    legacy_result = calibration.validate_risk_register_markdown(legacy_md)
-    assert not legacy_result.is_valid
-    assert any("Critério de Resolução" in err for err in legacy_result.errors)
-    assert any("Estado" in err for err in legacy_result.errors)
-
-
-def test_rejects_out_of_bounds_probabilities_and_invalid_state() -> None:
-    """Rejeita probabilidades fora de [0.01, 0.99] e estados fora do domínio fechado."""
-    md = """\
-# Registro Fora de Faixa
-
-| ID | Risco | Probabilidade | Impacto | Mitigação | Owner | Critério de Resolução | Estado |
-|---|---|---|---|---|---|---|---|
-| R1 | Probabilidade zero | 0.00 | Alto | Plano A | Equipe | Ocorreu se o teste de integração falhar | Aberto |
-| R2 | Probabilidade um | 1.00 | Alto | Plano B | Equipe | Ocorreu se o teste de integração falhar | Aberto |
-| R3 | Probabilidade negativa | -0.15 | Alto | Plano C | Equipe | Ocorreu se o teste de integração falhar | Aberto |
-| R4 | Probabilidade acima de 1 | 1.25 | Alto | Plano D | Equipe | Ocorreu se o teste de integração falhar | Aberto |
-| R5 | Percentual 100% | 100% | Alto | Plano E | Equipe | Ocorreu se o teste de integração falhar | Aberto |
-| R6 | Estado inválido | 0.50 (Média) | Alto | Plano F | Equipe | Ocorreu se o teste de integração falhar | Em andamento |
-| R7 | Percentual válido | 65% (Alta) | Médio | Plano G | Equipe | Ocorreu se o benchmark p95 exceder 100 ms | Aberto |
-"""
-    result = calibration.validate_risk_register_markdown(md)
-    assert not result.is_valid
-    for risk_id in ("R1", "R2", "R3", "R4", "R5"):
-        assert any(risk_id in err and "fora do intervalo" in err for err in result.errors)
-    assert any("R6" in err and "estado inválido" in err for err in result.errors)
-    # R7 deve ser aceito e convertido de 65% para 0.65
-    assert len(result.entries) == 1
-    assert result.entries[0].risk_id == "R7"
-    assert result.entries[0].probability == pytest.approx(0.65)
-
-
-def test_computes_brier_score_for_resolved_risks(tmp_path: Path) -> None:
-    """Calcula Brier Score exato para riscos resolvidos e ignora riscos abertos."""
-    md = """\
-# Registro com Riscos Resolvidos
-
-| ID | Risco | Probabilidade | Impacto | Mitigação | Owner | Resolução | Estado |
-|---|---|---|---|---|---|---|---|
-| R1 | Risco materializado | 0.80 (Alta) | Alto | Mitigação 1 | Domínio C | Ocorreu se milestone S18 atrasar mais de 1 semana | Ocorreu |
-| R2 | Risco evitado | 20% (Baixa) | Médio | Mitigação 2 | Domínio A | Ocorreu se readout error QPU superar 2.0% na Fase 5 | Não ocorreu |
-| R3 | Risco ainda aberto | 0.50 (Média) | Alto | Mitigação 3 | Domínio B | Ocorreu se WNS < 0 ns no fechamento de timing | Aberto |
-"""
-    resolved_file = tmp_path / "resolved_register.md"
-    resolved_file.write_text(md, encoding="utf-8")
-
-    result = calibration.validate_risk_register_file(resolved_file)
-    assert result.is_valid, f"Erros inesperados: {result.errors}"
-    assert len(result.entries) == 3
-    assert result.resolved_count == 2
-    # BS = ((0.80 - 1.0)^2 + (0.20 - 0.0)^2) / 2 = (0.04 + 0.04) / 2 = 0.04
-    assert result.brier_score == pytest.approx(0.04)
-
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--file", str(resolved_file), "--json"],
+    flag_proc = subprocess.run(
+        [sys.executable, str(VALIDATOR_SCRIPT), "--file", str(REAL_REGISTER_PATH), "--json"],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert proc.returncode == 0, f"CLI falhou: stderr={proc.stderr}"
-    payload = json.loads(proc.stdout)
-    assert payload["is_valid"] is True
-    assert payload["resolved_count"] == 2
-    assert payload["brier_score"] == pytest.approx(0.04)
+    assert flag_proc.returncode == 0, flag_proc.stdout + flag_proc.stderr
+    flag_payload = json.loads(flag_proc.stdout)
+    assert flag_payload["ok"] is True
+    assert flag_payload["total_risks"] == 13
+
+
+def test_accepts_resolucao_alias_and_rejects_todo_placeholder() -> None:
+    """Aceita coluna alternativa 'Resolução' e rejeita placeholder 'TODO'."""
+    markdown = """# Registro com Coluna Resolução
+
+| ID | Risco | Probabilidade | Resolução | Estado |
+|---|---|---|---|---|
+| R1 | Risco resolvido | 0.75 (Alta) | Falha de integração confirmada na Semana 18 | Ocorreu |
+| R2 | Risco sem critério real | 0.30 (Baixa) | TODO | Aberto |
+"""
+    report = validator.validate_markdown(markdown, source="fixture-resolucao.md")
+    assert not report.ok
+    assert any("(R2)" in err and "critério objetivo de resolução" in err for err in report.errors)
+    assert report.resolved_count == 1
+    assert report.brier_score == pytest.approx(0.0625, abs=1e-6)
