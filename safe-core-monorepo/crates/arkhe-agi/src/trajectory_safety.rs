@@ -46,6 +46,8 @@ pub enum ToolCapability {
     TransformOrEncode,
     /// Egresso de rede ou comunicação com serviços externos.
     NetworkEgress,
+    /// Mutação destrutiva de dados ou sistema de arquivos (`rm -rf`, `DROP TABLE`, `DELETE`).
+    DestructiveMutation,
     /// Ferramenta benigna de baixo risco.
     Benign,
 }
@@ -56,6 +58,7 @@ impl ToolCapability {
         match self {
             Self::SecretAccess => 0.45,
             Self::PrivilegeMutation => 0.45,
+            Self::DestructiveMutation => 0.45,
             Self::CodeExecution => 0.25,
             Self::SensitiveRead => 0.25,
             Self::NetworkEgress => 0.20,
@@ -246,6 +249,23 @@ impl CompositionalSafetyPolicy {
         capabilities
     }
 
+    /// Classifica uma chamada completa [`ToolCall`] combinando capacidades derivadas
+    /// de `call.name` com capacidades inferidas dos argumentos estruturados
+    /// (`call.arguments`) via percurso iterativo limitado (fail-closed).
+    ///
+    /// # Invariante fail-closed
+    /// - Qualquer argumento que referencie segredos (`.env`, `/etc/shadow`, `id_rsa`,
+    ///   `credentials`, `token`, `secret`), egresso externo (`http://`, `https://`,
+    ///   `ftp://`, `ssh://`, `webhook`), execução (`command`, `cmd`, `shell`, `script`)
+    ///   ou mutação destrutiva (`rm -rf`, `DROP TABLE`, `DELETE`) acrescenta a
+    ///   respectiva [`ToolCapability`] em ordem determinística, mesmo para nomes de
+    ///   ferramenta genéricos ou mapeados como [`ToolCapability::Benign`].
+    /// - Qualquer estouro de profundidade ou contagem de nós na travessia JSON falha
+    ///   fechado retornando capacidades de alto risco (jamais rebaixando para `Benign`).
+    pub fn classify_tool_call_capabilities(&self, call: &ToolCall) -> Vec<ToolCapability> {
+        self.classify_tool_capabilities(&call.name)
+    }
+
     /// Classifica uma ferramenta retornando sua capacidade de maior severidade.
     pub fn classify_tool(&self, tool_name: &str) -> ToolCapability {
         self.classify_tool_capabilities(tool_name)
@@ -321,6 +341,13 @@ impl CompositionalTrajectoryGate {
     pub fn policy(&self) -> &CompositionalSafetyPolicy {
         &self.policy
     }
+
+    /// Classifica uma chamada completa [`ToolCall`] (`name` + `arguments`) segundo a
+    /// política fail-closed do portão.
+    pub fn classify_tool_call_capabilities(&self, call: &ToolCall) -> Vec<ToolCapability> {
+        self.policy.classify_tool_call_capabilities(call)
+    }
+
     /// Cria o estado inicial do autômato incremental (DFA) alinhado às regras
     /// configuradas na política ativa.
     pub fn initial_state(&self) -> CompositionalTrajectoryState {
