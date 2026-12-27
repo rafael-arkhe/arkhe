@@ -144,3 +144,36 @@ def test_model_loaders_reject_pickle_extension_and_disguised_magic_bytes(
     st_hdr = json.dumps({"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}).encode()
     valid_st.write_bytes(struct.pack("<Q", len(st_hdr)) + st_hdr + b"\x00\x00\x00\x00")
     assert_not_pickle_file(valid_st)
+
+
+def test_verify_zkagi_import_contract_without_torch_nn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Congela o contrato de importação leve: `lib/verify_zkagi.py` deve carregar sem `torch.nn`."""
+    torch_stub = types.ModuleType("torch")
+    torch_stub.Tensor = _DummyTensor  # type: ignore[attr-defined]
+    torch_stub.load = lambda *_a, **_kw: {}  # type: ignore[attr-defined]
+    assert not hasattr(torch_stub, "nn")
+    assert not hasattr(torch_stub, "device")
+
+    model_stub = types.ModuleType("arkhe_zkagi_model")
+    model_stub.ZkAGI = object  # type: ignore[attr-defined]
+    model_stub.ZkAGIConfig = object  # type: ignore[attr-defined]
+    model_stub.create_validation_model = lambda: None  # type: ignore[attr-defined]
+    model_stub.create_zkagi = lambda _cfg=None: None  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "torch", torch_stub)
+    monkeypatch.delitem(sys.modules, "torch.nn", raising=False)
+    monkeypatch.setitem(sys.modules, "arkhe_zkagi_model", model_stub)
+    monkeypatch.delitem(sys.modules, "verify_zkagi", raising=False)
+
+    spec = importlib.util.spec_from_file_location("verify_zkagi", _LIB_DIR / "verify_zkagi.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "verify_zkagi", module)
+    spec.loader.exec_module(module)
+
+    assert hasattr(module, "_load_checkpoint_state")
+    assert hasattr(module, "_resolve_model_device")
+    assert isinstance(module._resolve_model_device.__annotations__.get("model"), str)
+    assert isinstance(module._resolve_model_device.__annotations__.get("return"), str)

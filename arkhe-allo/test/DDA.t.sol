@@ -195,4 +195,33 @@ contract DDATest {
         _req(RCPT.balance == 90 ether, "domain allocations compromised by pool sweep");
         _req(address(dda).balance == 0, "DDA should have forwarded all domain ETH");
     }
+
+    /// Reallocating unspent budget between domains updates caps without touching pool ETH.
+    function testReallocateDomainBudgetMovesCapWithoutTouchingPool() public {
+        dda.fundDomain{value: 30 ether}(DOM_A);
+        dda.fundDomain{value: 10 ether}(DOM_B);
+
+        dda.setActive(DOM_A, false);
+
+        // Cannot reallocate into an inactive domain.
+        vm.expectRevert(bytes("inactive"));
+        dda.reallocateDomainBudget(DOM_B, DOM_A, 5 ether);
+
+        // Reallocate 20 ether from inactive DOM_A to active DOM_B.
+        dda.reallocateDomainBudget(DOM_A, DOM_B, 20 ether);
+        _req(address(dda).balance == 40 ether, "DDA custody balance changed on reallocation");
+        _req(pool.availableBalance() == 0, "availableBalance leaked on reallocation");
+        _req(address(pool).balance == 0, "pool ETH touched on reallocation");
+
+        (uint256 budgetA,) = dda.budgetOf(DOM_A);
+        (uint256 budgetB,) = dda.budgetOf(DOM_B);
+        _req(budgetA == 10 ether && budgetB == 30 ether, "reallocated budgets wrong");
+
+        vm.prank(STEWARD_B);
+        dda.approveRecipient(DOM_B, RCPT);
+        vm.prank(STEWARD_B);
+        dda.allocateToRecipient(DOM_B, RCPT, 30 ether);
+        _req(RCPT.balance == 30 ether, "DOM_B could not spend reallocated budget");
+        _req(address(dda).balance == 10 ether, "remaining DDA custody mismatch");
+    }
 }

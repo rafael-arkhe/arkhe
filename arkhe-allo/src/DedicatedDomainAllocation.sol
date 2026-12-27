@@ -18,6 +18,7 @@ interface IDedicatedDomainAllocation {
     event RecipientApproved(bytes32 indexed id, address indexed recipient);
     event Allocated(bytes32 indexed id, address indexed recipient, uint256 amount);
     event DomainBudgetReclaimed(bytes32 indexed id, address indexed to, uint256 amount);
+    event DomainBudgetReallocated(bytes32 indexed fromId, bytes32 indexed toId, uint256 amount);
 
     function createDomain(bytes32 id, address steward) external;
     function fundDomain(bytes32 id) external payable;
@@ -25,6 +26,7 @@ interface IDedicatedDomainAllocation {
     function allocateToRecipient(bytes32 id, address recipient, uint256 amount) external;
     function setActive(bytes32 id, bool active) external;
     function reclaimDomainBudget(bytes32 id, address to, uint256 amount) external;
+    function reallocateDomainBudget(bytes32 fromId, bytes32 toId, uint256 amount) external;
     function budgetOf(bytes32 id) external view returns (uint256 budget, uint256 spent);
 }
 
@@ -117,6 +119,24 @@ contract DedicatedDomainAllocation is IDedicatedDomainAllocation, AccessControl,
         (bool ok,) = payable(to).call{value: amount}("");
         require(ok, "xfer");
         emit DomainBudgetReclaimed(id, to, amount);
+    }
+
+    /// @notice Reallocate unspent budget from `fromId` to an active `toId` without moving ETH in `pool`.
+    function reallocateDomainBudget(bytes32 fromId, bytes32 toId, uint256 amount)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        require(fromId != toId, "same domain");
+        Domain storage from = domains[fromId];
+        Domain storage to = domains[toId];
+        require(from.steward != address(0), "unknown source");
+        require(to.steward != address(0), "unknown target");
+        require(to.active, "inactive");
+        require(amount > 0, "amount");
+        require(from.spent + amount <= from.budget, "insufficient unspent");
+        from.budget -= amount;
+        to.budget += amount;
+        emit DomainBudgetReallocated(fromId, toId, amount);
     }
 
     function budgetOf(bytes32 id) external view returns (uint256 budget, uint256 spent) {
