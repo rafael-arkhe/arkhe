@@ -30,7 +30,7 @@ interface IRetroFundingStrategy {
 ///         unbounded; each evaluator allocates a fixed 100-point budget across projects
 ///         before `scoringDeadline`, and the funding pool is split in O(N) proportion
 ///         to total score once `minEvaluatorQuorum` is met.
-contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
+contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingStrategy {
     bytes32 public constant EVALUATOR_ROLE = keccak256("EVALUATOR_ROLE");
     uint256 public constant MAX_POINTS_PER_EVALUATOR = 100;
 
@@ -60,7 +60,6 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
     event Scored(address indexed evaluator, address indexed project, uint256 score);
     event Finalized(uint256 fundingPool, uint256 totalScoreSum);
     event Claimed(address indexed project, uint256 amount);
-    event RoundCancelled(uint256 fundingPool, uint256 participatingEvaluators);
 
     constructor(address _pool, uint256 _scoringDuration, uint256 _minEvaluatorQuorum) {
         require(_pool != address(0), "pool");
@@ -93,6 +92,7 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
     /// @notice Fund the retro pool; ETH forwarded into the AlloPool.
     function fund() external payable onlyRole(DEFAULT_ADMIN_ROLE) {
         require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
         require(msg.value > 0, "zero");
         fundingPool += msg.value;
         pool.deposit{value: msg.value}();
@@ -100,18 +100,29 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
 
     function submitScore(address project, uint256 score) external onlyRole(EVALUATOR_ROLE) {
         require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
+        require(block.timestamp <= scoringDeadline, "scoring ended");
         require(isProject[project], "no project");
-        require(score <= 100, "score range");
+        require(score > 0, "score range");
         require(!hasScored[msg.sender][project], "scored");
+        require(evaluatorPointsUsed[msg.sender] + score <= MAX_POINTS_PER_EVALUATOR, "budget exceeded");
         hasScored[msg.sender][project] = true;
+        evaluatorPointsUsed[msg.sender] += score;
+        if (!hasParticipated[msg.sender]) {
+            hasParticipated[msg.sender] = true;
+            participatingEvaluatorCount += 1;
+        }
         totalScore[project] += score;
         totalScoreSum += score;
         emit Scored(msg.sender, project, score);
     }
 
-    /// @notice Split the funding pool across projects proportionally to total score.
+    /// @notice Split the funding pool across projects proportionally to total score in O(N).
     function finalize() external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
+        require(block.timestamp > scoringDeadline, "scoring active");
+        require(participatingEvaluatorCount >= minEvaluatorQuorum, "quorum not met");
         require(totalScoreSum > 0, "no scores");
         finalized = true;
         uint256 n = projects.length;
@@ -126,6 +137,17 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard {
             }
         }
         emit Finalized(fundingPool, totalScoreSum);
+    }
+
+    /// @notice Cancel a round after the scoring deadline when evaluator quorum was not met.
+    ///         Unallocated funds remain sweepable from AlloPool via `sweepAvailable`.
+    function cancelRound() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
+        require(block.timestamp > scoringDeadline, "scoring active");
+        require(participatingEvaluatorCount < minEvaluatorQuorum, "quorum met");
+        cancelled = true;
+        emit RoundCancelled(fundingPool, participatingEvaluatorCount);
     }
 
     /// @notice Projects pull their allocation after finalization.

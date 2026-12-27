@@ -5,6 +5,7 @@ import {AlloPool} from "../src/AlloPool.sol";
 import {RetroFundingStrategy} from "../src/RetroFundingStrategy.sol";
 
 interface Vm {
+    function warp(uint256) external;
     function deal(address, uint256) external;
     function prank(address) external;
     function expectRevert() external;
@@ -66,6 +67,7 @@ contract RetroFundingTest {
             vm.prank(_evaluator(i));
             retro.submitScore(P2, 20);
         }
+        vm.warp(retro.scoringDeadline() + 1);
         retro.finalize();
         // 400:100 of 100 ETH -> 80 / 20
         _req(retro.allocated(P1) == 80 ether, "P1 alloc");
@@ -99,9 +101,154 @@ contract RetroFundingTest {
         retro.addEvaluator(_evaluator(0));
         vm.prank(_evaluator(0));
         retro.submitScore(P1, 50);
+        vm.warp(retro.scoringDeadline() + 1);
         retro.finalize();
         retro.claim(P1);
         vm.expectRevert(bytes("nothing"));
         retro.claim(P1);
+    }
+
+    /// Guardrail #1 consumer test: each evaluator has a fixed 100-point budget across all projects.
+    function testEvaluatorCannotExceed100PointBudget() public {
+        address p3 = address(0xF3);
+        retro.registerProject(p3);
+        address ev = _evaluator(0);
+        retro.addEvaluator(ev);
+
+        vm.prank(ev);
+        retro.submitScore(P1, 60);
+        _req(retro.evaluatorPointsUsed(ev) == 60, "points used should be 60");
+        _req(retro.participatingEvaluatorCount() == 1, "should count 1 participant");
+
+        // 60 + 41 = 101 > MAX_POINTS_PER_EVALUATOR (100) must revert.
+        vm.prank(ev);
+        vm.expectRevert(bytes("budget exceeded"));
+        retro.submitScore(P2, 41);
+
+        // Exact remaining budget (40) succeeds without double-counting participation.
+        vm.prank(ev);
+        retro.submitScore(P2, 40);
+        _req(retro.evaluatorPointsUsed(ev) == retro.MAX_POINTS_PER_EVALUATOR(), "points used should be 100");
+        _req(retro.participatingEvaluatorCount() == 1, "participant must not be double-counted");
+
+        // Any further allocation to a third project reverts.
+        vm.prank(ev);
+        vm.expectRevert(bytes("budget exceeded"));
+        retro.submitScore(p3, 1);
+    }
+
+    /// Guardrail #1 consumer test: finalize reverts until minEvaluatorQuorum distinct evaluators participate.
+    function testFinalizeRequiresQuorum() public {
+        AlloPool qPool = new AlloPool(address(this));
+        RetroFundingStrategy qRetro = new RetroFundingStrategy(address(qPool), 1 days, 3);
+        qPool.setStrategy(address(qRetro));
+        qRetro.fund{value: 100 ether}();
+        qRetro.registerProject(P1);
+        qRetro.registerProject(P2);
+
+        for (uint160 i = 0; i < 3; i++) {
+            qRetro.addEvaluator(_evaluator(i));
+        }
+
+        // Only 2 of 3 required evaluators score before the deadline.
+        for (uint160 i = 0; i < 2; i++) {
+            vm.prank(_evaluator(i));
+            qRetro.submitScore(P1, 80);
+            vm.prank(_evaluator(i));
+            qRetro.submitScore(P2, 20);
+        }
+
+        vm.warp(qRetro.scoringDeadline() + 1);
+        vm.expectRevert(bytes("quorum not met"));
+        qRetro.finalize();
+
+        // A round where all 3 evaluators participate finalizes cleanly in O(N).
+        AlloPool okPool = new AlloPool(address(this));
+        RetroFundingStrategy okRetro = new RetroFundingStrategy(address(okPool), 1 days, 3);
+        okPool.setStrategy(address(okRetro));
+        okRetro.fund{value: 100 ether}();
+        okRetro.registerProject(P1);
+        okRetro.registerProject(P2);
+
+        for (uint160 i = 0; i < 3; i++) {
+            okRetro.addEvaluator(_evaluator(i));
+            vm.prank(_evaluator(i));
+            okRetro.submitScore(P1, 75);
+            vm.prank(_evaluator(i));
+            okRetro.submitScore(P2, 25);
+        }
+
+        vm.warp(okRetro.scoringDeadline() + 1);
+        okRetro.finalize();
+        _req(okRetro.allocated(P1) == 75 ether, "P1 quorum alloc");
+        _req(okRetro.allocated(P2) == 25 ether, "P2 quorum alloc");
+    }
+
+    /// Scoring is rejected after scoringDeadline, and finalize is rejected before scoringDeadline.
+    function testFinalizeRequiresScoringDeadlinePassed() public {
+        address ev = _evaluator(0);
+        retro.addEvaluator(ev);
+        vm.prank(ev);
+        retro.submitScore(P1, 50);
+
+        vm.expectRevert(bytes("scoring active"));
+        retro.finalize();
+
+        vm.warp(retro.scoringDeadline() + 1);
+        vm.prank(ev);
+        vm.expectRevert(bytes("scoring ended"));
+        retro.submitScore(P2, 50);
+
+        retro.finalize();
+        _req(retro.finalized(), "should finalize after deadline");
+    }
+
+    /// A round that misses quorum after the deadline can be cancelled and its pool swept.
+    function testCancelRoundWhenQuorumNotMet() public {
+        AlloPool qPool = new AlloPool(address(this));
+        RetroFundingStrategy qRetro = new RetroFundingStrategy(address(qPool), 1 days, 3);
+        qPool.setStrategy(address(qRetro));
+        qRetro.fund{value: 100 ether}();
+        qRetro.registerProject(P1);
+        qRetro.addEvaluator(_evaluator(0));
+
+        vm.prank(_evaluator(0));
+        qRetro.submitScore(P1, 50);
+
+        // Also prepare a second round (`retro`, quorum 1) that meets quorum before the deadline.
+        retro.addEvaluator(_evaluator(0));
+        vm.prank(_evaluator(0));
+        retro.submitScore(P1, 50);
+
+        // Cannot cancel while scoring window is still active.
+        vm.expectRevert(bytes("scoring active"));
+        qRetro.cancelRound();
+
+        vm.warp(qRetro.scoringDeadline() + 1);
+        qRetro.cancelRound();
+        _req(qRetro.cancelled(), "round should be cancelled");
+
+        vm.expectRevert(bytes("cancelled"));
+        qRetro.finalize();
+
+        vm.expectRevert(bytes("cancelled"));
+        qRetro.fund{value: 1 ether}();
+
+        address treasury = address(0xCAFE);
+        qPool.sweepAvailable(treasury, 100 ether);
+        _req(treasury.balance == 100 ether, "treasury should recover funds");
+
+        // A round that met quorum cannot be cancelled.
+        vm.expectRevert(bytes("quorum met"));
+        retro.cancelRound();
+    }
+
+    /// Zero score is rejected and never inflates evaluator quorum participation.
+    function testZeroScoreReverts() public {
+        retro.addEvaluator(_evaluator(0));
+        vm.prank(_evaluator(0));
+        vm.expectRevert(bytes("score range"));
+        retro.submitScore(P1, 0);
+        _req(retro.participatingEvaluatorCount() == 0, "zero score must not count");
     }
 }
