@@ -78,7 +78,7 @@ impl LorentzTransform {
 
     /// Δt = γ·β·Δx' / c — simultaneity gap.
     pub fn simultaneity_gap(&self, delta_x_prime: f64) -> f64 {
-        self.gamma * self.beta * delta_x_prime
+        self.transform_to_rest(0.0, delta_x_prime).0
     }
 
     /// (t', x') → (t, x): t = γ(t' + vx'/c²), x = γ(x' + vt').
