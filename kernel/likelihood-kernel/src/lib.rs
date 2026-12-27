@@ -410,4 +410,59 @@ mod tests {
         assert!(!is_signal_gate(3_000, 50_000));
         assert!(!is_signal_gate(2_000, 200_000));
     }
+
+    #[test]
+    fn test_norm_ppf_tail_accuracy_and_pdf_er_clamp() {
+        // Fronteiras HEP: p <= 0.0 -> -8.0, p >= 1.0 -> +8.0
+        assert_eq!(norm_ppf(0.0), -8.0);
+        assert_eq!(norm_ppf(-0.25), -8.0);
+        assert_eq!(norm_ppf(1.0), 8.0);
+        assert_eq!(norm_ppf(1.25), 8.0);
+
+        // Vetores de referência (região central e caudas) com tolerância estrita < 1e-6
+        let reference_vectors: [(f64, f64); 11] = [
+            (1e-6, -4.753_424_308_822_899),
+            (0.001, -3.090_232_306_167_813),
+            (0.01, -2.326_347_874_040_841),
+            (0.05, -1.644_853_626_951_472_2),
+            (0.08, -1.405_071_560_309_632_9),
+            (0.5, 0.0),
+            (0.92, 1.405_071_560_309_632_9),
+            (0.95, 1.644_853_626_951_472_2),
+            (0.99, 2.326_347_874_040_841),
+            (0.999, 3.090_232_306_167_813),
+            (1.0 - 1e-6, 4.753_424_308_822_899),
+        ];
+        for &(p, expected) in &reference_vectors {
+            let actual = norm_ppf(p);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "norm_ppf({p}) divergiu: actual={actual}, expected={expected}"
+            );
+        }
+
+        // Sem falso positivo em p_global = 0.08 (z ≈ 1.405 <= 2.5)
+        let z_p008 = norm_ppf(1.0 - 0.08);
+        let z_p008_thousandths = libm::round(z_p008 * 1_000.0) as u64;
+        assert!(!is_signal_gate(z_p008_thousandths, 200_000));
+
+        // pdf_er deve aplicar clamp s1 = s1.max(0.0) antes do cálculo de mean
+        let phi_c = 0.85;
+        let log_s2 = ER_LOG10S2_MEAN0 - 0.1 * (1.0 - phi_c);
+        let p_zero = pdf_er(0.0, log_s2, phi_c);
+        let p_neg = pdf_er(-25.0, log_s2, phi_c);
+        assert!(
+            (p_neg - p_zero).abs() < 1e-12,
+            "pdf_er não aplicou clamp em s1 < 0: p_neg={p_neg}, p_zero={p_zero}"
+        );
+
+        // Paridade determinística do xorshift64* (seed == 0 equivale a 0xCACA_1234_5678)
+        let ev_bg = fill_dataset(false);
+        let slice = &ev_bg[..8];
+        let p_caca = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA, LIK_LEE_TOYS);
+        let p_zero_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0, LIK_LEE_TOYS);
+        let p_default_seed = look_elsewhere_toy(slice, 0.85, 0.1, 0xCACA_1234_5678, LIK_LEE_TOYS);
+        assert_eq!(p_zero_seed, p_default_seed);
+        assert!((p_caca - 1.0 / ((LIK_LEE_TOYS + 1) as f64)).abs() < 1e-12);
+    }
 }
