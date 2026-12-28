@@ -203,6 +203,7 @@ impl HttpArkheChainAdapter {
             .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
             .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
                 allow_loopback,
             )))

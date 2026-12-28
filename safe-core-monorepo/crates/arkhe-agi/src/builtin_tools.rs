@@ -517,12 +517,15 @@ pub(crate) fn parse_http_url(
 }
 
 /// Builds a `reqwest::Client` with strict timeout, `Policy::none()` so `3xx`
-/// redirects are never followed automatically, and [`arkhe_core::SafeEgressResolver`]
-/// to block DNS rebinding to private, loopback, CGNAT, link-local, and metadata IPs.
+/// redirects are never followed automatically, `.no_proxy()` so ambient proxy
+/// environment variables cannot bypass egress controls, and
+/// [`arkhe_core::SafeEgressResolver`] to block DNS rebinding to private,
+/// loopback, CGNAT, link-local, and metadata IPs.
 pub(crate) fn build_no_redirect_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .dns_resolver(std::sync::Arc::new(arkhe_core::SafeEgressResolver::new()))
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))

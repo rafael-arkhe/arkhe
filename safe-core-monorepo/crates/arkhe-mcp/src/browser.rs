@@ -131,6 +131,7 @@ impl BrowserSandboxManager {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(validated.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
             .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
                 validated.allow_loopback_for_tests,
             )))
@@ -1077,6 +1078,7 @@ mod tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
             .dns_resolver(Arc::new(SafeEgressResolver::new()))
             .build()
             .expect("cliente HTTP com SafeEgressResolver");
