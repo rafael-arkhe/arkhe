@@ -452,7 +452,7 @@ export function OfflineReplicationVerifier({
         nextResult.valid
           ? 'Pacote de replicação CONFIRMADO offline; promoção liberada.'
           : (nextResult.error ??
-              'Pacote de replicação não confirmado offline; promoção bloqueada.'),
+              `Pacote de replicação ${nextResult.tau} offline; promoção bloqueada.`),
       );
     } finally {
       if (seq === verificationSeqRef.current) {
@@ -585,12 +585,6 @@ export function OfflineReplicationVerifier({
         >
           <div className="ovb-header__row">
             <div className="ovb-header__badges">
-              <Badge
-                status={result.valid ? 'verified' : 'error'}
-                data-testid="replication-tau-verdict"
-              >
-                {result.tau}
-              </Badge>
               <EpistemicTauBadge
                 record={result.epistemicState}
                 data-testid="replication-epistemic-tau"
