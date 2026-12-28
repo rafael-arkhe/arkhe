@@ -292,9 +292,22 @@ impl DaemonInferenceEngine {
     /// Resolve o motor de inferência real de forma estritamente fail-closed.
     ///
     /// Nunca recorre silenciosamente a `NullEngine`:
+    /// - Exige `config.open_weight_bundle` presente e válido (`bundle.validate()?`).
     /// - Sem `--features mistralrs-backend`, falha imediatamente com erro explícito.
-    /// - Com `--features mistralrs-backend`, exige `model_path` preenchido e existente em disco.
+    /// - Com `--features mistralrs-backend`, exige `model_path` preenchido e existente em disco
+    ///   e vincula `with_open_weight_bundle(bundle)` ao `MistralRsEngine`.
     pub fn resolve(config: &InferenceEngineConfig) -> Result<Self, DaemonError> {
+        let bundle = config.open_weight_bundle.as_ref().ok_or_else(|| {
+            DaemonError::Cognition(
+                "OpenWeightBundleSpec ausente na configuração de inferência (fail-closed): informe --inference-bundle-provenance / ARKHE_INFERENCE_BUNDLE_PROVENANCE e --inference-bundle-sha256 / ARKHE_INFERENCE_BUNDLE_SHA256".to_string(),
+            )
+        })?;
+        bundle.validate().map_err(|err| {
+            DaemonError::Cognition(format!(
+                "OpenWeightBundleSpec inválido na configuração de inferência (fail-closed): {err}"
+            ))
+        })?;
+
         #[cfg(feature = "mistralrs-backend")]
         {
             let Some(path) = &config.model_path else {
@@ -316,13 +329,14 @@ impl DaemonInferenceEngine {
             let engine = arkhe_inference::mistralrs_backend::MistralRsEngine::new(
                 config.model_id.clone(),
                 path.to_string_lossy().into_owned(),
-            );
+            )
+            .with_open_weight_bundle(bundle.clone());
             Ok(Self::MistralRs(engine))
         }
 
         #[cfg(not(feature = "mistralrs-backend"))]
         {
-            let _ = config;
+            let _ = bundle;
             Err(DaemonError::Cognition(
                 "motor de inferência real indisponível (fail-closed): recompile arkhe-agi-daemon com --features mistralrs-backend e configure --inference-model-path / ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
             ))

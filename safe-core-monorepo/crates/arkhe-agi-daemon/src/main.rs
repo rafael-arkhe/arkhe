@@ -144,6 +144,19 @@ struct Cli {
     /// (padrão: `arkhe/daemon-planner`).
     #[arg(long, env = "ARKHE_INFERENCE_MODEL_ID")]
     inference_model_id: Option<String>,
+
+    /// Proveniência imutável do bundle open-weight (URI, commit ou referência assinada).
+    #[arg(long, env = "ARKHE_INFERENCE_BUNDLE_PROVENANCE")]
+    inference_bundle_provenance: Option<String>,
+
+    /// Digest SHA-256 hexadecimal (64 caracteres minúsculos) dos pesos do bundle open-weight.
+    #[arg(long, env = "ARKHE_INFERENCE_BUNDLE_SHA256")]
+    inference_bundle_sha256: Option<String>,
+
+    /// Interface máxima permitida para o bundle open-weight (`advisory_only`, `read_only_query`
+    /// ou `executable_with_tee`; padrão: `advisory_only`).
+    #[arg(long, env = "ARKHE_INFERENCE_ALLOWED_INTERFACE")]
+    inference_allowed_interface: Option<String>,
 }
 
 fn build_inference_engine_config(cli: &Cli) -> Result<InferenceEngineConfig, String> {
@@ -153,10 +166,16 @@ fn build_inference_engine_config(cli: &Cli) -> Result<InferenceEngineConfig, Str
         }
         _ => InferenceEngineConfig::default_model_id(),
     };
+    let open_weight_bundle = InferenceEngineConfig::build_open_weight_bundle(
+        cli.inference_bundle_provenance.as_deref(),
+        cli.inference_bundle_sha256.as_deref(),
+        cli.inference_allowed_interface.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(InferenceEngineConfig {
         model_id,
         model_path: cli.inference_model_path.clone(),
-        open_weight_bundle: None,
+        open_weight_bundle,
     })
 }
 
