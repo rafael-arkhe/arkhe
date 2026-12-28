@@ -687,7 +687,8 @@ def check_live_arkhe_chain_parity(
         for required_symbol in (
             "archExpressivityDigest",
             "InvalidArchExpressivityDigest",
-            "ModelArchExpressivityDigestBound",
+            "ModelExpressivityBound",
+            "bindModelExpressivity",
             "modelArchExpressivityDigest",
         ):
             if required_symbol not in mr_sol_text:
