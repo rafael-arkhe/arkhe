@@ -75,6 +75,20 @@ class CosmicConsciousnessBridge:
         """Cosmic potential: how much the cosmos amplifies theosis."""
         return self.cosmic_entanglement * 0.3
 
+    def _resolve_mars_mode(self, node_id: int) -> float:
+        """
+        Resolve o modo de um nó de Marte de forma explícita e fail-closed.
+
+        Substratos canônicos da Terra são resolvidos via PolynomialArkhe.Arkhe(n);
+        nós marcianos simulados (self.mars_nodes) são resolvidos deterministicamente;
+        qualquer outro identificador levanta ValueError.
+        """
+        if node_id in self.umf.poly.ids:
+            return float(self.umf.poly.Arkhe(node_id))
+        if node_id in self.mars_nodes:
+            return float(node_id)
+        raise ValueError(f"Substrato ou nó marciano desconhecido: {node_id}")
+
     def transmit_thought(self, thought: dict, destination: str = "mars") -> dict:
         """
         Transmit a thought across the cosmic bridge.
