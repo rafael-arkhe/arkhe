@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 arkhe-recurrency = { path = "../arkhe-recurrency" }
+arkhe-safe-core = { path = "../../../safe-core-monorepo/crates/arkhe-safe-core", features = ["egress"] }
 nalgebra = { version = "0.32", features = ["serde-serialize"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -15,7 +16,7 @@ tracing = "0.1"
 thiserror = "1"
 async-trait = "0.1"
 axum = "0.7"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 subtle = "2"
 
 [dev-dependencies]

@@ -15481,7 +15481,7 @@ Continuando com os crates finais:
 
 ```python
 # 13. ARKHE-LEAN-SPEC-DERIVE (Proc-macro)
-lean_derive_cargo = '''[package]
+lean_derive_cargo = """[package]
 name = "arkhe-lean-spec-derive"
 version.workspace = true
 edition.workspace = true
@@ -15497,9 +15497,9 @@ proc-macro = true
 proc-macro2 = "1.0"
 quote = "1.0"
 syn = { version = "2.0", features = ["full", "derive"] }
-'''
+"""
 
-lean_derive_lib = '''use proc_macro::TokenStream;
+lean_derive_lib = """use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, DeriveInput, Data, Fields, Type, PathArguments};
 
@@ -15615,10 +15615,10 @@ fn rust_type_to_lean(ty: &Type) -> String {
         _ => "Unknown".into(),
     }
 }
-'''
+"""
 
 # 14. ARKHE-LLM-ADAPTER
-llm_cargo = '''[package]
+llm_cargo = """[package]
 name = "arkhe-llm-adapter"
 version.workspace = true
 edition.workspace = true
@@ -15638,9 +15638,9 @@ tokio = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
-'''
+"""
 
-llm_lib = '''pub mod types;
+llm_lib = """pub mod types;
 pub mod adapters;
 pub mod verification;
 
@@ -15650,9 +15650,9 @@ pub use types::{
 };
 pub use adapters::{LlmAdapter, AdapterFactory};
 pub use verification::{LeanBridge, LeanVerificationResult, VerificationStatus};
-'''
+"""
 
-llm_types = '''use serde::{Deserialize, Serialize};
+llm_types = """use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Debug, thiserror::Error)]
@@ -15753,9 +15753,9 @@ pub struct AdapterStats {
     pub tokens_per_second: f32, pub context_tokens: usize,
     pub max_context_tokens: usize, pub temperature: f32,
 }
-'''
+"""
 
-adapters_mod = '''pub mod deepseek;
+adapters_mod = """pub mod deepseek;
 pub mod gemma;
 pub mod leanstral;
 
@@ -15789,9 +15789,9 @@ impl AdapterFactory {
         }
     }
 }
-'''
+"""
 
-deepseek_impl = '''use crate::types::*;
+deepseek_impl = """use crate::types::*;
 use super::LlmAdapter;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -15834,9 +15834,9 @@ impl LlmAdapter for DeepSeekAdapter {
     fn is_ready(&self) -> bool { false }
     fn stats(&self) -> AdapterStats { self.stats.lock().unwrap().clone() }
 }
-'''
+"""
 
-gemma_impl = '''use crate::types::*;
+gemma_impl = """use crate::types::*;
 use super::LlmAdapter;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -15877,9 +15877,9 @@ impl LlmAdapter for Gemma4Adapter {
     fn is_ready(&self) -> bool { false }
     fn stats(&self) -> AdapterStats { self.stats.lock().unwrap().clone() }
 }
-'''
+"""
 
-leanstral_impl = '''use crate::types::*;
+leanstral_impl = """use crate::types::*;
 use super::LlmAdapter;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -15920,9 +15920,9 @@ impl LlmAdapter for LeanstralAdapter {
     fn is_ready(&self) -> bool { false }
     fn stats(&self) -> AdapterStats { self.stats.lock().unwrap().clone() }
 }
-'''
+"""
 
-verification_mod = '''pub mod lean;
+verification_mod = """pub mod lean;
 
 use crate::types::LlmResult;
 
@@ -15984,7 +15984,7 @@ impl LeanBridge {
 impl Default for LeanBridge {
     fn default() -> Self { Self::new() }
 }
-'''
+"""
 ```
 
 Agora os testes de integração, CI/CD e README:
@@ -94477,89 +94477,113 @@ Das 18 "problemas remanescentes" listados, **13 referenciam funções, structs, 
 ```python
 fabricated = []
 
-fabricated.append({
-    "claim_id": "CORR-S1",
-    "alleged_code": "fn verify_signature(_data: &[u8], _sig: &[u8]) -> bool { true }",
-    "reality": "Esta função NÃO EXISTE no código entregue. Não há nenhum verify_signature em bundle.rs, types.rs, ou compliance.rs. O BundleReader verifica hashes BLAKE3 por camada (HashMismatch), mas nunca verifica assinaturas. A análise inventou uma vulnerabilidade em código que não foi escrito.",
-    "verdict": "FABRICADO — não há função para corrigir"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-S1",
+        "alleged_code": "fn verify_signature(_data: &[u8], _sig: &[u8]) -> bool { true }",
+        "reality": "Esta função NÃO EXISTE no código entregue. Não há nenhum verify_signature em bundle.rs, types.rs, ou compliance.rs. O BundleReader verifica hashes BLAKE3 por camada (HashMismatch), mas nunca verifica assinaturas. A análise inventou uma vulnerabilidade em código que não foi escrito.",
+        "verdict": "FABRICADO — não há função para corrigir",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-A1",
-    "alleged_code": "self.spec.add_layer(*hash, ..., data.len() as u64, ...)",
-    "reality": "BundleWriter::finish() NÃO chama self.image_spec.add_layer(). O ImageSpec é passado imutável via new() e apenas serializado com serde_json::to_vec_pretty(). Não há método add_layer em ImageSpec. Não há duplicação.",
-    "verdict": "FABRICADO — a função add_layer não existe em ImageSpec"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-A1",
+        "alleged_code": "self.spec.add_layer(*hash, ..., data.len() as u64, ...)",
+        "reality": "BundleWriter::finish() NÃO chama self.image_spec.add_layer(). O ImageSpec é passado imutável via new() e apenas serializado com serde_json::to_vec_pretty(). Não há método add_layer em ImageSpec. Não há duplicação.",
+        "verdict": "FABRICADO — a função add_layer não existe em ImageSpec",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-A2",
-    "alleged_code": 'LayerType::Custom("unknown".to_string())',
-    "reality": "Não existe enum LayerType em nenhum arquivo entregue. As camadas usam layer_type: String no LayerSpec. Nos testes, os tipos são 'kernel', 'initrd', 'custom' — definidos explicitamente pelo chamador.",
-    "verdict": "FABRICADO — LayerType não existe"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-A2",
+        "alleged_code": 'LayerType::Custom("unknown".to_string())',
+        "reality": "Não existe enum LayerType em nenhum arquivo entregue. As camadas usam layer_type: String no LayerSpec. Nos testes, os tipos são 'kernel', 'initrd', 'custom' — definidos explicitamente pelo chamador.",
+        "verdict": "FABRICADO — LayerType não existe",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-ML1",
-    "alleged_code": "SigningKey::from_bytes(key.try_into()...)?;  MlDsa65::sign(&sk, data, b\"arkhe-hub\")",
-    "reality": "NENHUM código usa o crate ml-dsa. Não há import de ml_dsa em nenhum arquivo. Não há #[cfg(feature = \"pqc\")] para sign/verify. O único PQC é o struct placeholder MlDsa65SigningKey que guarda bytes e metadata.",
-    "verdict": "FABRICADO — ml-dsa nunca é importado"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-ML1",
+        "alleged_code": 'SigningKey::from_bytes(key.try_into()...)?;  MlDsa65::sign(&sk, data, b"arkhe-hub")',
+        "reality": 'NENHUM código usa o crate ml-dsa. Não há import de ml_dsa em nenhum arquivo. Não há #[cfg(feature = "pqc")] para sign/verify. O único PQC é o struct placeholder MlDsa65SigningKey que guarda bytes e metadata.',
+        "verdict": "FABRICADO — ml-dsa nunca é importado",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-ML2",
-    "alleged_code": "VerifyingKey não pode ser criado do nada — precisa da chave pública",
-    "reality": "Não há código de verificação de assinatura. Não há VerifyingKey. Não há trait Verifier.",
-    "verdict": "FABRICADO"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-ML2",
+        "alleged_code": "VerifyingKey não pode ser criado do nada — precisa da chave pública",
+        "reality": "Não há código de verificação de assinatura. Não há VerifyingKey. Não há trait Verifier.",
+        "verdict": "FABRICADO",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-ML3",
-    "alleged_code": 'let sign_key = b"test-secret-key-32-bytes-for-test"',
-    "reality": "Esta linha não existe em nenhum arquivo entregue.",
-    "verdict": "FABRICADO"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-ML3",
+        "alleged_code": 'let sign_key = b"test-secret-key-32-bytes-for-test"',
+        "reality": "Esta linha não existe em nenhum arquivo entregue.",
+        "verdict": "FABRICADO",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-ML4",
-    "alleged_code": "CVE-2026-24850 no ml-dsa",
-    "reality": "Como ml-dsa não é usado, esta CVE é irrelevante para o código entregue. É uma alegação verdadeira sobre o crate, mas falsa como problema DO CÓDIGO.",
-    "verdict": "IRRELEVANTE — crate não é usado"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-ML4",
+        "alleged_code": "CVE-2026-24850 no ml-dsa",
+        "reality": "Como ml-dsa não é usado, esta CVE é irrelevante para o código entregue. É uma alegação verdadeira sobre o crate, mas falsa como problema DO CÓDIGO.",
+        "verdict": "IRRELEVANTE — crate não é usado",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-ML5",
-    "alleged_code": "ml-dsa não declarado no Cargo.toml",
-    "reality": "Verdadeiro, mas trivial — não está porque não é usado. A análise lista como 'Crítico' algo que não é necessário.",
-    "verdict": "VERDADEIRO MAS IRRRELEVANTE"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-ML5",
+        "alleged_code": "ml-dsa não declarado no Cargo.toml",
+        "reality": "Verdadeiro, mas trivial — não está porque não é usado. A análise lista como 'Crítico' algo que não é necessário.",
+        "verdict": "VERDADEIRO MAS IRRRELEVANTE",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-C15/CORR-A4",
-    "alleged_code": "self.data, get_layer_data(), from_file(), mmap",
-    "reality": "Nenhum destes existe. BundleReader<R> é genérico sobre R: Read+Seek. Não há campo self.data. Não há from_file(). Não há mmap. read_layer_data() faz seek absoluto no reader.",
-    "verdict": "FABRICADO — arquitetura descrita não corresponde ao código"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-C15/CORR-A4",
+        "alleged_code": "self.data, get_layer_data(), from_file(), mmap",
+        "reality": "Nenhum destes existe. BundleReader<R> é genérico sobre R: Read+Seek. Não há campo self.data. Não há from_file(). Não há mmap. read_layer_data() faz seek absoluto no reader.",
+        "verdict": "FABRICADO — arquitetura descrita não corresponde ao código",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-D2",
-    "alleged_code": "let temp = tempfile::NamedTempFile::new().unwrap()",
-    "reality": "tempfile não é usado em nenhum teste. Todos os testes usam Vec<u8> + Cursor.",
-    "verdict": "FABRICADO"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-D2",
+        "alleged_code": "let temp = tempfile::NamedTempFile::new().unwrap()",
+        "reality": "tempfile não é usado em nenhum teste. Todos os testes usam Vec<u8> + Cursor.",
+        "verdict": "FABRICADO",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-D3",
-    "alleged_code": "use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt}",
-    "reality": "byteorder não é usado. A serialização usa .to_le_bytes() (método nativo de u32/u64) e write_all(). Não há import de byteorder.",
-    "verdict": "FABRICADO"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-D3",
+        "alleged_code": "use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt}",
+        "reality": "byteorder não é usado. A serialização usa .to_le_bytes() (método nativo de u32/u64) e write_all(). Não há import de byteorder.",
+        "verdict": "FABRICADO",
+    }
+)
 
-fabricated.append({
-    "claim_id": "CORR-D4",
-    "alleged_code": "pub extra: serde_json::Map<String, serde_json::Value>",
-    "reality": "Não há campo 'extra' em nenhum struct. ImageMetadata tem campos nomeados (author, license, tags, etc).",
-    "verdict": "FABRICADO"
-})
+fabricated.append(
+    {
+        "claim_id": "CORR-D4",
+        "alleged_code": "pub extra: serde_json::Map<String, serde_json::Value>",
+        "reality": "Não há campo 'extra' em nenhum struct. ImageMetadata tem campos nomeados (author, license, tags, etc).",
+        "verdict": "FABRICADO",
+    }
+)
 ```
 
 ### 🟡 ERRADOS — Crítica a código antigo, não ao corrigido
@@ -94567,13 +94591,15 @@ fabricated.append({
 ```python
 stale = []
 
-stale.append({
-    "claim_id": "CORR-D1",
-    "allegation": "chrono::serde::ts_seconds espera i64 mas JSON usa string ISO",
-    "reality": "A entrega corrigida REMOVEU #[serde(with = \"chrono::serde::ts_seconds\")] e usa o deserializador padrão do chrono, que aceita ISO 8601. A análise critica a versão ANTERIOR ao fix.",
-    "evidence": "types.rs linha: 'pub created: chrono::DateTime<chrono::Utc>,' — sem attribute serde",
-    "verdict": "ERRADO — já foi corrigido na entrega"
-})
+stale.append(
+    {
+        "claim_id": "CORR-D1",
+        "allegation": "chrono::serde::ts_seconds espera i64 mas JSON usa string ISO",
+        "reality": 'A entrega corrigida REMOVEU #[serde(with = "chrono::serde::ts_seconds")] e usa o deserializador padrão do chrono, que aceita ISO 8601. A análise critica a versão ANTERIOR ao fix.',
+        "evidence": "types.rs linha: 'pub created: chrono::DateTime<chrono::Utc>,' — sem attribute serde",
+        "verdict": "ERRADO — já foi corrigido na entrega",
+    }
+)
 ```
 
 ### 🟢 VÁLIDOS — Problemas reais que a análise identificou corretamente
@@ -94581,23 +94607,29 @@ stale.append({
 ```python
 valid = []
 
-valid.append({
-    "claim_id": "Score 'Compilabilidade 55/100'",
-    "note": "Dado que Blake3Hash é externo (arkhe-hashtree), a compilabilidade depende desse crate. Sem ele, não compila. Mas os erros de sintaxe internos foram todos corrigidos. 55 é possivelmente justo se considerar a dependência externa.",
-    "verdict": "SUBJETIVO MAS JUSTIFICÁVEL"
-})
+valid.append(
+    {
+        "claim_id": "Score 'Compilabilidade 55/100'",
+        "note": "Dado que Blake3Hash é externo (arkhe-hashtree), a compilabilidade depende desse crate. Sem ele, não compila. Mas os erros de sintaxe internos foram todos corrigidos. 55 é possivelmente justo se considerar a dependência externa.",
+        "verdict": "SUBJETIVO MAS JUSTIFICÁVEL",
+    }
+)
 
-valid.append({
-    "claim_id": "Score 'Arquitetura 70/100'",
-    "note": "BundleReader genérico sobre R: Read+Seek é bom. Falta: streaming hash, mmap para bundles grandes, assinatura estruturada (não append). 70 é razoável.",
-    "verdict": "JUSTO"
-})
+valid.append(
+    {
+        "claim_id": "Score 'Arquitetura 70/100'",
+        "note": "BundleReader genérico sobre R: Read+Seek é bom. Falta: streaming hash, mmap para bundles grandes, assinatura estruturada (não append). 70 é razoável.",
+        "verdict": "JUSTO",
+    }
+)
 
-valid.append({
-    "claim_id": "Score 'Testes 60/100'",
-    "note": "Testes cobrem happy path e alguns error paths. Faltam: testes de borda (bundle vazio, camada de 0 bytes), fuzzing, testes de integração com arquivos reais. 60 é razoável.",
-    "verdict": "JUSTO"
-})
+valid.append(
+    {
+        "claim_id": "Score 'Testes 60/100'",
+        "note": "Testes cobrem happy path e alguns error paths. Faltam: testes de borda (bundle vazio, camada de 0 bytes), fuzzing, testes de integração com arquivos reais. 60 é razoável.",
+        "verdict": "JUSTO",
+    }
+)
 ```
 
 ---
@@ -94638,42 +94670,42 @@ real_remaining = [
         "severity": "MEDIUM",
         "issue": "Blake3Hash: from_bytes(), from_blake3(), to_hex(), as_bytes(), Clone, PartialEq — todos assumidos mas não verificados contra arkhe-hashtree real",
         "fix": "Verificar API do crate ou definir Blake3Hash localmente como newtype",
-        "effort": "30min"
+        "effort": "30min",
     },
     {
         "id": "REAL-2",
         "severity": "MEDIUM",
         "issue": "Assinatura é append ao arquivo (SIGNATURE_MARKER + length + bytes) em vez de estar estruturada no formato",
         "fix": "Definir se assinatura fica no ImageSpec (JSON) ou no trailer (binário) e documentar a decisão",
-        "effort": "1h"
+        "effort": "1h",
     },
     {
         "id": "REAL-3",
         "severity": "LOW",
         "issue": "Sem verificação de assinatura PQC (nem placeholder que falhe)",
         "fix": "Adicionar fn verify_bundle_signature(&self, public_key: &[u8]) -> Result<bool, BundleError> que retorne Err(Unsupported) quando sem feature pqc",
-        "effort": "30min"
+        "effort": "30min",
     },
     {
         "id": "REAL-4",
         "severity": "LOW",
         "issue": "base64::decode descontinuada no 0.22.x — já corrigido para Engine::decode mas depende de API estável",
         "fix": "Verificar se a correção compila com base64 0.22.1",
-        "effort": "15min"
+        "effort": "15min",
     },
     {
         "id": "REAL-5",
         "severity": "LOW",
         "issue": "BundleReader carrega spec inteiro em memória (vec![0u8; size])",
         "fix": "Para specs grandes, usar serde_json::from_reader com o stream diretamente",
-        "effort": "30min"
+        "effort": "30min",
     },
     {
         "id": "REAL-6",
         "severity": "LOW",
         "issue": "Testes não cobrem: bundle vazio (0 camadas), camada de 0 bytes, spec com campos faltantes",
         "fix": "Adicionar 3-4 testes de borda",
-        "effort": "45min"
+        "effort": "45min",
     },
 ]
 

@@ -17,6 +17,9 @@ arkhe-ecosystem = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev
 [tool.ruff]
 target-version = "py310"
 line-length = 100
+# orch_m1_m4_recovery_v0617.py é um artefato de auditoria congelado (somente leitura)
+# com SHA-256 verificado byte-a-byte por test_v0617_homologation_supplement_h185_h189.py.
+extend-exclude = ["orch_m1_m4_recovery_v0617.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP"]

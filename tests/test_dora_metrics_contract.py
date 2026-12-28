@@ -1885,11 +1885,11 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
 
     Contrato:
     - O manifesto canônico `tools/scripts/guardrail-hub-manifest.json` declara
-      `min_supported_dora_hub_sha == "aa95bcbe907f760b990cd5e2db96addb2f72449b"`.
+      `min_supported_dora_hub_sha == "5a44df3ee6f841f9f64b13aaa7e39ec54220a652"`.
     - Os 4 satélites alinhados ao corte mínimo passam (`returncode == 0`) e expõem
       `dora_pins_by_repo` (`dict[str, str]`, O(R)) no relatório JSON.
     - Falha fechada (`returncode != 0`) se qualquer satélite:
-      1) apontar para SHA anterior ao corte (`da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49`),
+      1) apontar para SHA anterior ao corte (`aa95bcbe907f760b990cd5e2db96addb2f72449b`),
          mesmo com `--max-lag-commits 100` (categoria `dora-below-min-sha`);
       2) usar tag mutável (`@main`, categoria `non-sha-pin`);
       3) divergir entre `uses@SHA` e `hub_ref` (categoria `hub-ref-mismatch`);
@@ -1899,8 +1899,8 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
     canonical_manifest_path = REPO_ROOT / "tools" / "scripts" / "guardrail-hub-manifest.json"
     canonical_manifest = json.loads(canonical_manifest_path.read_text(encoding="utf-8"))
 
-    expected_min_sha = "aa95bcbe907f760b990cd5e2db96addb2f72449b"
-    stale_dora_sha = "da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49"
+    expected_min_sha = "5a44df3ee6f841f9f64b13aaa7e39ec54220a652"
+    stale_dora_sha = "aa95bcbe907f760b990cd5e2db96addb2f72449b"
 
     assert canonical_manifest.get("min_supported_dora_hub_sha") == expected_min_sha, (
         f"Manifesto canônico deve declarar min_supported_dora_hub_sha igual a {expected_min_sha!r}."

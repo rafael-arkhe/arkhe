@@ -1,7 +1,7 @@
 {
   "hub_repo": "rafael-arkhe/arkhe",
   "max_lag_commits": 0,
-  "min_supported_dora_hub_sha": "aa95bcbe907f760b990cd5e2db96addb2f72449b",
+  "min_supported_dora_hub_sha": "5a44df3ee6f841f9f64b13aaa7e39ec54220a652",
   "workflows": [
     {
       "workflow_path": ".github/workflows/guardrail-audit.yml",
