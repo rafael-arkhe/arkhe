@@ -267,8 +267,8 @@ export function packageWebUiBundle({ webUiDir, outDir, version }) {
 
 const SECRET_FILE_PATTERNS = [
   /^\.env(?:\..+)?$/i,
-  /\.(?:pem|key|pfx|p12|keystore|jks|kdbx|p8)$/i,
-  /^(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|secrets?\..+)$/i,
+  /\.(?:pem|key|pfx|p12|keystore|jks|kdbx|p8|sqlite|sqlite3)$/i,
+  /^(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|accounts\.json|intra\.sqlite|secrets?\..+)$/i,
 ];
 
 function isForbiddenSecretFileName(fileName) {
@@ -494,7 +494,8 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
   );
   for (const dirEntry of dirEntries) {
     const entryPath = path.join(resolvedTargetDir, dirEntry.name);
-    if (dirEntry.isSymbolicLink() || lstatSync(entryPath).isSymbolicLink()) {
+    const entryStat = lstatSync(entryPath);
+    if (dirEntry.isSymbolicLink() || entryStat.isSymbolicLink()) {
       throw new Error(`Symlink não permitido no diretório de release: ${dirEntry.name}`);
     }
     if (isForbiddenSecretFileName(dirEntry.name)) {
@@ -502,7 +503,7 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
         `Arquivo sensível/segredo não permitido no diretório de release: ${dirEntry.name}`,
       );
     }
-    if (!dirEntry.isFile()) {
+    if (!dirEntry.isFile() || !entryStat.isFile()) {
       throw new Error(
         `Entrada inesperada (não é arquivo regular) no diretório de release: ${dirEntry.name}`,
       );
@@ -543,7 +544,7 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
 
   if (seenSumsFiles.size !== expectedByFile.size) {
     throw new Error(
-      `SHA256SUMS cobriu ${seenSumsFiles.size} arquivo(s) único(s), esperado ${expectedByFile.size}.`,
+      `SHA256SUMS não cobre exatamente o conjunto de arquivos esperados (${seenSumsFiles.size}/${expectedByFile.size}).`,
     );
   }
 
