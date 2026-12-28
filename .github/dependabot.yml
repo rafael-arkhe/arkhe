@@ -16,12 +16,9 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      cargo-minor:
+      cargo-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "pip"
     directory: "/"
@@ -29,51 +26,39 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      pip-minor:
+      pip-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "npm"
-    directory: "/arkhe-ui"
+    directories:
+      - "/arkhe-ui"
+      - "/i18n"
+      - "/arkhe-monorepo/bloco_470/onchain"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      npm-arkhe-ui-minor:
+      npm-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
-  - package-ecosystem: "npm"
-    directory: "/i18n"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    groups:
-      npm-i18n-minor:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/.devcontainer"
+      - "/deploy/federation"
+      - "/arkhe-monorepo/bloco_517/tesouror"
+      - "/arkhe-monorepo/litho-verifier"
+      - "/arkhe-monorepo/manifold-8/dashboard"
+      - "/arkhe-monorepo/manifold-8/event-processor"
+      - "/arkhe-monorepo/manifold-8/simulators"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      docker-minor:
+      docker-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "gomod"
     directory: "/arkhe-monorepo/arkhe-lcs"
@@ -81,9 +66,6 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      gomod-minor:
+      gomod-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
