@@ -117,6 +117,8 @@ structure SafetyPlane where
   rateLimitExceeded : ModelId → Bool
   window_action_count : Nat := 0
   max_actions_per_window : Nat := 0
+  window_gas_used : Nat := 0
+  default_window_gas_budget : Nat := 25000000
   admin : Account := ""
   guardianAlpha : Account := ""
   guardianBeta : Account := ""
@@ -233,6 +235,14 @@ def SafetyPlane.evaluateAction
     (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 })
   else
     (true, .APPROVED, sp)
+
+/-- Contabiliza gás consumido por `IChatModel.chat` na janela temporal atual
+    (`SafetyPlane.recordGasConsumption`, `SafetyPlane.sol:L1208-L1217`), em complexidade
+    `O(1)` tempo e `O(1)` espaço. -/
+def SafetyPlane.recordGasConsumption
+    (sp : SafetyPlane)
+    (gasUsed : Nat) : SafetyPlane :=
+  { sp with window_gas_used := sp.window_gas_used + gasUsed }
 
 /-- `permanentSafetyVeto` tem precedência máxima absoluta e sempre retorna `SAFETY_VETO`. -/
 theorem SafetyPlane.permanentSafetyVeto_takes_precedence
@@ -365,6 +375,15 @@ theorem SafetyPlane.evaluateAction_positive_budget_increments
     sp.evaluateAction nowTs proposalHash modelId =
       (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 }) := by
   simp [SafetyPlane.evaluateAction, h_ok, h_pos]
+
+/-- `recordGasConsumption` acumula `gasUsed` em `window_gas_used` preservando `window_action_count`
+    (`SafetyPlane.sol:L1208-L1217`). -/
+theorem SafetyPlane.recordGasConsumption_accumulates_gas
+    (sp : SafetyPlane)
+    (gasUsed : Nat) :
+    (sp.recordGasConsumption gasUsed).window_gas_used = sp.window_gas_used + gasUsed ∧
+    (sp.recordGasConsumption gasUsed).window_action_count = sp.window_action_count := by
+  simp [SafetyPlane.recordGasConsumption]
 
 /-- Invariante fail-closed: `isActionAllowed` autoriza se e somente se o código retornado for `APPROVED`. -/
 theorem SafetyPlane.isActionAllowed_allowed_iff_approved
@@ -963,6 +982,12 @@ example :
     sampleL7Plane.canExecuteCriticalAction .grantConsentScope "warden-1" 2 = true ∧
     CriticalGovernanceAction.grantConsentScope.recoveryActionConstant =
       "RECOVERY_SET_CONSENT_SCOPE" := by
+  decide
+
+-- Testemunha executável: contabilização O(1) de gás em `recordGasConsumption` e orçamento default (`SafetyPlane.sol:L174-L175`)
+example :
+    (sampleHealthyPlane.recordGasConsumption 120000).window_gas_used = 120000 ∧
+    sampleHealthyPlane.default_window_gas_budget = 25000000 := by
   decide
 
 end AgievmSeams

@@ -7,8 +7,8 @@ import {DedicatedDomainAllocation} from "../src/DedicatedDomainAllocation.sol";
 interface Vm {
     function deal(address, uint256) external;
     function prank(address) external;
-    function expectRevert(bytes calldata) external;
     function expectRevert() external;
+    function expectRevert(bytes calldata) external;
 }
 
 contract DDATest {
@@ -22,6 +22,7 @@ contract DDATest {
     address constant STEWARD_A = address(0x5731A);
     address constant STEWARD_B = address(0x5731B);
     address constant RCPT = address(0x4EC1);
+    address constant TREASURY = address(0x7AEA);
 
     function setUp() public {
         pool = new AlloPool(address(this));
@@ -36,14 +37,21 @@ contract DDATest {
         require(c, why);
     }
 
-    /// THE FIX: funding a domain forwards ETH into the pool and reserves it (cannot be swept).
+    /// JIT custody: funding a domain retains ETH in DDA until `allocateToRecipient` forwards it to the pool.
     function testFundForwardsToPool() public {
         dda.fundDomain{value: 40 ether}(DOM_A);
-        _req(address(pool).balance == 40 ether, "funds not forwarded to pool");
-        _req(pool.totalReserved() == 40 ether, "funds not reserved in pool");
-        _req(pool.availableBalance() == 0, "reserved funds leaked into available");
+        _req(address(dda).balance == 40 ether, "funds not held in DDA custody");
+        _req(pool.availableBalance() == 0, "unallocated funds must not sit in pool");
         (uint256 budget, uint256 spent) = dda.budgetOf(DOM_A);
         _req(budget == 40 ether && spent == 0, "budget accounting wrong");
+
+        vm.prank(STEWARD_A);
+        dda.approveRecipient(DOM_A, RCPT);
+        vm.prank(STEWARD_A);
+        dda.allocateToRecipient(DOM_A, RCPT, 15 ether);
+        _req(address(dda).balance == 25 ether, "remaining unspent not retained in DDA");
+        _req(pool.totalAllocated() == 15 ether && pool.totalDistributed() == 15 ether, "JIT forward to pool failed");
+        _req(RCPT.balance == 15 ether, "recipient not paid");
     }
 
     /// Steward allocates within budget; recipient is actually paid.
@@ -68,15 +76,15 @@ contract DDATest {
         dda.allocateToRecipient(DOM_A, RCPT, 41 ether);
     }
 
-    /// KEY: a steward cannot spend another domain's budget, even though the pool
-    /// physically holds both domains' funds.
+    /// KEY: a steward cannot spend another domain's budget, even though DDA holds
+    /// both domains' funds in custody.
     function testBudgetIsolationAcrossDomains() public {
         dda.fundDomain{value: 30 ether}(DOM_A);
-        dda.fundDomain{value: 50 ether}(DOM_B); // pool now holds 80 total
+        dda.fundDomain{value: 50 ether}(DOM_B); // DDA now holds 80 total
         vm.prank(STEWARD_A);
         dda.approveRecipient(DOM_A, RCPT);
 
-        // Steward A can spend its 30, but not a wei more — despite 50 of B's in the pool.
+        // Steward A can spend its 30, but not a wei more — despite 50 of B's in custody.
         vm.prank(STEWARD_A);
         dda.allocateToRecipient(DOM_A, RCPT, 30 ether);
         _req(RCPT.balance == 30 ether, "A should have paid 30");
@@ -103,85 +111,92 @@ contract DDATest {
         dda.allocateToRecipient(DOM_A, RCPT, 10 ether);
     }
 
-    /// Consumer test: AlloPool.sweepAvailable cannot drain a single wei committed to an active domain.
-    function testSweepCannotDrainActiveDomainBudget() public {
-        address treasury = address(0x7EA5);
+    /// Admin can reclaim unspent ETH from a deactivated domain without touching other domains.
+    function testReclaimInactiveDomainReturnsEth() public {
         dda.fundDomain{value: 40 ether}(DOM_A);
-
-        _req(pool.totalReserved() == 40 ether, "totalReserved mismatch");
-        _req(pool.availableBalance() == 0, "committed budget exposed as available");
-
-        vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 1);
-
-        // Unreserved direct deposits remain sweepable without touching DOM_A's 40 ether.
-        pool.deposit{value: 10 ether}();
-        _req(pool.availableBalance() == 10 ether, "unreserved deposit should be available");
-
-        vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 10 ether + 1);
-
-        pool.sweepAvailable(treasury, 10 ether);
-        _req(treasury.balance == 10 ether, "treasury did not receive unreserved ETH");
-        _req(address(pool).balance == 40 ether, "active domain funds drained");
-
-        // Steward A can still allocate and pay its entire 40 ether budget.
-        vm.prank(STEWARD_A);
-        dda.approveRecipient(DOM_A, RCPT);
-        vm.prank(STEWARD_A);
-        dda.allocateToRecipient(DOM_A, RCPT, 40 ether);
-        _req(RCPT.balance == 40 ether, "recipient not paid after sweep");
-        _req(pool.totalReserved() == 0, "totalReserved not consumed on allocate");
-    }
-
-    /// Consumer test: deactivating DOM_A and reclaiming its unspent budget releases exact amount for sweep without touching DOM_B.
-    function testReclaimInactiveDomainReleasesForSweep() public {
-        address treasury = address(0x7EA5);
-        dda.fundDomain{value: 30 ether}(DOM_A);
-        dda.fundDomain{value: 50 ether}(DOM_B);
+        dda.fundDomain{value: 20 ether}(DOM_B);
 
         vm.prank(STEWARD_A);
         dda.approveRecipient(DOM_A, RCPT);
         vm.prank(STEWARD_A);
         dda.allocateToRecipient(DOM_A, RCPT, 10 ether);
 
-        uint256 unspent = 20 ether;
-        dda.setActive(DOM_A, false);
-
-        // Still protected until explicitly reclaimed.
-        vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 1);
+        // Active domain cannot be reclaimed.
+        vm.expectRevert(bytes("domain active"));
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 30 ether);
 
         // Non-admin cannot reclaim.
+        dda.setActive(DOM_A, false);
         vm.prank(STEWARD_A);
         vm.expectRevert();
-        dda.reclaimDomainBudget(DOM_A, unspent);
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 30 ether);
 
-        // Cannot reclaim more than unspent.
-        vm.expectRevert(bytes("insufficient unspent"));
-        dda.reclaimDomainBudget(DOM_A, unspent + 1);
+        // Unknown domain, zero recipient, zero amount, and over-unspent must all revert.
+        vm.expectRevert(bytes("unknown domain"));
+        dda.reclaimDomainBudget(keccak256("unknown"), TREASURY, 1 ether);
 
-        // Admin reclaims exact unspent budget; sweep recovers it without touching DOM_B.
-        dda.reclaimDomainBudget(DOM_A, unspent);
-        _req(pool.totalReserved() == 50 ether, "DOM_B reservation corrupted");
-        _req(pool.availableBalance() == unspent, "reclaimed amount not available");
+        vm.expectRevert(bytes("recipient"));
+        dda.reclaimDomainBudget(DOM_A, address(0), 1 ether);
+
+        vm.expectRevert(bytes("amount"));
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 0);
+
+        vm.expectRevert(bytes("over unspent"));
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 31 ether);
+
+        // Reclaim full unspent 30 ether from DOM_A; DOM_B's 20 ether remains intact.
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 30 ether);
+        _req(TREASURY.balance == 30 ether, "reclaimed ETH not returned");
+        _req(address(dda).balance == 20 ether, "other domain balance disturbed");
+        (uint256 budgetA, uint256 spentA) = dda.budgetOf(DOM_A);
+        _req(budgetA == 10 ether && spentA == 10 ether, "reclaimed budget not reduced");
+
+        // Further reclaim on DOM_A must revert.
+        vm.expectRevert(bytes("over unspent"));
+        dda.reclaimDomainBudget(DOM_A, TREASURY, 1);
+
+        // Steward B can still allocate its full 20 ether.
+        vm.prank(STEWARD_B);
+        dda.approveRecipient(DOM_B, RCPT);
+        vm.prank(STEWARD_B);
+        dda.allocateToRecipient(DOM_B, RCPT, 20 ether);
+        _req(RCPT.balance == 30 ether, "DOM_B allocation failed after DOM_A reclaim");
+        _req(address(dda).balance == 0, "DDA balance should be zero after full spend/reclaim");
+    }
+
+    /// Pool admin sweeping AlloPool cannot touch unallocated domain funds held in DDA custody.
+    function testPoolSweepCannotTouchDomainFunds() public {
+        dda.fundDomain{value: 40 ether}(DOM_A);
+        dda.fundDomain{value: 50 ether}(DOM_B);
+
+        // Pool holds 0 available ETH; sweep must revert.
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(TREASURY, 1 ether);
+
+        // Even with unrelated direct deposits in AlloPool, sweep can only take those 5 ether.
+        pool.deposit{value: 5 ether}();
+        pool.sweepAvailable(TREASURY, 5 ether);
+        _req(TREASURY.balance == 5 ether, "pool direct deposit sweep failed");
 
         vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, unspent + 1);
+        pool.sweepAvailable(TREASURY, 1);
 
-        pool.sweepAvailable(treasury, unspent);
-        _req(treasury.balance == unspent, "treasury did not receive reclaimed ETH");
+        // Both domains retain 100% of their budgets and can allocate JIT via AlloPool.
+        vm.prank(STEWARD_A);
+        dda.approveRecipient(DOM_A, RCPT);
+        vm.prank(STEWARD_A);
+        dda.allocateToRecipient(DOM_A, RCPT, 40 ether);
 
-        // DOM_B remains intact and fully spendable.
         vm.prank(STEWARD_B);
         dda.approveRecipient(DOM_B, RCPT);
         vm.prank(STEWARD_B);
         dda.allocateToRecipient(DOM_B, RCPT, 50 ether);
-        _req(RCPT.balance == 60 ether, "DOM_B payout affected by DOM_A reclaim");
-        _req(pool.totalReserved() == 0, "totalReserved should be 0");
+
+        _req(RCPT.balance == 90 ether, "domain allocations compromised by pool sweep");
+        _req(address(dda).balance == 0, "DDA should have forwarded all domain ETH");
     }
 
-    /// Reallocating unspent budget between domains updates caps without changing pool ETH or totalReserved.
+    /// Reallocating unspent budget between domains updates caps without touching pool ETH.
     function testReallocateDomainBudgetMovesCapWithoutTouchingPool() public {
         dda.fundDomain{value: 30 ether}(DOM_A);
         dda.fundDomain{value: 10 ether}(DOM_B);
@@ -194,9 +209,9 @@ contract DDATest {
 
         // Reallocate 20 ether from inactive DOM_A to active DOM_B.
         dda.reallocateDomainBudget(DOM_A, DOM_B, 20 ether);
-        _req(pool.totalReserved() == 40 ether, "totalReserved changed on reallocation");
+        _req(address(dda).balance == 40 ether, "DDA custody balance changed on reallocation");
         _req(pool.availableBalance() == 0, "availableBalance leaked on reallocation");
-        _req(address(pool).balance == 40 ether, "pool ETH touched on reallocation");
+        _req(address(pool).balance == 0, "pool ETH touched on reallocation");
 
         (uint256 budgetA,) = dda.budgetOf(DOM_A);
         (uint256 budgetB,) = dda.budgetOf(DOM_B);
@@ -207,6 +222,6 @@ contract DDATest {
         vm.prank(STEWARD_B);
         dda.allocateToRecipient(DOM_B, RCPT, 30 ether);
         _req(RCPT.balance == 30 ether, "DOM_B could not spend reallocated budget");
-        _req(pool.totalReserved() == 10 ether, "remaining reservation mismatch");
+        _req(address(dda).balance == 10 ether, "remaining DDA custody mismatch");
     }
 }

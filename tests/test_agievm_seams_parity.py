@@ -1935,17 +1935,50 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     ag_path.write_text(original_ag, encoding="utf-8")
 
     def test_gas_budget_and_chat_oom_invariants_fail_closed_when_removed(self) -> None:
-        """Falha fechado (rc=1) se executeActionWithGasOutcome, teoremas ou testemunhas de maxGas/OOM forem removidos."""
+        """Falha com rc=1 se `recordGasConsumption`, `executeActionWithGasOutcome`, `executeActionWithGasBudget`, teoremas ou testemunhas de `maxGas`/`!chatOk` forem removidos."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            sp_path = seams_dir / "SafetyPlane.lean"
             ag_path = seams_dir / "ActionGate.lean"
+            original_sp = sp_path.read_text(encoding="utf-8")
             original_ag = ag_path.read_text(encoding="utf-8")
 
             ok_proc = _run_parity(manifest, seams_dir, root_module)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
 
-            mutations = (
+            sp_mutations = (
+                ("remove_window_gas_used", "  window_gas_used : Nat := 0\n", "", "window_gas_used"),
+                (
+                    "remove_default_window_gas_budget",
+                    "  default_window_gas_budget : Nat := 25000000\n",
+                    "",
+                    "default_window_gas_budget",
+                ),
+                (
+                    "remove_record_gas_consumption_def",
+                    "def SafetyPlane.recordGasConsumption",
+                    "def SafetyPlane.recordGasConsumptionRemoved",
+                    "recordGasConsumption",
+                ),
+                (
+                    "remove_record_gas_consumption_thm",
+                    "theorem SafetyPlane.recordGasConsumption_accumulates_gas",
+                    "theorem SafetyPlane.recordGasConsumption_accumulates_gas_removed",
+                    "recordGasConsumption_accumulates_gas",
+                ),
+            )
+            for label, target, replacement, expected_err in sp_mutations:
+                with self.subTest(safety_plane_mutation=label):
+                    mutated = original_sp.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_sp)
+                    sp_path.write_text(mutated, encoding="utf-8")
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    sp_path.write_text(original_sp, encoding="utf-8")
+
+            ag_mutations = (
                 (
                     "remove_gas_execution_outcome_struct",
                     "structure GasExecutionOutcome where",
@@ -1983,7 +2016,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "max_gas_unset_blocks_chat_and_restores_nonce",
                 ),
                 (
-                    "remove_chat_oom_theorem",
+                    "remove_chat_oom_consumes_theorem",
                     "theorem chat_oom_consumes_nonce_and_records_gas",
                     "theorem chat_oom_consumes_nonce_and_records_gas_removed",
                     "chat_oom_consumes_nonce_and_records_gas",
@@ -1996,9 +2029,27 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
                     "REJECTED_GAS_LIMIT_EXCEEDED",
                 ),
+                (
+                    "remove_execute_action_with_gas_budget",
+                    "def executeActionWithGasBudget",
+                    "def executeActionWithGasBudgetRemoved",
+                    "executeActionWithGasBudget",
+                ),
+                (
+                    "remove_max_gas_budget_unset_theorem",
+                    "theorem max_gas_budget_unset_blocks_chat_and_restores_nonce",
+                    "theorem max_gas_budget_unset_blocks_chat_and_restores_nonce_removed",
+                    "max_gas_budget_unset_blocks_chat_and_restores_nonce",
+                ),
+                (
+                    "remove_chat_oom_records_theorem",
+                    "theorem chat_oom_records_gas_and_consumes_nonce",
+                    "theorem chat_oom_records_gas_and_consumes_nonce_removed",
+                    "chat_oom_records_gas_and_consumes_nonce",
+                ),
             )
-            for label, target, replacement, expected_err in mutations:
-                with self.subTest(mutation=label):
+            for label, target, replacement, expected_err in ag_mutations:
+                with self.subTest(action_gate_mutation=label):
                     mutated = original_ag.replace(target, replacement, 1)
                     self.assertNotEqual(mutated, original_ag)
                     ag_path.write_text(mutated, encoding="utf-8")
@@ -2007,6 +2058,36 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(expected_err, proc.stderr)
                     ag_path.write_text(original_ag, encoding="utf-8")
+
+            # Remover testemunhas negativas/positivas (`example ... := by decide`) deve falhar com rc=1.
+            gas_witness_marker = "-- Testemunha negativa GAS-BUDGET-1a:"
+            self.assertIn(gas_witness_marker, original_ag)
+            prefix, witnesses_section = original_ag.split(gas_witness_marker, 1)
+            for code in ("REJECTED_MAX_GAS_UNSET", "REJECTED_GAS_LIMIT_EXCEEDED"):
+                with self.subTest(removed_gas_witness=code):
+                    mutated_witnesses = witnesses_section.replace(
+                        f".{code}", ".REJECTED_RATE_LIMIT"
+                    )
+                    self.assertNotEqual(mutated_witnesses, witnesses_section)
+                    ag_path.write_text(
+                        prefix + gas_witness_marker + mutated_witnesses, encoding="utf-8"
+                    )
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(code, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
+            # Injetar `sorry` em um dos novos teoremas de gás deve falhar com rc=1.
+            with_sorry = original_ag.replace(
+                "  simp [h_base, h_unset]",
+                "  sorry",
+                1,
+            )
+            self.assertNotEqual(with_sorry, original_ag)
+            ag_path.write_text(with_sorry, encoding="utf-8")
+            proc_sorry = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(proc_sorry.returncode, 1)
+            self.assertIn("sorry", proc_sorry.stderr)
 
 
 if __name__ == "__main__":

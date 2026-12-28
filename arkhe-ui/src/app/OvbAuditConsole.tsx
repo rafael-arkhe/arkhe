@@ -11,7 +11,6 @@ import {
   TabList,
   TabPanel,
   Tabs,
-  TauBadge,
   useLiveAnnouncer,
 } from '@arkhe/ui';
 import {
@@ -43,7 +42,6 @@ import {
   formatOvbSarif,
   formatReceiptsCsv,
   resolveOvbEpistemicTau,
-  resolveOvbTau,
   shortenReceiptDigest,
 } from './ovb-export';
 import { formatOvbVerdict } from './ovb-verdict';
@@ -323,11 +321,6 @@ export function OvbAuditConsole({
     });
   }, [receipts, receiptSearch, receiptStatusFilter]);
 
-  const ovbTau = useMemo(
-    () => (report ? resolveOvbTau(report, isTampered) : null),
-    [report, isTampered],
-  );
-
   const ovbEpistemicTau = useMemo(
     () => (report ? resolveOvbEpistemicTau(report, isTampered) : null),
     [report, isTampered],
@@ -416,13 +409,6 @@ export function OvbAuditConsole({
                     )}
                     <span>{formattedVerdict.label}</span>
                   </span>
-                  {ovbTau && (
-                    <TauBadge
-                      tau={ovbTau.tau}
-                      degraded={ovbTau.degraded}
-                      data-testid="ovb-tau-badge"
-                    />
-                  )}
                   {ovbEpistemicTau && (
                     <EpistemicTauBadge
                       record={ovbEpistemicTau}

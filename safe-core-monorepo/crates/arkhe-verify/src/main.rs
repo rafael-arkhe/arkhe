@@ -91,7 +91,7 @@ use arkhe_verify::gguf::{
     HEADER_LEN,
 };
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits};
-use arkhe_verify::TrustRoot;
+use arkhe_verify::{TrustRoot, MAX_MANIFEST_FILE_BYTES, MAX_TRUST_ROOT_FILE_BYTES};
 
 mod cli_report;
 
@@ -109,12 +109,6 @@ pub(crate) const EXIT_GATES: u8 = 1;
 
 /// Exit code de sucesso.
 const EXIT_OK: u8 = 0;
-
-/// Tamanho máximo (em bytes) aceito para o arquivo `--trust-root`.
-const MAX_TRUST_ROOT_BYTES: usize = 256 * 1024;
-
-/// Tamanho máximo (em bytes) aceito para o arquivo `--manifest`.
-const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 /// Verificação de um modelo GGUF: executa o pipeline da casca nativa de
 /// `arkhe-verify` sobre um arquivo e reporta cada gate.
@@ -276,7 +270,7 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let trust_root = match &args.trust_root {
         Some(path) => {
             let path_str = path.display().to_string();
-            let json = read_to_string_bounded(path, MAX_TRUST_ROOT_BYTES, "trust root")
+            let json = read_to_string_bounded(path, MAX_TRUST_ROOT_FILE_BYTES, "trust root")
                 .with_context(|| {
                     t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
                 })?;
@@ -295,7 +289,7 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
         Some(path) => {
             let path_str = path.display().to_string();
             Some(
-                read_to_string_bounded(path, MAX_MANIFEST_BYTES, "manifesto").with_context(
+                read_to_string_bounded(path, MAX_MANIFEST_FILE_BYTES, "manifesto").with_context(
                     || t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)]),
                 )?,
             )

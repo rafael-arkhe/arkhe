@@ -78,7 +78,7 @@ impl LorentzTransform {
 
     /// Δt = γ·β·Δx' / c — simultaneity gap.
     pub fn simultaneity_gap(&self, delta_x_prime: f64) -> f64 {
-        self.gamma * self.beta * delta_x_prime / C
+        self.transform_to_rest(0.0, delta_x_prime).0
     }
 
     /// (t', x') → (t, x): t = γ(t' + vx'/c²), x = γ(x' + vt').
@@ -200,14 +200,20 @@ mod tests {
 
     #[test]
     fn simultaneity_gap() {
-        for &beta in &[-0.8, 0.0, 0.5, 0.8, 0.99] {
+        for &beta in &[-0.8_f64, -0.6, 0.0, 0.5, 0.8, 0.99] {
             let lt = LorentzTransform::from_beta(beta).unwrap();
-            for &dx in &[-100.0, 0.0, 1.0, 1_000.0] {
+            for &dx in &[-100.0_f64, 0.0, 1.0, 1_000.0, C] {
                 let got = lt.simultaneity_gap(dx);
-                let expected = lt.transform_to_rest(0.0, dx).0;
+                let expected_transform = lt.transform_to_rest(0.0, dx).0;
                 assert!(
-                    (got - expected).abs() < 1e-18,
-                    "beta={beta}, dx={dx}: simultaneity_gap={got}, expected={expected}"
+                    (got - expected_transform).abs() < 1e-18,
+                    "beta={beta}, dx={dx}: simultaneity_gap={got}, expected_transform={expected_transform}"
+                );
+                let expected_formula = lt.gamma * lt.beta * dx / C;
+                let tol = expected_formula.abs() * 1e-12 + 1e-15;
+                assert!(
+                    (got - expected_formula).abs() <= tol,
+                    "beta={beta}, dx={dx}: expected {expected_formula}, got {got}"
                 );
             }
         }

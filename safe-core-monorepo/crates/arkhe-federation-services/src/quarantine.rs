@@ -2,14 +2,14 @@
 
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
-    validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
+    validate_request_peer_identity, verify_correlated_audit_record,
+    verify_quarantine_order_any_trusted, AcalEpistemicAttestation, CoherenceReport,
     CorrelatedAuditRecord, CrossValidationAttestation, FederationQuarantineService,
     NetworkQuarantineOrder, OodHoldState, QuarantineAck, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -29,31 +29,6 @@ pub const AUDIT_SINK_OVERLOADED_CODE: &str = "AUDIT_SINK_OVERLOADED";
 pub const ARKHE_QUARANTINE_STATE_PATH: &str = "ARKHE_QUARANTINE_STATE_PATH";
 
 const QUARANTINE_STATE_SCHEMA_VERSION: u32 = 1;
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PersistedWorkloadIdentityBinding {
-    workload_id: String,
-    binary_sha256_hex: String,
-    trusted_base_manifest_digest_hex: String,
-    compiler_version: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PersistedCrossValidationAttestation {
-    protocol_version: String,
-    hub_id: String,
-    region_id: String,
-    subject_digest_hex: String,
-    approved: bool,
-    verdict_code: i32,
-    attested_at_unix: i64,
-    canonical_digest_hex: String,
-    signer_public_key_hex: String,
-    signature_hex: String,
-    workload_identity: Option<PersistedWorkloadIdentityBinding>,
-}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,28 +61,7 @@ impl PersistedQuarantineOrder {
         let attestations = order
             .attestations
             .iter()
-            .map(|att| PersistedCrossValidationAttestation {
-                protocol_version: att.protocol_version.clone(),
-                hub_id: att.hub_id.clone(),
-                region_id: att.region_id.clone(),
-                subject_digest_hex: hex::encode(&att.subject_digest),
-                approved: att.approved,
-                verdict_code: att.verdict_code,
-                attested_at_unix: att.attested_at_unix,
-                canonical_digest_hex: hex::encode(&att.canonical_digest),
-                signer_public_key_hex: hex::encode(&att.signer_public_key),
-                signature_hex: hex::encode(&att.signature),
-                workload_identity: att.workload_identity.as_ref().map(|w| {
-                    PersistedWorkloadIdentityBinding {
-                        workload_id: w.workload_id.clone(),
-                        binary_sha256_hex: hex::encode(&w.binary_sha256),
-                        trusted_base_manifest_digest_hex: hex::encode(
-                            &w.trusted_base_manifest_digest,
-                        ),
-                        compiler_version: w.compiler_version.clone(),
-                    }
-                }),
-            })
+            .map(PersistedCrossValidationAttestation::from_proto)
             .collect();
 
         Self {
@@ -138,38 +92,9 @@ impl PersistedQuarantineOrder {
         }
 
         let mut attestations = Vec::with_capacity(self.attestations.len());
-        for att in self.attestations {
-            let workload_identity = match att.workload_identity {
-                Some(w) => Some(WorkloadIdentityBinding {
-                    workload_id: w.workload_id,
-                    binary_sha256: decode_hex_field("binary_sha256_hex", &w.binary_sha256_hex)?,
-                    trusted_base_manifest_digest: decode_hex_field(
-                        "trusted_base_manifest_digest_hex",
-                        &w.trusted_base_manifest_digest_hex,
-                    )?,
-                    compiler_version: w.compiler_version,
-                }),
-                None => None,
-            };
-            attestations.push(CrossValidationAttestation {
-                protocol_version: att.protocol_version,
-                hub_id: att.hub_id,
-                region_id: att.region_id,
-                subject_digest: decode_hex_field("subject_digest_hex", &att.subject_digest_hex)?,
-                approved: att.approved,
-                verdict_code: att.verdict_code,
-                attested_at_unix: att.attested_at_unix,
-                canonical_digest: decode_hex_field(
-                    "canonical_digest_hex",
-                    &att.canonical_digest_hex,
-                )?,
-                signer_public_key: decode_hex_field(
-                    "signer_public_key_hex",
-                    &att.signer_public_key_hex,
-                )?,
-                signature: decode_hex_field("signature_hex", &att.signature_hex)?,
-                workload_identity,
-            });
+        for (att_idx, att) in self.attestations.iter().enumerate() {
+            let att_ctx = format!("persisted quarantine state.attestations[{att_idx}]");
+            attestations.push(att.to_proto(&att_ctx)?);
         }
 
         Ok(NetworkQuarantineOrder {
@@ -398,6 +323,369 @@ impl AuditWriterQueueConfig {
     }
 }
 
+/// Serialização JSON canônica e fechada de [`AcalEpistemicAttestation`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedAcalEpistemicAttestation {
+    /// Rótulo epistêmico τ da atestação ACAL.
+    pub tau_label: String,
+    /// Identificador de proveniência da avaliação epistêmica.
+    pub provenance: String,
+    /// Indica se o protocolo de integridade por ablação foi satisfeito.
+    pub ablation_integrity_ok: bool,
+    /// Erro de calibração escalado por 1e6.
+    pub calibration_error_e6: u64,
+    /// Digest criptográfico da atestação ACAL codificado em hexadecimal.
+    #[serde(default)]
+    pub attestation_digest_hex: String,
+}
+
+/// Serialização JSON canônica e fechada de [`WorkloadIdentityBinding`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedWorkloadIdentityBinding {
+    /// Identificador lógico do workload atestado.
+    pub workload_id: String,
+    /// Digest SHA-256 do binário codificado em hexadecimal.
+    pub binary_sha256_hex: String,
+    /// Digest do manifesto de base confiável codificado em hexadecimal.
+    pub trusted_base_manifest_digest_hex: String,
+    /// Versão do compilador usada na compilação do workload.
+    pub compiler_version: String,
+}
+
+impl PersistedWorkloadIdentityBinding {
+    #[must_use]
+    fn from_proto(wi: &WorkloadIdentityBinding) -> Self {
+        Self {
+            workload_id: wi.workload_id.clone(),
+            binary_sha256_hex: hex::encode(&wi.binary_sha256),
+            trusted_base_manifest_digest_hex: hex::encode(&wi.trusted_base_manifest_digest),
+            compiler_version: wi.compiler_version.clone(),
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<WorkloadIdentityBinding, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        Ok(WorkloadIdentityBinding {
+            workload_id: self.workload_id.clone(),
+            binary_sha256: decode_hex("binary_sha256_hex", &self.binary_sha256_hex)?,
+            trusted_base_manifest_digest: decode_hex(
+                "trusted_base_manifest_digest_hex",
+                &self.trusted_base_manifest_digest_hex,
+            )?,
+            compiler_version: self.compiler_version.clone(),
+        })
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`CrossValidationAttestation`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedCrossValidationAttestation {
+    /// Versão do protocolo de federação L10.
+    pub protocol_version: String,
+    /// Identificador do hub signatário da atestação.
+    pub hub_id: String,
+    /// Região operacional do hub signatário.
+    pub region_id: String,
+    /// Digest do sujeito atestado codificado em hexadecimal.
+    pub subject_digest_hex: String,
+    /// Indica se a atestação aprovou o sujeito.
+    pub approved: bool,
+    /// Código numérico de veredicto.
+    pub verdict_code: i32,
+    /// Timestamp Unix da emissão da atestação.
+    pub attested_at_unix: i64,
+    /// Digest canônico BLAKE3 da atestação codificado em hexadecimal.
+    pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário codificada em hexadecimal.
+    pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 codificada em hexadecimal.
+    pub signature_hex: String,
+    /// Vínculo opcional de identidade de workload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload_identity: Option<PersistedWorkloadIdentityBinding>,
+}
+
+impl PersistedCrossValidationAttestation {
+    #[must_use]
+    fn from_proto(att: &CrossValidationAttestation) -> Self {
+        Self {
+            protocol_version: att.protocol_version.clone(),
+            hub_id: att.hub_id.clone(),
+            region_id: att.region_id.clone(),
+            subject_digest_hex: hex::encode(&att.subject_digest),
+            approved: att.approved,
+            verdict_code: att.verdict_code,
+            attested_at_unix: att.attested_at_unix,
+            canonical_digest_hex: hex::encode(&att.canonical_digest),
+            signer_public_key_hex: hex::encode(&att.signer_public_key),
+            signature_hex: hex::encode(&att.signature),
+            workload_identity: att
+                .workload_identity
+                .as_ref()
+                .map(PersistedWorkloadIdentityBinding::from_proto),
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<CrossValidationAttestation, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let workload_identity = match self.workload_identity.as_ref() {
+            Some(wi) => Some(wi.to_proto(&format!("{ctx}.workload_identity"))?),
+            None => None,
+        };
+        Ok(CrossValidationAttestation {
+            protocol_version: self.protocol_version.clone(),
+            hub_id: self.hub_id.clone(),
+            region_id: self.region_id.clone(),
+            subject_digest: decode_hex("subject_digest_hex", &self.subject_digest_hex)?,
+            approved: self.approved,
+            verdict_code: self.verdict_code,
+            attested_at_unix: self.attested_at_unix,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            workload_identity,
+        })
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`NetworkQuarantineOrder`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedNetworkQuarantineOrder {
+    /// Versão do protocolo de federação L10.
+    pub protocol_version: String,
+    /// Identificador único da ordem de quarentena.
+    pub order_id: String,
+    /// Identificador do hub emissor da ordem.
+    pub issuer_hub_id: String,
+    /// Região operacional da ordem.
+    pub region_id: String,
+    /// Motivo normativo da quarentena.
+    pub reason: String,
+    /// Pontuação de coerência escalada por 1e6.
+    pub coherence_score_e6: u64,
+    /// Limiar de coerência escalado por 1e6.
+    pub threshold_e6: u64,
+    /// Timestamp Unix de emissão da ordem.
+    pub issued_at_unix: i64,
+    /// Timestamp Unix de expiração da ordem.
+    pub expires_at_unix: i64,
+    /// Atestações de validação cruzada anexadas à ordem.
+    pub attestations: Vec<PersistedCrossValidationAttestation>,
+    /// Digest canônico BLAKE3 da ordem codificado em hexadecimal.
+    pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário codificada em hexadecimal.
+    pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 codificada em hexadecimal.
+    pub signature_hex: String,
+    /// Estado de contenção OOD associado à ordem.
+    pub ood_hold_state: i32,
+}
+
+impl PersistedNetworkQuarantineOrder {
+    #[must_use]
+    fn from_proto(order: &NetworkQuarantineOrder) -> Self {
+        Self {
+            protocol_version: order.protocol_version.clone(),
+            order_id: order.order_id.clone(),
+            issuer_hub_id: order.issuer_hub_id.clone(),
+            region_id: order.region_id.clone(),
+            reason: order.reason.clone(),
+            coherence_score_e6: order.coherence_score_e6,
+            threshold_e6: order.threshold_e6,
+            issued_at_unix: order.issued_at_unix,
+            expires_at_unix: order.expires_at_unix,
+            attestations: order
+                .attestations
+                .iter()
+                .map(PersistedCrossValidationAttestation::from_proto)
+                .collect(),
+            canonical_digest_hex: hex::encode(&order.canonical_digest),
+            signer_public_key_hex: hex::encode(&order.signer_public_key),
+            signature_hex: hex::encode(&order.signature),
+            ood_hold_state: order.ood_hold_state,
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<NetworkQuarantineOrder, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let mut attestations = Vec::with_capacity(self.attestations.len());
+        for (att_idx, att) in self.attestations.iter().enumerate() {
+            let att_ctx = format!("{ctx}.attestations[{att_idx}]");
+            attestations.push(att.to_proto(&att_ctx)?);
+        }
+        Ok(NetworkQuarantineOrder {
+            protocol_version: self.protocol_version.clone(),
+            order_id: self.order_id.clone(),
+            issuer_hub_id: self.issuer_hub_id.clone(),
+            region_id: self.region_id.clone(),
+            reason: self.reason.clone(),
+            coherence_score_e6: self.coherence_score_e6,
+            threshold_e6: self.threshold_e6,
+            issued_at_unix: self.issued_at_unix,
+            expires_at_unix: self.expires_at_unix,
+            attestations,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            ood_hold_state: self.ood_hold_state,
+        })
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`CorrelatedAuditRecord`] para persistência NDJSON append-only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedCorrelatedAuditLine {
+    /// Versão do protocolo de federação L10.
+    pub protocol_version: String,
+    /// Identificador único da instância emissora do registro.
+    pub instance_id: String,
+    /// Região operacional da instância emissora.
+    pub region_id: String,
+    /// Identificador de correlação (trace) entre serviços.
+    pub correlation_id: String,
+    /// Relógio lógico estritamente monotônico da instância.
+    pub logical_clock: u64,
+    /// Componente de origem que produziu o evento.
+    pub source_component: String,
+    /// Estágio ou tipo do evento auditado.
+    pub stage: String,
+    /// Digest do sujeito/intenção codificado em hexadecimal.
+    pub intent_digest_hex: String,
+    /// Código de erro fail-closed, vazio quando nominal.
+    pub error_code: String,
+    /// Digest BLAKE3 do payload de detalhes codificado em hexadecimal.
+    pub payload_digest_hex: String,
+    /// Digest BLAKE3 do registro anterior da mesma instância em hexadecimal.
+    pub prev_hash_hex: String,
+    /// Digest canônico BLAKE3 deste registro em hexadecimal.
+    pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário em hexadecimal.
+    pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 sobre o digest canônico em hexadecimal.
+    pub signature_hex: String,
+    /// Atestação epistêmica ACAL opcional vinculada ao registro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acal_attestation: Option<PersistedAcalEpistemicAttestation>,
+    /// Ordem de quarentena L10 assinada opcional anexada ao evento `quarantine_applied`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantine_order: Option<PersistedNetworkQuarantineOrder>,
+}
+
+impl PersistedCorrelatedAuditLine {
+    /// Converte um [`CorrelatedAuditRecord`] para a representação fechada de persistência NDJSON.
+    #[must_use]
+    pub fn from_proto(record: &CorrelatedAuditRecord) -> Self {
+        Self::from_proto_with_order(record, None)
+    }
+
+    /// Converte um [`CorrelatedAuditRecord`] e uma [`NetworkQuarantineOrder`] opcional para a
+    /// representação fechada de persistência NDJSON.
+    #[must_use]
+    pub fn from_proto_with_order(
+        record: &CorrelatedAuditRecord,
+        quarantine_order: Option<&NetworkQuarantineOrder>,
+    ) -> Self {
+        Self {
+            protocol_version: record.protocol_version.clone(),
+            instance_id: record.instance_id.clone(),
+            region_id: record.region_id.clone(),
+            correlation_id: record.correlation_id.clone(),
+            logical_clock: record.logical_clock,
+            source_component: record.source_component.clone(),
+            stage: record.stage.clone(),
+            intent_digest_hex: hex::encode(&record.intent_digest),
+            error_code: record.error_code.clone(),
+            payload_digest_hex: hex::encode(&record.payload_digest),
+            prev_hash_hex: hex::encode(&record.prev_hash),
+            canonical_digest_hex: hex::encode(&record.canonical_digest),
+            signer_public_key_hex: hex::encode(&record.signer_public_key),
+            signature_hex: hex::encode(&record.signature),
+            acal_attestation: record.acal_attestation.as_ref().map(|att| {
+                PersistedAcalEpistemicAttestation {
+                    tau_label: att.tau_label.clone(),
+                    provenance: att.provenance.clone(),
+                    ablation_integrity_ok: att.ablation_integrity_ok,
+                    calibration_error_e6: att.calibration_error_e6,
+                    attestation_digest_hex: hex::encode(&att.attestation_digest),
+                }
+            }),
+            quarantine_order: quarantine_order.map(PersistedNetworkQuarantineOrder::from_proto),
+        }
+    }
+
+    /// Converte a representação fechada persistida de volta para [`CorrelatedAuditRecord`],
+    /// falhando fechado em caso de campo hexadecimal inválido e preservando `acal_attestation`.
+    pub fn to_proto(&self, line_num: usize) -> Result<CorrelatedAuditRecord, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value).map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: invalid hex field '{field}' in audit log line {line_num}: {e}"
+                )
+            })
+        };
+        let acal_attestation = match self.acal_attestation.as_ref() {
+            Some(att) => Some(AcalEpistemicAttestation {
+                tau_label: att.tau_label.clone(),
+                provenance: att.provenance.clone(),
+                ablation_integrity_ok: att.ablation_integrity_ok,
+                calibration_error_e6: att.calibration_error_e6,
+                attestation_digest: decode_hex(
+                    "acal_attestation.attestation_digest_hex",
+                    &att.attestation_digest_hex,
+                )?,
+            }),
+            None => None,
+        };
+        Ok(CorrelatedAuditRecord {
+            protocol_version: self.protocol_version.clone(),
+            instance_id: self.instance_id.clone(),
+            region_id: self.region_id.clone(),
+            correlation_id: self.correlation_id.clone(),
+            logical_clock: self.logical_clock,
+            source_component: self.source_component.clone(),
+            stage: self.stage.clone(),
+            intent_digest: decode_hex("intent_digest_hex", &self.intent_digest_hex)?,
+            error_code: self.error_code.clone(),
+            payload_digest: decode_hex("payload_digest_hex", &self.payload_digest_hex)?,
+            prev_hash: decode_hex("prev_hash_hex", &self.prev_hash_hex)?,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            acal_attestation,
+        })
+    }
+
+    /// Converte a representação fechada persistida em [`CorrelatedAuditLogEntry`],
+    /// preservando tanto `acal_attestation` quanto `quarantine_order` quando presentes.
+    pub fn to_entry(&self, line_num: usize) -> Result<CorrelatedAuditLogEntry, String> {
+        let record = self.to_proto(line_num)?;
+        let quarantine_order = match self.quarantine_order.as_ref() {
+            Some(order) => {
+                Some(order.to_proto(&format!("audit log line {line_num}.quarantine_order"))?)
+            }
+            None => None,
+        };
+        Ok(CorrelatedAuditLogEntry {
+            record,
+            quarantine_order,
+        })
+    }
+}
+
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
 #[derive(Debug)]
 pub struct NdjsonCorrelatedAuditWriter {
@@ -441,6 +729,41 @@ impl NdjsonCorrelatedAuditWriter {
                 })?;
             }
         }
+        let entries = read_correlated_audit_entries(&path)?;
+        let expected_key = signing_key.verifying_key();
+        let mut sequence = 0u64;
+        let mut prev_hash = [0u8; 32];
+        for (idx, entry) in entries.iter().enumerate() {
+            let rec = &entry.record;
+            if rec.instance_id == hub_id {
+                let digest = verify_correlated_audit_record(rec, &expected_key).map_err(|e| {
+                    format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' failed cryptographic verification: {e}",
+                        idx + 1,
+                        hub_id
+                    )
+                })?;
+                if rec.logical_clock <= sequence {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has non-monotonic logical_clock {} (previous {})",
+                        idx + 1,
+                        hub_id,
+                        rec.logical_clock,
+                        sequence
+                    ));
+                }
+                if rec.prev_hash.as_slice() != prev_hash.as_slice() {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has broken BLAKE3 prev_hash chain",
+                        idx + 1,
+                        hub_id
+                    ));
+                }
+                sequence = rec.logical_clock;
+                prev_hash = digest;
+            }
+        }
+
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -452,18 +775,6 @@ impl NdjsonCorrelatedAuditWriter {
                 )
             })?;
 
-        let entries = read_correlated_audit_entries(&path)?;
-        let mut sequence = 0u64;
-        let mut prev_hash = vec![0u8; 32];
-        for entry in &entries {
-            if entry.record.instance_id == hub_id {
-                sequence = sequence.max(entry.record.logical_clock);
-                if entry.record.canonical_digest.len() == 32 {
-                    prev_hash = entry.record.canonical_digest.clone();
-                }
-            }
-        }
-
         let writer = Self {
             path,
             file,
@@ -471,7 +782,7 @@ impl NdjsonCorrelatedAuditWriter {
             region_id,
             signing_key,
             sequence,
-            prev_hash,
+            prev_hash: prev_hash.to_vec(),
             #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             test_sync_delay: None,
         };
@@ -535,30 +846,7 @@ impl NdjsonCorrelatedAuditWriter {
         };
         let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
 
-        let mut line = json!({
-            "protocol_version": record.protocol_version,
-            "instance_id": record.instance_id,
-            "region_id": record.region_id,
-            "correlation_id": record.correlation_id,
-            "logical_clock": record.logical_clock,
-            "source_component": record.source_component,
-            "stage": record.stage,
-            "intent_digest_hex": hex::encode(&record.intent_digest),
-            "error_code": record.error_code,
-            "payload_digest_hex": hex::encode(&record.payload_digest),
-            "prev_hash_hex": hex::encode(&record.prev_hash),
-            "canonical_digest_hex": hex::encode(&record.canonical_digest),
-            "signer_public_key_hex": hex::encode(&record.signer_public_key),
-            "signature_hex": hex::encode(&record.signature),
-        });
-        if let Some(order) = quarantine_order {
-            if let Some(obj) = line.as_object_mut() {
-                obj.insert(
-                    "quarantine_order".to_string(),
-                    serialize_quarantine_order_json(order),
-                );
-            }
-        }
+        let line = PersistedCorrelatedAuditLine::from_proto_with_order(&record, quarantine_order);
         let mut serialized = serde_json::to_string(&line)
             .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
         serialized.push('\n');
@@ -602,147 +890,8 @@ pub struct CorrelatedAuditLogEntry {
     pub quarantine_order: Option<NetworkQuarantineOrder>,
 }
 
-fn json_get_str(val: &Value, key: &str, ctx: &str) -> Result<String, String> {
-    val.get(key)
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("FAIL_CLOSED: missing string field '{key}' in {ctx}"))
-}
-
-fn json_get_hex(val: &Value, key: &str, ctx: &str) -> Result<Vec<u8>, String> {
-    let s = json_get_str(val, key, ctx)?;
-    hex::decode(&s).map_err(|e| format!("FAIL_CLOSED: invalid hex field '{key}' in {ctx}: {e}"))
-}
-
-fn json_get_u64(val: &Value, key: &str, ctx: &str) -> Result<u64, String> {
-    val.get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| format!("FAIL_CLOSED: missing u64 field '{key}' in {ctx}"))
-}
-
-fn json_get_i64(val: &Value, key: &str, ctx: &str) -> Result<i64, String> {
-    val.get(key)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| format!("FAIL_CLOSED: missing i64 field '{key}' in {ctx}"))
-}
-
-fn json_get_i32(val: &Value, key: &str, ctx: &str) -> Result<i32, String> {
-    let raw = json_get_i64(val, key, ctx)?;
-    i32::try_from(raw).map_err(|_| format!("FAIL_CLOSED: out-of-range i32 field '{key}' in {ctx}"))
-}
-
-fn serialize_workload_identity_json(wi: &WorkloadIdentityBinding) -> Value {
-    json!({
-        "workload_id": wi.workload_id,
-        "binary_sha256_hex": hex::encode(&wi.binary_sha256),
-        "trusted_base_manifest_digest_hex": hex::encode(&wi.trusted_base_manifest_digest),
-        "compiler_version": wi.compiler_version,
-    })
-}
-
-fn serialize_attestation_json(att: &CrossValidationAttestation) -> Value {
-    json!({
-        "protocol_version": att.protocol_version,
-        "hub_id": att.hub_id,
-        "region_id": att.region_id,
-        "subject_digest_hex": hex::encode(&att.subject_digest),
-        "approved": att.approved,
-        "verdict_code": att.verdict_code,
-        "attested_at_unix": att.attested_at_unix,
-        "canonical_digest_hex": hex::encode(&att.canonical_digest),
-        "signer_public_key_hex": hex::encode(&att.signer_public_key),
-        "signature_hex": hex::encode(&att.signature),
-        "workload_identity": att.workload_identity.as_ref().map(serialize_workload_identity_json),
-    })
-}
-
-fn serialize_quarantine_order_json(order: &NetworkQuarantineOrder) -> Value {
-    let attestations: Vec<Value> = order
-        .attestations
-        .iter()
-        .map(serialize_attestation_json)
-        .collect();
-    json!({
-        "protocol_version": order.protocol_version,
-        "order_id": order.order_id,
-        "issuer_hub_id": order.issuer_hub_id,
-        "region_id": order.region_id,
-        "reason": order.reason,
-        "coherence_score_e6": order.coherence_score_e6,
-        "threshold_e6": order.threshold_e6,
-        "issued_at_unix": order.issued_at_unix,
-        "expires_at_unix": order.expires_at_unix,
-        "attestations": attestations,
-        "canonical_digest_hex": hex::encode(&order.canonical_digest),
-        "signer_public_key_hex": hex::encode(&order.signer_public_key),
-        "signature_hex": hex::encode(&order.signature),
-        "ood_hold_state": order.ood_hold_state,
-    })
-}
-
-fn parse_workload_identity_json(val: &Value, ctx: &str) -> Result<WorkloadIdentityBinding, String> {
-    Ok(WorkloadIdentityBinding {
-        workload_id: json_get_str(val, "workload_id", ctx)?,
-        binary_sha256: json_get_hex(val, "binary_sha256_hex", ctx)?,
-        trusted_base_manifest_digest: json_get_hex(val, "trusted_base_manifest_digest_hex", ctx)?,
-        compiler_version: json_get_str(val, "compiler_version", ctx)?,
-    })
-}
-
-fn parse_attestation_json(val: &Value, ctx: &str) -> Result<CrossValidationAttestation, String> {
-    let approved = val
-        .get("approved")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| format!("FAIL_CLOSED: missing bool field 'approved' in {ctx}"))?;
-    let workload_identity = match val.get("workload_identity") {
-        None | Some(Value::Null) => None,
-        Some(wi) => Some(parse_workload_identity_json(wi, ctx)?),
-    };
-    Ok(CrossValidationAttestation {
-        protocol_version: json_get_str(val, "protocol_version", ctx)?,
-        hub_id: json_get_str(val, "hub_id", ctx)?,
-        region_id: json_get_str(val, "region_id", ctx)?,
-        subject_digest: json_get_hex(val, "subject_digest_hex", ctx)?,
-        approved,
-        verdict_code: json_get_i32(val, "verdict_code", ctx)?,
-        attested_at_unix: json_get_i64(val, "attested_at_unix", ctx)?,
-        canonical_digest: json_get_hex(val, "canonical_digest_hex", ctx)?,
-        signer_public_key: json_get_hex(val, "signer_public_key_hex", ctx)?,
-        signature: json_get_hex(val, "signature_hex", ctx)?,
-        workload_identity,
-    })
-}
-
-fn parse_quarantine_order_json(val: &Value, ctx: &str) -> Result<NetworkQuarantineOrder, String> {
-    let attestations_val = val
-        .get("attestations")
-        .and_then(Value::as_array)
-        .ok_or_else(|| format!("FAIL_CLOSED: missing array field 'attestations' in {ctx}"))?;
-    let mut attestations = Vec::with_capacity(attestations_val.len());
-    for (att_idx, att_val) in attestations_val.iter().enumerate() {
-        let att_ctx = format!("{ctx}.attestations[{att_idx}]");
-        attestations.push(parse_attestation_json(att_val, &att_ctx)?);
-    }
-    Ok(NetworkQuarantineOrder {
-        protocol_version: json_get_str(val, "protocol_version", ctx)?,
-        order_id: json_get_str(val, "order_id", ctx)?,
-        issuer_hub_id: json_get_str(val, "issuer_hub_id", ctx)?,
-        region_id: json_get_str(val, "region_id", ctx)?,
-        reason: json_get_str(val, "reason", ctx)?,
-        coherence_score_e6: json_get_u64(val, "coherence_score_e6", ctx)?,
-        threshold_e6: json_get_u64(val, "threshold_e6", ctx)?,
-        issued_at_unix: json_get_i64(val, "issued_at_unix", ctx)?,
-        expires_at_unix: json_get_i64(val, "expires_at_unix", ctx)?,
-        attestations,
-        canonical_digest: json_get_hex(val, "canonical_digest_hex", ctx)?,
-        signer_public_key: json_get_hex(val, "signer_public_key_hex", ctx)?,
-        signature: json_get_hex(val, "signature_hex", ctx)?,
-        ood_hold_state: json_get_i32(val, "ood_hold_state", ctx)?,
-    })
-}
-
 /// Lê todas as entradas [`CorrelatedAuditLogEntry`] de um arquivo NDJSON compatível com L10,
-/// preservando o payload assinado de [`NetworkQuarantineOrder`] quando presente.
+/// preservando `acal_attestation` e o payload assinado de [`NetworkQuarantineOrder`] quando presentes.
 pub fn read_correlated_audit_entries(path: &Path) -> Result<Vec<CorrelatedAuditLogEntry>, String> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -759,45 +908,13 @@ pub fn read_correlated_audit_entries(path: &Path) -> Result<Vec<CorrelatedAuditL
         if trimmed.is_empty() {
             continue;
         }
-        let line_no = idx + 1;
-        let ctx = format!("audit log line {line_no}");
-        let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-            format!("FAIL_CLOSED: invalid JSON in correlated audit log line {line_no}: {e}")
+        let parsed: PersistedCorrelatedAuditLine = serde_json::from_str(trimmed).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: invalid JSON in correlated audit log line {}: {e}",
+                idx + 1
+            )
         })?;
-        let logical_clock = val
-            .get("logical_clock")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                format!("FAIL_CLOSED: missing u64 'logical_clock' in audit log line {line_no}")
-            })?;
-        let record = CorrelatedAuditRecord {
-            protocol_version: json_get_str(&val, "protocol_version", &ctx)?,
-            instance_id: json_get_str(&val, "instance_id", &ctx)?,
-            region_id: json_get_str(&val, "region_id", &ctx)?,
-            correlation_id: json_get_str(&val, "correlation_id", &ctx)?,
-            logical_clock,
-            source_component: json_get_str(&val, "source_component", &ctx)?,
-            stage: json_get_str(&val, "stage", &ctx)?,
-            intent_digest: json_get_hex(&val, "intent_digest_hex", &ctx)?,
-            error_code: json_get_str(&val, "error_code", &ctx)?,
-            payload_digest: json_get_hex(&val, "payload_digest_hex", &ctx)?,
-            prev_hash: json_get_hex(&val, "prev_hash_hex", &ctx)?,
-            canonical_digest: json_get_hex(&val, "canonical_digest_hex", &ctx)?,
-            signer_public_key: json_get_hex(&val, "signer_public_key_hex", &ctx)?,
-            signature: json_get_hex(&val, "signature_hex", &ctx)?,
-            acal_attestation: None,
-        };
-        let quarantine_order = match val.get("quarantine_order") {
-            None | Some(Value::Null) => None,
-            Some(order_val) => Some(parse_quarantine_order_json(
-                order_val,
-                &format!("{ctx}.quarantine_order"),
-            )?),
-        };
-        entries.push(CorrelatedAuditLogEntry {
-            record,
-            quarantine_order,
-        });
+        entries.push(parsed.to_entry(idx + 1)?);
     }
     Ok(entries)
 }
@@ -1674,7 +1791,8 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arkhe_federation_proto::{sign_quarantine_order, verify_correlated_audit_record};
+    use arkhe_federation_proto::sign_quarantine_order;
+    use serde_json::{json, Value};
     use std::time::Duration;
 
     #[test]

@@ -1291,6 +1291,9 @@ export const PT_PT: MessageCatalog = {
         },
         attestationFailedShortDescription: 'Falha na verificação da atestação GGUF',
         attestationFailedFallback: 'Atestação GGUF rejeitada.',
+        unattestedShortDescription: 'Modelo GGUF sem atestação criptográfica',
+        unattestedMessage:
+          'Cabeçalho GGUF inspecionado sem atestação criptográfica verificada (τ: REPORTADO; cryptographically_verified=false).',
       },
     },
   },
