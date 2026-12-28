@@ -8,15 +8,23 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Failure modes of a flux-tube spend.
+/// Failure modes of a flux-tube mint or spend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UtxoError {
     /// An input index does not exist.
     UnknownInput,
     /// An input was already spent (double-spend via reconnection).
     AlreadySpent,
-    /// Sum of input flux differs from the sum of output flux.
-    FluxMismatch,
+    /// The same input index appeared more than once in a single spend.
+    DuplicateInput,
+    /// A spend was attempted without any input tubes.
+    EmptyInputs,
+    /// An output list was empty or carried a zero amount/flux tube.
+    ZeroOutput,
+    /// Integer addition overflowed `u128` bounds.
+    ArithmeticOverflow,
+    /// Sum of input amount or flux differs from the sum of output amount or flux.
+    ConservationMismatch,
 }
 
 impl std::fmt::Display for UtxoError {
@@ -25,8 +33,78 @@ impl std::fmt::Display for UtxoError {
     }
 }
 
+impl std::error::Error for UtxoError {}
+
+/// Ledger amount in fixed-point atomic integer units.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub struct AmountUnits(pub u128);
+
+impl AmountUnits {
+    /// Zero atomic units.
+    pub const ZERO: Self = Self(0);
+
+    /// Return the underlying integer value.
+    pub const fn get(self) -> u128 {
+        self.0
+    }
+
+    /// Whether the amount is zero.
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Checked addition returning `None` on `u128` overflow.
+    pub const fn checked_add(self, rhs: Self) -> Option<Self> {
+        match self.0.checked_add(rhs.0) {
+            Some(sum) => Some(Self(sum)),
+            None => None,
+        }
+    }
+
+    /// Canonical little-endian byte encoding for transaction preimages.
+    pub const fn to_le_bytes(self) -> [u8; 16] {
+        self.0.to_le_bytes()
+    }
+}
+
+/// Topological flux `Φ` in fixed-point micro-flux integer units.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub struct FluxUnits(pub u128);
+
+impl FluxUnits {
+    /// Zero micro-flux units.
+    pub const ZERO: Self = Self(0);
+
+    /// Return the underlying integer value.
+    pub const fn get(self) -> u128 {
+        self.0
+    }
+
+    /// Whether the flux is zero.
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Checked addition returning `None` on `u128` overflow.
+    pub const fn checked_add(self, rhs: Self) -> Option<Self> {
+        match self.0.checked_add(rhs.0) {
+            Some(sum) => Some(Self(sum)),
+            None => None,
+        }
+    }
+
+    /// Canonical little-endian byte encoding for transaction preimages.
+    pub const fn to_le_bytes(self) -> [u8; 16] {
+        self.0.to_le_bytes()
+    }
+}
+
 /// A single unspent flux tube.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Utxo {
     /// Transaction id of the producing spend.
     pub txid: [u8; 32],
@@ -34,17 +112,17 @@ pub struct Utxo {
     pub out_index: u32,
     /// Block height it was created.
     pub height: u64,
-    /// The ledger amount.
-    pub amount: f64,
-    /// The topological flux Φ carried by the tube.
-    pub flux: f64,
+    /// The ledger amount in fixed-point atomic units.
+    pub amount: AmountUnits,
+    /// The topological flux Φ carried by the tube in fixed-point micro-flux units.
+    pub flux: FluxUnits,
     /// Whether the tube has been reconnected (spent).
     pub spent: bool,
 }
 
 impl Utxo {
     fn is_spendable(&self) -> bool {
-        !self.spent && self.amount.is_finite() && self.flux.is_finite()
+        !self.spent
     }
 }
 
@@ -67,79 +145,34 @@ impl FluxLedger {
     }
 
     /// Create a brand-new output (e.g. a genesis/coinbase flux tube).
-    pub fn mint(&mut self, txid: [u8; 32], out_index: u32, amount: f64, flux: f64, height: u64) {
-        self.utxos.push(Utxo {
-            txid,
-            out_index,
-            height,
-            amount,
-            flux,
-            spent: false,
-        });
+    pub fn mint(
+        &mut self,
+        txid: [u8; 32],
+        out_index: u32,
+        amount: AmountUnits,
+        flux: FluxUnits,
+        height: u64,
+    ) -> Result<(), UtxoError> {
+        let _ = (txid, out_index, amount, flux, height);
+        unimplemented!("implemented in Commit 2")
     }
 
-    /// Spend a set of input tubes into new outputs, verifying flux conservation.
+    /// Spend a set of input tubes into new outputs, verifying exact amount and
+    /// flux conservation with checked integer arithmetic.
     ///
-    /// `inputs` are indices into [`Self::utxos`]. `outputs` is `(amount, flux)`
-    /// per new tube. The sum of *input flux* must agree with the sum of *output
-    /// flux* within `tolerance` — the reconnection conserves `Φ`.
+    /// `inputs` are unique indices into [`Self::utxos`]. `outputs` is
+    /// `(amount, flux)` per new tube. The exact sums of input amount and input
+    /// flux must match the exact sums of output amount and output flux.
     ///
     /// Returns the new transaction id (`txid`).
     pub fn spend(
         &mut self,
         inputs: &[usize],
-        outputs: &[(f64, f64)],
+        outputs: &[(AmountUnits, FluxUnits)],
         height: u64,
-        tolerance: f64,
     ) -> Result<[u8; 32], UtxoError> {
-        let mut in_flux = 0.0;
-        let mut in_total = 0.0;
-        for &idx in inputs {
-            let u = self.utxos.get(idx).ok_or(UtxoError::UnknownInput)?;
-            if !u.is_spendable() {
-                return Err(UtxoError::AlreadySpent);
-            }
-            in_flux += u.flux;
-            in_total += u.amount;
-        }
-
-        let out_flux: f64 = outputs.iter().map(|(_, f)| f).sum();
-        let out_total: f64 = outputs.iter().map(|(a, _)| a).sum();
-
-        if outputs.is_empty() || (in_flux - out_flux).abs() > tolerance.max(1e-12) {
-            return Err(UtxoError::FluxMismatch);
-        }
-        if (in_total - out_total).abs() > tolerance.max(1e-12) {
-            return Err(UtxoError::FluxMismatch);
-        }
-
-        // Clone the inputs' txids to form a deterministic new txid.
-        let metasci = bincode::serialize(&in_flux).unwrap_or_default();
-        let mut bs = metasci;
-        for &idx in inputs {
-            let u = &self.utxos[idx];
-            bs.extend_from_slice(&u.txid);
-            bs.push(u.out_index as u8);
-        }
-        bs.push(height as u8);
-        let txid = crypto_hash(&bs);
-
-        // Mark inputs spent.
-        for &idx in inputs {
-            self.utxos[idx].spent = true;
-        }
-        // Create outputs.
-        for (i, &(amount, flux)) in outputs.iter().enumerate() {
-            self.utxos.push(Utxo {
-                txid,
-                out_index: i as u32,
-                height,
-                amount,
-                flux,
-                spent: false,
-            });
-        }
-        Ok(txid)
+        let _ = (inputs, outputs, height);
+        unimplemented!("implemented in Commit 2")
     }
 }
 
