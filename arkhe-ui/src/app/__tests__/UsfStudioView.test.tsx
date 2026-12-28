@@ -1982,4 +1982,116 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       cleanupAll();
     }
   }, 20_000);
+
+  it('suporta navegação por teclado no rail (ArrowDown/ArrowUp/ArrowRight/ArrowLeft/Home/End) com wrap circular e foco', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({ onViewChange });
+
+    const workspaceBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-workspace"]',
+    );
+    const depGraphBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-dependency-graph"]',
+    );
+    const execDbgBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-execution-debugger"]',
+    );
+    const lastBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-agi-governance"]',
+    );
+
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    workspaceBtn?.focus();
+
+    // ArrowDown: workspace -> dependency-graph
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // ArrowRight: dependency-graph -> execution-debugger
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(execDbgBtn);
+    expect(execDbgBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('execution-debugger');
+
+    // ArrowLeft: execution-debugger -> dependency-graph
+    act(() => {
+      execDbgBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // Home: volta para workspace
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // ArrowUp no primeiro item faz wrap para o último (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+
+    // ArrowDown no último item faz wrap para o primeiro (workspace)
+    act(() => {
+      lastBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // End: vai direto para o último item (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+  });
+
+  it('opera em modo estritamente controlado quando initialView e onViewChange são fornecidos', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({
+      initialView: 'conformance',
+      onViewChange,
+    });
+
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Em modo controlado, clicar em outra visão dispara onViewChange sem mutar estado interno até o pai atualizar initialView
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-ipc-rpc"]')?.click();
+    });
+    expect(onViewChange).toHaveBeenCalledWith('ipc-rpc');
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+  });
 });
