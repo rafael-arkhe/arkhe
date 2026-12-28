@@ -906,19 +906,29 @@ impl FormalVerificationGrpcService {
             let mut cache = self
                 .prepared_rounds
                 .lock()
-                .unwrap_or_else(|e| e.into_inner());
+                .expect("freshly constructed verifier mutex cannot be poisoned");
             cache.set_max_entries(max_rounds);
         }
         self
     }
 
     /// Retorna o teto máximo `C` configurado para o cache de rodadas preparadas e comitadas.
+    ///
+    /// Retorna `0` (sinalizando indisponibilidade/teto fechado) caso o lock interno esteja envenenado.
     #[must_use]
     pub fn max_prepared_rounds(&self) -> usize {
-        self.prepared_rounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .max_entries()
+        match self.prepared_rounds.lock() {
+            Ok(cache) => cache.max_entries(),
+            Err(_) => {
+                tracing::error!(
+                    event = "verifier.lock_poisoned",
+                    lock = "prepared_rounds",
+                    node_id = %self.node_id,
+                    "FAIL_CLOSED: verifier prepared_rounds lock poisoned"
+                );
+                0
+            }
+        }
     }
 
     /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
@@ -1036,18 +1046,33 @@ impl FormalVerificationGrpcService {
     }
 
     /// Adquire o lock de `prepared_rounds` propagando erro `Status::internal` em caso de envenenamento.
+    #[allow(clippy::result_large_err)]
     fn lock_prepared_rounds(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, PreparedRoundCache>, Status> {
-        Ok(self
-            .prepared_rounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()))
+        self.prepared_rounds.lock().map_err(|_| {
+            tracing::error!(
+                event = "verifier.lock_poisoned",
+                lock = "prepared_rounds",
+                node_id = %self.node_id,
+                "FAIL_CLOSED: verifier prepared_rounds lock poisoned"
+            );
+            Status::internal("FAIL_CLOSED: verifier prepared_rounds lock poisoned")
+        })
     }
 
     /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
+    #[allow(clippy::result_large_err)]
     fn tick_clock(&self, incoming: Option<&LogicalClock>) -> Result<LogicalClock, Status> {
-        let mut guard = self.local_clock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.local_clock.lock().map_err(|_| {
+            tracing::error!(
+                event = "verifier.lock_poisoned",
+                lock = "local_clock",
+                node_id = %self.node_id,
+                "FAIL_CLOSED: verifier local_clock lock poisoned"
+            );
+            Status::internal("FAIL_CLOSED: verifier local_clock lock poisoned")
+        })?;
         let next = advance_logical_clock(Some(&*guard), incoming, &self.node_id);
         *guard = next.clone();
         Ok(next)
