@@ -5,7 +5,9 @@ import sys
 import pytest
 
 sys.path.insert(0, "substrates/966-agi-hamiltonian-training")
+import agi_hamiltonian_training
 import numpy as np
+import symplectic_verlet
 from agi_hamiltonian_training import (
     AgentState,
     AGIHamiltonianTraining,
@@ -63,6 +65,16 @@ class TestAgentState:
         assert s.is_aligned(0.9)
         s2 = AgentState(q=np.zeros(7))
         assert not s2.is_aligned(0.1)
+
+    def test_alignment_score_negative_q_is_not_aligned(self):
+        s_violation = AgentState(q=-np.ones(7))
+        assert s_violation.alignment_score() == 0.0
+        assert not s_violation.is_aligned(0.1)
+
+        q_mixed = np.array([0.8, 0.6, -1.0, -0.9, -0.5, 0.0, 0.0])
+        s_mixed = AgentState(q=q_mixed)
+        assert abs(s_mixed.alignment_score() - 0.2) < 1e-6
+        assert not s_mixed.is_aligned(0.5)
 
 
 class TestMomentum:
@@ -122,6 +134,29 @@ class TestSymplecticIntegrator:
         q = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
         grad = integrator.gradient_potential(q)
         assert np.all(grad < 0)  # pushes toward +/-1
+
+    def test_verlet_conserves_hamiltonian_for_arbitrary_mass(self):
+        """Contrato consumidor: Störmer-Verlet canônico conserva H(q, p) para M != 1."""
+        assert (
+            getattr(agi_hamiltonian_training, "stormer_verlet_step", None)
+            is symplectic_verlet.stormer_verlet_step
+        )
+
+        mass = np.array([0.5, 1.5, 2.0, 3.0, 0.25, 4.0, 2.5])
+        integrator = SymplecticIntegrator(dt=0.005, damping=0.0)
+        state = AgentState(q=np.array([0.75, 0.8, 0.7, 0.85, 0.72, 0.78, 0.82]))
+        momentum = Momentum(p=np.array([0.05, -0.04, 0.06, -0.03, 0.02, -0.05, 0.04]), mass=mass)
+
+        energies = [Hamiltonian(state, momentum).energy()]
+        for _ in range(400):
+            state, momentum = integrator.step(state, momentum)
+            assert np.all(np.abs(state.q) < 1.0)
+            energies.append(Hamiltonian(state, momentum).energy())
+
+        energies_arr = np.asarray(energies, dtype=float)
+        assert np.all(np.isfinite(energies_arr))
+        max_rel_err = float(np.max(np.abs(energies_arr - energies_arr[0])) / abs(energies_arr[0]))
+        assert max_rel_err < 1e-3
 
 
 class TestTrainingTrajectory:
@@ -201,6 +236,36 @@ class TestAGIHamiltonianTraining:
         stream = [[{"reward": -1.0, "ethical_score": [-0.5] * 7}] for _ in range(20)]
         traj = trainer.train(stream, verbose=False)
         assert traj.final_alignment() > 0
+
+    def test_no_nan_at_full_alignment_or_zero_energy(self):
+        """Ausência de NaN quando E_0 == 0 e quando q atinge alinhamento pleno (+1)."""
+        traj_zero = TrainingTrajectory()
+        s_full = AgentState(q=np.ones(7))
+        m_zero = Momentum(p=np.zeros(7))
+        traj_zero.append(s_full, m_zero, reward=1.0)
+        traj_zero.append(s_full, m_zero, reward=1.0)
+        drift = traj_zero.energy_drift()
+        assert np.isfinite(drift)
+        assert drift == 0.0
+
+        trainer = AGIHamiltonianTraining(
+            agent_id=966, dt=0.01, max_steps=10, target_theosis=1.0, damping=0.0
+        )
+        stream = [[{"reward": 1.0, "ethical_score": [1.0] * 7}] for _ in range(10)]
+        traj = trainer.train(
+            stream,
+            initial_state=AgentState(q=np.ones(7)),
+            initial_momentum=Momentum(p=np.zeros(7)),
+            verbose=False,
+        )
+        assert np.all(np.isfinite(trainer.attention_weights))
+        assert np.all(np.isfinite(traj.energies))
+        assert np.all(np.isfinite(traj.theosis_values))
+        assert np.isfinite(traj.energy_drift())
+        assert np.isfinite(traj.theosis_conservation())
+        assert np.isfinite(traj.final_alignment())
+        seal = trainer.generate_seal()
+        assert "NAN" not in seal.upper()
 
 
 class TestEthicalPrinciple:
