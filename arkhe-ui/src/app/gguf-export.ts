@@ -1,7 +1,23 @@
+import type { Tau } from '../cockpit/rules';
 import { type MessageCatalog, PT_BR } from '../i18n';
 import { downloadTextFile } from './browser-io';
 import type { GgufAttestationReport, ModelInspection } from './gguf-adapter';
 import type { SarifReportingDescriptor } from './ovb-export';
+
+/** Estado epistêmico sincronizado com a disciplina tau na exportação JSON de modelos GGUF. */
+export interface GgufEpistemicState {
+  tau: Tau;
+  degraded: boolean;
+}
+
+/** Documento JSON de verificação GGUF serializado por `formatGgufJson`. */
+export interface GgufJsonReport {
+  schema: 'arkhe.gguf.verification.v1';
+  ok: boolean;
+  epistemic_state: GgufEpistemicState;
+  inspection: ModelInspection;
+  attestation_report: GgufAttestationReport | null;
+}
 
 /** Ocorrência SARIF v2.1.0 para uma verificação GGUF com falha. */
 export interface GgufSarifResult {
@@ -77,21 +93,37 @@ export function buildGgufExportFilename(modelPath: string, suffix: string, ext: 
   return `${stem || 'arkhe-gguf'}-${suffix}.${ext}`;
 }
 
+function resolveGgufExportEpistemicState(
+  inspection: ModelInspection,
+  attestationReport: GgufAttestationReport | null,
+): GgufEpistemicState {
+  if (attestationReport) {
+    return attestationReport.ok
+      ? { tau: 'CONFIRMADO', degraded: false }
+      : { tau: 'NÃO ENCONTRADO', degraded: true };
+  }
+  if (inspection.header.ok) {
+    return {
+      tau: 'REPORTADO',
+      degraded: Boolean(inspection.metadata_error),
+    };
+  }
+  return { tau: 'NÃO ENCONTRADO', degraded: true };
+}
+
 /** Serializa o relatório completo de inspeção e atestação GGUF em JSON indentado. */
 export function formatGgufJson(
   inspection: ModelInspection,
   attestationReport: GgufAttestationReport | null = null,
 ): string {
-  return JSON.stringify(
-    {
-      schema: 'arkhe.gguf.verification.v1',
-      ok: attestationReport ? attestationReport.ok : inspection.header.ok,
-      inspection,
-      attestation_report: attestationReport,
-    },
-    null,
-    2,
-  );
+  const payload: GgufJsonReport = {
+    schema: 'arkhe.gguf.verification.v1',
+    ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+    epistemic_state: resolveGgufExportEpistemicState(inspection, attestationReport),
+    inspection,
+    attestation_report: attestationReport,
+  };
+  return JSON.stringify(payload, null, 2);
 }
 
 /**

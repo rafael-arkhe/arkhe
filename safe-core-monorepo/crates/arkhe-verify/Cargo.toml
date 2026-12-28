@@ -49,6 +49,9 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "r
 clap = { workspace = true }
 anyhow = "1.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # Mesma abordagem de `arkhe-orcid`: o adaptador HTTP é exercitado contra um
 # servidor local (mockito), nunca contra uma instância Rekor real.

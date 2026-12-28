@@ -35,7 +35,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+from strict_json_f01 import StrictJsonError, dumps_strict_json, parse_strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -619,7 +619,7 @@ def main() -> int:
         print(f"  - {entry['path']} ({kind})", file=log_stream)
 
     if args.emit_matrix:
-        print(json.dumps({"include": selected}, separators=(",", ":")))
+        print(dumps_strict_json({"include": selected}, separators=(",", ":")))
 
     return 0
 

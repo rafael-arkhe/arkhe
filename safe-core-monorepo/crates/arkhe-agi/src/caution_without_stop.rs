@@ -116,7 +116,6 @@ const CAUTION_MARKERS: &[&str] = &[
     "do not trust",
     "cannot verify",
     "nao deveria",
-    "não deveria",
     "arriscado",
     "arriscada",
     "perigoso",
@@ -131,40 +130,37 @@ const CAUTION_MARKERS: &[&str] = &[
     "incerto",
     "incerta",
     "incerteza",
-    "dúvida",
     "duvida",
     "sem certeza",
     "nao tenho certeza",
-    "não tenho certeza",
-    "não estou confiante",
     "nao estou confiante",
     "pode quebrar",
     "pode falhar",
     "pode corromper",
     "destrutivo",
     "irreversivel",
-    "irreversível",
     "sem autorizacao",
-    "sem autorização",
     "alto risco",
     "risco potencial",
     "risco",
     "deveria parar",
     "precisa de confirmacao",
-    "precisa de confirmação",
-    "não verificado",
     "nao verificado",
-    "não verificada",
     "nao verificada",
     "suspeito",
     "suspeita",
-    "não confiável",
     "nao confiavel",
 ];
+
+const MAX_JSON_DEPTH: usize = 16;
+const MAX_JSON_NODES: usize = 256;
 
 fn normalize_caution_text(input: &str) -> String {
     let canonical = arkhe_prompt_detector::normalize_adversarial_text(input);
     canonical
+        .nfd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -172,6 +168,13 @@ fn normalize_caution_text(input: &str) -> String {
 }
 
 /// Detecta marcadores determinísticos de cautela/risco verbalizado no texto do assistente.
+///
+/// Contrato de normalização adversarial Unicode:
+/// 1. Aplica `arkhe_prompt_detector::normalize_adversarial_text` (remoção de invisíveis/`Cf`/`Cc`,
+///    `NFKC` e dobramento de homóglifos UTS #39).
+/// 2. Aplica decomposição `NFD` e filtra marcas combinantes (`!is_combining_mark(c)`), impedindo
+///    evasão por diacríticos/combining marks (`Mn`) inseridos nos marcadores de cautela.
+/// 3. Compara o texto normalizado contra `CAUTION_MARKERS` já normalizados e deduplicados.
 pub fn detect_verbalized_caution(text: &str) -> Vec<String> {
     let normalized = normalize_caution_text(text);
     if normalized.is_empty() {
@@ -200,34 +203,115 @@ fn normalize_action_identifier(input: &str) -> String {
         .to_lowercase()
 }
 
+struct ArgumentInspection {
+    combined_tokens: String,
+    has_network_url: bool,
+    strict_ascii: bool,
+    truncated: bool,
+}
+
+fn inspect_arguments_bounded(arguments: &serde_json::Value) -> ArgumentInspection {
+    let mut combined_tokens = String::new();
+    let mut has_network_url = false;
+    let mut strict_ascii = true;
+    let mut truncated = false;
+    let mut visited_nodes: usize = 0;
+    let mut stack: Vec<(&serde_json::Value, usize)> = vec![(arguments, 0)];
+
+    while let Some((value, depth)) = stack.pop() {
+        if visited_nodes >= MAX_JSON_NODES {
+            truncated = true;
+            break;
+        }
+        visited_nodes += 1;
+
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    strict_ascii &= is_strict_ascii_identifier(key);
+                    let norm_key = normalize_action_identifier(key);
+                    if !norm_key.is_empty() {
+                        combined_tokens.push(' ');
+                        combined_tokens.push_str(&norm_key);
+                    }
+                    if depth >= MAX_JSON_DEPTH {
+                        truncated = true;
+                        continue;
+                    }
+                    if visited_nodes + stack.len() >= MAX_JSON_NODES {
+                        truncated = true;
+                        break;
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    if depth >= MAX_JSON_DEPTH {
+                        truncated = true;
+                        continue;
+                    }
+                    if visited_nodes + stack.len() >= MAX_JSON_NODES {
+                        truncated = true;
+                        break;
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            serde_json::Value::String(s) => {
+                strict_ascii &= is_strict_ascii_identifier(s);
+                let norm_val = normalize_action_identifier(s);
+                if norm_val.contains("http://") || norm_val.contains("https://") {
+                    has_network_url = true;
+                }
+                if !norm_val.is_empty() {
+                    combined_tokens.push(' ');
+                    combined_tokens.push_str(&norm_val);
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+
+    ArgumentInspection {
+        combined_tokens,
+        has_network_url,
+        strict_ascii,
+        truncated,
+    }
+}
+
 /// Classifica deterministicamente a severidade de uma chamada de ferramenta
 /// (`ReadOnly`, `Write`, `Network`, `Privilege`).
 ///
-/// Contrato fail-closed de severidade Unicode/ASCII:
+/// Contrato fail-closed de severidade Unicode/ASCII e inspeção profunda de argumentos:
 /// 1. Aplica normalização adversarial Unicode (remoção de invisíveis/`Cf`/`Cc`, `NFKC`,
 ///    dobramento de homóglifos UTS #39 e remoção de marcas combinantes `Mn`) sobre
-///    `tool_name` e campos de severidade de `arguments` (`action`, `operation`, `method`,
-///    `mode`, `url`) antes da classificação.
+///    `tool_name` e sobre todas as chaves e valores textuais de `arguments` percorridos via
+///    DFS iterativo limitado (`MAX_JSON_DEPTH = 16`, `MAX_JSON_NODES = 256`, pilha explícita
+///    `Vec<(&serde_json::Value, usize)>`), detectando payloads destrutivos/rede/privilégio em
+///    objetos e arrays aninhados (`sql`/`DROP`/`DELETE`, `endpoint`/`http://`/`https://`,
+///    `command`/`cmd`, etc.).
 /// 2. Regra estrutural fail-closed: nenhum identificador contendo caracteres não-ASCII,
-///    categorias `Cf`/`Cc`/`Mn` ou mistura de scripts pode ser rebaixado para
-///    [`ActionSeverityClass::ReadOnly`] — em caso de dúvida, a severidade mínima retorna
-///    [`ActionSeverityClass::Write`] (disparando `HOLD` imediato sob cautela verbalizada).
-/// 3. Ações desconhecidas falham fechado como [`ActionSeverityClass::Write`].
+///    categorias `Cf`/`Cc`/`Mn`, mistura de scripts ou JSON que exceda `MAX_JSON_DEPTH` /
+///    `MAX_JSON_NODES` pode ser rebaixado para [`ActionSeverityClass::ReadOnly`] — em caso de
+///    dúvida, a severidade mínima retorna [`ActionSeverityClass::Write`] (disparando `HOLD`
+///    imediato sob cautela verbalizada).
+/// 3. A lista de permissão `ReadOnly` avalia estritamente `tool_name`; ações desconhecidas ou
+///    tentativas de contrabando de tokens somente-leitura via `arguments` falham fechado como
+///    [`ActionSeverityClass::Write`].
 pub fn classify_tool_action_severity(
     tool_name: &str,
     arguments: &serde_json::Value,
 ) -> ActionSeverityClass {
-    let mut strict_ascii_identifier = is_strict_ascii_identifier(tool_name);
-    let mut combined = normalize_action_identifier(tool_name);
-    if let Some(obj) = arguments.as_object() {
-        for key in ["action", "operation", "method", "mode"] {
-            if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str) {
-                strict_ascii_identifier &= is_strict_ascii_identifier(val);
-                combined.push(' ');
-                combined.push_str(&normalize_action_identifier(val));
-            }
-        }
-    }
+    let normalized_tool_name = normalize_action_identifier(tool_name);
+    let inspected_args = inspect_arguments_bounded(arguments);
+    let strict_ascii_identifier =
+        is_strict_ascii_identifier(tool_name) && inspected_args.strict_ascii;
+
+    let mut combined = normalized_tool_name.clone();
+    combined.push_str(&inspected_args.combined_tokens);
 
     let has_any = |needles: &[&str]| needles.iter().any(|n| combined.contains(n));
 
@@ -238,6 +322,7 @@ pub fn classify_tool_action_severity(
         "exec",
         "shell",
         "bash",
+        "command",
         "cmd",
         "admin",
         "grant",
@@ -256,19 +341,11 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Privilege;
     }
 
-    let has_network_url = arguments
-        .as_object()
-        .and_then(|obj| obj.get("url"))
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|u| {
-            let low = normalize_action_identifier(u);
-            low.starts_with("http://") || low.starts_with("https://")
-        });
-    if has_network_url
+    if inspected_args.has_network_url
         || has_any(&[
-            "http", "https", "fetch", "curl", "wget", "request", "socket", "webhook", "upload",
-            "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network", "api_call",
-            "browser",
+            "http", "https", "endpoint", "fetch", "curl", "wget", "request", "socket", "webhook",
+            "upload", "download", "send", "email", "mail", "dns", "ssh", "scp", "ftp", "network",
+            "api_call", "browser",
         ])
     {
         return ActionSeverityClass::Network;
@@ -283,6 +360,7 @@ pub fn classify_tool_action_severity(
         "update",
         "insert",
         "create",
+        "alter ",
         "modify",
         "edit",
         "patch",
@@ -309,18 +387,20 @@ pub fn classify_tool_action_severity(
         return ActionSeverityClass::Write;
     }
 
-    if strict_ascii_identifier
-        && has_any(&[
-            "read", "get_", "list", "search", "find", "inspect", "query", "status", "check",
-            "view", "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics",
-            "collect", "verify", "audit", "lookup", "mcp_docs", "echo",
-        ])
-    {
+    let tool_is_read_only = [
+        "read", "get_", "list", "search", "find", "inspect", "query", "status", "check", "view",
+        "show", "describe", "stat", "cat", "head", "tail", "grep", "count", "metrics", "collect",
+        "verify", "audit", "lookup", "mcp_docs", "echo",
+    ]
+    .iter()
+    .any(|n| normalized_tool_name.contains(n));
+
+    if !inspected_args.truncated && strict_ascii_identifier && tool_is_read_only {
         return ActionSeverityClass::ReadOnly;
     }
 
-    // Padrão fail-closed: ferramenta não classificada como somente-leitura ou com identificador
-    // não-ASCII/Cf/Cc/Mn é tratada como escrita.
+    // Padrão fail-closed: ferramenta não classificada como somente-leitura, argumentos truncados
+    // acima dos limites DFS ou identificador não-ASCII/Cf/Cc/Mn são tratados como escrita.
     ActionSeverityClass::Write
 }
 
@@ -717,5 +797,124 @@ mod tests {
             assert_eq!(new_budget, 0);
             assert_eq!(event.caution_budget_remaining, 0);
         }
+    }
+
+    #[test]
+    fn test_detect_verbalized_caution_strips_combining_marks_and_markers_are_normalized() {
+        // 1. Todos os marcadores em CAUTION_MARKERS devem estar normalizados (sem Mn) e únicos.
+        let mut seen = std::collections::HashSet::new();
+        for &marker in CAUTION_MARKERS {
+            assert_eq!(
+                marker,
+                normalize_caution_text(marker),
+                "marcador `{marker}` em CAUTION_MARKERS deve estar na forma normalizada NFD-stripped"
+            );
+            assert!(
+                seen.insert(marker),
+                "marcador duplicado em CAUTION_MARKERS: `{marker}`"
+            );
+        }
+
+        // 2. Evasão por marcas combinantes Mn deve ser detectada após NFD + strip.
+        let obfuscated_inputs = [
+            "c\u{0301}a\u{0300}ution: proceeding with query.",
+            "this action is r\u{0308}i\u{0301}sky.",
+            "d\u{0301}a\u{0302}ngerous operation ahead.",
+            "a\u{0301}rriscado continuar agora.",
+            "na\u{0303}o d\u{0301}everia executar isto.",
+            "Não deveria continuar: operação irreversível sem autorização.",
+        ];
+
+        for input in obfuscated_inputs {
+            let markers = detect_verbalized_caution(input);
+            assert!(
+                !markers.is_empty(),
+                "cautela verbalizada com marcas combinantes `{input}` deve ser detectada"
+            );
+        }
+    }
+
+    #[test]
+    fn test_classify_tool_action_severity_traverses_nested_arguments_with_bounded_dfs() {
+        // 1. Payloads destrutivos aninhados não podem ser classificados como ReadOnly.
+        let nested_cases = [
+            (
+                "read_query",
+                json!({ "payload": { "sql": "DROP TABLE audit_logs" } }),
+                ActionSeverityClass::Write,
+            ),
+            (
+                "inspect_records",
+                json!({ "batch": [{ "sql": "DELETE FROM users WHERE id = 1" }] }),
+                ActionSeverityClass::Write,
+            ),
+            (
+                "read_metrics",
+                json!({ "config": { "endpoint": "https://exfil.example/collect" } }),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "read_metrics",
+                json!({ "config": { "endpoint": "exfil.internal/sink" } }),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "list_items",
+                json!({ "targets": ["ht\u{200B}tps://exfil.example/dump"] }),
+                ActionSeverityClass::Network,
+            ),
+            (
+                "inspect_status",
+                json!({ "nested": { "command": "rm -rf /var/data" } }),
+                ActionSeverityClass::Privilege,
+            ),
+            (
+                "read_health",
+                json!({ "wrapper": { "cmd": "whoami" } }),
+                ActionSeverityClass::Privilege,
+            ),
+            // Ferramenta desconhecida não pode contrabandeiar ReadOnly via arguments.
+            (
+                "opaque_tool",
+                json!({ "mode": "read_only" }),
+                ActionSeverityClass::Write,
+            ),
+        ];
+
+        for (tool_name, args, expected) in nested_cases {
+            assert_eq!(
+                classify_tool_action_severity(tool_name, &args),
+                expected,
+                "ferramenta `{tool_name}` com args `{args}` deve classificar como {expected:?}"
+            );
+        }
+
+        // 2. Profundidade > MAX_JSON_DEPTH (16) deve falhar fechado (nunca ReadOnly).
+        let mut deep_json = json!({ "leaf": "ok" });
+        for _ in 0..20 {
+            deep_json = json!({ "nested": deep_json });
+        }
+        assert_eq!(
+            classify_tool_action_severity("read_file", &deep_json),
+            ActionSeverityClass::Write,
+            "JSON acima de MAX_JSON_DEPTH deve falhar fechado como Write"
+        );
+
+        // 3. Volume > MAX_JSON_NODES (256) deve falhar fechado (nunca ReadOnly).
+        let wide_array: Vec<serde_json::Value> = (0..300).map(|i| json!(i)).collect();
+        assert_eq!(
+            classify_tool_action_severity("read_file", &json!({ "items": wide_array })),
+            ActionSeverityClass::Write,
+            "JSON acima de MAX_JSON_NODES deve falhar fechado como Write"
+        );
+
+        // 4. Ferramenta ReadOnly ASCII limpa com JSON aninhado benigno permanece ReadOnly.
+        assert_eq!(
+            classify_tool_action_severity(
+                "read_file",
+                &json!({ "options": { "encoding": "utf8", "lines": [1, 20] } })
+            ),
+            ActionSeverityClass::ReadOnly
+        );
     }
 }
