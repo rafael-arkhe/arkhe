@@ -15,7 +15,7 @@ legacy-fips204-context-audit = []
 [dependencies]
 arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-65"] }
 arkhe-verify-primitives = { workspace = true, features = ["ml-dsa-65"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [lints]
 workspace = true

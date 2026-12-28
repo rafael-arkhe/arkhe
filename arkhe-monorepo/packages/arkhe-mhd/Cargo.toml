@@ -6,8 +6,8 @@ description = "ARKHE Block 21 Resistive MHD phase-field engine — a pseudo-magn
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-ndarray = "0.15"
-thiserror = "1"
+ndarray = "0.17"
+thiserror = "2"
 rand = "0.8"
 
 [lints]

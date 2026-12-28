@@ -11,12 +11,12 @@ std = []
 
 [dependencies]
 # Payload/anti-splice digest (SHA-256 / double-SHA-256). no_std compatible.
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 # BIP-340 Schnorr signatures over secp256k1 (pure Rust, no C toolchain).
 # BIP-340 x-only public keys double as PoTT NodeID (32 bytes).
-k256 = { version = "0.13", default-features = false, features = ["arithmetic", "schnorr", "std"] }
+k256 = { version = "0.14", default-features = false, features = ["arithmetic", "schnorr", "std"] }
 # Signature traits consumed by k256 (Signer / Verifier / Signature / SignerPrimitive).
-signature = { version = "2", default-features = false }
+signature = { version = "3", default-features = false }
 
 [dev-dependencies]
 
