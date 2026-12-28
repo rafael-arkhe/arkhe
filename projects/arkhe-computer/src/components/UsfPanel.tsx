@@ -4,7 +4,12 @@ import type {
   UsfAcGateId,
   UsfEvidenceVerdict,
 } from "../../lib/contracts";
-import { USF_P7_SNAPSHOT } from "../data/snapshot";
+import {
+  buildUsfUrlSearch,
+  degradeUsfSnapshotToHold,
+  parseUsfUrlFilters,
+  USF_P7_SNAPSHOT,
+} from "../data/snapshot";
 
 const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label: string }> = [
   { value: "ALL", label: "Todos" },
@@ -17,39 +22,136 @@ const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label:
 ];
 
 export function UsfPanel() {
-  const [payload, setPayload] = useState<ArkheUsfResponse>(USF_P7_SNAPSHOT);
-  const [dataSource, setDataSource] = useState<"live" | "canonical-fallback">("canonical-fallback");
-  const [selectedGate, setSelectedGate] = useState<"ALL" | UsfAcGateId>("ALL");
-  const [selectedVerdict, setSelectedVerdict] = useState<"ALL" | UsfEvidenceVerdict>("ALL");
+  const [payload, setPayload] = useState<ArkheUsfResponse>(() =>
+    degradeUsfSnapshotToHold(USF_P7_SNAPSHOT),
+  );
+  const [dataSource, setDataSource] = useState<"live" | "degraded-offline">("degraded-offline");
+  const [loadingLive, setLoadingLive] = useState<boolean>(true);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState<number>(0);
+
+  const [selectedGate, setSelectedGate] = useState<"ALL" | UsfAcGateId>(
+    () => parseUsfUrlFilters(typeof window !== "undefined" ? window.location.search : "").gate,
+  );
+  const [selectedVerdict, setSelectedVerdict] = useState<"ALL" | UsfEvidenceVerdict>(
+    () => parseUsfUrlFilters(typeof window !== "undefined" ? window.location.search : "").status,
+  );
   const [labQuery, setLabQuery] = useState<string>("");
+  const [copyFeedback, setCopyFeedback] = useState<{
+    key: string;
+    kind: "status" | "alert";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const nextSearch = buildUsfUrlSearch(window.location.search, {
+      gate: selectedGate,
+      status: selectedVerdict,
+    });
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+  }, [selectedGate, selectedVerdict]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     let active = true;
+
     async function loadLiveUsf() {
+      setLoadingLive(true);
       try {
-        const response = await fetch("/api/usf", { method: "GET" });
+        const response = await fetch("/api/usf", {
+          method: "GET",
+          signal: controller.signal,
+        });
         const contentType = response.headers.get("content-type") || "";
-        if (!response.ok || !contentType.includes("application/json")) {
-          return;
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} ao consultar GET /api/usf.`);
+        }
+        if (!contentType.includes("application/json")) {
+          throw new Error("Resposta inválida de GET /api/usf (Content-Type não JSON).");
         }
         const json = (await response.json()) as ArkheUsfResponse;
         if (
-          active &&
-          json?.schema === "arkhe.usf.v1" &&
-          json?.telemetry?.schema_version === "usf.telemetry.ac-matrix.v1"
+          json?.schema !== "arkhe.usf.v1" ||
+          json?.telemetry?.schema_version !== "usf.telemetry.ac-matrix.v1"
         ) {
-          setPayload(json);
-          setDataSource("live");
+          throw new Error("Payload de GET /api/usf fora do contrato usf.telemetry.ac-matrix.v1.");
         }
-      } catch {
-        // Mantém fallback canônico fail-closed em modo offline/estático
+        if (!active) return;
+        setPayload(json);
+        setDataSource("live");
+        setLiveError(null);
+      } catch (err) {
+        if (controller.signal.aborted || !active) return;
+        const detail =
+          err instanceof Error && err.message
+            ? err.message
+            : "Falha de rede ao consultar GET /api/usf.";
+        setPayload(degradeUsfSnapshotToHold(USF_P7_SNAPSHOT));
+        setDataSource("degraded-offline");
+        setLiveError(
+          `Telemetria ao vivo indisponível (${detail}) Estado degradado em modo fail-closed para HOLD.`,
+        );
+      } finally {
+        if (active) {
+          setLoadingLive(false);
+        }
       }
     }
+
     void loadLiveUsf();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [reloadToken]);
+
+  function handleRetryLiveUsf() {
+    setReloadToken((n) => n + 1);
+  }
+
+  async function handleCopyDigest(key: string, label: string, fullDigest: string) {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        throw new Error("API de área de transferência indisponível.");
+      }
+      await navigator.clipboard.writeText(fullDigest);
+      setCopyFeedback({
+        key,
+        kind: "status",
+        message: `Digest completo de ${label} copiado para a área de transferência.`,
+      });
+    } catch {
+      setCopyFeedback({
+        key,
+        kind: "alert",
+        message: `Não foi possível copiar o digest completo de ${label}. Verifique as permissões da área de transferência.`,
+      });
+    }
+  }
+
+  function renderDigestCopy(key: string, label: string, fullDigest: string) {
+    const isCopied = copyFeedback?.key === key && copyFeedback.kind === "status";
+    return (
+      <div className="digest-copy-row">
+        <code className="digest-preview" title={fullDigest}>
+          {fullDigest.slice(0, 23)}…
+        </code>
+        <button
+          type="button"
+          className="btn btn-compact"
+          aria-label={`Copiar digest completo de ${label}`}
+          onClick={() => void handleCopyDigest(key, label, fullDigest)}
+        >
+          {isCopied ? "Copiado" : "Copiar"}
+        </button>
+      </div>
+    );
+  }
 
   const visibleGates = payload.telemetry.ac_gates.filter((gate) => {
     if (selectedGate !== "ALL" && gate.ac_id !== selectedGate) return false;
@@ -104,10 +206,45 @@ export function UsfPanel() {
           <span>fases: {payload.phases}</span>
           <span>schema: {payload.telemetry.schema_version}</span>
           <span>
-            origem: {dataSource === "live" ? "GET /api/usf (ao vivo)" : "snapshot canônico local"}
+            origem:{" "}
+            {dataSource === "live"
+              ? "GET /api/usf (ao vivo)"
+              : "snapshot local degradado (HOLD)"}
           </span>
         </div>
       </section>
+
+      {liveError && (
+        <div className="usf-error-banner" role="alert">
+          <div className="card-title-row">
+            <strong>Falha ao consultar GET /api/usf — estado degradado para HOLD</strong>
+            <span className="badge badge-warn">{payload.telemetry.status}</span>
+          </div>
+          <p>{liveError}</p>
+          <div>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingLive}
+              onClick={handleRetryLiveUsf}
+            >
+              {loadingLive ? "Tentando novamente…" : "Tentar novamente"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {copyFeedback && (
+        <p
+          role={copyFeedback.kind === "alert" ? "alert" : "status"}
+          aria-live={copyFeedback.kind === "alert" ? "assertive" : "polite"}
+          className={
+            copyFeedback.kind === "alert" ? "copy-feedback copy-feedback-error" : "copy-feedback"
+          }
+        >
+          {copyFeedback.message}
+        </p>
+      )}
 
       <section className="section" aria-labelledby="usf-summary-heading">
         <div className="section-header">
@@ -148,10 +285,22 @@ export function UsfPanel() {
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Integridade JCS (SHA-256)</p>
-            <p className="kpi-value">{payload.telemetry.status}</p>
-            <p className="kpi-sub" title={payload.telemetry.jcs_sha256}>
-              {payload.telemetry.jcs_sha256.slice(0, 23)}…
+            <p className="kpi-value">
+              <span
+                className={`badge ${
+                  payload.telemetry.status === "VERIFIED" ? "badge-ok" : "badge-warn"
+                }`}
+              >
+                {payload.telemetry.status}
+              </span>
             </p>
+            <div className="kpi-sub">
+              {renderDigestCopy(
+                "jcs",
+                "Integridade JCS (SHA-256)",
+                payload.telemetry.jcs_sha256,
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -254,9 +403,11 @@ export function UsfPanel() {
                         <code>{gate.test_symbol}</code>
                       </div>
                       <div className="meta-row">
-                        <span title={gate.evidence_digest}>
-                          {gate.evidence_digest.slice(0, 23)}…
-                        </span>
+                        {renderDigestCopy(
+                          `gate-${gate.ac_id}`,
+                          `portão ${gate.ac_id}`,
+                          gate.evidence_digest,
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -330,7 +481,11 @@ export function UsfPanel() {
                     <td>
                       <div>{lab.summary_pt_br}</div>
                       <div className="meta-row">
-                        <span title={lab.probe_digest}>{lab.probe_digest.slice(0, 23)}…</span>
+                        {renderDigestCopy(
+                          `lab-${lab.lab_id}`,
+                          `laboratório ${lab.lab_id}`,
+                          lab.probe_digest,
+                        )}
                       </div>
                     </td>
                   </tr>

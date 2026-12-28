@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ArkheGateStatus } from "../../lib/contracts";
+import type { ArkheChainGate, ArkheGateStatus } from "../../lib/contracts";
 import { CHAIN_SPEC, GATE_LABELS, RECENT_MILESTONES } from "../data/snapshot";
 
 const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> = [
@@ -11,13 +11,13 @@ const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> =
   { value: "scaffold", label: "Scaffold" },
 ];
 
-export function VerificationPanel() {
+export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheChainGate[] } = {}) {
   const [gateFilter, setGateFilter] = useState<"all" | ArkheGateStatus>("all");
 
-  const visibleGates =
+  const filteredGates =
     gateFilter === "all"
-      ? CHAIN_SPEC.gates
-      : CHAIN_SPEC.gates.filter((gate) => gate.status === gateFilter);
+      ? gates
+      : gates.filter((gate) => gate.status === gateFilter);
 
   return (
     <section className="section" aria-labelledby="verification-heading">
@@ -86,6 +86,10 @@ export function VerificationPanel() {
         ))}
       </div>
 
+      <p role="status" aria-live="polite" className="section-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
+        Exibindo {filteredGates.length} de {gates.length} gates de release.
+      </p>
+
       <div className="table-wrap" style={{ marginBlockEnd: "1.5rem" }}>
         <table>
           <thead>
@@ -97,30 +101,45 @@ export function VerificationPanel() {
             </tr>
           </thead>
           <tbody>
-            {visibleGates.map((gate) => (
-              <tr key={gate.id}>
-                <td>
-                  <strong>{gate.name}</strong>
-                </td>
-                <td>
-                  <span
-                    className={`badge ${
-                      gate.status === "logged"
-                        ? "badge-ok"
-                        : gate.status === "pending"
-                          ? "badge-warn"
-                          : "badge-info"
-                    }`}
+            {filteredGates.length === 0 ? (
+              <tr role="status">
+                <td colSpan={4}>
+                  Nenhum gate corresponde ao filtro selecionado.{" "}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setGateFilter("all")}
                   >
-                    {GATE_LABELS[gate.status]}
-                  </span>
-                </td>
-                <td>{gate.summary}</td>
-                <td>
-                  <code>{gate.evidenceRef}</code>
+                    Limpar filtro
+                  </button>
                 </td>
               </tr>
-            ))}
+            ) : (
+              filteredGates.map((gate) => (
+                <tr key={gate.id}>
+                  <td>
+                    <strong>{gate.name}</strong>
+                  </td>
+                  <td>
+                    <span
+                      className={`badge ${
+                        gate.status === "logged"
+                          ? "badge-ok"
+                          : gate.status === "pending"
+                            ? "badge-warn"
+                            : "badge-info"
+                      }`}
+                    >
+                      {GATE_LABELS[gate.status]}
+                    </span>
+                  </td>
+                  <td>{gate.summary}</td>
+                  <td>
+                    <code>{gate.evidenceRef}</code>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
