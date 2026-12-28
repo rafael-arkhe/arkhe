@@ -10,17 +10,49 @@
  *  5. Zero pt-PT prohibited terms in pt-BR.json.
  */
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
-const LOCALES_DIR = path.join(
-  REPO_ROOT,
-  "safe-core-monorepo",
-  "crates",
-  "arkhe-l10n",
-  "locales"
-);
+
+function resolveLocalesDir() {
+  if (process.env.ARKHE_L10N_LOCALES_DIR) {
+    return path.resolve(process.env.ARKHE_L10N_LOCALES_DIR);
+  }
+
+  const localPath = path.join(
+    REPO_ROOT,
+    "safe-core-monorepo",
+    "crates",
+    "arkhe-l10n",
+    "locales"
+  );
+  if (fs.existsSync(path.join(localPath, "pt-BR.json"))) {
+    return localPath;
+  }
+
+  const metadataRaw = execFileSync(
+    "cargo",
+    ["metadata", "--format-version", "1"],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+  const metadata = JSON.parse(metadataRaw);
+  const pkg = metadata.packages?.find((p) => p.name === "arkhe-l10n");
+  if (!pkg?.manifest_path) {
+    throw new Error(
+      "Could not locate arkhe-l10n locales directory locally or via `cargo metadata`."
+    );
+  }
+  return path.join(path.dirname(pkg.manifest_path), "locales");
+}
+
+const LOCALES_DIR = resolveLocalesDir();
 const PT_BR_PATH = path.join(LOCALES_DIR, "pt-BR.json");
 const PT_PT_PATH = path.join(LOCALES_DIR, "pt-PT.json");
 const EN_US_PATH = path.join(LOCALES_DIR, "en-US.json");
@@ -46,6 +78,34 @@ const SOURCE_SCAN_DIRS = [
   path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-mcp", "src"),
   path.join(REPO_ROOT, "verification", "arkhe-proof-release", "loader", "src"),
 ];
+
+const CLI_L10N_FALLBACK_PATH = path.join(
+  REPO_ROOT,
+  "safe-core-monorepo",
+  "crates",
+  "arkhe-cli",
+  "src",
+  "cli_l10n.rs"
+);
+
+function loadCliFallbackCatalog(filePath) {
+  const ptBr = {};
+  const ptPt = {};
+  const enUs = {};
+  if (!fs.existsSync(filePath)) {
+    return { ptBr, ptPt, enUs };
+  }
+  const raw = fs.readFileSync(filePath, "utf8");
+  const entryRe =
+    /"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"\s*=>\s*\(\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\)/g;
+  for (const m of raw.matchAll(entryRe)) {
+    const [, key, ptBrLit, ptPtLit, enUsLit] = m;
+    ptBr[key] = JSON.parse(ptBrLit);
+    ptPt[key] = JSON.parse(ptPtLit);
+    enUs[key] = JSON.parse(enUsLit);
+  }
+  return { ptBr, ptPt, enUs };
+}
 
 function loadCatalog(filePath) {
   const raw = fs.readFileSync(filePath, "utf8");
@@ -80,10 +140,12 @@ function main() {
   const ptBr = loadCatalog(PT_BR_PATH);
   const ptPt = loadCatalog(PT_PT_PATH);
   const enUs = loadCatalog(EN_US_PATH);
+  const cliFallback = loadCliFallbackCatalog(CLI_L10N_FALLBACK_PATH);
 
   const ptKeys = new Set(Object.keys(ptBr));
   const ptPtKeys = new Set(Object.keys(ptPt));
   const enKeys = new Set(Object.keys(enUs));
+  const cliFallbackKeys = new Set(Object.keys(cliFallback.ptBr));
 
   for (const key of ptKeys) {
     if (!enKeys.has(key)) {
@@ -104,22 +166,18 @@ function main() {
     }
   }
 
-  for (const key of [...ptKeys].sort()) {
-    const ptVal = ptBr[key];
-    const ptPtVal = ptPt[key];
-    const enVal = enUs[key];
-
+  function validateEntry(key, ptVal, ptPtVal, enVal, sourceLabel) {
     if (typeof ptVal !== "string" || ptVal.trim().length === 0) {
-      violations.push(`pt-BR.json key '${key}' must be a non-empty string`);
-      continue;
+      violations.push(`${sourceLabel} pt-BR key '${key}' must be a non-empty string`);
+      return;
     }
     if (typeof ptPtVal !== "string" || ptPtVal.trim().length === 0) {
-      violations.push(`pt-PT.json key '${key}' must be a non-empty string`);
-      continue;
+      violations.push(`${sourceLabel} pt-PT key '${key}' must be a non-empty string`);
+      return;
     }
     if (typeof enVal !== "string" || enVal.trim().length === 0) {
-      violations.push(`en-US.json key '${key}' must be a non-empty string`);
-      continue;
+      violations.push(`${sourceLabel} en-US key '${key}' must be a non-empty string`);
+      return;
     }
 
     const ptPh = extractPlaceholders(ptVal);
@@ -141,21 +199,38 @@ function main() {
       const m = ptValWithoutPlaceholders.match(pattern);
       if (m) {
         violations.push(
-          `pt-BR.json key '${key}' contains prohibited pt-PT term '${m[0]}'`
+          `${sourceLabel} pt-BR key '${key}' contains prohibited pt-PT term '${m[0]}'`
         );
       }
     }
   }
 
+  for (const key of [...ptKeys].sort()) {
+    validateEntry(key, ptBr[key], ptPt[key], enUs[key], "catalog");
+  }
+  for (const key of [...cliFallbackKeys].sort()) {
+    validateEntry(
+      key,
+      cliFallback.ptBr[key],
+      cliFallback.ptPt[key],
+      cliFallback.enUs[key],
+      "cli_l10n.rs"
+    );
+  }
+
   // Verify every referenced arkhe_l10n key in Rust source exists in all catalogs.
+  const cliSrcDir = path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-cli", "src");
   const keyCallRe =
     /(?:arkhe_l10n::|\b)t(?:_fmt)?(?:_for)?\(\s*(?:[^,"]+,\s*)?"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"/g;
   for (const dir of SOURCE_SCAN_DIRS) {
+    const allowCliFallback = dir === cliSrcDir;
     for (const file of walkRustFiles(dir)) {
       const text = fs.readFileSync(file, "utf8");
       for (const m of text.matchAll(keyCallRe)) {
         const key = m[1];
-        if (!ptKeys.has(key) || !ptPtKeys.has(key) || !enKeys.has(key)) {
+        const inMain = ptKeys.has(key) && ptPtKeys.has(key) && enKeys.has(key);
+        const inCliFallback = allowCliFallback && cliFallbackKeys.has(key);
+        if (!inMain && !inCliFallback) {
           const rel = path.relative(REPO_ROOT, file);
           violations.push(`Referenced key '${key}' in ${rel} is missing from catalog`);
         }
