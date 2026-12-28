@@ -16,6 +16,7 @@ import {
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
+  mapUsfAgiTauToCanonical,
   type UsfAgiContainmentTarget,
   type UsfAgiEvidenceInspectorTarget,
   type UsfAgiExpressivityClass,
@@ -47,6 +48,7 @@ export interface AgiModalProps {
   readonly open: boolean;
   readonly title: string;
   readonly tag?: string;
+  readonly tagDataTauRaw?: UsfAgiTauLabel;
   readonly testId: string;
   readonly busy?: boolean;
   readonly onClose: () => void;
@@ -57,6 +59,7 @@ export function AgiModal({
   open,
   title,
   tag,
+  tagDataTauRaw,
   testId,
   busy = false,
   onClose,
@@ -96,7 +99,11 @@ export function AgiModal({
               <h2 id={titleId} className="ovb-recovery-modal__title">
                 {title}
               </h2>
-              {tag && <span className="ovb-recovery-modal__tag">{tag}</span>}
+              {tag && (
+                <span className="ovb-recovery-modal__tag" data-tau-raw={tagDataTauRaw}>
+                  {tag}
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -239,6 +246,7 @@ export function UsfAgiStudioPanel({
         ? filterAgiCollection(snapshot.cognition.dream_rsi_cycles, searchQuery, (item) => [
             item.cycle_id,
             item.tau,
+            mapUsfAgiTauToCanonical(item.tau),
             item.receipt_digest,
           ])
         : [],
@@ -252,6 +260,7 @@ export function UsfAgiStudioPanel({
             item.model_id,
             item.counterfactual_query,
             item.tau,
+            mapUsfAgiTauToCanonical(item.tau),
           ])
         : [],
     [searchQuery, snapshot],
@@ -264,6 +273,7 @@ export function UsfAgiStudioPanel({
             item.evidence_id,
             item.ablation_contract,
             item.tau,
+            mapUsfAgiTauToCanonical(item.tau),
             item.jcs_receipt_digest,
           ])
         : [],
@@ -303,6 +313,7 @@ export function UsfAgiStudioPanel({
             item.code,
             item.title,
             item.tau,
+            mapUsfAgiTauToCanonical(item.tau),
           ])
         : [],
     [searchQuery, snapshot],
@@ -369,6 +380,7 @@ export function UsfAgiStudioPanel({
             item.receipt_anchor_tx,
             item.tee_workload_id,
             item.tau,
+            mapUsfAgiTauToCanonical(item.tau),
           ])
         : [],
     [searchQuery, snapshot],
@@ -744,7 +756,9 @@ export function UsfAgiStudioPanel({
                           {cycle.rag_traceable ? 'rastreável' : 'sem vínculo'}
                         </td>
                         <td>
-                          <span className={getTauBadgeClass(cycle.tau)}>{cycle.tau}</span>
+                          <span className={getTauBadgeClass(cycle.tau)} data-tau-raw={cycle.tau}>
+                            {mapUsfAgiTauToCanonical(cycle.tau)}
+                          </span>
                         </td>
                         <td>
                           <Button
@@ -780,7 +794,9 @@ export function UsfAgiStudioPanel({
                           · OOD {model.ood_regime_shift ? 'DETECTADO' : 'estável'}
                         </td>
                         <td>
-                          <span className={getTauBadgeClass(model.tau)}>{model.tau}</span>
+                          <span className={getTauBadgeClass(model.tau)} data-tau-raw={model.tau}>
+                            {mapUsfAgiTauToCanonical(model.tau)}
+                          </span>
                         </td>
                         <td className="usf-mono-caption">Contrafactual</td>
                       </tr>
@@ -820,7 +836,9 @@ export function UsfAgiStudioPanel({
                           n={ev.seeds_count} · p={ev.p_value} · d={ev.effect_size}
                         </td>
                         <td>
-                          <span className={getTauBadgeClass(ev.tau)}>{ev.tau}</span>
+                          <span className={getTauBadgeClass(ev.tau)} data-tau-raw={ev.tau}>
+                            {mapUsfAgiTauToCanonical(ev.tau)}
+                          </span>
                         </td>
                         <td>
                           <Button
@@ -1126,7 +1144,9 @@ export function UsfAgiStudioPanel({
                         </span>
                       </td>
                       <td>
-                        <span className={getTauBadgeClass(dim.tau)}>{dim.tau}</span>
+                        <span className={getTauBadgeClass(dim.tau)} data-tau-raw={dim.tau}>
+                          {mapUsfAgiTauToCanonical(dim.tau)}
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -1420,7 +1440,11 @@ export function UsfAgiStudioPanel({
                           TTL {anc.ttl_remaining_seconds}s
                         </span>
                       </td>
-                      <td className="usf-mono-caption">{anc.tau}</td>
+                      <td className="usf-mono-caption">
+                        <span className={getTauBadgeClass(anc.tau)} data-tau-raw={anc.tau}>
+                          {mapUsfAgiTauToCanonical(anc.tau)}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1687,7 +1711,8 @@ export function UsfAgiStudioPanel({
       <AgiModal
         open={activeModal === 'agi-evidence-inspector'}
         title={`Inspetor de Evidência — ${evidenceTarget?.id ?? ''}`}
-        tag={evidenceTarget?.tau}
+        tag={evidenceTarget ? mapUsfAgiTauToCanonical(evidenceTarget.tau) : undefined}
+        tagDataTauRaw={evidenceTarget?.tau}
         testId="usf-modal-agi-evidence-inspector"
         busy={isEvidenceCopyBusy}
         onClose={() => {
