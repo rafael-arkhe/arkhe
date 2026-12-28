@@ -745,6 +745,63 @@ def _select_repositories(
     return selected, None
 
 
+def _select_workflows(
+    workflow_specs: list[WorkflowSpec],
+    raw_workflows: list[str] | None,
+) -> tuple[list[WorkflowSpec], str | None]:
+    """Filter manifest workflow specs by explicit path or basename selector (fail-closed)."""
+    if raw_workflows is None:
+        return list(workflow_specs), None
+
+    tokens: list[str] = []
+    for raw_item in raw_workflows:
+        parts = [item.strip() for item in raw_item.split(",")]
+        if not parts or any(not part for part in parts):
+            return (
+                [],
+                "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+            )
+        tokens.extend(parts)
+
+    if not tokens:
+        return (
+            [],
+            "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+        )
+
+    by_path = {spec.workflow_path: spec for spec in workflow_specs}
+    by_name: dict[str, list[WorkflowSpec]] = {}
+    for spec in workflow_specs:
+        by_name.setdefault(Path(spec.workflow_path).name, []).append(spec)
+
+    selected: list[WorkflowSpec] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for token in tokens:
+        matched: WorkflowSpec | None = None
+        if token in by_path:
+            matched = by_path[token]
+        elif token in by_name and len(by_name[token]) == 1:
+            matched = by_name[token][0]
+
+        if matched is None:
+            unknown.append(token)
+            continue
+        if matched.workflow_path not in seen:
+            seen.add(matched.workflow_path)
+            selected.append(matched)
+
+    if unknown:
+        declared = ", ".join(spec.workflow_path for spec in workflow_specs)
+        return (
+            [],
+            f"Unknown workflow selector(s) in --workflow not declared in manifest: "
+            f"{', '.join(unknown)} (declared: {declared}).",
+        )
+
+    return selected, None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -808,6 +865,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--workflow",
+        action="append",
+        default=None,
+        help=(
+            "Optional workflow path(s) declared in manifest to filter audit and "
+            "--sync-local (repeatable or comma-separated, e.g. "
+            "'.github/workflows/dora-metrics.yml'). Fails closed on empty or unknown workflows."
+        ),
+    )
+    parser.add_argument(
         "--sync-local",
         action="store_true",
         default=False,
@@ -848,6 +915,10 @@ def main(argv: list[str] | None = None) -> int:
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
+    workflow_specs, workflow_err = _select_workflows(workflow_specs, args.workflow)
+    if workflow_err is not None:
+        print(f"::error::{workflow_err}")
+        return 1
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
@@ -947,7 +1018,19 @@ def main(argv: list[str] | None = None) -> int:
                         }
                         for f in pre_findings
                     )
-                    if needs_pin_sync:
+                    target_below_min = (
+                        wf_path == DORA_WORKFLOW_PATH
+                        and min_supported_dora_sha is not None
+                        and bool(
+                            audit_dora_min_supported_sha(
+                                {repo_full: spec_required_sha},
+                                min_supported_dora_sha,
+                                hub_repo_root=hub_repo_root,
+                                workflow_path=wf_path,
+                            )
+                        )
+                    )
+                    if needs_pin_sync and not target_below_min:
                         updated_text, changed = sync_workflow_text(
                             text=current_text,
                             reusable_workflow=spec.reusable_workflow,
@@ -1010,13 +1093,16 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if not (effective_source == "github" and repo_fetch_failed):
-            all_workflows, list_err = _load_all_repo_workflows(
-                repo_entry=repo_entry,
-                workspace_root=workspace_root,
-                source=effective_source,
-                token=token,
-                cached_workflows=cached_workflows,
-            )
+            if args.workflow is not None:
+                all_workflows, list_err = dict(cached_workflows), None
+            else:
+                all_workflows, list_err = _load_all_repo_workflows(
+                    repo_entry=repo_entry,
+                    workspace_root=workspace_root,
+                    source=effective_source,
+                    token=token,
+                    cached_workflows=cached_workflows,
+                )
             if list_err is not None:
                 findings.append(
                     DriftFinding(
