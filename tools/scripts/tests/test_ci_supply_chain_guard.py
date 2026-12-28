@@ -770,5 +770,84 @@ TestCiSupplyChainGuard.test_container_image_digest_pinning_fail_closed = lambda 
 )
 
 
+def test_reusable_trivy_scan_workflow_and_sha40_pinning() -> None:
+    """Teste consumidor fail-closed: exige reusable-trivy-scan.yml com trivy-action pinado em SHA-40 e bloqueia chamadores sem SHA-40."""
+    expected_trivy_uses = (
+        "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
+    )
+    pinned_hub_sha = "0473c2658a5c101b179b1953e9e64d0494598b8c"
+
+    # 1. Contrato real no hub rafael-arkhe/arkhe (falha se o workflow for deletado ou mutável)
+    repo_root = Path(__file__).resolve().parents[3]
+    reusable_trivy = repo_root / ".github" / "workflows" / "reusable-trivy-scan.yml"
+    assert reusable_trivy.is_file(), (
+        "Workflow reutilizável obrigatório ausente: .github/workflows/reusable-trivy-scan.yml"
+    )
+    reusable_text = reusable_trivy.read_text(encoding="utf-8")
+    assert "workflow_call:" in reusable_text, (
+        "reusable-trivy-scan.yml deve declarar gatilho workflow_call:"
+    )
+    assert expected_trivy_uses in reusable_text, (
+        f"reusable-trivy-scan.yml deve fixar {expected_trivy_uses}"
+    )
+
+    ext, pinned, findings = GUARD.audit_workflow(repo_root, reusable_trivy)
+    assert findings == [], findings
+    assert ext >= 2 and ext == pinned, (ext, pinned)
+
+    # 2. Chamador no próprio hub deve invocar ./.github/workflows/reusable-trivy-scan.yml
+    caller_path = repo_root / ".github" / "workflows" / "ci-supply-chain-guard.yml"
+    assert caller_path.is_file()
+    caller_text = caller_path.read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/reusable-trivy-scan.yml" in caller_text, (
+        "ci-supply-chain-guard.yml deve invocar ./.github/workflows/reusable-trivy-scan.yml"
+    )
+
+    # 3. Chamadores cross-repo devem fixar reusable-trivy-scan.yml em SHA-40 imutável
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        wf_dir = root / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        wf_path = wf_dir / "security.yml"
+
+        for bad_ref in ("main", "v1", "ed142fd0673e"):
+            wf_path.write_text(
+                "name: Security\n"
+                "on: pull_request\n"
+                "permissions:\n"
+                "  contents: read\n"
+                "jobs:\n"
+                "  trivy-scan:\n"
+                f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@{bad_ref}\n",
+                encoding="utf-8",
+            )
+            _, _, bad_findings = GUARD.audit_workflow(root, wf_path)
+            assert any(f.rule == "unpinned-action" for f in bad_findings), (
+                bad_ref,
+                bad_findings,
+            )
+            assert GUARD.main(["--repo-root", str(root)]) == 1
+
+        wf_path.write_text(
+            "name: Security\n"
+            "on: pull_request\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  trivy-scan:\n"
+            f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@{pinned_hub_sha}\n",
+            encoding="utf-8",
+        )
+        ext_ok, pinned_ok, ok_findings = GUARD.audit_workflow(root, wf_path)
+        assert ok_findings == [], ok_findings
+        assert ext_ok == 1 and pinned_ok == 1, (ext_ok, pinned_ok)
+        assert GUARD.main(["--repo-root", str(root)]) == 0
+
+
+TestCiSupplyChainGuard.test_reusable_trivy_scan_workflow_and_sha40_pinning = lambda self: (
+    test_reusable_trivy_scan_workflow_and_sha40_pinning()
+)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import { useGgufSessionState } from './useGgufSessionState';
+import type { UsfViewId } from './usf-studio-model';
 import {
   useOptionalVerificationSession,
   VerificationSessionProvider,
@@ -13,7 +14,13 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
-import { buildVerifierModeSearch, parseVerifierMode, type VerifierMode } from './verifier-mode';
+import {
+  buildUsfViewSearch,
+  buildVerifierModeSearch,
+  parseUsfViewSearch,
+  parseVerifierMode,
+  type VerifierMode,
+} from './verifier-mode';
 
 const LegacyAttestationPanel = lazy(() =>
   import('./verification/LegacyAttestationPanel').then((mod) => ({
@@ -58,6 +65,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const [mode, setMode] = useState<VerifierMode>(() =>
     typeof window === 'undefined' ? 'ovb' : parseVerifierMode(window.location.search),
   );
+  const [usfView, setUsfView] = useState<UsfViewId>(() =>
+    typeof window !== 'undefined' && parseVerifierMode(window.location.search) === 'usf-studio'
+      ? parseUsfViewSearch(window.location.search)
+      : 'workspace',
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const ggufSession = useGgufSessionState();
@@ -89,8 +101,24 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
 
   const handleModeChange = useCallback((nextMode: VerifierMode) => {
     setMode(nextMode);
+    if (nextMode !== 'usf-studio') {
+      setUsfView('workspace');
+    }
     if (typeof window === 'undefined') return;
     const nextSearch = buildVerifierModeSearch(window.location.search, nextMode);
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, []);
+
+  const handleUsfViewChange = useCallback((nextView: UsfViewId) => {
+    setUsfView(nextView);
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildUsfViewSearch(window.location.search, nextView);
     if (nextSearch !== window.location.search) {
       window.history.replaceState(
         window.history.state,
@@ -103,7 +131,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
-      setMode(parseVerifierMode(window.location.search));
+      const nextMode = parseVerifierMode(window.location.search);
+      setMode(nextMode);
+      setUsfView(
+        nextMode === 'usf-studio' ? parseUsfViewSearch(window.location.search) : 'workspace',
+      );
     };
     window.addEventListener('popstate', handlePopState);
     return () => {
@@ -305,7 +337,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         </TabPanel>
         <TabPanel value="usf-studio" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
-            <UsfStudioView onNavigateMode={handleModeChange} />
+            <UsfStudioView
+              initialView={usfView}
+              onViewChange={handleUsfViewChange}
+              onNavigateMode={handleModeChange}
+            />
           </Suspense>
         </TabPanel>
       </VerifierShell>

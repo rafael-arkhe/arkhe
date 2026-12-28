@@ -6,11 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
 import { sha256Hex } from '../ovb-export';
-import { UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
+import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
 import { UsfStudioView } from '../UsfStudioView';
 import {
   buildAgiEvidenceJcsPayload,
   computeUsfAgiSnapshotJcsSha256,
+  deriveContainmentControlTau,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
@@ -20,6 +21,7 @@ import {
   validateAgiDispatchAction,
   validateAgiModelPromotion,
 } from '../usf-agi-model';
+import { UsfActionBanner, UsfBusyFieldset } from '../usf-studio-feedback';
 import {
   buildUsfStudioAuditBundle,
   canonicalizeRfc8785Jcs,
@@ -1647,6 +1649,226 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(jcsBlocked.ok).toBe(false);
   });
 
+  it('rejeita fail-closed violações de ood_regime_shift, bn254_proof_verified e ttl_remaining_seconds em validateDomainSections()', () => {
+    const valid = makeValidAgiSnapshot();
+    const resign = (base: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>): UsfAgiSnapshotV1 => ({
+      ...base,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(base),
+    });
+
+    // 1. ood_regime_shift=true com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const oodVerified = resign({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        causal_models: [
+          {
+            ...valid.cognition.causal_models[0],
+            ood_regime_shift: true,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const oodVerifiedEval = evaluateUsfAgiSnapshot(oodVerified, AGI_FRESH_NOW_UTC);
+    expect(oodVerifiedEval.status).toBe('INVALID');
+    expect(oodVerifiedEval.reasonPtBr).toContain('ood_regime_shift');
+
+    // ood_regime_shift=true rebaixado para tau='HOLD' é aceito
+    const oodHold = resign({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        causal_models: [
+          {
+            ...valid.cognition.causal_models[0],
+            ood_regime_shift: true,
+            tau: 'HOLD',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(oodHold, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    // 2. bn254_proof_verified=false com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const bn254Unverified = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: false,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const bn254UnverifiedEval = evaluateUsfAgiSnapshot(bn254Unverified, AGI_FRESH_NOW_UTC);
+    expect(bn254UnverifiedEval.status).toBe('INVALID');
+    expect(bn254UnverifiedEval.reasonPtBr).toContain('bn254_proof_verified');
+
+    // bn254_proof_verified=false com tau='HOLD' é aceito
+    const bn254Hold = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: false,
+            tau: 'HOLD',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(bn254Hold, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    // 3. ttl_remaining_seconds=0 com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const ttlZeroVerified = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: 0,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const ttlZeroEval = evaluateUsfAgiSnapshot(ttlZeroVerified, AGI_FRESH_NOW_UTC);
+    expect(ttlZeroEval.status).toBe('INVALID');
+    expect(ttlZeroEval.reasonPtBr).toContain('ttl_remaining_seconds');
+
+    // ttl_remaining_seconds negativo é sempre rejeitado (INVALID)
+    const ttlNegative = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: -5,
+            tau: 'EXPIRED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(ttlNegative, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    // ttl_remaining_seconds=0 com tau='EXPIRED' é aceito
+    const ttlZeroExpired = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: 0,
+            tau: 'EXPIRED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(ttlZeroExpired, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+  });
+
+  it('deriva tau em modo fail-closed a partir de ctl.state e ctl.kill_switch_ready ao inspecionar controles de contenção', () => {
+    // Cobertura exaustiva da função pura
+    expect(deriveContainmentControlTau({ state: 'ARMED', kill_switch_ready: true })).toBe(
+      'VERIFIED',
+    );
+    expect(deriveContainmentControlTau({ state: 'ARMED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'FAIL_CLOSED', kill_switch_ready: true })).toBe(
+      'HOLD',
+    );
+    expect(deriveContainmentControlTau({ state: 'FAIL_CLOSED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'QUARANTINED', kill_switch_ready: true })).toBe(
+      'HOLD',
+    );
+    expect(deriveContainmentControlTau({ state: 'QUARANTINED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'REVOKED', kill_switch_ready: true })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'REVOKED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+
+    // Teste consumidor na UI: abrir o inspetor de evidências para controles em diferentes estados
+    const base = makeValidAgiSnapshot();
+    const withRevokedAndNoKillSwitch: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...base,
+      execution: {
+        ...base.execution,
+        containment_controls: [
+          ...base.execution.containment_controls,
+          {
+            control_id: 'CTL-REV-05',
+            target: 'AuthorityToken',
+            state: 'REVOKED',
+            epoch: 14,
+            kill_switch_ready: true,
+            evidence_digest: `sha256:${sha256Hex('ctl:rev')}`,
+          },
+          {
+            control_id: 'CTL-NOKS-06',
+            target: 'InterruptAuthority',
+            state: 'ARMED',
+            epoch: 14,
+            kill_switch_ready: false,
+            evidence_digest: `sha256:${sha256Hex('ctl:noks')}`,
+          },
+        ],
+      },
+    };
+    const snapshot: UsfAgiSnapshotV1 = {
+      ...withRevokedAndNoKillSwitch,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(withRevokedAndNoKillSwitch),
+    };
+
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: snapshot,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    const inspectAndAssertTau = (controlId: string, expectedTau: string) => {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(`[data-testid="btn-inspect-evidence-${controlId}"]`)
+          ?.click();
+      });
+      const modal = container.querySelector<HTMLElement>(
+        '[data-testid="usf-modal-agi-evidence-inspector"]',
+      );
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('[data-testid="agi-evidence-jcs-pre"]')?.textContent).toContain(
+        `"tau":"${expectedTau}"`,
+      );
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="usf-modal-agi-evidence-inspector-close"]',
+          )
+          ?.click();
+      });
+    };
+
+    inspectAndAssertTau('CTL-INT-01', 'VERIFIED');
+    inspectAndAssertTau('CTL-GATE-02', 'HOLD');
+    inspectAndAssertTau('CTL-TOK-03', 'HOLD');
+    inspectAndAssertTau('CTL-REV-05', 'INVALID');
+    inspectAndAssertTau('CTL-NOKS-06', 'INVALID');
+  });
+
   it('navega nas 4 visões AGI preservando as 9 visões Foundry, busca/filtro com contador, botão limpar e estado vazio explícito', () => {
     const valid = makeValidAgiSnapshot();
     const { container } = renderUsfStudio({
@@ -1984,12 +2206,9 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     }
   }, 20_000);
 
-  it('UsfAgiStudioPanel renderiza usf-banner--err e role="alert" em falha de cópia e exportação JCS', async () => {
+  it('renderiza UsfActionBanner com usf-banner--err + role="alert" em falha de cópia/exportação e anuncia falha de cópia de telemetria como assertive', async () => {
     const valid = makeValidAgiSnapshot();
-    const copySpy = vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValue(false);
-    const downloadSpy = vi.spyOn(browserIo, 'downloadTextFile').mockImplementation(() => {
-      throw new Error('Falha simulada de escrita');
-    });
+    const copySpy = vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValueOnce(false);
 
     const { container } = renderUsfStudio({
       initialView: 'agi-cognition',
@@ -1997,25 +2216,7 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       agiNowUtcOverride: AGI_FRESH_NOW_UTC,
     });
 
-    // Falha de exportação JCS -> banner de erro (nunca usf-banner--ok) + role="alert" + assertive
-    const exportBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-usf-agi-export-jcs"]',
-    );
-    expect(exportBtn?.disabled).toBe(false);
-    act(() => {
-      exportBtn?.click();
-    });
-    expect(downloadSpy).toHaveBeenCalledTimes(1);
-    const exportFeedback = container.querySelector<HTMLElement>(
-      '[data-testid="usf-agi-export-feedback"]',
-    );
-    expect(exportFeedback).not.toBeNull();
-    expect(exportFeedback?.className).toContain('usf-banner--err');
-    expect(exportFeedback?.className).not.toContain('usf-banner--ok');
-    expect(exportFeedback?.getAttribute('role')).toBe('alert');
-    expect(exportFeedback?.getAttribute('aria-live')).toBe('assertive');
-
-    // Falha de cópia de recibo no inspetor de evidência -> usf-banner--err + role="alert" + assertive
+    // Falha de cópia no inspetor de evidência AGI -> usf-banner--err + role="alert" + aria-live="assertive"
     act(() => {
       container
         .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-01"]')
@@ -2027,230 +2228,280 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
         ?.click();
       await Promise.resolve();
     });
-    expect(copySpy).toHaveBeenCalledTimes(1);
-    const copyFeedback = container.querySelector<HTMLElement>(
+
+    const errBanner = container.querySelector<HTMLElement>(
       '[data-testid="agi-evidence-copy-feedback"]',
     );
-    expect(copyFeedback).not.toBeNull();
-    expect(copyFeedback?.className).toContain('usf-banner--err');
-    expect(copyFeedback?.className).not.toContain('usf-banner--ok');
-    expect(copyFeedback?.getAttribute('role')).toBe('alert');
-    expect(copyFeedback?.getAttribute('aria-live')).toBe('assertive');
-    const assertiveTexts = Array.from(document.querySelectorAll('[aria-live="assertive"]')).map(
-      (el) => el.textContent ?? '',
-    );
-    expect(assertiveTexts.some((text) => text.includes('Falha ao copiar recibo'))).toBe(true);
+    expect(errBanner).not.toBeNull();
+    expect(errBanner?.className).toContain('usf-banner--err');
+    expect(errBanner?.className).not.toContain('usf-banner--ok');
+    expect(errBanner?.getAttribute('role')).toBe('alert');
+    expect(errBanner?.getAttribute('aria-live')).toBe('assertive');
+    expect(errBanner?.textContent).toContain('Falha ao copiar recibo');
+    expect(
+      container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent,
+    ).toContain('Falha ao copiar recibo');
 
-    // UsfStudioView.tsx:656 — falha de cópia de digest de telemetria anuncia como 'assertive'
+    // Sucesso subsequente -> usf-banner--ok + role="status" + aria-live="polite"
+    copySpy.mockResolvedValueOnce(true);
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-copy-agi-evidence-jcs"]')
+        ?.click();
+      await Promise.resolve();
+    });
+    const okBanner = container.querySelector<HTMLElement>(
+      '[data-testid="agi-evidence-copy-feedback"]',
+    );
+    expect(okBanner?.className).toContain('usf-banner--ok');
+    expect(okBanner?.getAttribute('role')).toBe('status');
+    expect(okBanner?.getAttribute('aria-live')).toBe('polite');
     cleanupAll();
-    const validTelemetry = makeValidAcMatrixTelemetry();
-    const studioRender = renderUsfStudio({
+
+    // UsfActionBanner em erro de exportação (contrato fail-closed)
+    const bannerRender = render(
+      <UsfActionBanner
+        feedback={{ kind: 'error', message: 'Exportação JCS bloqueada em modo fail-closed.' }}
+        testId="usf-export-err-banner"
+      />,
+    );
+    const exportErr = bannerRender.container.querySelector<HTMLElement>(
+      '[data-testid="usf-export-err-banner"]',
+    );
+    expect(exportErr?.className).toContain('usf-banner--err');
+    expect(exportErr?.getAttribute('role')).toBe('alert');
+    expect(exportErr?.getAttribute('aria-live')).toBe('assertive');
+    cleanupAll();
+
+    // Falha de cópia de digest de telemetria em UsfStudioView -> anúncio assertive (não polite)
+    const telemetry = makeValidAcMatrixTelemetry();
+    copySpy.mockResolvedValueOnce(false);
+    const telemetryRender = renderUsfStudio({
       initialView: 'workspace',
-      acMatrixTelemetryOverride: validTelemetry,
+      acMatrixTelemetryOverride: telemetry,
       telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
     });
     await act(async () => {
-      studioRender.container
+      telemetryRender.container
         .querySelector<HTMLButtonElement>('[data-testid="btn-usf-copy-telemetry-jcs"]')
         ?.click();
       await Promise.resolve();
     });
-    const studioAssertiveRegion = document.querySelector('[aria-live="assertive"]');
-    expect(studioAssertiveRegion?.textContent).toContain('Não foi possível copiar');
+    expect(
+      telemetryRender.container.querySelector('[data-slot="live-announcer-assertive"]')
+        ?.textContent,
+    ).toContain('Não foi possível copiar o digest JCS');
   });
 
-  it('UsfAgiStudioPanel bloqueia Escape, botão fechar e campos de formulário enquanto busy nos modais AGI', async () => {
+  it('envolve os 3 modais de formulário em UsfBusyFieldset e bloqueia Escape, botão X e controles atomicamente enquanto busy=true', async () => {
     const valid = makeValidAgiSnapshot();
 
-    const renderAgiPanel = (props: Parameters<typeof UsfAgiStudioPanel>[0]) =>
-      render(
-        <LocaleProvider defaultLocale="pt-BR">
-          <ThemeProvider>
-            <LiveAnnouncerProvider>
-              <UsfAgiStudioPanel {...props} />
-            </LiveAnnouncerProvider>
-          </ThemeProvider>
-        </LocaleProvider>,
-      );
-
-    // 1. Modal agi-dispatch-action em busy
-    const dispatchRender = renderAgiPanel({
-      activeView: 'agi-execution',
+    // 1. Verifica que os 3 modais de formulário AGI encapsulam campos + Cancelar/Fechar + Submeter em <fieldset>
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
       agiSnapshotOverride: valid,
       agiNowUtcOverride: AGI_FRESH_NOW_UTC,
-      agiBusyModalOverride: 'agi-dispatch-action',
     });
+
+    // Modal 1: agi-dispatch-action
     act(() => {
-      dispatchRender.container
+      container
         .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-dispatch-action"]')
         ?.click();
     });
-    const dispatchModal = dispatchRender.container.querySelector<HTMLElement>(
-      '[data-testid="usf-modal-agi-dispatch-action"]',
+    const dispatchFieldset = container.querySelector<HTMLFieldSetElement>(
+      '[data-testid="fieldset-agi-dispatch-action"]',
     );
-    expect(dispatchModal).not.toBeNull();
-    expect(dispatchModal?.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
-    const dispatchCloseBtn = dispatchRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="usf-modal-agi-dispatch-action-close"]',
-    );
-    expect(dispatchCloseBtn?.disabled).toBe(true);
-    for (const selector of [
-      '[data-testid="input-agi-dispatch-scope"]',
-      '[data-testid="input-agi-dispatch-budget"]',
-      '[data-testid="input-agi-dispatch-consent"]',
-      '[data-testid="input-agi-dispatch-gates"]',
-      '[data-testid="btn-cancel-agi-dispatch-action"]',
-      '[data-testid="btn-submit-agi-dispatch-action"]',
-    ]) {
-      const el = dispatchRender.container.querySelector<HTMLInputElement | HTMLButtonElement>(
-        selector,
-      );
-      expect(el?.disabled).toBe(true);
-    }
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      dispatchCloseBtn?.click();
-    });
+    expect(dispatchFieldset?.tagName).toBe('FIELDSET');
     expect(
-      dispatchRender.container.querySelector('[data-testid="usf-modal-agi-dispatch-action"]'),
+      dispatchFieldset?.querySelector('[data-testid="input-agi-dispatch-scope"]'),
     ).not.toBeNull();
-    cleanupAll();
-
-    // 2. Modal agi-containment-control em busy
-    const containRender = renderAgiPanel({
-      activeView: 'agi-execution',
-      agiSnapshotOverride: valid,
-      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
-      agiBusyModalOverride: 'agi-containment-control',
-    });
+    expect(
+      dispatchFieldset?.querySelector('[data-testid="btn-cancel-agi-dispatch-action"]'),
+    ).not.toBeNull();
+    expect(
+      dispatchFieldset?.querySelector('[data-testid="btn-submit-agi-dispatch-action"]'),
+    ).not.toBeNull();
     act(() => {
-      containRender.container
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-dispatch-action-close"]')
+        ?.click();
+    });
+
+    // Modal 2: agi-containment-control
+    act(() => {
+      container
         .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-containment-control"]')
         ?.click();
     });
-    const containModal = containRender.container.querySelector<HTMLElement>(
-      '[data-testid="usf-modal-agi-containment-control"]',
+    const containFieldset = container.querySelector<HTMLFieldSetElement>(
+      '[data-testid="fieldset-agi-containment-control"]',
     );
-    expect(containModal).not.toBeNull();
-    expect(containModal?.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
-    const containCloseBtn = containRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="usf-modal-agi-containment-control-close"]',
-    );
-    expect(containCloseBtn?.disabled).toBe(true);
-    for (const selector of [
-      '[data-testid="select-agi-containment-target"]',
-      '[data-testid="input-agi-containment-reason"]',
-      '[data-testid="input-agi-containment-confirm"]',
-      '[data-testid="btn-cancel-agi-containment-control"]',
-      '[data-testid="btn-submit-agi-containment-control"]',
-    ]) {
-      const el = containRender.container.querySelector<
-        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
-      >(selector);
-      expect(el?.disabled).toBe(true);
-    }
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      containCloseBtn?.click();
-    });
+    expect(containFieldset?.tagName).toBe('FIELDSET');
     expect(
-      containRender.container.querySelector('[data-testid="usf-modal-agi-containment-control"]'),
+      containFieldset?.querySelector('[data-testid="input-agi-containment-reason"]'),
     ).not.toBeNull();
-    cleanupAll();
+    expect(
+      containFieldset?.querySelector('[data-testid="btn-cancel-agi-containment-control"]'),
+    ).not.toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-containment-control-close"]')
+        ?.click();
+    });
 
-    // 3. Modal agi-model-promotion em busy
-    const promoRender = renderAgiPanel({
-      activeView: 'agi-governance',
-      agiSnapshotOverride: valid,
-      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
-      agiBusyModalOverride: 'agi-model-promotion',
+    // Modal 4: agi-model-promotion
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-governance"]')?.click();
     });
     act(() => {
-      promoRender.container
+      container
         .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-model-promotion"]')
         ?.click();
     });
-    const promoModal = promoRender.container.querySelector<HTMLElement>(
-      '[data-testid="usf-modal-agi-model-promotion"]',
+    const promoFieldset = container.querySelector<HTMLFieldSetElement>(
+      '[data-testid="fieldset-agi-model-promotion"]',
     );
-    expect(promoModal).not.toBeNull();
-    expect(promoModal?.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
-    const promoCloseBtn = promoRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="usf-modal-agi-model-promotion-close"]',
-    );
-    expect(promoCloseBtn?.disabled).toBe(true);
-    for (const selector of [
-      '[data-testid="select-agi-model-operation"]',
-      '[data-testid="input-agi-model-id"]',
-      '[data-testid="select-agi-model-expressivity"]',
-      '[data-testid="input-agi-model-justification"]',
-      '[data-testid="btn-cancel-agi-model-promotion"]',
-      '[data-testid="btn-submit-agi-model-promotion"]',
-    ]) {
-      const el = promoRender.container.querySelector<
-        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
-      >(selector);
-      expect(el?.disabled).toBe(true);
-    }
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      promoCloseBtn?.click();
-    });
+    expect(promoFieldset?.tagName).toBe('FIELDSET');
+    expect(promoFieldset?.querySelector('[data-testid="input-agi-model-id"]')).not.toBeNull();
     expect(
-      promoRender.container.querySelector('[data-testid="usf-modal-agi-model-promotion"]'),
+      promoFieldset?.querySelector('[data-testid="btn-cancel-agi-model-promotion"]'),
     ).not.toBeNull();
-    cleanupAll();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-model-promotion-close"]')
+        ?.click();
+    });
 
-    // 4. Modal agi-evidence-inspector com cópia assíncrona em voo
-    let resolveCopy: ((ok: boolean) => void) | undefined;
-    vi.spyOn(browserIo, 'copyToClipboardSafe').mockImplementation(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveCopy = resolve;
-        }),
-    );
-    const evidenceRender = renderAgiPanel({
-      activeView: 'agi-cognition',
-      agiSnapshotOverride: valid,
-      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    // 2. Bloqueio real em voo no inspetor de evidência (Escape e botão X bloqueados até resolver)
+    let resolveCopy!: (value: boolean) => void;
+    const pendingCopy = new Promise<boolean>((resolve) => {
+      resolveCopy = resolve;
+    });
+    vi.spyOn(browserIo, 'copyToClipboardSafe').mockReturnValueOnce(pendingCopy);
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-cognition"]')?.click();
     });
     act(() => {
-      evidenceRender.container
+      container
         .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-01"]')
         ?.click();
     });
     act(() => {
-      evidenceRender.container
+      container
         .querySelector<HTMLButtonElement>('[data-testid="btn-copy-agi-evidence-jcs"]')
         ?.click();
     });
-    const evidenceCloseBtn = evidenceRender.container.querySelector<HTMLButtonElement>(
+
+    const inspectorCloseBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="usf-modal-agi-evidence-inspector-close"]',
     );
-    expect(evidenceCloseBtn?.disabled).toBe(true);
+    expect(inspectorCloseBtn?.disabled).toBe(true);
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(
-      evidenceRender.container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]'),
+      container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]'),
     ).not.toBeNull();
+
     await act(async () => {
-      resolveCopy?.(true);
-      await Promise.resolve();
+      resolveCopy(true);
+      await pendingCopy;
     });
-    expect(evidenceCloseBtn?.disabled).toBe(false);
+    expect(inspectorCloseBtn?.disabled).toBe(false);
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(
-      evidenceRender.container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]'),
-    ).toBeNull();
+    expect(container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]')).toBeNull();
+    cleanupAll();
+
+    // 3. Contrato atômico AgiModal(busy) + UsfBusyFieldset(busy)
+    const onClose = vi.fn();
+    const busyView = render(
+      <AgiModal
+        open={true}
+        title="Modal em voo"
+        testId="test-busy-modal"
+        busy={true}
+        onClose={onClose}
+      >
+        <form>
+          <UsfBusyFieldset busy={true} testId="test-busy-fieldset">
+            <input type="text" data-testid="test-busy-input" />
+            <button type="button" data-testid="test-busy-cancel" onClick={onClose}>
+              Cancelar
+            </button>
+          </UsfBusyFieldset>
+        </form>
+      </AgiModal>,
+    );
+
+    const closeBtn = busyView.container.querySelector<HTMLButtonElement>(
+      '[data-testid="test-busy-modal-close"]',
+    );
+    const fieldset = busyView.container.querySelector<HTMLFieldSetElement>(
+      '[data-testid="test-busy-fieldset"]',
+    );
+    const input = busyView.container.querySelector<HTMLInputElement>(
+      '[data-testid="test-busy-input"]',
+    );
+    const cancelBtn = busyView.container.querySelector<HTMLButtonElement>(
+      '[data-testid="test-busy-cancel"]',
+    );
+    expect(closeBtn?.disabled).toBe(true);
+    expect(fieldset?.disabled).toBe(true);
+    expect(input?.matches(':disabled')).toBe(true);
+    expect(cancelBtn?.matches(':disabled')).toBe(true);
+
+    act(() => {
+      closeBtn?.click();
+      cancelBtn?.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Quando busy=false, Escape e controles voltam a responder
+    cleanupAll();
+    const freeView = render(
+      <AgiModal
+        open={true}
+        title="Modal livre"
+        testId="test-busy-modal"
+        busy={false}
+        onClose={onClose}
+      >
+        <form>
+          <UsfBusyFieldset busy={false} testId="test-busy-fieldset">
+            <input type="text" data-testid="test-busy-input" />
+            <button type="button" data-testid="test-busy-cancel" onClick={onClose}>
+              Cancelar
+            </button>
+          </UsfBusyFieldset>
+        </form>
+      </AgiModal>,
+    );
+    const freeCloseBtn = freeView.container.querySelector<HTMLButtonElement>(
+      '[data-testid="test-busy-modal-close"]',
+    );
+    const freeFieldset = freeView.container.querySelector<HTMLFieldSetElement>(
+      '[data-testid="test-busy-fieldset"]',
+    );
+    const freeInput = freeView.container.querySelector<HTMLInputElement>(
+      '[data-testid="test-busy-input"]',
+    );
+    expect(freeCloseBtn?.disabled).toBe(false);
+    expect(freeFieldset?.disabled).toBe(false);
+    expect(freeInput?.matches(':disabled')).toBe(false);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('UsfAgiStudioPanel expõe evidence_digest integral com cópia na tabela ASM', async () => {
+  it('exibe evidence_digest integral na tabela ASM via DigestField com title completo, revelação e cópia sem reticências', async () => {
     const valid = makeValidAgiSnapshot();
-    const asmB1 = valid.cognition.asm_invariants[0];
-    if (!asmB1) throw new Error('Invariante ASM B1 ausente no snapshot de teste.');
+    const expectedDigest = valid.cognition.asm_invariants[0].evidence_digest;
     const copyResultSpy = vi
       .spyOn(browserIo, 'copyToClipboardResult')
       .mockResolvedValue({ ok: true });
@@ -2263,19 +2514,22 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
 
     const digestEl = container.querySelector<HTMLElement>('[data-testid="usf-agi-asm-digest-B1"]');
     expect(digestEl).not.toBeNull();
-    expect(digestEl?.getAttribute('title')).toBe(asmB1.evidence_digest);
-    expect(asmB1.evidence_digest).not.toContain('…');
+    expect(digestEl?.getAttribute('title')).toBe(expectedDigest);
 
+    // Revelar valor integral via toggle acessível
     const revealBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-reveal-agi-asm-digest-B1"]',
     );
     expect(revealBtn).not.toBeNull();
+    expect(revealBtn?.getAttribute('aria-pressed')).toBe('false');
     act(() => {
       revealBtn?.click();
     });
     expect(revealBtn?.getAttribute('aria-pressed')).toBe('true');
-    expect(digestEl?.textContent).toBe(asmB1.evidence_digest);
+    expect(digestEl?.textContent).toBe(expectedDigest);
+    expect(digestEl?.textContent).not.toContain('…');
 
+    // Copiar digest integral sem reticências
     const copyBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-copy-agi-asm-digest-B1"]',
     );
@@ -2284,7 +2538,235 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       copyBtn?.click();
       await Promise.resolve();
     });
-    expect(copyResultSpy).toHaveBeenCalledWith(asmB1.evidence_digest);
+    expect(copyResultSpy).toHaveBeenCalledWith(expectedDigest);
     expect(copyResultSpy.mock.calls[0]?.[0]).not.toContain('…');
+    expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toContain(
+      'B1',
+    );
+  });
+
+  it('suporta navegação por teclado no rail (ArrowDown/ArrowUp/ArrowRight/ArrowLeft/Home/End) com wrap circular e foco', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({ onViewChange });
+
+    const workspaceBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-workspace"]',
+    );
+    const depGraphBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-dependency-graph"]',
+    );
+    const execDbgBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-execution-debugger"]',
+    );
+    const lastBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-agi-governance"]',
+    );
+
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    workspaceBtn?.focus();
+
+    // ArrowDown: workspace -> dependency-graph
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // ArrowRight: dependency-graph -> execution-debugger
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(execDbgBtn);
+    expect(execDbgBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('execution-debugger');
+
+    // ArrowLeft: execution-debugger -> dependency-graph
+    act(() => {
+      execDbgBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // Home: volta para workspace
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // ArrowUp no primeiro item faz wrap para o último (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+
+    // ArrowDown no último item faz wrap para o primeiro (workspace)
+    act(() => {
+      lastBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // End: vai direto para o último item (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+  });
+
+  it('opera em modo estritamente controlado quando initialView e onViewChange são fornecidos', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({
+      initialView: 'conformance',
+      onViewChange,
+    });
+
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Em modo controlado, clicar em outra visão dispara onViewChange sem mutar estado interno até o pai atualizar initialView
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-ipc-rpc"]')?.click();
+    });
+    expect(onViewChange).toHaveBeenCalledWith('ipc-rpc');
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+  });
+
+  it('UsfAgiStudioPanel falha de forma fechada quando downloadTextFile lança exceção e bloqueia modais de formulário via agiBusyModalOverride', () => {
+    const valid = makeValidAgiSnapshot();
+    vi.spyOn(browserIo, 'downloadTextFile').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+
+    const exportRender = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-cognition"
+              agiSnapshotOverride={valid}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    act(() => {
+      exportRender.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-agi-export-jcs"]')
+        ?.click();
+    });
+
+    const exportBanner = exportRender.container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-export-feedback"]',
+    );
+    expect(exportBanner).not.toBeNull();
+    expect(exportBanner?.className).toContain('usf-banner--err');
+    expect(exportBanner?.className).not.toContain('usf-banner--ok');
+    expect(exportBanner?.getAttribute('role')).toBe('alert');
+    expect(exportBanner?.getAttribute('aria-live')).toBe('assertive');
+    expect(
+      exportRender.container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent,
+    ).toContain('Falha ao exportar snapshot AGI');
+    cleanupAll();
+
+    const modalCases = [
+      {
+        view: 'agi-execution' as const,
+        modalId: 'agi-dispatch-action' as const,
+        openTestId: 'btn-open-agi-dispatch-action',
+        modalTestId: 'usf-modal-agi-dispatch-action',
+        fieldsetTestId: 'fieldset-agi-dispatch-action',
+      },
+      {
+        view: 'agi-execution' as const,
+        modalId: 'agi-containment-control' as const,
+        openTestId: 'btn-open-agi-containment-control',
+        modalTestId: 'usf-modal-agi-containment-control',
+        fieldsetTestId: 'fieldset-agi-containment-control',
+      },
+      {
+        view: 'agi-governance' as const,
+        modalId: 'agi-model-promotion' as const,
+        openTestId: 'btn-open-agi-model-promotion',
+        modalTestId: 'usf-modal-agi-model-promotion',
+        fieldsetTestId: 'fieldset-agi-model-promotion',
+      },
+    ];
+
+    for (const tc of modalCases) {
+      const rendered = render(
+        <LocaleProvider>
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <UsfAgiStudioPanel
+                activeView={tc.view}
+                agiSnapshotOverride={valid}
+                agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+                agiBusyModalOverride={tc.modalId}
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      act(() => {
+        rendered.container
+          .querySelector<HTMLButtonElement>(`[data-testid="${tc.openTestId}"]`)
+          ?.click();
+      });
+
+      const modal = rendered.container.querySelector<HTMLElement>(
+        `[data-testid="${tc.modalTestId}"]`,
+      );
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+
+      const fieldset = rendered.container.querySelector<HTMLFieldSetElement>(
+        `[data-testid="${tc.fieldsetTestId}"]`,
+      );
+      expect(fieldset?.disabled).toBe(true);
+
+      const closeBtn = rendered.container.querySelector<HTMLButtonElement>(
+        `[data-testid="${tc.modalTestId}-close"]`,
+      );
+      expect(closeBtn?.disabled).toBe(true);
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        closeBtn?.click();
+      });
+      expect(
+        rendered.container.querySelector<HTMLElement>(`[data-testid="${tc.modalTestId}"]`),
+      ).not.toBeNull();
+
+      cleanupAll();
+    }
   });
 });
