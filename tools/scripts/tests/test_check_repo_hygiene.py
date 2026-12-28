@@ -187,6 +187,94 @@ class TestCheckRepoHygiene(unittest.TestCase):
             self.assertEqual(hygiene.find_unsafe_pickle_calls(root, [safe_rel]), [])
             self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
+    def test_dockerfile_nonroot_guard_blocks_root_or_missing_user(self) -> None:
+        bad_cases = [
+            ("missing_user", 'FROM python:3.11-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n'),
+            ("root_user", 'FROM python:3.11-slim\nUSER root\nCMD ["python", "app.py"]\n'),
+            ("uid_zero", 'FROM python:3.11-slim\nUSER 0:0\nCMD ["python", "app.py"]\n'),
+            (
+                "multistage_lost_user",
+                "FROM python:3.11-slim AS builder\nUSER 10001:10001\n"
+                "FROM python:3.11-slim\nCOPY --from=builder /app /app\n",
+            ),
+        ]
+        for case_name, content in bad_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                rel = f"services/{case_name}/Dockerfile"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_unhardened_dockerfiles(root, [rel])
+                self.assertEqual(len(violations), 1, f"expected violation for {case_name}")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"dockerfile-nonroot:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            rel = "services/hardened/Dockerfile"
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                'FROM python:3.11-slim\nWORKDIR /app\nUSER 10001:10001\nCMD ["python", "app.py"]\n',
+                encoding="utf-8",
+            )
+            _git_add(root, rel)
+            self.assertEqual(hygiene.find_unhardened_dockerfiles(root, [rel]), [])
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_manifold8_simulators_consolidated_dockerfile_contract(self) -> None:
+        sim_dir = hygiene.ROOT / "arkhe-monorepo" / "manifold-8" / "simulators"
+        for legacy in ("Dockerfile.glass5d", "Dockerfile.roquo", "Dockerfile.sqc"):
+            self.assertFalse(
+                (sim_dir / legacy).exists(),
+                f"Legacy simulator Dockerfile must be removed after consolidation: {legacy}",
+            )
+
+        consolidated = sim_dir / "Dockerfile"
+        self.assertTrue(consolidated.is_file(), "Consolidated simulators/Dockerfile must exist")
+        df_text = consolidated.read_text(encoding="utf-8")
+        stages = hygiene._split_dockerfile_stages(df_text)
+        self.assertTrue(stages, "simulators/Dockerfile must define a FROM stage")
+        final_stage = stages[-1]
+        self.assertTrue(
+            any(line.upper().startswith("ARG SIMULATOR_SCRIPT") for line in final_stage),
+            "simulators/Dockerfile must parameterize the simulator via ARG SIMULATOR_SCRIPT",
+        )
+        self.assertTrue(
+            hygiene._is_nonroot_user(hygiene._final_stage_user(final_stage)),
+            "simulators/Dockerfile must run as a non-root USER",
+        )
+        self.assertTrue(
+            any(line.upper().startswith("HEALTHCHECK ") for line in final_stage),
+            "simulators/Dockerfile must define a HEALTHCHECK instruction",
+        )
+
+        compose_path = (
+            hygiene.ROOT / "arkhe-monorepo" / "manifold-8" / "docker-compose.integrated.yml"
+        )
+        compose_text = compose_path.read_text(encoding="utf-8")
+        for legacy in ("Dockerfile.glass5d", "Dockerfile.roquo", "Dockerfile.sqc"):
+            self.assertNotIn(
+                legacy,
+                compose_text,
+                f"docker-compose.integrated.yml must not reference removed {legacy}",
+            )
+        for script_name in ("roquo_sim.py", "glass5d_sim.py", "sqc_sim.py"):
+            self.assertIn(
+                f"SIMULATOR_SCRIPT: {script_name}",
+                compose_text,
+                f"docker-compose.integrated.yml must pass SIMULATOR_SCRIPT: {script_name}",
+            )
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 
