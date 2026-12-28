@@ -1,0 +1,293 @@
+import { useEffect, useState } from "react";
+import { ApiExplorer } from "./components/ApiExplorer";
+import { EcosystemPanel } from "./components/EcosystemPanel";
+import { VerificationPanel } from "./components/VerificationPanel";
+import {
+  ARCHITECTURE_LAYERS,
+  CHAIN_SPEC,
+  CONNECTED_REPOSITORIES,
+  PUBLIC_ENDPOINTS,
+  SNAPSHOT_UPDATED_AT,
+  TRUST_BOUNDARIES,
+} from "./data/snapshot";
+
+const NAV_ITEMS = [
+  { path: "/", label: "Início" },
+  { path: "/platform", label: "Plataforma" },
+  { path: "/system", label: "Sistema" },
+  { path: "/chain", label: "Chain" },
+  { path: "/verify", label: "Verificar" },
+  { path: "/developers", label: "Desenvolvedores" },
+  { path: "/docs", label: "Documentação" },
+  { path: "/status", label: "Status" },
+] as const;
+
+function normalizePath(pathname: string): string {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+export function App() {
+  const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
+
+  useEffect(() => {
+    const onPopState = () => setRoute(normalizePath(window.location.pathname));
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function navigate(targetPath: string) {
+    const next = normalizePath(targetPath);
+    if (next !== route) {
+      window.history.pushState({}, "", next);
+      setRoute(next);
+    }
+  }
+
+  function renderHero(eyebrow: string, title: string, description: string) {
+    return (
+      <section className="hero" aria-labelledby="page-heading">
+        <p className="hero-eyebrow">{eyebrow}</p>
+        <h1 id="page-heading">{title}</h1>
+        <p>{description}</p>
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <p className="kpi-label">Repositórios conectados</p>
+            <p className="kpi-value">{CONNECTED_REPOSITORIES.length} canônicos</p>
+            <p className="kpi-sub">Snapshot {SNAPSHOT_UPDATED_AT}</p>
+          </div>
+          <div className="kpi-card">
+            <p className="kpi-label">Checklist AGI Verificável</p>
+            <p className="kpi-value">
+              {CHAIN_SPEC.agiChecklist.passed}/{CHAIN_SPEC.agiChecklist.total} ({CHAIN_SPEC.agiChecklist.percentage})
+            </p>
+            <p className="kpi-sub">
+              O-06: {CHAIN_SPEC.agiChecklist.o06Status} · freeze_gate: {CHAIN_SPEC.agiChecklist.freezeGate}
+            </p>
+          </div>
+          <div className="kpi-card">
+            <p className="kpi-label">Rattle M1-A</p>
+            <p className="kpi-value">{CHAIN_SPEC.rattleM1A.status}</p>
+            <p className="kpi-sub">Execução: {CHAIN_SPEC.rattleM1A.execution}</p>
+          </div>
+          <div className="kpi-card">
+            <p className="kpi-label">APIs Serverless</p>
+            <p className="kpi-value">{PUBLIC_ENDPOINTS.length} endpoints</p>
+            <p className="kpi-sub">Fail-closed · CSP estrita</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  function renderRouteContent() {
+    switch (route) {
+      case "/":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · ecossistema verificável",
+              "Infraestrutura Constitucional de IA, Provas Formais e Blockchain",
+              "Portal unificado dos 5 repositórios conectados aos loops do ecossistema Arkhe: provas Lean 4, USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS, Quadratic-AGI e RBB.",
+            )}
+            <EcosystemPanel />
+            <VerificationPanel />
+            <ApiExplorer />
+          </>
+        );
+
+      case "/platform":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · plataforma",
+              "Camadas Arquiteturais do Ecossistema Arkhe",
+              "Visão estrutural das 5 camadas integradas desde provas formais Lean 4 até interoperabilidade institucional na Rede Blockchain Brasil.",
+            )}
+            <section className="section" aria-labelledby="layers-heading">
+              <div className="section-header">
+                <h2 id="layers-heading">Camadas da Arquitetura</h2>
+              </div>
+              <div className="card-grid">
+                {ARCHITECTURE_LAYERS.map((layer) => (
+                  <article key={layer.id} className="card">
+                    <div className="card-title-row">
+                      <h3>{layer.name}</h3>
+                      <span className="badge badge-info">{layer.verificationStatus}</span>
+                    </div>
+                    <p>{layer.description}</p>
+                    <div className="meta-row">
+                      <span>repos: {layer.repositories.join(", ")}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+            <EcosystemPanel />
+          </>
+        );
+
+      case "/system":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · sistema",
+              "Substrato Soberano, Contenção C & Quadratic-AGI",
+              "Integração entre o núcleo constitucional em rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
+            )}
+            <EcosystemPanel />
+          </>
+        );
+
+      case "/chain":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · arkhe-chain",
+              "Consenso, AGIEVM, PQC & Gates de Release",
+              "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
+            )}
+            <VerificationPanel />
+          </>
+        );
+
+      case "/verify":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · verificação fail-closed",
+              "Inspeção de Artefatos e Verificação Solana Devnet",
+              "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
+            )}
+            <ApiExplorer />
+          </>
+        );
+
+      case "/developers":
+      case "/docs":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · desenvolvedores & documentação",
+              "Contratos Públicos de API e Limites de Confiança",
+              "Todos os endpoints operam sob política fail-closed, cabeçalhos de segurança estritos e esquema versionado v2.",
+            )}
+            <section className="section" aria-labelledby="trust-heading">
+              <div className="section-header">
+                <h2 id="trust-heading">Limites de Confiança (Trust Boundaries)</h2>
+              </div>
+              <div className="card-grid">
+                {TRUST_BOUNDARIES.map((tb) => (
+                  <article key={tb.id} className="card">
+                    <h3>{tb.scope}</h3>
+                    <p>{tb.guarantee}</p>
+                    <p>
+                      <strong>Comportamento fail-closed:</strong> {tb.failClosedBehavior}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </section>
+            <ApiExplorer />
+          </>
+        );
+
+      case "/status":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · status operacional",
+              "Saúde da Plataforma e Gates Atuais",
+              "Resumo contínuo das capacidades serverless, 5 repositórios conectados e estado dos gates de release.",
+            )}
+            <VerificationPanel />
+          </>
+        );
+
+      default:
+        return (
+          <section className="hero" aria-labelledby="not-found-heading">
+            <p className="hero-eyebrow">HTTP 404</p>
+            <h1 id="not-found-heading">Página não encontrada</h1>
+            <p>
+              A rota <code>{route}</code> não faz parte do portal <code>arkhe.computer</code>.
+            </p>
+            <div style={{ marginTop: "1.25rem" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => navigate("/")}
+              >
+                Voltar para o início
+              </button>
+            </div>
+          </section>
+        );
+    }
+  }
+
+  return (
+    <div className="shell">
+      <a className="skip-link" href="#main-content">
+        Pular para o conteúdo principal
+      </a>
+
+      <header className="site-header">
+        <div className="container header-inner">
+          <a
+            href="/"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/");
+            }}
+          >
+            <span className="brand-mark" aria-hidden="true">
+              A
+            </span>
+            <span>arkhe.computer</span>
+          </a>
+
+          <nav aria-label="Navegação principal">
+            <ul className="nav-list">
+              {NAV_ITEMS.map((item) => {
+                const isActive = route === item.path;
+                return (
+                  <li key={item.path}>
+                    <a
+                      href={item.path}
+                      className="nav-link"
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(item.path);
+                      }}
+                    >
+                      {item.label}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </div>
+      </header>
+
+      <main id="main-content" className="main-content">
+        <div className="container">{renderRouteContent()}</div>
+      </main>
+
+      <footer className="site-footer">
+        <div className="container footer-inner">
+          <span>
+            Arkhe Computer · Snapshot verificado {SNAPSHOT_UPDATED_AT} · Conformidade WCAG 2.2 AA
+          </span>
+          <span>
+            <a href="/api/spec">/api/spec</a> · <a href="/api/overview">/api/overview</a> ·{" "}
+            <a href="/api/status">/api/status</a>
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}

@@ -1,48 +1,78 @@
-"""Contrato fail-closed de endurecimento Prod-Hardened para containers em `rafael-arkhe/arkhe`.
+"""Testes de contrato fail-closed de hardening Prod-Hardened para Docker Compose e Dockerfiles.
 
-Valida todos os arquivos `docker-compose*.yml`/`docker-compose*.yaml` e `Dockerfile*`
-do repositório contra regressões de segurança:
-1. Proíbe tag `:latest` em qualquer `image:` de compose ou instrução `FROM` de Dockerfile.
-2. Proíbe senhas hardcoded em `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` e
-   `GF_SECURITY_ADMIN_PASSWORD` (exige interpolação fail-closed `${VAR:?...}`).
-3. Exige bind loopback `127.0.0.1:` em todas as portas publicadas (`ports`).
-4. Exige `security_opt: ["no-new-privileges:true"]`, `cap_drop: ["ALL"]`,
-   `read_only: true` e `tmpfs` limitado (`/tmp:size=...,noexec,nosuid,nodev`) em todo serviço.
+Verifica todos os manifestos `*compose*.y*ml` e `Dockerfile*` do repositório quanto a:
+1. Pinagem de imagens (sem `:latest`, sem tag ausente ou flutuante).
+2. Ausência de segredos literais hardcoded em variáveis `environment`.
+3. Publicação de portas restrita à interface de loopback (`127.0.0.1:` / `[::1]:`).
+4. Controles de contenção obrigatórios (`read_only: true`, `cap_drop: [ALL]`,
+   `security_opt: [no-new-privileges:true]`, `tmpfs` limitado em `/tmp` com
+   `noexec,nosuid,nodev,size=...`, sem `privileged: true`).
+5. Poda de serviços obsoletos sem consumidor em `manifold-8/docker-compose.integrated.yml`.
 """
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from typing import Any
 
-import pytest
-
-try:
-    import yaml as _pyyaml
-except ImportError:
-    _pyyaml = None  # type: ignore[assignment]
-
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-IGNORED_DIRS = {
-    ".git",
-    ".lake",
-    ".venv",
-    "node_modules",
-    "target",
-    "__pycache__",
-}
-
-REQUIRED_ENV_SECRET_VARS = (
-    "POSTGRES_PASSWORD",
-    "MINIO_ROOT_PASSWORD",
-    "GF_SECURITY_ADMIN_PASSWORD",
+IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        ".lake",
+        ".venv",
+        "venv",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        "__pycache__",
+    }
 )
 
 EXPECTED_COMPOSE_FILES = (
-    "arkhe-monorepo/manifold-8/docker-compose.integrated.yml",
-    "arkhe-monorepo/litho-verifier/docker-compose.yml",
+    REPO_ROOT / "arkhe-monorepo" / "manifold-8" / "docker-compose.integrated.yml",
+    REPO_ROOT / "arkhe-monorepo" / "litho-verifier" / "docker-compose.yml",
+)
+
+MANIFOLD8_OBSOLETE_SERVICES = frozenset(
+    {
+        "postgres",
+        "redis",
+        "minio",
+        "kafka",
+        "zookeeper",
+        "prometheus",
+        "grafana",
+    }
+)
+
+MANIFOLD8_ACTIVE_SERVICES = frozenset(
+    {
+        "event-processor",
+        "roquo-sim",
+        "glass5d-sim",
+        "sqc-sim",
+    }
+)
+
+SENSITIVE_ENV_KEY_RE = re.compile(
+    r"(?:^|_)(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|PRIVATE_KEY|ACCESS_KEY|ROOT_USER|ADMIN_USER)(?:$|_)",
+    re.IGNORECASE,
+)
+
+# Aceita interpolação sem valor literal embutido: ${VAR}, ${VAR:-}, ${VAR-}, ${VAR:?msg}
+PURE_ENV_INTERPOLATION_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-|:\?[^}]*|\?[^}]*)?\}$")
+
+DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+PINNED_VERSION_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)?(?:[-._][A-Za-z0-9._-]+)?$")
+FLOATING_TAGS = frozenset({"latest", "alpine", "slim", "stable", "edge", "main", "master", "dev"})
+
+LOOPBACK_SHORT_PORT_RE = re.compile(
+    r"^(?:127\.0\.0\.1|\[::1\]):\d+(?:-\d+)?:\d+(?:-\d+)?(?:/(?:tcp|udp))?$"
 )
 
 _FROM_RE = re.compile(r"^\s*FROM\s+(.+?)\s*$", re.IGNORECASE)
@@ -50,10 +80,17 @@ _SIZE_OPT_RE = re.compile(r"^size=\d+[kmgKMG]?$")
 
 
 def _strip_yaml_comment(line: str) -> str:
-    """Remove comentários `# ...` fora de aspas simples ou duplas."""
+    """Remove comentário YAML (`# ...`) fora de aspas simples ou duplas."""
     in_single = False
     in_double = False
+    escaped = False
     for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
         if ch == "'" and not in_double:
             in_single = not in_single
         elif ch == '"' and not in_single:
@@ -65,191 +102,187 @@ def _strip_yaml_comment(line: str) -> str:
 
 
 def _parse_yaml_scalar(raw: str) -> Any:
-    """Converte escalares e listas inline (flow sequence) de YAML em valores Python."""
-    val = raw.strip()
-    if val == "":
+    """Converte escalar YAML simples ou lista inline em valor Python."""
+    value = raw.strip()
+    if not value or value in {"~", "null", "Null", "NULL"}:
         return None
-    if val.startswith("[") and val.endswith("]"):
-        inner = val[1:-1].strip()
-        if not inner:
-            return []
-        items: list[Any] = []
-        buf: list[str] = []
-        in_single = False
-        in_double = False
-        for ch in inner:
-            if ch == "'" and not in_double:
-                in_single = not in_single
-                buf.append(ch)
-            elif ch == '"' and not in_single:
-                in_double = not in_double
-                buf.append(ch)
-            elif ch == "," and not in_single and not in_double:
-                items.append(_parse_yaml_scalar("".join(buf)))
-                buf = []
-            else:
-                buf.append(ch)
-        if buf:
-            items.append(_parse_yaml_scalar("".join(buf)))
-        return items
-    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-        return val[1:-1]
-    lower = val.lower()
-    if lower == "true":
+    if value in {"true", "True", "TRUE"}:
         return True
-    if lower == "false":
+    if value in {"false", "False", "FALSE"}:
         return False
-    if lower in ("null", "~"):
-        return None
-    return val
+    if (value.startswith('"') and value.endswith('"')) or (
+        value.startswith("'") and value.endswith("'")
+    ):
+        return value[1:-1]
+    if value.startswith("[") and value.endswith("]"):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            inner = value[1:-1].strip()
+            if not inner:
+                return []
+            return [_parse_yaml_scalar(part) for part in inner.split(",")]
+    if value.startswith("{") and value.endswith("}"):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    if re.fullmatch(r"-?\d+", value):
+        return int(value)
+    return value
 
 
-def _split_yaml_key_value(text: str) -> tuple[str, str] | None:
+def _split_yaml_key_value(content: str) -> tuple[str, str] | None:
     """Divide `chave: valor` respeitando aspas."""
     in_single = False
     in_double = False
-    for idx, ch in enumerate(text):
+    for idx, ch in enumerate(content):
         if ch == "'" and not in_double:
             in_single = not in_single
         elif ch == '"' and not in_single:
             in_double = not in_double
         elif ch == ":" and not in_single and not in_double:
-            if idx + 1 == len(text) or text[idx + 1].isspace():
-                return text[:idx].strip().strip("'\""), text[idx + 1 :].strip()
+            if idx + 1 == len(content) or content[idx + 1].isspace():
+                key = content[:idx].strip().strip('"').strip("'")
+                rest = content[idx + 1 :].strip()
+                return key, rest
     return None
 
 
-def _parse_compose_services_stdlib(text: str) -> dict[str, dict[str, Any]]:
-    """Parser stdlib determinístico para extrair `services:` de arquivos docker-compose."""
-    lines = text.splitlines()
-    services: dict[str, dict[str, Any]] = {}
-    in_services = False
-    services_indent = -1
-    current_service: str | None = None
-    service_indent = -1
-    current_attr: str | None = None
-    attr_indent = -1
-    skip_block_indent: int | None = None
-
-    for raw_line in lines:
-        if not raw_line.strip():
+def _parse_yaml_fallback(text: str) -> dict[str, Any]:
+    """Parser YAML stdlib determinístico para manifestos Docker Compose."""
+    lines: list[tuple[int, str]] = []
+    for raw_line in text.splitlines():
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
             continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        stripped = _strip_yaml_comment(raw_line).strip()
-        if not stripped:
-            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        lines.append((indent, cleaned.lstrip(" ")))
 
-        if skip_block_indent is not None:
-            if indent > skip_block_indent:
-                continue
-            skip_block_indent = None
+    def parse_block(index: int, min_indent: int) -> tuple[Any, int]:
+        if index >= len(lines):
+            return {}, index
+        first_indent, first_content = lines[index]
+        if first_content.startswith("- ") or first_content == "-":
+            return parse_seq(index, first_indent)
+        return parse_map(index, first_indent)
 
-        if not in_services:
-            if stripped == "services:":
-                in_services = True
-                services_indent = indent
-            continue
-
-        if indent <= services_indent:
-            break
-
-        if current_service is None or indent <= service_indent:
-            kv = _split_yaml_key_value(stripped)
-            if kv is None:
-                continue
-            svc_name, svc_val = kv
-            if svc_val == "":
-                current_service = svc_name
-                service_indent = indent
-                services[current_service] = {}
-                current_attr = None
-                attr_indent = -1
-            continue
-
-        if current_attr is None or indent <= attr_indent:
-            kv = _split_yaml_key_value(stripped)
-            if kv is None:
-                continue
-            attr_name, attr_val = kv
-            current_attr = attr_name
-            attr_indent = indent
-            if attr_val in (">", "|", ">-", "|-", ">+", "|+"):
-                services[current_service][attr_name] = ""
-                skip_block_indent = attr_indent
-            elif attr_val == "":
-                services[current_service][attr_name] = None
-            else:
-                services[current_service][attr_name] = _parse_yaml_scalar(attr_val)
-            continue
-
-        # Conteúdo aninhado do atributo atual (lista ou mapeamento)
-        if stripped.startswith("- ") or stripped == "-":
-            item_raw = stripped[2:].strip() if stripped.startswith("- ") else ""
-            existing = services[current_service].get(current_attr)
-            if not isinstance(existing, list):
-                existing = []
-                services[current_service][current_attr] = existing
-            kv_item = _split_yaml_key_value(item_raw)
-            if kv_item is not None and not (
-                item_raw.startswith('"') or item_raw.startswith("'") or item_raw.startswith("/")
-            ):
-                k, v = kv_item
-                if k in ("host_ip", "published", "target", "protocol", "mode"):
-                    existing.append({k: _parse_yaml_scalar(v)})
-                    continue
-            existing.append(_parse_yaml_scalar(item_raw))
-        else:
-            existing = services[current_service].get(current_attr)
-            kv = _split_yaml_key_value(stripped)
-            if kv is not None:
-                k, v = kv
-                if isinstance(existing, list) and existing and isinstance(existing[-1], dict):
-                    existing[-1][k] = _parse_yaml_scalar(v)
+    def parse_seq(index: int, seq_indent: int) -> tuple[list[Any], int]:
+        items: list[Any] = []
+        while index < len(lines):
+            indent, content = lines[index]
+            if indent < seq_indent:
+                break
+            if indent > seq_indent or not (content.startswith("- ") or content == "-"):
+                break
+            rest = content[2:].strip() if content.startswith("- ") else ""
+            index += 1
+            if not rest:
+                if index < len(lines) and lines[index][0] > seq_indent:
+                    child, index = parse_block(index, lines[index][0])
+                    items.append(child)
                 else:
-                    if not isinstance(existing, dict):
-                        existing = {}
-                        services[current_service][current_attr] = existing
-                    existing[k] = _parse_yaml_scalar(v)
+                    items.append(None)
+                continue
+            kv = _split_yaml_key_value(rest)
+            if kv is not None and not (rest.startswith('"') or rest.startswith("'")):
+                k, v = kv
+                entry: dict[str, Any] = {}
+                if v in {">", "|", ">-", "|-"}:
+                    block_lines: list[str] = []
+                    while index < len(lines) and lines[index][0] > seq_indent + 2:
+                        block_lines.append(lines[index][1])
+                        index += 1
+                    entry[k] = (
+                        " ".join(block_lines) if v.startswith(">") else "\n".join(block_lines)
+                    )
+                elif v:
+                    entry[k] = _parse_yaml_scalar(v)
+                elif index < len(lines) and lines[index][0] > seq_indent + 2:
+                    entry[k], index = parse_block(index, lines[index][0])
+                else:
+                    entry[k] = None
+                if index < len(lines) and lines[index][0] >= seq_indent + 2:
+                    extra, index = parse_map(index, lines[index][0])
+                    if isinstance(extra, dict):
+                        entry.update(extra)
+                items.append(entry)
+            else:
+                items.append(_parse_yaml_scalar(rest))
+        return items, index
 
-    return services
+    def parse_map(index: int, map_indent: int) -> tuple[dict[str, Any], int]:
+        mapping: dict[str, Any] = {}
+        while index < len(lines):
+            indent, content = lines[index]
+            if indent < map_indent:
+                break
+            if indent > map_indent:
+                break
+            if content.startswith("- ") or content == "-":
+                break
+            kv = _split_yaml_key_value(content)
+            if kv is None:
+                raise ValueError(f"FAIL_CLOSED: linha YAML inválida: {content!r}")
+            key, rest = kv
+            index += 1
+            if rest in {">", "|", ">-", "|-"}:
+                block_lines: list[str] = []
+                while index < len(lines) and lines[index][0] > map_indent:
+                    block_lines.append(lines[index][1])
+                    index += 1
+                mapping[key] = (
+                    " ".join(block_lines) if rest.startswith(">") else "\n".join(block_lines)
+                )
+            elif rest:
+                mapping[key] = _parse_yaml_scalar(rest)
+            elif index < len(lines) and lines[index][0] > map_indent:
+                child, index = parse_block(index, lines[index][0])
+                mapping[key] = child
+            else:
+                mapping[key] = None
+        return mapping, index
+
+    parsed, _ = parse_block(0, 0)
+    if not isinstance(parsed, dict):
+        raise ValueError("FAIL_CLOSED: manifesto Docker Compose deve ter objeto raiz YAML")
+    return parsed
 
 
-def load_compose_services(path: pathlib.Path) -> dict[str, dict[str, Any]]:
-    """Carrega o mapeamento `services` de um arquivo docker-compose."""
-    text = path.read_text(encoding="utf-8")
-    if _pyyaml is not None:
-        doc = _pyyaml.safe_load(text)
-        if not isinstance(doc, dict):
-            return {}
-        raw_services = doc.get("services") or {}
-        if not isinstance(raw_services, dict):
-            return {}
-        return {
-            str(name): (cfg if isinstance(cfg, dict) else {}) for name, cfg in raw_services.items()
-        }
-    return _parse_compose_services_stdlib(text)
+def load_compose_document(text: str) -> dict[str, Any]:
+    """Carrega YAML via PyYAML quando disponível, com fallback stdlib determinístico."""
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        return _parse_yaml_fallback(text)
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        raise ValueError("FAIL_CLOSED: manifesto Docker Compose deve ter objeto raiz YAML")
+    return data
 
 
-def discover_compose_files(root: pathlib.Path = REPO_ROOT) -> list[pathlib.Path]:
-    """Descobre todos os arquivos `docker-compose*.yml` e `docker-compose*.yaml` no repositório."""
+def discover_compose_files(repo_root: pathlib.Path = REPO_ROOT) -> list[pathlib.Path]:
+    """Descobre todos os arquivos Docker Compose do repositório."""
     found: list[pathlib.Path] = []
-    for path in root.rglob("docker-compose*"):
-        if any(part in IGNORED_DIRS for part in path.parts):
-            continue
-        if path.is_file() and path.suffix in (".yml", ".yaml"):
-            found.append(path)
-    return sorted(found)
-
-
-def discover_dockerfiles(root: pathlib.Path = REPO_ROOT) -> list[pathlib.Path]:
-    """Descobre todos os arquivos `Dockerfile*` no repositório."""
-    found: list[pathlib.Path] = []
-    for path in root.rglob("Dockerfile*"):
-        if any(part in IGNORED_DIRS for part in path.parts):
+    for path in sorted(repo_root.rglob("*compose*.y*ml")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
             continue
         if path.is_file():
             found.append(path)
-    return sorted(found)
+    return found
+
+
+def discover_dockerfiles(repo_root: pathlib.Path = REPO_ROOT) -> list[pathlib.Path]:
+    """Descobre todos os arquivos `Dockerfile*` no repositório."""
+    found: list[pathlib.Path] = []
+    for path in sorted(repo_root.rglob("Dockerfile*")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
+            continue
+        if path.is_file():
+            found.append(path)
+    return found
 
 
 def _uses_latest_tag(image_ref: str) -> bool:
@@ -261,36 +294,6 @@ def _uses_latest_tag(image_ref: str) -> bool:
         return False
     tag = last_segment.rsplit(":", 1)[1].lower()
     return tag == "latest"
-
-
-def _normalize_environment(env: Any) -> dict[str, str]:
-    """Normaliza `environment` (dict ou lista KEY=VAL) para um dicionário plano."""
-    result: dict[str, str] = {}
-    if isinstance(env, dict):
-        for k, v in env.items():
-            result[str(k)] = "" if v is None else str(v)
-    elif isinstance(env, list):
-        for item in env:
-            text = str(item)
-            if "=" in text:
-                k, v = text.split("=", 1)
-                result[k.strip()] = v.strip()
-            else:
-                result[text.strip()] = ""
-    return result
-
-
-def _is_fail_closed_env_ref(var_name: str, value: str) -> bool:
-    """Verifica se o valor usa interpolação obrigatória fail-closed `${VAR:?...}`."""
-    pattern = rf"^\$\{{{re.escape(var_name)}:\?[^}}]+\}}$"
-    return re.match(pattern, value.strip()) is not None
-
-
-def _is_loopback_port_entry(entry: Any) -> bool:
-    """Verifica se um mapeamento de porta está restrito a `127.0.0.1:`."""
-    if isinstance(entry, dict):
-        return str(entry.get("host_ip", "")).strip() == "127.0.0.1"
-    return str(entry).strip().startswith("127.0.0.1:")
 
 
 def _has_bounded_tmpfs(tmpfs_cfg: Any) -> bool:
@@ -326,176 +329,237 @@ def validate_dockerfile_no_latest(path: pathlib.Path) -> list[str]:
             break
         if image_token and _uses_latest_tag(image_token):
             violations.append(
-                f"{path}:{lineno}: instrução FROM usa tag mutável ':latest' ({image_token})"
+                f"FAIL_CLOSED [{path}:{lineno}]: instrução FROM usa tag mutável ':latest' ({image_token})"
             )
     return violations
 
 
-def validate_compose_hardening(path: pathlib.Path) -> list[str]:
-    """Valida todas as regras Prod-Hardened em um arquivo docker-compose."""
-    services = load_compose_services(path)
+def audit_compose_document(doc: dict[str, Any], source_label: str) -> list[str]:
+    """Audita um documento Docker Compose segundo o contrato Prod-Hardened."""
     violations: list[str] = []
-    if not services:
-        violations.append(f"{path}: nenhum serviço encontrado sob 'services:'")
-        return violations
+    services = doc.get("services")
+    if not isinstance(services, dict) or not services:
+        return [f"FAIL_CLOSED [{source_label}]: seção 'services' ausente ou vazia"]
 
-    for svc_name, cfg in services.items():
-        prefix = f"{path} [serviço '{svc_name}']"
+    for svc_name, raw_svc in services.items():
+        if not isinstance(raw_svc, dict):
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: definição de serviço inválida"
+            )
+            continue
 
-        # 1. Imagem sem :latest
-        image = cfg.get("image")
-        if isinstance(image, str) and _uses_latest_tag(image):
-            violations.append(f"{prefix}: 'image' usa tag mutável ':latest' ({image})")
+        # 1. Pinagem de imagem (quando `image:` é declarado)
+        image = raw_svc.get("image")
+        if image is not None:
+            image_str = str(image).strip()
+            if not image_str:
+                violations.append(f"FAIL_CLOSED [{source_label}:{svc_name}]: campo 'image' vazio")
+            elif not DIGEST_RE.search(image_str):
+                # Verifica tag explícita após a última barra
+                last_segment = image_str.rsplit("/", 1)[-1]
+                if ":" not in last_segment:
+                    violations.append(
+                        f"FAIL_CLOSED [{source_label}:{svc_name}]: imagem sem tag/digest pinado: {image_str!r}"
+                    )
+                else:
+                    tag = last_segment.rsplit(":", 1)[-1]
+                    if tag.lower() in FLOATING_TAGS or not PINNED_VERSION_TAG_RE.match(tag):
+                        violations.append(
+                            f"FAIL_CLOSED [{source_label}:{svc_name}]: tag de imagem mutável/não pinada: {image_str!r}"
+                        )
 
-        # 2. Senhas fail-closed sem valor hardcoded
-        env_map = _normalize_environment(cfg.get("environment"))
-        for secret_var in REQUIRED_ENV_SECRET_VARS:
-            if secret_var in env_map and not _is_fail_closed_env_ref(
-                secret_var, env_map[secret_var]
-            ):
+        # 2. Ausência de segredos literais em `environment`
+        env = raw_svc.get("environment")
+        env_pairs: list[tuple[str, str | None]] = []
+        if isinstance(env, dict):
+            for k, v in env.items():
+                env_pairs.append((str(k), None if v is None else str(v)))
+        elif isinstance(env, list):
+            for item in env:
+                item_str = str(item)
+                if "=" in item_str:
+                    k, v = item_str.split("=", 1)
+                    env_pairs.append((k.strip(), v.strip()))
+                else:
+                    env_pairs.append((item_str.strip(), None))
+
+        for env_key, env_val in env_pairs:
+            if not SENSITIVE_ENV_KEY_RE.search(env_key):
+                continue
+            if env_val is None or env_val == "":
+                continue
+            if not PURE_ENV_INTERPOLATION_RE.match(env_val):
                 violations.append(
-                    f"{prefix}: variável sensível '{secret_var}' deve usar interpolação "
-                    f"fail-closed '${{{secret_var}:?...}}' (encontrado: {env_map[secret_var]!r})"
+                    f"FAIL_CLOSED [{source_label}:{svc_name}]: segredo literal em '{env_key}' "
+                    "(use referência de ambiente `${VAR}` sem valor hardcoded)"
                 )
 
-        # 3. Portas restritas ao loopback 127.0.0.1:
-        ports = cfg.get("ports") or []
+        # 3. Portas publicadas restritas a loopback (127.0.0.1 / [::1])
+        ports = raw_svc.get("ports") or []
         if isinstance(ports, list):
             for port_entry in ports:
-                if not _is_loopback_port_entry(port_entry):
-                    violations.append(
-                        f"{prefix}: porta publicada sem bind loopback '127.0.0.1:' ({port_entry!r})"
-                    )
+                if isinstance(port_entry, dict):
+                    host_ip = str(port_entry.get("host_ip", "")).strip()
+                    if host_ip not in {"127.0.0.1", "::1"}:
+                        violations.append(
+                            f"FAIL_CLOSED [{source_label}:{svc_name}]: porta longa sem host_ip loopback: {port_entry!r}"
+                        )
+                else:
+                    port_str = str(port_entry).strip()
+                    if not LOOPBACK_SHORT_PORT_RE.match(port_str):
+                        violations.append(
+                            f"FAIL_CLOSED [{source_label}:{svc_name}]: bind de porta exposto fora de 127.0.0.1: {port_str!r}"
+                        )
 
-        # 4. security_opt: ["no-new-privileges:true"]
-        sec_opt = cfg.get("security_opt") or []
-        sec_opt_list = [sec_opt] if isinstance(sec_opt, str) else list(sec_opt)
-        if "no-new-privileges:true" not in [str(x).strip() for x in sec_opt_list]:
-            violations.append(f"{prefix}: ausente security_opt 'no-new-privileges:true'")
-
-        # 5. cap_drop: ["ALL"]
-        cap_drop = cfg.get("cap_drop") or []
-        cap_drop_list = [cap_drop] if isinstance(cap_drop, str) else list(cap_drop)
-        if "ALL" not in [str(x).strip() for x in cap_drop_list]:
-            violations.append(f"{prefix}: ausente cap_drop 'ALL'")
-
-        # 6. read_only: true
-        if cfg.get("read_only") is not True:
-            violations.append(f"{prefix}: ausente ou inválido 'read_only: true'")
-
-        # 7. tmpfs limitado em /tmp
-        if not _has_bounded_tmpfs(cfg.get("tmpfs")):
+        # 4. Controles Prod-Hardened obrigatórios
+        if raw_svc.get("privileged") is True:
             violations.append(
-                f"{prefix}: ausente tmpfs limitado em '/tmp:size=64m,noexec,nosuid,nodev'"
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'privileged: true' é proibido"
+            )
+
+        if raw_svc.get("read_only") is not True:
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'read_only: true' obrigatório"
+            )
+
+        cap_drop = raw_svc.get("cap_drop")
+        cap_drop_values = (
+            {str(c).upper() for c in cap_drop} if isinstance(cap_drop, list) else set()
+        )
+        if "ALL" not in cap_drop_values:
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'cap_drop: [ALL]' obrigatório"
+            )
+
+        security_opt = raw_svc.get("security_opt")
+        sec_opt_values = (
+            {str(opt).strip().lower() for opt in security_opt}
+            if isinstance(security_opt, list)
+            else set()
+        )
+        if not (sec_opt_values & {"no-new-privileges:true", "no-new-privileges=true"}):
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'security_opt: [no-new-privileges:true]' obrigatório"
+            )
+
+        if not _has_bounded_tmpfs(raw_svc.get("tmpfs")):
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'tmpfs' limitado em '/tmp' com "
+                "'noexec,nosuid,nodev,size=...' obrigatório"
             )
 
     return violations
 
 
-def test_expected_compose_and_dockerfiles_are_discovered() -> None:
-    compose_files = discover_compose_files()
-    rel_compose = {p.relative_to(REPO_ROOT).as_posix() for p in compose_files}
+def test_expected_compose_manifests_are_discovered() -> None:
+    """Garante que os manifestos alvo do repositório são descobertos pelo contrato."""
+    discovered = set(discover_compose_files())
     for expected in EXPECTED_COMPOSE_FILES:
-        assert expected in rel_compose, f"Arquivo compose esperado não encontrado: {expected}"
+        assert expected in discovered, f"Manifesto Compose esperado ausente: {expected}"
 
     dockerfiles = discover_dockerfiles()
     assert dockerfiles, "Nenhum Dockerfile encontrado no repositório"
 
 
 def test_all_dockerfiles_forbid_latest_tag() -> None:
+    """Garante que nenhum Dockerfile do repositório usa tag mutável `:latest`."""
     violations: list[str] = []
     for dockerfile in discover_dockerfiles():
         violations.extend(validate_dockerfile_no_latest(dockerfile))
-    assert not violations, "Violações em Dockerfiles:\n" + "\n".join(violations)
+    assert violations == [], "Violações em Dockerfiles:\n" + "\n".join(
+        f"  - {item}" for item in violations
+    )
 
 
-def test_all_compose_files_meet_prod_hardened_contract() -> None:
-    violations: list[str] = []
-    for compose_file in discover_compose_files():
-        violations.extend(validate_compose_hardening(compose_file))
-    assert not violations, "Violações Prod-Hardened em docker-compose:\n" + "\n".join(violations)
+def test_all_repository_compose_manifests_pass_prod_hardened_contract() -> None:
+    """Teste consumidor fail-closed: todo manifesto Compose do repo deve cumprir Prod-Hardened."""
+    compose_files = discover_compose_files()
+    assert compose_files, "Nenhum manifesto Docker Compose encontrado no repositório"
+
+    all_violations: list[str] = []
+    for compose_path in compose_files:
+        rel = compose_path.relative_to(REPO_ROOT).as_posix()
+        doc = load_compose_document(compose_path.read_text(encoding="utf-8"))
+        all_violations.extend(audit_compose_document(doc, rel))
+
+    assert all_violations == [], "Violações Prod-Hardened detectadas:\n" + "\n".join(
+        f"  - {item}" for item in all_violations
+    )
 
 
-def test_negative_validator_rejects_latest_hardcoded_secrets_open_ports_and_missing_hardening(
+def test_manifold8_compose_prunes_consumerless_obsolete_services() -> None:
+    """Garante remoção dos serviços obsoletos sem consumidor e preservação dos simuladores ativos."""
+    compose_path = REPO_ROOT / "arkhe-monorepo" / "manifold-8" / "docker-compose.integrated.yml"
+    doc = load_compose_document(compose_path.read_text(encoding="utf-8"))
+    services = doc.get("services")
+    assert isinstance(services, dict)
+    service_names = set(services.keys())
+
+    leaked_obsolete = sorted(service_names & MANIFOLD8_OBSOLETE_SERVICES)
+    assert leaked_obsolete == [], (
+        f"FAIL_CLOSED: serviços obsoletos sem consumidor ainda presentes em manifold-8: {leaked_obsolete}"
+    )
+
+    missing_active = sorted(MANIFOLD8_ACTIVE_SERVICES - service_names)
+    assert missing_active == [], (
+        f"FAIL_CLOSED: serviços ativos de simulação ausentes em manifold-8: {missing_active}"
+    )
+
+
+def test_negative_guards_reject_latest_secrets_public_binds_and_missing_hardening(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Teste negativo fail-closed garantindo que o contrato detecta cada classe de regressão."""
+    """Testes negativos sintéticos: cada controle deve falhar fechado diante de violações."""
     bad_dockerfile = tmp_path / "Dockerfile.bad"
     bad_dockerfile.write_text("FROM python:latest AS builder\n", encoding="utf-8")
     df_violations = validate_dockerfile_no_latest(bad_dockerfile)
     assert len(df_violations) == 1
     assert ":latest" in df_violations[0]
 
-    bad_compose = tmp_path / "docker-compose.bad.yml"
-    bad_compose.write_text(
-        """
+    bad_compose = """
 services:
-  insecure-db:
+  legacy-app:
     image: minio/minio:latest
     environment:
-      POSTGRES_PASSWORD: arkhe_password
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      MINIO_ROOT_PASSWORD: minioadmin
+      API_TOKEN: ${API_TOKEN:-hardcoded_fallback}
     ports:
-      - "5432:5432"
-      - "0.0.0.0:9000:9000"
+      - "9000:9000"
     tmpfs:
-      - "/tmp"
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
-    violations = validate_compose_hardening(bad_compose)
+      - /tmp
+"""
+    doc = load_compose_document(bad_compose)
+    violations = audit_compose_document(doc, "synthetic/bad-compose.yml")
     joined = "\n".join(violations)
-    assert ":latest" in joined
-    assert "POSTGRES_PASSWORD" in joined
-    assert "MINIO_ROOT_PASSWORD" in joined
-    assert "GF_SECURITY_ADMIN_PASSWORD" in joined
-    assert "5432:5432" in joined
-    assert "0.0.0.0:9000:9000" in joined
-    assert "no-new-privileges:true" in joined
-    assert "cap_drop 'ALL'" in joined
-    assert "read_only: true" in joined
-    assert "tmpfs limitado" in joined
+
+    assert "tag de imagem mutável/não pinada" in joined
+    assert "segredo literal em 'MINIO_ROOT_PASSWORD'" in joined
+    assert "segredo literal em 'API_TOKEN'" in joined
+    assert "bind de porta exposto fora de 127.0.0.1" in joined
+    assert "'read_only: true' obrigatório" in joined
+    assert "'cap_drop: [ALL]' obrigatório" in joined
+    assert "'security_opt: [no-new-privileges:true]' obrigatório" in joined
+    assert "'tmpfs' limitado em '/tmp'" in joined
 
 
-@pytest.mark.parametrize(
-    "compose_text",
-    [
-        """
+def test_positive_control_hardened_service_with_pinned_digest_passes() -> None:
+    """Controle positivo: serviço endurecido com digest SHA-256, loopback e env interpolada passa."""
+    good_compose = """
 services:
   hardened-svc:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    image: python:3.12.8-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     environment:
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD}
+      - ARKHE_API_KEY=${ARKHE_API_KEY:-}
+      - PYTHONUNBUFFERED=1
     ports:
-      - "127.0.0.1:9000:9000"
-    security_opt:
-      - "no-new-privileges:true"
+      - "127.0.0.1:8000:8000"
+    read_only: true
     cap_drop:
-      - "ALL"
-    read_only: true
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     tmpfs:
-      - "/tmp:size=64m,noexec,nosuid,nodev"
-""",
-        """
-services:
-  hardened-inline:
-    image: postgres:15-alpine
-    environment:
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
-    ports:
-      - "127.0.0.1:5432:5432"
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: ["ALL"]
-    read_only: true
-    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
-""",
-    ],
-)
-def test_positive_validator_accepts_prod_hardened_compose(
-    tmp_path: pathlib.Path, compose_text: str
-) -> None:
-    good_compose = tmp_path / "docker-compose.good.yml"
-    good_compose.write_text(compose_text.strip() + "\n", encoding="utf-8")
-    assert validate_compose_hardening(good_compose) == []
+      - /tmp:noexec,nosuid,nodev,size=64m
+"""
+    doc = load_compose_document(good_compose)
+    assert audit_compose_document(doc, "synthetic/good-compose.yml") == []

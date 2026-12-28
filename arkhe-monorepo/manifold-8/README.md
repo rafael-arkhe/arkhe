@@ -63,15 +63,13 @@ Quando `ROQUO_API_URL`/`GLASS5D_API_URL` não respondem, `SIMULATION_MODE=true` 
 docker compose -f docker-compose.integrated.yml up --build
 ```
 
-| Serviço       | Porta  |
-|---------------|--------|
-| Event Processor | 8000 |
-| ROQUO sim     | 8081  |
-| Glass5D sim   | 8082  |
-| SQC sim       | 8083  |
-| Prometheus    | 9090  |
-| Grafana       | 3000  |
-| Dashboard     | 8501  |
+| Serviço         | Endereço (loopback) |
+|-----------------|---------------------|
+| Event Processor | `127.0.0.1:8000`    |
+| ROQUO sim       | `127.0.0.1:8081`    |
+| Glass5D sim     | `127.0.0.1:8082`    |
+| SQC sim         | `127.0.0.1:8083`    |
+| Dashboard       | `127.0.0.1:8501`    |
 
 ## Testes de integração
 
