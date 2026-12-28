@@ -551,3 +551,156 @@ test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet,
   );
   assert.equal(crossRpcRes._dump().statusCode, 403);
 });
+
+test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs, 48/48 AGI checklist, fail-closed authority state, filters, and 403/405 guards", async () => {
+  const { default: handler } = await import("../api/usf.js");
+
+  const res = createMockRes();
+  await handler(createMockReq({ method: "GET", url: "/api/usf" }), res);
+  const out = res._dump();
+
+  assert.equal(out.statusCode, 200);
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.usf.v1");
+  assert.equal(out.json.contractVersion, "usf-p7-contract/v1");
+  assert.equal(out.json.specId, "USF-P7-UNIFIED-STUDIO");
+  assert.equal(out.json.phases, "F0-F12");
+
+  // Estado fail-closed explícito de autoridade
+  assert.equal(out.json.authorityBanner.security_authority_label, "Sem autoridade de segurança");
+  assert.equal(out.json.authorityBanner.policy_authority_id, "USF-FND-003");
+  assert.equal(out.json.authorityBanner.freeze_gate_status, "NOT_AUTHORIZED");
+  assert.equal(out.json.authorityBanner.freeze_gate_label, "FREEZE_GATE: NOT_AUTHORIZED");
+  assert.equal(out.json.authorityBanner.read_only_portal, true);
+  assert.equal(out.json.failClosedPolicy.ui_has_security_authority, false);
+  assert.equal(out.json.failClosedPolicy.allow_freeze_gate_override, false);
+  assert.equal(out.json.failClosedPolicy.require_independent_c5_verifier, true);
+  assert.equal(out.json.failClosedPolicy.epistemic_tau_when_not_authorized, "HOLD");
+
+  // Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED)
+  assert.equal(out.json.agiChecklist.passed, 48);
+  assert.equal(out.json.agiChecklist.total, 48);
+  assert.equal(out.json.agiChecklist.percentage, "100%");
+  assert.equal(out.json.agiChecklist.o06Status, "VERIFIED");
+  assert.equal(out.json.agiChecklist.portalFreezeGate, "FREEZE_GATE: NOT_AUTHORIZED");
+
+  // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
+  const telemetry = out.json.telemetry;
+  assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
+  assert.equal(telemetry.status, "VERIFIED");
+  assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
+  assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
+  assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
+  assert.match(telemetry.jcs_sha256, /^sha256:[0-9a-f]{64}$/);
+
+  assert.equal(telemetry.ac_gates.length, 16);
+  assert.equal(telemetry.ac_gates[0].ac_id, "AC-01");
+  assert.equal(telemetry.ac_gates[15].ac_id, "AC-16");
+  assert.equal(out.json.summary.total_ac_gates, 16);
+  assert.equal(out.json.summary.passed_ac_gates, 16);
+
+  assert.equal(telemetry.labs.length, 25);
+  assert.equal(telemetry.labs[0].lab_id, "LAB-01");
+  assert.equal(telemetry.labs[24].lab_id, "LAB-25");
+  assert.equal(out.json.summary.total_labs, 25);
+  assert.equal(out.json.summary.verified_labs, 25);
+
+  // Filtro por gate=AC-06
+  const gateRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/usf?gate=AC-06",
+      query: { gate: "AC-06" },
+    }),
+    gateRes,
+  );
+  const gateOut = gateRes._dump();
+  assert.equal(gateOut.statusCode, 200);
+  assert.equal(gateOut.json.filters.gate, "AC-06");
+  assert.equal(gateOut.json.filteredGates.length, 1);
+  assert.equal(gateOut.json.filteredGates[0].ac_id, "AC-06");
+
+  // Filtro por status=PASS
+  const statusRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/usf?status=PASS",
+      query: { status: "PASS" },
+    }),
+    statusRes,
+  );
+  const statusOut = statusRes._dump();
+  assert.equal(statusOut.statusCode, 200);
+  assert.equal(statusOut.json.filters.status, "PASS");
+  assert.equal(statusOut.json.filteredGates.length, 16);
+  assert.ok(statusOut.json.filteredGates.every((g) => g.verdict === "PASS"));
+
+  // Filtro inválido (fail-closed -> HTTP 400)
+  const badGateRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/usf?gate=AC-99",
+      query: { gate: "AC-99" },
+    }),
+    badGateRes,
+  );
+  assert.equal(badGateRes._dump().statusCode, 400);
+
+  const badStatusRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/usf?status=BOGUS",
+      query: { status: "BOGUS" },
+    }),
+    badStatusRes,
+  );
+  assert.equal(badStatusRes._dump().statusCode, 400);
+
+  // Cross-origin bloqueado (HTTP 403)
+  const crossRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/usf",
+      headers: { origin: "https://evil.example" },
+    }),
+    crossRes,
+  );
+  assert.equal(crossRes._dump().statusCode, 403);
+
+  // Método não permitido (HTTP 405)
+  const postRes = createMockRes();
+  await handler(createMockReq({ method: "POST", url: "/api/usf" }), postRes);
+  assert.equal(postRes._dump().statusCode, 405);
+});
+
+test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, and /api/overview", async () => {
+  const { default: specHandler } = await import("../api/spec.js");
+  const { default: overviewHandler } = await import("../api/overview.js");
+
+  const specRes = createMockRes();
+  await specHandler(createMockReq({ method: "GET", url: "/api/spec" }), specRes);
+  const specOut = specRes._dump();
+  assert.equal(specOut.statusCode, 200);
+  const specUsfEndpoint = specOut.json.endpoints.find((ep) => ep.path === "/api/usf");
+  assert.ok(specUsfEndpoint, "/api/spec must list /api/usf");
+  assert.equal(specUsfEndpoint.method, "GET");
+  assert.equal(specUsfEndpoint.failClosed, true);
+
+  const overviewRes = createMockRes();
+  await overviewHandler(createMockReq({ method: "GET", url: "/api/overview" }), overviewRes);
+  const overviewOut = overviewRes._dump();
+  assert.equal(overviewOut.statusCode, 200);
+  const overviewUsfEndpoint = overviewOut.json.endpoints.find((ep) => ep.path === "/api/usf");
+  assert.ok(overviewUsfEndpoint, "/api/overview must list /api/usf");
+  assert.equal(overviewOut.json.usfP7?.freezeGate, "FREEZE_GATE: NOT_AUTHORIZED");
+  assert.equal(overviewOut.json.usfP7?.securityAuthorityLabel, "Sem autoridade de segurança");
+
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
+  assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
+});
