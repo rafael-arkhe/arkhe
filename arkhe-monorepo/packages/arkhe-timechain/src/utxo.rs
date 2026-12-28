@@ -8,13 +8,21 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Failure modes of a flux-tube spend.
+/// Failure modes of a flux-tube spend or mint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UtxoError {
     /// An input index does not exist.
     UnknownInput,
     /// An input was already spent (double-spend via reconnection).
     AlreadySpent,
+    /// An input index appeared more than once in the same transaction.
+    DuplicateInput,
+    /// No inputs were provided for a spend.
+    EmptyInputs,
+    /// An amount or flux value is non-finite, negative, or (for amount) non-positive.
+    InvalidAmountOrFlux,
+    /// Tolerance is non-finite or negative.
+    InvalidTolerance,
     /// Sum of input flux differs from the sum of output flux.
     FluxMismatch,
 }
@@ -66,8 +74,18 @@ impl FluxLedger {
         self.utxos.iter().filter(|u| !u.spent).count()
     }
 
-    /// Create a brand-new output (e.g. a genesis/coinbase flux tube).
-    pub fn mint(&mut self, txid: [u8; 32], out_index: u32, amount: f64, flux: f64, height: u64) {
+    /// Create a brand-new output (e.g. a genesis/coinbase flux tube) with fail-closed validation.
+    pub fn try_mint(
+        &mut self,
+        txid: [u8; 32],
+        out_index: u32,
+        amount: f64,
+        flux: f64,
+        height: u64,
+    ) -> Result<(), UtxoError> {
+        if !(amount.is_finite() && amount > 0.0 && flux.is_finite() && flux >= 0.0) {
+            return Err(UtxoError::InvalidAmountOrFlux);
+        }
         self.utxos.push(Utxo {
             txid,
             out_index,
@@ -76,6 +94,20 @@ impl FluxLedger {
             flux,
             spent: false,
         });
+        Ok(())
+    }
+
+    /// Create a brand-new output (e.g. a genesis/coinbase flux tube).
+    ///
+    /// # Panics
+    /// Panics if `amount` is not finite and strictly positive, or if `flux` is
+    /// not finite and non-negative. Prefer [`Self::try_mint`] for fallible
+    /// validation.
+    pub fn mint(&mut self, txid: [u8; 32], out_index: u32, amount: f64, flux: f64, height: u64) {
+        assert!(
+            self.try_mint(txid, out_index, amount, flux, height).is_ok(),
+            "FluxLedger::mint requires finite amount > 0.0 and finite flux >= 0.0"
+        );
     }
 
     /// Spend a set of input tubes into new outputs, verifying flux conservation.
