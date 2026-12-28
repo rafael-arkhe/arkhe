@@ -33,7 +33,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use std::collections::BTreeSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -909,25 +909,28 @@ impl FormalVerificationGrpcService {
     /// Configura o teto máximo `C` de rodadas preparadas e rodadas comitadas mantidas em memória.
     ///
     /// Valores iguais a `0` são normalizados fail-closed para `1`, impedindo crescimento ilimitado.
+    /// Se o mutex interno estiver envenenado (`PoisonError`), aciona imediatamente o latch fail-closed.
     #[must_use]
     pub fn with_max_prepared_rounds(self, max_rounds: usize) -> Self {
-        {
-            let mut cache = self
-                .prepared_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            cache.set_max_entries(max_rounds);
+        match self.prepared_rounds.lock() {
+            Ok(mut cache) => cache.set_max_entries(max_rounds),
+            Err(_) => self.latch_corrupted("prepared_rounds"),
         }
         self
     }
 
     /// Retorna o teto máximo `C` configurado para o cache de rodadas preparadas e comitadas.
+    ///
+    /// Se o mutex interno estiver envenenado (`PoisonError`), aciona o latch fail-closed e retorna `0`.
     #[must_use]
     pub fn max_prepared_rounds(&self) -> usize {
-        self.prepared_rounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .max_entries()
+        match self.prepared_rounds.lock() {
+            Ok(cache) => cache.max_entries(),
+            Err(_) => {
+                self.latch_corrupted("prepared_rounds");
+                0
+            }
+        }
     }
 
     /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
@@ -1063,12 +1066,53 @@ impl FormalVerificationGrpcService {
         });
     }
 
+    /// Aciona o latch fail-closed de integridade após detecção de `PoisonError` em mutex interno.
+    fn latch_corrupted(&self, lock_name: &'static str) {
+        let was_latched = self.verifier_corrupted.swap(true, Ordering::AcqRel);
+        if !was_latched {
+            tracing::error!(
+                event = "verifier.lock_poison_latched",
+                node_id = %self.node_id,
+                lock = lock_name,
+                "{VERIFIER_LATCHED_ERROR_MESSAGE}"
+            );
+        }
+    }
+
+    /// Garante em `O(1)` (`Ordering::Acquire`) que a instância não está em latch fail-closed.
+    #[allow(clippy::result_large_err)]
+    fn ensure_not_latched(&self) -> Result<(), Status> {
+        if self.verifier_corrupted.load(Ordering::Acquire) {
+            return Err(Status::failed_precondition(VERIFIER_LATCHED_ERROR_MESSAGE));
+        }
+        Ok(())
+    }
+
+    /// Adquire o mutex `local_clock` em modo fail-closed, acionando o latch em caso de `PoisonError`.
+    #[allow(clippy::result_large_err)]
+    fn lock_local_clock(&self) -> Result<MutexGuard<'_, LogicalClock>, Status> {
+        self.local_clock.lock().map_err(|_| {
+            self.latch_corrupted("local_clock");
+            Status::internal("FAIL_CLOSED: verifier local_clock lock poisoned")
+        })
+    }
+
+    /// Adquire o mutex `prepared_rounds` em modo fail-closed, acionando o latch em caso de `PoisonError`.
+    #[allow(clippy::result_large_err)]
+    fn lock_prepared_rounds(&self) -> Result<MutexGuard<'_, PreparedRoundCache>, Status> {
+        self.prepared_rounds.lock().map_err(|_| {
+            self.latch_corrupted("prepared_rounds");
+            Status::internal("FAIL_CLOSED: verifier prepared_rounds lock poisoned")
+        })
+    }
+
     /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
-    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> LogicalClock {
-        let mut guard = self.local_clock.lock().unwrap_or_else(|e| e.into_inner());
+    #[allow(clippy::result_large_err)]
+    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> Result<LogicalClock, Status> {
+        let mut guard = self.lock_local_clock()?;
         let next = advance_logical_clock(Some(&*guard), incoming, &self.node_id);
         *guard = next.clone();
-        next
+        Ok(next)
     }
 }
 
@@ -1090,6 +1134,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         request: Request<VerifyProposalRequest>,
     ) -> Result<Response<VerifyProposalResponse>, Status> {
         let started = Instant::now();
+        self.ensure_not_latched()?;
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
             q.check_not_quarantined_async("verifier").await?;
@@ -1128,7 +1173,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
-        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref());
+        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref())?;
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
@@ -1181,6 +1226,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         request: Request<ProposeVerdictRequest>,
     ) -> Result<Response<ProposeVerdictResponse>, Status> {
         let started = Instant::now();
+        self.ensure_not_latched()?;
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
             q.check_not_quarantined_async("verifier").await?;
@@ -1235,7 +1281,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
-        let vote_clock = self.tick_clock(Some(coord_clock));
+        let vote_clock = self.tick_clock(Some(coord_clock))?;
         let mut vote = PrepareVote {
             protocol_version: PROTOCOL_VERSION.to_string(),
             round: req.round,
@@ -1254,10 +1300,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let vote_digest = sign_prepare_vote(&mut vote, &self.signing_key);
 
         {
-            let mut rounds = self
-                .prepared_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut rounds = self.lock_prepared_rounds()?;
             rounds
                 .insert_prepared((req.round, intent_digest, proposal_digest), vote.clone())
                 .map_err(|PreparedRoundError::AlreadyPreparedOrCommitted| {
@@ -1295,6 +1338,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         request: Request<CommitVerdictRequest>,
     ) -> Result<Response<CommitVerdictResponse>, Status> {
         let started = Instant::now();
+        self.ensure_not_latched()?;
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
         if let Some(q) = &self.quarantine_state {
             q.check_not_quarantined_async("verifier").await?;
@@ -1411,10 +1455,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             })?;
 
         let prepared_vote = {
-            let mut rounds = self
-                .prepared_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut rounds = self.lock_prepared_rounds()?;
             rounds
                 .consume_approved_for_commit((cert.round, intent_digest, proposal_digest))
                 .map_err(|err| match err {
@@ -1430,7 +1471,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 })?
         };
 
-        let _ = self.tick_clock(Some(commit_clock));
+        let _ = self.tick_clock(Some(commit_clock))?;
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
@@ -1975,5 +2016,35 @@ mod tests {
             assert!(cache.committed_rounds.len() <= 2);
             assert_eq!(cache.committed_rounds.len(), cache.committed_order.len());
         }
+    }
+
+    #[test]
+    fn poisoned_prepared_rounds_latches_sync_accessors_fail_closed() {
+        let ver_key = SigningKey::from_bytes(&[20u8; 32]);
+        let intent_key = SigningKey::from_bytes(&[21u8; 32]);
+        let cog_key = SigningKey::from_bytes(&[22u8; 32]);
+
+        let svc = FormalVerificationGrpcService::new(
+            ver_key.clone(),
+            intent_key.verifying_key(),
+            cog_key.verifying_key(),
+            Vec::new(),
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        );
+        assert!(!svc.is_corrupted_latched());
+        svc.poison_prepared_rounds_for_test();
+        assert_eq!(svc.max_prepared_rounds(), 0);
+        assert!(svc.is_corrupted_latched());
+
+        let svc_builder = FormalVerificationGrpcService::new(
+            ver_key,
+            intent_key.verifying_key(),
+            cog_key.verifying_key(),
+            Vec::new(),
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        );
+        svc_builder.poison_prepared_rounds_for_test();
+        let svc_builder = svc_builder.with_max_prepared_rounds(8);
+        assert!(svc_builder.is_corrupted_latched());
     }
 }
