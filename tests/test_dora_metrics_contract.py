@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import os
@@ -1278,6 +1279,13 @@ def test_cli_as_of_cutoff_prevents_future_runs_in_green_shas_and_mttr(tmp_path: 
                 "merge_commit_sha": "sha-future-green-2",
                 "base_ref": "main",
             },
+            {
+                "number": 304,
+                "created_at": "2026-12-20T12:00:00Z",
+                "merged_at": "2026-12-20T12:30:00Z",
+                "merge_commit_sha": "sha-in-progress-at-as-of",
+                "base_ref": "main",
+            },
         ],
         "workflow_runs": [
             # Run verde ANTES de as_of para PR #302 -> deve contar como merge verde em as_of
@@ -1319,6 +1327,18 @@ def test_cli_as_of_cutoff_prevents_future_runs_in_green_shas_and_mttr(tmp_path: 
                         ],
                     }
                 ],
+            },
+            # Run iniciado ANTES do corte mas concluído (updated_at) APÓS as_of -> NÃO pode vazar
+            {
+                "id": 9506,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-in-progress-at-as-of",
+                "conclusion": "success",
+                "created_at": "2026-12-21T01:58:00Z",
+                "run_started_at": "2026-12-21T01:58:05Z",
+                "updated_at": "2026-12-21T02:02:00Z",
+                "jobs": [],
             },
             # Run verde FUTURO (após as_of) para PR #301 -> NÃO pode entrar em green_shas nem fechar MTTR
             {
@@ -1417,6 +1437,100 @@ def test_cli_as_of_cutoff_prevents_future_runs_in_green_shas_and_mttr(tmp_path: 
     assert cli_win_7d["mttr"]["recovered_incidents_count"] == 0
     assert cli_win_7d["mttr"]["unrecovered_incidents_count"] == 1
     assert cli_win_7d["mttr"]["median_minutes"] is None
+
+
+def test_validate_dora_report_schema_rejects_bool_nan_and_nested_unknown_keys() -> None:
+    """Garante rejeição AACA/F0.1 de bools, NaN/Inf e chaves extras em objetos aninhados."""
+    assert dora_metrics._is_strict_int(1) is True
+    assert dora_metrics._is_strict_int(True) is False
+    assert dora_metrics._is_finite_number(1.5) is True
+    assert dora_metrics._is_finite_number(False) is False
+    assert dora_metrics._is_finite_number(float("nan")) is False
+    assert dora_metrics._is_finite_number(float("inf")) is False
+
+    base_snap = dora_metrics._snapshot_from_dict(_build_realistic_fixture()["repositories"][0])
+    base_payload = dora_metrics.build_dora_report(
+        [base_snap],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7,),
+    ).to_dict()
+    assert dora_metrics.validate_dora_report_schema(base_payload) == []
+
+    # Compatibilidade aditiva com `unrecovered_workflows` em `mttr` (PR #1044)
+    compat_payload = copy.deepcopy(base_payload)
+    compat_payload["repositories"][0]["windows"]["7d"]["mttr"]["unrecovered_workflows"] = ["CI"]
+    assert dora_metrics.validate_dora_report_schema(compat_payload) == []
+
+    # 1) bool em windows_days
+    bool_windows = copy.deepcopy(base_payload)
+    bool_windows["windows_days"] = [True]
+    errs = dora_metrics.validate_dora_report_schema(bool_windows)
+    assert any("windows_days" in err for err in errs), f"Esperado erro em windows_days: {errs}"
+
+    # 2) bool em cfr.total_runs
+    bool_cfr = copy.deepcopy(base_payload)
+    bool_cfr["repositories"][0]["windows"]["7d"]["change_failure_rate"]["total_runs"] = False
+    errs = dora_metrics.validate_dora_report_schema(bool_cfr)
+    assert any("total_runs" in err for err in errs), f"Esperado erro em total_runs: {errs}"
+
+    # 3) NaN em deployment_frequency.deployments_per_day
+    nan_df = copy.deepcopy(base_payload)
+    nan_df["repositories"][0]["windows"]["7d"]["deployment_frequency"]["deployments_per_day"] = (
+        float("nan")
+    )
+    errs = dora_metrics.validate_dora_report_schema(nan_df)
+    assert any("deployments_per_day" in err for err in errs), (
+        f"Esperado erro em deployments_per_day: {errs}"
+    )
+
+    # 4) Inf em mttr.median_minutes
+    inf_mttr = copy.deepcopy(base_payload)
+    inf_mttr["repositories"][0]["windows"]["7d"]["mttr"]["median_minutes"] = float("inf")
+    errs = dora_metrics.validate_dora_report_schema(inf_mttr)
+    assert any("median_minutes" in err for err in errs), f"Esperado erro em median_minutes: {errs}"
+
+    # 5) Chave extra em repositories[0]
+    extra_repo = copy.deepcopy(base_payload)
+    extra_repo["repositories"][0]["unexpected_repo_key"] = "forbidden"
+    errs = dora_metrics.validate_dora_report_schema(extra_repo)
+    assert any("unexpected_repo_key" in err for err in errs), (
+        f"Esperado erro para unexpected_repo_key: {errs}"
+    )
+
+    # 6) Chave extra em windows["7d"]
+    extra_win = copy.deepcopy(base_payload)
+    extra_win["repositories"][0]["windows"]["7d"]["unexpected_window_key"] = 123
+    errs = dora_metrics.validate_dora_report_schema(extra_win)
+    assert any("unexpected_window_key" in err for err in errs), (
+        f"Esperado erro para unexpected_window_key: {errs}"
+    )
+
+    # 7) Chave extra em seções aninhadas (df, lead_time, cfr, mttr, classified_runs[0])
+    for section_key, extra_key in (
+        ("deployment_frequency", "unexpected_df_key"),
+        ("lead_time", "unexpected_lt_key"),
+        ("change_failure_rate", "unexpected_cfr_key"),
+        ("mttr", "unexpected_mttr_key"),
+    ):
+        extra_sec = copy.deepcopy(base_payload)
+        extra_sec["repositories"][0]["windows"]["7d"][section_key][extra_key] = True
+        errs = dora_metrics.validate_dora_report_schema(extra_sec)
+        assert any(extra_key in err for err in errs), f"Esperado erro para {extra_key}: {errs}"
+
+    extra_classified = copy.deepcopy(base_payload)
+    extra_classified["repositories"][0]["classified_runs"][0]["unexpected_run_key"] = "x"
+    errs = dora_metrics.validate_dora_report_schema(extra_classified)
+    assert any("unexpected_run_key" in err for err in errs), (
+        f"Esperado erro para unexpected_run_key: {errs}"
+    )
+
+    # 8) Chave extra em summary
+    extra_summary = copy.deepcopy(base_payload)
+    extra_summary["summary"]["unexpected_summary_key"] = "forbidden"
+    errs = dora_metrics.validate_dora_report_schema(extra_summary)
+    assert any("unexpected_summary_key" in err for err in errs), (
+        f"Esperado erro para unexpected_summary_key: {errs}"
+    )
 
 
 def test_cli_validate_report_flag_fails_closed_on_bool_nan_and_extra_keys(tmp_path: Path) -> None:

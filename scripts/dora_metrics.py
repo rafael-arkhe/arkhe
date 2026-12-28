@@ -291,6 +291,7 @@ DEPLOYMENT_FREQUENCY_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(
 LEAD_TIME_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(LeadTimeMetric)
 CHANGE_FAILURE_RATE_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ChangeFailureRateMetric)
 MTTR_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(MttrMetric)
+MTTR_OPTIONAL_KEYS: frozenset[str] = frozenset({"unrecovered_workflows"})
 CLASSIFIED_RUN_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ClassifiedRunRecord)
 SUMMARY_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories_count", "windows"})
 SUMMARY_WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
@@ -310,12 +311,13 @@ def _check_dataclass_keys(
     mapping: dict[str, Any],
     allowed: frozenset[str],
     *,
+    optional: frozenset[str] = frozenset(),
     context: str,
     errors: list[str],
 ) -> None:
     """Verifica chaves desconhecidas e ausentes contra o conjunto derivado de um dataclass."""
     keys = set(mapping.keys())
-    unknown = sorted(keys - allowed)
+    unknown = sorted(keys - (allowed | optional))
     if unknown:
         errors.append(f"Chave(s) desconhecida(s) em {context}: {unknown}.")
     missing = sorted(allowed - keys)
@@ -513,6 +515,7 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                     _check_dataclass_keys(
                         mttr,
                         MTTR_ALLOWED_KEYS,
+                        optional=MTTR_OPTIONAL_KEYS,
                         context=f"{w_prefix}.mttr",
                         errors=errors,
                     )
@@ -531,6 +534,14 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                         if not _is_optional_finite_number(val) or (val is not None and val < 0.0):
                             errors.append(
                                 f"{w_prefix}.mttr.{key} deve ser None ou número finito >= 0."
+                            )
+                    if "unrecovered_workflows" in mttr:
+                        unrecovered_wfs = mttr.get("unrecovered_workflows")
+                        if not isinstance(unrecovered_wfs, list) or not all(
+                            isinstance(wf, str) and bool(wf.strip()) for wf in unrecovered_wfs
+                        ):
+                            errors.append(
+                                f"{w_prefix}.mttr.unrecovered_workflows deve ser lista de strings não vazias."
                             )
 
         classified_runs = repo_entry.get("classified_runs")
@@ -736,12 +747,13 @@ def _compute_window_metrics(
     window_end = as_of.astimezone(timezone.utc)
     window_start = window_end - timedelta(days=window_days)
 
-    # Pré-filtragem temporal O(R): impede vazamento de workflow runs pós-`--as-of` em green_shas e MTTR
-    runs_up_to_end = [
-        (run, cls)
-        for run, cls in classified_default_runs
-        if _parse_iso_utc(run.created_at) <= window_end
-    ]
+    # Corte temporal determinístico O(R): evita vazamento pós-window_end e re-parsing ISO-8601
+    runs_up_to_end: list[tuple[WorkflowRunRecord, RunFailureClass, datetime, datetime]] = []
+    for run, cls in classified_default_runs:
+        created_dt = _parse_iso_utc(run.created_at)
+        updated_dt = _parse_iso_utc(run.updated_at)
+        if created_dt <= window_end and updated_dt <= window_end:
+            runs_up_to_end.append((run, cls, created_dt, updated_dt))
 
     # 1. Deployment Frequency: releases publicadas + merges na branch principal com build verde
     releases_in_window = [
@@ -751,12 +763,12 @@ def _compute_window_metrics(
     ]
     success_shas: set[str] = {
         run.head_sha
-        for run, cls in runs_up_to_end
+        for run, cls, _, _ in runs_up_to_end
         if cls == RunFailureClass.SUCCESS and run.head_sha
     }
     failed_shas: set[str] = {
         run.head_sha
-        for run, cls in runs_up_to_end
+        for run, cls, _, _ in runs_up_to_end
         if cls == RunFailureClass.CODE_REGRESSION and run.head_sha
     }
     green_shas = success_shas - failed_shas
@@ -798,7 +810,7 @@ def _compute_window_metrics(
 
     # 3. Change Failure Rate (CFR): exclui `infra_failure` e `cancelled` do denominador efetivo
     runs_in_window = [
-        (run, cls) for run, cls in runs_up_to_end if window_start <= _parse_iso_utc(run.created_at)
+        (run, cls) for run, cls, created_dt, _ in runs_up_to_end if created_dt >= window_start
     ]
     success_runs = sum(1 for _, cls in runs_in_window if cls == RunFailureClass.SUCCESS)
     code_regression_runs = sum(
@@ -833,14 +845,12 @@ def _compute_window_metrics(
     # 4. MTTR: apenas incidentes `code_regression` na branch principal particionados por workflow
     chronological_runs = sorted(
         runs_up_to_end,
-        key=lambda item: (_parse_iso_utc(item[0].created_at), item[0].id),
+        key=lambda item: (item[2], item[0].id),
     )
     recovery_minutes: list[float] = []
     open_incidents_by_workflow: dict[str, datetime] = {}
 
-    for run, cls in chronological_runs:
-        created_dt = _parse_iso_utc(run.created_at)
-        updated_dt = _parse_iso_utc(run.updated_at)
+    for run, cls, created_dt, updated_dt in chronological_runs:
         workflow_key = run.name.strip() or f"workflow:{run.id}"
         if cls == RunFailureClass.CODE_REGRESSION:
             if window_start <= created_dt <= window_end:
