@@ -71,6 +71,15 @@ export interface GgufEpistemicState {
   readonly cryptographically_verified: boolean;
 }
 
+/** Documento JSON de verificação GGUF serializado por `formatGgufJson`. */
+export interface GgufJsonReport {
+  schema: 'arkhe.gguf.verification.v1';
+  ok: boolean;
+  epistemic_state: GgufEpistemicState;
+  inspection: ModelInspection;
+  attestation_report: GgufAttestationReport | null;
+}
+
 /**
  * Resolve o estado epistêmico canônico τ para um modelo GGUF a partir da inspeção,
  * do relatório de atestação (quando presente), do desfecho de inferência e do estado de obsolescência.
@@ -226,17 +235,14 @@ export function formatGgufJson(
   inferenceOutcome: GgufInferenceOutcome | null = null,
 ): string {
   const epistemicState = resolveGgufTau(inspection, attestationReport, inferenceOutcome);
-  return JSON.stringify(
-    {
-      schema: 'arkhe.gguf.verification.v1',
-      ok: attestationReport ? attestationReport.ok : inspection.header.ok,
-      epistemic_state: epistemicState,
-      inspection,
-      attestation_report: attestationReport,
-    },
-    null,
-    2,
-  );
+  const payload: GgufJsonReport = {
+    schema: 'arkhe.gguf.verification.v1',
+    ok: attestationReport ? attestationReport.ok : inspection.header.ok,
+    epistemic_state: epistemicState,
+    inspection,
+    attestation_report: attestationReport,
+  };
+  return JSON.stringify(payload, null, 2);
 }
 
 /**

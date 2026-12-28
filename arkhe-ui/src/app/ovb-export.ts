@@ -371,8 +371,8 @@ export function resolveOvbTau(
   }
   if (report.verdictKind === 'untrusted_signer' && !isTampered) {
     return {
-      tau: 'REPORTADO',
-      degraded: false,
+      tau: 'HIPÓTESE',
+      degraded: true,
       reason:
         'Assinatura válida, mas a chave do signatário não está autorizada na raiz de confiança ativa.',
     };

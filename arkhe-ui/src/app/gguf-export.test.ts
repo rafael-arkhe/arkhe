@@ -21,6 +21,7 @@ import {
   formatGgufSarif,
   type GgufEpistemicState,
   type GgufInferenceOutcome,
+  type GgufJsonReport,
   resolveGgufTau,
   toGgufSarifLog,
 } from './gguf-export';
@@ -335,14 +336,39 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
       cryptographically_verified: false,
     });
 
-    const unattestedJson = JSON.parse(formatGgufJson(inspection, null)) as {
-      ok: boolean;
-      epistemic_state: GgufEpistemicState;
-    };
+    const unattestedJson = JSON.parse(formatGgufJson(inspection, null)) as GgufJsonReport;
     expect(unattestedJson.ok).toBe(true);
     expect(unattestedJson.epistemic_state).toEqual(unattestedTau);
     expect(unattestedJson.epistemic_state.tau).toBe('REPORTADO');
     expect(unattestedJson.epistemic_state.cryptographically_verified).toBe(false);
+
+    const unattestedWithMetadataError = JSON.parse(
+      formatGgufJson({ ...inspection, metadata_error: 'Truncated KV table' }, null),
+    ) as GgufJsonReport;
+    expect(unattestedWithMetadataError.ok).toBe(true);
+    expect(unattestedWithMetadataError.epistemic_state).toEqual({
+      tau: 'HIPÓTESE',
+      degraded: true,
+      reason: 'attention',
+      cryptographically_verified: false,
+    });
+
+    const invalidHeader = JSON.parse(
+      formatGgufJson(
+        {
+          ...inspection,
+          header: { ...inspection.header, ok: false, magic_ok: false, error: 'Bad magic' },
+        },
+        null,
+      ),
+    ) as GgufJsonReport;
+    expect(invalidHeader.ok).toBe(false);
+    expect(invalidHeader.epistemic_state).toEqual({
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'runtime-error',
+      cryptographically_verified: false,
+    });
 
     const unattestedCsv = formatGgufCsv(inspection, null);
     expect(unattestedCsv).toContain('epistemic,tau,string,REPORTADO,false');
@@ -372,9 +398,8 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
       cryptographically_verified: true,
     });
 
-    const verifiedJson = JSON.parse(formatGgufJson(inspection, verifiedReport)) as {
-      epistemic_state: GgufEpistemicState;
-    };
+    const verifiedJson = JSON.parse(formatGgufJson(inspection, verifiedReport)) as GgufJsonReport;
+    expect(verifiedJson.ok).toBe(true);
     expect(verifiedJson.epistemic_state).toEqual(verifiedTau);
 
     const verifiedCsv = formatGgufCsv(inspection, verifiedReport);
@@ -394,9 +419,8 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
     ).toBe(false);
 
     // 3. Failing attestation => NÃO ENCONTRADO, degraded: true
-    const failedJson = JSON.parse(formatGgufJson(inspection, failedReport)) as {
-      epistemic_state: GgufEpistemicState;
-    };
+    const failedJson = JSON.parse(formatGgufJson(inspection, failedReport)) as GgufJsonReport;
+    expect(failedJson.ok).toBe(false);
     expect(failedJson.epistemic_state).toEqual({
       tau: 'NÃO ENCONTRADO',
       degraded: true,

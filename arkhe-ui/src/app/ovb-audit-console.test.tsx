@@ -755,4 +755,37 @@ describe('Tabbed OVB Audit Console', () => {
       }
     }
   });
+
+  it('preserves both ovb-tau-badge and ovb-epistemic-tau-badge with matching HIPÓTESE label on untrusted_signer', () => {
+    const untrustedReport: OvbVerificationReport = {
+      ...buildReport(null),
+      ok: false,
+      verdictKind: 'untrusted_signer',
+      error: null,
+    };
+
+    const { container } = render(
+      <OvbAuditConsole
+        report={untrustedReport}
+        bundleName="untrusted-signer.ovb"
+        verifying={false}
+        tamperedReceiptIndex={null}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const legacyBadge = container.querySelector('[data-testid="ovb-tau-badge"]');
+    const epistemicBadge = container.querySelector('[data-testid="ovb-epistemic-tau-badge"]');
+
+    expect(legacyBadge).not.toBeNull();
+    expect(epistemicBadge).not.toBeNull();
+    expect(legacyBadge?.getAttribute('data-tau')).toBe('HIPÓTESE');
+    expect(legacyBadge?.getAttribute('data-degraded')).toBe('true');
+    expect(legacyBadge?.textContent).toContain('HIPÓTESE');
+    expect(epistemicBadge?.getAttribute('data-epistemic-tau')).toBe('INDETERMINATE');
+    expect(epistemicBadge?.textContent).toContain('HIPÓTESE');
+  });
 });
