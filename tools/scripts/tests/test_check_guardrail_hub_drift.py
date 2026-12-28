@@ -1755,7 +1755,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
         canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(
             canonical.get("min_supported_dora_hub_sha"),
-            "aa95bcbe907f760b990cd5e2db96addb2f72449b",
+            "5a44df3ee6f841f9f64b13aaa7e39ec54220a652",
         )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1845,6 +1845,232 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 [f["category"] for f in report["findings"]],
                 ["dora-below-min-sha"],
             )
+
+    def test_sync_local_workflow_filter_multi_satellite_and_min_dora_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(hub / ".github" / "workflows" / "reusable-dora-metrics.yml", "name: DORA v1\n")
+            _write(hub / "scripts" / "dora_metrics.py", "# v1\n")
+            _write(hub / ".github" / "workflows" / "reusable-ptbr-guard.yml", "name: ptbr v1\n")
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial hub")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "scripts" / "dora_metrics.py", "# v2 min supported\n")
+            _git(hub, "add", "scripts/dora_metrics.py")
+            _git(hub, "commit", "-m", "dora min supported")
+            min_dora_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v2\n")
+            _git(hub, "add", "tools/scripts/ptbr_guard.py")
+            _git(hub, "commit", "-m", "update ptbr")
+
+            satellites = [
+                "rafael-arkhe/sat-chain",
+                "rafael-arkhe/sat-os",
+                "rafael-arkhe/sat-quadratic",
+                "rafael-arkhe/sat-rbb",
+            ]
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 0,
+                        "min_supported_dora_hub_sha": min_dora_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/dora-metrics.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+                                ),
+                                "ref_input": "hub_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-dora-metrics.yml",
+                                    "scripts/dora_metrics.py",
+                                ],
+                            },
+                            {
+                                "workflow_path": ".github/workflows/ptbr-governance.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                                ),
+                                "ref_input": "glossary_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-ptbr-guard.yml",
+                                    "tools/scripts/ptbr_guard.py",
+                                ],
+                            },
+                        ],
+                        "repositories": [{"repo": r, "branch": "main"} for r in satellites],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            ptbr_originals: dict[str, str] = {}
+            for repo_full in satellites:
+                short = repo_full.split("/")[-1]
+                dora_file = ws / short / ".github" / "workflows" / "dora-metrics.yml"
+                ptbr_file = ws / short / ".github" / "workflows" / "ptbr-governance.yml"
+                _write(
+                    dora_file,
+                    (
+                        "name: DORA Metrics\n"
+                        "jobs:\n"
+                        "  dora-metrics:\n"
+                        "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                        f"reusable-dora-metrics.yml@{older_sha} # main\n"
+                        "    with:\n"
+                        f"      repositories: {repo_full}\n"
+                        f"      hub_ref: {older_sha}\n"
+                    ),
+                )
+                ptbr_text = _ptbr_workflow_text(older_sha, glossary_ref=older_sha)
+                ptbr_originals[repo_full] = ptbr_text
+                _write(ptbr_file, ptbr_text)
+
+            # 1) Selective --sync-local --workflow updates only dora-metrics.yml across all
+            #    4 satellites (even with --max-lag-commits 50, because older_sha < min_dora_sha),
+            #    leaving stale ptbr-governance.yml untouched.
+            report_sync = ws / "report-sync-dora.json"
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/dora-metrics.yml",
+                    "--report-out",
+                    str(report_sync),
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            sync_report = json.loads(report_sync.read_text(encoding="utf-8"))
+            self.assertEqual(sync_report["violation_count"], 0)
+            self.assertEqual(
+                [wf["workflow_path"] for wf in sync_report["workflows"]],
+                [".github/workflows/dora-metrics.yml"],
+            )
+            self.assertEqual(len(sync_report["synced_files"]), 4)
+            self.assertEqual(
+                {entry["file"] for entry in sync_report["synced_files"]},
+                {".github/workflows/dora-metrics.yml"},
+            )
+            self.assertEqual(
+                sync_report["dora_pins_by_repo"],
+                {repo: min_dora_sha for repo in satellites},
+            )
+
+            for repo_full in satellites:
+                short = repo_full.split("/")[-1]
+                dora_after = (ws / short / ".github" / "workflows" / "dora-metrics.yml").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn(f"reusable-dora-metrics.yml@{min_dora_sha} # main", dora_after)
+                self.assertIn(f"hub_ref: {min_dora_sha}", dora_after)
+                ptbr_after = (
+                    ws / short / ".github" / "workflows" / "ptbr-governance.yml"
+                ).read_text(encoding="utf-8")
+                self.assertEqual(ptbr_after, ptbr_originals[repo_full])
+
+            # 2) Immediate read-only re-audit for --workflow .github/workflows/dora-metrics.yml
+            #    must exit 0.
+            report_reaudit = ws / "report-reaudit-dora.json"
+            rc_reaudit = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--workflow",
+                    ".github/workflows/dora-metrics.yml",
+                    "--report-out",
+                    str(report_reaudit),
+                ]
+            )
+            self.assertEqual(rc_reaudit, 0)
+            reaudit_data = json.loads(report_reaudit.read_text(encoding="utf-8"))
+            self.assertEqual(reaudit_data["violation_count"], 0)
+            self.assertEqual(
+                reaudit_data["dora_pins_by_repo"],
+                {repo: min_dora_sha for repo in satellites},
+            )
+
+            # 3) --sync-local refuses to downgrade DORA below min_supported_dora_hub_sha
+            #    and fails closed when --hub-sha is older than min_supported_dora_hub_sha.
+            report_downgrade = ws / "report-downgrade.json"
+            rc_downgrade = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--hub-sha",
+                    older_sha,
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/dora-metrics.yml",
+                    "--report-out",
+                    str(report_downgrade),
+                ]
+            )
+            self.assertEqual(rc_downgrade, 1)
+            downgrade_data = json.loads(report_downgrade.read_text(encoding="utf-8"))
+            self.assertEqual(downgrade_data["synced_files"], [])
+            for repo_full in satellites:
+                short = repo_full.split("/")[-1]
+                dora_text = (ws / short / ".github" / "workflows" / "dora-metrics.yml").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn(min_dora_sha, dora_text)
+                self.assertNotIn(older_sha, dora_text)
+
+            # 4) Unknown or empty --workflow values must fail closed.
+            for bad_wf in ("", ".github/workflows/unknown.yml", ".github/workflows/dora-metrics.yml,"):
+                rc_bad = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--workflow",
+                        bad_wf,
+                    ]
+                )
+                self.assertEqual(rc_bad, 1, f"--workflow={bad_wf!r} must fail closed")
 
 
 if __name__ == "__main__":

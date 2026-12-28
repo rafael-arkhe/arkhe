@@ -745,6 +745,63 @@ def _select_repositories(
     return selected, None
 
 
+def _select_workflows(
+    workflow_specs: list[WorkflowSpec],
+    raw_workflows: list[str] | None,
+) -> tuple[list[WorkflowSpec], str | None]:
+    """Filter manifest workflow specs by explicit path or basename selector (fail-closed)."""
+    if raw_workflows is None:
+        return list(workflow_specs), None
+
+    tokens: list[str] = []
+    for raw_item in raw_workflows:
+        parts = [item.strip() for item in raw_item.split(",")]
+        if not parts or any(not part for part in parts):
+            return (
+                [],
+                "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+            )
+        tokens.extend(parts)
+
+    if not tokens:
+        return (
+            [],
+            "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+        )
+
+    by_path = {spec.workflow_path: spec for spec in workflow_specs}
+    by_name: dict[str, list[WorkflowSpec]] = {}
+    for spec in workflow_specs:
+        by_name.setdefault(Path(spec.workflow_path).name, []).append(spec)
+
+    selected: list[WorkflowSpec] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for token in tokens:
+        matched: WorkflowSpec | None = None
+        if token in by_path:
+            matched = by_path[token]
+        elif token in by_name and len(by_name[token]) == 1:
+            matched = by_name[token][0]
+
+        if matched is None:
+            unknown.append(token)
+            continue
+        if matched.workflow_path not in seen:
+            seen.add(matched.workflow_path)
+            selected.append(matched)
+
+    if unknown:
+        declared = ", ".join(spec.workflow_path for spec in workflow_specs)
+        return (
+            [],
+            f"Unknown workflow selector(s) in --workflow not declared in manifest: "
+            f"{', '.join(unknown)} (declared: {declared}).",
+        )
+
+    return selected, None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -805,6 +862,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Optional comma-separated subset of manifest repositories to audit "
             "(full 'owner/repo' or short 'repo' names). Fails closed on empty or "
             "unknown repositories."
+        ),
+    )
+    parser.add_argument(
+        "--workflow",
+        action="append",
+        default=None,
+        help=(
+            "Optional workflow path(s) declared in manifest to filter audit and "
+            "--sync-local (repeatable or comma-separated, e.g. "
+            "'.github/workflows/dora-metrics.yml'). Fails closed on empty or unknown workflows."
         ),
     )
     parser.add_argument(
