@@ -195,6 +195,9 @@ jobs:
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
+                *docker-compose*.yml|\
+                *docker-compose*.yaml|\
+                *Dockerfile*|\
                 .github/root-python-phase1-triage.txt|\
                 .github/workflows/root-python-tests.yml)
                   root_python=true
