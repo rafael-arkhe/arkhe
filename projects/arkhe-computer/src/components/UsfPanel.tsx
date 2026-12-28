@@ -16,6 +16,10 @@ const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label:
   { value: "INVALID", label: "INVALID" },
 ];
 
+export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
+  return snapshot;
+}
+
 export function UsfPanel() {
   const [payload, setPayload] = useState<ArkheUsfResponse>(USF_P7_SNAPSHOT);
   const [dataSource, setDataSource] = useState<"live" | "canonical-fallback">("canonical-fallback");

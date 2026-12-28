@@ -704,3 +704,146 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
+
+test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
+  const contractsSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "contracts.d.ts"), "utf8");
+  const digestSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "DigestCopyButton.tsx"),
+    "utf8",
+  );
+  const usfSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  // Contrato HOLD em UsfTelemetryFreshnessStatus
+  assert.match(
+    contractsSource,
+    /UsfTelemetryFreshnessStatus[\s\S]*?"HOLD"/,
+    "UsfTelemetryFreshnessStatus must allow HOLD for fail-closed degradation",
+  );
+
+  // Contrato e implementação de DigestCopyButton
+  assert.match(digestSource, /export interface DigestCopyButtonProps/, "DigestCopyButtonProps must be exported");
+  assert.match(digestSource, /\bvalue\s*:\s*string/, "DigestCopyButtonProps must define value: string");
+  assert.match(digestSource, /\blabel\s*:\s*string/, "DigestCopyButtonProps must define label: string");
+  assert.match(
+    digestSource,
+    /\bpreviewLength\?\s*:\s*number/,
+    "DigestCopyButtonProps must define optional previewLength?: number",
+  );
+  assert.match(
+    digestSource,
+    /navigator\.clipboard[\s\S]*?writeText/,
+    "DigestCopyButton must copy full digest using navigator.clipboard.writeText",
+  );
+  assert.match(
+    digestSource,
+    /try\s*\{[\s\S]*?catch/,
+    "DigestCopyButton must handle clipboard errors with try/catch without silent failure",
+  );
+  assert.match(
+    digestSource,
+    /role="status"[\s\S]*?Copiado/,
+    "DigestCopyButton must announce 'Copiado' in a role='status' live region",
+  );
+  assert.match(
+    digestSource,
+    /role="alert"/,
+    "DigestCopyButton must announce clipboard errors in a role='alert' region",
+  );
+
+  // Degradação fail-closed VERIFIED -> HOLD em UsfPanel
+  assert.match(
+    usfSource,
+    /export function degradeUsfSnapshotToHold\s*\(/,
+    "UsfPanel must export degradeUsfSnapshotToHold",
+  );
+  assert.match(
+    usfSource,
+    /function degradeUsfSnapshotToHold[\s\S]*?status:\s*"HOLD"/,
+    "degradeUsfSnapshotToHold must degrade telemetry.status to HOLD",
+  );
+  assert.doesNotMatch(
+    usfSource,
+    /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
+    "UsfPanel must not contain a silent empty catch {} block",
+  );
+  assert.match(
+    usfSource,
+    /role="alert"/,
+    "UsfPanel must render an assertive role='alert' banner when /api/usf fails",
+  );
+  assert.match(
+    usfSource,
+    /Tentar novamente/,
+    "UsfPanel must render a 'Tentar novamente' retry button when degraded to HOLD",
+  );
+
+  // Sincronização bidirecional de ?gate= e ?status= com window.location.search
+  assert.match(
+    usfSource,
+    /new URLSearchParams\(window\.location\.search\)/,
+    "UsfPanel must read ?gate= and ?status= from window.location.search via URLSearchParams",
+  );
+  assert.match(
+    usfSource,
+    /window\.history\.replaceState/,
+    "UsfPanel must sync filter changes back to the URL via window.history.replaceState",
+  );
+  assert.match(usfSource, /params\.get\("gate"\)/, "UsfPanel must read ?gate= query param");
+  assert.match(usfSource, /params\.get\("status"\)/, "UsfPanel must read ?status= query param");
+  assert.match(usfSource, /params\.set\("gate"/, "UsfPanel must write ?gate= query param");
+  assert.match(usfSource, /params\.set\("status"/, "UsfPanel must write ?status= query param");
+
+  // Substituição das 3 renderizações duplicadas de .slice(0, 23) por DigestCopyButton
+  assert.doesNotMatch(
+    usfSource,
+    /\.slice\(0,\s*23\)/,
+    "UsfPanel must remove duplicated .slice(0, 23) digest renderings",
+  );
+  const digestUsages = usfSource.match(/<DigestCopyButton\b/g) || [];
+  assert.equal(
+    digestUsages.length,
+    3,
+    "UsfPanel must use DigestCopyButton for jcs_sha256, evidence_digest, and probe_digest",
+  );
+});
+
+test("verificationPanelRendersEmptyStateAndStatusCount", () => {
+  const verificationSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    verificationSource,
+    /role="status"/,
+    "VerificationPanel must render a role='status' region announcing visible gate count",
+  );
+  assert.match(
+    verificationSource,
+    /visibleGates\.length/,
+    "VerificationPanel must render the count of visibleGates",
+  );
+  assert.match(
+    verificationSource,
+    /visibleGates\.length\s*===\s*0/,
+    "VerificationPanel must handle the empty state when visibleGates.length === 0",
+  );
+  assert.match(
+    verificationSource,
+    /colSpan=\{4\}/,
+    "VerificationPanel empty state row must span all 4 table columns",
+  );
+  assert.match(
+    verificationSource,
+    /Limpar filtro/,
+    "VerificationPanel empty state must provide a 'Limpar filtro' reset button",
+  );
+  assert.match(
+    verificationSource,
+    /setGateFilter\("all"\)/,
+    "VerificationPanel 'Limpar filtro' button must reset gateFilter to 'all'",
+  );
+});
