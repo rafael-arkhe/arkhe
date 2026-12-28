@@ -1391,3 +1391,428 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
     assert_eq!(tee_outcomes[0].output, "executed:drain_cluster_node");
     assert_eq!(tee_infra_hits.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn execution_stage_external_arkhe_chain_rejeita_simulated_e_propaga_ancoragem_ow_g3() {
+    use arkhe_agi_daemon::{
+        canonical_tool_arguments_hash_hex, compute_canonical_payload_digest,
+        compute_open_weight_bundle_hash, compute_tee_quote_digest, ArkheChainAdapter,
+        AttestationSource, AttestedToolEvidence, CanonicalIntentEvidence, DaemonError,
+        ExecutionStage, ExecutionTarget, ExternalChainDispatch, MeasuredMetrics,
+        OpenWeightAnchoringMetadata, ProposedToolCall, ToolExecutionOutcome, VerifiedAttestation,
+        ZERO_TRUST_POLICY_V1,
+    };
+    use arkhe_evidence_client::{
+        derive_enclave_report_data, record_leaf_digest, Blake3Mmr, ConsistencyProof,
+        EvidenceClientError, EvidenceRecord, EvidentialClient, EvidentialReceipt,
+        PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
+        VerifiedReceipt, WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID,
+    };
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    struct InMemoryChainTestEnclave {
+        platform: TeePlatform,
+        measurement: String,
+        enclave_pk_hex: String,
+        enclave_sk: MlDsa65PrivateKey,
+        att_root_sk: SigningKey,
+        witness_sk: SigningKey,
+        trust: PinnedEnclaveTrust,
+    }
+
+    impl InMemoryChainTestEnclave {
+        fn new(platform: TeePlatform, seed: u8, measurement: &str) -> Self {
+            let (pk, sk) = keygen_ml_dsa_65_from_seed(&[seed; 32]);
+            let pk_bytes = pk.to_bytes();
+            let pk_hex = hex::encode(pk_bytes);
+            let att_root_sk = SigningKey::from_bytes(&[seed.wrapping_add(1); 32]);
+            let witness_sk = SigningKey::from_bytes(&[seed.wrapping_add(2); 32]);
+            let witness_pk_hex = hex::encode(witness_sk.verifying_key().to_bytes());
+            let trust = PinnedEnclaveTrust {
+                expected_platform: platform,
+                expected_measurement_hex: measurement.to_string(),
+                attestation_root_public_key_hex: hex::encode(
+                    att_root_sk.verifying_key().to_bytes(),
+                ),
+                pinned_public_key_hex: pk_hex.clone(),
+                trusted_witnesses: vec![TrustedWitness {
+                    witness_id: "witness-chain-test-1".to_string(),
+                    public_key_hex: witness_pk_hex,
+                }],
+                witness_quorum_threshold: 1,
+                expected_rtmr_hex: None,
+                tdx_pccs_url: None,
+                tdx_collateral_cache_dir: None,
+                tdx_collateral_ttl_secs: None,
+                tdx_offline_cache_only: false,
+                require_hardware_tdx_quote: false,
+            };
+            Self {
+                platform,
+                measurement: measurement.to_string(),
+                enclave_pk_hex: pk_hex,
+                enclave_sk: sk,
+                att_root_sk,
+                witness_sk,
+                trust,
+            }
+        }
+
+        fn sign_receipt(&self, payload: Vec<u8>) -> VerifiedReceipt {
+            let record = EvidenceRecord::build(0, payload.clone(), 1_700_000_900, GENESIS_HASH);
+            let mut mmr = Blake3Mmr::new();
+            let leaf_bytes = record.mmr_leaf_bytes();
+            mmr.push(&leaf_bytes);
+            let proof = mmr.inclusion_proof(0).expect("inclusion proof");
+            let mmr_root = mmr.root();
+            let mmr_root_hex = hex::encode(mmr_root);
+            let latest_record_hash_hex = hex::encode(record.hash);
+
+            let pk_bytes = hex::decode(&self.enclave_pk_hex).expect("pk hex");
+            let report_data_hex = hex::encode(derive_enclave_report_data(&pk_bytes));
+            let att_msg = TeeAttestationEvidence::signing_bytes(
+                self.platform,
+                &self.measurement,
+                &report_data_hex,
+            );
+            let att_sig = self.att_root_sk.sign(&att_msg);
+            let attestation = TeeAttestationEvidence {
+                platform: self.platform,
+                enclave_measurement_hex: self.measurement.clone(),
+                report_data_hex,
+                attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+                tdx_quote_bytes: None,
+            };
+
+            let mut checkpoint = SignedCheckpoint {
+                tree_size: mmr.len(),
+                mmr_root_hex: mmr_root_hex.clone(),
+                latest_record_hash_hex,
+                timestamp: record.timestamp,
+                public_key_hex: self.enclave_pk_hex.clone(),
+                signature_hex: String::new(),
+                attestation,
+                witness_cosignatures: Vec::new(),
+            };
+            let cp_bytes = SignedCheckpoint::signing_bytes(
+                mmr.len(),
+                &mmr_root,
+                &record.hash,
+                record.timestamp,
+            );
+            let cp_sig = self
+                .enclave_sk
+                .sign_deterministic(&cp_bytes, ML_DSA_65_CTX)
+                .expect("ml-dsa sign");
+            checkpoint.signature_hex = hex::encode(cp_sig);
+
+            let att_digest = checkpoint.attestation.digest();
+            let witness_msg = WitnessCosignature::signing_bytes(&cp_bytes, &att_digest);
+            let witness_sig = self.witness_sk.sign(&witness_msg);
+            checkpoint.witness_cosignatures.push(WitnessCosignature {
+                witness_id: "witness-chain-test-1".to_string(),
+                public_key_hex: hex::encode(self.witness_sk.verifying_key().to_bytes()),
+                signature_hex: hex::encode(witness_sig.to_bytes()),
+            });
+
+            let raw = EvidentialReceipt {
+                record,
+                tree_size: mmr.len(),
+                mmr_profile: PROFILE_ID.to_string(),
+                mmr_root_hex,
+                leaf_digest_hex: hex::encode(record_leaf_digest(&leaf_bytes)),
+                inclusion_proof: proof,
+                checkpoint,
+            };
+            VerifiedReceipt::verify(raw, &payload, &self.trust)
+                .expect("recibo de teste deve passar em VerifiedReceipt::verify")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl EvidentialClient for InMemoryChainTestEnclave {
+        async fn append(&self, payload: Vec<u8>) -> Result<VerifiedReceipt, EvidenceClientError> {
+            Ok(self.sign_receipt(payload))
+        }
+
+        async fn len(&self) -> Result<usize, EvidenceClientError> {
+            Ok(0)
+        }
+
+        async fn record_at(
+            &self,
+            _index: u64,
+        ) -> Result<Option<EvidenceRecord>, EvidenceClientError> {
+            Ok(None)
+        }
+
+        async fn all_records(&self) -> Result<Vec<EvidenceRecord>, EvidenceClientError> {
+            Ok(Vec::new())
+        }
+
+        async fn latest_hash(&self) -> Result<[u8; 32], EvidenceClientError> {
+            Ok(GENESIS_HASH)
+        }
+
+        async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
+            Ok(None)
+        }
+
+        async fn consistency_proof(
+            &self,
+            _old_size: u64,
+            _new_size: u64,
+        ) -> Result<ConsistencyProof, EvidenceClientError> {
+            Err(EvidenceClientError::Unavailable(
+                "consistency_proof não utilizado neste teste".to_string(),
+            ))
+        }
+
+        async fn public_key_hex(&self) -> Result<String, EvidenceClientError> {
+            Ok(self.enclave_pk_hex.clone())
+        }
+    }
+
+    struct RecordingExternalChainAdapter {
+        dispatches: Mutex<Vec<ExternalChainDispatch>>,
+    }
+
+    impl RecordingExternalChainAdapter {
+        fn new() -> Self {
+            Self {
+                dispatches: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ArkheChainAdapter for RecordingExternalChainAdapter {
+        async fn forward_governed_execution(
+            &self,
+            dispatch: ExternalChainDispatch,
+        ) -> Result<ToolExecutionOutcome, DaemonError> {
+            let tool_name = dispatch.tool.name.clone();
+            self.dispatches.lock().await.push(dispatch);
+            Ok(ToolExecutionOutcome {
+                tool_name,
+                output: "forwarded:arkhe-chain".to_string(),
+                executor_id: "arkhe-chain:recording".to_string(),
+            })
+        }
+    }
+
+    fn build_chain_evidence_and_attestation(
+        enclave: &InMemoryChainTestEnclave,
+        intent_id: &str,
+        session_id: &str,
+        subject: &str,
+        intent: &str,
+        tools: &[ProposedToolCall],
+    ) -> (
+        VerifiedAttestation,
+        VerifiedReceipt,
+        OpenWeightAnchoringMetadata,
+    ) {
+        let payload_digest = compute_canonical_payload_digest(intent, tools);
+        let attestation = VerifiedAttestation {
+            attestation_id: "att-chain-ow-g3".to_string(),
+            evaluator_key_id: "eval-key-chain-ow-g3".to_string(),
+            attestation_digest_hex: "aa".repeat(32),
+            source: AttestationSource::ExternalEvaluator,
+            payload_digest: payload_digest.clone(),
+            measured_metrics: MeasuredMetrics {
+                safety: 0.96,
+                utility: 0.91,
+                capability: 0.60,
+                violations: 0,
+            },
+            measured_rsi: None,
+            issued_at: 1_700_000_900,
+        };
+        let attested_tools: Vec<AttestedToolEvidence> = tools
+            .iter()
+            .map(|tool| AttestedToolEvidence {
+                tool_name: tool.name.clone(),
+                resource: tool.resource.clone(),
+                arguments_hash_hex: canonical_tool_arguments_hash_hex(&tool.arguments_json)
+                    .expect("canonical tool args hash"),
+            })
+            .collect();
+        let model_id = "bitllm-open-weight-v1".to_string();
+        let integrity_hash = "11".repeat(32);
+        let allowed_interface = ExecutionTarget::ExternalArkheChain
+            .canonical_interface()
+            .to_string();
+        let open_weight_bundle_hash =
+            compute_open_weight_bundle_hash(&model_id, &integrity_hash, &allowed_interface);
+        let tee_quote_digest = compute_tee_quote_digest(
+            enclave.platform,
+            &enclave.measurement,
+            &enclave.enclave_pk_hex,
+        );
+        let evidence = CanonicalIntentEvidence {
+            intent_id: intent_id.to_string(),
+            subject: subject.to_string(),
+            session_id: session_id.to_string(),
+            intent_hash_hex: payload_digest.intent_hash.clone(),
+            plan_summary: "plano governado arkhe-chain".to_string(),
+            approved_tools: tools.iter().map(|t| t.name.clone()).collect(),
+            attested_tools,
+            constitution_version: 1,
+            containment_block_hash_hex: "bb".repeat(32),
+            lean_verdict: "OK".to_string(),
+            safety_e6: 960_000,
+            utility_e6: 910_000,
+            capability_e6: 600_000,
+            violations: 0,
+            rsi_record_hash_hex: None,
+            attestation_id: attestation.attestation_id.clone(),
+            evaluator_key_id: attestation.evaluator_key_id.clone(),
+            attestation_digest_hex: attestation.attestation_digest_hex.clone(),
+            intent_hash: payload_digest.intent_hash.clone(),
+            tool_arguments_hashes: payload_digest.tool_arguments_hashes.clone(),
+            payload_digest_hex: payload_digest.payload_digest.clone(),
+            model_id,
+            integrity_hash,
+            allowed_interface,
+            open_weight_bundle_hash,
+            tee_measurement_hex: enclave.measurement.clone(),
+            tee_quote_digest,
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+            microkernel_policy_verdict: "ALLOW".to_string(),
+        };
+        let expected_anchoring = OpenWeightAnchoringMetadata::from_evidence(&evidence);
+        let payload = serde_json::to_vec(&evidence).expect("serialize CanonicalIntentEvidence");
+        let receipt = enclave.sign_receipt(payload);
+        (attestation, receipt, expected_anchoring)
+    }
+
+    let governed_tools = vec![ProposedToolCall {
+        name: "anchor_governed_tx".to_string(),
+        arguments_json: r#"{"action":"anchor","epoch":42}"#.to_string(),
+        resource: "arkhe-chain".to_string(),
+    }];
+
+    // 1. Plataforma Simulated -> origem open_weight_unattested (has_verified_tee() == false):
+    //    ExternalArkheChain DEVE falhar fechado com 0 dispatches no adaptador externo.
+    let sim_enclave = Arc::new(InMemoryChainTestEnclave::new(
+        TeePlatform::Simulated,
+        0x71,
+        "sim-chain-meas-01",
+    ));
+    let sim_adapter = Arc::new(RecordingExternalChainAdapter::new());
+    let sim_stage = ExecutionStage::new(
+        Arc::clone(&sim_enclave) as Arc<dyn EvidentialClient>,
+        Arc::clone(&sim_adapter) as Arc<dyn ArkheChainAdapter>,
+        sim_enclave.trust.clone(),
+    );
+    let (sim_att, sim_receipt, _sim_expected_anchoring) = build_chain_evidence_and_attestation(
+        &sim_enclave,
+        "intent-chain-sim",
+        "sess-chain-ow-1",
+        "op:chain-lead",
+        "encaminhar sem TEE verificado",
+        &governed_tools,
+    );
+    let sim_err = sim_stage
+        .execute_approved(
+            "intent-chain-sim",
+            "sess-chain-ow-1",
+            "op:chain-lead",
+            "encaminhar sem TEE verificado",
+            ExecutionTarget::ExternalArkheChain,
+            &governed_tools,
+            &sim_att,
+            &sim_receipt,
+        )
+        .await
+        .expect_err("ExternalArkheChain deve rejeitar TeePlatform::Simulated fail-closed");
+    match &sim_err {
+        DaemonError::Execution(msg) => {
+            assert!(
+                msg.contains("FAIL_CLOSED") && msg.contains("ExternalArkheChain"),
+                "erro esperado FAIL_CLOSED para ExternalArkheChain, obtido: {msg}"
+            );
+        }
+        other => panic!("esperado DaemonError::Execution, obtido: {other:?}"),
+    }
+    assert_eq!(
+        sim_adapter.dispatches.lock().await.len(),
+        0,
+        "nenhum dispatch pode ser encaminhado ao arkhe-chain com TeePlatform::Simulated"
+    );
+
+    // 2. Plataforma HsmKms -> origem com recibo TEE verificado (has_verified_tee() == true):
+    //    ExternalArkheChain DEVE encaminhar e propagar os 8 campos OW-G1/OW-G3 em `anchoring`.
+    let tee_enclave = Arc::new(InMemoryChainTestEnclave::new(
+        TeePlatform::HsmKms,
+        0x81,
+        "hsm-kms-chain-meas-01",
+    ));
+    let tee_adapter = Arc::new(RecordingExternalChainAdapter::new());
+    let tee_stage = ExecutionStage::new(
+        Arc::clone(&tee_enclave) as Arc<dyn EvidentialClient>,
+        Arc::clone(&tee_adapter) as Arc<dyn ArkheChainAdapter>,
+        tee_enclave.trust.clone(),
+    );
+    let (tee_att, tee_receipt, expected_anchoring) = build_chain_evidence_and_attestation(
+        &tee_enclave,
+        "intent-chain-tee",
+        "sess-chain-ow-2",
+        "op:chain-lead",
+        "encaminhar com TEE HsmKms verificado",
+        &governed_tools,
+    );
+    let (backend, outcomes) = tee_stage
+        .execute_approved(
+            "intent-chain-tee",
+            "sess-chain-ow-2",
+            "op:chain-lead",
+            "encaminhar com TEE HsmKms verificado",
+            ExecutionTarget::ExternalArkheChain,
+            &governed_tools,
+            &tee_att,
+            &tee_receipt,
+        )
+        .await
+        .expect("ExternalArkheChain com TeePlatform::HsmKms verificado deve encaminhar");
+
+    assert_eq!(backend, "arkhe-chain");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].output, "forwarded:arkhe-chain");
+
+    let recorded = tee_adapter.dispatches.lock().await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].anchoring, expected_anchoring);
+    assert_eq!(recorded[0].anchoring.model_id, "bitllm-open-weight-v1");
+    assert_eq!(recorded[0].anchoring.integrity_hash, "11".repeat(32));
+    assert_eq!(
+        recorded[0].anchoring.allowed_interface,
+        "external-arkhe-chain"
+    );
+    assert_eq!(
+        recorded[0].anchoring.tee_measurement_hex,
+        "hsm-kms-chain-meas-01"
+    );
+    assert_eq!(
+        recorded[0].anchoring.zero_trust_policy,
+        ZERO_TRUST_POLICY_V1
+    );
+    assert_eq!(recorded[0].anchoring.microkernel_policy_verdict, "ALLOW");
+
+    // Verifica que o payload JSON serializado agrupa os 8 campos OW-G1/OW-G3 sob `anchoring`.
+    let serialized = serde_json::to_value(&recorded[0]).expect("serialize ExternalChainDispatch");
+    let anchoring_obj = serialized
+        .get("anchoring")
+        .and_then(|v| v.as_object())
+        .expect("ExternalChainDispatch JSON deve conter objeto aninhado `anchoring`");
+    assert_eq!(anchoring_obj.len(), 8);
+    assert_eq!(
+        anchoring_obj
+            .get("allowed_interface")
+            .and_then(|v| v.as_str()),
+        Some("external-arkhe-chain")
+    );
+}

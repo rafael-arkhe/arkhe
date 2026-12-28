@@ -718,7 +718,7 @@ impl ExecutionStage {
         attestation: &VerifiedAttestation,
         receipt: &VerifiedReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
-        let (attested, _execution_origin) = self.verify_attested_payload(
+        let (attested, execution_origin) = self.verify_attested_payload(
             intent_id,
             session_id,
             subject,
@@ -739,7 +739,6 @@ impl ExecutionStage {
 
         match target {
             ExecutionTarget::LocalAavm => {
-                let execution_origin = build_verified_execution_origin(&attested, receipt)?;
                 let mut capabilities: Vec<String> = approved_tools
                     .iter()
                     .map(|t| format!("tool:{}", t.name))
@@ -843,6 +842,13 @@ impl ExecutionStage {
                 Ok(("arkhe-agent-vm".to_string(), outcomes))
             }
             ExecutionTarget::ExternalArkheChain => {
+                if !execution_origin.has_verified_tee() {
+                    return Err(DaemonError::Execution(format!(
+                        "FAIL_CLOSED: destino ExternalArkheChain exige atestação TEE verificada em ModelExecutionOrigin (plataforma {:?} rejeitada)",
+                        receipt.checkpoint.attestation.platform
+                    )));
+                }
+                let anchoring = OpenWeightAnchoringMetadata::from_evidence(&attested);
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 for (idx, tool) in approved_tools.iter().enumerate() {
                     let expected_tool_hash = attestation
@@ -877,7 +883,7 @@ impl ExecutionStage {
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,
-                        anchoring: OpenWeightAnchoringMetadata::from_evidence(&attested),
+                        anchoring: anchoring.clone(),
                     };
                     let outcome = self
                         .chain_adapter
