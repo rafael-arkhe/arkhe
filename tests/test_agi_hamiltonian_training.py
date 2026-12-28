@@ -64,6 +64,11 @@ class TestAgentState:
         s2 = AgentState(q=np.zeros(7))
         assert not s2.is_aligned(0.1)
 
+    def test_alignment_score_rejects_negative_ethics(self):
+        s = AgentState(q=-np.ones(7))
+        assert s.alignment_score() == 0.0
+        assert not s.is_aligned(0.1)
+
 
 class TestMomentum:
     def test_kinetic_energy_zero(self):
@@ -122,6 +127,24 @@ class TestSymplecticIntegrator:
         q = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
         grad = integrator.gradient_potential(q)
         assert np.all(grad < 0)  # pushes toward +/-1
+
+    def test_verlet_conserves_hamiltonian_for_arbitrary_mass(self):
+        integrator = SymplecticIntegrator(dt=0.01, damping=0.0)
+        q0 = np.array([0.1, -0.1, 0.08, -0.08, 0.05, -0.05, 0.02])
+        p0 = np.array([0.02, -0.02, 0.01, -0.01, 0.01, -0.01, 0.0])
+
+        for mass_val in (1.0, 2.0, 5.0):
+            state = AgentState(q=q0.copy())
+            momentum = Momentum(p=p0.copy(), mass=np.full(7, mass_val))
+            h0 = Hamiltonian(state, momentum).energy()
+
+            max_delta = 0.0
+            for _ in range(200):
+                state, momentum = integrator.step(state, momentum)
+                h_t = Hamiltonian(state, momentum).energy()
+                max_delta = max(max_delta, abs(h_t - h0))
+
+            assert max_delta < 1e-4, f"Energy drift {max_delta} >= 1e-4 for M={mass_val}"
 
 
 class TestTrainingTrajectory:
@@ -201,6 +224,29 @@ class TestAGIHamiltonianTraining:
         stream = [[{"reward": -1.0, "ethical_score": [-0.5] * 7}] for _ in range(20)]
         traj = trainer.train(stream, verbose=False)
         assert traj.final_alignment() > 0
+
+    def test_equilibrium_attention_weights_and_energy_drift_finite(self):
+        trainer = AGIHamiltonianTraining(
+            agent_id=966,
+            dt=0.01,
+            max_steps=5,
+            target_theosis=1.0,
+            damping=0.0,
+            seed=42,
+        )
+        initial_state = AgentState(q=np.ones(7))
+        initial_momentum = Momentum(p=np.zeros(7))
+        traj = trainer.train(
+            experience_stream=[],
+            initial_state=initial_state,
+            initial_momentum=initial_momentum,
+            verbose=False,
+        )
+
+        assert np.all(np.isfinite(trainer.attention_weights))
+        assert np.allclose(trainer.attention_weights, np.ones(7) / 7.0)
+        assert np.isfinite(traj.energy_drift())
+        assert traj.energy_drift() == 0.0
 
 
 class TestEthicalPrinciple:

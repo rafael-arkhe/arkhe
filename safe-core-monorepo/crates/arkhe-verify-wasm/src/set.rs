@@ -15,6 +15,7 @@ use crate::signature::{verify_signature_for_suite_inner, CryptoSuite};
 
 /// Entrada necessária para verificar um Rekor `signedEntryTimestamp` (SET).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RekorSetInput {
     /// Corpo da entrada em base64 (exatamente como publicado pelo Rekor).
     pub body: String,

@@ -1755,7 +1755,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
         canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(
             canonical.get("min_supported_dora_hub_sha"),
-            "aa95bcbe907f760b990cd5e2db96addb2f72449b",
+            "5a44df3ee6f841f9f64b13aaa7e39ec54220a652",
         )
 
         with tempfile.TemporaryDirectory() as tmp:

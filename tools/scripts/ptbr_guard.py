@@ -1056,7 +1056,17 @@ def check_i18n_catalogs(
             continue
         try:
             en_data = parse_strict_json(en_raw)
-        except (json.JSONDecodeError, StrictJsonError):
+        except (json.JSONDecodeError, StrictJsonError) as exc:
+            en_rel = _rel_posix(en_file, repo_root)
+            findings.append(
+                Finding(
+                    rule="i18n-invalid-json",
+                    file=en_rel,
+                    line=1,
+                    message=f'Catálogo "{en_rel}" contém JSON inválido: {exc}.',
+                    fingerprint=f"i18n-invalid-json:{en_rel}",
+                )
+            )
             continue
         if not isinstance(en_data, dict):
             continue
@@ -1090,13 +1100,13 @@ def check_i18n_catalogs(
         pt_rel = _rel_posix(pt_file, repo_root)
         try:
             pt_data = parse_strict_json(pt_raw or "{}")
-        except (json.JSONDecodeError, StrictJsonError):
+        except (json.JSONDecodeError, StrictJsonError) as exc:
             findings.append(
                 Finding(
                     rule="i18n-invalid-json",
                     file=pt_rel,
                     line=1,
-                    message=f'Catálogo "{pt_rel}" contém JSON inválido.',
+                    message=f'Catálogo "{pt_rel}" contém JSON inválido: {exc}.',
                     fingerprint=f"i18n-invalid-json:{pt_rel}",
                 )
             )
@@ -1982,7 +1992,7 @@ def load_baseline(path: Path | None) -> set[str]:
         return set()
     data = parse_strict_json(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"Baseline inválido em {path}: esperado objeto JSON.")
+        raise ValueError(f"Linha de base inválida em {path}: esperado objeto JSON.")
     entries = data.get("entries", [])
     if not isinstance(entries, list):
         raise ValueError(f"Campo 'entries' inválido em {path}.")
@@ -2047,7 +2057,9 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
     except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
-        print(f"::error file={schema_path}::Falha ao ler schema '{schema_path}': {exc}")
+        print(
+            f"::error file={schema_path}::Falha ao ler schema do glossário '{schema_path}': {exc}"
+        )
         return 1
 
     schema_errors = validate_glossary(glossary, schema)
@@ -2069,8 +2081,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
         print(
-            f"::error file={config_schema_path}::Falha ao ler schema de manifesto "
-            f"'{config_schema_path}': {exc}"
+            f"::error file={config_schema_path}::"
+            f"Falha ao ler schema de configuração '{config_schema_path}': {exc}"
         )
         return 1
 
@@ -2140,7 +2152,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         baseline_entries = load_baseline(args.baseline)
     except (OSError, json.JSONDecodeError, StrictJsonError, ValueError) as exc:
-        print(f"::error file={args.baseline}::Falha ao ler baseline '{args.baseline}': {exc}")
+        print(f"::error file={args.baseline}::Falha ao ler linha de base '{args.baseline}': {exc}")
         return 1
     regressions = [f for f in all_findings if f.fingerprint not in baseline_entries]
     baselined_count = len(all_findings) - len(regressions)
