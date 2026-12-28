@@ -27,6 +27,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -54,6 +55,12 @@ HERMETIC_ISOLATION_RE = re.compile(
     re.IGNORECASE,
 )
 PATH_FILTERED_EVENTS = frozenset({"push", "pull_request", "pull_request_target"})
+EXCLUDED_ECOSYSTEM_DIRS = frozenset(
+    {".git", "target", "node_modules", ".venv", "venv", "__pycache__", ".tox"}
+)
+EXCLUDED_ECOSYSTEM_PREFIXES: tuple[tuple[str, ...], ...] = (("docs", "evidence"),)
+PIP_MANIFEST_NAMES = frozenset({"pyproject.toml", "setup.py", "Pipfile"})
+MAX_DEPENDABOT_OPEN_PRS = 5
 
 
 @dataclass
@@ -580,11 +587,315 @@ def audit_workflows_dir(workflows_dir: Path) -> tuple[int, list[Finding]]:
     return checked, findings
 
 
+def discover_active_ecosystems(repo_root: Path) -> set[str]:
+    """Descobre ecossistemas ativos no repositório a partir dos manifestos reais."""
+    ecosystems: set[str] = set()
+    workflows_dir = repo_root / ".github" / "workflows"
+    if workflows_dir.is_dir():
+        for wf in workflows_dir.iterdir():
+            if wf.is_file() and wf.suffix in {".yml", ".yaml"}:
+                if wf.read_text(encoding="utf-8", errors="ignore").strip():
+                    ecosystems.add("github-actions")
+                    break
+
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        rel = Path(dirpath).relative_to(repo_root)
+        rel_parts = rel.parts
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in EXCLUDED_ECOSYSTEM_DIRS
+            and not any(
+                (rel_parts + (d,))[: len(prefix)] == prefix
+                for prefix in EXCLUDED_ECOSYSTEM_PREFIXES
+            )
+        ]
+        for fname in filenames:
+            if fname == "Cargo.toml":
+                ecosystems.add("cargo")
+            elif fname in PIP_MANIFEST_NAMES or (
+                fname.startswith("requirements") and fname.endswith(".txt")
+            ):
+                ecosystems.add("pip")
+            elif fname == "package.json":
+                ecosystems.add("npm")
+            elif fname == "Dockerfile" or fname.startswith("Dockerfile."):
+                ecosystems.add("docker")
+            elif fname == "go.mod":
+                ecosystems.add("gomod")
+    return ecosystems
+
+
+def _parse_dependabot_config(text: str) -> tuple[str | None, list[dict[str, object]]]:
+    """Parser stdlib para `.github/dependabot.yml` (version + lista `updates`)."""
+    lines = text.splitlines()
+    version: str | None = None
+    for raw in lines:
+        cleaned = _strip_comment(raw).rstrip()
+        if not cleaned or cleaned.startswith(" "):
+            continue
+        m = re.match(r"^version\s*:\s*(\S+)\s*$", cleaned)
+        if m:
+            version = m.group(1).strip().strip("'\"")
+            break
+
+    updates_block = _parse_top_level_block(lines, "updates")
+    if not updates_block:
+        return version, []
+
+    item_indent: int | None = None
+    raw_items: list[list[str]] = []
+    cur_item: list[str] = []
+    for line in updates_block:
+        indent = _indent_of(line)
+        is_list_item = bool(re.match(r"^\s*-\s+", line))
+        if item_indent is None and is_list_item:
+            item_indent = indent
+        if item_indent is not None and indent == item_indent and is_list_item:
+            if cur_item:
+                raw_items.append(cur_item)
+            cur_item = [line]
+        elif cur_item:
+            cur_item.append(line)
+    if cur_item:
+        raw_items.append(cur_item)
+
+    entries: list[dict[str, object]] = []
+    for item_lines in raw_items:
+        entry: dict[str, object] = {
+            "package-ecosystem": None,
+            "directories": [],
+            "schedule_interval": None,
+            "open-pull-requests-limit": None,
+            "groups": [],
+        }
+        field_indent: int | None = None
+        section: str | None = None
+        section_indent = 0
+        for idx, raw_line in enumerate(item_lines):
+            if idx == 0:
+                m_first = re.match(r"^(\s*)-\s+(.*)$", raw_line)
+                if not m_first:
+                    continue
+                field_indent = len(m_first.group(1)) + 2
+                content = m_first.group(2).strip()
+                indent = field_indent
+            else:
+                indent = _indent_of(raw_line)
+                content = raw_line.strip()
+
+            if field_indent is not None and indent == field_indent:
+                section = None
+                m_kv = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", content)
+                if not m_kv:
+                    continue
+                key = m_kv.group(1)
+                val = m_kv.group(2).strip().strip("'\"")
+                if key == "package-ecosystem":
+                    entry["package-ecosystem"] = val
+                elif key == "directory" and val:
+                    cast_dirs = entry["directories"]
+                    assert isinstance(cast_dirs, list)
+                    cast_dirs.append(val)
+                elif key == "directories":
+                    if val.startswith("[") and val.endswith("]"):
+                        cast_dirs = entry["directories"]
+                        assert isinstance(cast_dirs, list)
+                        for part in val[1:-1].split(","):
+                            item_dir = part.strip().strip("'\"")
+                            if item_dir:
+                                cast_dirs.append(item_dir)
+                    else:
+                        section = "directories"
+                        section_indent = indent
+                elif key == "open-pull-requests-limit":
+                    entry["open-pull-requests-limit"] = val
+                elif key in {"schedule", "groups"}:
+                    section = key
+                    section_indent = indent
+            elif section == "schedule" and indent > section_indent:
+                m_int = re.match(r"^interval\s*:\s*(.+)$", content)
+                if m_int:
+                    entry["schedule_interval"] = m_int.group(1).strip().strip("'\"")
+            elif section == "groups" and indent > section_indent:
+                if indent == section_indent + 2:
+                    m_grp = re.match(r"^([A-Za-z0-9_.-]+)\s*:\s*$", content)
+                    if m_grp:
+                        cast_groups = entry["groups"]
+                        assert isinstance(cast_groups, list)
+                        cast_groups.append(m_grp.group(1))
+            elif section == "directories" and indent > section_indent:
+                m_dir = re.match(r"^-\s*(.+)$", content)
+                if m_dir:
+                    item_dir = m_dir.group(1).strip().strip("'\"")
+                    if item_dir:
+                        cast_dirs = entry["directories"]
+                        assert isinstance(cast_dirs, list)
+                        cast_dirs.append(item_dir)
+        entries.append(entry)
+    return version, entries
+
+
+def audit_dependabot_ecosystems(repo_root: Path) -> list[Finding]:
+    """Valida em modo fail-closed que `.github/dependabot.yml` cobre todos os ecossistemas ativos."""
+    dependabot_path = repo_root / ".github" / "dependabot.yml"
+    if not dependabot_path.is_file():
+        alt = repo_root / ".github" / "dependabot.yaml"
+        if alt.is_file():
+            dependabot_path = alt
+
+    active_ecosystems = discover_active_ecosystems(repo_root)
+    if not active_ecosystems:
+        return []
+
+    if not dependabot_path.is_file():
+        return [
+            Finding(
+                path=dependabot_path,
+                rule="dependabot-missing",
+                message=(
+                    "arquivo `.github/dependabot.yml` ausente para ecossistemas ativos: "
+                    f"{sorted(active_ecosystems)}."
+                ),
+            )
+        ]
+
+    text = dependabot_path.read_text(encoding="utf-8")
+    if not text.strip():
+        return [
+            Finding(
+                path=dependabot_path,
+                rule="dependabot-empty",
+                message="arquivo `.github/dependabot.yml` vazio.",
+            )
+        ]
+
+    findings: list[Finding] = []
+    version, entries = _parse_dependabot_config(text)
+    if version != "2":
+        findings.append(
+            Finding(
+                path=dependabot_path,
+                rule="dependabot-version",
+                message=f"esperado `version: 2` em `.github/dependabot.yml` (encontrado: {version!r}).",
+            )
+        )
+
+    if not entries:
+        findings.append(
+            Finding(
+                path=dependabot_path,
+                rule="dependabot-no-updates",
+                message="bloco `updates` ausente ou vazio em `.github/dependabot.yml`.",
+            )
+        )
+        return findings
+
+    configured_ecosystems: set[str] = set()
+    for idx, entry in enumerate(entries, start=1):
+        eco = entry.get("package-ecosystem")
+        eco_str = str(eco).strip() if eco else ""
+        if not eco_str:
+            findings.append(
+                Finding(
+                    path=dependabot_path,
+                    rule="dependabot-missing-ecosystem-field",
+                    message=f"entrada #{idx} de `updates` sem `package-ecosystem`.",
+                )
+            )
+            continue
+        configured_ecosystems.add(eco_str)
+
+        dirs = entry.get("directories")
+        if not isinstance(dirs, list) or not dirs:
+            findings.append(
+                Finding(
+                    path=dependabot_path,
+                    rule="dependabot-missing-directory",
+                    message=f"ecossistema `{eco_str}` (entrada #{idx}) sem `directory`.",
+                )
+            )
+        else:
+            for d in dirs:
+                norm_dir = str(d).strip()
+                target_dir = repo_root if norm_dir == "/" else repo_root / norm_dir.lstrip("/")
+                if not target_dir.is_dir():
+                    findings.append(
+                        Finding(
+                            path=dependabot_path,
+                            rule="dependabot-invalid-directory",
+                            message=(
+                                f"ecossistema `{eco_str}` aponta para diretorio inexistente "
+                                f"(`{norm_dir}`)."
+                            ),
+                        )
+                    )
+
+        interval = str(entry.get("schedule_interval") or "").strip().lower()
+        if interval != "weekly":
+            findings.append(
+                Finding(
+                    path=dependabot_path,
+                    rule="dependabot-schedule-not-weekly",
+                    message=(
+                        f"ecossistema `{eco_str}` (entrada #{idx}) deve usar "
+                        f"`schedule.interval: weekly` (encontrado: {interval!r})."
+                    ),
+                )
+            )
+
+        raw_limit = entry.get("open-pull-requests-limit")
+        try:
+            limit_val = int(str(raw_limit)) if raw_limit is not None else -1
+        except ValueError:
+            limit_val = -1
+        if limit_val < 1 or limit_val > MAX_DEPENDABOT_OPEN_PRS:
+            findings.append(
+                Finding(
+                    path=dependabot_path,
+                    rule="dependabot-pr-limit",
+                    message=(
+                        f"ecossistema `{eco_str}` (entrada #{idx}) deve declarar "
+                        f"`open-pull-requests-limit` entre 1 e {MAX_DEPENDABOT_OPEN_PRS} "
+                        f"(encontrado: {raw_limit!r})."
+                    ),
+                )
+            )
+
+        groups = entry.get("groups")
+        if not isinstance(groups, list) or not groups:
+            findings.append(
+                Finding(
+                    path=dependabot_path,
+                    rule="dependabot-missing-groups",
+                    message=(
+                        f"ecossistema `{eco_str}` (entrada #{idx}) deve declarar bloco "
+                        "`groups` para agrupamento semanal."
+                    ),
+                )
+            )
+
+    missing_ecosystems = sorted(active_ecosystems - configured_ecosystems)
+    for eco in missing_ecosystems:
+        findings.append(
+            Finding(
+                path=dependabot_path,
+                rule="dependabot-missing-ecosystem",
+                message=(
+                    f"ecossistema ativo `{eco}` nao esta coberto em `.github/dependabot.yml` "
+                    f"(cobertos: {sorted(configured_ecosystems)})."
+                ),
+            )
+        )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Audita higiene de workflows do GitHub Actions "
-            "(concurrency, fail-fast, cache Rust fixado por SHA e self-path em paths)."
+            "(concurrency, fail-fast, cache Rust fixado por SHA, self-path em paths e Dependabot)."
         )
     )
     parser.add_argument(
@@ -596,6 +907,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     checked, findings = audit_workflows_dir(args.workflows_dir)
+    resolved_wf_dir = args.workflows_dir.resolve()
+    if resolved_wf_dir.name == "workflows" and resolved_wf_dir.parent.name == ".github":
+        repo_root = resolved_wf_dir.parent.parent
+        findings.extend(audit_dependabot_ecosystems(repo_root))
+
     if findings:
         print(
             f"::error::workflow-hygiene falhou com {len(findings)} violacao(oes) "

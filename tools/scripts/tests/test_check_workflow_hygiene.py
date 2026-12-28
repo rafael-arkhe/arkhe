@@ -462,6 +462,127 @@ jobs:
             + "\n".join(f"  - [{f.rule}] {f.path.name}: {f.message}" for f in findings),
         )
 
+    def test_dependabot_covers_active_ecosystems(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            (tmp_root / ".github" / "workflows").mkdir(parents=True)
+            (tmp_root / ".github" / "workflows" / "ci.yml").write_text(
+                "name: CI\non: [push]\n", encoding="utf-8"
+            )
+            (tmp_root / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (tmp_root / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+            (tmp_root / "package.json").write_text("{}\n", encoding="utf-8")
+            (tmp_root / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+            (tmp_root / "go.mod").write_text("module example.com/x\n", encoding="utf-8")
+
+            # Fixture negativa 1: dependabot.yml ausente deve falhar (fail-closed)
+            missing_file_findings = cwh.audit_dependabot_ecosystems(tmp_root)
+            self.assertEqual([f.rule for f in missing_file_findings], ["dependabot-missing"])
+
+            # Fixture negativa 2: remove um ecossistema ativo (gomod) e exige falha fail-closed
+            dependabot_missing_gomod = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      docker-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+"""
+            (tmp_root / ".github" / "dependabot.yml").write_text(
+                dependabot_missing_gomod, encoding="utf-8"
+            )
+            missing_eco_findings = cwh.audit_dependabot_ecosystems(tmp_root)
+            self.assertEqual(
+                [f.rule for f in missing_eco_findings],
+                ["dependabot-missing-ecosystem"],
+            )
+            self.assertIn("gomod", missing_eco_findings[0].message)
+
+            # Fixture positiva: adicionando gomod com agrupamento semanal e limite <= 5 deve passar
+            dependabot_complete = (
+                dependabot_missing_gomod
+                + """\
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      gomod-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+"""
+            )
+            (tmp_root / ".github" / "dependabot.yml").write_text(
+                dependabot_complete, encoding="utf-8"
+            )
+            self.assertEqual(cwh.audit_dependabot_ecosystems(tmp_root), [])
+
+        # Contrato real do repositorio: todos os ecossistemas ativos de `arkhe` devem estar cobertos
+        repo_findings = cwh.audit_dependabot_ecosystems(REPO_ROOT)
+        self.assertEqual(
+            repo_findings,
+            [],
+            msg="Violacoes em .github/dependabot.yml:\n"
+            + "\n".join(f"  - [{f.rule}] {f.path.name}: {f.message}" for f in repo_findings),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
