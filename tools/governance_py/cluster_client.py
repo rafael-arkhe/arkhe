@@ -29,6 +29,7 @@ Endpoint de referência:
 """
 
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ import re
 import time
 from collections.abc import Generator
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     import requests
@@ -63,6 +65,74 @@ DEFAULT_MODEL = "llama-3.3-70b-instruct"
 DEFAULT_BASE_URL = "https://api.clusterprotocol.ai"
 DEFAULT_PRICE_USDC = 0.003  # por chamada /v1/chat/completions
 
+_BLOCKED_IP_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),  # RFC1918
+    ipaddress.ip_network("100.64.0.0/10"),  # CGNAT (RFC 6598)
+    ipaddress.ip_network("127.0.0.0/8"),  # Loopback
+    ipaddress.ip_network("169.254.0.0/16"),  # Link-local / IMDS
+    ipaddress.ip_network("172.16.0.0/12"),  # RFC1918
+    ipaddress.ip_network("192.168.0.0/16"),  # RFC1918
+    ipaddress.ip_network("::/128"),  # Unspecified IPv6
+    ipaddress.ip_network("::1/128"),  # Loopback IPv6
+    ipaddress.ip_network("fc00::/7"),  # ULA / AWS IPv6 IMDS (fd00:ec2::254)
+    ipaddress.ip_network("fe80::/10"),  # Link-local IPv6
+)
+
+
+def validate_base_url(base_url: str) -> str:
+    """
+    Valida `base_url` em O(1) contra SSRF e vazamento de credenciais:
+    exige esquema `https://`, ausência de userinfo (`@`), ausência de
+    query/fragment/caracteres de controle e bloqueio de `localhost` e
+    literais IP IMDS/RFC1918/CGNAT/ULA/loopback/link-local/não-globais.
+    """
+    if not isinstance(base_url, str):
+        raise ValueError("base_url deve ser uma string.")
+    cleaned = base_url.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 0x20 for ch in cleaned):
+        raise ValueError("base_url inválida: vazia ou contém caracteres de controle/espaços.")
+
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"base_url deve usar esquema https://, recebido '{parsed.scheme}'.")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError("base_url não pode conter credenciais/userinfo ('@').")
+    if parsed.query or parsed.fragment:
+        raise ValueError("base_url não pode conter query string ou fragmento.")
+
+    host = parsed.hostname
+    if not host or "%" in host:
+        raise ValueError("base_url deve conter hostname válido.")
+    # Valida sintaxe e faixa da porta quando informada.
+    _ = parsed.port
+
+    normalized_host = host.rstrip(".").lower()
+    if normalized_host == "localhost" or normalized_host.endswith(".localhost"):
+        raise ValueError(f"base_url aponta para host local proibido: '{host}'.")
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (
+            not ip.is_global
+            or ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or any(ip in net for net in _BLOCKED_IP_NETWORKS)
+        ):
+            raise ValueError(f"base_url aponta para endereço IP proibido: '{host}'.")
+
+    return cleaned.rstrip("/")
+
 
 class ClusterConfig:
     """Configuração do cliente Cluster Protocol."""
@@ -80,7 +150,7 @@ class ClusterConfig:
         private_key: str | None = None,
         x402_payment_header: str | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_base_url(base_url)
         self.api_key = api_key or os.environ.get("CLUSTER_API_KEY")
         self.default_model = default_model
         self.default_provider = default_provider
@@ -121,7 +191,10 @@ class ClusterClient:
 
     def __init__(self, config: ClusterConfig | None = None) -> None:
         self.config = config or ClusterConfig.from_env()
+        self.config.base_url = validate_base_url(self.config.base_url)
         self.session = requests.Session() if requests is not None else None
+        if self.session is not None:
+            self.session.trust_env = False
         self._cost_accumulator = {"requests": 0, "tokens": 0}
 
         if self.config.api_key and self.session is not None:
@@ -271,6 +344,7 @@ class ClusterClient:
                     url,
                     json=payload,
                     timeout=self.config.timeout,
+                    allow_redirects=False,
                 )
             except requests.exceptions.RequestException as exc:
                 last_error = f"network: {exc}"
@@ -304,7 +378,11 @@ class ClusterClient:
         """
         headers = {"Content-Type": "application/json"}
         response = self.session.post(
-            url, json=payload, headers=headers, timeout=self.config.timeout
+            url,
+            json=payload,
+            headers=headers,
+            timeout=self.config.timeout,
+            allow_redirects=False,
         )
 
         if response.status_code == 402:
@@ -320,7 +398,11 @@ class ClusterClient:
             if signed is not None:
                 headers["X-PAYMENT"] = signed
                 retry = self.session.post(
-                    url, json=payload, headers=headers, timeout=self.config.timeout
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=self.config.timeout,
+                    allow_redirects=False,
                 )
                 if retry.status_code == 200:
                     return self._parse_json(retry)
@@ -382,6 +464,7 @@ class ClusterClient:
             timeout=self.config.timeout,
             stream=True,
             headers=self.session.headers,
+            allow_redirects=False,
         ) as response:
             if response.status_code != 200:
                 raise ClusterError(response.status_code, response.text[:400])
