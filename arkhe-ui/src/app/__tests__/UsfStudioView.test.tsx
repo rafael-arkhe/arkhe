@@ -43,12 +43,14 @@ import {
   parseUsfViewParam,
   resolveNegativeVectorDetail,
   resolveNextUsfNavIndex,
+  resolveUsfConnectivityTauState,
   resolveXcfFindingDetail,
   USF_AC_MATRIX_TELEMETRY_SCHEMA,
   USF_AUTHORITY_BANNER,
   USF_CANONICAL_AC_MATRIX_IDS,
   USF_CANONICAL_LAB_CATALOG,
   USF_JCS_EXPORTER,
+  USF_OFFLINE_HOLD_REASON_CODE,
   USF_TELEMETRY_AUTHORITY_NOTICE,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
   USF_TELEMETRY_POLICY_AUTHORITY_REF,
@@ -2221,6 +2223,133 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       cleanupAll();
     }
   }, 20_000);
+
+  it('resolveUsfConnectivityTauState degrada VERIFIED -> HOLD offline em O(1) e nunca promove EXPIRED/INVALID/UNAVAILABLE', () => {
+    expect(USF_OFFLINE_HOLD_REASON_CODE).toBe('CONEXAO_OFFLINE_DADOS_EM_CACHE');
+
+    expect(resolveUsfConnectivityTauState(false, 'VERIFIED')).toEqual({
+      status: 'HOLD',
+      reasonCode: 'CONEXAO_OFFLINE_DADOS_EM_CACHE',
+      isOnline: false,
+      degradedToHold: true,
+    });
+
+    expect(resolveUsfConnectivityTauState(true, 'VERIFIED')).toEqual({
+      status: 'VERIFIED',
+      reasonCode: null,
+      isOnline: true,
+      degradedToHold: false,
+    });
+
+    const nonVerifiedStatuses = [
+      'EXPIRED',
+      'INVALID',
+      'UNAVAILABLE',
+      'FAIL_CLOSED_EXPIRED',
+      'FAIL_CLOSED_INVALID',
+      'FAIL_CLOSED_MISSING',
+      'HOLD',
+    ] as const;
+
+    for (const status of nonVerifiedStatuses) {
+      for (const isOnline of [true, false]) {
+        const res = resolveUsfConnectivityTauState(isOnline, status);
+        expect(res.status).toBe(status);
+        expect(res.status).not.toBe('VERIFIED');
+        expect(res.reasonCode).toBeNull();
+        expect(res.degradedToHold).toBe(false);
+        expect(res.isOnline).toBe(isOnline);
+      }
+    }
+  });
+
+  it('degrada telemetria VERIFIED para HOLD com banner role="status" ao disparar evento offline e limpa listeners ao desmontar', () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: validTelemetry,
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    // Estado inicial online + VERIFIED
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('VERIFICADO');
+    expect(container.querySelector('[data-testid="usf-connectivity-status-banner"]')).toBeNull();
+
+    // Simula queda de conectividade (evento offline)
+    onLineSpy.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+
+    const banner = container.querySelector<HTMLElement>(
+      '[data-testid="usf-connectivity-status-banner"]',
+    );
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('role')).toBe('status');
+    expect(banner?.textContent).toContain('HOLD');
+    expect(banner?.textContent).toContain('CONEXAO_OFFLINE_DADOS_EM_CACHE');
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toContain('HOLD');
+
+    // Recuperação de conectividade (evento online) restaura VERIFICADO
+    onLineSpy.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    expect(container.querySelector('[data-testid="usf-connectivity-status-banner"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('VERIFICADO');
+
+    // Cleanup dos listeners online/offline ao desmontar
+    expect(addSpy).toHaveBeenCalledWith('online', expect.any(Function));
+    expect(addSpy).toHaveBeenCalledWith('offline', expect.any(Function));
+    cleanupAll();
+    expect(removeSpy).toHaveBeenCalledWith('online', expect.any(Function));
+    expect(removeSpy).toHaveBeenCalledWith('offline', expect.any(Function));
+  });
+
+  it('nunca promove telemetria FAIL_CLOSED_MISSING para VERIFIED ao alternar eventos offline/online', () => {
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('INDISPONIVEL_FAIL_CLOSED');
+
+    onLineSpy.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('INDISPONIVEL_FAIL_CLOSED');
+    expect(
+      container
+        .querySelector('[data-testid="usf-connectivity-status-banner"]')
+        ?.getAttribute('role'),
+    ).toBe('status');
+
+    onLineSpy.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('INDISPONIVEL_FAIL_CLOSED');
+  });
 
   it('deriva tau de contenção em modo fail-closed (QUARANTINED, REVOKED, kill_switch_ready:false nunca emitem VERIFIED nem CONFIRMADO no modal ou JCS)', () => {
     expect(mapUsfAgiTauToCanonical('VERIFIED')).toBe('CONFIRMADO');
