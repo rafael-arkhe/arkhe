@@ -39,6 +39,23 @@ export function isUsfAgiViewId(viewId: UsfViewId): viewId is UsfAgiViewId {
   return (USF_AGI_VIEW_IDS as readonly string[]).includes(viewId);
 }
 
+/**
+ * Deriva o rótulo epistêmico `tau` de um controle de contenção em modo fail-closed
+ * a partir de `state` e `kill_switch_ready` (nunca fabrica `VERIFIED` sem kill-switch pronto
+ * e estado `ARMED`).
+ */
+export function deriveContainmentControlTau(
+  ctl: Pick<UsfAgiContainmentControl, 'state' | 'kill_switch_ready'>,
+): UsfAgiTauLabel {
+  if (!ctl.kill_switch_ready || ctl.state === 'REVOKED') {
+    return 'INVALID';
+  }
+  if (ctl.state === 'ARMED') {
+    return 'VERIFIED';
+  }
+  return 'HOLD';
+}
+
 export type UsfAgiFreshnessStatus = 'VERIFIED' | 'MISSING' | 'EXPIRED' | 'INVALID';
 export type UsfAgiTauLabel = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'INVALID';
 export type UsfAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
@@ -399,6 +416,21 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta.';
   }
 
+  for (const model of cognition.causal_models) {
+    if (
+      !isPlainRecord(model) ||
+      !isNonEmptyString(model.model_id) ||
+      typeof model.ood_regime_shift !== 'boolean' ||
+      typeof model.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(model.tau)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: entrada de modelo causal malformada em cognition.causal_models.';
+    }
+    if (model.ood_regime_shift && model.tau === 'VERIFIED') {
+      return `INDISPONIVEL_FAIL_CLOSED: violação epistêmica em '${model.model_id}' — modelo causal com ood_regime_shift=true não pode declarar tau='VERIFIED'.`;
+    }
+  }
+
   for (const item of cognition.acal_evidence) {
     if (
       !isPlainRecord(item) ||
@@ -464,6 +496,27 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     !Array.isArray(governance.juno_anchors)
   ) {
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de governance incompleta.';
+  }
+
+  for (const anchor of governance.juno_anchors) {
+    if (
+      !isPlainRecord(anchor) ||
+      !isNonEmptyString(anchor.anchor_id) ||
+      typeof anchor.bn254_proof_verified !== 'boolean' ||
+      typeof anchor.ttl_remaining_seconds !== 'number' ||
+      !Number.isFinite(anchor.ttl_remaining_seconds) ||
+      anchor.ttl_remaining_seconds < 0 ||
+      typeof anchor.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(anchor.tau)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: âncora Juno malformada em governance.juno_anchors.';
+    }
+    if (anchor.tau === 'VERIFIED' && !anchor.bn254_proof_verified) {
+      return `INDISPONIVEL_FAIL_CLOSED: violação criptográfica em '${anchor.anchor_id}' — âncora Juno com bn254_proof_verified=false não pode declarar tau='VERIFIED'.`;
+    }
+    if (anchor.tau === 'VERIFIED' && anchor.ttl_remaining_seconds <= 0) {
+      return `INDISPONIVEL_FAIL_CLOSED: violação de janela de validade em '${anchor.anchor_id}' — âncora Juno com ttl_remaining_seconds=${anchor.ttl_remaining_seconds} não pode declarar tau='VERIFIED'.`;
+    }
   }
 
   return null;
