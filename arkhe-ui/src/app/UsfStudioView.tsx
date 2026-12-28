@@ -49,7 +49,12 @@ import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
 import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
 import { isUsfAgiViewId } from './usf-agi-model';
-import { EmptyTableRow, useClipboardFeedback } from './usf-studio-feedback';
+import {
+  EmptyTableRow,
+  UsfActionBanner,
+  type UsfActionFeedback,
+  useClipboardFeedback,
+} from './usf-studio-feedback';
 import {
   attemptTemporaryCleanup,
   buildConformanceReport,
@@ -352,9 +357,7 @@ export function UsfStudioView({
   const [leases, setLeases] =
     useState<readonly UsfTemporaryLeaseRecord[]>(INITIAL_TEMPORARY_LEASES);
   const [pidReuseAlert, setPidReuseAlert] = useState(false);
-  const [leaseBanner, setLeaseBanner] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
-    null,
-  );
+  const [leaseBanner, setLeaseBanner] = useState<UsfActionFeedback | null>(null);
 
   // Tela 5: Artefatos e Evidências WORM
   const [wormTab, setWormTab] = useState<'artifacts' | 'worm' | 'quarantine'>('artifacts');
@@ -653,7 +656,7 @@ export function UsfStudioView({
         }, 1800);
         announce(copiedAnnouncement, 'polite');
       } else {
-        announce(failedAnnouncement, 'polite');
+        announce(failedAnnouncement, 'assertive');
       }
     },
     [announce],
@@ -797,7 +800,7 @@ export function UsfStudioView({
     (tmpId: string) => {
       setLeaseBanner({
         kind: 'ok',
-        text: `fs.temporary.renew_lease: Lease de ${tmpId} renovado por +15m (last_renewal_time atualizado).`,
+        message: `fs.temporary.renew_lease: Lease de ${tmpId} renovado por +15m (last_renewal_time atualizado).`,
       });
       announce(`Lease de ${tmpId} renovado por 15 minutos.`, 'polite');
     },
@@ -809,7 +812,7 @@ export function UsfStudioView({
       const result = attemptTemporaryCleanup(record);
       setLeaseBanner({
         kind: result.allowed ? 'ok' : 'error',
-        text: `${result.code}: ${result.message}`,
+        message: `${result.code}: ${result.message}`,
       });
       if (result.allowed) {
         setLeases((prev) =>
@@ -1082,29 +1085,13 @@ export function UsfStudioView({
         </div>
       </section>
 
-      {clipboardFeedback && (
-        <div
-          className={
-            clipboardFeedback.kind === 'ok'
-              ? 'usf-banner usf-banner--ok'
-              : 'usf-banner usf-banner--err'
-          }
-          role={clipboardFeedback.role}
-          aria-live={clipboardFeedback.kind === 'ok' ? 'polite' : 'assertive'}
-          data-testid="usf-clipboard-feedback"
-        >
-          <span>{clipboardFeedback.message}</span>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            data-testid="btn-usf-clipboard-feedback-close"
-            onClick={clearClipboardFeedback}
-          >
-            Fechar
-          </Button>
-        </div>
-      )}
+      <UsfActionBanner
+        feedback={clipboardFeedback}
+        testId="usf-clipboard-feedback"
+        onDismiss={clearClipboardFeedback}
+        dismissLabel="Fechar"
+        dismissTestId="btn-usf-clipboard-feedback-close"
+      />
 
       {!jcsExportState.ok && (
         <div className="usf-inspector" role="alert" data-testid="usf-jcs-export-blocked-alert">
@@ -2182,27 +2169,12 @@ export function UsfStudioView({
                             </Button>
                           </div>
                         )}
-                        {leaseBanner && (
-                          <div
-                            className={
-                              leaseBanner.kind === 'ok'
-                                ? 'usf-banner usf-banner--ok'
-                                : 'usf-banner usf-banner--err'
-                            }
-                            role={leaseBanner.kind === 'error' ? 'alert' : 'status'}
-                            data-testid="usf-lease-cleanup-banner"
-                          >
-                            <span>{leaseBanner.text}</span>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setLeaseBanner(null)}
-                            >
-                              Dispensar
-                            </Button>
-                          </div>
-                        )}
+                        <UsfActionBanner
+                          feedback={leaseBanner}
+                          testId="usf-lease-cleanup-banner"
+                          onDismiss={() => setLeaseBanner(null)}
+                          dismissLabel="Dispensar"
+                        />
                         <div className="usf-table-wrap">
                           <table className="usf-table">
                             <thead>

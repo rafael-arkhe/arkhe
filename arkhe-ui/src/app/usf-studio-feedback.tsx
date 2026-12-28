@@ -66,6 +66,60 @@ export function useClipboardFeedback({
 }
 
 /**
+ * Banner compartilhado de feedback de ação no USF Studio.
+ * Garante invariavelmente `usf-banner--err` + `role="alert"` + `aria-live="assertive"` em erro
+ * e `usf-banner--ok` + `role="status"` + `aria-live="polite"` em sucesso.
+ */
+export function UsfActionBanner({
+  feedback,
+  testId,
+  onDismiss,
+  dismissLabel = 'Fechar',
+  dismissTestId,
+}: UsfActionBannerProps) {
+  if (!feedback) return null;
+  const isError = feedback.kind === 'error';
+  return (
+    <div
+      className={isError ? 'usf-banner usf-banner--err' : 'usf-banner usf-banner--ok'}
+      role={isError ? 'alert' : 'status'}
+      aria-live={isError ? 'assertive' : 'polite'}
+      data-testid={testId}
+    >
+      <span>{feedback.message}</span>
+      {onDismiss && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid={dismissTestId}
+          onClick={onDismiss}
+        >
+          {dismissLabel}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Wrapper `<fieldset disabled={busy}>` para bloquear atomicamente entradas e botões
+ * de ação de formulários modais enquanto uma operação está em voo.
+ */
+export function UsfBusyFieldset({
+  busy,
+  className = 'usf-fieldset usf-stack',
+  testId,
+  children,
+}: UsfBusyFieldsetProps) {
+  return (
+    <fieldset className={className} disabled={busy} data-testid={testId}>
+      {children}
+    </fieldset>
+  );
+}
+
+/**
  * Linha padronizada de estado vazio para tabelas filtráveis com botão
  * "Limpar filtros" em pt-BR.
  */
