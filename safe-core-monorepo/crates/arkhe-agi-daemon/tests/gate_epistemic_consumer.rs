@@ -937,67 +937,35 @@ async fn execution_stage_denies_infrastructural_tool_when_origin_missing_and_pro
     assert_eq!(stage_hits.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
-    use arkhe_agi::executor::{AgencyThreshold, Tool, ToolError};
+mod enclave_test_harness {
     use arkhe_agi_daemon::{
         canonical_tool_arguments_hash_hex, compute_canonical_payload_digest,
         compute_open_weight_bundle_hash, compute_tee_quote_digest, AttestationSource,
-        AttestedToolEvidence, CanonicalIntentEvidence, DaemonError, ExecutionStage,
-        ExecutionTarget, MeasuredMetrics, ProposedToolCall, UnconfiguredArkheChainAdapter,
-        VerifiedAttestation, ZERO_TRUST_POLICY_V1,
+        AttestedToolEvidence, CanonicalIntentEvidence, ExecutionTarget, MeasuredMetrics,
+        ProposedToolCall, VerifiedAttestation, ZERO_TRUST_POLICY_V1,
     };
     use arkhe_evidence_client::{
         derive_enclave_report_data, record_leaf_digest, Blake3Mmr, ConsistencyProof,
-        EvidenceClientError, EvidenceRecord, EvidentialClient, EvidentialReceipt, FailClosedClient,
+        EvidenceClientError, EvidenceRecord, EvidentialClient, EvidentialReceipt,
         PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
         VerifiedReceipt, WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID,
     };
-    use arkhe_inference::ToolDefinition;
+    use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey};
     use ed25519_dalek::{Signer as _, SigningKey};
-    use serde_json::{json, Value};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
-    struct CountingStageTool {
-        name: &'static str,
-        threshold: AgencyThreshold,
-        hits: Arc<AtomicUsize>,
-    }
-
-    #[async_trait::async_trait]
-    impl Tool for CountingStageTool {
-        fn definition(&self) -> ToolDefinition {
-            ToolDefinition {
-                name: self.name.to_string(),
-                description: format!("Ferramenta de teste {}", self.name),
-                parameters: json!({ "type": "object" }),
-            }
-        }
-
-        fn agency_threshold(&self) -> AgencyThreshold {
-            self.threshold
-        }
-
-        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
-            self.hits.fetch_add(1, Ordering::SeqCst);
-            Ok(format!("executed:{}", self.name))
-        }
-    }
-
-    /// Cliente evidencial em memória para assinar recibos de auditoria do AAVM em testes.
-    struct InMemoryTestEnclave {
-        platform: TeePlatform,
-        measurement: String,
-        enclave_pk_hex: String,
+    /// Cliente evidencial em memória para assinar recibos de auditoria em testes de consumidor.
+    pub struct InMemoryTestEnclave {
+        pub platform: TeePlatform,
+        pub measurement: String,
+        pub enclave_pk_hex: String,
         enclave_sk: MlDsa65PrivateKey,
         att_root_sk: SigningKey,
         witness_sk: SigningKey,
-        trust: PinnedEnclaveTrust,
+        pub trust: PinnedEnclaveTrust,
     }
 
     impl InMemoryTestEnclave {
-        fn new(platform: TeePlatform, seed: u8, measurement: &str) -> Self {
+        pub fn new(platform: TeePlatform, seed: u8, measurement: &str) -> Self {
             let (pk, sk) = keygen_ml_dsa_65_from_seed(&[seed; 32]);
             let pk_bytes = pk.to_bytes();
             let pk_hex = hex::encode(pk_bytes);
@@ -1034,7 +1002,7 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
             }
         }
 
-        fn sign_receipt(&self, payload: Vec<u8>) -> VerifiedReceipt {
+        pub fn sign_receipt(&self, payload: Vec<u8>) -> VerifiedReceipt {
             let record = EvidenceRecord::build(0, payload.clone(), 1_700_000_500, GENESIS_HASH);
             let mut mmr = Blake3Mmr::new();
             let leaf_bytes = record.mmr_leaf_bytes();
@@ -1149,12 +1117,13 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
         }
     }
 
-    fn build_evidence_and_attestation(
+    pub fn build_evidence_and_attestation_for_target(
         enclave: &InMemoryTestEnclave,
         intent_id: &str,
         session_id: &str,
         subject: &str,
         intent: &str,
+        target: ExecutionTarget,
         tools: &[ProposedToolCall],
     ) -> (VerifiedAttestation, VerifiedReceipt) {
         let payload_digest = compute_canonical_payload_digest(intent, tools);
@@ -1184,7 +1153,7 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
             .collect();
         let model_id = "bitllm-open-weight-v1".to_string();
         let integrity_hash = "11".repeat(32);
-        let allowed_interface = ExecutionTarget::LocalAavm.canonical_interface().to_string();
+        let allowed_interface = target.canonical_interface().to_string();
         let open_weight_bundle_hash =
             compute_open_weight_bundle_hash(&model_id, &integrity_hash, &allowed_interface);
         let tee_quote_digest = compute_tee_quote_digest(
@@ -1226,6 +1195,66 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
         let payload = serde_json::to_vec(&evidence).expect("serialize CanonicalIntentEvidence");
         let receipt = enclave.sign_receipt(payload);
         (attestation, receipt)
+    }
+}
+
+#[tokio::test]
+async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
+    use arkhe_agi::executor::{AgencyThreshold, Tool, ToolError};
+    use arkhe_agi_daemon::{
+        DaemonError, ExecutionStage, ExecutionTarget, ProposedToolCall,
+        UnconfiguredArkheChainAdapter, VerifiedAttestation,
+    };
+    use arkhe_evidence_client::{EvidentialClient, FailClosedClient, TeePlatform, VerifiedReceipt};
+    use arkhe_inference::ToolDefinition;
+    use enclave_test_harness::{build_evidence_and_attestation_for_target, InMemoryTestEnclave};
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct CountingStageTool {
+        name: &'static str,
+        threshold: AgencyThreshold,
+        hits: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingStageTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: format!("Ferramenta de teste {}", self.name),
+                parameters: json!({ "type": "object" }),
+            }
+        }
+
+        fn agency_threshold(&self) -> AgencyThreshold {
+            self.threshold
+        }
+
+        async fn execute(&self, _arguments: &Value) -> Result<String, ToolError> {
+            self.hits.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executed:{}", self.name))
+        }
+    }
+
+    fn build_evidence_and_attestation(
+        enclave: &InMemoryTestEnclave,
+        intent_id: &str,
+        session_id: &str,
+        subject: &str,
+        intent: &str,
+        tools: &[ProposedToolCall],
+    ) -> (VerifiedAttestation, VerifiedReceipt) {
+        build_evidence_and_attestation_for_target(
+            enclave,
+            intent_id,
+            session_id,
+            subject,
+            intent,
+            ExecutionTarget::LocalAavm,
+            tools,
+        )
     }
 
     // 0. ExecutionStage sempre inicializa o ToolRegistry interno em modo fail-closed.
@@ -1390,4 +1419,160 @@ async fn execution_stage_propagates_origin_and_blocks_unattested_open_weight() {
     assert_eq!(tee_outcomes.len(), 1);
     assert_eq!(tee_outcomes[0].output, "executed:drain_cluster_node");
     assert_eq!(tee_infra_hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn execution_stage_external_arkhe_chain_rejeita_simulated_e_propaga_ancoragem_ow_g3() {
+    use arkhe_agi_daemon::{
+        compute_open_weight_bundle_hash, compute_tee_quote_digest, ArkheChainAdapter, DaemonError,
+        ExecutionStage, ExecutionTarget, ExternalChainDispatch, ProposedToolCall,
+        ToolExecutionOutcome, ZERO_TRUST_POLICY_V1,
+    };
+    use arkhe_evidence_client::{EvidentialClient, TeePlatform};
+    use enclave_test_harness::{build_evidence_and_attestation_for_target, InMemoryTestEnclave};
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    struct RecordingChainAdapter {
+        dispatches: Mutex<Vec<ExternalChainDispatch>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ArkheChainAdapter for RecordingChainAdapter {
+        async fn forward_governed_execution(
+            &self,
+            dispatch: ExternalChainDispatch,
+        ) -> Result<ToolExecutionOutcome, DaemonError> {
+            let tool_name = dispatch.tool.name.clone();
+            let idx = dispatch.evidence_record_index;
+            self.dispatches.lock().await.push(dispatch);
+            Ok(ToolExecutionOutcome {
+                tool_name,
+                output: format!("arkhe-chain-forwarded:receipt={idx}"),
+                executor_id: "arkhe-chain:recording".to_string(),
+            })
+        }
+    }
+
+    let external_tools = vec![ProposedToolCall {
+        name: "governed_tx".to_string(),
+        arguments_json: r#"{"action":"anchor"}"#.to_string(),
+        resource: "arkhe-chain".to_string(),
+    }];
+
+    // 1. Plataforma Simulated DEVE falhar fechado (FAIL_CLOSED) sem encaminhar nenhum despacho.
+    let sim_enclave = Arc::new(InMemoryTestEnclave::new(
+        TeePlatform::Simulated,
+        0x71,
+        "sim-external-chain-meas-01",
+    ));
+    let sim_adapter = Arc::new(RecordingChainAdapter {
+        dispatches: Mutex::new(Vec::new()),
+    });
+    let sim_stage = ExecutionStage::new(
+        Arc::clone(&sim_enclave) as Arc<dyn EvidentialClient>,
+        Arc::clone(&sim_adapter) as Arc<dyn ArkheChainAdapter>,
+        sim_enclave.trust.clone(),
+    );
+    let (sim_att, sim_receipt) = build_evidence_and_attestation_for_target(
+        &sim_enclave,
+        "intent-ext-sim",
+        "sess-ext-1",
+        "op:chain-lead",
+        "encaminhar transação externa sem TEE de hardware",
+        ExecutionTarget::ExternalArkheChain,
+        &external_tools,
+    );
+    let sim_err = sim_stage
+        .execute_approved(
+            "intent-ext-sim",
+            "sess-ext-1",
+            "op:chain-lead",
+            "encaminhar transação externa sem TEE de hardware",
+            ExecutionTarget::ExternalArkheChain,
+            &external_tools,
+            &sim_att,
+            &sim_receipt,
+        )
+        .await
+        .expect_err("ExternalArkheChain deve rejeitar TeePlatform::Simulated fail-closed");
+    match &sim_err {
+        DaemonError::Execution(msg) => {
+            assert!(
+                msg.contains("FAIL_CLOSED"),
+                "erro esperado com FAIL_CLOSED, obtido: {msg}"
+            );
+        }
+        other => panic!("esperado DaemonError::Execution, obtido: {other:?}"),
+    }
+    assert_eq!(
+        sim_adapter.dispatches.lock().await.len(),
+        0,
+        "nenhum despacho externo pode ser enviado quando a plataforma é TeePlatform::Simulated"
+    );
+
+    // 2. Plataforma HsmKms (TEE verificado) DEVE aprovar e propagar os 8 campos OW-G1/OW-G3.
+    let tee_enclave = Arc::new(InMemoryTestEnclave::new(
+        TeePlatform::HsmKms,
+        0x72,
+        "hsm-kms-external-chain-meas-01",
+    ));
+    let tee_adapter = Arc::new(RecordingChainAdapter {
+        dispatches: Mutex::new(Vec::new()),
+    });
+    let tee_stage = ExecutionStage::new(
+        Arc::clone(&tee_enclave) as Arc<dyn EvidentialClient>,
+        Arc::clone(&tee_adapter) as Arc<dyn ArkheChainAdapter>,
+        tee_enclave.trust.clone(),
+    );
+    let (tee_att, tee_receipt) = build_evidence_and_attestation_for_target(
+        &tee_enclave,
+        "intent-ext-hsm",
+        "sess-ext-2",
+        "op:chain-lead",
+        "encaminhar transação externa com TEE verificado",
+        ExecutionTarget::ExternalArkheChain,
+        &external_tools,
+    );
+    let (backend, outcomes) = tee_stage
+        .execute_approved(
+            "intent-ext-hsm",
+            "sess-ext-2",
+            "op:chain-lead",
+            "encaminhar transação externa com TEE verificado",
+            ExecutionTarget::ExternalArkheChain,
+            &external_tools,
+            &tee_att,
+            &tee_receipt,
+        )
+        .await
+        .expect("ExternalArkheChain com TeePlatform::HsmKms deve aprovar e encaminhar");
+
+    assert_eq!(backend, "arkhe-chain");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].executor_id, "arkhe-chain:recording");
+
+    let dispatches = tee_adapter.dispatches.lock().await;
+    assert_eq!(dispatches.len(), 1);
+    let expected_model_id = "bitllm-open-weight-v1";
+    let expected_integrity_hash = "11".repeat(32);
+    let expected_interface = ExecutionTarget::ExternalArkheChain.canonical_interface();
+    let expected_bundle_hash = compute_open_weight_bundle_hash(
+        expected_model_id,
+        &expected_integrity_hash,
+        expected_interface,
+    );
+    let expected_quote_digest = compute_tee_quote_digest(
+        TeePlatform::HsmKms,
+        &tee_enclave.measurement,
+        &tee_enclave.enclave_pk_hex,
+    );
+    assert_eq!(dispatches[0].model_id, expected_model_id);
+    assert_eq!(dispatches[0].integrity_hash, expected_integrity_hash);
+    assert_eq!(dispatches[0].allowed_interface, expected_interface);
+    assert_eq!(dispatches[0].open_weight_bundle_hash, expected_bundle_hash);
+    assert_eq!(dispatches[0].tee_measurement_hex, tee_enclave.measurement);
+    assert_eq!(dispatches[0].tee_quote_digest, expected_quote_digest);
+    assert_eq!(dispatches[0].zero_trust_policy, ZERO_TRUST_POLICY_V1);
+    assert_eq!(dispatches[0].microkernel_policy_verdict, "ALLOW");
 }

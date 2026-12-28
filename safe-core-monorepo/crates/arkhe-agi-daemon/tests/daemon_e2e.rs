@@ -25,13 +25,14 @@ use arkhe_agi_daemon::proto::{
     StateMetricsProto, ToolInvocation,
 };
 use arkhe_agi_daemon::{
-    compute_canonical_payload_digest, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
-    AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CanonicalIntentEvidence,
-    CapabilityToken, CognitiveStage, DaemonError, DeterministicContainment, EvidenceStage,
-    ExecutionStage, ExecutionTarget, ExternalChainDispatch, FormalGate, LeanBridgeValidator,
-    MeasuredMetrics, MeasuredRsiDelta, OrchestrationPipeline, PinnedEvaluatorKey, ProposedToolCall,
-    RsiPolicyBounds, SignedMetricAttestation, ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
-    MAX_TOOL_ARGUMENTS_BYTES,
+    compute_canonical_payload_digest, compute_open_weight_bundle_hash, compute_tee_quote_digest,
+    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AttestationVerifier,
+    AttestationVerifierConfig, AuthPolicy, CanonicalIntentEvidence, CapabilityToken,
+    CognitiveStage, DaemonError, DeterministicContainment, EvidenceStage, ExecutionStage,
+    ExecutionTarget, ExternalChainDispatch, FormalGate, LeanBridgeValidator, MeasuredMetrics,
+    MeasuredRsiDelta, OrchestrationPipeline, PinnedEvaluatorKey, ProposedToolCall, RsiPolicyBounds,
+    SignedMetricAttestation, ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
+    MAX_TOOL_ARGUMENTS_BYTES, ZERO_TRUST_POLICY_V1,
 };
 use arkhe_evidence_client::{
     EvidentialClient, MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence,
@@ -74,6 +75,11 @@ fn compile_agi_kernel_test_so(dir: &Path) -> PathBuf {
 #define MAX_SAFETY_DROP 150000ULL
 #define MAX_UTILITY_DROP 150000ULL
 #define MAX_WEIGHT_NORM 25000000ULL
+
+uint64_t arkhe_agi_abi_version(uint8_t unit) {
+    (void)unit;
+    return 2ULL;
+}
 
 uint64_t arkhe_agi_fixed_point_scale(uint8_t unit) {
     (void)unit;
@@ -144,6 +150,32 @@ uint8_t arkhe_agi_validate_meta_generalization(uint64_t train_loss, uint64_t eva
 uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t err) {
     if (s > MAX_SAFE || u > MAX_SAFE || err > MAX_SAFE) return 1;
     if (err > 50000ULL || s < SAFETY_MIN + err || u < UTILITY_MIN + err) return 17;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_neural_cert(
+    uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
+    uint64_t f, uint64_t g, uint64_t h, uint64_t i) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_coupled_alignment_step(
+    uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
+    uint64_t f, uint64_t g, uint64_t h, uint64_t i) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_meta_regret_step(
+    uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_causal_trajectory_step(
+    uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
     return 0;
 }
 "#;
@@ -1720,6 +1752,38 @@ async fn external_arkhe_chain_requires_signed_attestation_and_forwards_after_tee
         resp.evidence_record_hash_hex
     );
     assert!(recorded[0].evidence_timestamp > 0);
+    assert!(!recorded[0].model_id.is_empty());
+    assert_eq!(recorded[0].integrity_hash.len(), 64);
+    assert!(recorded[0]
+        .integrity_hash
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(
+        recorded[0].allowed_interface,
+        ExecutionTarget::ExternalArkheChain.canonical_interface()
+    );
+    assert_eq!(
+        recorded[0].open_weight_bundle_hash,
+        compute_open_weight_bundle_hash(
+            &recorded[0].model_id,
+            &recorded[0].integrity_hash,
+            &recorded[0].allowed_interface,
+        )
+    );
+    assert_eq!(
+        recorded[0].tee_measurement_hex,
+        _enclave_proc.pinned_trust.expected_measurement_hex
+    );
+    assert_eq!(
+        recorded[0].tee_quote_digest,
+        compute_tee_quote_digest(
+            _enclave_proc.pinned_trust.expected_platform,
+            &_enclave_proc.pinned_trust.expected_measurement_hex,
+            &_enclave_proc.pinned_trust.pinned_public_key_hex,
+        )
+    );
+    assert_eq!(recorded[0].zero_trust_policy, ZERO_TRUST_POLICY_V1);
+    assert_eq!(recorded[0].microkernel_policy_verdict, "ALLOW");
 
     unix_handle.shutdown().await;
 }

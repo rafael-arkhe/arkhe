@@ -95,6 +95,22 @@ pub struct ExternalChainDispatch {
     pub evidence_record_hash_hex: String,
     /// Carimbo monotônico emitido pelo enclave TEE.
     pub evidence_timestamp: u64,
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo (OW-G1/OW-G3).
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"external-arkhe-chain"`).
+    pub allowed_interface: String,
+    /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
+    pub open_weight_bundle_hash: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
+    /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
+    pub tee_quote_digest: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
+    /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
+    pub microkernel_policy_verdict: String,
 }
 
 /// Adaptador de saída para encaminhamento de execuções governadas externas a `arkhe-chain`.
@@ -368,6 +384,26 @@ fn build_verified_execution_origin(
         &attested.model_id,
         verified_tee,
     ))
+}
+
+/// Exige origem de execução atestada por TEE de hardware ([`VerifiedTeeReceipt`])
+/// para encaminhamento governado externo (`ExecutionTarget::ExternalArkheChain`).
+///
+/// Delega a [`build_verified_execution_origin`] e rejeita fail-closed qualquer origem
+/// sem [`VerifiedTeeReceipt`] (incluindo [`TeePlatform::Simulated`]), eliminando a
+/// divergência estrutural entre `LocalAavm` e `ExternalArkheChain`.
+fn require_attested_external_origin(
+    attested: &CanonicalIntentEvidence,
+    receipt: &VerifiedReceipt,
+) -> Result<ModelExecutionOrigin, DaemonError> {
+    let origin = build_verified_execution_origin(attested, receipt)?;
+    if origin.tee_receipt().is_none() {
+        return Err(DaemonError::Execution(format!(
+            "FAIL_CLOSED: encaminhamento ExternalArkheChain rejeitado sem recibo TEE verificado (plataforma {:?})",
+            receipt.checkpoint.attestation.platform
+        )));
+    }
+    Ok(origin)
 }
 
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
@@ -797,6 +833,7 @@ impl ExecutionStage {
                 Ok(("arkhe-agent-vm".to_string(), outcomes))
             }
             ExecutionTarget::ExternalArkheChain => {
+                let _execution_origin = require_attested_external_origin(&attested, receipt)?;
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 for (idx, tool) in approved_tools.iter().enumerate() {
                     let expected_tool_hash = attestation
@@ -831,6 +868,14 @@ impl ExecutionStage {
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,
+                        model_id: attested.model_id.clone(),
+                        integrity_hash: attested.integrity_hash.clone(),
+                        allowed_interface: attested.allowed_interface.clone(),
+                        open_weight_bundle_hash: attested.open_weight_bundle_hash.clone(),
+                        tee_measurement_hex: attested.tee_measurement_hex.clone(),
+                        tee_quote_digest: attested.tee_quote_digest.clone(),
+                        zero_trust_policy: attested.zero_trust_policy.clone(),
+                        microkernel_policy_verdict: attested.microkernel_policy_verdict.clone(),
                     };
                     let outcome = self
                         .chain_adapter
@@ -926,6 +971,13 @@ mod tests {
             resource: "chain".to_string(),
         };
         let args_hash = compute_tool_arguments_hash(&tool);
+        let model_id = "bitllm-open-weight-v1".to_string();
+        let integrity_hash = "11".repeat(32);
+        let allowed_interface = ExecutionTarget::ExternalArkheChain
+            .canonical_interface()
+            .to_string();
+        let open_weight_bundle_hash =
+            compute_open_weight_bundle_hash(&model_id, &integrity_hash, &allowed_interface);
         ExternalChainDispatch {
             intent_id: "intent-1".to_string(),
             session_id: "sess-1".to_string(),
@@ -941,6 +993,14 @@ mod tests {
             evidence_record_index: 1,
             evidence_record_hash_hex: "dd".repeat(32),
             evidence_timestamp: 1_700_000_001,
+            model_id,
+            integrity_hash,
+            allowed_interface,
+            open_weight_bundle_hash,
+            tee_measurement_hex: "hsm-kms-enclave-meas-01".to_string(),
+            tee_quote_digest: "ee".repeat(32),
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+            microkernel_policy_verdict: "ALLOW".to_string(),
         }
     }
 
