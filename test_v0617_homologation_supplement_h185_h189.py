@@ -46,9 +46,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from typing import Dict, List, Optional, Tuple
 from unittest import mock
-
 
 FROZEN_V0617_DIR = r"C:\Users\Lemes\.gemini\antigravity\brain\4dc2645d-ab57-4b0f-b41a-d9a314580eca\scratch\orch-agi-001\v0617"
 UPLOAD_PACK_DIR = r"C:\Users\Lemes\.gemini\antigravity\brain\4dc2645d-ab57-4b0f-b41a-d9a314580eca\v0617-audit-upload-pack"
@@ -72,7 +70,7 @@ def _sha256_path(path: str) -> str:
     return h.hexdigest()
 
 
-def load_frozen_v0617_module(copy_dir: Optional[str] = None):
+def load_frozen_v0617_module(copy_dir: str | None = None):
     """
     Loads `orch_m1_m4_recovery_v0617.py` from a byte-identical verified copy
     (or directly after hash verification in child subprocesses) without mutating
@@ -110,6 +108,7 @@ def verify_all_frozen_v0617_hashes() -> dict:
 # Multi-Process Workers for H185-H and H-189 (Windows `spawn` compatible)
 # ===========================================================================
 
+
 def _mp_h185h_post_cleanup_worker(
     mode: str,
     src_p: str,
@@ -129,7 +128,9 @@ def _mp_h185h_post_cleanup_worker(
     wit_s = m.PrincipalSigner.from_private_hex("witness-monotonic-01", "epoch_witness", wit_priv)
     anc_s = m.PrincipalSigner.from_private_hex("authority-anchor-01", "anchor_authority", anc_priv)
     wit = m.MonotonicEpochWitness(w_root, ts, witness_signer=wit_s, lock_timeout_sec=20.0)
-    anc = m.AnchorAuthorityService(anc_p, ts, wit, authority_signer=anc_s, allowed_root=l_root, lock_timeout_sec=20.0)
+    anc = m.AnchorAuthorityService(
+        anc_p, ts, wit, authority_signer=anc_s, allowed_root=l_root, lock_timeout_sec=20.0
+    )
     barrier.wait(timeout=20)
     try:
         mf = m.quarantine_and_recover_segment(src_p, quar_p, rec_p, anc)
@@ -159,10 +160,14 @@ def _mp_h189_initial_fork_race_worker(
     wit_s = m.PrincipalSigner.from_private_hex("witness-monotonic-01", "epoch_witness", wit_priv)
     anc_s = m.PrincipalSigner.from_private_hex("authority-anchor-01", "anchor_authority", anc_priv)
     wit = m.MonotonicEpochWitness(w_root, ts, witness_signer=wit_s, lock_timeout_sec=20.0)
-    anc = m.AnchorAuthorityService(anc_p, ts, wit, authority_signer=anc_s, allowed_root=l_root, lock_timeout_sec=20.0)
+    anc = m.AnchorAuthorityService(
+        anc_p, ts, wit, authority_signer=anc_s, allowed_root=l_root, lock_timeout_sec=20.0
+    )
     barrier.wait(timeout=20)
     try:
-        mf = m.quarantine_and_recover_segment(src_p, quar_p, rec_p, anc, recovered_ledger_id=f"led-race-rec-{idx}")
+        mf = m.quarantine_and_recover_segment(
+            src_p, quar_p, rec_p, anc, recovered_ledger_id=f"led-race-rec-{idx}"
+        )
         out_q.put((idx, "WIN", mf["recovery_op_id"], rec_p))
     except m.IntegrityError as exc:
         if "SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED" in str(exc):
@@ -215,7 +220,7 @@ def execute_witness_forensic_recovery(
     quarantine_chain_path: str,
     recovered_witness_dir: str,
     trust_store,
-    approval_record: Optional[dict],
+    approval_record: dict | None,
 ) -> dict:
     """
     H-186 Explicit 6-rule witness recovery procedure (never auto-truncates in place!):
@@ -230,19 +235,21 @@ def execute_witness_forensic_recovery(
          advanced to `E_{K+1}`, `verify_anchor_freshness` fails closed with `UNWITNESSED_ANCHOR_EPOCH`.
     """
     src_chain = os.path.join(corrupt_witness_dir, "epoch_seal_chain.jsonl")
-    m.assert_distinct_paths([
-        ("src_witness", src_chain),
-        ("quarantine_witness", quarantine_chain_path),
-        ("recovered_witness", os.path.join(recovered_witness_dir, "epoch_seal_chain.jsonl")),
-    ])
+    m.assert_distinct_paths(
+        [
+            ("src_witness", src_chain),
+            ("quarantine_witness", quarantine_chain_path),
+            ("recovered_witness", os.path.join(recovered_witness_dir, "epoch_seal_chain.jsonl")),
+        ]
+    )
     raw = open(src_chain, "rb").read()
     orig_sha = m.sha256_bytes(raw)
 
     # Extract maximal verified seal prefix using exact `MonotonicEpochWitness` rules
-    valid_lines: List[bytes] = []
-    tips: Dict[str, dict] = {}
+    valid_lines: list[bytes] = []
+    tips: dict[str, dict] = {}
     prev_seal = "GENESIS"
-    stop_reason: Optional[str] = None
+    stop_reason: str | None = None
     corrupt_tail_len = 0
     lines = raw.splitlines(keepends=True)
 
@@ -288,7 +295,7 @@ def execute_witness_forensic_recovery(
             valid_lines.append(raw_line)
         except Exception as exc:
             stop_reason = f"{type(exc).__name__}: {exc}"
-            corrupt_tail_len = len(b"".join(lines[seq - 1:]))
+            corrupt_tail_len = len(b"".join(lines[seq - 1 :]))
             break
 
     if stop_reason is None:
@@ -344,18 +351,31 @@ def execute_witness_forensic_recovery(
 # H-187 Cold Subprocess Entrypoint (`--cold-subproc <action> <state_json>`)
 # ===========================================================================
 
+
 def _run_cold_subprocess_step(action: str, cfg_path: str) -> int:
     m = load_frozen_v0617_module()
     cfg = json.load(open(cfg_path, encoding="utf-8"))
     ts = m.AuthorityTrustStore(cfg["ts_records"])
-    s_wit = m.PrincipalSigner.from_private_hex("witness-monotonic-01", "epoch_witness", cfg["keys"]["witness"])
-    s_anc = m.PrincipalSigner.from_private_hex("authority-anchor-01", "anchor_authority", cfg["keys"]["anchor"])
-    s_app = m.PrincipalSigner.from_private_hex("human-approver-01", "recovery_approver", cfg["keys"]["approver"])
-    s_orc = m.PrincipalSigner.from_private_hex("core-orchestrator-01", "orchestrator", cfg["keys"]["orchestrator"])
-    s_obs = m.PrincipalSigner.from_private_hex("sensor-observer-01", "observer", cfg["keys"]["observer"])
+    s_wit = m.PrincipalSigner.from_private_hex(
+        "witness-monotonic-01", "epoch_witness", cfg["keys"]["witness"]
+    )
+    s_anc = m.PrincipalSigner.from_private_hex(
+        "authority-anchor-01", "anchor_authority", cfg["keys"]["anchor"]
+    )
+    s_app = m.PrincipalSigner.from_private_hex(
+        "human-approver-01", "recovery_approver", cfg["keys"]["approver"]
+    )
+    s_orc = m.PrincipalSigner.from_private_hex(
+        "core-orchestrator-01", "orchestrator", cfg["keys"]["orchestrator"]
+    )
+    s_obs = m.PrincipalSigner.from_private_hex(
+        "sensor-observer-01", "observer", cfg["keys"]["observer"]
+    )
 
     wit = m.MonotonicEpochWitness(cfg["w_root"], ts, witness_signer=s_wit)
-    anc = m.AnchorAuthorityService(cfg["anc_p"], ts, wit, authority_signer=s_anc, allowed_root=cfg["l_root"])
+    anc = m.AnchorAuthorityService(
+        cfg["anc_p"], ts, wit, authority_signer=s_anc, allowed_root=cfg["l_root"]
+    )
 
     if action == "INIT_AND_REGISTER":
         anc.initialize_empty_registry(registry_id="anc-cold-187")
@@ -382,7 +402,11 @@ def _run_cold_subprocess_step(action: str, cfg_path: str) -> int:
         ro_pre = led.verify_integrity_read_only()
         rec = led.reconcile_in_flight_tx()
         wr_post = led.verify_writable_state()
-        print(json.dumps({"ro_pre_writable": ro_pre["writable"], "reconcile": rec["status"], "post": wr_post}))
+        print(
+            json.dumps(
+                {"ro_pre_writable": ro_pre["writable"], "reconcile": rec["status"], "post": wr_post}
+            )
+        )
         return 0
     if action == "CRASH_PARTIAL_WRITE_AND_QUARANTINE":
         led = m.LedgerV0617(cfg["led_p"], anc)
@@ -391,8 +415,17 @@ def _run_cold_subprocess_step(action: str, cfg_path: str) -> int:
                 led.register_evidence("e2", "H-COLD", "SUPPORT", "partial-crash", signer=s_obs)
         except m.FaultInjectedError:
             pass
-        mf = m.quarantine_and_recover_segment(cfg["led_p"], cfg["quar_p"], cfg["rec_p"], anc, recovered_ledger_id="led-cold-rec-187")
-        print(json.dumps({"recovered_events": mf["valid_events_recovered"], "ro": m.LedgerV0617(cfg["rec_p"], anc).verify_integrity_read_only()}))
+        mf = m.quarantine_and_recover_segment(
+            cfg["led_p"], cfg["quar_p"], cfg["rec_p"], anc, recovered_ledger_id="led-cold-rec-187"
+        )
+        print(
+            json.dumps(
+                {
+                    "recovered_events": mf["valid_events_recovered"],
+                    "ro": m.LedgerV0617(cfg["rec_p"], anc).verify_integrity_read_only(),
+                }
+            )
+        )
         return 0
     if action == "COLD_APPROVE_AND_EVOLVE":
         led_r = m.LedgerV0617(cfg["rec_p"], anc)
@@ -403,7 +436,15 @@ def _run_cold_subprocess_step(action: str, cfg_path: str) -> int:
     if action == "COLD_FINAL_AUDIT":
         led_r = m.LedgerV0617(cfg["rec_p"], anc)
         led_s = m.LedgerV0617(cfg["led_p"], anc)
-        print(json.dumps({"rec": led_r.verify_writable_state(), "src_ro": led_s.verify_integrity_read_only(), "anchor_epoch": anc.load_verified_unlocked()["registry_epoch"]}))
+        print(
+            json.dumps(
+                {
+                    "rec": led_r.verify_writable_state(),
+                    "src_ro": led_s.verify_integrity_read_only(),
+                    "anchor_epoch": anc.load_verified_unlocked()["registry_epoch"],
+                }
+            )
+        )
         return 0
     return 1
 
@@ -411,6 +452,7 @@ def _run_cold_subprocess_step(action: str, cfg_path: str) -> int:
 # ===========================================================================
 # Main Supplemental Homologation Runner (H-185..H-189)
 # ===========================================================================
+
 
 def _build_post_cleanup_fixture(m, base_dir: str, signers: dict, ts):
     """
@@ -422,12 +464,16 @@ def _build_post_cleanup_fixture(m, base_dir: str, signers: dict, ts):
     m.register_new_ledger(src_p, anc, ledger_id="led-orig-src")
     l_src = m.LedgerV0617(src_p, anc)
     l_src.transition("c1", "H-ORIG", "CREATE", "INIT", signer=signers["orchestrator"])
-    l_src.register_evidence("e-orig-1", "H-ORIG", "SUPPORT", "original-payload-alpha", signer=signers["observer"])
+    l_src.register_evidence(
+        "e-orig-1", "H-ORIG", "SUPPORT", "original-payload-alpha", signer=signers["observer"]
+    )
     m.write_append_fsync(src_p, b'{"genuine_power_loss_tail')
 
     quar_p = os.path.join(l_root, "orig_source.quarantine.jsonl")
     rec_p = os.path.join(l_root, "orig_recovered.jsonl")
-    orig_mf = m.quarantine_and_recover_segment(src_p, quar_p, rec_p, anc, recovered_ledger_id="led-orig-rec")
+    orig_mf = m.quarantine_and_recover_segment(
+        src_p, quar_p, rec_p, anc, recovered_ledger_id="led-orig-rec"
+    )
     assert not os.path.exists(m.recovery_op_journal_path(rec_p))  # Post-cleanup!
 
     # Build a 100% valid, Ed25519-signed alternative 2-event history in a scratch ledger
@@ -438,7 +484,13 @@ def _build_post_cleanup_fixture(m, base_dir: str, signers: dict, ts):
     m.register_new_ledger(alt_tmp_p, aanc, ledger_id="led-alt-builder")
     l_alt = m.LedgerV0617(alt_tmp_p, aanc)
     l_alt.transition("alt-c1", "H-ALT-FORK", "CREATE", "INIT", signer=signers["orchestrator"])
-    l_alt.register_evidence("e-alt-1", "H-ALT-FORK", "SUPPORT", "divergent-valid-signed-history", signer=signers["observer"])
+    l_alt.register_evidence(
+        "e-alt-1",
+        "H-ALT-FORK",
+        "SUPPORT",
+        "divergent-valid-signed-history",
+        signer=signers["observer"],
+    )
     alt_valid_bytes = open(alt_tmp_p, "rb").read()
     alt_proj = m.replay_bytes_v0617(alt_valid_bytes, ts)
     assert len(alt_proj.events) == 2  # Genuinely valid signed chain!
@@ -456,9 +508,18 @@ def _build_post_cleanup_fixture(m, base_dir: str, signers: dict, ts):
         "manifest_sha256": m.sha256_json(orig_mf),
     }
     return {
-        "l_root": l_root, "w_root": w_root, "wit": wit, "anc_p": anc_p, "anc": anc,
-        "src_p": src_p, "quar_p": quar_p, "rec_p": rec_p, "orig_mf": orig_mf,
-        "alt_valid_bytes": alt_valid_bytes, "alt_proj": alt_proj, "alt_src_with_tail": alt_src_with_tail,
+        "l_root": l_root,
+        "w_root": w_root,
+        "wit": wit,
+        "anc_p": anc_p,
+        "anc": anc,
+        "src_p": src_p,
+        "quar_p": quar_p,
+        "rec_p": rec_p,
+        "orig_mf": orig_mf,
+        "alt_valid_bytes": alt_valid_bytes,
+        "alt_proj": alt_proj,
+        "alt_src_with_tail": alt_src_with_tail,
         "snap": snap,
     }
 
@@ -470,19 +531,19 @@ def _assert_no_authority_or_source_mutation(fx: dict, check_src_unchanged: bool 
     rec_ent = anc.get_entry(fx["rec_p"])
     src_ent = anc.get_entry(fx["src_p"])
     ok = (
-        anc.load_verified_unlocked()["registry_epoch"] == snap["anchor_epoch"]      # H185-I3
-        and wit.get_tip(anc._anchor_key)["seal_seq"] == snap["witness_seq"]          # H185-I3
+        anc.load_verified_unlocked()["registry_epoch"] == snap["anchor_epoch"]  # H185-I3
+        and wit.get_tip(anc._anchor_key)["seal_seq"] == snap["witness_seq"]  # H185-I3
         and rec_ent is not None
-        and rec_ent["recovery_op_id"] == snap["recovery_op_id"]                      # H185-I1
-        and rec_ent["manifest_sha256"] == snap["manifest_sha256"]                    # H185-I1
+        and rec_ent["recovery_op_id"] == snap["recovery_op_id"]  # H185-I1
+        and rec_ent["manifest_sha256"] == snap["manifest_sha256"]  # H185-I1
         and src_ent is not None
         and src_ent["status"] == "QUARANTINED_SUPERSEDED"
-        and src_ent["superseded_by_recovery_op_id"] == snap["recovery_op_id"]        # H185-I1
-        and os.path.isfile(m_mf := fx["rec_p"] + ".recovery_manifest.json")          # H185-I4
-        and os.path.isfile(m_mk := fx["rec_p"] + ".pending_recovery")                # H185-I4
+        and src_ent["superseded_by_recovery_op_id"] == snap["recovery_op_id"]  # H185-I1
+        and os.path.isfile(fx["rec_p"] + ".recovery_manifest.json")  # H185-I4
+        and os.path.isfile(fx["rec_p"] + ".pending_recovery")  # H185-I4
     )
     if check_src_unchanged:
-        ok = ok and (_sha256_path(fx["src_p"]) == snap["src_sha"])                   # H185-I5
+        ok = ok and (_sha256_path(fx["src_p"]) == snap["src_sha"])  # H185-I5
     return ok
 
 
@@ -512,17 +573,24 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         fx_a = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_a"), signers, ts)
         m.write_atomic_replace(fx_a["rec_p"], fx_a["alt_valid_bytes"])
         rej_a = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_a["src_p"], fx_a["quar_p"], fx_a["rec_p"], fx_a["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_a["src_p"], fx_a["quar_p"], fx_a["rec_p"], fx_a["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
-        ro_rej_a = expect_reject(lambda: m.LedgerV0617(fx_a["rec_p"], fx_a["anc"]).verify_integrity_read_only())
+        ro_rej_a = expect_reject(
+            lambda: m.LedgerV0617(fx_a["rec_p"], fx_a["anc"]).verify_integrity_read_only()
+        )
         inv_a = (
             _assert_no_authority_or_source_mutation(fx_a, check_src_unchanged=True)
             and _sha256_path(fx_a["quar_p"]) == fx_a["snap"]["quar_sha"]
             and _sha256_path(m.manifest_sidecar_path(fx_a["rec_p"])) == fx_a["snap"]["mf_sha"]
             and _sha256_path(m.pending_marker_path(fx_a["rec_p"])) == fx_a["snap"]["mk_sha"]
         )
-        add("H185-A_altered_recovered_ledger_with_valid_signed_history_rejected", rej_a and ro_rej_a and inv_a)
+        add(
+            "H185-A_altered_recovered_ledger_with_valid_signed_history_rejected",
+            rej_a and ro_rej_a and inv_a,
+        )
 
         # H185-B: Present alternative valid signed source history (both on new target paths and on original paths)
         fx_b = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_b"), signers, ts)
@@ -530,27 +598,42 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         m.write_atomic_replace(alt_src_file, fx_b["alt_src_with_tail"])
         # B1: Unregistered valid signed source attempting to overwrite/target existing recovered path
         rej_b1 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(alt_src_file, fx_b["quar_p"] + ".b1", fx_b["rec_p"], fx_b["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                alt_src_file, fx_b["quar_p"] + ".b1", fx_b["rec_p"], fx_b["anc"]
+            ),
             substr="SOURCE_LEDGER_NOT_REGISTERED_IN_ANCHOR",
         )
         # B2: Overwrite `src_p` itself with alternative valid signed chain + tail and attempt recovery (new & original paths)
         m.write_atomic_replace(fx_b["src_p"], fx_b["alt_src_with_tail"])
         rej_b2 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_b["src_p"], fx_b["quar_p"] + ".b2", fx_b["rec_p"] + ".b2", fx_b["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_b["src_p"], fx_b["quar_p"] + ".b2", fx_b["rec_p"] + ".b2", fx_b["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
-        rej_b3 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_b["src_p"], fx_b["quar_p"], fx_b["rec_p"]),
-        ) if False else expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_b["src_p"], fx_b["quar_p"], fx_b["rec_p"], fx_b["anc"]),
-            substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
+        rej_b3 = (
+            expect_reject(
+                lambda: m.quarantine_and_recover_segment(
+                    fx_b["src_p"], fx_b["quar_p"], fx_b["rec_p"]
+                ),
+            )
+            if False
+            else expect_reject(
+                lambda: m.quarantine_and_recover_segment(
+                    fx_b["src_p"], fx_b["quar_p"], fx_b["rec_p"], fx_b["anc"]
+                ),
+                substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
+            )
         )
         inv_b = (
             _assert_no_authority_or_source_mutation(fx_b, check_src_unchanged=False)
             and _sha256_path(fx_b["rec_p"]) == fx_b["snap"]["rec_sha"]
             and _sha256_path(fx_b["quar_p"]) == fx_b["snap"]["quar_sha"]
         )
-        add("H185-B_alternative_valid_signed_history_rejected", rej_b1 and rej_b2 and rej_b3 and inv_b)
+        add(
+            "H185-B_alternative_valid_signed_history_rejected",
+            rej_b1 and rej_b2 and rej_b3 and inv_b,
+        )
 
         # H185-C: Replace `.recovery_manifest.json` with another 100% schema-valid manifest for alternative history
         fx_c = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_c"), signers, ts)
@@ -564,11 +647,15 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             valid_events_recovered=2,
             corrupt_tail_bytes_len=len(b'{"divergent_tail'),
         )
-        alt_mf_c_dig = m.validate_manifest_v0617(alt_mf_c, fx_c["rec_p"], fx_c["l_root"])  # Confirms 100% valid manifest schema!
+        alt_mf_c_dig = m.validate_manifest_v0617(
+            alt_mf_c, fx_c["rec_p"], fx_c["l_root"]
+        )  # Confirms 100% valid manifest schema!
         m.write_atomic_replace(m.manifest_sidecar_path(fx_c["rec_p"]), m.canonical_bytes(alt_mf_c))
         m.write_atomic_replace(m.pending_marker_path(fx_c["rec_p"]), alt_mf_c_dig.encode("utf-8"))
         rej_c = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_c["src_p"], fx_c["quar_p"], fx_c["rec_p"], fx_c["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_c["src_p"], fx_c["quar_p"], fx_c["rec_p"], fx_c["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         ro_rej_c = expect_reject(
@@ -576,20 +663,29 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             substr="ANCHOR_MANIFEST_BINDING_MISMATCH",
         )
         inv_c = _assert_no_authority_or_source_mutation(fx_c, check_src_unchanged=True)
-        add("H185-C_replaced_valid_manifest_rejected_by_anchor_binding", rej_c and ro_rej_c and inv_c)
+        add(
+            "H185-C_replaced_valid_manifest_rejected_by_anchor_binding",
+            rej_c and ro_rej_c and inv_c,
+        )
 
         # H185-D: Alter recovered file path (and/or quarantine file path) while original source & artifacts remain intact
         fx_d = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_d"), signers, ts)
         rej_d1 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_d["src_p"], fx_d["quar_p"], fx_d["rec_p"] + ".fork", fx_d["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_d["src_p"], fx_d["quar_p"], fx_d["rec_p"] + ".fork", fx_d["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         rej_d2 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_d["src_p"], fx_d["quar_p"] + ".fork", fx_d["rec_p"] + ".fork", fx_d["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_d["src_p"], fx_d["quar_p"] + ".fork", fx_d["rec_p"] + ".fork", fx_d["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         rej_d3 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_d["src_p"], fx_d["quar_p"] + ".fork", fx_d["rec_p"], fx_d["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_d["src_p"], fx_d["quar_p"] + ".fork", fx_d["rec_p"], fx_d["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         inv_d = (
@@ -599,7 +695,10 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             and not os.path.exists(fx_d["rec_p"] + ".fork")
             and not os.path.exists(fx_d["quar_p"] + ".fork")
         )
-        add("H185-D_altered_recovered_or_quarantine_paths_rejected_zero_artifacts", rej_d1 and rej_d2 and rej_d3 and inv_d)
+        add(
+            "H185-D_altered_recovered_or_quarantine_paths_rejected_zero_artifacts",
+            rej_d1 and rej_d2 and rej_d3 and inv_d,
+        )
 
         # H185-E: Reuse exact `recovery_op_id` with different valid signed content (both via manifest & via re-injected journal)
         fx_e = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_e"), signers, ts)
@@ -615,11 +714,15 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         reuse_dig = m.validate_manifest_v0617(mf_reuse_opid, fx_e["rec_p"], fx_e["l_root"])
         m.write_atomic_replace(fx_e["quar_p"], fx_e["alt_src_with_tail"])
         m.write_atomic_replace(fx_e["rec_p"], fx_e["alt_valid_bytes"])
-        m.write_atomic_replace(m.manifest_sidecar_path(fx_e["rec_p"]), m.canonical_bytes(mf_reuse_opid))
+        m.write_atomic_replace(
+            m.manifest_sidecar_path(fx_e["rec_p"]), m.canonical_bytes(mf_reuse_opid)
+        )
         m.write_atomic_replace(m.pending_marker_path(fx_e["rec_p"]), reuse_dig.encode("utf-8"))
         # E1: Without journal (hitting post-cleanup idempotency guard) -> rejected!
         rej_e1 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_e["src_p"], fx_e["quar_p"], fx_e["rec_p"], fx_e["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_e["src_p"], fx_e["quar_p"], fx_e["rec_p"], fx_e["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         # E2: With re-injected valid-schema `.recovery_op.json` reusing `recovery_op_id` -> rejected!
@@ -646,12 +749,19 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             "phase": "PENDING_PUBLISHED",
         }
         m.validate_recovery_journal_v0617(reinj_j, fx_e["rec_p"], fx_e["l_root"])
-        m.write_atomic_replace(m.recovery_op_journal_path(fx_e["rec_p"]), m.canonical_bytes(reinj_j))
+        m.write_atomic_replace(
+            m.recovery_op_journal_path(fx_e["rec_p"]), m.canonical_bytes(reinj_j)
+        )
         rej_e2 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_e["src_p"], fx_e["quar_p"], fx_e["rec_p"], fx_e["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_e["src_p"], fx_e["quar_p"], fx_e["rec_p"], fx_e["anc"]
+            ),
         )
         inv_e = _assert_no_authority_or_source_mutation(fx_e, check_src_unchanged=True)
-        add("H185-E_reused_recovery_op_id_with_different_valid_content_rejected", rej_e1 and rej_e2 and inv_e)
+        add(
+            "H185-E_reused_recovery_op_id_with_different_valid_content_rejected",
+            rej_e1 and rej_e2 and inv_e,
+        )
 
         # H185-F: Keep original manifest/operation hashes (`done_dig == anchor.manifest_sha256`), diverge underlying files
         fx_f = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_f"), signers, ts)
@@ -662,7 +772,9 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         # F1: Diverge `quar_p` with valid signed alternative bytes
         m.write_atomic_replace(fx_f["quar_p"], fx_f["alt_src_with_tail"])
         rej_f1 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         m.write_atomic_replace(fx_f["quar_p"], orig_quar_bytes)
@@ -670,7 +782,9 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         # F2: Diverge `rec_p` with valid signed alternative bytes while keeping original manifest/marker
         m.write_atomic_replace(fx_f["rec_p"], fx_f["alt_valid_bytes"])
         rej_f2 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         m.write_atomic_replace(fx_f["rec_p"], orig_rec_bytes)
@@ -678,20 +792,29 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         # F3: Diverge `src_p` with valid signed alternative bytes while keeping original manifest/quarantine/recovered
         m.write_atomic_replace(fx_f["src_p"], fx_f["alt_src_with_tail"])
         rej_f3 = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_f["src_p"], fx_f["quar_p"], fx_f["rec_p"], fx_f["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
         m.write_atomic_replace(fx_f["src_p"], orig_src_bytes)
         inv_f = _assert_no_authority_or_source_mutation(fx_f, check_src_unchanged=True)
-        add("H185-F_reused_operation_hashes_with_divergent_files_rejected", rej_f1 and rej_f2 and rej_f3 and inv_f)
+        add(
+            "H185-F_reused_operation_hashes_with_divergent_files_rejected",
+            rej_f1 and rej_f2 and rej_f3 and inv_f,
+        )
 
         # H185-G: Repeat exact original operation unaltered -> Idempotent success with ZERO new commits or file mutations;
         # AND once `resume_from_recovery` approves it, repeating `quarantine_and_recover_segment` is blocked!
         fx_g = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_g"), signers, ts)
         anc_sha_before = _sha256_path(fx_g["anc_p"])
         wit_sha_before = _sha256_path(fx_g["wit"].chain_path)
-        idem_1 = m.quarantine_and_recover_segment(fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"])
-        idem_2 = m.quarantine_and_recover_segment(fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"])
+        idem_1 = m.quarantine_and_recover_segment(
+            fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"]
+        )
+        idem_2 = m.quarantine_and_recover_segment(
+            fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"]
+        )
         idem_ok = (
             idem_1 == fx_g["orig_mf"]
             and idem_2 == fx_g["orig_mf"]
@@ -704,10 +827,15 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         # Approve `rec_p`, then verify post-approval `quarantine_and_recover_segment` cannot reset `APPROVED -> PENDING`!
         m.LedgerV0617(fx_g["rec_p"], fx_g["anc"]).resume_from_recovery(signers["approver"], True)
         blocked_after_approve = expect_reject(
-            lambda: m.quarantine_and_recover_segment(fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"]),
+            lambda: m.quarantine_and_recover_segment(
+                fx_g["src_p"], fx_g["quar_p"], fx_g["rec_p"], fx_g["anc"]
+            ),
             substr="SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED",
         )
-        add("H185-G_exact_repeat_idempotent_zero_commit_and_post_approval_repeat_blocked", idem_ok and blocked_after_approve)
+        add(
+            "H185-G_exact_repeat_idempotent_zero_commit_and_post_approval_repeat_blocked",
+            idem_ok and blocked_after_approve,
+        )
 
         # H185-H: Concurrent multi-process race on post-cleanup state (1 legitimate repeat vs 3 fork attempts)
         fx_h = _build_post_cleanup_fixture(m, os.path.join(work_td, "h185_h"), signers, ts)
@@ -725,7 +853,20 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         procs_h = [
             multiprocessing.Process(
                 target=_mp_h185h_post_cleanup_worker,
-                args=(mode, sp, qp, rp, fx_h["anc_p"], fx_h["l_root"], fx_h["w_root"], ts_recs, wit_priv, anc_priv, bar_h, q_h),
+                args=(
+                    mode,
+                    sp,
+                    qp,
+                    rp,
+                    fx_h["anc_p"],
+                    fx_h["l_root"],
+                    fx_h["w_root"],
+                    ts_recs,
+                    wit_priv,
+                    anc_priv,
+                    bar_h,
+                    q_h,
+                ),
             )
             for (mode, sp, qp, rp) in h_specs
         ]
@@ -736,7 +877,11 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         res_h = dict((mode, (st, op)) for (mode, st, op) in [q_h.get(timeout=5) for _ in range(4)])
         h185h_ok = (
             res_h["LEGIT_IDEMPOTENT"] == ("SUCCESS", fx_h["snap"]["recovery_op_id"])
-            and all("REJECTED:" in res_h[k][0] and "SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED" in res_h[k][0] for k in ("FORK_BOTH_PATHS", "FORK_QUAR_ONLY", "FORK_REC_ONLY"))
+            and all(
+                "REJECTED:" in res_h[k][0]
+                and "SOURCE_LEDGER_ALREADY_QUARANTINED_SUPERSEDED" in res_h[k][0]
+                for k in ("FORK_BOTH_PATHS", "FORK_QUAR_ONLY", "FORK_REC_ONLY")
+            )
             and _assert_no_authority_or_source_mutation(fx_h, check_src_unchanged=True)
             and not os.path.exists(fx_h["rec_p"] + ".fk1")
             and not os.path.exists(fx_h["rec_p"] + ".fk3")
@@ -750,7 +895,9 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         lr189, wr189, wit189, ancp189, anc189 = m.make_test_env(r189_dir, signers, ts)
         src189 = os.path.join(lr189, "race_src.jsonl")
         m.register_new_ledger(src189, anc189, ledger_id="led-src-189")
-        m.LedgerV0617(src189, anc189).transition("c1", "H-189", "CREATE", "INIT", signer=signers["orchestrator"])
+        m.LedgerV0617(src189, anc189).transition(
+            "c1", "H-189", "CREATE", "INIT", signer=signers["orchestrator"]
+        )
         m.write_append_fsync(src189, b'{"crash_189')
 
         bar189 = multiprocessing.Barrier(4)
@@ -758,7 +905,20 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         procs189 = [
             multiprocessing.Process(
                 target=_mp_h189_initial_fork_race_worker,
-                args=(i, src189, f"{src189}.q{i}", f"{src189}.r{i}", ancp189, lr189, wr189, ts_recs, wit_priv, anc_priv, bar189, q189),
+                args=(
+                    i,
+                    src189,
+                    f"{src189}.q{i}",
+                    f"{src189}.r{i}",
+                    ancp189,
+                    lr189,
+                    wr189,
+                    ts_recs,
+                    wit_priv,
+                    anc_priv,
+                    bar189,
+                    q189,
+                ),
             )
             for i in range(4)
         ]
@@ -776,7 +936,10 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             len(wins189) == 1
             and len(losses189) == 3
             and losers_clean
-            and m.LedgerV0617(winner_rec_p, anc189).verify_integrity_read_only()["integrity_verified"] is True
+            and m.LedgerV0617(winner_rec_p, anc189).verify_integrity_read_only()[
+                "integrity_verified"
+            ]
+            is True
             and anc189.get_entry(src189)["superseded_by_recovery_op_id"] == wins189[0][2],
         )
 
@@ -795,56 +958,87 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         got_w_fault = False
         try:
             with m.inject_persistence_fault("witness.write", "DURING_WRITE"):
-                m.LedgerV0617(led186, anc186).transition("c1", "H186", "CREATE", "INIT", signer=signers["orchestrator"])
+                m.LedgerV0617(led186, anc186).transition(
+                    "c1", "H186", "CREATE", "INIT", signer=signers["orchestrator"]
+                )
         except m.FaultInjectedError:
             got_w_fault = True
         corrupt_w_bytes = open(wit186.chain_path, "rb").read()
         corrupt_w_sha = m.sha256_bytes(corrupt_w_bytes)
 
         # (a) Fail-closed & zero automatic truncation on read/seal!
-        fc_get_tip = expect_reject(lambda: wit186.get_tip(anc186._anchor_key), substr="WITNESS_CHAIN_MISSING_NEWLINE")
+        fc_get_tip = expect_reject(
+            lambda: wit186.get_tip(anc186._anchor_key), substr="WITNESS_CHAIN_MISSING_NEWLINE"
+        )
         fc_verify = expect_reject(
-            lambda: wit186.verify_anchor_freshness(anc186._anchor_key, tip_before_crash["registry_id"], 3, tip_before_crash["entries_digest"]),
+            lambda: wit186.verify_anchor_freshness(
+                anc186._anchor_key,
+                tip_before_crash["registry_id"],
+                3,
+                tip_before_crash["entries_digest"],
+            ),
             substr="WITNESS_CHAIN_MISSING_NEWLINE",
         )
-        bytes_preserved_untouched = (_sha256_path(wit186.chain_path) == corrupt_w_sha)
+        bytes_preserved_untouched = _sha256_path(wit186.chain_path) == corrupt_w_sha
 
         # (b) Recovery WITHOUT independent `recovery_approver` signature MUST be rejected!
         quar_w_p = os.path.join(work_td, "h186_quar", "witness.quarantine.jsonl")
         rec_w_dir = os.path.join(work_td, "h186_rec_witness")
         os.makedirs(os.path.dirname(quar_w_p), exist_ok=True)
         no_ap_blocked = expect_reject(
-            lambda: execute_witness_forensic_recovery(m, wr186, quar_w_p, rec_w_dir, ts, approval_record=None),
+            lambda: execute_witness_forensic_recovery(
+                m, wr186, quar_w_p, rec_w_dir, ts, approval_record=None
+            ),
             substr="WITNESS_RECOVERY_INDEPENDENT_APPROVAL_REQUIRED",
         )
         # Wrong role (`epoch_witness` trying to self-approve its own recovery!) -> rejected!
         valid_prefix_bytes = b"".join(corrupt_w_bytes.splitlines(keepends=True)[:3])
         corrupt_tail_len = len(corrupt_w_bytes) - len(valid_prefix_bytes)
         self_ap = create_witness_recovery_approval(
-            m, corrupt_w_sha, m.sha256_bytes(valid_prefix_bytes), 3, tip_before_crash["seal_digest"],
-            corrupt_tail_len, signers["witness"], ts,
+            m,
+            corrupt_w_sha,
+            m.sha256_bytes(valid_prefix_bytes),
+            3,
+            tip_before_crash["seal_digest"],
+            corrupt_tail_len,
+            signers["witness"],
+            ts,
         )
         self_ap_blocked = expect_reject(
-            lambda: execute_witness_forensic_recovery(m, wr186, quar_w_p, rec_w_dir, ts, approval_record=self_ap),
+            lambda: execute_witness_forensic_recovery(
+                m, wr186, quar_w_p, rec_w_dir, ts, approval_record=self_ap
+            ),
             substr="UNAUTHORIZED_ROLE",
         )
 
         # (c) Authorized recovery by independent `recovery_approver` succeeds, preserving original & quarantine!
         good_ap = create_witness_recovery_approval(
-            m, corrupt_w_sha, m.sha256_bytes(valid_prefix_bytes), 3, tip_before_crash["seal_digest"],
-            corrupt_tail_len, signers["approver"], ts,
+            m,
+            corrupt_w_sha,
+            m.sha256_bytes(valid_prefix_bytes),
+            3,
+            tip_before_crash["seal_digest"],
+            corrupt_tail_len,
+            signers["approver"],
+            ts,
         )
-        w_rec_res = execute_witness_forensic_recovery(m, wr186, quar_w_p, rec_w_dir, ts, approval_record=good_ap)
+        w_rec_res = execute_witness_forensic_recovery(
+            m, wr186, quar_w_p, rec_w_dir, ts, approval_record=good_ap
+        )
         rec_wit = m.MonotonicEpochWitness(rec_w_dir, ts, witness_signer=signers["witness"])
 
         # (d) Impossibility of silently reconstructing a lost epoch: if an anchor doc claims `epoch = 4`
         # while the recovered witness only has proven seals `1..3`, `verify_anchor_freshness` REJECTS (`UNWITNESSED_ANCHOR_EPOCH`)!
         lost_epoch_blocked = expect_reject(
-            lambda: rec_wit.verify_anchor_freshness(anc186._anchor_key, tip_before_crash["registry_id"], 4, "d" * 64),
+            lambda: rec_wit.verify_anchor_freshness(
+                anc186._anchor_key, tip_before_crash["registry_id"], 4, "d" * 64
+            ),
             substr="UNWITNESSED_ANCHOR_EPOCH",
         )
         # Reconciling the unsealed anchor commit intent on `anc186` against `rec_wit` cleanly rolls back the uncommitted epoch 4 intent!
-        anc186_rec = m.AnchorAuthorityService(ancp186, ts, rec_wit, authority_signer=signers["anchor"], allowed_root=lr186)
+        anc186_rec = m.AnchorAuthorityService(
+            ancp186, ts, rec_wit, authority_signer=signers["anchor"], allowed_root=lr186
+        )
         anc_rec_out = anc186_rec.reconcile_in_flight_anchor_commit()
 
         add(
@@ -882,10 +1076,12 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         def fake_posix_close(fd):
             posix_calls.append(("close", fd))
 
-        with mock.patch.object(m.os, "name", "posix"), \
-             mock.patch.object(m.os, "open", side_effect=fake_posix_open), \
-             mock.patch.object(m.os, "fsync", side_effect=fake_posix_fsync), \
-             mock.patch.object(m.os, "close", side_effect=fake_posix_close):
+        with (
+            mock.patch.object(m.os, "name", "posix"),
+            mock.patch.object(m.os, "open", side_effect=fake_posix_open),
+            mock.patch.object(m.os, "fsync", side_effect=fake_posix_fsync),
+            mock.patch.object(m.os, "close", side_effect=fake_posix_close),
+        ):
             m.sync_parent_dir(os.path.join(dur_dir, "child.jsonl"))
         posix_dir_sync_verified = (
             len(posix_calls) == 3
@@ -897,11 +1093,15 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         # Verify `os.fsync` `EIO` hardware durability failure propagates as `OSError` (never swallowed or misclassified as logical IntegrityError!)
         eio_target = os.path.join(dur_dir, "eio_target.json")
         eio_propagated = False
-        with mock.patch.object(m.os, "fsync", side_effect=OSError(errno.EIO, "Simulated disk fsync EIO")):
+        with mock.patch.object(
+            m.os, "fsync", side_effect=OSError(errno.EIO, "Simulated disk fsync EIO")
+        ):
             try:
                 m.write_atomic_exclusive_link(eio_target, b'{"test":1}')
             except OSError as oerr:
-                eio_propagated = (oerr.errno == errno.EIO) and not isinstance(oerr, m.IntegrityError)
+                eio_propagated = (oerr.errno == errno.EIO) and not isinstance(
+                    oerr, m.IntegrityError
+                )
         no_false_file_on_eio = not os.path.exists(eio_target)
 
         # (b) Cold independent OS subprocess restarts (`subprocess.run([sys.executable, "-O", ...])`) across 7 lifecycle steps!
@@ -911,27 +1111,42 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         os.makedirs(cold_l, exist_ok=True)
         os.makedirs(cold_w, exist_ok=True)
         cfg_p = os.path.join(cold_dir, "cold_cfg.json")
-        json.dump({
-            "l_root": cold_l,
-            "w_root": cold_w,
-            "anc_p": os.path.join(cold_l, "anchor.json"),
-            "led_p": os.path.join(cold_l, "cold_led.jsonl"),
-            "quar_p": os.path.join(cold_l, "cold_led.quar.jsonl"),
-            "rec_p": os.path.join(cold_l, "cold_led.rec.jsonl"),
-            "ts_records": ts.to_dict()["principals"],
-            "keys": {k: signers[k].private_key_hex() for k in ("witness", "anchor", "approver", "orchestrator", "observer")},
-        }, open(cfg_p, "w", encoding="utf-8"))
+        json.dump(
+            {
+                "l_root": cold_l,
+                "w_root": cold_w,
+                "anc_p": os.path.join(cold_l, "anchor.json"),
+                "led_p": os.path.join(cold_l, "cold_led.jsonl"),
+                "quar_p": os.path.join(cold_l, "cold_led.quar.jsonl"),
+                "rec_p": os.path.join(cold_l, "cold_led.rec.jsonl"),
+                "ts_records": ts.to_dict()["principals"],
+                "keys": {
+                    k: signers[k].private_key_hex()
+                    for k in ("witness", "anchor", "approver", "orchestrator", "observer")
+                },
+            },
+            open(cfg_p, "w", encoding="utf-8"),
+        )
 
         def run_cold(step_name: str) -> dict:
             cp = subprocess.run(
-                [sys.executable, "-O", os.path.abspath(__file__), "--cold-subproc", step_name, cfg_p],
+                [
+                    sys.executable,
+                    "-O",
+                    os.path.abspath(__file__),
+                    "--cold-subproc",
+                    step_name,
+                    cfg_p,
+                ],
                 capture_output=True,
                 text=True,
                 timeout=30,
                 check=False,
             )
             if cp.returncode != 0:
-                raise RuntimeError(f"Cold subprocess {step_name} failed ({cp.returncode}): {cp.stderr}")
+                raise RuntimeError(
+                    f"Cold subprocess {step_name} failed ({cp.returncode}): {cp.stderr}"
+                )
             return json.loads(cp.stdout.strip())
 
         s1 = run_cold("INIT_AND_REGISTER")
@@ -959,16 +1174,37 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         )
         add(
             "H-187_durability_posix_windows_eio_separation_and_7_cold_subprocess_restarts",
-            posix_dir_sync_verified and eio_propagated and no_false_file_on_eio and cold_restarts_ok,
+            posix_dir_sync_verified
+            and eio_propagated
+            and no_false_file_on_eio
+            and cold_restarts_ok,
             detail="WINDOWS_SYNC_PARENT_DIR_IS_DOCUMENTED_NOOP_FILE_FSYNC_ONLY",
         )
 
         # ===================================================================
         # 5. H-188 (P1): Artifact Provenance, Inode Non-Aliasing & Independent ZIP Audit
         # ===================================================================
-        p_orig = os.path.join(FROZEN_V0617_DIR, "evidence", "sample-persisted-run", "ledger_domain", "primary_ledger.jsonl")
-        p_quar = os.path.join(FROZEN_V0617_DIR, "evidence", "sample-persisted-run", "ledger_domain", "primary_ledger.quarantine.jsonl")
-        p_rec = os.path.join(FROZEN_V0617_DIR, "evidence", "sample-persisted-run", "ledger_domain", "recovered_ledger.jsonl")
+        p_orig = os.path.join(
+            FROZEN_V0617_DIR,
+            "evidence",
+            "sample-persisted-run",
+            "ledger_domain",
+            "primary_ledger.jsonl",
+        )
+        p_quar = os.path.join(
+            FROZEN_V0617_DIR,
+            "evidence",
+            "sample-persisted-run",
+            "ledger_domain",
+            "primary_ledger.quarantine.jsonl",
+        )
+        p_rec = os.path.join(
+            FROZEN_V0617_DIR,
+            "evidence",
+            "sample-persisted-run",
+            "ledger_domain",
+            "recovered_ledger.jsonl",
+        )
         p_mf = p_rec + ".recovery_manifest.json"
 
         b_orig = open(p_orig, "rb").read()
@@ -983,8 +1219,10 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             b_orig == b_quar
             and m.sha256_bytes(b_orig) == mf_doc["original_sha256"] == mf_doc["quarantine_sha256"]
             and b_orig.endswith(b'{"corrupted_crash_tail')
-            and b"".join(b_rec.splitlines(keepends=True)[:2]) == b"".join(b_orig.splitlines(keepends=True)[:2])
-            and m.sha256_bytes(b"".join(b_rec.splitlines(keepends=True)[:2])) == mf_doc["recovered_sha256"]
+            and b"".join(b_rec.splitlines(keepends=True)[:2])
+            == b"".join(b_orig.splitlines(keepends=True)[:2])
+            and m.sha256_bytes(b"".join(b_rec.splitlines(keepends=True)[:2]))
+            == mf_doc["recovered_sha256"]
             and not os.path.islink(p_orig)
             and not os.path.islink(p_quar)
             and not os.path.samefile(p_orig, p_quar)
@@ -994,7 +1232,11 @@ def run_supplemental_homologation(out_dir: str) -> dict:
         )
 
         # 5: Complete `v0617/MANIFEST.sha256` disk check + Independent `.zip` archive verification
-        mf_lines = [ln.strip() for ln in open(os.path.join(FROZEN_V0617_DIR, "MANIFEST.sha256"), encoding="utf-8") if ln.strip()]
+        mf_lines = [
+            ln.strip()
+            for ln in open(os.path.join(FROZEN_V0617_DIR, "MANIFEST.sha256"), encoding="utf-8")
+            if ln.strip()
+        ]
         manifest_map = {}
         for ln in mf_lines:
             dig, rel = ln.split("  ", 1)
@@ -1003,10 +1245,12 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             assert _sha256_path(os.path.join(FROZEN_V0617_DIR, rel.replace("/", os.sep))) == dig
 
         zip_p = os.path.join(UPLOAD_PACK_DIR, "LedgerV0617-independent-audit-bundle.zip")
-        zip_sha_ok = (_sha256_path(zip_p) == EXPECTED_ZIP_SHA256)
+        zip_sha_ok = _sha256_path(zip_p) == EXPECTED_ZIP_SHA256
         with zipfile.ZipFile(zip_p, "r") as zf:
             z_names = zf.namelist()
-            no_dup_or_traversal = (len(z_names) == len(set(z_names))) and all(not n.startswith("/") and ".." not in n for n in z_names)
+            no_dup_or_traversal = (len(z_names) == len(set(z_names))) and all(
+                not n.startswith("/") and ".." not in n for n in z_names
+            )
             zip_hashes = {n: hashlib.sha256(zf.read(n)).hexdigest() for n in z_names}
         zip_matches_manifest_and_self = (
             zip_sha_ok
@@ -1016,11 +1260,14 @@ def run_supplemental_homologation(out_dir: str) -> dict:
             and zip_hashes["MANIFEST.sha256"] == EXPECTED_FROZEN_HASHES["MANIFEST.sha256"]
         )
 
-        add("H-188_forensic_inode_non_aliasing_and_independent_zip_manifest_verification", forensic_quarantine_proven and zip_matches_manifest_and_self)
+        add(
+            "H-188_forensic_inode_non_aliasing_and_independent_zip_manifest_verification",
+            forensic_quarantine_proven and zip_matches_manifest_and_self,
+        )
 
     # Re-verify ALL frozen `v0617/` hashes AFTER test execution -> proves 0-byte mutation!
     post_hashes = verify_all_frozen_v0617_hashes()
-    immutability_verified = (pre_hashes == post_hashes == EXPECTED_FROZEN_HASHES)
+    immutability_verified = pre_hashes == post_hashes == EXPECTED_FROZEN_HASHES
     add("FROZEN_V0617_BASELINE_ZERO_MUTATION_PRE_AND_POST_CHECK", immutability_verified)
 
     passed = sum(1 for c in checks if c["status"] == "PASSED")
@@ -1062,15 +1309,20 @@ if __name__ == "__main__":
 
     supp_dir = os.path.dirname(os.path.abspath(__file__))
     rep = run_supplemental_homologation(supp_dir)
-    print(json.dumps({
-        "schema": rep["schema"],
-        "target_version": rep["target_version"],
-        "target_py_sha256": rep["target_py_sha256"],
-        "frozen_baseline_unmodified_verified": rep["frozen_baseline_unmodified_verified"],
-        "passed": rep["passed"],
-        "total": rep["total"],
-        "all_passed": rep["all_passed"],
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "schema": rep["schema"],
+                "target_version": rep["target_version"],
+                "target_py_sha256": rep["target_py_sha256"],
+                "frozen_baseline_unmodified_verified": rep["frozen_baseline_unmodified_verified"],
+                "passed": rep["passed"],
+                "total": rep["total"],
+                "all_passed": rep["all_passed"],
+            },
+            indent=2,
+        )
+    )
     if not rep["all_passed"]:
         for c in rep["checks"]:
             if c["status"] != "PASSED":

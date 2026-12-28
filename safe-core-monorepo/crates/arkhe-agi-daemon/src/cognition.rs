@@ -16,9 +16,12 @@ use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 #[cfg(any(test, feature = "test-utils"))]
 use arkhe_inference::NullEngine;
 use arkhe_inference::{
-    InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult,
-    ModelEntry, ModelId, ModelRegistry, StreamChunk, ToolDefinition,
+    AllowedInterface, InferenceEngine, InferenceError, InferenceRequest, InferenceResponse,
+    InferenceResult, ModelEntry, ModelId, ModelRegistry, OpenWeightBundleSpec, StreamChunk,
+    ToolDefinition,
 };
+#[cfg(feature = "mistralrs-backend")]
+use arkhe_inference::{BackendType, ModelCapabilities, ModelLicense};
 use arkhe_prompt_detector::{InferenceSemanticClassifier, SemanticInjectionClassifier};
 use arkhe_rsi::{Registry, SledRegistryBackend};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
@@ -142,12 +145,53 @@ pub struct InferenceEngineConfig {
     pub model_path: Option<PathBuf>,
     /// Caminho para o manifesto JSON/TOML do [`arkhe_inference::ModelRegistry`].
     pub registry_manifest_path: Option<PathBuf>,
+    /// Especificação canônica OW-G1 de proveniência, integridade SHA-256 e interface permitida.
+    pub open_weight_bundle: Option<OpenWeightBundleSpec>,
 }
 
 impl InferenceEngineConfig {
     /// Retorna o [`ModelId`] padrão do planejador cognitivo do daemon.
     pub fn default_model_id() -> ModelId {
         ModelId::new("arkhe", "daemon-planner")
+    }
+
+    /// Converte uma string de interface permitida em [`AllowedInterface`], rejeitando valores desconhecidos.
+    pub fn parse_allowed_interface(raw: &str) -> Result<AllowedInterface, DaemonError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "advisory_only" | "advisoryonly" => Ok(AllowedInterface::AdvisoryOnly),
+            "read_only_query" | "readonlyquery" => Ok(AllowedInterface::ReadOnlyQuery),
+            "executable_with_tee" | "executablewithtee" => Ok(AllowedInterface::ExecutableWithTee),
+            other => Err(DaemonError::Cognition(format!(
+                "ARKHE_INFERENCE_ALLOWED_INTERFACE inválido '{other}' (fail-closed): informe 'advisory_only', 'read_only_query' ou 'executable_with_tee'"
+            ))),
+        }
+    }
+
+    /// Constrói `Option<OpenWeightBundleSpec>` a partir dos campos de proveniência, SHA-256 e
+    /// interface permitida (padrão [`AllowedInterface::AdvisoryOnly`]).
+    pub fn build_open_weight_bundle(
+        provenance: Option<&str>,
+        sha256: Option<&str>,
+        allowed_interface: Option<&str>,
+    ) -> Result<Option<OpenWeightBundleSpec>, DaemonError> {
+        let provenance = provenance.map(str::trim).filter(|s| !s.is_empty());
+        let sha256 = sha256.map(str::trim).filter(|s| !s.is_empty());
+        let allowed_raw = allowed_interface.map(str::trim).filter(|s| !s.is_empty());
+
+        if provenance.is_none() && sha256.is_none() && allowed_raw.is_none() {
+            return Ok(None);
+        }
+
+        let allowed_interface = match allowed_raw {
+            Some(raw) => Self::parse_allowed_interface(raw)?,
+            None => AllowedInterface::AdvisoryOnly,
+        };
+
+        Ok(Some(OpenWeightBundleSpec {
+            provenance: provenance.unwrap_or_default().to_string(),
+            integrity_hash: sha256.unwrap_or_default().to_string(),
+            allowed_interface,
+        }))
     }
 
     /// Converte uma string `familia/nome` (ou `nome`) em [`ModelId`],
@@ -174,8 +218,10 @@ impl InferenceEngineConfig {
     }
 
     /// Constrói a configuração a partir das variáveis de ambiente
-    /// `ARKHE_INFERENCE_REGISTRY_MANIFEST`, `ARKHE_INFERENCE_MODEL_PATH` e
-    /// `ARKHE_INFERENCE_MODEL_ID`.
+    /// `ARKHE_INFERENCE_REGISTRY_MANIFEST`, `ARKHE_INFERENCE_MODEL_PATH`,
+    /// `ARKHE_INFERENCE_MODEL_ID`, `ARKHE_INFERENCE_BUNDLE_PROVENANCE`,
+    /// `ARKHE_INFERENCE_BUNDLE_SHA256` e `ARKHE_INFERENCE_ALLOWED_INTERFACE`
+    /// (padrão `AdvisoryOnly`).
     pub fn from_env() -> Result<Self, DaemonError> {
         let model_id = match std::env::var("ARKHE_INFERENCE_MODEL_ID") {
             Ok(raw) if !raw.trim().is_empty() => Self::parse_model_id(&raw)?,
@@ -187,10 +233,19 @@ impl InferenceEngineConfig {
         let registry_manifest_path = std::env::var_os("ARKHE_INFERENCE_REGISTRY_MANIFEST")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
+        let provenance = std::env::var("ARKHE_INFERENCE_BUNDLE_PROVENANCE").ok();
+        let sha256 = std::env::var("ARKHE_INFERENCE_BUNDLE_SHA256").ok();
+        let allowed_interface = std::env::var("ARKHE_INFERENCE_ALLOWED_INTERFACE").ok();
+        let open_weight_bundle = Self::build_open_weight_bundle(
+            provenance.as_deref(),
+            sha256.as_deref(),
+            allowed_interface.as_deref(),
+        )?;
         Ok(Self {
             model_id,
             model_path,
             registry_manifest_path,
+            open_weight_bundle,
         })
     }
 
@@ -200,6 +255,7 @@ impl InferenceEngineConfig {
             model_id: Self::default_model_id(),
             model_path: None,
             registry_manifest_path: None,
+            open_weight_bundle: None,
         }
     }
 
@@ -209,6 +265,7 @@ impl InferenceEngineConfig {
             model_id,
             model_path: Some(model_path.into()),
             registry_manifest_path: None,
+            open_weight_bundle: None,
         }
     }
 
@@ -221,7 +278,14 @@ impl InferenceEngineConfig {
             model_id,
             model_path: None,
             registry_manifest_path: Some(registry_manifest_path.into()),
+            open_weight_bundle: None,
         }
+    }
+
+    /// Vincula a especificação canônica [`OpenWeightBundleSpec`] à configuração de inferência.
+    pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
+        self.open_weight_bundle = Some(bundle);
+        self
     }
 }
 
@@ -356,20 +420,16 @@ impl DaemonInferenceEngine {
     /// Resolve o motor de inferência real de forma estritamente fail-closed.
     ///
     /// Nunca recorre silenciosamente a `NullEngine`:
+    /// - Quando `config.registry_manifest_path` é informado, carrega o [`ModelRegistry`] via
+    ///   [`load_model_registry_from_manifest`] (que valida todas as entradas com
+    ///   [`ModelRegistry::register_validated`]), localiza `config.model_id` em **O(n)** no startup
+    ///   e instancia `MistralRsEngine::from_registry_entry(entry)?`.
+    /// - Caso contrário, exige `config.open_weight_bundle` presente e válido (`bundle.validate()?`),
+    ///   registra a entrada sintética no [`ModelRegistry`] via `register_validated()` e instancia
+    ///   exclusivamente via `MistralRsEngine::from_registry_entry(entry)?`.
     /// - Sem `--features mistralrs-backend`, falha imediatamente com erro explícito.
-    /// - Com `--features mistralrs-backend`, carrega o [`ModelRegistry`] a partir de
-    ///   `config.registry_manifest_path` via [`load_model_registry_from_manifest`]
-    ///   (que valida todas as entradas com [`ModelRegistry::register_validated`]),
-    ///   localiza `config.model_id` em **O(n)** no startup e instancia
-    ///   `MistralRsEngine::from_registry_entry(entry)?`.
     pub fn resolve(config: &InferenceEngineConfig) -> Result<Self, DaemonError> {
-        #[cfg(feature = "mistralrs-backend")]
-        {
-            let Some(manifest_path) = &config.registry_manifest_path else {
-                return Err(DaemonError::Cognition(
-                    "motor de inferência real não configurado (fail-closed): informe --inference-registry-manifest ou ARKHE_INFERENCE_REGISTRY_MANIFEST com um manifesto válido do ModelRegistry".to_string(),
-                ));
-            };
+        if let Some(manifest_path) = &config.registry_manifest_path {
             let registry = load_model_registry_from_manifest(manifest_path)?;
             let entry = registry.get(&config.model_id).ok_or_else(|| {
                 DaemonError::Cognition(format!(
@@ -378,53 +438,148 @@ impl DaemonInferenceEngine {
                     manifest_path.display()
                 ))
             })?;
-            let entry_path = entry
-                .path
-                .as_deref()
-                .filter(|p| !p.trim().is_empty())
-                .ok_or_else(|| {
+            if let Some(configured_bundle) = &config.open_weight_bundle {
+                configured_bundle.validate().map_err(|err| {
                     DaemonError::Cognition(format!(
-                        "modelo '{}' no ModelRegistry não possui path de pesos configurado (fail-closed)",
-                        config.model_id
+                        "OpenWeightBundleSpec inválido na configuração de inferência (fail-closed): {err}"
                     ))
                 })?;
-            let resolved_weights_path = Path::new(entry_path);
-            if !resolved_weights_path.exists() {
-                return Err(DaemonError::Cognition(format!(
-                    "caminho de pesos do modelo '{}' não encontrado em disco (fail-closed): '{}'",
-                    config.model_id,
-                    resolved_weights_path.display()
-                )));
-            }
-            if let Some(configured_path) = &config.model_path {
-                if !configured_path.as_os_str().is_empty()
-                    && configured_path.as_path() != resolved_weights_path
-                {
+                if entry.open_weight_bundle.as_ref() != Some(configured_bundle) {
                     return Err(DaemonError::Cognition(format!(
-                        "divergência entre model_path configurado ('{}') e path registrado no ModelRegistry ('{}') para '{}' (fail-closed)",
-                        configured_path.display(),
-                        resolved_weights_path.display(),
+                        "divergência entre OpenWeightBundleSpec configurado e entrada registrada no ModelRegistry para '{}' (fail-closed)",
                         config.model_id
                     )));
                 }
             }
-            let engine = arkhe_inference::mistralrs_backend::MistralRsEngine::from_registry_entry(
-                entry,
+
+            #[cfg(feature = "mistralrs-backend")]
+            {
+                let entry_path = entry
+                    .path
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                    .ok_or_else(|| {
+                        DaemonError::Cognition(format!(
+                            "modelo '{}' no ModelRegistry não possui path de pesos configurado (fail-closed)",
+                            config.model_id
+                        ))
+                    })?;
+                let resolved_weights_path = Path::new(entry_path);
+                if !resolved_weights_path.exists() {
+                    return Err(DaemonError::Cognition(format!(
+                        "caminho de pesos do modelo '{}' não encontrado em disco (fail-closed): '{}'",
+                        config.model_id,
+                        resolved_weights_path.display()
+                    )));
+                }
+                if let Some(configured_path) = &config.model_path {
+                    if !configured_path.as_os_str().is_empty()
+                        && configured_path.as_path() != resolved_weights_path
+                    {
+                        return Err(DaemonError::Cognition(format!(
+                            "divergência entre model_path configurado ('{}') e path registrado no ModelRegistry ('{}') para '{}' (fail-closed)",
+                            configured_path.display(),
+                            resolved_weights_path.display(),
+                            config.model_id
+                        )));
+                    }
+                }
+                let engine =
+                    arkhe_inference::mistralrs_backend::MistralRsEngine::from_registry_entry(
+                        entry,
+                    )
+                    .map_err(|e| {
+                        DaemonError::Cognition(format!(
+                            "falha ao instanciar MistralRsEngine via ModelRegistry para '{}' (fail-closed): {e}",
+                            config.model_id
+                        ))
+                    })?;
+                return Ok(Self::MistralRs(engine));
+            }
+
+            #[cfg(not(feature = "mistralrs-backend"))]
+            {
+                let _ = entry;
+                return Err(DaemonError::Cognition(
+                    "motor de inferência real indisponível (fail-closed): recompile arkhe-agi-daemon com --features mistralrs-backend e configure --inference-registry-manifest / ARKHE_INFERENCE_REGISTRY_MANIFEST com um manifesto válido do ModelRegistry".to_string(),
+                ));
+            }
+        }
+
+        let bundle = config.open_weight_bundle.as_ref().ok_or_else(|| {
+            DaemonError::Cognition(
+                "OpenWeightBundleSpec ausente na configuração de inferência (fail-closed): informe --inference-registry-manifest / ARKHE_INFERENCE_REGISTRY_MANIFEST ou --inference-bundle-provenance / ARKHE_INFERENCE_BUNDLE_PROVENANCE e --inference-bundle-sha256 / ARKHE_INFERENCE_BUNDLE_SHA256".to_string(),
             )
-            .map_err(|e| {
+        })?;
+        bundle.validate().map_err(|err| {
+            DaemonError::Cognition(format!(
+                "OpenWeightBundleSpec inválido na configuração de inferência (fail-closed): {err}"
+            ))
+        })?;
+
+        #[cfg(feature = "mistralrs-backend")]
+        {
+            let Some(path) = &config.model_path else {
+                return Err(DaemonError::Cognition(
+                    "motor de inferência real não configurado (fail-closed): informe --inference-registry-manifest / ARKHE_INFERENCE_REGISTRY_MANIFEST ou --inference-model-path / ARKHE_INFERENCE_MODEL_PATH".to_string(),
+                ));
+            };
+            if path.as_os_str().is_empty() || !path.exists() {
+                return Err(DaemonError::Cognition(format!(
+                    "caminho de pesos do modelo '{}' não encontrado em disco (fail-closed): '{}'",
+                    config.model_id,
+                    path.display()
+                )));
+            }
+            let entry = ModelEntry {
+                id: config.model_id.clone(),
+                backend: BackendType::MistralRs,
+                capabilities: ModelCapabilities {
+                    chat: true,
+                    completion: true,
+                    tools: false,
+                    vision: false,
+                    streaming: true,
+                    max_context_tokens: 32768,
+                },
+                license: ModelLicense {
+                    name: "open-weight".to_string(),
+                    commercial_use: true,
+                },
+                path: Some(path.to_string_lossy().into_owned()),
+                open_weight_bundle: Some(bundle.clone()),
+            };
+            let mut registry = ModelRegistry::new();
+            registry.register_validated(entry).map_err(|e| {
                 DaemonError::Cognition(format!(
-                    "falha ao instanciar MistralRsEngine via ModelRegistry para '{}' (fail-closed): {e}",
+                    "entrada rejeitada por ModelRegistry::register_validated para '{}' (fail-closed): {e}",
                     config.model_id
                 ))
             })?;
+            let registered = registry.get(&config.model_id).ok_or_else(|| {
+                DaemonError::Cognition(format!(
+                    "modelo '{}' ausente após registro no ModelRegistry (fail-closed)",
+                    config.model_id
+                ))
+            })?;
+            let engine =
+                arkhe_inference::mistralrs_backend::MistralRsEngine::from_registry_entry(
+                    registered,
+                )
+                .map_err(|e| {
+                    DaemonError::Cognition(format!(
+                        "falha ao instanciar MistralRsEngine via ModelRegistry para '{}' (fail-closed): {e}",
+                        config.model_id
+                    ))
+                })?;
             Ok(Self::MistralRs(engine))
         }
 
         #[cfg(not(feature = "mistralrs-backend"))]
         {
-            let _ = config;
+            let _ = bundle;
             Err(DaemonError::Cognition(
-                "motor de inferência real indisponível (fail-closed): recompile arkhe-agi-daemon com --features mistralrs-backend e configure --inference-model-path / ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
+                "motor de inferência real indisponível (fail-closed): recompile arkhe-agi-daemon com --features mistralrs-backend e configure --inference-registry-manifest / ARKHE_INFERENCE_REGISTRY_MANIFEST ou --inference-model-path / ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
             ))
         }
     }

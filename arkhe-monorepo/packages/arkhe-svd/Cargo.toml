@@ -6,8 +6,8 @@ description = "ARKHE Block 20 SVD Compression Protocol — truncated singular-va
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-nalgebra = "0.32"
-thiserror = "1"
+nalgebra = "0.33"
+thiserror = "2"
 
 [dev-dependencies]
 rand = "0.8"

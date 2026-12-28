@@ -248,6 +248,22 @@ def _write_synthetic_arkhe_chain(
         "}\n",
         encoding="utf-8",
     )
+    (src_dir / "ModelRegistry.sol").write_text(
+        "contract ModelRegistry {\n"
+        "    error InvalidArchExpressivityDigest();\n"
+        "    event ModelExpressivityBound(bytes32 indexed modelId, uint8 expressivityClass, bytes32 archExpressivityDigest);\n"
+        "    mapping(bytes32 => bytes32) private _modelArchExpressivityDigests;\n"
+        "    function bindModelExpressivity(bytes32 modelId, uint8 expressivityClass, bytes32 archExpressivityDigest) external {\n"
+        "        if (archExpressivityDigest == bytes32(0)) revert InvalidArchExpressivityDigest();\n"
+        "        _modelArchExpressivityDigests[modelId] = archExpressivityDigest;\n"
+        "        emit ModelExpressivityBound(modelId, expressivityClass, archExpressivityDigest);\n"
+        "    }\n"
+        "    function modelArchExpressivityDigest(bytes32 modelId) external view returns (bytes32) {\n"
+        "        return _modelArchExpressivityDigests[modelId];\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
     contract_dir = base_dir / "cognition" / "arkhe-runtime" / "arkhe_runtime"
     contract_dir.mkdir(parents=True, exist_ok=True)
     (contract_dir / "experiment_contract.py").write_text(
@@ -1377,7 +1393,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "2517728d7b8cb8f4b97e1fd7163c6e205c617a04a8bd3d314d40ca89a00c735a"
+        expected_manifest_sha = "c6faf2a512483b03f48e9faa1a81f788ca6ac129c822495c7aba1d615dbd0b01"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
@@ -1776,7 +1792,8 @@ class TestAgievmSeamsParity(unittest.TestCase):
     def test_model_registry_expressivity_parity_fails_when_missing(self) -> None:
         """Falha com rc=1 se ExpressivityClass, campos em ModelEntry ou teoremas ARCH-G1/G2 forem removidos ou usarem sorry."""
         with tempfile.TemporaryDirectory() as tmp:
-            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             mr_path = seams_dir / "ModelRegistry.lean"
             original_mr = mr_path.read_text(encoding="utf-8")
 
@@ -1833,6 +1850,79 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(expected_err, proc.stderr)
                     mr_path.write_text(original_mr, encoding="utf-8")
+
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
+            synth_ok = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(synth_ok.returncode, 0, msg=synth_ok.stdout + synth_ok.stderr)
+
+            mr_sol_path = chain_dir / "contracts" / "agievm" / "src" / "ModelRegistry.sol"
+            original_mr_sol = mr_sol_path.read_text(encoding="utf-8")
+            for removed_symbol in ("ModelExpressivityBound", "bindModelExpressivity"):
+                with self.subTest(removed_model_registry_sol_symbol=removed_symbol):
+                    mutated_sol = original_mr_sol.replace(
+                        removed_symbol, "RemovedExpressivitySymbol"
+                    )
+                    self.assertNotEqual(mutated_sol, original_mr_sol)
+                    mr_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    proc_sol = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_sol.returncode, 1)
+                    self.assertIn(removed_symbol, proc_sol.stderr)
+                    mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
+
+    def test_model_registry_solidity_expressivity_bound_parity(self) -> None:
+        """Verifica que `ModelRegistry.sol` exige `ModelExpressivityBound` e `bindModelExpressivity` (arkhe-chain#3219) e falha fail-closed se ausente."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
+            mr_sol_path = chain_dir / "contracts" / "agievm" / "src" / "ModelRegistry.sol"
+            original_mr_sol = (
+                "// SPDX-License-Identifier: Apache-2.0\n"
+                "pragma solidity 0.8.28;\n"
+                "contract ModelRegistry {\n"
+                "    error InvalidArchExpressivityDigest();\n"
+                "    event ModelExpressivityBound(bytes32 indexed modelId, uint8 expressivityClass, bytes32 archExpressivityDigest);\n"
+                "    mapping(bytes32 => bytes32) private _digests;\n"
+                "    function bindModelExpressivity(bytes32 modelId, uint8 expressivityClass, bytes32 archExpressivityDigest) external {\n"
+                "        _digests[modelId] = archExpressivityDigest;\n"
+                "        emit ModelExpressivityBound(modelId, expressivityClass, archExpressivityDigest);\n"
+                "    }\n"
+                "    function modelArchExpressivityDigest(bytes32 modelId) external view returns (bytes32) {\n"
+                "        return _digests[modelId];\n"
+                "    }\n"
+                "}\n"
+            )
+            mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
+
+            # 1. Contrato canônico com `ModelExpressivityBound` e `bindModelExpressivity` (sem símbolo legado removido) deve passar.
+            ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            # 2. Remover `ModelExpressivityBound`, `bindModelExpressivity` ou qualquer símbolo obrigatório de expressividade deve falhar com rc=1.
+            for required_symbol in (
+                "ModelExpressivityBound",
+                "bindModelExpressivity",
+                "archExpressivityDigest",
+                "InvalidArchExpressivityDigest",
+                "modelArchExpressivityDigest",
+            ):
+                with self.subTest(removed_solidity_symbol=required_symbol):
+                    mutated = original_mr_sol.replace(required_symbol, "__REMOVED_SYMBOL__")
+                    self.assertNotIn(required_symbol, mutated)
+                    mr_sol_path.write_text(mutated, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(required_symbol, proc.stderr)
+                    mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
 
     def test_manifest_rejects_duplicate_keys_nfc_collision_and_nan_infinity(self) -> None:
         """Fail-closed F0.1: agievm_manifest.json rejeita chaves duplicadas, colisão NFC e NaN/Infinity."""

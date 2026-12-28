@@ -9,6 +9,9 @@
 
 use std::time::Duration;
 
+use arkhe_safe_core::egress::{
+    hardened_http_client_builder, is_loopback_host, validate_egress_host_with_loopback,
+};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -74,14 +77,15 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    /// Valida `base_url` e constrói um cliente MCP endurecido com
-    /// `connect_timeout(5s)`, `timeout(15s)` e `reqwest::redirect::Policy::none()`.
+    /// Valida `base_url` contra SSRF/metadata e constrói um cliente MCP endurecido
+    /// via [`arkhe_safe_core::egress::hardened_http_client_builder`] (`.no_proxy()`,
+    /// `reqwest::redirect::Policy::none()`, `SafeEgressResolver`) com
+    /// `connect_timeout(5s)` e `timeout(15s)`.
     pub fn try_new(base_url: &str) -> Result<Self> {
-        let normalized_base = validate_base_url(base_url)?;
-        let client = Client::builder()
+        let (normalized_base, allow_loopback) = validate_base_url(base_url)?;
+        let client = hardened_http_client_builder(allow_loopback)
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             client,
@@ -135,7 +139,7 @@ impl McpClient {
     }
 }
 
-fn validate_base_url(base_url: &str) -> Result<String> {
+fn validate_base_url(base_url: &str) -> Result<(String, bool)> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() {
         return Err(McpError::InvalidUrl("URL base está vazia".to_string()));
@@ -148,11 +152,9 @@ fn validate_base_url(base_url: &str) -> Result<String> {
             parsed.scheme()
         )));
     }
-    if parsed.host_str().is_none() {
-        return Err(McpError::InvalidUrl(format!(
-            "URL sem host válido: '{trimmed}'"
-        )));
-    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| McpError::InvalidUrl(format!("URL sem host válido: '{trimmed}'")))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(McpError::InvalidUrl(
             "credenciais embutidas na URL não são permitidas".to_string(),
@@ -163,7 +165,9 @@ fn validate_base_url(base_url: &str) -> Result<String> {
             "query string e fragmento não são permitidos na URL base".to_string(),
         ));
     }
-    Ok(trimmed.trim_end_matches('/').to_string())
+    let allow_loopback = is_loopback_host(host);
+    validate_egress_host_with_loopback(host, allow_loopback).map_err(McpError::InvalidUrl)?;
+    Ok((trimmed.trim_end_matches('/').to_string(), allow_loopback))
 }
 
 async fn read_bounded_body(mut response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
@@ -389,6 +393,201 @@ mod tests {
                 }
             ),
             "esperado McpError::ResponseTooLarge, obtido: {handover_err:?}"
+        );
+    }
+
+    #[test]
+    fn test_try_new_blocks_ssrf_and_metadata_hosts() {
+        for blocked in [
+            "http://169.254.169.254",
+            "https://169.254.169.254/latest/meta-data",
+            "http://10.0.0.1:8080",
+            "http://172.16.0.1:8080",
+            "http://192.168.1.1:8080",
+            "http://100.64.0.1:8080",
+            "http://0.0.0.0:8080",
+            "https://[fe80::1]:8443",
+            "https://[fc00::1]:8443",
+            "https://[::ffff:169.254.169.254]",
+            "http://metadata.google.internal",
+            "https://instance-data.ec2.internal",
+        ] {
+            let err = McpClient::try_new(blocked)
+                .err()
+                .expect("destino SSRF/metadata deveria falhar fechado");
+            assert!(
+                matches!(err, McpError::InvalidUrl(_)),
+                "esperado McpError::InvalidUrl para '{blocked}', obtido: {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_mcp_client_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"overall":0.9,"stability":0.9,"success_rate":0.9}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        // 1. Destino loopback válido deve ser alcançado diretamente sem tocar no proxy.
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/quality"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(QualityReport {
+                overall: 0.92,
+                stability: 0.88,
+                success_rate: 0.96,
+            }))
+            .mount(&mock_server)
+            .await;
+
+        let direct_client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
+        let report = direct_client
+            .get_quality()
+            .await
+            .expect("McpClient deve ignorar HTTP_PROXY e alcançar o servidor diretamente");
+        assert_eq!(report.overall, 0.92);
+
+        // 2. Porta recusada deve falhar em conexão direta, nunca via proxy sentinela.
+        let refused_client = McpClient::try_new("http://127.0.0.1:1").expect("loopback válido");
+        let res = refused_client.get_quality().await;
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            matches!(res, Err(McpError::Request(_))),
+            "McpClient deve ignorar HTTP_PROXY e falhar em conexão recusada, obtido: {res:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "McpClient não deve contatar o proxy configurado via ambiente"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mcp_client_strict_resolver_blocks_dns_rebinding() {
+        use arkhe_safe_core::egress::SafeEgressResolver;
+        use reqwest::dns::{Name, Resolve};
+
+        let rebind_resolver = SafeEgressResolver::with_lookup(|host| match host {
+            "rebind.example" => Ok(vec![
+                "93.184.216.34".parse().unwrap(),
+                "169.254.169.254".parse().unwrap(),
+            ]),
+            "loopback-rebind.example" => Ok(vec!["127.0.0.1".parse().unwrap()]),
+            _ => Ok(vec![]),
+        });
+
+        let name: Name = "rebind.example".parse().expect("hostname válido");
+        assert!(
+            rebind_resolver.resolve(name).await.is_err(),
+            "DNS rebinding com IMDS deve falhar fechado"
+        );
+
+        let loopback_name: Name = "loopback-rebind.example".parse().expect("hostname válido");
+        assert!(
+            rebind_resolver.resolve(loopback_name).await.is_err(),
+            "DNS rebinding para loopback em modo estrito deve falhar fechado"
+        );
+
+        let strict_client = hardened_http_client_builder(false)
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .build()
+            .expect("builder estrito válido");
+        let err = strict_client
+            .get("http://localhost:1/quality")
+            .send()
+            .await
+            .expect_err("builder estrito deve bloquear localhost antes de conectar");
+        assert!(
+            err.is_connect() || err.is_request(),
+            "esperado erro de conexão/requisição ao bloquear localhost, obtido: {err:?}"
         );
     }
 }

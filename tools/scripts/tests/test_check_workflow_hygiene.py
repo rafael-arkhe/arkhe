@@ -462,6 +462,275 @@ jobs:
             + "\n".join(f"  - [{f.rule}] {f.path.name}: {f.message}" for f in findings),
         )
 
+    def _make_multi_ecosystem_repo(self, root: Path, dependabot_yaml: str | None) -> None:
+        (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+        (root / ".github" / "workflows" / "ci.yml").write_text(
+            "name: CI\non: [push]\n", encoding="utf-8"
+        )
+        (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+        (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+        (root / "web").mkdir(parents=True, exist_ok=True)
+        (root / "web" / "package.json").write_text('{"name": "web"}\n', encoding="utf-8")
+        (root / "docker").mkdir(parents=True, exist_ok=True)
+        (root / "docker" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        (root / "go-svc").mkdir(parents=True, exist_ok=True)
+        (root / "go-svc" / "go.mod").write_text("module example.com/go-svc\n", encoding="utf-8")
+        if dependabot_yaml is not None:
+            (root / ".github" / "dependabot.yml").write_text(dependabot_yaml, encoding="utf-8")
+
+    def test_dependabot_missing_file_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=None)
+            findings = cwh.audit_dependabot_config(root)
+            self.assertEqual([f.rule for f in findings], ["dependabot-missing"])
+
+    def test_dependabot_missing_ecosystems_fails_closed(self) -> None:
+        only_actions = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=only_actions)
+            findings = cwh.audit_dependabot_config(root)
+            self.assertEqual(
+                [f.rule for f in findings],
+                ["dependabot-missing-ecosystem"] * 5,
+            )
+            joined = "\n".join(f.message for f in findings)
+            for eco in ("cargo", "pip", "npm", "docker", "gomod"):
+                self.assertIn(f"`{eco}`", joined)
+
+    def test_dependabot_non_weekly_schedule_missing_groups_and_bad_dir_fail_closed(self) -> None:
+        bad_cfg = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      pip-weekly:
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directories:
+      - "/does-not-exist"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "gomod"
+    directory: "/go-svc"
+    schedule:
+      interval: "weekly"
+    groups:
+      gomod-weekly:
+        patterns:
+          - "*"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=bad_cfg)
+            findings = cwh.audit_dependabot_config(root)
+            self.assertEqual(
+                sorted(f.rule for f in findings),
+                [
+                    "dependabot-missing-directory",
+                    "dependabot-missing-groups",
+                    "dependabot-schedule-not-weekly",
+                ],
+            )
+
+    def test_dependabot_valid_multi_ecosystem_passes(self) -> None:
+        valid_cfg = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      cargo-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      pip-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directories:
+      - "/web"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directories:
+      - "/docker"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "gomod"
+    directory: "/go-svc"
+    schedule:
+      interval: "weekly"
+    groups:
+      gomod-weekly:
+        patterns:
+          - "*"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=valid_cfg)
+            self.assertEqual(cwh.audit_dependabot_config(root), [])
+
+    def test_dependabot_covers_active_ecosystems(self) -> None:
+        dependabot_missing_gomod = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      docker-weekly:
+        patterns:
+          - "*"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=dependabot_missing_gomod)
+
+            missing_findings = cwh.audit_dependabot_config(root)
+            self.assertEqual(
+                [f.rule for f in missing_findings],
+                ["dependabot-missing-ecosystem"],
+            )
+            self.assertIn("gomod", missing_findings[0].message)
+
+            bad_limit_cfg = (
+                dependabot_missing_gomod
+                + """\
+  - package-ecosystem: "gomod"
+    directory: "/go-svc"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      gomod-weekly:
+        patterns:
+          - "*"
+"""
+            )
+            (root / ".github" / "dependabot.yml").write_text(bad_limit_cfg, encoding="utf-8")
+            limit_findings = cwh.audit_dependabot_config(root)
+            self.assertEqual([f.rule for f in limit_findings], ["dependabot-pr-limit"])
+
+            complete_cfg = bad_limit_cfg.replace(
+                "open-pull-requests-limit: 10", "open-pull-requests-limit: 5"
+            )
+            (root / ".github" / "dependabot.yml").write_text(complete_cfg, encoding="utf-8")
+            self.assertEqual(cwh.audit_dependabot_config(root), [])
+
+    def test_repo_dependabot_passes_multi_ecosystem_hygiene(self) -> None:
+        detected = cwh.detect_repo_ecosystems(REPO_ROOT)
+        self.assertEqual(
+            detected,
+            {"github-actions", "cargo", "pip", "npm", "docker", "gomod"},
+        )
+        findings = cwh.audit_dependabot_config(REPO_ROOT)
+        self.assertEqual(
+            findings,
+            [],
+            msg="Violacoes de higiene em .github/dependabot.yml:\n"
+            + "\n".join(f"  - [{f.rule}] {f.path.name}: {f.message}" for f in findings),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

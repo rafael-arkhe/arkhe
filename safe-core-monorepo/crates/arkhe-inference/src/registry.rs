@@ -1,5 +1,4 @@
 use crate::error::InferenceError;
-use crate::types::InferenceRequest;
 use crate::InferenceResult;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -393,24 +392,36 @@ pub fn verify_open_weight_bundle_on_load(
     spec.verify_weights_file(path)
 }
 
-/// Verificação canônica em tempo de inferência (OW-G2) em complexidade **O(1)**.
+/// Portão fail-closed de agência em tempo de inferência (O(1) em tempo e espaço).
 ///
-/// Rejeita em modo fail-closed qualquer [`InferenceRequest`] com `tools` não vazio
-/// quando o [`OpenWeightBundleSpec`] restringe a interface ao modo consultivo
-/// (`AdvisoryOnly` ou `ReadOnlyQuery`).
+/// Valida, antes de qualquer serialização de mensagens ou envio de ferramentas ao motor:
+/// 1. Presença obrigatória de [`OpenWeightBundleSpec`] (`None` -> `IntegrityViolation`);
+/// 2. Coerência entre `tools_enabled` e `bundle.allowed_interface.permits(AgencyThreshold::GatedExecution)`;
+/// 3. Rejeição imediata com [`InferenceError::AdvisoryOnlyViolation`] quando `has_request_tools`
+///    é `true` e `!tools_enabled` ou a interface permitida não autoriza `GatedExecution`.
 pub fn enforce_inference_request_agency(
-    bundle: &OpenWeightBundleSpec,
-    request: &InferenceRequest,
+    bundle: Option<&OpenWeightBundleSpec>,
+    tools_enabled: bool,
+    has_request_tools: bool,
 ) -> InferenceResult<()> {
-    if !request.tools.is_empty()
-        && !bundle
-            .allowed_interface
-            .permits(AgencyThreshold::GatedExecution)
-    {
+    let spec = bundle.ok_or_else(|| {
+        InferenceError::IntegrityViolation(
+            "OpenWeightBundleSpec ausente: inferência open-weight bloqueada (fail-closed)".into(),
+        )
+    })?;
+    let interface_permits_tools = spec
+        .allowed_interface
+        .permits(AgencyThreshold::GatedExecution);
+    if tools_enabled && !interface_permits_tools {
         return Err(InferenceError::AdvisoryOnlyViolation(format!(
-            "interface {:?} não permite envio de tools ({} ferramenta(s) solicitada(s)) em requisição de inferência",
-            bundle.allowed_interface,
-            request.tools.len()
+            "interface {:?} não permite inferência com tools/efeitos habilitados",
+            spec.allowed_interface
+        )));
+    }
+    if has_request_tools && (!tools_enabled || !interface_permits_tools) {
+        return Err(InferenceError::AdvisoryOnlyViolation(format!(
+            "requisição com tools rejeitada (fail-closed): tools_enabled={tools_enabled}, allowed_interface={:?}",
+            spec.allowed_interface
         )));
     }
     Ok(())
@@ -892,53 +903,67 @@ mod tests {
     }
 
     #[test]
-    fn enforce_inference_request_agency_blocks_tools_in_advisory_modes() {
-        use crate::types::ToolDefinition;
-
-        let advisory_bundle = OpenWeightBundleSpec {
-            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+    fn enforce_inference_request_agency_blocks_missing_bundle_and_unauthorized_tools() {
+        let advisory = OpenWeightBundleSpec {
+            provenance: "hf://arkhe/advisory@rev:1".into(),
             integrity_hash: VALID_HASH.into(),
             allowed_interface: AllowedInterface::AdvisoryOnly,
         };
-        let readonly_bundle = OpenWeightBundleSpec {
-            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+        let readonly = OpenWeightBundleSpec {
+            provenance: "hf://arkhe/readonly@rev:1".into(),
             integrity_hash: VALID_HASH.into(),
             allowed_interface: AllowedInterface::ReadOnlyQuery,
         };
-        let tee_bundle = OpenWeightBundleSpec {
-            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+        let executable = OpenWeightBundleSpec {
+            provenance: "hf://arkhe/exec@rev:1".into(),
             integrity_hash: VALID_HASH.into(),
             allowed_interface: AllowedInterface::ExecutableWithTee,
         };
 
-        let plain_req = InferenceRequest::simple("gerar análise consultiva");
-        enforce_inference_request_agency(&advisory_bundle, &plain_req)
-            .expect("requisição sem tools deve ser aceita em AdvisoryOnly");
-        enforce_inference_request_agency(&readonly_bundle, &plain_req)
-            .expect("requisição sem tools deve ser aceita em ReadOnlyQuery");
+        // Bundle ausente falha fechado com IntegrityViolation.
+        assert!(matches!(
+            enforce_inference_request_agency(None, false, false),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
+        assert!(matches!(
+            enforce_inference_request_agency(None, false, true),
+            Err(InferenceError::IntegrityViolation(_))
+        ));
 
-        let mut tools_req = InferenceRequest::simple("executar ferramenta");
-        tools_req.tools.push(ToolDefinition {
-            name: "shell_exec".into(),
-            description: "Executa comando".into(),
-            parameters: serde_json::json!({"type": "object"}),
-        });
+        // AdvisoryOnly e ReadOnlyQuery permitem requisições sem tools quando tools_enabled=false.
+        enforce_inference_request_agency(Some(&advisory), false, false)
+            .expect("AdvisoryOnly sem tools deve ser permitido");
+        enforce_inference_request_agency(Some(&readonly), false, false)
+            .expect("ReadOnlyQuery sem tools deve ser permitido");
 
-        assert!(
-            matches!(
-                enforce_inference_request_agency(&advisory_bundle, &tools_req),
-                Err(InferenceError::AdvisoryOnlyViolation(_))
-            ),
-            "OW-G2 deve bloquear request.tools em AdvisoryOnly"
-        );
-        assert!(
-            matches!(
-                enforce_inference_request_agency(&readonly_bundle, &tools_req),
-                Err(InferenceError::AdvisoryOnlyViolation(_))
-            ),
-            "OW-G2 deve bloquear request.tools em ReadOnlyQuery"
-        );
-        enforce_inference_request_agency(&tee_bundle, &tools_req)
-            .expect("ExecutableWithTee deve permitir request.tools");
+        // AdvisoryOnly e ReadOnlyQuery rejeitam request.tools ou tools_enabled=true.
+        assert!(matches!(
+            enforce_inference_request_agency(Some(&advisory), false, true),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+        assert!(matches!(
+            enforce_inference_request_agency(Some(&advisory), true, false),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+        assert!(matches!(
+            enforce_inference_request_agency(Some(&readonly), false, true),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+        assert!(matches!(
+            enforce_inference_request_agency(Some(&readonly), true, true),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+
+        // ExecutableWithTee ainda rejeita tools quando capabilities.tools=false.
+        assert!(matches!(
+            enforce_inference_request_agency(Some(&executable), false, true),
+            Err(InferenceError::AdvisoryOnlyViolation(_))
+        ));
+        // ExecutableWithTee com tools_enabled=false e sem tools na requisição é permitido.
+        enforce_inference_request_agency(Some(&executable), false, false)
+            .expect("ExecutableWithTee sem tools na requisição deve ser permitido");
+        // ExecutableWithTee com tools_enabled=true e tools na requisição é permitido.
+        enforce_inference_request_agency(Some(&executable), true, true)
+            .expect("ExecutableWithTee com tools habilitados deve ser permitido");
     }
 }

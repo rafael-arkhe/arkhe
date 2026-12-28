@@ -6,7 +6,7 @@ description = "ARKHE Block 22 — the latent memory retained after SVD compressi
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-nalgebra = { version = "0.32", features = ["serde-serialize"] }
+nalgebra = { version = "0.33", features = ["serde-serialize"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

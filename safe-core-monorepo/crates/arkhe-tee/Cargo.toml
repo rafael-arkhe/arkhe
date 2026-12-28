@@ -15,16 +15,16 @@ publish = false
 # would need a cross C toolchain. `rustcrypto` is pure Rust, so the crate pins the
 # rustcrypto-only feature set. With `ring` unenabled, dcap-qvl's top-level
 # `verify::verify` resolves to the rustcrypto backend.
-dcap-qvl = { version = "0.6.3", default-features = false, optional = true, features = [
+dcap-qvl = { version = "0.7.1", default-features = false, optional = true, features = [
     "std",
     "rustcrypto",
     "default-x509",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
-thiserror = "1"
+thiserror = "2"
 blake3 = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 sha3 = "0.10"
 hex = "0.4"
 chrono = { version = "0.4", features = ["serde"], optional = true }

@@ -68,7 +68,7 @@ sha2 = "0.11"
 # Só para montar as fixtures: o core expõe o decodificador de base64, não o
 # codificador (`arkhe_verify::encoding::decode_base64`). Mesma nota do
 # `arkhe-verify`.
-base64 = "0.22"
+base64 = "0.23"
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 
 [lints]

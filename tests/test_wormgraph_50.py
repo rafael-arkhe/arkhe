@@ -20,6 +20,7 @@ from wormgraph_50 import (
     LiquidStateTensor,
     ManifoldState,
     MetaCompiler,
+    NeuromorphicMesh,
     OmniscientSolverV5,
     ParallelismStrategy,
     QuantumSurfaceCode,
@@ -345,3 +346,118 @@ def test_wormgraph_no_host_sync_in_forward_and_valid_buffers(monkeypatch, state)
         collect_host_metrics=True,
     )
     assert all(isinstance(v, np.ndarray) for v in out_host.embeddings.values())
+
+
+# --- GUARDRAIL #1: ESTADO NEUROMÓRFICO, MIXED-PRECISION E GRADIENTE STE ---
+def test_neuromorphic_mesh_handles_variable_batch_and_dtype():
+    cfg = WormGraphConfig(
+        dim=64,
+        num_heads=4,
+        num_layers=1,
+        neuromorphic_dt=1e-3,
+        neuromorphic_threshold=1.0,
+    )
+    mesh = NeuromorphicMesh(cfg)
+    src = Domain.CONSCIOUSNESS
+    tgt = Domain.ETHICS
+    key = f"{src.value}_{tgt.value}"
+
+    # B=2 seguido de B=4 em float32 não pode falhar por shape residual
+    out_b2 = mesh(torch.randn(2, cfg.dim), torch.randn(2, cfg.dim), src, tgt)
+    assert out_b2.shape == (2, cfg.dim)
+    assert out_b2.dtype == torch.float32
+    assert mesh.mem_states[key].shape == (2, cfg.dim)
+
+    out_b4 = mesh(torch.randn(4, cfg.dim), torch.randn(4, cfg.dim), src, tgt)
+    assert out_b4.shape == (4, cfg.dim)
+    assert out_b4.dtype == torch.float32
+    assert mesh.mem_states[key].shape == (4, cfg.dim)
+    assert mesh.syn_states[key].shape == (4, cfg.dim)
+
+    # Transição de dtype mantendo B=4 (float32 -> bfloat16) converte estados existentes
+    mesh_bf16 = mesh.to(torch.bfloat16)
+    src_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    tgt_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    out_bf16_same_b = mesh_bf16(src_bf16, tgt_bf16, src, tgt)
+    assert out_bf16_same_b.shape == (4, cfg.dim)
+    assert out_bf16_same_b.dtype == torch.bfloat16
+    assert mesh_bf16.mem_states[key].dtype == torch.bfloat16
+    assert mesh_bf16.syn_states[key].dtype == torch.bfloat16
+
+    # Mudança de device (incluindo tensor meta) realoca estados para o dispositivo da entrada
+    mesh_bf16.mem_states[key] = torch.empty(4, cfg.dim, device="meta", dtype=torch.bfloat16)
+    spike_cpu = mesh_bf16(src_bf16, tgt_bf16, src, tgt)
+    assert spike_cpu.device == torch.device("cpu")
+    assert spike_cpu.dtype == torch.bfloat16
+    assert mesh_bf16.mem_states[key].device == torch.device("cpu")
+    assert mesh_bf16.syn_states[key].device == torch.device("cpu")
+
+    # reset_states() limpa estados acumulados
+    mesh_bf16.reset_states()
+    assert mesh_bf16.mem_states == {}
+    assert mesh_bf16.syn_states == {}
+
+    # Execução em float16 com novo batch B=3
+    mesh_fp16 = mesh_bf16.to(torch.float16)
+    out_fp16 = mesh_fp16(
+        torch.randn(3, cfg.dim, dtype=torch.float16),
+        torch.randn(3, cfg.dim, dtype=torch.float16),
+        src,
+        tgt,
+    )
+    assert out_fp16.shape == (3, cfg.dim)
+    assert out_fp16.dtype == torch.float16
+    assert mesh_fp16.mem_states[key].shape == (3, cfg.dim)
+    assert mesh_fp16.mem_states[key].dtype == torch.float16
+    assert mesh_fp16.syn_states[key].dtype == torch.float16
+
+
+def test_liquid_attention_and_manifold_preserve_mixed_precision_dtype():
+    dim = 64
+    la = LiquidAttention(dim, num_heads=4, time_constant=0.5).to(torch.bfloat16)
+    x = torch.randn(2, 6, dim, dtype=torch.bfloat16)
+    attn_out = la(x, t=0.25)
+    assert attn_out.shape == (2, 6, dim)
+    assert attn_out.dtype == torch.bfloat16
+
+    hm = HyperdimensionalManifold(dim, dim, len(Domain)).to(torch.bfloat16)
+    base = torch.randn(2, dim, dtype=torch.bfloat16)
+    # Passa apenas um subconjunto de fibras para exercitar o ramo torch.zeros
+    fibers = {Domain.CONSCIOUSNESS.value: torch.randn(2, dim, dtype=torch.bfloat16)}
+    manifold_out = hm(base, fibers)
+    assert manifold_out.shape == (2, dim + len(Domain) * dim)
+    assert manifold_out.dtype == torch.bfloat16
+
+
+def test_spiking_wormhole_edge_ste_gradient():
+    dim = 32
+    se = SpikingWormholeEdge(dim, dt=1e-2, threshold=0.5)
+    x = torch.randn(2, dim, requires_grad=True)
+    mem = torch.zeros(2, dim)
+    syn = torch.zeros(2, dim)
+
+    spike, mem_out, syn_out = se(x, mem, syn)
+    assert spike.dtype == torch.float32
+    assert mem_out.dtype == torch.float32
+    assert syn_out.dtype == torch.float32
+
+    loss = spike.sum()
+    loss.backward()
+    assert se.weight.grad is not None
+    assert se.bias.grad is not None
+    assert se.weight.grad.abs().sum().item() > 0.0
+    assert se.bias.grad.abs().sum().item() > 0.0
+
+    # Preservação de dtype e gradiente em bfloat16
+    se_bf16 = SpikingWormholeEdge(dim, dt=1e-2, threshold=0.5).to(torch.bfloat16)
+    x_bf16 = torch.randn(2, dim, dtype=torch.bfloat16)
+    mem_bf16 = torch.zeros(2, dim, dtype=torch.bfloat16)
+    syn_bf16 = torch.zeros(2, dim, dtype=torch.bfloat16)
+    spike_bf16, mem_out_bf16, _ = se_bf16(x_bf16, mem_bf16, syn_bf16)
+    assert spike_bf16.dtype == torch.bfloat16
+    assert mem_out_bf16.dtype == torch.bfloat16
+    spike_bf16.sum().backward()
+    assert se_bf16.weight.grad is not None
+    assert se_bf16.bias.grad is not None
+    assert se_bf16.weight.grad.abs().sum().item() > 0.0
+    assert se_bf16.bias.grad.abs().sum().item() > 0.0

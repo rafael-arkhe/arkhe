@@ -334,6 +334,12 @@ where
         fallback
     }
 
+    /// Retorna quantas vezes [`crate::trajectory::TrajectoryStore::snapshot`] foi invocado
+    /// nesta sessão.
+    pub fn trajectory_snapshot_count(&self) -> usize {
+        self.trajectory.snapshot_count()
+    }
+
     /// Builds a [`SessionTrajectory`] from the recorded [`crate::session::SessionHistory`]
     /// messages, real timestamps, geometric validation notes, tool artifacts,
     /// confidence scores, and causal links.

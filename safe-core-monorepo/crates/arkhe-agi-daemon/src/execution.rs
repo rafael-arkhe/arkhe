@@ -10,7 +10,7 @@ use std::time::Duration;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder_with_timeout, is_loopback_host, validate_egress_host_with_loopback,
 };
 use arkhe_core::SafetyVerdict;
 use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
@@ -95,6 +95,22 @@ pub struct ExternalChainDispatch {
     pub evidence_record_hash_hex: String,
     /// Carimbo monotônico emitido pelo enclave TEE.
     pub evidence_timestamp: u64,
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo (OW-G1/OW-G3).
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"external-arkhe-chain"`).
+    pub allowed_interface: String,
+    /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
+    pub open_weight_bundle_hash: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
+    /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
+    pub tee_quote_digest: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
+    /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
+    pub microkernel_policy_verdict: String,
 }
 
 /// Adaptador de saída para encaminhamento de execuções governadas externas a `arkhe-chain`.
@@ -199,13 +215,8 @@ impl HttpArkheChainAdapter {
         let raw_endpoint = endpoint.into();
         let (validated_url, allow_loopback) = validate_chain_endpoint(&raw_endpoint)?;
 
-        let client = reqwest::Client::builder()
+        let client = hardened_http_client_builder_with_timeout(timeout, allow_loopback)
             .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-                allow_loopback,
-            )))
             .build()
             .map_err(|e| {
                 DaemonError::Execution(format!(
@@ -373,6 +384,26 @@ fn build_verified_execution_origin(
         &attested.model_id,
         verified_tee,
     ))
+}
+
+/// Exige origem de execução atestada por TEE de hardware ([`VerifiedTeeReceipt`])
+/// para encaminhamento governado externo (`ExecutionTarget::ExternalArkheChain`).
+///
+/// Delega a [`build_verified_execution_origin`] e rejeita fail-closed qualquer origem
+/// sem [`VerifiedTeeReceipt`] (incluindo [`TeePlatform::Simulated`]), eliminando a
+/// divergência estrutural entre `LocalAavm` e `ExternalArkheChain`.
+fn require_attested_external_origin(
+    attested: &CanonicalIntentEvidence,
+    receipt: &VerifiedReceipt,
+) -> Result<ModelExecutionOrigin, DaemonError> {
+    let origin = build_verified_execution_origin(attested, receipt)?;
+    if origin.tee_receipt().is_none() {
+        return Err(DaemonError::Execution(format!(
+            "FAIL_CLOSED: encaminhamento ExternalArkheChain rejeitado sem recibo TEE verificado (plataforma {:?})",
+            receipt.checkpoint.attestation.platform
+        )));
+    }
+    Ok(origin)
 }
 
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
@@ -802,6 +833,7 @@ impl ExecutionStage {
                 Ok(("arkhe-agent-vm".to_string(), outcomes))
             }
             ExecutionTarget::ExternalArkheChain => {
+                let _execution_origin = require_attested_external_origin(&attested, receipt)?;
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 for (idx, tool) in approved_tools.iter().enumerate() {
                     let expected_tool_hash = attestation
@@ -836,6 +868,14 @@ impl ExecutionStage {
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,
+                        model_id: attested.model_id.clone(),
+                        integrity_hash: attested.integrity_hash.clone(),
+                        allowed_interface: attested.allowed_interface.clone(),
+                        open_weight_bundle_hash: attested.open_weight_bundle_hash.clone(),
+                        tee_measurement_hex: attested.tee_measurement_hex.clone(),
+                        tee_quote_digest: attested.tee_quote_digest.clone(),
+                        zero_trust_policy: attested.zero_trust_policy.clone(),
+                        microkernel_policy_verdict: attested.microkernel_policy_verdict.clone(),
                     };
                     let outcome = self
                         .chain_adapter
@@ -931,6 +971,13 @@ mod tests {
             resource: "chain".to_string(),
         };
         let args_hash = compute_tool_arguments_hash(&tool);
+        let model_id = "bitllm-open-weight-v1".to_string();
+        let integrity_hash = "11".repeat(32);
+        let allowed_interface = ExecutionTarget::ExternalArkheChain
+            .canonical_interface()
+            .to_string();
+        let open_weight_bundle_hash =
+            compute_open_weight_bundle_hash(&model_id, &integrity_hash, &allowed_interface);
         ExternalChainDispatch {
             intent_id: "intent-1".to_string(),
             session_id: "sess-1".to_string(),
@@ -946,6 +993,14 @@ mod tests {
             evidence_record_index: 1,
             evidence_record_hash_hex: "dd".repeat(32),
             evidence_timestamp: 1_700_000_001,
+            model_id,
+            integrity_hash,
+            allowed_interface,
+            open_weight_bundle_hash,
+            tee_measurement_hex: "hsm-kms-enclave-meas-01".to_string(),
+            tee_quote_digest: "ee".repeat(32),
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+            microkernel_policy_verdict: "ALLOW".to_string(),
         }
     }
 
@@ -1184,5 +1239,121 @@ mod tests {
         assert_eq!(outcome.output, valid_body);
         assert_eq!(outcome.tool_name, "echo");
         let _ = h5.await;
+    }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"status":"proxied"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let adapter = HttpArkheChainAdapter::try_new(
+            "http://127.0.0.1:1/dispatch",
+            Duration::from_secs(2),
+            1024,
+        )
+        .expect("endpoint loopback válido");
+        let err = adapter
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err(
+                "HttpArkheChainAdapter deve ignorar HTTP_PROXY e falhar em conexão recusada",
+            );
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            matches!(err, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution, obtido: {err:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "HttpArkheChainAdapter não deve contatar o HTTP_PROXY de ambiente"
+        );
     }
 }

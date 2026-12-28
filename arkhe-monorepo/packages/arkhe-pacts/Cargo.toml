@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Digest do compromisso SHA-256 (mesmo digest base do BIP-322 to_spend/to_sign).
-sha2 = "0.10"
+sha2 = "0.11"
 # Sal aleatorio de 32 bytes do compromisso PACT (Gap-2). Versao ja usada
 # por arkhe-bitcoin, arkhe-hypergraph, arkhe-timechain, etc.
 rand = "0.8"

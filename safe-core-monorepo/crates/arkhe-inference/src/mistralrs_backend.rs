@@ -215,7 +215,12 @@ impl InferenceEngine for MistralRsEngine {
 
     async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
         // Guard clause OW-G2 (O(1)): bloqueia request.tools em modo consultivo antes do carregamento.
-        enforce_inference_request_agency(&self.open_weight_bundle, &request)?;
+        enforce_inference_request_agency(
+            Some(&self.open_weight_bundle),
+            self.capabilities.tools,
+            !request.tools.is_empty(),
+        )?;
+
         self.ensure_loaded().await?;
 
         let pipeline = self.pipeline.read().await;
@@ -237,7 +242,7 @@ impl InferenceEngine for MistralRsEngine {
         let request_body = mistralrs::Request {
             messages: mistral_messages,
             sampling,
-            tools: if request.tools.is_empty() {
+            tools: if !self.capabilities.tools || request.tools.is_empty() {
                 None
             } else {
                 Some(
@@ -289,7 +294,7 @@ impl InferenceEngine for MistralRsEngine {
                     .map(|u| TokenUsage::new(u.prompt_tokens as u32, u.completion_tokens as u32))
                     .unwrap_or_default();
 
-                let tool_calls = response
+                let tool_calls: Vec<crate::ToolCall> = response
                     .choices
                     .first()
                     .and_then(|c| c.message.tool_calls.as_ref())
@@ -304,6 +309,14 @@ impl InferenceEngine for MistralRsEngine {
                             .collect()
                     })
                     .unwrap_or_default();
+
+                if !tool_calls.is_empty() {
+                    enforce_inference_request_agency(
+                        Some(&self.open_weight_bundle),
+                        self.capabilities.tools,
+                        true,
+                    )?;
+                }
 
                 Ok(InferenceResponse {
                     content,
@@ -326,7 +339,12 @@ impl InferenceEngine for MistralRsEngine {
         request: InferenceRequest,
     ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
         // Guard clause OW-G2 (O(1)): bloqueia request.tools em modo consultivo antes do carregamento.
-        enforce_inference_request_agency(&self.open_weight_bundle, &request)?;
+        enforce_inference_request_agency(
+            Some(&self.open_weight_bundle),
+            self.capabilities.tools,
+            !request.tools.is_empty(),
+        )?;
+
         self.ensure_loaded().await?;
 
         let pipeline = self.pipeline.read().await;

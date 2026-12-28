@@ -22,6 +22,10 @@ path = "src/bin/arkhe-evidence-service.rs"
 name = "arkhe-witness-node"
 path = "src/bin/arkhe-witness-node.rs"
 
+[[bin]]
+name = "arkhe-witness"
+path = "src/bin/arkhe-witness.rs"
+
 [[test]]
 name = "isolated_witness_processes"
 path = "tests/isolated_witness_processes.rs"
@@ -64,9 +68,9 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
-dcap-qvl = { version = "0.6.3", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
-prost = "0.13"
-rcgen = "0.13"
+dcap-qvl = { version = "0.7.1", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
+prost = "0.14"
+rcgen = "0.14"
 scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

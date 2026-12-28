@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::egress::SafeEgressResolver;
+use crate::egress::{hardened_http_client_builder_with_timeout, SafeEgressResolver};
 use crate::tools::{
     BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs,
     BrowserSandboxConfig, ToolOutcome,
@@ -128,16 +128,12 @@ impl BrowserSandboxManager {
     /// Constrói um gerenciador ativo a partir de uma política [`BrowserSandboxConfig`] validada.
     pub fn new(config: BrowserSandboxConfig) -> Result<Self, String> {
         let validated = config.validated()?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_millis(validated.request_timeout_ms))
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-                validated.allow_loopback_for_tests,
-            )))
-            .build()
-            .map_err(|err| {
-                format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}")
-            })?;
+        let http = hardened_http_client_builder_with_timeout(
+            Duration::from_millis(validated.request_timeout_ms),
+            validated.allow_loopback_for_tests,
+        )
+        .build()
+        .map_err(|err| format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}"))?;
         Ok(Self {
             config: Some(validated),
             http: Some(http),
@@ -1075,9 +1071,7 @@ mod tests {
             }
         });
 
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::new()))
+        let client = crate::egress::hardened_http_client_builder(false)
             .build()
             .expect("cliente HTTP com SafeEgressResolver");
         let err = client
@@ -1095,5 +1089,149 @@ mod tests {
         );
 
         sentinel.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_egress_ignores_env_proxy_and_blocks_private_targets() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = "<html><title>Proxied</title></html>";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        // 1. Alvo loopback recusado (porta 1) não pode ser roteado ao HTTP_PROXY sentinela.
+        let loopback_cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            max_concurrent_sessions: 2,
+            session_ttl_ms: 5_000,
+            max_response_bytes: crate::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: 2_000,
+            allow_loopback_for_tests: false,
+        }
+        .with_allow_loopback_for_tests(true)
+        .expect("config válida");
+        let loopback_manager =
+            BrowserSandboxManager::new(loopback_cfg).expect("gerenciador válido");
+        let refused = loopback_manager
+            .navigate(BrowserNavigateArgs {
+                session_id: "sess-proxy-refused".to_string(),
+                url: "http://127.0.0.1:1/secret".to_string(),
+            })
+            .await;
+
+        // 2. Modo estrito bloqueia destino privado/metadata sem tocar no proxy.
+        let strict_cfg = BrowserSandboxConfig {
+            allowed_domains: vec!["example.invalid".to_string()],
+            max_concurrent_sessions: 2,
+            session_ttl_ms: 5_000,
+            max_response_bytes: crate::tools::DEFAULT_BROWSER_MAX_RESPONSE_BYTES,
+            request_timeout_ms: 2_000,
+            allow_loopback_for_tests: false,
+        };
+        let strict_manager = BrowserSandboxManager::new(strict_cfg).expect("gerenciador estrito");
+        let blocked_private = strict_manager
+            .navigate(BrowserNavigateArgs {
+                session_id: "sess-proxy-private".to_string(),
+                url: "https://169.254.169.254/latest/meta-data".to_string(),
+            })
+            .await;
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            !refused.ran(),
+            "BrowserSandboxManager deve ignorar HTTP_PROXY e falhar em conexão recusada"
+        );
+        assert!(
+            !blocked_private.ran(),
+            "BrowserSandboxManager deve bloquear alvo privado/metadata em modo estrito"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "BrowserSandboxManager não deve contatar o HTTP_PROXY de ambiente"
+        );
     }
 }

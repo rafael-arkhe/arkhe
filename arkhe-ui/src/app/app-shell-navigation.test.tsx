@@ -1910,5 +1910,172 @@ describe('USF P7 · Unified Studio (?mode=usf-studio) integration & fail-closed 
       () => desktop.container.querySelector('[data-testid="usf-studio-view"]') !== null,
     );
     expect(desktop.container.querySelector('[data-testid="usf-studio-view"]')).not.toBeNull();
+    expect(
+      desktop.container
+        .querySelector('[data-testid="usf-epistemic-tau-badge"]')
+        ?.getAttribute('data-epistemic-tau'),
+    ).toBe('INDETERMINATE');
+  });
+
+  it('connects cockpit epistemic tau, surfaces URL helpers, elements custom tag, public exports, and P7 audit export', async () => {
+    const publicApi = await import('../index');
+    expect(publicApi.USF_STUDIO_CONTRACT_VERSION).toBe('usf-p7-contract/v1');
+    expect(publicApi.USF_AUDIT_BUNDLE_SCHEMA).toBe('USF-P7-AUDIT-BUNDLE-v1');
+    expect(publicApi.USF_AUTHORITY_BANNER.freezeGateStatus).toBe('NOT_AUTHORIZED');
+    expect(publicApi.USF_AUTHORITY_BANNER.policyAuthorityId).toBe('USF-FND-003');
+    expect(publicApi.buildUsfStudioUrl('/studio', 'ipc-rpc')).toBe(
+      '/studio?mode=usf-studio&usfView=ipc-rpc',
+    );
+    expect(publicApi.isUsfStudioSearch('?mode=usf-studio')).toBe(true);
+    expect(publicApi.isUsfStudioSearch('?mode=ovb')).toBe(false);
+
+    // Contrato fail-closed de envelope RPC (1 MiB / 768 KiB)
+    const invalidRpc = publicApi.validateUsfRpcEnvelopeContract({ protocol: 'USF-RPC/1' });
+    expect(invalidRpc.accepted).toBe(false);
+    expect(invalidRpc.code).toBe('RPC_INVALID_MESSAGE');
+
+    // Contrato fail-closed do registro epistêmico τ (nunca promove para VERIFICADO)
+    const tauRecord = publicApi.createUsfStudioEpistemicRecord({
+      freezeGateStatus: 'NOT_AUTHORIZED',
+      policyAuthorityId: 'USF-FND-003',
+      activeView: 'workspace',
+      quarantinedCount: 0,
+    });
+    expect(tauRecord.state).toBe('HOLD');
+    expect(tauRecord.canonicalTau).toBe('HIPÓTESE');
+    expect(tauRecord.provenance.cryptographicallyVerified).toBe(false);
+
+    // Custom Element <arkhe-usf-authority-banner>
+    publicApi.registerArkheElements();
+    const bannerEl = document.createElement('arkhe-usf-authority-banner');
+    document.body.appendChild(bannerEl);
+    expect(bannerEl.shadowRoot?.textContent).toContain('Sem autoridade de segurança');
+    expect(bannerEl.shadowRoot?.textContent).toContain('USF-FND-003');
+    expect(bannerEl.shadowRoot?.textContent).toContain('Freeze Gate: NOT_AUTHORIZED');
+    bannerEl.remove();
+
+    // Atalho de navegação entre USF P7 Studio e verificador OVB no App
+    window.history.replaceState(null, '', '/?mode=usf-studio');
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await waitForCondition(
+      () => container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+    expect(container.querySelector('[data-testid="btn-usf-export-audit"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="usf-contract-docs-link"]')?.getAttribute('href'),
+    ).toContain('governance/usf-p7-contract.v1.json');
+    click(container.querySelector('[data-testid="btn-usf-goto-ovb"]') as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="nav-tab-ovb"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
+  it('lifts ?usfView= URL state in App and DesktopApp, cleans usfView on leaving usf-studio, and syncs on popstate', async () => {
+    // 1. Web App: inicializa com ?mode=usf-studio&usfView=ipc-rpc
+    window.history.replaceState(null, '', '/?ref=audit&mode=usf-studio&usfView=ipc-rpc');
+    const web = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => web.container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+    expect(
+      web.container.querySelector('[data-testid="usf-nav-ipc-rpc"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Troca de visão pelo rail atualiza ?usfView= na URL preservando parâmetros existentes
+    click(web.container.querySelector('[data-testid="usf-nav-conformance"]') as HTMLElement);
+    expect(
+      web.container
+        .querySelector('[data-testid="usf-nav-conformance"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+    expect(window.location.search).toBe('?ref=audit&mode=usf-studio&usfView=conformance');
+
+    // Voltar para workspace normaliza removendo ?usfView=
+    click(web.container.querySelector('[data-testid="usf-nav-workspace"]') as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit&mode=usf-studio');
+
+    // popstate atualiza visão controlada dentro de usf-studio
+    await act(async () => {
+      window.history.replaceState(null, '', '/?ref=audit&mode=usf-studio&usfView=xcf-review');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(
+      web.container
+        .querySelector('[data-testid="usf-nav-xcf-review"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Trocar para gguf limpa automaticamente usfView da URL
+    click(web.container.querySelector('[data-testid="nav-tab-gguf"]') as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit&mode=gguf');
+
+    // Voltar para usf-studio reinicia em workspace (sem vazar usfView anterior)
+    click(web.container.querySelector('[data-testid="nav-tab-usf-studio"]') as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit&mode=usf-studio');
+    expect(
+      web.container
+        .querySelector('[data-testid="usf-nav-workspace"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Trocar para ovb limpa mode e usfView
+    click(web.container.querySelector('[data-testid="usf-nav-ipc-rpc"]') as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit&mode=usf-studio&usfView=ipc-rpc');
+    click(web.container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
+    expect(window.location.search).toBe('?ref=audit');
+
+    cleanupAll();
+
+    // 2. DesktopApp: lê ?mode=usf-studio&usfView=trust-identity e limpa usfView ao sair
+    window.history.replaceState(null, '', '/?mode=usf-studio&usfView=trust-identity');
+    const desktop = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => desktop.container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+    expect(
+      desktop.container
+        .querySelector('[data-testid="usf-nav-trust-identity"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Navegar no rail do DesktopApp sincroniza ?usfView=
+    click(desktop.container.querySelector('[data-testid="usf-nav-artifacts-worm"]') as HTMLElement);
+    expect(window.location.search).toBe('?mode=usf-studio&usfView=artifacts-worm');
+
+    // Sair de usf-studio para ovb no DesktopApp limpa usfView automaticamente
+    click(desktop.container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
+    expect(window.location.search).toBe('');
   });
 });
