@@ -9,6 +9,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+const TXID_DOMAIN_SEPARATOR: &[u8] = b"arkhe-timechain:utxo-tx:v1";
+
 /// Failure modes of a flux-tube mint or spend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UtxoError {
@@ -126,7 +128,6 @@ impl Utxo {
         !self.spent
     }
 }
-
 /// The canonical flux-tube UTXO ledger.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FluxLedger {
@@ -201,6 +202,9 @@ impl FluxLedger {
             if !u.is_spendable() {
                 return Err(UtxoError::AlreadySpent);
             }
+            if u.amount.is_zero() || u.flux.is_zero() {
+                return Err(UtxoError::ZeroOutput);
+            }
             in_total = in_total
                 .checked_add(u.amount)
                 .ok_or(UtxoError::ArithmeticOverflow)?;
@@ -229,8 +233,10 @@ impl FluxLedger {
 
         // Build a complete, domain-separated canonical preimage without truncating
         // `out_index` or `height`.
-        let mut preimage = Vec::new();
-        preimage.extend_from_slice(b"arkhe-timechain:utxo-tx:v1");
+        let mut preimage = Vec::with_capacity(
+            TXID_DOMAIN_SEPARATOR.len() + 56 + inputs.len() * 36 + outputs.len() * 32,
+        );
+        preimage.extend_from_slice(TXID_DOMAIN_SEPARATOR);
         preimage.extend_from_slice(&height.to_le_bytes());
         preimage.extend_from_slice(&in_total.to_le_bytes());
         preimage.extend_from_slice(&in_flux.to_le_bytes());
