@@ -88,6 +88,90 @@ FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
 DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
 )
+REPO_ENTRY_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"repository", "default_branch", "windows", "classified_runs"}
+)
+WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "window_days",
+        "window_start",
+        "window_end",
+        "deployment_frequency",
+        "lead_time",
+        "change_failure_rate",
+        "mttr",
+    }
+)
+DF_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "releases_count",
+        "green_main_merges_count",
+        "deployments_count",
+        "deployments_per_day",
+    }
+)
+LEAD_TIME_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"sample_size", "median_minutes", "p95_minutes", "max_minutes"}
+)
+CFR_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "total_runs",
+        "success_runs",
+        "code_regression_runs",
+        "infra_failure_runs",
+        "cancelled_runs",
+        "other_runs",
+        "effective_runs",
+        "rate",
+        "raw_failure_rate",
+    }
+)
+MTTR_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "incidents_count",
+        "recovered_incidents_count",
+        "unrecovered_incidents_count",
+        "unrecovered_workflows",
+        "median_minutes",
+        "p95_minutes",
+        "mean_minutes",
+    }
+)
+CLASSIFIED_RUN_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "run_id",
+        "name",
+        "head_branch",
+        "head_sha",
+        "conclusion",
+        "classification",
+        "duration_seconds",
+        "executed_steps_count",
+        "total_steps_count",
+    }
+)
+SUMMARY_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories_count", "windows"})
+SUMMARY_WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "deployments_count",
+        "releases_count",
+        "green_main_merges_count",
+        "code_regression_runs",
+        "infra_failure_runs",
+        "effective_runs",
+        "aggregate_cfr_rate",
+    }
+)
+
+
+def _is_strict_int(v: Any) -> bool:
+    """Retorna True apenas para inteiros estritos (exclui `bool`)."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_finite_number(v: Any) -> bool:
+    """Retorna True apenas para números finitos (exclui `bool`, `NaN` e `Inf`)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _validate_closed_keys(
