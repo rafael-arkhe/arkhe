@@ -1563,3 +1563,223 @@ def test_cli_validate_report_flag_fails_closed_on_bool_nan_and_extra_keys(tmp_pa
     assert dora_metrics.validate_dora_report_schema(in_mem_inf), (
         "validate_dora_report_schema deve rejeitar float('inf') em memória"
     )
+
+
+def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path) -> None:
+    """Consumidor CLI garante auditoria fail-closed de paridade de pins DORA nos 4 satélites.
+
+    Contrato:
+    - O manifesto canônico `tools/scripts/guardrail-hub-manifest.json` declara
+      `min_supported_dora_hub_sha == "aa95bcbe907f760b990cd5e2db96addb2f72449b"`.
+    - Os 4 satélites alinhados ao corte mínimo passam (`returncode == 0`) e expõem
+      `dora_pins_by_repo` (`dict[str, str]`, O(R)) no relatório JSON.
+    - Falha fechada (`returncode != 0`) se qualquer satélite:
+      1) apontar para SHA anterior ao corte (`da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49`),
+         mesmo com `--max-lag-commits 100` (categoria `dora-below-min-sha`);
+      2) usar tag mutável (`@main`, categoria `non-sha-pin`);
+      3) divergir entre `uses@SHA` e `hub_ref` (categoria `hub-ref-mismatch`);
+      4) estiver ausente (workflow `.github/workflows/dora-metrics.yml` faltando).
+    """
+    drift_script = REPO_ROOT / "tools" / "scripts" / "check_guardrail_hub_drift.py"
+    canonical_manifest_path = REPO_ROOT / "tools" / "scripts" / "guardrail-hub-manifest.json"
+    canonical_manifest = json.loads(canonical_manifest_path.read_text(encoding="utf-8"))
+
+    expected_min_sha = "aa95bcbe907f760b990cd5e2db96addb2f72449b"
+    stale_dora_sha = "da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49"
+
+    assert canonical_manifest.get("min_supported_dora_hub_sha") == expected_min_sha, (
+        f"Manifesto canônico deve declarar min_supported_dora_hub_sha igual a {expected_min_sha!r}."
+    )
+
+    dora_specs = [
+        wf
+        for wf in canonical_manifest.get("workflows", [])
+        if wf.get("workflow_path") == ".github/workflows/dora-metrics.yml"
+    ]
+    assert len(dora_specs) == 1, "Manifesto canônico deve registrar dora-metrics.yml."
+
+    dora_hub_paths = [str(p) for p in dora_specs[0].get("hub_paths", []) if str(p).strip()]
+    aligned_dora_sha = (
+        subprocess.run(
+            ["git", "log", "-n", "1", "--format=%H", "HEAD", "--", *dora_hub_paths],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        or expected_min_sha
+    )
+
+    satellites = (
+        "rafael-arkhe/arkhe-chain",
+        "rafael-arkhe/arkhe-os",
+        "rafael-arkhe/quadratic-agi",
+        "rafael-arkhe/rbb-arkhe",
+    )
+
+    test_manifest_path = tmp_path / "dora-only-manifest.json"
+    test_manifest_path.write_text(
+        json.dumps(
+            {
+                "hub_repo": "rafael-arkhe/arkhe",
+                "max_lag_commits": 0,
+                "min_supported_dora_hub_sha": canonical_manifest["min_supported_dora_hub_sha"],
+                "workflows": dora_specs,
+                "repositories": [{"repo": repo, "branch": "main"} for repo in satellites],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _render_dora_workflow(repo_full: str, uses_ref: str, hub_ref: str) -> str:
+        short = repo_full.split("/")[-1]
+        return (
+            "name: DORA Metrics\n"
+            "on:\n"
+            "  workflow_dispatch:\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  dora-metrics:\n"
+            f"    name: Collect DORA Metrics ({short})\n"
+            f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml@{uses_ref} # main\n"
+            "    with:\n"
+            f"      repositories: {repo_full}\n"
+            f"      hub_ref: {hub_ref}\n"
+        )
+
+    def _run_audit(
+        ws_dir: Path,
+        report_path: Path,
+        *,
+        max_lag_commits: int = 0,
+        manifest_path: Path = test_manifest_path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(drift_script),
+                "--repo-root",
+                str(REPO_ROOT),
+                "--workspace-root",
+                str(ws_dir),
+                "--manifest",
+                str(manifest_path),
+                "--source",
+                "local",
+                "--max-lag-commits",
+                str(max_lag_commits),
+                "--report-out",
+                str(report_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        report = (
+            json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+        )
+        return proc, report
+
+    def _write_all_aligned(ws_dir: Path) -> None:
+        for repo_full in satellites:
+            short = repo_full.split("/")[-1]
+            wf_file = ws_dir / short / ".github" / "workflows" / "dora-metrics.yml"
+            wf_file.parent.mkdir(parents=True, exist_ok=True)
+            wf_file.write_text(
+                _render_dora_workflow(repo_full, aligned_dora_sha, aligned_dora_sha),
+                encoding="utf-8",
+            )
+
+    # 1) Todos os 4 satélites alinhados ao SHA atual do hub (>= corte mínimo) -> sucesso determinístico
+    ws_ok = tmp_path / "ws_ok"
+    _write_all_aligned(ws_ok)
+    proc_ok, report_ok = _run_audit(ws_ok, tmp_path / "report_ok.json")
+    assert proc_ok.returncode == 0, f"Auditoria deveria passar: {proc_ok.stdout}\n{proc_ok.stderr}"
+    assert report_ok.get("min_supported_dora_hub_sha") == expected_min_sha
+    assert report_ok.get("dora_pins_by_repo") == {repo: aligned_dora_sha for repo in satellites}
+
+    # 2) Satélite com SHA obsoleto (da5bb1e3...) falha mesmo com --max-lag-commits 100
+    ws_stale = tmp_path / "ws_stale"
+    _write_all_aligned(ws_stale)
+    (ws_stale / "arkhe-chain" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/arkhe-chain", stale_dora_sha, stale_dora_sha),
+        encoding="utf-8",
+    )
+    proc_stale, report_stale = _run_audit(
+        ws_stale,
+        tmp_path / "report_stale.json",
+        max_lag_commits=100,
+    )
+    assert proc_stale.returncode != 0, (
+        "Satélite com SHA anterior a min_supported_dora_hub_sha deve falhar fechado "
+        "mesmo com --max-lag-commits 100."
+    )
+    assert any(
+        f["repo"] == "rafael-arkhe/arkhe-chain" and f["category"] == "dora-below-min-sha"
+        for f in report_stale.get("findings", [])
+    ), f"Esperado finding dora-below-min-sha, obtido: {report_stale.get('findings')}"
+
+    # 3) Satélite com tag mutável (@main) -> falha fechada (non-sha-pin)
+    ws_mutable = tmp_path / "ws_mutable"
+    _write_all_aligned(ws_mutable)
+    (ws_mutable / "arkhe-os" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/arkhe-os", "main", "main"),
+        encoding="utf-8",
+    )
+    proc_mut, report_mut = _run_audit(ws_mutable, tmp_path / "report_mutable.json")
+    assert proc_mut.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/arkhe-os" and f["category"] == "non-sha-pin"
+        for f in report_mut.get("findings", [])
+    )
+
+    # 4) Satélite com divergência entre uses@SHA e hub_ref -> falha fechada (hub-ref-mismatch)
+    ws_mismatch = tmp_path / "ws_mismatch"
+    _write_all_aligned(ws_mismatch)
+    (ws_mismatch / "quadratic-agi" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/quadratic-agi", aligned_dora_sha, stale_dora_sha),
+        encoding="utf-8",
+    )
+    proc_mis, report_mis = _run_audit(ws_mismatch, tmp_path / "report_mismatch.json")
+    assert proc_mis.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/quadratic-agi" and f["category"] == "hub-ref-mismatch"
+        for f in report_mis.get("findings", [])
+    )
+
+    # 5) Satélite ausente (workflow removido) -> falha fechada (fetch-error)
+    ws_missing = tmp_path / "ws_missing"
+    _write_all_aligned(ws_missing)
+    (ws_missing / "rbb-arkhe" / ".github" / "workflows" / "dora-metrics.yml").unlink()
+    proc_miss, report_miss = _run_audit(ws_missing, tmp_path / "report_missing.json")
+    assert proc_miss.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/rbb-arkhe" and f["category"] == "fetch-error"
+        for f in report_miss.get("findings", [])
+    )
+
+    # 6) Manifesto com min_supported_dora_hub_sha inválido -> falha fechada (exit != 0)
+    bad_manifest_path = tmp_path / "bad-manifest.json"
+    bad_manifest_path.write_text(
+        json.dumps(
+            {
+                "hub_repo": "rafael-arkhe/arkhe",
+                "max_lag_commits": 0,
+                "min_supported_dora_hub_sha": "main",
+                "workflows": dora_specs,
+                "repositories": [{"repo": repo, "branch": "main"} for repo in satellites],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    proc_bad, _ = _run_audit(
+        ws_ok,
+        tmp_path / "report_bad_manifest.json",
+        manifest_path=bad_manifest_path,
+    )
+    assert proc_bad.returncode != 0

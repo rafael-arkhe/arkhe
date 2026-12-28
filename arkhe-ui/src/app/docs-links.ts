@@ -14,6 +14,7 @@ export const DOCS_URLS = {
   index: `${ARKHE_REPO_URL}/blob/main/docs/INDEX.md`,
   troubleshooting: `${ARKHE_REPO_URL}/blob/main/docs/TROUBLESHOOTING.md`,
   ovbSpec: `${ARKHE_REPO_URL}/blob/main/docs/specs/ovb-spec.md`,
+  usfStudioContract: `${ARKHE_REPO_URL}/blob/main/governance/usf-p7-contract.v1.json`,
 } as const;
 
 export const ERROR_CATEGORY_DOCS_URLS: Readonly<Record<ErrorCategory, string>> = {
