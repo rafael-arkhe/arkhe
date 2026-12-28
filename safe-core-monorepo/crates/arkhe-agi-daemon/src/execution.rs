@@ -200,6 +200,7 @@ impl HttpArkheChainAdapter {
         let (validated_url, allow_loopback) = validate_chain_endpoint(&raw_endpoint)?;
 
         let client = reqwest::Client::builder()
+            .no_proxy()
             .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())

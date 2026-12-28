@@ -233,11 +233,12 @@ impl Default for OrcidClient {
     }
 }
 
-/// Builds the hardened `reqwest::Client`: redirects disabled, fail-closed
-/// [`SafeEgressResolver`] attached, and explicit connect/request timeouts
-/// (no fallback to `Client::new()`).
+/// Builds the hardened `reqwest::Client`: environment proxies disabled, redirects
+/// disabled, fail-closed [`SafeEgressResolver`] attached, and explicit
+/// connect/request timeouts (no fallback to `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, OrcidError> {
     reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
             allow_loopback,

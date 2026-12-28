@@ -262,11 +262,12 @@ impl Default for RekorClient {
     }
 }
 
-/// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos,
-/// com resolvedor DNS fail-closed [`SafeEgressResolver`] e timeouts explícitos
-/// de conexão e requisição (sem fallback para `Client::new()`).
+/// Constrói o `reqwest::Client` endurecido: sem proxy herdado de ambiente, sem
+/// redirecionamentos automáticos, com resolvedor DNS fail-closed [`SafeEgressResolver`]
+/// e timeouts explícitos de conexão e requisição (sem fallback para `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, RekorError> {
     reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
             allow_loopback,

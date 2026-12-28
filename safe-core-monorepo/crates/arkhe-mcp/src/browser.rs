@@ -129,6 +129,7 @@ impl BrowserSandboxManager {
     pub fn new(config: BrowserSandboxConfig) -> Result<Self, String> {
         let validated = config.validated()?;
         let http = reqwest::Client::builder()
+            .no_proxy()
             .timeout(Duration::from_millis(validated.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
@@ -1076,6 +1077,7 @@ mod tests {
         });
 
         let client = reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(SafeEgressResolver::new()))
             .build()
