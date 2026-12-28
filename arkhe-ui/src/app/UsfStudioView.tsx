@@ -47,6 +47,8 @@ import {
 import { cn } from '../lib/cn';
 import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
+import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
+import { isUsfAgiViewId } from './usf-agi-model';
 import { EmptyTableRow, useClipboardFeedback } from './usf-studio-feedback';
 import {
   attemptTemporaryCleanup,
@@ -93,6 +95,7 @@ import {
   USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
+  type UsfAtomicPublishFormField,
   type UsfConformanceTest,
   type UsfFhsCategory,
   type UsfFilterCriteria,
@@ -103,10 +106,12 @@ import {
   type UsfNegBucket,
   type UsfNormativeGateId,
   type UsfProfileId,
+  type UsfProjectionFormField,
   type UsfProjectionModality,
   type UsfProjectionRecord,
   type UsfPublishSimulationMode,
   type UsfQuarantineRecord,
+  type UsfReconcileFormField,
   type UsfReconciliationOutcome,
   type UsfRpcEnvelopePresetId,
   type UsfRpcValidationCase,
@@ -116,10 +121,11 @@ import {
   type UsfWormRecord,
   type UsfXcfFinding,
   type UsfXcfSeverity,
+  validateUsfAtomicPublishForm,
+  validateUsfProjectionForm,
+  validateUsfReconcileForm,
   validateUsfRpcEnvelopeContract,
 } from './usf-studio-model';
-import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
-import { isUsfAgiViewId } from './usf-agi-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 import type { VerifierMode } from './verifier-mode';
 
@@ -275,6 +281,18 @@ export function UsfStudioView({
 
   const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
   const [modal, setModal] = useState<ActiveModalState>(null);
+  const [projFormError, setProjFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfProjectionFormField, string>>>;
+  } | null>(null);
+  const [pubFormError, setPubFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfAtomicPublishFormField, string>>>;
+  } | null>(null);
+  const [reconcileFormError, setReconcileFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfReconcileFormField, string>>>;
+  } | null>(null);
 
   useEffect(() => {
     registerArkheElements();
@@ -329,7 +347,6 @@ export function UsfStudioView({
   const [projSource, setProjSource] = useState('art-seccomp-prof');
   const [projLimits, setProjLimits] = useState('RO · 256 MiB · TTL 30m');
   const [projPolicy, setProjPolicy] = useState('pol-dec-4031');
-  const [projFormError, setProjFormError] = useState<string | null>(null);
   const [blindMountAlert, setBlindMountAlert] = useState(false);
   const [fhsFilter, setFhsFilter] = useState<'ALL' | UsfFhsCategory>('ALL');
   const [leases, setLeases] =
@@ -355,11 +372,9 @@ export function UsfStudioView({
   const [pubResultBadge, setPubResultBadge] = useState<'PUBLISHED' | 'REJECTED' | 'UNKNOWN' | null>(
     null,
   );
-  const [pubFormError, setPubFormError] = useState<string | null>(null);
   const [reconcileOutcome, setReconcileOutcome] =
     useState<UsfReconciliationOutcome>('EFFECT_CONFIRMED');
   const [reconcileProof, setReconcileProof] = useState('rcpt:sha256:9912c0a1...44f0');
-  const [reconcileFormError, setReconcileFormError] = useState<string | null>(null);
 
   // Tela 6: Executor de Conformidade
   const [confTab, setConfTab] = useState<'fs' | 'neg' | 'profiles'>('fs');
@@ -722,17 +737,21 @@ export function UsfStudioView({
   const handleRequestProjection = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
-      const executionId = projExec.trim();
-      const sourceObject = projSource.trim();
-      const limits = projLimits.trim();
-      const policyDecision = projPolicy.trim();
-      if (!executionId || !sourceObject || !limits || !policyDecision) {
-        const message =
-          'Preencha execução destino, objeto de origem, limites/TTL e decisão de política antes de submeter.';
-        setProjFormError(message);
-        announce(`Submissão bloqueada: ${message}`, 'assertive');
+      const validation = validateUsfProjectionForm({
+        executionId: projExec,
+        sourceObject: projSource,
+        limits: projLimits,
+        policyDecision: projPolicy,
+      });
+      if (!validation.ok) {
+        setProjFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(`Submissão bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
+
       setProjFormError(null);
       const nextSeq = projSeq + 1;
       setProjSeq(nextSeq);
@@ -740,10 +759,10 @@ export function UsfStudioView({
       const newRecord: UsfProjectionRecord = {
         id,
         modality: projModality,
-        sourceObject,
-        executionId,
-        limits,
-        policyDecision,
+        sourceObject: validation.values.sourceObject,
+        executionId: validation.values.executionId,
+        limits: validation.values.limits,
+        policyDecision: validation.values.policyDecision,
         state: 'ACTIVE',
       };
       setProjections((prev) => [newRecord, ...prev]);
@@ -805,17 +824,21 @@ export function UsfStudioView({
   const handleAtomicPublishSubmit = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
-      const name = pubName.trim();
-      const digest = pubDigest.trim();
-      if (!name || !digest || !/^sha256:\S+/.test(digest)) {
-        const message = !name
-          ? 'Informe o nome do artefato antes de executar a publicação atômica.'
-          : 'Informe um digest SHA-256 válido no formato sha256:<valor> antes de publicar.';
-        setPubFormError(message);
-        announce(`Publicação bloqueada: ${message}`, 'assertive');
+      const validation = validateUsfAtomicPublishForm({
+        name: pubName,
+        digest: pubDigest,
+      });
+      if (!validation.ok) {
+        setPubFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(`Publicação bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
+
       setPubFormError(null);
+      const { name, digest } = validation.values;
 
       if (pubMode === 'SUCCESS') {
         const created: UsfArtifactRecord = {
@@ -887,14 +910,20 @@ export function UsfStudioView({
   const handleReconcileSubmit = useCallback(
     (event: FormEvent, record: UsfQuarantineRecord) => {
       event.preventDefault();
-      const proof = reconcileProof.trim();
-      if (!proof || proof === 'rcpt:none') {
-        const message = 'Informe o digest do recibo de prova antes de registrar a reconciliação.';
-        setReconcileFormError(message);
-        announce(`Reconciliação bloqueada: ${message}`, 'assertive');
+      const validation = validateUsfReconcileForm({
+        proofDigest: reconcileProof,
+      });
+      if (!validation.ok) {
+        setReconcileFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(`Reconciliação bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
+
       setReconcileFormError(null);
+      const proof = validation.values.proofDigest;
       setQuarantineRecords((prev) =>
         prev.map((item) => (item.id === record.id ? { ...item, state: reconcileOutcome } : item)),
       );
@@ -1061,6 +1090,7 @@ export function UsfStudioView({
               : 'usf-banner usf-banner--err'
           }
           role={clipboardFeedback.role}
+          aria-live={clipboardFeedback.kind === 'ok' ? 'polite' : 'assertive'}
           data-testid="usf-clipboard-feedback"
         >
           <span>{clipboardFeedback.message}</span>
@@ -1442,6 +1472,25 @@ export function UsfStudioView({
                     data-testid="usf-lab-search"
                   />
                 </label>
+                <div className="usf-actions">
+                  <span className="usf-mono-caption" data-testid="usf-workspace-filter-count">
+                    Exibindo {filteredLabs.length} de {USF_LABS_CATALOG.length} laboratórios
+                  </span>
+                  {(familyFilter !== 'ALL' || labSearch.trim().length > 0) && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="btn-usf-workspace-clear-filters"
+                      onClick={() => {
+                        setFamilyFilter('ALL');
+                        setLabSearch('');
+                      }}
+                    >
+                      Limpar filtros
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div className="usf-split">
@@ -1831,7 +1880,10 @@ export function UsfStudioView({
                     variant="primary"
                     size="sm"
                     data-testid="btn-usf-request-projection"
-                    onClick={() => setModal({ kind: 'request-projection' })}
+                    onClick={() => {
+                      setProjFormError(null);
+                      setModal({ kind: 'request-projection' });
+                    }}
                   >
                     Solicitar projeção
                   </Button>
@@ -2269,6 +2321,7 @@ export function UsfStudioView({
                     data-testid="btn-usf-atomic-publish"
                     onClick={() => {
                       setPubResultBadge(null);
+                      setPubFormError(null);
                       setModal({ kind: 'atomic-publish' });
                     }}
                   >
@@ -2435,9 +2488,10 @@ export function UsfStudioView({
                                   variant="primary"
                                   size="sm"
                                   data-testid={`btn-reconcile-${rec.id}`}
-                                  onClick={() =>
-                                    setModal({ kind: 'reconcile-record', record: rec })
-                                  }
+                                  onClick={() => {
+                                    setReconcileFormError(null);
+                                    setModal({ kind: 'reconcile-record', record: rec });
+                                  }}
                                 >
                                   Reconciliar
                                 </Button>
@@ -3879,6 +3933,15 @@ export function UsfStudioView({
         }}
       >
         <form onSubmit={handleRequestProjection} noValidate className="usf-stack">
+          {projFormError && (
+            <div
+              className="usf-banner usf-banner--err"
+              role="alert"
+              data-testid="usf-proj-form-error"
+            >
+              <span>{projFormError.summary}</span>
+            </div>
+          )}
           <label className="app-form__field">
             <span className="app-form__label">Modalidade</span>
             <select
@@ -3896,66 +3959,73 @@ export function UsfStudioView({
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.executionId)}
               data-testid="usf-proj-exec-input"
-              aria-invalid={projFormError !== null && projExec.trim().length === 0}
               value={projExec}
               onChange={(e) => {
                 setProjExec(e.target.value);
                 setProjFormError(null);
               }}
             />
+            {projFormError?.fields.executionId && (
+              <span className="app-form__error">{projFormError.fields.executionId}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Objeto de origem</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.sourceObject)}
               data-testid="usf-proj-source-input"
-              aria-invalid={projFormError !== null && projSource.trim().length === 0}
               value={projSource}
               onChange={(e) => {
                 setProjSource(e.target.value);
                 setProjFormError(null);
               }}
             />
+            {projFormError?.fields.sourceObject && (
+              <span className="app-form__error">{projFormError.fields.sourceObject}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Limites e TTL</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.limits)}
               data-testid="usf-proj-limits-input"
-              aria-invalid={projFormError !== null && projLimits.trim().length === 0}
               value={projLimits}
               onChange={(e) => {
                 setProjLimits(e.target.value);
                 setProjFormError(null);
               }}
             />
+            {projFormError?.fields.limits && (
+              <span className="app-form__error">{projFormError.fields.limits}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Decisão de política</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.policyDecision)}
               data-testid="usf-proj-policy-input"
-              aria-invalid={projFormError !== null && projPolicy.trim().length === 0}
               value={projPolicy}
               onChange={(e) => {
                 setProjPolicy(e.target.value);
                 setProjFormError(null);
               }}
             />
+            {projFormError?.fields.policyDecision && (
+              <span className="app-form__error">{projFormError.fields.policyDecision}</span>
+            )}
           </label>
-          {projFormError && (
-            <div
-              className="usf-banner usf-banner--err"
-              role="alert"
-              data-testid="usf-proj-form-error"
-            >
-              {projFormError}
-            </div>
-          )}
           <div className="usf-actions">
             <Button
               type="button"
@@ -4022,33 +4092,50 @@ export function UsfStudioView({
         }}
       >
         <form onSubmit={handleAtomicPublishSubmit} noValidate className="usf-stack">
+          {pubFormError && (
+            <div
+              className="usf-banner usf-banner--err"
+              role="alert"
+              data-testid="usf-pub-form-error"
+            >
+              <span>{pubFormError.summary}</span>
+            </div>
+          )}
           <label className="app-form__field">
             <span className="app-form__label">Nome do artefato</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(pubFormError?.fields.name)}
               data-testid="usf-pub-name-input"
-              aria-invalid={pubFormError !== null && pubName.trim().length === 0}
               value={pubName}
               onChange={(e) => {
                 setPubName(e.target.value);
                 setPubFormError(null);
               }}
             />
+            {pubFormError?.fields.name && (
+              <span className="app-form__error">{pubFormError.fields.name}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Digest SHA-256 esperado</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(pubFormError?.fields.digest)}
               data-testid="usf-pub-digest-input"
-              aria-invalid={pubFormError !== null && !/^sha256:\S+/.test(pubDigest.trim())}
               value={pubDigest}
               onChange={(e) => {
                 setPubDigest(e.target.value);
                 setPubFormError(null);
               }}
             />
+            {pubFormError?.fields.digest && (
+              <span className="app-form__error">{pubFormError.fields.digest}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Modo de simulação normativa</span>
@@ -4067,15 +4154,6 @@ export function UsfStudioView({
               </option>
             </select>
           </label>
-          {pubFormError && (
-            <div
-              className="usf-banner usf-banner--err"
-              role="alert"
-              data-testid="usf-pub-form-error"
-            >
-              {pubFormError}
-            </div>
-          )}
           <div className="usf-actions">
             <Button
               type="button"
@@ -4116,6 +4194,15 @@ export function UsfStudioView({
             noValidate
             className="usf-stack"
           >
+            {reconcileFormError && (
+              <div
+                className="usf-banner usf-banner--err"
+                role="alert"
+                data-testid="usf-reconcile-form-error"
+              >
+                <span>{reconcileFormError.summary}</span>
+              </div>
+            )}
             <p className="usf-mono">
               Operação: {modal.record.operation} · Etapa: {modal.record.interruptedStage}
             </p>
@@ -4137,27 +4224,19 @@ export function UsfStudioView({
               <input
                 type="text"
                 className="usf-input"
+                required
+                aria-invalid={Boolean(reconcileFormError?.fields.proofDigest)}
                 data-testid="usf-reconcile-proof-input"
-                aria-invalid={
-                  reconcileFormError !== null &&
-                  (reconcileProof.trim().length === 0 || reconcileProof.trim() === 'rcpt:none')
-                }
                 value={reconcileProof}
                 onChange={(e) => {
                   setReconcileProof(e.target.value);
                   setReconcileFormError(null);
                 }}
               />
+              {reconcileFormError?.fields.proofDigest && (
+                <span className="app-form__error">{reconcileFormError.fields.proofDigest}</span>
+              )}
             </label>
-            {reconcileFormError && (
-              <div
-                className="usf-banner usf-banner--err"
-                role="alert"
-                data-testid="usf-reconcile-form-error"
-              >
-                {reconcileFormError}
-              </div>
-            )}
             <div className="usf-actions">
               <Button
                 type="button"

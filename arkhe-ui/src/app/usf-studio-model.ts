@@ -3959,3 +3959,155 @@ export function evaluateUsfAcMatrixTelemetry(
     snapshot: valid,
   };
 }
+
+export interface UsfFormValidationSuccess<T> {
+  readonly ok: true;
+  readonly values: T;
+}
+
+export interface UsfFormValidationFailure<K extends string> {
+  readonly ok: false;
+  readonly fieldErrors: Readonly<Partial<Record<K, string>>>;
+  readonly summary: string;
+}
+
+export type UsfFormValidationResult<T, K extends string> =
+  | UsfFormValidationSuccess<T>
+  | UsfFormValidationFailure<K>;
+
+export type UsfProjectionFormField = 'executionId' | 'sourceObject' | 'limits' | 'policyDecision';
+
+export interface UsfProjectionFormInput {
+  readonly executionId: string;
+  readonly sourceObject: string;
+  readonly limits: string;
+  readonly policyDecision: string;
+}
+
+export interface UsfProjectionFormValues {
+  readonly executionId: string;
+  readonly sourceObject: string;
+  readonly limits: string;
+  readonly policyDecision: string;
+}
+
+/**
+ * Validação fail-closed do formulário de solicitação de projeção/intercâmbio (FS-ADR-002).
+ * Rejeita campos obrigatórios vazios sem aplicar valores padrão silenciosos.
+ */
+export function validateUsfProjectionForm(
+  input: UsfProjectionFormInput,
+): UsfFormValidationResult<UsfProjectionFormValues, UsfProjectionFormField> {
+  const executionId = input.executionId.trim();
+  const sourceObject = input.sourceObject.trim();
+  const limits = input.limits.trim();
+  const policyDecision = input.policyDecision.trim();
+
+  const fieldErrors: Partial<Record<UsfProjectionFormField, string>> = {};
+  if (executionId.length === 0) {
+    fieldErrors.executionId = 'Informe a execução destino.';
+  }
+  if (sourceObject.length === 0) {
+    fieldErrors.sourceObject = 'Informe o objeto de origem.';
+  }
+  if (limits.length === 0) {
+    fieldErrors.limits = 'Informe os limites e TTL da projeção.';
+  }
+  if (policyDecision.length === 0) {
+    fieldErrors.policyDecision = 'Informe a decisão de política USF-FND-003.';
+  }
+
+  const missingCount = Object.keys(fieldErrors).length;
+  if (missingCount > 0) {
+    return {
+      ok: false,
+      fieldErrors,
+      summary: `Preencha todos os campos obrigatórios antes de submeter a projeção (${missingCount} campo(s) pendente(s)).`,
+    };
+  }
+
+  return {
+    ok: true,
+    values: { executionId, sourceObject, limits, policyDecision },
+  };
+}
+
+export type UsfAtomicPublishFormField = 'name' | 'digest';
+
+export interface UsfAtomicPublishFormInput {
+  readonly name: string;
+  readonly digest: string;
+}
+
+export interface UsfAtomicPublishFormValues {
+  readonly name: string;
+  readonly digest: string;
+}
+
+/**
+ * Validação fail-closed do formulário de publicação atômica de artefato (FS-ADR-004).
+ * Bloqueia a submissão quando nome ou digest SHA-256 estão ausentes.
+ */
+export function validateUsfAtomicPublishForm(
+  input: UsfAtomicPublishFormInput,
+): UsfFormValidationResult<UsfAtomicPublishFormValues, UsfAtomicPublishFormField> {
+  const name = input.name.trim();
+  const digest = input.digest.trim();
+
+  const fieldErrors: Partial<Record<UsfAtomicPublishFormField, string>> = {};
+  if (name.length === 0) {
+    fieldErrors.name = 'Informe o nome do artefato.';
+  }
+  if (digest.length === 0 || !/^sha256:\S+/.test(digest)) {
+    fieldErrors.digest =
+      'Informe um digest SHA-256 válido no formato sha256:<valor> antes de publicar.';
+  }
+
+  const missingCount = Object.keys(fieldErrors).length;
+  if (missingCount > 0) {
+    return {
+      ok: false,
+      fieldErrors,
+      summary: `Preencha todos os campos obrigatórios antes de executar a publicação atômica (${missingCount} campo(s) pendente(s)).`,
+    };
+  }
+
+  return {
+    ok: true,
+    values: { name, digest },
+  };
+}
+
+export type UsfReconcileFormField = 'proofDigest';
+
+export interface UsfReconcileFormInput {
+  readonly proofDigest: string;
+}
+
+export interface UsfReconcileFormValues {
+  readonly proofDigest: string;
+}
+
+/**
+ * Validação fail-closed do formulário de reconciliação de quarentena.
+ * Exige digest de recibo de prova explícito antes de registrar no WORM.
+ */
+export function validateUsfReconcileForm(
+  input: UsfReconcileFormInput,
+): UsfFormValidationResult<UsfReconcileFormValues, UsfReconcileFormField> {
+  const proofDigest = input.proofDigest.trim();
+  if (proofDigest.length === 0 || proofDigest === 'rcpt:none') {
+    return {
+      ok: false,
+      fieldErrors: {
+        proofDigest: 'Informe o digest do recibo de prova para reconciliar o registro.',
+      },
+      summary: 'Informe o digest do recibo de prova antes de registrar a reconciliação.',
+    };
+  }
+
+  return {
+    ok: true,
+    values: { proofDigest },
+  };
+}
