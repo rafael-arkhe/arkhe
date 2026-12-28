@@ -15,9 +15,14 @@ COPY litho_api.py .
 COPY litho_batch.py .
 COPY litho_updater.py .
 
-# Criar diretórios para dados
-RUN mkdir -p /data/specs /data/reports
+# Criar diretórios para dados e usuário não-root
+RUN groupadd --system --gid 10001 arkhe \
+    && useradd --system --uid 10001 --gid arkhe --create-home --shell /usr/sbin/nologin arkhe \
+    && mkdir -p /data/specs /data/reports \
+    && chown -R arkhe:arkhe /app /data
 
 EXPOSE 8000
+
+USER 10001:10001
 
 CMD ["uvicorn", "litho_api:app", "--host", "0.0.0.0", "--port", "8000"]
