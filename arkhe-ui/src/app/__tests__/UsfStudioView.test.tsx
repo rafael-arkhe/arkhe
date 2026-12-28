@@ -3383,4 +3383,104 @@ describe('UsfStudioView — contrato ?usfView=, lookup O(1) e navegação por te
     expect(document.activeElement).toBe(lastBtn);
     expect(lastBtn?.getAttribute('aria-current')).toBe('page');
   });
+
+  it('UsfAgiStudioPanel encapsula conectividade online/offline via resolveUsfConnectivityTauState, degrada VERIFIED para HOLD offline e limpa listeners ao desmontar', () => {
+    const valid = makeValidAgiSnapshot();
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-cognition"
+              agiSnapshotOverride={valid}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const badge = () =>
+      container.querySelector<HTMLElement>('[data-testid="usf-agi-freshness-badge"]');
+    const banner = () =>
+      container.querySelector<HTMLElement>('[data-testid="usf-agi-connectivity-status-banner"]');
+
+    expect(badge()?.textContent).toBe('VERIFIED');
+    expect(badge()?.className).toContain('usf-badge--ok');
+    expect(banner()).toBeNull();
+
+    // Queda de conectividade degrada VERIFIED -> HOLD (CONEXAO_OFFLINE_DADOS_EM_CACHE)
+    onLineSpy.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+
+    expect(badge()?.textContent).toBe('HOLD (CONEXAO_OFFLINE_DADOS_EM_CACHE)');
+    expect(badge()?.className).toContain('usf-badge--warn');
+    expect(banner()).not.toBeNull();
+    expect(banner()?.getAttribute('role')).toBe('status');
+    expect(banner()?.textContent).toContain('HOLD');
+    expect(banner()?.textContent).toContain('CONEXAO_OFFLINE_DADOS_EM_CACHE');
+
+    // Recuperação de conectividade restaura VERIFIED e remove banner offline
+    onLineSpy.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    expect(badge()?.textContent).toBe('VERIFIED');
+    expect(badge()?.className).toContain('usf-badge--ok');
+    expect(banner()).toBeNull();
+
+    // Cleanup dos listeners globais online/offline ao desmontar
+    expect(addSpy).toHaveBeenCalledWith('online', expect.any(Function));
+    expect(addSpy).toHaveBeenCalledWith('offline', expect.any(Function));
+    cleanupAll();
+    expect(removeSpy).toHaveBeenCalledWith('online', expect.any(Function));
+    expect(removeSpy).toHaveBeenCalledWith('offline', expect.any(Function));
+  });
+
+  it('UsfAgiStudioPanel preserva estado fail-closed MISSING sem promover para VERIFIED ao alternar offline/online', () => {
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel activeView="agi-cognition" agiNowUtcOverride={AGI_FRESH_NOW_UTC} />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const badge = () =>
+      container.querySelector<HTMLElement>('[data-testid="usf-agi-freshness-badge"]');
+    const banner = () =>
+      container.querySelector<HTMLElement>('[data-testid="usf-agi-connectivity-status-banner"]');
+
+    expect(badge()?.textContent).toBe('MISSING');
+    expect(badge()?.className).toContain('usf-badge--err');
+
+    onLineSpy.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+
+    expect(badge()?.textContent).toBe('MISSING');
+    expect(badge()?.textContent).not.toContain('VERIFIED');
+    expect(banner()?.getAttribute('role')).toBe('status');
+    expect(banner()?.textContent).toContain('FAIL_CLOSED_MISSING');
+
+    onLineSpy.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    expect(badge()?.textContent).toBe('MISSING');
+    expect(banner()).toBeNull();
+  });
 });
