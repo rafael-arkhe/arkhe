@@ -33,13 +33,20 @@ export interface UsfAgiStudioPanelProps {
   readonly activeView: UsfAgiViewId;
   readonly agiSnapshotOverride?: unknown;
   readonly agiNowUtcOverride?: string;
+  readonly agiBusyModalOverride?: UsfAgiModalId | null;
 }
 
-interface AgiModalProps {
+export type ActionFeedback = {
+  readonly kind: 'ok' | 'err';
+  readonly message: string;
+} | null;
+
+export interface AgiModalProps {
   readonly open: boolean;
   readonly title: string;
   readonly tag?: string;
   readonly testId: string;
+  readonly busy?: boolean;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }
