@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -1246,6 +1247,324 @@ def test_multi_workflow_green_merge_and_mttr_isolation(tmp_path: Path) -> None:
     assert cli_unrec_7d["mttr"]["median_minutes"] is None
 
 
+def test_cli_as_of_cutoff_prevents_future_runs_in_green_shas_and_mttr(tmp_path: Path) -> None:
+    """Consumidor CLI garante que workflow runs pós-`--as-of` não vazam em `green_shas` nem `MTTR`."""
+    as_of_str = "2026-12-21T02:00:00Z"
+    as_of_dt = datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc)
+
+    repo_raw: dict[str, Any] = {
+        "repository": "rafael-arkhe/as-of-cutoff-check",
+        "default_branch": "main",
+        "releases": [],
+        "pull_requests": [
+            {
+                "number": 301,
+                "created_at": "2026-12-20T09:00:00Z",
+                "merged_at": "2026-12-20T09:30:00Z",
+                "merge_commit_sha": "sha-future-green",
+                "base_ref": "main",
+            },
+            {
+                "number": 302,
+                "created_at": "2026-12-20T10:00:00Z",
+                "merged_at": "2026-12-20T10:30:00Z",
+                "merge_commit_sha": "sha-valid-green-until-as-of",
+                "base_ref": "main",
+            },
+            {
+                "number": 303,
+                "created_at": "2026-12-20T11:00:00Z",
+                "merged_at": "2026-12-20T11:30:00Z",
+                "merge_commit_sha": "sha-future-green-2",
+                "base_ref": "main",
+            },
+        ],
+        "workflow_runs": [
+            # Run verde ANTES de as_of para PR #302 -> deve contar como merge verde em as_of
+            {
+                "id": 9501,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-valid-green-until-as-of",
+                "conclusion": "success",
+                "created_at": "2026-12-20T10:31:00Z",
+                "run_started_at": "2026-12-20T10:31:05Z",
+                "updated_at": "2026-12-20T10:35:00Z",
+                "jobs": [],
+            },
+            # Incidente real ANTES de as_of no workflow CI -> sem recuperação até as_of
+            {
+                "id": 9502,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-broken-before-as-of",
+                "conclusion": "failure",
+                "created_at": "2026-12-21T01:00:00Z",
+                "run_started_at": "2026-12-21T01:00:05Z",
+                "updated_at": "2026-12-21T01:05:00Z",
+                "jobs": [
+                    {
+                        "id": 9601,
+                        "name": "pytest",
+                        "conclusion": "failure",
+                        "started_at": "2026-12-21T01:00:10Z",
+                        "completed_at": "2026-12-21T01:04:55Z",
+                        "steps": [
+                            {
+                                "name": "Run pytest",
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-21T01:00:15Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+            # Run verde FUTURO (após as_of) para PR #301 -> NÃO pode entrar em green_shas nem fechar MTTR
+            {
+                "id": 9503,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-future-green",
+                "conclusion": "success",
+                "created_at": "2026-12-21T03:00:00Z",
+                "run_started_at": "2026-12-21T03:00:05Z",
+                "updated_at": "2026-12-21T03:05:00Z",
+                "jobs": [],
+            },
+            # Segundo run verde FUTURO (após as_of) para PR #303 -> evita cancelamento aritmético em green_shas
+            {
+                "id": 9505,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-future-green-2",
+                "conclusion": "success",
+                "created_at": "2026-12-21T03:30:00Z",
+                "run_started_at": "2026-12-21T03:30:05Z",
+                "updated_at": "2026-12-21T03:35:00Z",
+                "jobs": [],
+            },
+            # Regressão FUTURA (após as_of) no SHA do PR #302 -> NÃO pode invalidar green_shas em as_of
+            {
+                "id": 9504,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-valid-green-until-as-of",
+                "conclusion": "failure",
+                "created_at": "2026-12-21T04:00:00Z",
+                "run_started_at": "2026-12-21T04:00:05Z",
+                "updated_at": "2026-12-21T04:05:00Z",
+                "jobs": [
+                    {
+                        "id": 9602,
+                        "name": "pytest",
+                        "conclusion": "failure",
+                        "started_at": "2026-12-21T04:00:10Z",
+                        "completed_at": "2026-12-21T04:04:55Z",
+                        "steps": [
+                            {
+                                "name": "Run pytest",
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-21T04:00:15Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+
+    # 1) API direta
+    snap = dora_metrics._snapshot_from_dict(repo_raw)
+    metrics = dora_metrics.compute_repository_metrics(snap, as_of=as_of_dt, windows_days=(7,))
+    win_7d = metrics.windows["7d"]
+    assert win_7d.deployment_frequency.green_main_merges_count == 1
+    assert win_7d.mttr.incidents_count == 1
+    assert win_7d.mttr.recovered_incidents_count == 0
+    assert win_7d.mttr.unrecovered_incidents_count == 1
+    assert win_7d.mttr.median_minutes is None
+
+    # 2) Consumidor CLI ponta a ponta
+    fixture_file = tmp_path / "as_of_cutoff_fixture.json"
+    output_json = tmp_path / "as_of_cutoff_report.v1.json"
+    fixture_file.write_text(json.dumps({"repositories": [repo_raw]}), encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            as_of_str,
+            "--windows",
+            "7",
+            "--output-json",
+            str(output_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI falhou: stdout={proc.stdout}\nstderr={proc.stderr}"
+    payload = json.loads(output_json.read_text(encoding="utf-8"))
+    assert dora_metrics.validate_dora_report_schema(payload) == []
+
+    cli_win_7d = payload["repositories"][0]["windows"]["7d"]
+    assert cli_win_7d["deployment_frequency"]["green_main_merges_count"] == 1
+    assert cli_win_7d["mttr"]["incidents_count"] == 1
+    assert cli_win_7d["mttr"]["recovered_incidents_count"] == 0
+    assert cli_win_7d["mttr"]["unrecovered_incidents_count"] == 1
+    assert cli_win_7d["mttr"]["median_minutes"] is None
+
+
+def test_cli_validate_report_flag_fails_closed_on_bool_nan_and_extra_keys(tmp_path: Path) -> None:
+    """Consumidor CLI `--validate-report` valida schema derivado de dataclasses e falha fechado em `bool`, `NaN` e chaves extras."""
+    # 1) Paridade declarativa: chaves permitidas derivadas automaticamente de dataclasses.fields(...)
+    expected_dataclass_sets = {
+        "DORA_REPORT_ROOT_ALLOWED_KEYS": dora_metrics.DoraReport,
+        "REPOSITORY_METRICS_ALLOWED_KEYS": dora_metrics.RepositoryDoraMetrics,
+        "WINDOW_METRICS_ALLOWED_KEYS": dora_metrics.WindowMetrics,
+        "DEPLOYMENT_FREQUENCY_ALLOWED_KEYS": dora_metrics.DeploymentFrequencyMetric,
+        "LEAD_TIME_ALLOWED_KEYS": dora_metrics.LeadTimeMetric,
+        "CHANGE_FAILURE_RATE_ALLOWED_KEYS": dora_metrics.ChangeFailureRateMetric,
+        "MTTR_ALLOWED_KEYS": dora_metrics.MttrMetric,
+        "CLASSIFIED_RUN_ALLOWED_KEYS": dora_metrics.ClassifiedRunRecord,
+    }
+    for attr_name, cls in expected_dataclass_sets.items():
+        expected_keys = frozenset(f.name for f in dataclasses.fields(cls))
+        assert getattr(dora_metrics, attr_name) == expected_keys, (
+            f"{attr_name} deve corresponder exatamente aos campos de {cls.__name__}"
+        )
+
+    # 2) Gera relatório válido via CLI e confirma sucesso de `--validate-report`
+    fixture_file = tmp_path / "valid_fixture.json"
+    valid_report_file = tmp_path / "valid-report.v1.json"
+    fixture_file.write_text(json.dumps(_build_realistic_fixture()), encoding="utf-8")
+
+    gen_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "30",
+            "--output-json",
+            str(valid_report_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen_proc.returncode == 0, f"Geração falhou: stderr={gen_proc.stderr}"
+
+    ok_proc = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--validate-report", str(valid_report_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, (
+        f"--validate-report falhou para relatório válido: stdout={ok_proc.stdout}\nstderr={ok_proc.stderr}"
+    )
+
+    base_payload = json.loads(valid_report_file.read_text(encoding="utf-8"))
+
+    # 3) Mutações JSON que devem falhar fechado na CLI (`returncode != 0`)
+    def _mutate_copy() -> dict[str, Any]:
+        return json.loads(json.dumps(base_payload))
+
+    bool_windows = _mutate_copy()
+    bool_windows["windows_days"] = [True, 30]
+
+    bool_cfr = _mutate_copy()
+    bool_cfr["repositories"][0]["windows"]["7d"]["change_failure_rate"]["total_runs"] = True
+
+    bool_mttr = _mutate_copy()
+    bool_mttr["repositories"][0]["windows"]["7d"]["mttr"]["incidents_count"] = False
+
+    bool_float = _mutate_copy()
+    bool_float["repositories"][0]["windows"]["7d"]["deployment_frequency"][
+        "deployments_per_day"
+    ] = True
+
+    extra_mttr_key = _mutate_copy()
+    extra_mttr_key["repositories"][0]["windows"]["7d"]["mttr"]["unexpected_mttr_field"] = 123
+
+    extra_window_key = _mutate_copy()
+    extra_window_key["repositories"][0]["windows"]["7d"]["unexpected_window_field"] = "nope"
+
+    extra_classified_key = _mutate_copy()
+    extra_classified_key["repositories"][0]["classified_runs"][0]["extra_run_field"] = "nope"
+
+    nan_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"deployments_per_day": 0.5714',
+        '"deployments_per_day": NaN',
+        1,
+    )
+    assert "NaN" in nan_raw
+
+    inf_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"median_minutes": 30.0',
+        '"median_minutes": Infinity',
+        1,
+    )
+    assert "Infinity" in inf_raw
+
+    dup_key_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"schema_version": "dora-report.v1"',
+        '"schema_version": "dora-report.v1", "schema_version": "dora-report.v1"',
+        1,
+    )
+
+    mutated_files: list[tuple[str, str]] = [
+        ("bool_windows_days", json.dumps(bool_windows)),
+        ("bool_cfr_total_runs", json.dumps(bool_cfr)),
+        ("bool_mttr_incidents_count", json.dumps(bool_mttr)),
+        ("bool_deployments_per_day", json.dumps(bool_float)),
+        ("extra_mttr_key", json.dumps(extra_mttr_key)),
+        ("extra_window_key", json.dumps(extra_window_key)),
+        ("extra_classified_key", json.dumps(extra_classified_key)),
+        ("nan_deployments_per_day", nan_raw),
+        ("infinity_mttr_median", inf_raw),
+        ("duplicate_root_key", dup_key_raw),
+    ]
+
+    for case_name, raw_content in mutated_files:
+        mutated_path = tmp_path / f"mutated_{case_name}.json"
+        mutated_path.write_text(raw_content, encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "--validate-report", str(mutated_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, (
+            f"--validate-report deveria rejeitar '{case_name}' (rc=0, stdout={proc.stdout!r})"
+        )
+        assert proc.stderr.strip(), (
+            f"--validate-report deve emitir erro em stderr para '{case_name}'"
+        )
+
+    # 4) Validação direta em memória para NaN/Infinity em validate_dora_report_schema()
+    in_mem_nan = _mutate_copy()
+    in_mem_nan["repositories"][0]["windows"]["7d"]["lead_time"]["median_minutes"] = float("nan")
+    assert dora_metrics.validate_dora_report_schema(in_mem_nan), (
+        "validate_dora_report_schema deve rejeitar float('nan') em memória"
+    )
+
+    in_mem_inf = _mutate_copy()
+    in_mem_inf["repositories"][0]["windows"]["7d"]["change_failure_rate"]["rate"] = float("inf")
+    assert dora_metrics.validate_dora_report_schema(in_mem_inf), (
+        "validate_dora_report_schema deve rejeitar float('inf') em memória"
+    )
+
+
 def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path) -> None:
     """Consumidor CLI garante auditoria fail-closed de paridade de pins DORA nos 4 satélites.
 
@@ -1278,6 +1597,18 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
         if wf.get("workflow_path") == ".github/workflows/dora-metrics.yml"
     ]
     assert len(dora_specs) == 1, "Manifesto canônico deve registrar dora-metrics.yml."
+
+    dora_hub_paths = [str(p) for p in dora_specs[0].get("hub_paths", []) if str(p).strip()]
+    aligned_dora_sha = (
+        subprocess.run(
+            ["git", "log", "-n", "1", "--format=%H", "HEAD", "--", *dora_hub_paths],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        or expected_min_sha
+    )
 
     satellites = (
         "rafael-arkhe/arkhe-chain",
@@ -1358,17 +1689,17 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
             wf_file = ws_dir / short / ".github" / "workflows" / "dora-metrics.yml"
             wf_file.parent.mkdir(parents=True, exist_ok=True)
             wf_file.write_text(
-                _render_dora_workflow(repo_full, expected_min_sha, expected_min_sha),
+                _render_dora_workflow(repo_full, aligned_dora_sha, aligned_dora_sha),
                 encoding="utf-8",
             )
 
-    # 1) Todos os 4 satélites alinhados ao corte mínimo -> sucesso determinístico
+    # 1) Todos os 4 satélites alinhados ao SHA atual do hub (>= corte mínimo) -> sucesso determinístico
     ws_ok = tmp_path / "ws_ok"
     _write_all_aligned(ws_ok)
     proc_ok, report_ok = _run_audit(ws_ok, tmp_path / "report_ok.json")
     assert proc_ok.returncode == 0, f"Auditoria deveria passar: {proc_ok.stdout}\n{proc_ok.stderr}"
     assert report_ok.get("min_supported_dora_hub_sha") == expected_min_sha
-    assert report_ok.get("dora_pins_by_repo") == {repo: expected_min_sha for repo in satellites}
+    assert report_ok.get("dora_pins_by_repo") == {repo: aligned_dora_sha for repo in satellites}
 
     # 2) Satélite com SHA obsoleto (da5bb1e3...) falha mesmo com --max-lag-commits 100
     ws_stale = tmp_path / "ws_stale"
@@ -1409,7 +1740,7 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
     ws_mismatch = tmp_path / "ws_mismatch"
     _write_all_aligned(ws_mismatch)
     (ws_mismatch / "quadratic-agi" / ".github" / "workflows" / "dora-metrics.yml").write_text(
-        _render_dora_workflow("rafael-arkhe/quadratic-agi", expected_min_sha, stale_dora_sha),
+        _render_dora_workflow("rafael-arkhe/quadratic-agi", aligned_dora_sha, stale_dora_sha),
         encoding="utf-8",
     )
     proc_mis, report_mis = _run_audit(ws_mismatch, tmp_path / "report_mismatch.json")
