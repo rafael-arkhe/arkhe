@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
@@ -1729,6 +1730,172 @@ class TestPtBrGuard(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc_disabled, 0, msg=out_disabled)
+
+    def test_default_ignored_dirs_skips_local_tool_caches_like_pytest_cache(self) -> None:
+        english_cache_readme = (
+            "# pytest cache directory #\n\n"
+            "This directory contains data from the pytest cache plugin, "
+            "which provides the --lf and --ff options for running tests "
+            "and caching build and workflow results across runs.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cache_dir_name in (
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+                ".tox",
+                ".lake",
+            ):
+                cache_dir = repo / cache_dir_name
+                cache_dir.mkdir(parents=True)
+                (cache_dir / "README.md").write_text(english_cache_readme, encoding="utf-8")
+
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+            self.assertNotIn(".pytest_cache/README.md", out_ok)
+
+            # Anti-vacuidade: o mesmo documento em inglês fora de diretórios ignorados deve falhar
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+            (docs_dir / "en_leak.md").write_text(english_cache_readme, encoding="utf-8")
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_fail, 1, msg=out_fail)
+            self.assertIn("::error file=docs/en_leak.md,line=1::[docs-language]", out_fail)
+
+    def test_load_guard_config_and_cli_reject_strict_json_f01_violations(self) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+        malicious_payloads = (
+            (
+                "duplicate_key",
+                '{"schemaVersion": "1.0.0", "docsLanguageIgnoreGlobs": [], '
+                '"docsLanguageIgnoreGlobs": ["docs/**"]}\n',
+                "duplicada",
+            ),
+            (
+                "nfc_collision",
+                '{"schemaVersion": "1.0.0", "caf\\u00e9": [], "cafe\\u0301": []}\n',
+                "NFC",
+            ),
+            (
+                "nan_constant",
+                '{"schemaVersion": "1.0.0", "includeTestsInLexicon": NaN}\n',
+                "constante JSON",
+            ),
+            (
+                "infinity_constant",
+                '{"schemaVersion": "1.0.0", "includeTestsInLexicon": Infinity}\n',
+                "constante JSON",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+
+            for case_name, raw_json, expected_token in malicious_payloads:
+                with self.subTest(case=case_name):
+                    cfg_path.write_text(raw_json, encoding="utf-8")
+                    cfg, errors = ptbr_guard.load_guard_config(cfg_path, config_schema)
+                    self.assertIsNone(cfg)
+                    self.assertTrue(
+                        any(expected_token in err for err in errors),
+                        msg=f"Esperado '{expected_token}' em {errors}",
+                    )
+                    rc, out = self._run_guard(
+                        [
+                            "--repo-root",
+                            str(repo),
+                            "--glossary",
+                            str(GLOSSARY_PATH),
+                            "--config",
+                            str(cfg_path),
+                        ]
+                    )
+                    self.assertEqual(rc, 1, msg=out)
+                    self.assertIn("::error file=", out)
+                    self.assertIn(expected_token, out)
+
+    def test_baseline_and_glossary_reject_strict_json_f01_violations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            baseline = repo / ".github" / "ptbr-baseline.json"
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text(
+                '{"schemaVersion": "1.0.0", "glossaryVersion": "1.0.0", '
+                '"entries": [], "entries": ["html-lang:fake.html"]}\n',
+                encoding="utf-8",
+            )
+            rc_base, out_base = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc_base, 1, msg=out_base)
+            self.assertIn("::error file=", out_base)
+            self.assertIn("duplicada", out_base)
+
+            bad_glossary = repo / "bad-glossary.json"
+            bad_glossary.write_text(
+                '{"schemaVersion": "1.0.0", "version": "1.0.0", "locale": "pt-BR", "probe": NaN}\n',
+                encoding="utf-8",
+            )
+            rc_glos, out_glos = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(bad_glossary),
+                ]
+            )
+            self.assertEqual(rc_glos, 1, msg=out_glos)
+            self.assertIn("::error file=", out_glos)
+            self.assertIn("constante JSON", out_glos)
+
+    def test_ptbr_guard_ast_enforces_strict_json_f01_without_direct_json_loads_or_dumps(
+        self,
+    ) -> None:
+        source = (SCRIPTS_DIR / "ptbr_guard.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="tools/scripts/ptbr_guard.py")
+        violations: list[str] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "json"
+                and func.attr in {"load", "loads", "dump", "dumps"}
+            ):
+                violations.append(f"ptbr_guard.py:{node.lineno}: json.{func.attr}()")
+        self.assertEqual(
+            violations,
+            [],
+            msg="ptbr_guard.py deve usar strict_json_f01 em vez de json.load(s)/dump(s):\n"
+            + "\n".join(violations),
+        )
 
 
 if __name__ == "__main__":
