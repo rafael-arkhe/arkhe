@@ -98,4 +98,38 @@ mod tests {
 
         assert_eq!(evaluate_policy_bytes(b"not-json", ctx.as_bytes()), -1);
     }
+
+    #[test]
+    fn rejects_unknown_fields_in_policy_request_and_context() {
+        let valid_req = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500}"#;
+        let valid_ctx = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false}"#;
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), valid_ctx.as_bytes()),
+            1
+        );
+
+        // Chave desconhecida em `PolicyRequest` deve ser rejeitada com -1 (fail-closed).
+        let req_with_unknown = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500,"unexpected_field":1}"#;
+        assert!(serde_json::from_str::<PolicyRequest>(req_with_unknown).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(req_with_unknown.as_bytes(), valid_ctx.as_bytes()),
+            -1
+        );
+
+        // Chave desconhecida em `TrustedPolicyContext` (ex.: typo `kill_switch` em vez de
+        // `kill_switch_engaged`) deve ser rejeitada com -1 em vez de liberar a ação silenciosamente.
+        let ctx_with_kill_switch_typo = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch":true}"#;
+        assert!(serde_json::from_str::<TrustedPolicyContext>(ctx_with_kill_switch_typo).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), ctx_with_kill_switch_typo.as_bytes()),
+            -1
+        );
+
+        let ctx_with_unexpected = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false,"unexpected_field":1}"#;
+        assert!(serde_json::from_str::<TrustedPolicyContext>(ctx_with_unexpected).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), ctx_with_unexpected.as_bytes()),
+            -1
+        );
+    }
 }

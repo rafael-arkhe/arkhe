@@ -249,3 +249,90 @@ fn wasm_verifier_validates_lean_toolchain_digest() {
         "[]"
     ));
 }
+
+#[test]
+fn rejects_unknown_fields_in_formal_toolchain_manifest_and_receipt() {
+    let expected = FormalToolchainManifest::from_artifacts(REAL_LEAN_TOOLCHAIN, REAL_LAKE_MANIFEST)
+        .expect("manifesto formal derivado dos artefatos reais");
+    let message = b"arkhe-formal-proof-receipt/v1:INV-ARKHE-01";
+    let (valid_receipt, _trust_root, trust_root_json) =
+        build_signed_receipt(2026, message, expected.clone());
+
+    let expected_json = serde_json::to_string(&expected).expect("serializa manifesto");
+    let receipt_json = serde_json::to_string(&valid_receipt).expect("serializa recibo");
+
+    // 1. Chave desconhecida em `FormalToolchainManifest` deve falhar em modo fail-closed.
+    let mut manifest_val =
+        serde_json::to_value(&expected).expect("converte manifesto para serde_json::Value");
+    manifest_val
+        .as_object_mut()
+        .expect("manifesto deve ser objeto JSON")
+        .insert("unexpected_field".to_string(), serde_json::json!(1));
+    let manifest_with_unknown_json =
+        serde_json::to_string(&manifest_val).expect("serializa manifesto adulterado");
+    assert!(
+        serde_json::from_str::<FormalToolchainManifest>(&manifest_with_unknown_json).is_err(),
+        "FormalToolchainManifest deve rejeitar chave desconhecida"
+    );
+
+    // 2. Chave desconhecida no nível raiz de `FormalToolchainReceipt` deve falhar em modo fail-closed.
+    let mut receipt_val =
+        serde_json::to_value(&valid_receipt).expect("converte recibo para serde_json::Value");
+    receipt_val
+        .as_object_mut()
+        .expect("recibo deve ser objeto JSON")
+        .insert("kill_switch".to_string(), serde_json::json!(true));
+    let receipt_with_unknown_json =
+        serde_json::to_string(&receipt_val).expect("serializa recibo adulterado");
+    assert!(
+        serde_json::from_str::<FormalToolchainReceipt>(&receipt_with_unknown_json).is_err(),
+        "FormalToolchainReceipt deve rejeitar chave desconhecida no nível raiz"
+    );
+
+    // 3. Chave desconhecida no `formal_toolchain` aninhado dentro de `FormalToolchainReceipt`.
+    let mut nested_receipt_val =
+        serde_json::to_value(&valid_receipt).expect("converte recibo para serde_json::Value");
+    nested_receipt_val["formal_toolchain"]
+        .as_object_mut()
+        .expect("formal_toolchain deve ser objeto JSON")
+        .insert("unexpected_field".to_string(), serde_json::json!(1));
+    let receipt_with_nested_unknown_json =
+        serde_json::to_string(&nested_receipt_val).expect("serializa recibo aninhado adulterado");
+    assert!(
+        serde_json::from_str::<FormalToolchainReceipt>(&receipt_with_nested_unknown_json).is_err(),
+        "FormalToolchainReceipt deve rejeitar chave desconhecida em formal_toolchain aninhado"
+    );
+
+    #[cfg(feature = "extended-wasm-api")]
+    {
+        assert_eq!(
+            formal_toolchain_canonical_digest(&manifest_with_unknown_json),
+            ""
+        );
+        assert!(!verify_formal_toolchain_manifest(
+            &manifest_with_unknown_json,
+            &expected_json
+        ));
+        assert!(!verify_formal_toolchain_manifest(
+            &expected_json,
+            &manifest_with_unknown_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &receipt_json,
+            &manifest_with_unknown_json,
+            &trust_root_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &receipt_with_unknown_json,
+            &expected_json,
+            &trust_root_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &receipt_with_nested_unknown_json,
+            &expected_json,
+            &trust_root_json
+        ));
+    }
+    #[cfg(not(feature = "extended-wasm-api"))]
+    let _ = (&expected_json, &receipt_json, &trust_root_json);
+}
