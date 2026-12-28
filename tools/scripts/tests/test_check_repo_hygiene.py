@@ -187,6 +187,82 @@ class TestCheckRepoHygiene(unittest.TestCase):
             self.assertEqual(hygiene.find_unsafe_pickle_calls(root, [safe_rel]), [])
             self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
+    def test_dockerfile_without_nonroot_user_fails_closed(self) -> None:
+        bad_cases = [
+            (
+                "missing_user",
+                "services/api/Dockerfile",
+                'FROM python:3.12-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n',
+            ),
+            (
+                "explicit_root",
+                "services/api/Dockerfile.worker",
+                'FROM python:3.12-slim\nUSER root\nCMD ["python", "worker.py"]\n',
+            ),
+            (
+                "numeric_root_uid",
+                "services/api/Dockerfile.uid0",
+                'FROM python:3.12-slim\nUSER 0:0\nCMD ["python", "worker.py"]\n',
+            ),
+            (
+                "multistage_final_stage_missing_user",
+                "services/api/Dockerfile.multi",
+                (
+                    "FROM python:3.12-slim AS builder\n"
+                    "USER appuser\n"
+                    "FROM debian:bookworm-slim\n"
+                    'CMD ["/bin/true"]\n'
+                ),
+            ),
+        ]
+        for case_name, rel, content in bad_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_root_dockerfiles(root, [rel])
+                self.assertEqual(len(violations), 1)
+                self.assertEqual(violations[0][0], rel)
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+        good_cases = [
+            (
+                "named_nonroot_user",
+                "services/api/Dockerfile",
+                (
+                    "FROM python:3.12-slim\n"
+                    "RUN useradd --create-home --uid 10001 appuser\n"
+                    "USER appuser\n"
+                    'CMD ["python", "app.py"]\n'
+                ),
+            ),
+            (
+                "numeric_nonroot_multistage",
+                "services/api/Dockerfile.distroless",
+                (
+                    "FROM rust:1.100-slim-bookworm AS builder\n"
+                    "FROM debian:bookworm-slim\n"
+                    "USER 65532:65532\n"
+                    'ENTRYPOINT ["/usr/local/bin/app"]\n'
+                ),
+            ),
+        ]
+        for case_name, rel, content in good_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+
+                self.assertEqual(hygiene.find_root_dockerfiles(root, [rel]), [])
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 

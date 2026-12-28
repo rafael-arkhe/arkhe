@@ -11,6 +11,8 @@ Checks all git-tracked files in the repository and fails with exit code 1 if:
 4. Any tracked Python file (``.py``) invokes ``pickle.load``, ``pickle.loads``,
    ``joblib.load``, ``torch.load``, or passes ``allow_pickle=True`` outside the
    explicitly audited ``unsafe-pickle:`` allowlist.
+5. Any tracked ``Dockerfile`` / ``Dockerfile.*`` / ``*.Dockerfile`` does not declare
+   a non-root ``USER`` in its final ``FROM`` stage (or sets ``USER root`` / ``USER 0``).
 
 Uses only the Python 3 standard library (offline, no external dependencies).
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import configparser
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -291,6 +294,65 @@ def find_unsafe_pickle_calls(
     return violations
 
 
+_DOCKERFILE_FROM_RE = re.compile(r"^\s*FROM\s+\S+", re.IGNORECASE)
+_DOCKERFILE_USER_RE = re.compile(r"^\s*USER\s+(.+)$", re.IGNORECASE)
+_ROOT_USER_IDENTIFIERS: frozenset[str] = frozenset({"", "root", "0"})
+
+
+def is_dockerfile_path(rel_path: str) -> bool:
+    """Return True if a repository-relative path refers to a Dockerfile."""
+    name = Path(rel_path).name
+    return name == "Dockerfile" or name.startswith("Dockerfile.") or name.endswith(".Dockerfile")
+
+
+def find_root_dockerfiles_in_source(source: str) -> str | None:
+    """Return a failure reason if the final stage lacks a non-root USER, else None."""
+    final_user: str | None = None
+    for raw_line in source.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _DOCKERFILE_FROM_RE.match(raw_line):
+            final_user = None
+            continue
+        user_match = _DOCKERFILE_USER_RE.match(raw_line)
+        if user_match:
+            spec = user_match.group(1).split("#", 1)[0].strip()
+            final_user = spec
+
+    if not final_user:
+        return "missing non-root USER in final stage"
+
+    user_token = final_user.split(":", 1)[0].strip().lower()
+    if user_token in _ROOT_USER_IDENTIFIERS:
+        return f"final stage runs as root (USER {final_user})"
+
+    return None
+
+
+def find_root_dockerfiles(
+    root: Path,
+    files: list[str],
+) -> list[tuple[str, str]]:
+    """Return ``(rel_path, reason)`` violations for tracked Dockerfiles running as root."""
+    violations: list[tuple[str, str]] = []
+    for rel in files:
+        if not is_dockerfile_path(rel):
+            continue
+        full = root / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+        try:
+            source = full.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            violations.append((rel, "unreadable Dockerfile"))
+            continue
+        reason = find_root_dockerfiles_in_source(source)
+        if reason is not None:
+            violations.append((rel, reason))
+    return violations
+
+
 def check_repo(
     root: Path,
     allowlist_file: Path | None = None,
@@ -299,6 +361,7 @@ def check_repo(
     list[str],
     list[tuple[str, str]],
     list[tuple[str, int, str]],
+    list[tuple[str, str]],
     int,
     int,
 ]:
@@ -309,11 +372,13 @@ def check_repo(
     dir_offending = find_forbidden_dir_files(files, FORBIDDEN_TOP_LEVEL_DIRS, dir_allow)
     invalid_submodules = find_invalid_gitmodules(root)
     unsafe_pickle_calls = find_unsafe_pickle_calls(root, files, unsafe_pickle_allow)
+    root_dockerfiles = find_root_dockerfiles(root, files)
     return (
         zero_offending,
         dir_offending,
         invalid_submodules,
         unsafe_pickle_calls,
+        root_dockerfiles,
         len(files),
         len(zero_allowlisted),
     )
@@ -323,7 +388,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Validate repository hygiene (zero-byte files, forbidden dirs, "
-            ".gitmodules, unsafe pickle/torch deserialization AST guard)."
+            ".gitmodules, unsafe pickle/torch deserialization AST guard, "
+            "non-root Dockerfile USER guard)."
         )
     )
     parser.add_argument(
@@ -347,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
         dir_offending,
         invalid_submodules,
         unsafe_pickle_calls,
+        root_dockerfiles,
         total_files,
         total_allowlisted,
     ) = check_repo(root, allowlist_path)
@@ -356,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         and not dir_offending
         and not invalid_submodules
         and not unsafe_pickle_calls
+        and not root_dockerfiles
     ):
         print(
             f"ok: repo hygiene guard passed ({total_files} tracked file(s) scanned; "
@@ -403,6 +471,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {rel}:{lineno}: {rule}")
         if len(unsafe_pickle_calls) > 20:
             print(f"  ... and {len(unsafe_pickle_calls) - 20} more.")
+
+    if root_dockerfiles:
+        print(
+            f"repo hygiene FAILED: found {len(root_dockerfiles)} Dockerfile(s) without "
+            "non-root USER in final stage:"
+        )
+        for rel, reason in root_dockerfiles:
+            print(
+                f"::error file={rel}::FAIL_CLOSED: Dockerfile runs as root ({reason}); "
+                "declare a non-root USER in the final stage"
+            )
+            print(f"  - {rel}: {reason}")
 
     return 1
 
