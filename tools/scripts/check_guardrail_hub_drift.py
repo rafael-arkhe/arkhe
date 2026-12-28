@@ -206,9 +206,7 @@ def _audit_min_supported_sha(
     descendant in local git history), regardless of `max_lag_commits`.
     """
     if not SHA40_RE.match(min_supported_sha):
-        raise ValueError(
-            f"Invalid {field_name} '{min_supported_sha}': expected 40-char hex SHA."
-        )
+        raise ValueError(f"Invalid {field_name} '{min_supported_sha}': expected 40-char hex SHA.")
 
     findings: list[DriftFinding] = []
     for repo, pinned_sha in sorted(pins_by_repo.items()):
