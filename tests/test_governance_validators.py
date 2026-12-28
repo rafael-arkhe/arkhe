@@ -7,7 +7,9 @@ import math
 import pathlib
 import statistics
 import sys
+import types
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
@@ -31,6 +33,25 @@ from arkhe_validators import (  # noqa: E402
     likelihood_analysis,
     toon_ledger,
 )
+
+
+def _load_local_cluster_client() -> types.ModuleType:
+    """Carrega explicitamente o módulo local tools/governance_py/cluster_client.py."""
+    module_path = GOVERNANCE_PY_DIR / "cluster_client.py"
+    gov_dir = str(GOVERNANCE_PY_DIR)
+    added = gov_dir not in sys.path
+    if added:
+        sys.path.insert(0, gov_dir)
+    try:
+        spec = importlib.util.spec_from_file_location("_local_cluster_client", module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Não foi possível carregar {module_path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        if added and gov_dir in sys.path:
+            sys.path.remove(gov_dir)
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):
@@ -158,6 +179,151 @@ class TestLeanGovernanceValidators(unittest.TestCase):
         client = cluster_client.ClusterClient(cluster_client.ClusterConfig(use_x402=True))
         client._record_cost(valid_resp)
         self.assertAlmostEqual(client.estimated_cost_usdc, 0.003, places=6)
+
+    def test_cluster_client_disables_trust_env_and_redirects(self) -> None:
+        local_client_mod = _load_local_cluster_client()
+        recorded_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        class _FakeResponse:
+            def __init__(
+                self,
+                status_code: int = 200,
+                payload: dict[str, object] | None = None,
+                headers: dict[str, str] | None = None,
+                lines: list[str] | None = None,
+            ) -> None:
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.headers = headers or {}
+                self.text = ""
+                self._lines = lines or []
+
+            def json(self) -> dict[str, object]:
+                return self._payload
+
+            def iter_lines(self, decode_unicode: bool = True) -> list[str]:
+                return list(self._lines)
+
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+                return None
+
+        responses = [
+            # 1) _chat_with_api_key
+            _FakeResponse(
+                200,
+                {
+                    "choices": [{"message": {"content": "ok"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            ),
+            # 2) _chat_with_x402 (402 payment required)
+            _FakeResponse(402, {}, headers={"payment-required": ""}),
+            # 3) _chat_with_x402 (retry com X-PAYMENT)
+            _FakeResponse(
+                200,
+                {
+                    "choices": [{"message": {"content": "paid"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            ),
+            # 4) stream_chunks (SSE)
+            _FakeResponse(
+                200,
+                lines=[
+                    'data: {"choices": [{"delta": {"content": "delta-ok"}}]}',
+                    "data: [DONE]",
+                ],
+            ),
+        ]
+
+        class _FakeSession:
+            def __init__(self) -> None:
+                self.trust_env = True
+                self.headers: dict[str, str] = {}
+
+            def post(self, *args: object, **kwargs: object) -> _FakeResponse:
+                recorded_calls.append((args, kwargs))
+                return responses.pop(0)
+
+        fake_requests = types.SimpleNamespace(
+            Session=_FakeSession,
+            exceptions=types.SimpleNamespace(RequestException=RuntimeError),
+        )
+
+        with mock.patch.object(local_client_mod, "requests", fake_requests):
+            cfg = local_client_mod.ClusterConfig(
+                base_url="https://api.clusterprotocol.ai",
+                api_key="test-key",
+                use_x402=True,
+                x402_payment_header="signed-payment-token",
+            )
+            client = local_client_mod.ClusterClient(cfg)
+            self.assertIsNotNone(client.session)
+            self.assertFalse(client.session.trust_env)
+
+            url = f"{cfg.base_url}/v1/chat/completions"
+            payload = {"model": "m", "messages": [{"role": "user", "content": "ping"}]}
+            self.assertEqual(
+                client._chat_with_api_key(payload, url, stream=False)["choices"][0]["message"][
+                    "content"
+                ],
+                "ok",
+            )
+            self.assertEqual(
+                client._chat_with_x402(payload, url)["choices"][0]["message"]["content"],
+                "paid",
+            )
+            self.assertEqual(
+                list(client.stream_chunks([{"role": "user", "content": "ping"}])),
+                ["delta-ok"],
+            )
+
+        self.assertEqual(len(recorded_calls), 4)
+        for idx, (_args, kwargs) in enumerate(recorded_calls, start=1):
+            self.assertIs(
+                kwargs.get("allow_redirects"),
+                False,
+                f"Chamada session.post #{idx} deve fixar allow_redirects=False",
+            )
+
+    def test_cluster_client_rejects_imds_and_userinfo_urls(self) -> None:
+        local_client_mod = _load_local_cluster_client()
+
+        blocked_urls = [
+            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[fd00:ec2::254]/v1",
+            "http://10.0.0.1:8080",
+            "https://10.0.0.1:8080",
+            "https://172.16.0.1/v1",
+            "https://192.168.1.10/v1",
+            "https://100.64.0.1/v1",
+            "https://127.0.0.1/v1",
+            "https://[::1]/v1",
+            "https://[::ffff:169.254.169.254]/v1",
+            "https://user:pass@evil.example",
+            "http://api.clusterprotocol.ai",
+            "https://localhost/v1",
+        ]
+
+        for bad_url in blocked_urls:
+            with self.subTest(base_url=bad_url):
+                with self.assertRaises(ValueError):
+                    local_client_mod.ClusterClient(
+                        local_client_mod.ClusterConfig(base_url=bad_url, use_x402=True)
+                    )
+
+        # Mutação pós-construção de ClusterConfig também deve falhar fechado em ClusterClient
+        cfg = local_client_mod.ClusterConfig(
+            base_url="https://api.clusterprotocol.ai/", use_x402=True
+        )
+        self.assertEqual(cfg.base_url, "https://api.clusterprotocol.ai")
+        cfg.base_url = "https://169.254.169.254"
+        with self.assertRaises(ValueError):
+            local_client_mod.ClusterClient(cfg)
 
     def test_thermodynamics_and_metatron_validators(self) -> None:
         self.assertTrue(governance_validators.validate_thermo_landauer(64, 32))
