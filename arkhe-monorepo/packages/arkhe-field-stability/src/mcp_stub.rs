@@ -430,7 +430,7 @@ mod tests {
         use std::sync::Arc;
 
         struct ProxyEnvGuard {
-            saved: Vec<(&'static str, Option<String>)>,
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
         }
 
         impl ProxyEnvGuard {
@@ -447,7 +447,7 @@ mod tests {
                 ];
                 let saved = vars
                     .iter()
-                    .map(|&k| (k, std::env::var(k).ok()))
+                    .map(|&k| (k, std::env::var_os(k)))
                     .collect::<Vec<_>>();
                 for k in [
                     "HTTP_PROXY",
@@ -511,8 +511,29 @@ mod tests {
         });
 
         let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
-        let client = McpClient::try_new("http://127.0.0.1:1").expect("loopback válido");
-        let res = client.get_quality().await;
+
+        // 1. Destino loopback válido deve ser alcançado diretamente sem tocar no proxy.
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/quality"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(QualityReport {
+                overall: 0.92,
+                stability: 0.88,
+                success_rate: 0.96,
+            }))
+            .mount(&mock_server)
+            .await;
+
+        let direct_client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
+        let report = direct_client
+            .get_quality()
+            .await
+            .expect("McpClient deve ignorar HTTP_PROXY e alcançar o servidor diretamente");
+        assert_eq!(report.overall, 0.92);
+
+        // 2. Porta recusada deve falhar em conexão direta, nunca via proxy sentinela.
+        let refused_client = McpClient::try_new("http://127.0.0.1:1").expect("loopback válido");
+        let res = refused_client.get_quality().await;
 
         stop.store(true, Ordering::Relaxed);
         let _ = proxy_thread.join();
