@@ -40,7 +40,7 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
     uint256 public immutable scoringDeadline;
     uint256 public immutable minEvaluatorQuorum;
 
-    uint256 public fundingPool; // ETH held in the AlloPool, to be split
+    uint256 public fundingPool; // ETH held in isolated local custody until finalize, to be split
     uint256 public totalScoreSum;
     uint256 public participatingEvaluatorCount;
     bool public finalized;
@@ -96,13 +96,12 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         emit ProjectRegistered(p);
     }
 
-    /// @notice Fund the retro pool; ETH forwarded into the AlloPool.
+    /// @notice Fund the retro pool; ETH is retained in isolated custody and forwarded to AlloPool JIT on finalize.
     function fund() external payable onlyRole(DEFAULT_ADMIN_ROLE) {
         require(!finalized, "finalized");
         require(!cancelled, "cancelled");
         require(msg.value > 0, "zero");
         fundingPool += msg.value;
-        pool.deposit{value: msg.value}();
     }
 
     function submitScore(address project, uint256 score) external onlyRole(EVALUATOR_ROLE) {
@@ -124,7 +123,8 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         emit Scored(msg.sender, project, score);
     }
 
-    /// @notice Split the funding pool across projects proportionally to total score in O(N).
+    /// @notice Split the funding pool across projects proportionally to total score in O(N),
+    ///         forwarding held ETH to AlloPool JIT before allocating.
     function finalize() external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         require(!finalized, "finalized");
         require(!cancelled, "cancelled");
@@ -132,6 +132,9 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         require(participatingEvaluatorCount >= minEvaluatorQuorum, "quorum not met");
         require(totalScoreSum > 0, "no scores");
         finalized = true;
+        if (fundingPool > 0) {
+            pool.deposit{value: fundingPool}();
+        }
         uint256 n = projects.length;
         for (uint256 i = 0; i < n; i++) {
             address p = projects[i];
@@ -147,7 +150,7 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
     }
 
     /// @notice Cancel a round after the scoring deadline when evaluator quorum was not met.
-    ///         Unallocated funds remain sweepable from AlloPool via `sweepAvailable`.
+    ///         Held funds can then be reclaimed by admin via `reclaimCancelledFunding`.
     function cancelRound() external onlyRole(DEFAULT_ADMIN_ROLE) {
         require(!finalized, "finalized");
         require(!cancelled, "cancelled");
@@ -155,6 +158,18 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         require(participatingEvaluatorCount < minEvaluatorQuorum, "quorum met");
         cancelled = true;
         emit RoundCancelled(fundingPool, participatingEvaluatorCount);
+    }
+
+    /// @notice Reclaim ETH held in isolated custody after a round is cancelled (CEI + nonReentrant).
+    function reclaimCancelledFunding(address to) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
+        require(cancelled, "not cancelled");
+        require(to != address(0), "recipient");
+        uint256 amount = fundingPool;
+        require(amount > 0, "nothing");
+        fundingPool = 0;
+        (bool ok,) = payable(to).call{value: amount}("");
+        require(ok, "xfer");
+        emit CancelledFundingReclaimed(to, amount);
     }
 
     /// @notice Projects pull their allocation after finalization.
