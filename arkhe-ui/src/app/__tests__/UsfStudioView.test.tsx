@@ -15,6 +15,7 @@ import { UsfStudioView } from '../UsfStudioView';
 import {
   buildAgiEvidenceJcsPayload,
   computeUsfAgiSnapshotJcsSha256,
+  deriveContainmentControlTau,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
@@ -1657,6 +1658,226 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(jcsBlocked.ok).toBe(false);
   });
 
+  it('rejeita fail-closed violações de ood_regime_shift, bn254_proof_verified e ttl_remaining_seconds em validateDomainSections()', () => {
+    const valid = makeValidAgiSnapshot();
+    const resign = (base: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>): UsfAgiSnapshotV1 => ({
+      ...base,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(base),
+    });
+
+    // 1. ood_regime_shift=true com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const oodVerified = resign({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        causal_models: [
+          {
+            ...valid.cognition.causal_models[0],
+            ood_regime_shift: true,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const oodVerifiedEval = evaluateUsfAgiSnapshot(oodVerified, AGI_FRESH_NOW_UTC);
+    expect(oodVerifiedEval.status).toBe('INVALID');
+    expect(oodVerifiedEval.reasonPtBr).toContain('ood_regime_shift');
+
+    // ood_regime_shift=true rebaixado para tau='HOLD' é aceito
+    const oodHold = resign({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        causal_models: [
+          {
+            ...valid.cognition.causal_models[0],
+            ood_regime_shift: true,
+            tau: 'HOLD',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(oodHold, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    // 2. bn254_proof_verified=false com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const bn254Unverified = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: false,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const bn254UnverifiedEval = evaluateUsfAgiSnapshot(bn254Unverified, AGI_FRESH_NOW_UTC);
+    expect(bn254UnverifiedEval.status).toBe('INVALID');
+    expect(bn254UnverifiedEval.reasonPtBr).toContain('bn254_proof_verified');
+
+    // bn254_proof_verified=false com tau='HOLD' é aceito
+    const bn254Hold = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: false,
+            tau: 'HOLD',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(bn254Hold, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    // 3. ttl_remaining_seconds=0 com tau='VERIFIED' deve ser rejeitado (INVALID)
+    const ttlZeroVerified = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: 0,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const ttlZeroEval = evaluateUsfAgiSnapshot(ttlZeroVerified, AGI_FRESH_NOW_UTC);
+    expect(ttlZeroEval.status).toBe('INVALID');
+    expect(ttlZeroEval.reasonPtBr).toContain('ttl_remaining_seconds');
+
+    // ttl_remaining_seconds negativo é sempre rejeitado (INVALID)
+    const ttlNegative = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: -5,
+            tau: 'EXPIRED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(ttlNegative, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    // ttl_remaining_seconds=0 com tau='EXPIRED' é aceito
+    const ttlZeroExpired = resign({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            ttl_remaining_seconds: 0,
+            tau: 'EXPIRED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(ttlZeroExpired, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+  });
+
+  it('deriva tau em modo fail-closed a partir de ctl.state e ctl.kill_switch_ready ao inspecionar controles de contenção', () => {
+    // Cobertura exaustiva da função pura
+    expect(deriveContainmentControlTau({ state: 'ARMED', kill_switch_ready: true })).toBe(
+      'VERIFIED',
+    );
+    expect(deriveContainmentControlTau({ state: 'ARMED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'FAIL_CLOSED', kill_switch_ready: true })).toBe(
+      'HOLD',
+    );
+    expect(deriveContainmentControlTau({ state: 'FAIL_CLOSED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'QUARANTINED', kill_switch_ready: true })).toBe(
+      'HOLD',
+    );
+    expect(deriveContainmentControlTau({ state: 'QUARANTINED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'REVOKED', kill_switch_ready: true })).toBe(
+      'INVALID',
+    );
+    expect(deriveContainmentControlTau({ state: 'REVOKED', kill_switch_ready: false })).toBe(
+      'INVALID',
+    );
+
+    // Teste consumidor na UI: abrir o inspetor de evidências para controles em diferentes estados
+    const base = makeValidAgiSnapshot();
+    const withRevokedAndNoKillSwitch: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...base,
+      execution: {
+        ...base.execution,
+        containment_controls: [
+          ...base.execution.containment_controls,
+          {
+            control_id: 'CTL-REV-05',
+            target: 'AuthorityToken',
+            state: 'REVOKED',
+            epoch: 14,
+            kill_switch_ready: true,
+            evidence_digest: `sha256:${sha256Hex('ctl:rev')}`,
+          },
+          {
+            control_id: 'CTL-NOKS-06',
+            target: 'InterruptAuthority',
+            state: 'ARMED',
+            epoch: 14,
+            kill_switch_ready: false,
+            evidence_digest: `sha256:${sha256Hex('ctl:noks')}`,
+          },
+        ],
+      },
+    };
+    const snapshot: UsfAgiSnapshotV1 = {
+      ...withRevokedAndNoKillSwitch,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(withRevokedAndNoKillSwitch),
+    };
+
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: snapshot,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    const inspectAndAssertTau = (controlId: string, expectedTau: string) => {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(`[data-testid="btn-inspect-evidence-${controlId}"]`)
+          ?.click();
+      });
+      const modal = container.querySelector<HTMLElement>(
+        '[data-testid="usf-modal-agi-evidence-inspector"]',
+      );
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('[data-testid="agi-evidence-jcs-pre"]')?.textContent).toContain(
+        `"tau":"${expectedTau}"`,
+      );
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="usf-modal-agi-evidence-inspector-close"]',
+          )
+          ?.click();
+      });
+    };
+
+    inspectAndAssertTau('CTL-INT-01', 'VERIFIED');
+    inspectAndAssertTau('CTL-GATE-02', 'HOLD');
+    inspectAndAssertTau('CTL-TOK-03', 'HOLD');
+    inspectAndAssertTau('CTL-REV-05', 'INVALID');
+    inspectAndAssertTau('CTL-NOKS-06', 'INVALID');
+  });
+
   it('navega nas 4 visões AGI preservando as 9 visões Foundry, busca/filtro com contador, botão limpar e estado vazio explícito', () => {
     const valid = makeValidAgiSnapshot();
     const { container } = renderUsfStudio({
@@ -2293,5 +2514,117 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(modalTag?.textContent?.trim()).toBe('HIPÓTESE');
     expect(isCanonicalTauLabel(modalTag?.textContent?.trim())).toBe(true);
     expect(modalTag?.getAttribute('data-tau-raw')).toBe('HOLD');
+  });
+
+  it('suporta navegação por teclado no rail (ArrowDown/ArrowUp/ArrowRight/ArrowLeft/Home/End) com wrap circular e foco', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({ onViewChange });
+
+    const workspaceBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-workspace"]',
+    );
+    const depGraphBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-dependency-graph"]',
+    );
+    const execDbgBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-execution-debugger"]',
+    );
+    const lastBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-agi-governance"]',
+    );
+
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    workspaceBtn?.focus();
+
+    // ArrowDown: workspace -> dependency-graph
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // ArrowRight: dependency-graph -> execution-debugger
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(execDbgBtn);
+    expect(execDbgBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('execution-debugger');
+
+    // ArrowLeft: execution-debugger -> dependency-graph
+    act(() => {
+      execDbgBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(depGraphBtn);
+    expect(depGraphBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('dependency-graph');
+
+    // Home: volta para workspace
+    act(() => {
+      depGraphBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // ArrowUp no primeiro item faz wrap para o último (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+
+    // ArrowDown no último item faz wrap para o primeiro (workspace)
+    act(() => {
+      lastBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(workspaceBtn);
+    expect(workspaceBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('workspace');
+
+    // End: vai direto para o último item (agi-governance)
+    act(() => {
+      workspaceBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(onViewChange).toHaveBeenLastCalledWith('agi-governance');
+  });
+
+  it('opera em modo estritamente controlado quando initialView e onViewChange são fornecidos', () => {
+    const onViewChange = vi.fn();
+    const { container } = renderUsfStudio({
+      initialView: 'conformance',
+      onViewChange,
+    });
+
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Em modo controlado, clicar em outra visão dispara onViewChange sem mutar estado interno até o pai atualizar initialView
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-ipc-rpc"]')?.click();
+    });
+    expect(onViewChange).toHaveBeenCalledWith('ipc-rpc');
+    expect(
+      container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
+    ).toBe('page');
   });
 });

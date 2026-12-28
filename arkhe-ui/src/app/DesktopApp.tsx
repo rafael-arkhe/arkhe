@@ -1,5 +1,5 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
@@ -8,6 +8,7 @@ import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './Trust
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import { UpdatesSessionProvider, useOptionalUpdatesSession } from './UpdatesSessionProvider';
 import { useGgufSessionState } from './useGgufSessionState';
+import type { UsfViewId } from './usf-studio-model';
 import {
   useOptionalVerificationSession,
   VerificationSessionProvider,
@@ -15,7 +16,12 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
-import { parseVerifierMode } from './verifier-mode';
+import {
+  buildUsfViewSearch,
+  buildVerifierModeSearch,
+  parseUsfViewSearch,
+  parseVerifierMode,
+} from './verifier-mode';
 
 export type { OfflineReplicationVerificationResult } from './offline-replication-verifier';
 
@@ -92,6 +98,11 @@ function DesktopAppShell({
       ? 'usf-studio'
       : 'ovb',
   );
+  const [usfView, setUsfView] = useState<UsfViewId>(() =>
+    typeof window !== 'undefined' && parseVerifierMode(window.location.search) === 'usf-studio'
+      ? parseUsfViewSearch(window.location.search)
+      : 'workspace',
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -120,6 +131,53 @@ function DesktopAppShell({
   const handleSelectLegacySampleTrustRoot = useCallback(() => {
     selectProfile(DEV_LOCAL_PRESET_ID);
   }, [selectProfile]);
+
+  const handleTabChange = useCallback((nextTab: DesktopTab) => {
+    setActiveTab(nextTab);
+    if (nextTab !== 'usf-studio') {
+      setUsfView('workspace');
+    }
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildVerifierModeSearch(
+      window.location.search,
+      nextTab === 'updates' ? 'ovb' : nextTab,
+    );
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, []);
+
+  const handleUsfViewChange = useCallback((nextView: UsfViewId) => {
+    setUsfView(nextView);
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildUsfViewSearch(window.location.search, nextView);
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const nextMode = parseVerifierMode(window.location.search);
+      setActiveTab(nextMode);
+      setUsfView(
+        nextMode === 'usf-studio' ? parseUsfViewSearch(window.location.search) : 'workspace',
+      );
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   const tabs = useMemo<readonly VerifierShellTab<DesktopTab>[]>(
     () => [
@@ -225,7 +283,7 @@ function DesktopAppShell({
       <VerifierShell
         tabs={tabs}
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         idPrefix="desktop-shell"
         navAriaLabel={catalog.app.ovb.navAriaLabel}
         skipToMainLabel={catalog.app.ovb.skipToMain}
@@ -314,7 +372,11 @@ function DesktopAppShell({
 
         <TabPanel value="usf-studio" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
-            <UsfStudioView onNavigateMode={setActiveTab} />
+            <UsfStudioView
+              initialView={usfView}
+              onViewChange={handleUsfViewChange}
+              onNavigateMode={handleTabChange}
+            />
           </Suspense>
         </TabPanel>
       </VerifierShell>

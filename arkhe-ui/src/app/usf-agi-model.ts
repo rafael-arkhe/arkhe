@@ -40,6 +40,26 @@ export function isUsfAgiViewId(viewId: UsfViewId): viewId is UsfAgiViewId {
   return (USF_AGI_VIEW_IDS as readonly string[]).includes(viewId);
 }
 
+/**
+ * Deriva o rótulo epistêmico `tau` de um controle de contenção em modo fail-closed
+ * a partir de `state` e `kill_switch_ready` (nunca fabrica `VERIFIED` sem kill-switch pronto
+ * e estado `ARMED`).
+ */
+export function deriveContainmentControlTau(
+  ctl: Pick<UsfAgiContainmentControl, 'state' | 'kill_switch_ready'>,
+): UsfAgiTauLabel {
+  if (ctl.kill_switch_ready !== true || ctl.state === 'REVOKED') {
+    return 'INVALID';
+  }
+  if (ctl.state === 'ARMED') {
+    return 'VERIFIED';
+  }
+  if (ctl.state === 'QUARANTINED' || ctl.state === 'FAIL_CLOSED') {
+    return 'HOLD';
+  }
+  return 'INVALID';
+}
+
 export type UsfAgiFreshnessStatus = 'VERIFIED' | 'MISSING' | 'EXPIRED' | 'INVALID';
 export type UsfAgiTauLabel = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'INVALID';
 
@@ -54,20 +74,12 @@ export function mapUsfAgiTauToCanonical(tau: UsfAgiTauLabel): CanonicalTauLabel 
 }
 
 /**
- * Deriva o rótulo epistêmico `τ` de um controle de contenção de forma estritamente fail-closed
- * a partir de `ctl.state` e `ctl.kill_switch_ready`.
+ * Alias compatível para derivação fail-closed do rótulo epistêmico `τ` de contenção.
  */
-export function resolveContainmentControlTau(ctl: UsfAgiContainmentControl): UsfAgiTauLabel {
-  if (ctl.kill_switch_ready !== true || ctl.state === 'REVOKED') {
-    return 'INVALID';
-  }
-  if (ctl.state === 'ARMED') {
-    return 'VERIFIED';
-  }
-  if (ctl.state === 'QUARANTINED' || ctl.state === 'FAIL_CLOSED') {
-    return 'HOLD';
-  }
-  return 'INVALID';
+export function resolveContainmentControlTau(
+  ctl: Pick<UsfAgiContainmentControl, 'state' | 'kill_switch_ready'>,
+): UsfAgiTauLabel {
+  return deriveContainmentControlTau(ctl);
 }
 export type UsfAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 export type UsfAgiModelOperation = 'pin' | 'promote' | 'resolve';
@@ -447,10 +459,10 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       typeof model.tau !== 'string' ||
       !VALID_TAU_LABELS.has(model.tau)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: modelo causal malformado ou com τ inválido.';
+      return 'INDISPONIVEL_FAIL_CLOSED: entrada de modelo causal malformada em cognition.causal_models.';
     }
-    if (model.ood_regime_shift === true && model.tau === 'VERIFIED') {
-      return `INDISPONIVEL_FAIL_CLOSED: violação epistêmica em '${model.model_id}' — deslocamento OOD (ood_regime_shift=true) não pode declarar τ VERIFIED.`;
+    if (model.ood_regime_shift && model.tau === 'VERIFIED') {
+      return `INDISPONIVEL_FAIL_CLOSED: violação epistêmica em '${model.model_id}' — modelo causal com ood_regime_shift=true não pode declarar tau='VERIFIED'.`;
     }
   }
 
@@ -546,16 +558,17 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       typeof anchor.bn254_proof_verified !== 'boolean' ||
       typeof anchor.ttl_remaining_seconds !== 'number' ||
       !Number.isFinite(anchor.ttl_remaining_seconds) ||
+      anchor.ttl_remaining_seconds < 0 ||
       typeof anchor.tau !== 'string' ||
       !VALID_TAU_LABELS.has(anchor.tau)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: âncora Juno malformada ou com τ inválido.';
+      return 'INDISPONIVEL_FAIL_CLOSED: âncora Juno malformada em governance.juno_anchors.';
     }
-    if (
-      anchor.tau === 'VERIFIED' &&
-      (!anchor.bn254_proof_verified || anchor.ttl_remaining_seconds <= 0)
-    ) {
-      return `INDISPONIVEL_FAIL_CLOSED: violação epistêmica em '${anchor.anchor_id}' — âncora Juno sem prova BN254 verificada ou com TTL expirado (${anchor.ttl_remaining_seconds}s) não pode declarar τ VERIFIED.`;
+    if (anchor.tau === 'VERIFIED' && !anchor.bn254_proof_verified) {
+      return `INDISPONIVEL_FAIL_CLOSED: violação criptográfica em '${anchor.anchor_id}' — âncora Juno com bn254_proof_verified=false não pode declarar tau='VERIFIED'.`;
+    }
+    if (anchor.tau === 'VERIFIED' && anchor.ttl_remaining_seconds <= 0) {
+      return `INDISPONIVEL_FAIL_CLOSED: violação de janela de validade em '${anchor.anchor_id}' — âncora Juno com ttl_remaining_seconds=${anchor.ttl_remaining_seconds} não pode declarar tau='VERIFIED'.`;
     }
   }
 

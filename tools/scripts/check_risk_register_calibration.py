@@ -27,7 +27,7 @@ import math
 import re
 import sys
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +39,7 @@ MIN_PROBABILITY = 0.01
 MAX_PROBABILITY = 0.99
 MIN_CRITERION_LENGTH = 10
 BRIER_CELL_TOLERANCE = 1e-4
+DEFAULT_WARN_WITHIN_DAYS = 7
 
 RISK_ID_RE = re.compile(r"^R\d+$")
 ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -100,6 +101,17 @@ class RiskEntry:
 
 
 @dataclass(frozen=True)
+class ExpiringRiskWarning:
+    """Aviso preventivo não-bloqueante para risco aberto próximo do vencimento."""
+
+    risk_id: str
+    line_number: int
+    due_date: str
+    days_remaining: int
+    message: str
+
+
+@dataclass(frozen=True)
 class CalibrationReport:
     """Relatório estruturado da validação de calibração probabilística."""
 
@@ -112,6 +124,8 @@ class CalibrationReport:
     risks: list[RiskEntry]
     errors: list[str]
     as_of: str | None = None
+    warn_within_days: int = DEFAULT_WARN_WITHIN_DAYS
+    expiring_soon: list[ExpiringRiskWarning] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o relatório para dicionário compatível com JSON."""
@@ -119,11 +133,13 @@ class CalibrationReport:
             "ok": self.ok,
             "path": self.path,
             "as_of": self.as_of,
+            "warn_within_days": self.warn_within_days,
             "total_risks": self.total_risks,
             "open_count": self.open_count,
             "resolved_count": self.resolved_count,
             "brier_score": self.brier_score,
             "risks": [asdict(item) for item in self.risks],
+            "expiring_soon": [asdict(item) for item in self.expiring_soon],
             "errors": list(self.errors),
         }
 
@@ -468,11 +484,30 @@ def validate_markdown(
     content: str,
     source: str = "<memory>",
     as_of: datetime.date | None = None,
+    warn_within_days: int = DEFAULT_WARN_WITHIN_DAYS,
 ) -> CalibrationReport:
     """Valida o conteúdo Markdown de um registro de riscos em modo fail-closed."""
     errors: list[str] = []
     risks: list[RiskEntry] = []
+    expiring_soon: list[ExpiringRiskWarning] = []
     as_of_iso = as_of.isoformat() if as_of is not None else None
+
+    if isinstance(warn_within_days, bool) or warn_within_days < 0:
+        return CalibrationReport(
+            ok=False,
+            path=source,
+            as_of=as_of_iso,
+            warn_within_days=warn_within_days,
+            total_risks=0,
+            open_count=0,
+            resolved_count=0,
+            brier_score=None,
+            risks=[],
+            expiring_soon=[],
+            errors=[
+                f"FAIL_CLOSED: --warn-within-days deve ser inteiro >= 0 (recebido {warn_within_days!r})."
+            ],
+        )
 
     tables = _extract_tables(content)
     if not tables:
@@ -483,11 +518,13 @@ def validate_markdown(
             ok=False,
             path=source,
             as_of=as_of_iso,
+            warn_within_days=warn_within_days,
             total_risks=0,
             open_count=0,
             resolved_count=0,
             brier_score=None,
             risks=[],
+            expiring_soon=[],
             errors=errors,
         )
 
@@ -507,11 +544,13 @@ def validate_markdown(
             ok=False,
             path=source,
             as_of=as_of_iso,
+            warn_within_days=warn_within_days,
             total_risks=0,
             open_count=0,
             resolved_count=0,
             brier_score=None,
             risks=[],
+            expiring_soon=[],
             errors=errors,
         )
 
@@ -648,12 +687,26 @@ def validate_markdown(
                     and state_info is not None
                     and outcome is None
                     and parsed_due_date is not None
-                    and parsed_due_date < as_of
                 ):
-                    errors.append(
-                        f"FAIL_CLOSED: linha {line_no} ({risk_id}): risco aberto vencido "
-                        f"(Prazo {raw_due_date} < {as_of.isoformat()}) sem desfecho registrado (outcome=null)."
-                    )
+                    days_remaining = (parsed_due_date - as_of).days
+                    if days_remaining < 0:
+                        errors.append(
+                            f"FAIL_CLOSED: linha {line_no} ({risk_id}): risco aberto vencido "
+                            f"(Prazo {raw_due_date} < {as_of.isoformat()}) sem desfecho registrado (outcome=null)."
+                        )
+                    elif days_remaining <= warn_within_days:
+                        expiring_soon.append(
+                            ExpiringRiskWarning(
+                                risk_id=risk_id,
+                                line_number=line_no,
+                                due_date=raw_due_date,
+                                days_remaining=days_remaining,
+                                message=(
+                                    f"AVISO: linha {line_no} ({risk_id}): risco aberto vence em "
+                                    f"{days_remaining} dia(s) (Prazo {raw_due_date}, referência {as_of.isoformat()})."
+                                ),
+                            )
+                        )
 
         ci_value: tuple[float, float] | None = None
         if ic_col is not None:
@@ -697,11 +750,13 @@ def validate_markdown(
         ok=len(errors) == 0,
         path=source,
         as_of=as_of_iso,
+        warn_within_days=warn_within_days,
         total_risks=len(seen_ids),
         open_count=open_count,
         resolved_count=resolved_count,
         brier_score=brier_score,
         risks=risks,
+        expiring_soon=expiring_soon,
         errors=errors,
     )
 
@@ -710,6 +765,7 @@ def validate_file(
     path: Path,
     as_of: datetime.date | None = None,
     json_source: Path | None = None,
+    warn_within_days: int = DEFAULT_WARN_WITHIN_DAYS,
 ) -> CalibrationReport:
     """Lê e valida um arquivo Markdown de registro de riscos em modo fail-closed.
 
@@ -722,11 +778,13 @@ def validate_file(
             ok=False,
             path=str(path),
             as_of=as_of_iso,
+            warn_within_days=warn_within_days,
             total_risks=0,
             open_count=0,
             resolved_count=0,
             brier_score=None,
             risks=[],
+            expiring_soon=[],
             errors=[f"FAIL_CLOSED: arquivo de registro de riscos não encontrado: {path}"],
         )
 
@@ -737,15 +795,22 @@ def validate_file(
             ok=False,
             path=str(path),
             as_of=as_of_iso,
+            warn_within_days=warn_within_days,
             total_risks=0,
             open_count=0,
             resolved_count=0,
             brier_score=None,
             risks=[],
+            expiring_soon=[],
             errors=[f"FAIL_CLOSED: erro ao ler {path}: {exc}"],
         )
 
-    report = validate_markdown(content, source=str(path), as_of=as_of)
+    report = validate_markdown(
+        content,
+        source=str(path),
+        as_of=as_of,
+        warn_within_days=warn_within_days,
+    )
 
     effective_json_source = json_source
     if effective_json_source is None and path.resolve() == DEFAULT_REGISTER_PATH.resolve():
@@ -793,13 +858,29 @@ def validate_file(
         ok=False,
         path=report.path,
         as_of=report.as_of,
+        warn_within_days=report.warn_within_days,
         total_risks=report.total_risks,
         open_count=report.open_count,
         resolved_count=report.resolved_count,
         brier_score=report.brier_score,
         risks=report.risks,
+        expiring_soon=report.expiring_soon,
         errors=combined_errors,
     )
+
+
+def _format_expiring_warnings(report: CalibrationReport) -> str:
+    """Formata avisos preventivos não-bloqueantes para riscos próximos do vencimento."""
+    if not report.expiring_soon:
+        return ""
+    ref_suffix = f" a partir de {report.as_of}" if report.as_of else ""
+    lines = [
+        f"AVISO: {len(report.expiring_soon)} risco(s) aberto(s) vencem em até "
+        f"{report.warn_within_days} dia(s){ref_suffix}:"
+    ]
+    for warning in report.expiring_soon:
+        lines.append(f"  - {warning.message}")
+    return "\n".join(lines)
 
 
 def _format_text_report(report: CalibrationReport) -> str:
@@ -859,6 +940,17 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--warn-within-days",
+        dest="warn_within_days",
+        type=int,
+        default=DEFAULT_WARN_WITHIN_DAYS,
+        help=(
+            "Janela preventiva em dias (>= 0) para emitir aviso não-bloqueante em stderr "
+            "e no campo expiring_soon para riscos abertos com 0 <= (due_date - as_of) <= N "
+            f"(padrão: {DEFAULT_WARN_WITHIN_DAYS})."
+        ),
+    )
+    parser.add_argument(
         "--json-source",
         dest="json_source",
         type=Path,
@@ -876,6 +968,28 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     target_path = args.file_path if args.file_path is not None else args.path
+    if args.warn_within_days < 0:
+        report = CalibrationReport(
+            ok=False,
+            path=str(target_path),
+            as_of=args.as_of,
+            warn_within_days=args.warn_within_days,
+            total_risks=0,
+            open_count=0,
+            resolved_count=0,
+            brier_score=None,
+            risks=[],
+            expiring_soon=[],
+            errors=[
+                f"FAIL_CLOSED: --warn-within-days deve ser inteiro >= 0 (recebido {args.warn_within_days!r})."
+            ],
+        )
+        if args.json:
+            print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(_format_text_report(report))
+        return 1
+
     if args.as_of is not None:
         as_of_date, as_of_err = parse_iso_date(args.as_of)
         if as_of_err is not None or as_of_date is None:
@@ -883,11 +997,13 @@ def main(argv: list[str] | None = None) -> int:
                 ok=False,
                 path=str(target_path),
                 as_of=args.as_of,
+                warn_within_days=args.warn_within_days,
                 total_risks=0,
                 open_count=0,
                 resolved_count=0,
                 brier_score=None,
                 risks=[],
+                expiring_soon=[],
                 errors=[f"--as-of inválido: {as_of_err}"],
             )
             if args.json:
@@ -898,7 +1014,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         as_of_date = datetime.date.today()
 
-    report = validate_file(target_path, as_of=as_of_date, json_source=args.json_source)
+    report = validate_file(
+        target_path,
+        as_of=as_of_date,
+        json_source=args.json_source,
+        warn_within_days=args.warn_within_days,
+    )
+    warning_text = _format_expiring_warnings(report)
+    if warning_text:
+        print(warning_text, file=sys.stderr)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:

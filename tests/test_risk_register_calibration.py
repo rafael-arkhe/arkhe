@@ -470,7 +470,8 @@ def test_production_risk_register_json_is_valid_and_calibrated() -> None:
     """Valida que `governance/risk-register.v1.json` contém R1..R13 calibrados, válidos e sem vencidos em aberto."""
     assert RISK_REGISTER_JSON_PATH.is_file(), "governance/risk-register.v1.json não encontrado"
     payload = _load_production_register()
-    assert validate_risk_register(payload, as_of=datetime.date(2026, 12, 27)) == []
+    assert validate_risk_register(payload, as_of=datetime.date(2026, 12, 28)) == []
+    assert validate_risk_register(payload, as_of=datetime.date(2027, 1, 1)) == []
 
     risk_ids = [entry["id"] for entry in payload["risks"]]
     expected_ids = [f"R{i}" for i in range(1, 14)]
@@ -479,8 +480,8 @@ def test_production_risk_register_json_is_valid_and_calibrated() -> None:
     assert payload["calibration_policy"]["verbal_probabilities_allowed"] is False
 
     resolved_risks = [entry for entry in payload["risks"] if entry["outcome"] is not None]
-    assert len(resolved_risks) >= 2
-    assert compute_mean_brier_score(payload["risks"]) == pytest.approx(0.2125, abs=1e-6)
+    assert len(resolved_risks) == 6
+    assert compute_mean_brier_score(payload["risks"]) == pytest.approx(1.49 / 6, abs=1e-6)
 
 
 def test_brier_score_computation_and_resolved_entries() -> None:
@@ -553,11 +554,12 @@ def test_schema_contract_closes_additional_properties() -> None:
 
 
 def test_real_risk_register_is_probabilistically_calibrated() -> None:
-    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação em 2026-12-27."""
-    report = validator.validate_file(REAL_REGISTER_PATH, as_of=datetime.date(2026, 12, 27))
+    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação em 2026-12-28 e 2027-01-01."""
+    report = validator.validate_file(REAL_REGISTER_PATH, as_of=datetime.date(2027, 1, 1))
 
     assert report.ok, f"Erros inesperados no registro real: {report.errors}"
     assert report.errors == []
+    assert report.expiring_soon == []
     assert report.total_risks == 13
     assert [risk.risk_id for risk in report.risks] == [f"R{i}" for i in range(1, 14)]
     for risk in report.risks:
@@ -565,9 +567,9 @@ def test_real_risk_register_is_probabilistically_calibrated() -> None:
         assert len(risk.resolution_criterion) >= validator.MIN_CRITERION_LENGTH
         assert risk.state in {"Aberto", "Ocorreu", "Não ocorreu"}
         assert risk.due_date is not None
-    assert report.open_count == 11
-    assert report.resolved_count == 2
-    assert report.brier_score == pytest.approx(0.2125, abs=1e-6)
+    assert report.open_count == 7
+    assert report.resolved_count == 6
+    assert report.brier_score == pytest.approx(1.49 / 6, abs=1e-6)
 
 
 def test_rejects_overdue_open_risk_without_outcome(tmp_path: Path) -> None:
@@ -777,7 +779,7 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
             sys.executable,
             str(VALIDATOR_SCRIPT),
             "--as-of",
-            "2026-12-27",
+            "2027-01-01",
             "--json",
             str(REAL_REGISTER_PATH),
         ],
@@ -786,11 +788,13 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
         check=False,
     )
     assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    assert ok_proc.stderr == ""
     payload = json.loads(ok_proc.stdout)
     assert payload["ok"] is True
     assert payload["total_risks"] == 13
-    assert payload["resolved_count"] == 2
-    assert payload["brier_score"] == pytest.approx(0.2125, abs=1e-6)
+    assert payload["resolved_count"] == 6
+    assert payload["expiring_soon"] == []
+    assert payload["brier_score"] == pytest.approx(1.49 / 6, abs=1e-6)
 
     bad_file = tmp_path / "bad_register.md"
     bad_file.write_text(
@@ -1025,3 +1029,114 @@ def test_cli_rejects_json_markdown_drift(tmp_path: Path) -> None:
     missing_payload = json.loads(missing_proc.stdout)
     assert missing_payload["ok"] is False
     assert any("fonte JSON canônica não encontrada" in err for err in missing_payload["errors"])
+
+
+def test_warn_within_days_alerts_expiring_open_risks_without_blocking(tmp_path: Path) -> None:
+    """Teste consumidor (Guardrail #1): `expiring_soon` alerta vencimentos em <= 7 dias sem bloquear,
+    enquanto riscos vencidos (`due_date < as_of` com `outcome=null`) continuam falhando fechado."""
+    as_of = datetime.date(2026, 12, 28)
+    markdown = """# Registro com Riscos Próximos do Vencimento
+
+| ID | Risco | Probabilidade | Prazo | Critério de Resolução | Estado |
+|---|---|---|---|---|---|
+| R1 | Risco aberto vence hoje | 0.40 | 2026-12-28 | Verificação de build sem quebra no Domínio A até 2026-12-28 | Aberto |
+| R2 | Risco aberto vence em 3 dias | 0.50 | 2026-12-31 | Auditoria de manifestos Docker/Compose concluída até 2026-12-31 | Aberto |
+| R3 | Risco aberto vence em 7 dias (limite) | 0.35 | 2027-01-04 | Relatório de integração entregue sem erro até 2027-01-04 | Aberto |
+| R4 | Risco aberto fora da janela (8 dias) | 0.45 | 2027-01-05 | Benchmark de fase concluído dentro do prazo de 2027-01-05 | Aberto |
+| R5 | Risco já resolvido dentro da janela | 0.60 | 2026-12-31 | Verificação automatizada concluída com desfecho registrado | Não ocorreu |
+"""
+    # 1) Validação em memória: alerta R1, R2 e R3 (0, 3 e 7 dias) e ignora R4 (8 dias) e R5 (resolvido)
+    report = validator.validate_markdown(markdown, source="fixture-expiring.md", as_of=as_of)
+    assert report.ok, report.errors
+    assert report.warn_within_days == 7
+    assert [(w.risk_id, w.days_remaining) for w in report.expiring_soon] == [
+        ("R1", 0),
+        ("R2", 3),
+        ("R3", 7),
+    ]
+
+    # 2) Janela customizada (--warn-within-days 3): apenas R1 e R2
+    report_short = validator.validate_markdown(
+        markdown,
+        source="fixture-expiring.md",
+        as_of=as_of,
+        warn_within_days=3,
+    )
+    assert report_short.ok
+    assert [(w.risk_id, w.days_remaining) for w in report_short.expiring_soon] == [
+        ("R1", 0),
+        ("R2", 3),
+    ]
+
+    # 3) CLI: retorno 0 (não-bloqueante), aviso em stderr e campo `expiring_soon` no JSON
+    expiring_file = tmp_path / "expiring_register.md"
+    expiring_file.write_text(markdown, encoding="utf-8")
+
+    cli_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-28",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cli_proc.returncode == 0, cli_proc.stdout + cli_proc.stderr
+    assert "AVISO:" in cli_proc.stderr
+    assert "(R1)" in cli_proc.stderr and "(R2)" in cli_proc.stderr and "(R3)" in cli_proc.stderr
+    assert "(R4)" not in cli_proc.stderr and "(R5)" not in cli_proc.stderr
+
+    cli_payload = json.loads(cli_proc.stdout)
+    assert cli_payload["ok"] is True
+    assert cli_payload["warn_within_days"] == 7
+    assert [(item["risk_id"], item["days_remaining"]) for item in cli_payload["expiring_soon"]] == [
+        ("R1", 0),
+        ("R2", 3),
+        ("R3", 7),
+    ]
+
+    # 4) Valor negativo em --warn-within-days falha fechado
+    neg_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-28",
+            "--warn-within-days",
+            "-1",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert neg_proc.returncode == 1
+    neg_payload = json.loads(neg_proc.stdout)
+    assert neg_payload["ok"] is False
+    assert any("--warn-within-days" in err for err in neg_payload["errors"])
+
+    # 5) Risco vencido (due_date < as_of com outcome=null) continua falhando fechado e não é rebaixado para aviso
+    overdue_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2027-01-01",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert overdue_proc.returncode == 1
+    overdue_payload = json.loads(overdue_proc.stdout)
+    assert overdue_payload["ok"] is False
+    assert any("(R1)" in err and "vencido" in err for err in overdue_payload["errors"])
+    assert any("(R2)" in err and "vencido" in err for err in overdue_payload["errors"])
+    assert [item["risk_id"] for item in overdue_payload["expiring_soon"]] == ["R3", "R4"]
