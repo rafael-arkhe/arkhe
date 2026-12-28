@@ -3,11 +3,10 @@
 use crate::error::OrcidError;
 use crate::id::OrcidId;
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder, is_loopback_host, validate_egress_host_with_loopback,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// The ORCID public API version this client targets.
@@ -233,17 +232,13 @@ impl Default for OrcidClient {
     }
 }
 
-/// Builds the hardened `reqwest::Client`: redirects disabled, fail-closed
-/// [`SafeEgressResolver`] attached, and explicit connect/request timeouts
-/// (no fallback to `Client::new()`).
+/// Builds the hardened `reqwest::Client` via [`hardened_http_client_builder`]:
+/// environment proxies ignored (`.no_proxy()`), redirects disabled, fail-closed
+/// DNS resolver attached, and explicit connect/request timeouts (no fallback
+/// to `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, OrcidError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-            allow_loopback,
-        )))
+    hardened_http_client_builder(ORCID_REQUEST_TIMEOUT, allow_loopback)
         .connect_timeout(ORCID_CONNECT_TIMEOUT)
-        .timeout(ORCID_REQUEST_TIMEOUT)
         .build()
         .map_err(|err| {
             OrcidError::Transport(format!("failed to build hardened ORCID HTTP client: {err}"))
@@ -519,5 +514,85 @@ mod tests {
                 "OrcidClient::with_base_url must fail closed on private/metadata host: {forbidden}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn orcid_client_ignores_env_proxy_and_enforces_safe_egress() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.writable().await;
+                let _ = socket.try_write(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
+        let client = OrcidClient::try_with_base_url("https://orcid.invalid/v3.0")
+            .expect("URL base HTTPS sintaticamente válida");
+        let err = client.verify(&id).await;
+        assert!(
+            matches!(err, Err(OrcidError::Transport(_))),
+            "OrcidClient must ignore HTTPS_PROXY and fail closed: {err:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "OrcidClient must not route requests via HTTP_PROXY/HTTPS_PROXY"
+        );
+
+        proxy_task.abort();
     }
 }

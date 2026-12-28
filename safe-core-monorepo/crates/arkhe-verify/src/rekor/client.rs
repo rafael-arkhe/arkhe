@@ -26,11 +26,10 @@
 //! consultado.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder, is_loopback_host, validate_egress_host_with_loopback,
 };
 
 use crate::error::RekorError;
@@ -262,17 +261,13 @@ impl Default for RekorClient {
     }
 }
 
-/// Constrói o `reqwest::Client` endurecido: sem redirecionamentos automáticos,
-/// com resolvedor DNS fail-closed [`SafeEgressResolver`] e timeouts explícitos
-/// de conexão e requisição (sem fallback para `Client::new()`).
+/// Constrói o `reqwest::Client` endurecido via [`hardened_http_client_builder`]:
+/// sem proxy de ambiente (`.no_proxy()`), sem redirecionamentos automáticos,
+/// com resolvedor DNS fail-closed e timeouts explícitos de conexão e requisição
+/// (sem fallback para `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, RekorError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-            allow_loopback,
-        )))
+    hardened_http_client_builder(REKOR_REQUEST_TIMEOUT, allow_loopback)
         .connect_timeout(REKOR_CONNECT_TIMEOUT)
-        .timeout(REKOR_REQUEST_TIMEOUT)
         .build()
         .map_err(|err| {
             RekorError::Transport(format!(
@@ -493,5 +488,84 @@ mod tests {
                 "RekorClient::with_base_url deve falhar fechado em host privado/metadata: {forbidden}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn rekor_client_ignores_env_proxy_and_enforces_safe_egress() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.writable().await;
+                let _ = socket.try_write(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let client = RekorClient::try_with_base_url("https://rekor.invalid")
+            .expect("URL base HTTPS sintaticamente válida");
+        let err = client.log_entry(0).await;
+        assert!(
+            matches!(err, Err(RekorError::Transport(_))),
+            "RekorClient deve ignorar HTTPS_PROXY e falhar fechado: {err:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "RekorClient não deve rotear requisições via HTTP_PROXY/HTTPS_PROXY"
+        );
+
+        proxy_task.abort();
     }
 }

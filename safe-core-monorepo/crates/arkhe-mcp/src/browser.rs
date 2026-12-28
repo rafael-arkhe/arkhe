@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::egress::SafeEgressResolver;
+use crate::egress::{hardened_http_client_builder, SafeEgressResolver};
 use crate::tools::{
     BrowserClickArgs, BrowserExtractDomArgs, BrowserFillArgs, BrowserNavigateArgs,
     BrowserSandboxConfig, ToolOutcome,
@@ -128,16 +128,12 @@ impl BrowserSandboxManager {
     /// Constrói um gerenciador ativo a partir de uma política [`BrowserSandboxConfig`] validada.
     pub fn new(config: BrowserSandboxConfig) -> Result<Self, String> {
         let validated = config.validated()?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_millis(validated.request_timeout_ms))
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-                validated.allow_loopback_for_tests,
-            )))
-            .build()
-            .map_err(|err| {
-                format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}")
-            })?;
+        let http = hardened_http_client_builder(
+            Duration::from_millis(validated.request_timeout_ms),
+            validated.allow_loopback_for_tests,
+        )
+        .build()
+        .map_err(|err| format!("FAIL_CLOSED: erro ao construir cliente HTTP sandboxed: {err}"))?;
         Ok(Self {
             config: Some(validated),
             http: Some(http),
@@ -1075,9 +1071,7 @@ mod tests {
             }
         });
 
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::new()))
+        let client = hardened_http_client_builder(Duration::from_secs(2), false)
             .build()
             .expect("cliente HTTP com SafeEgressResolver");
         let err = client
@@ -1095,5 +1089,93 @@ mod tests {
         );
 
         sentinel.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_egress_ignores_env_proxy_and_blocks_private_targets() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let resp =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 27\r\nConnection: close\r\n\r\n<html><title>Proxy</title></html>";
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let cfg = BrowserSandboxConfig::new(vec!["blocked.invalid".to_string()], 2, 5_000)
+            .expect("configuração válida");
+        let manager = BrowserSandboxManager::new(cfg).expect("gerenciador válido");
+
+        let outcome = manager
+            .navigate(BrowserNavigateArgs {
+                session_id: "proxy-regression".to_string(),
+                url: "http://blocked.invalid/secret".to_string(),
+            })
+            .await;
+        match outcome {
+            ToolOutcome::Invalid(payload) => {
+                assert_eq!(payload["error"], "navigation_failed");
+            }
+            other => panic!(
+                "BrowserSandboxManager deve ignorar HTTP_PROXY e falhar fechado, obtido: {other:?}"
+            ),
+        }
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "BrowserSandboxManager não deve rotear requisições via HTTP_PROXY/HTTPS_PROXY"
+        );
+
+        proxy_task.abort();
     }
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder, is_loopback_host, validate_egress_host_with_loopback,
 };
 use arkhe_core::SafetyVerdict;
 use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
@@ -199,13 +199,8 @@ impl HttpArkheChainAdapter {
         let raw_endpoint = endpoint.into();
         let (validated_url, allow_loopback) = validate_chain_endpoint(&raw_endpoint)?;
 
-        let client = reqwest::Client::builder()
+        let client = hardened_http_client_builder(timeout, allow_loopback)
             .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-                allow_loopback,
-            )))
             .build()
             .map_err(|e| {
                 DaemonError::Execution(format!(
@@ -1184,5 +1179,110 @@ mod tests {
         assert_eq!(outcome.output, valid_body);
         assert_eq!(outcome.tool_name, "echo");
         let _ = h5.await;
+    }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_ignores_env_proxy_and_enforces_safe_egress() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.writable().await;
+                let _ = socket.try_write(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nproxy-bypass!",
+                );
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        // 1. Destino remoto HTTPS deve ignorar HTTPS_PROXY e falhar fechado na resolução DNS.
+        let remote_adapter = HttpArkheChainAdapter::try_new(
+            "https://blocked.invalid/dispatch",
+            Duration::from_secs(2),
+            1024,
+        )
+        .expect("endpoint HTTPS sintaticamente válido");
+        let remote_err = remote_adapter
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err("destino remoto não deve ser desviado via HTTPS_PROXY");
+        assert!(matches!(remote_err, DaemonError::Execution(_)));
+
+        // 2. Destino loopback direto deve ignorar HTTP_PROXY e alcançar o servidor local diretamente.
+        let direct_body = r#"{"status":"direct"}"#;
+        let direct_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            direct_body.len(),
+            direct_body
+        );
+        let (direct_addr, direct_handle) = spawn_raw_http_server(direct_resp.into_bytes()).await;
+        let local_adapter = HttpArkheChainAdapter::try_new(
+            format!("http://{direct_addr}/dispatch"),
+            Duration::from_secs(2),
+            1024,
+        )
+        .expect("endpoint loopback válido");
+        let outcome = local_adapter
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect("requisição loopback direta deve ignorar HTTP_PROXY");
+        assert_eq!(outcome.output, direct_body);
+        let _ = direct_handle.await;
+
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "HttpArkheChainAdapter não deve rotear requisições via HTTP_PROXY/HTTPS_PROXY"
+        );
+
+        proxy_task.abort();
     }
 }

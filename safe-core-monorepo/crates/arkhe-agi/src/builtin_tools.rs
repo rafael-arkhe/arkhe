@@ -516,14 +516,13 @@ pub(crate) fn parse_http_url(
     Ok(parsed)
 }
 
-/// Builds a `reqwest::Client` with strict timeout, `Policy::none()` so `3xx`
-/// redirects are never followed automatically, and [`arkhe_core::SafeEgressResolver`]
-/// to block DNS rebinding to private, loopback, CGNAT, link-local, and metadata IPs.
+/// Builds a hardened `reqwest::Client` via
+/// [`arkhe_core::egress::hardened_http_client_builder`] with `.no_proxy()`,
+/// strict timeout, `Policy::none()` so `3xx` redirects are never followed
+/// automatically, and [`arkhe_core::SafeEgressResolver`] to block DNS
+/// rebinding to private, loopback, CGNAT, link-local, and metadata IPs.
 pub(crate) fn build_no_redirect_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(std::sync::Arc::new(arkhe_core::SafeEgressResolver::new()))
+    arkhe_core::egress::hardened_http_client_builder(timeout, false)
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))
 }
@@ -1207,5 +1206,89 @@ mod tests {
             "FetchUrlTool deveria falhar fechado ao resolver DNS privado/loopback: {err:?}"
         );
         secret_mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn fetch_url_ignores_env_proxy_and_enforces_safe_egress() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.writable().await;
+                let _ = socket.try_write(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nproxy-bypass!",
+                );
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let tool = FetchUrlTool::with_timeout(
+            format!("http://localhost:{}", proxy_addr.port()),
+            Duration::from_secs(2),
+        );
+        let err = tool
+            .execute(&serde_json::json!({"url": "/secret"}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ToolError::Failed { .. }),
+            "FetchUrlTool deve ignorar HTTP_PROXY e falhar fechado: {err:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "FetchUrlTool não deve rotear requisições via HTTP_PROXY/HTTPS_PROXY"
+        );
+
+        proxy_task.abort();
     }
 }
