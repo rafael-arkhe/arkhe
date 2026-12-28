@@ -1,0 +1,25 @@
+{
+  "name": "Arkhe — Verificação de atestações",
+  "short_name": "Arkhe",
+  "description": "Verificação local de atestações: SHA-256, assinatura Ed25519, inclusão Merkle e quórum local, sem enviar dados a servidores externos.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "lang": "pt-BR",
+  "theme_color": "#0b0e12",
+  "background_color": "#0b0e12",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "32x32",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
