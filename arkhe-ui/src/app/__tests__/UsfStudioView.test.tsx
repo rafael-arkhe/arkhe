@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
 import { sha256Hex } from '../ovb-export';
-import { AgiModal } from '../UsfAgiStudioPanel';
+import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
 import { UsfStudioView } from '../UsfStudioView';
 import {
   buildAgiEvidenceJcsPayload,
@@ -2660,6 +2660,119 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(
       container.querySelector('[data-testid="usf-nav-conformance"]')?.getAttribute('aria-current'),
     ).toBe('page');
+  });
+
+  it('UsfAgiStudioPanel falha de forma fechada quando downloadTextFile lança exceção e bloqueia modais de formulário via agiBusyModalOverride', () => {
+    const valid = makeValidAgiSnapshot();
+    vi.spyOn(browserIo, 'downloadTextFile').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+
+    const exportRender = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-cognition"
+              agiSnapshotOverride={valid}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    act(() => {
+      exportRender.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-agi-export-jcs"]')
+        ?.click();
+    });
+
+    const exportBanner = exportRender.container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-export-feedback"]',
+    );
+    expect(exportBanner).not.toBeNull();
+    expect(exportBanner?.className).toContain('usf-banner--err');
+    expect(exportBanner?.className).not.toContain('usf-banner--ok');
+    expect(exportBanner?.getAttribute('role')).toBe('alert');
+    expect(exportBanner?.getAttribute('aria-live')).toBe('assertive');
+    expect(
+      exportRender.container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent,
+    ).toContain('Falha ao exportar snapshot AGI');
+    cleanupAll();
+
+    const modalCases = [
+      {
+        view: 'agi-execution' as const,
+        modalId: 'agi-dispatch-action' as const,
+        openTestId: 'btn-open-agi-dispatch-action',
+        modalTestId: 'usf-modal-agi-dispatch-action',
+        fieldsetTestId: 'fieldset-agi-dispatch-action',
+      },
+      {
+        view: 'agi-execution' as const,
+        modalId: 'agi-containment-control' as const,
+        openTestId: 'btn-open-agi-containment-control',
+        modalTestId: 'usf-modal-agi-containment-control',
+        fieldsetTestId: 'fieldset-agi-containment-control',
+      },
+      {
+        view: 'agi-governance' as const,
+        modalId: 'agi-model-promotion' as const,
+        openTestId: 'btn-open-agi-model-promotion',
+        modalTestId: 'usf-modal-agi-model-promotion',
+        fieldsetTestId: 'fieldset-agi-model-promotion',
+      },
+    ];
+
+    for (const tc of modalCases) {
+      const rendered = render(
+        <LocaleProvider>
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <UsfAgiStudioPanel
+                activeView={tc.view}
+                agiSnapshotOverride={valid}
+                agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+                agiBusyModalOverride={tc.modalId}
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      act(() => {
+        rendered.container
+          .querySelector<HTMLButtonElement>(`[data-testid="${tc.openTestId}"]`)
+          ?.click();
+      });
+
+      const modal = rendered.container.querySelector<HTMLElement>(
+        `[data-testid="${tc.modalTestId}"]`,
+      );
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+
+      const fieldset = rendered.container.querySelector<HTMLFieldSetElement>(
+        `[data-testid="${tc.fieldsetTestId}"]`,
+      );
+      expect(fieldset?.disabled).toBe(true);
+
+      const closeBtn = rendered.container.querySelector<HTMLButtonElement>(
+        `[data-testid="${tc.modalTestId}-close"]`,
+      );
+      expect(closeBtn?.disabled).toBe(true);
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        closeBtn?.click();
+      });
+      expect(
+        rendered.container.querySelector<HTMLElement>(`[data-testid="${tc.modalTestId}"]`),
+      ).not.toBeNull();
+
+      cleanupAll();
+    }
   });
 });
 
