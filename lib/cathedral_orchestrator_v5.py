@@ -69,7 +69,9 @@ try:
     from anti_pickle_guard import (
         assert_not_pickle_file as assert_not_pickle_file,
     )
-except ImportError:  # pragma: no cover - quando importado via pacote `lib.cathedral_orchestrator_v5`
+except (
+    ImportError
+):  # pragma: no cover - quando importado via pacote `lib.cathedral_orchestrator_v5`
     from lib.anti_pickle_guard import (  # type: ignore[no-redef]
         UnsafePickleArtifactError as UnsafePickleArtifactError,
     )
