@@ -20,7 +20,16 @@ const EXPLORABLE_PATHS = [
   "/api/chain-inspect",
 ] as const;
 
-type ExplorablePath = (typeof EXPLORABLE_PATHS)[number];
+export type ExplorablePath = (typeof EXPLORABLE_PATHS)[number];
+
+export type RequestFeedback = {
+  kind: "ok" | "offline" | "validation_error" | "http_error";
+  message: string;
+};
+
+export interface ApiExplorerProps {
+  initialPath?: ExplorablePath;
+}
 
 const INSPECT_KINDS: ArkheChainInspectKind[] = [
   "genesis",
@@ -131,23 +140,28 @@ function buildLocalFallback(
   }
 }
 
-export function ApiExplorer() {
-  const [selectedPath, setSelectedPath] = useState<ExplorablePath>("/api/overview");
+export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
+  const [selectedPath, setSelectedPath] = useState<ExplorablePath>(
+    initialPath ?? "/api/overview",
+  );
   const [inspectKind, setInspectKind] = useState<ArkheChainInspectKind>("anchor");
   const [inspectPayload, setInspectPayload] = useState<string>(
     JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
   );
   const [loading, setLoading] = useState(false);
-  const [statusNote, setStatusNote] = useState<string>("Selecione um endpoint e clique em Executar.");
+  const [feedback, setFeedback] = useState<RequestFeedback>({
+    kind: "ok",
+    message: "Selecione um endpoint e clique em Executar.",
+  });
   const [responseText, setResponseText] = useState<string>(
-    JSON.stringify(buildLocalFallback("/api/overview", "anchor", "{}"), null, 2),
+    JSON.stringify(buildLocalFallback(initialPath ?? "/api/overview", "anchor", "{}"), null, 2),
   );
 
   const selectedEndpoint = PUBLIC_ENDPOINTS.find((ep) => ep.path === selectedPath);
 
   async function runRequest() {
     setLoading(true);
-    setStatusNote(`Consultando ${selectedPath}...`);
+    setFeedback({ kind: "ok", message: `Consultando ${selectedPath}...` });
     try {
       const isPost = selectedPath === "/api/chain-inspect";
       const fetchInit: RequestInit = isPost
@@ -166,19 +180,27 @@ export function ApiExplorer() {
       if (!contentType.includes("application/json")) {
         const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
         setResponseText(JSON.stringify(fallback, null, 2));
-        setStatusNote(
-          "Prévia estática local (sem runtime serverless Vercel): exibindo contrato canônico local.",
-        );
+        setFeedback({
+          kind: "offline",
+          message:
+            "Prévia estática local (sem runtime serverless Vercel): exibindo contrato canônico local.",
+        });
         return;
       }
 
       const data = await res.json();
       setResponseText(JSON.stringify(data, null, 2));
-      setStatusNote(`HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`);
+      setFeedback({
+        kind: "ok",
+        message: `HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`,
+      });
     } catch {
       const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
       setResponseText(JSON.stringify(fallback, null, 2));
-      setStatusNote("Modo offline/fallback: exibindo contrato canônico local.");
+      setFeedback({
+        kind: "offline",
+        message: "Modo offline/fallback: exibindo contrato canônico local.",
+      });
     } finally {
       setLoading(false);
     }
@@ -208,7 +230,7 @@ export function ApiExplorer() {
                   setResponseText(
                     JSON.stringify(buildLocalFallback(epPath, inspectKind, inspectPayload), null, 2),
                   );
-                  setStatusNote(`Contrato selecionado: ${epPath}`);
+                  setFeedback({ kind: "ok", message: `Contrato selecionado: ${epPath}` });
                 }}
               >
                 <div className="card-title-row">
@@ -270,7 +292,7 @@ export function ApiExplorer() {
           )}
 
           <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>
-            {statusNote}
+            {feedback.message}
           </p>
 
           <pre className="code-panel">
