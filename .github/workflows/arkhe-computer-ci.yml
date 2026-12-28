@@ -1,0 +1,84 @@
+name: arkhe-computer CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'arkhe-ui/scripts/playwright-determinism.test.mjs'
+      - 'toolchain-manifest.json'
+      - '.github/workflows/arkhe-computer-ci.yml'
+  pull_request:
+    paths:
+      - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'arkhe-ui/scripts/playwright-determinism.test.mjs'
+      - 'toolchain-manifest.json'
+      - '.github/workflows/arkhe-computer-ci.yml'
+
+concurrency:
+  group: arkhe-computer-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: test · typecheck · build · seo · e2e · lhci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: projects/arkhe-computer
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ler versão de Node fixada em toolchain-manifest.json
+        id: manifest
+        working-directory: .
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          data = json.loads(pathlib.Path("toolchain-manifest.json").read_text(encoding="utf-8"))
+          print(f"node_version={data['node']['version']}")
+          PY
+
+      - name: Setup Node (fixado pelo manifesto)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.manifest.outputs.node_version }}
+          cache: 'npm'
+          cache-dependency-path: projects/arkhe-computer/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Executar testes de integração e contratos (API, SEO, LHCI, CI)
+        run: npm test
+
+      - name: Verificar tipos TypeScript
+        run: npm run check:types
+
+      - name: Compilar bundle de produção
+        run: npm run build
+
+      - name: Verificar determinismo dos testes Playwright
+        run: npm run test:e2e:lint
+
+      - name: Instalar Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Executar suíte E2E de fumaça (SPA, /usf, Explorador de API e CSP)
+        run: npm run test:e2e
+
+      - name: Verificar Lighthouse CI (CWV e SEO)
+        run: npm run check:lhci

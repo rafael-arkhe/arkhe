@@ -165,16 +165,13 @@ test('contrato test:e2e:lint está acoplado em arkhe-ui/package.json e .github/w
     'workflows',
     'arkhe-computer-ci.yml',
   );
-  assert.ok(
-    existsSync(computerWorkflowPath),
-    '.github/workflows/arkhe-computer-ci.yml ausente',
-  );
+  assert.ok(existsSync(computerWorkflowPath), '.github/workflows/arkhe-computer-ci.yml ausente');
   const computerWorkflow = readFileSync(computerWorkflowPath, 'utf8');
   const computerLintMatch = computerWorkflow.match(
     /^[ \t]*run:[ \t]+[^\r\n]*\bnpm run test:e2e:lint\b/m,
   );
   const computerE2eMatch = computerWorkflow.match(
-    /^[ \t]*run:[ \t]+[^\r\n]*\b(?:npm run test:e2e|npx playwright test)\b/m,
+    /^[ \t]*run:[ \t]+[^\r\n]*(?:\bnpm run test:e2e(?=\s|$)|\bnpx playwright test\b)/m,
   );
   assert.ok(
     computerLintMatch,
