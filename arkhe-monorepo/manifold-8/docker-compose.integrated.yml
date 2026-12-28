@@ -1,91 +1,16 @@
 # docker-compose.integrated.yml
-# Ecossistema Arkhe Manifold 8.1 — Verbal Chemistry + Event Processor + ROQUO + Glass5D
+# Perfil mínimo de simulação endurecido — Arkhe Manifold 8.1
+# (Verbal Chemistry + Event Processor + ROQUO + Glass5D + SQC + Dashboard)
 #
 # Uso:
 #   docker compose -f docker-compose.integrated.yml up --build
 #
-# Em modo simulação (SIMULATION_MODE=true), o fluxo funciona sem os serviços reais.
+# Em modo simulação (SIMULATION_MODE=true), o fluxo completo roda apenas
+# com os serviços ativos abaixo, sem dependências obsoletas de infraestrutura.
 
 name: arkhe-manifold-8
 
 services:
-  # ==================== INFRAESTRUTURA ====================
-
-  postgres:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_DB: integrated_system
-      POSTGRES_USER: arkhe
-      POSTGRES_PASSWORD: arkhe_password
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-    networks:
-      - arkhe-network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U arkhe"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    networks:
-      - arkhe-network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio_data:/data
-    networks:
-      - arkhe-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
-
-  kafka:
-    image: confluentinc/cp-kafka:latest
-    depends_on:
-      - zookeeper
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    ports:
-      - "9092:9092"
-    volumes:
-      - kafka_data:/var/lib/kafka/data
-    networks:
-      - arkhe-network
-
-  zookeeper:
-    image: confluentinc/cp-zookeeper:latest
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-    ports:
-      - "2181:2181"
-    networks:
-      - arkhe-network
-
   # ==================== PIPELINE DE DADOS ====================
 
   event-processor:
@@ -93,12 +18,8 @@ services:
       context: .
       dockerfile: event-processor/Dockerfile
     environment:
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - KAFKA_TOPIC=events.raw
-      - POSTGRES_HOST=postgres
-      - POSTGRES_PORT=5432
-      - S3_ENDPOINT_URL=http://minio:9000
-      - REDIS_HOST=redis
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
       - METRICS_PORT=8000
       - GLASS5D_ENABLED=true
       - GLASS5D_API_URL=http://glass5d-sim:8080
@@ -110,30 +31,29 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./src:/app/src
-      - ./core:/app/core
-      - ./verbal_events_processor.py:/app/verbal_events_processor.py
-      - ./shared:/app/shared
+      - ./src:/app/src:ro
+      - ./core:/app/core:ro
+      - ./verbal_events_processor.py:/app/verbal_events_processor.py:ro
+      - ./shared:/app/shared:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
     depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_started
       roquo-sim:
         condition: service_healthy
       glass5d-sim:
         condition: service_healthy
+      sqc-sim:
+        condition: service_healthy
     networks:
       - arkhe-network
-    scale: 2
 
-  # ==================== ARKHE ECOSSISTEMA ====================
+  # ==================== SIMULADORES ARKHE ====================
 
-  # Simulador do ROQUO (para testes)
   roquo-sim:
     build:
       context: ./simulators
@@ -147,10 +67,16 @@ services:
       - SIMULATE_QUANTUM_BACKEND=true
     ports:
       - "127.0.0.1:8081:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
     networks:
       - arkhe-network
 
-  # Simulador do Glass5D (para testes)
   glass5d-sim:
     build:
       context: ./simulators
@@ -167,10 +93,16 @@ services:
       - "127.0.0.1:8082:8080"
     volumes:
       - glass5d_data:/tmp/glass5d
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
     networks:
       - arkhe-network
 
-  # Simulador do SQC Interface
   sqc-sim:
     build:
       context: ./simulators
@@ -183,36 +115,13 @@ services:
       - QUANTUM_BACKENDS=reimei,ibm_kobe
     ports:
       - "127.0.0.1:8083:8080"
-    networks:
-      - arkhe-network
-
-  # ==================== MONITORAMENTO ====================
-
-  prometheus:
-    image: prom/prometheus:latest
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus_data:/prometheus
-    ports:
-      - "9090:9090"
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=200h'
-    networks:
-      - arkhe-network
-
-  grafana:
-    image: grafana/grafana:latest
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
-    ports:
-      - "3000:3000"
-    volumes:
-      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
-      - grafana_data:/var/lib/grafana
-    depends_on:
-      - prometheus
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
     networks:
       - arkhe-network
 
@@ -223,14 +132,28 @@ services:
       context: .
       dockerfile: dashboard/Dockerfile.streamlit
     environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
       - VERBAL_API_URL=http://event-processor:8000
       - ARKHE_API_URL=http://glass5d-sim:8080
       - ROQUO_API_URL=http://roquo-sim:8080
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=128m
+      - /home/arkhe/.streamlit:noexec,nosuid,size=32m
     depends_on:
-      - event-processor
-      - glass5d-sim
+      event-processor:
+        condition: service_healthy
+      glass5d-sim:
+        condition: service_healthy
+      roquo-sim:
+        condition: service_healthy
     networks:
       - arkhe-network
 
@@ -242,9 +165,4 @@ networks:
         - subnet: 172.30.0.0/16
 
 volumes:
-  postgres_data:
-  minio_data:
-  kafka_data:
-  prometheus_data:
-  grafana_data:
   glass5d_data:

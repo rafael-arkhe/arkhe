@@ -1,0 +1,41 @@
+# Arkhe Computer (`projects/arkhe-computer`)
+
+Portal web oficial e APIs serverless de [`https://arkhe.computer/`](https://arkhe.computer/), migrados para `rafael-arkhe/arkhe` em diretório dedicado e alinhados ao estado atual (`2026-12-28`) dos **5 repositórios conectados aos loops do ecossistema Arkhe**.
+
+## Repositórios Conectados
+
+1. `rafael-arkhe/arkhe` (`main` @ `fbd2d3dd`, PR #1151) — núcleo constitucional, provas formais Lean 4, `@arkhe/ui`, USF P7 e contenção C fail-closed.
+2. `rafael-arkhe/arkhe-chain` (`main` @ `6e05b732`, PR #3530) — blockchain/consenso, AGIEVM, PQC (`SignatureVerifierRouter`/`PqStarkVerifierAdapter`), Checklist AGI Verificável 48/48 (`100%`, `O-06: VERIFIED`, `freeze_gate: AUTHORIZED`), Rattle M1-A (`NOT_FROZEN` / `NOT_RUN`) e gates Firecracker/Landlock.
+3. `rafael-arkhe/arkhe-os` (`main` @ `950215e4`, PR #437) — substrato soberano de sistema operacional, contenção e runtime.
+4. `rafael-arkhe/quadratic-agi` (`create-quadratic-agi-repo-10910192364603196741` @ `70770de2`, PR #900) — arquitetura Quadratic-AGI, cognição e avaliação formal/empírica.
+5. `rafael-arkhe/rbb-arkhe` (`master` @ `e0ecc1cb`, PR #71) — integração Rede Blockchain Brasil (RBB), governança institucional e conformidade.
+
+## Endpoints Serverless (`api/*.js`)
+
+- `GET /api/overview` (`arkhe.overview.v2`)
+- `GET /api/architecture` (`?layer=`, `?repo=`, `?view=summary|full`)
+- `GET /api/chain` (`?gate=logged|pending|partial|open|scaffold`, `?skipLive=true`)
+- `GET /api/spec` (`Cache-Control: public, max-age=300, s-maxage=3600`)
+- `GET /api/status` (`?skipLive=true`)
+- `POST /api/chain-inspect` (`maxBytes: 65536`; `kind`: `genesis`, `anchor`, `bundle`, `status`, `packet`, `lease`)
+- `GET /api/verify` (Solana Devnet fail-closed)
+- `POST /api/rpc` (JSON-RPC 2.0 somente leitura restrito à Solana Devnet, máximo 12 KB)
+
+## Comandos Locais
+
+```bash
+cd projects/arkhe-computer
+npm install
+npm test
+npm run check:types
+npm run build
+```
+
+## Deploy na Vercel
+
+Configure o **Root Directory** do projeto Vercel `arkhe` (`prj_4akUHndHaq67VlAEXveud8QUNQfX`) para `projects/arkhe-computer` ou execute:
+
+```bash
+cd projects/arkhe-computer
+vercel --prod
+```
