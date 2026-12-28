@@ -33,7 +33,7 @@ pub use grpc_server::{SpiffeConnectInfo, SpiffeTlsStream};
 pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
     load_secret_bytes_strict, read_file_bounded, read_file_to_string_bounded, sync_parent_dir,
-    MAX_SECRET_FILE_BYTES,
+    MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES, MAX_SECRET_FILE_BYTES,
 };
 pub use kms::{
     KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
