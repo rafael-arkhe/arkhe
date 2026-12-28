@@ -140,6 +140,36 @@ export interface UsfTelemetryEvaluation {
   readonly reasonPtBr: string;
   readonly snapshot: UsfAcMatrixTelemetryV1 | null;
 }
+
+/** Estado visual e semântico da última tentativa de cópia para a área de transferência. */
+export interface ClipboardFeedbackState {
+  readonly kind: 'ok' | 'error';
+  readonly role: 'status' | 'alert';
+  readonly message: string;
+}
+
+/** Mensagens em pt-BR usadas pelo hook `useClipboardFeedback`. */
+export interface UseClipboardFeedbackOptions {
+  readonly copiedMessage: string;
+  readonly failedMessage: string;
+}
+
+/** Retorno do hook `useClipboardFeedback`, acoplando `copyToClipboardSafe` a feedback visual e `LiveAnnouncer`. */
+export interface UseClipboardFeedbackResult {
+  readonly feedback: ClipboardFeedbackState | null;
+  readonly copyText: (text: string) => Promise<boolean>;
+  readonly clearFeedback: () => void;
+}
+
+/** Propriedades da linha padronizada de estado vazio de tabela com ação "Limpar filtros". */
+export interface EmptyTableRowProps {
+  readonly colSpan: number;
+  readonly message: string;
+  readonly onClearFilters: () => void;
+  readonly clearLabel?: string;
+  readonly rowTestId?: string;
+  readonly clearButtonTestId?: string;
+}
 export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
 export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
 export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([
@@ -3898,36 +3928,6 @@ export function evaluateUsfAcMatrixTelemetry(
   };
 }
 
-export interface UsfCopyFeedback {
-  readonly kind: 'ok' | 'error';
-  readonly message: string;
-}
-
-export interface UsfCopyFeedbackResolution {
-  readonly feedback: UsfCopyFeedback;
-  readonly politeness: 'polite' | 'assertive';
-}
-
-/**
- * Resolve o estado visual e a prioridade ARIA (`polite` vs `assertive`) para
- * operações de cópia na área de transferência do USF P7 Studio.
- */
-export function resolveUsfCopyFeedback(
-  ok: boolean,
-  okMessage: string,
-  errorMessage: string,
-): UsfCopyFeedbackResolution {
-  return ok
-    ? {
-        feedback: { kind: 'ok', message: okMessage },
-        politeness: 'polite',
-      }
-    : {
-        feedback: { kind: 'error', message: errorMessage },
-        politeness: 'assertive',
-      };
-}
-
 export interface UsfFormValidationSuccess<T> {
   readonly ok: true;
   readonly values: T;
@@ -4026,8 +4026,9 @@ export function validateUsfAtomicPublishForm(
   if (name.length === 0) {
     fieldErrors.name = 'Informe o nome do artefato.';
   }
-  if (digest.length === 0) {
-    fieldErrors.digest = 'Informe o digest SHA-256 esperado.';
+  if (digest.length === 0 || !/^sha256:\S+/.test(digest)) {
+    fieldErrors.digest =
+      'Informe um digest SHA-256 válido no formato sha256:<valor> antes de publicar.';
   }
 
   const missingCount = Object.keys(fieldErrors).length;
@@ -4063,7 +4064,7 @@ export function validateUsfReconcileForm(
   input: UsfReconcileFormInput,
 ): UsfFormValidationResult<UsfReconcileFormValues, UsfReconcileFormField> {
   const proofDigest = input.proofDigest.trim();
-  if (proofDigest.length === 0) {
+  if (proofDigest.length === 0 || proofDigest === 'rcpt:none') {
     return {
       ok: false,
       fieldErrors: {

@@ -174,7 +174,13 @@ describe('check-css-tokens static validation', () => {
       true,
       'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #0f766e (tema claro)',
     );
-    for (const canonicalToken of ['--accent-tint-bg', '--chart-tick-text', '--badge-accent-bg']) {
+    for (const canonicalToken of [
+      '--accent-tint-bg',
+      '--chart-tick-text',
+      '--badge-accent-bg',
+      '--arkhe-ink',
+      '--arkhe-muted',
+    ]) {
       assert.equal(
         vendoredTokensCss.includes(`${canonicalToken}:`),
         true,

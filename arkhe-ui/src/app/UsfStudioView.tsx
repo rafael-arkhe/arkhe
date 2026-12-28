@@ -40,6 +40,7 @@ import {
 import { cn } from '../lib/cn';
 import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
+import { EmptyTableRow, useClipboardFeedback } from './usf-studio-feedback';
 import {
   attemptTemporaryCleanup,
   buildConformanceReport,
@@ -61,7 +62,6 @@ import {
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
   resolveNegativeVectorDetail,
-  resolveUsfCopyFeedback,
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
@@ -88,7 +88,6 @@ import {
   type UsfArtifactRecord,
   type UsfAtomicPublishFormField,
   type UsfConformanceTest,
-  type UsfCopyFeedback,
   type UsfFhsCategory,
   type UsfFilterCriteria,
   type UsfFsTestCategory,
@@ -248,10 +247,17 @@ export function UsfStudioView({
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
   const usfCopy = catalog.app.workflows.usfStudio;
+  const {
+    feedback: clipboardFeedback,
+    copyText: copyWithFeedback,
+    clearFeedback: clearClipboardFeedback,
+  } = useClipboardFeedback({
+    copiedMessage: usfCopy.copiedFeedback,
+    failedMessage: usfCopy.copyFailedFeedback,
+  });
 
   const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
   const [modal, setModal] = useState<ActiveModalState>(null);
-  const [copyFeedback, setCopyFeedback] = useState<UsfCopyFeedback | null>(null);
   const [projFormError, setProjFormError] = useState<{
     summary: string;
     fields: Readonly<Partial<Record<UsfProjectionFormField, string>>>;
@@ -549,19 +555,11 @@ export function UsfStudioView({
 
   const handleCopyAuditBundleJcs = useCallback(async () => {
     if (!jcsExportState.ok) {
-      setCopyFeedback({ kind: 'error', message: jcsExportState.reason });
       announce(jcsExportState.reason, 'assertive');
       return;
     }
-    const ok = await copyToClipboardSafe(jcsExportState.canonicalJson);
-    const { feedback, politeness } = resolveUsfCopyFeedback(
-      ok,
-      usfCopy.copiedFeedback,
-      usfCopy.copyFailedFeedback,
-    );
-    setCopyFeedback(feedback);
-    announce(feedback.message, politeness);
-  }, [announce, jcsExportState, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
+    await copyWithFeedback(jcsExportState.canonicalJson);
+  }, [announce, copyWithFeedback, jcsExportState]);
 
   const handleJumpToXcf = useCallback(
     (xcfId: string) => {
@@ -590,31 +588,53 @@ export function UsfStudioView({
 
   const handleCopyJsonPayload = useCallback(
     async (payload: string) => {
-      const ok = await copyToClipboardSafe(payload);
-      const { feedback, politeness } = resolveUsfCopyFeedback(
-        ok,
-        usfCopy.copiedFeedback,
-        usfCopy.copyFailedFeedback,
-      );
-      setCopyFeedback(feedback);
-      announce(feedback.message, politeness);
+      await copyWithFeedback(payload);
     },
-    [announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback],
+    [copyWithFeedback],
   );
 
   const handleCopyStudioLink = useCallback(async () => {
     const base =
       typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '/';
     const url = buildUsfStudioUrl(base, activeView);
-    const ok = await copyToClipboardSafe(url);
-    const { feedback, politeness } = resolveUsfCopyFeedback(
-      ok,
-      usfCopy.copiedFeedback,
-      usfCopy.copyFailedFeedback,
-    );
-    setCopyFeedback(feedback);
-    announce(feedback.message, politeness);
-  }, [activeView, announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
+    await copyWithFeedback(url);
+  }, [activeView, copyWithFeedback]);
+
+  const [copiedDigestKey, setCopiedDigestKey] = useState<string | null>(null);
+  const copiedDigestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedDigestTimerRef.current !== null) {
+        clearTimeout(copiedDigestTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyTelemetryDigest = useCallback(
+    async (
+      digestKey: string,
+      digest: string,
+      copiedAnnouncement: string,
+      failedAnnouncement: string,
+    ) => {
+      const ok = await copyToClipboardSafe(digest);
+      if (ok) {
+        setCopiedDigestKey(digestKey);
+        if (copiedDigestTimerRef.current !== null) {
+          clearTimeout(copiedDigestTimerRef.current);
+        }
+        copiedDigestTimerRef.current = setTimeout(() => {
+          setCopiedDigestKey(null);
+          copiedDigestTimerRef.current = null;
+        }, 1800);
+        announce(copiedAnnouncement, 'polite');
+      } else {
+        announce(failedAnnouncement, 'polite');
+      }
+    },
+    [announce],
+  );
 
   const handleDownloadConformanceReport = useCallback(() => {
     downloadTextFile(
@@ -705,7 +725,7 @@ export function UsfStudioView({
           summary: validation.summary,
           fields: validation.fieldErrors,
         });
-        announce(validation.summary, 'assertive');
+        announce(`Submissão bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
 
@@ -790,7 +810,7 @@ export function UsfStudioView({
           summary: validation.summary,
           fields: validation.fieldErrors,
         });
-        announce(validation.summary, 'assertive');
+        announce(`Publicação bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
 
@@ -875,7 +895,7 @@ export function UsfStudioView({
           summary: validation.summary,
           fields: validation.fieldErrors,
         });
-        announce(validation.summary, 'assertive');
+        announce(`Reconciliação bloqueada: ${validation.summary}`, 'assertive');
         return;
       }
 
@@ -1039,22 +1059,24 @@ export function UsfStudioView({
         </div>
       </section>
 
-      {copyFeedback && (
+      {clipboardFeedback && (
         <div
           className={
-            copyFeedback.kind === 'ok' ? 'usf-banner usf-banner--ok' : 'usf-banner usf-banner--err'
+            clipboardFeedback.kind === 'ok'
+              ? 'usf-banner usf-banner--ok'
+              : 'usf-banner usf-banner--err'
           }
-          role={copyFeedback.kind === 'ok' ? 'status' : 'alert'}
-          aria-live={copyFeedback.kind === 'ok' ? 'polite' : 'assertive'}
-          data-testid="usf-copy-feedback-banner"
+          role={clipboardFeedback.role}
+          aria-live={clipboardFeedback.kind === 'ok' ? 'polite' : 'assertive'}
+          data-testid="usf-clipboard-feedback"
         >
-          <span>{copyFeedback.message}</span>
+          <span>{clipboardFeedback.message}</span>
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            data-testid="btn-usf-dismiss-copy-feedback"
-            onClick={() => setCopyFeedback(null)}
+            data-testid="btn-usf-clipboard-feedback-close"
+            onClick={clearClipboardFeedback}
           >
             Fechar
           </Button>
@@ -1131,12 +1153,32 @@ export function UsfStudioView({
               </div>
               <div className="usf-kpi-card">
                 <span className="usf-kpi-card__label">Digest JCS (RFC 8785)</span>
-                <strong
-                  className="usf-kpi-card__value usf-mono"
-                  data-testid="usf-ac-telemetry-digest"
-                >
-                  {acTelemetrySummary.snapshot.jcs_sha256}
-                </strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong
+                    className="usf-kpi-card__value usf-mono"
+                    data-testid="usf-ac-telemetry-digest"
+                    title={acTelemetrySummary.snapshot.jcs_sha256}
+                  >
+                    {acTelemetrySummary.snapshot.jcs_sha256}
+                  </strong>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="btn-usf-copy-telemetry-jcs"
+                    onClick={() => {
+                      void handleCopyTelemetryDigest(
+                        'jcs_sha256',
+                        acTelemetrySummary.snapshot.jcs_sha256,
+                        'Digest JCS (RFC 8785) copiado para a área de transferência.',
+                        'Não foi possível copiar o digest JCS. Confira a permissão do navegador.',
+                      );
+                    }}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    {copiedDigestKey === 'jcs_sha256' ? 'Digest JCS copiado' : 'Copiar digest JCS'}
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -1172,7 +1214,39 @@ export function UsfStudioView({
                               {gate.verdict}
                             </span>
                           </td>
-                          <td className="usf-mono">{gate.evidence_digest.slice(0, 23)}…</td>
+                          <td className="usf-mono">
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span title={gate.evidence_digest}>
+                                {gate.evidence_digest.slice(0, 23)}…
+                              </span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid={`btn-usf-copy-evidence-${gate.ac_id}`}
+                                onClick={() => {
+                                  void handleCopyTelemetryDigest(
+                                    gate.ac_id,
+                                    gate.evidence_digest,
+                                    `Digest de evidência ${gate.ac_id} copiado para a área de transferência.`,
+                                    `Não foi possível copiar o digest de evidência ${gate.ac_id}. Confira a permissão do navegador.`,
+                                  );
+                                }}
+                              >
+                                <Copy size={14} aria-hidden="true" />
+                                {copiedDigestKey === gate.ac_id
+                                  ? `Digest ${gate.ac_id} copiado`
+                                  : `Copiar digest ${gate.ac_id}`}
+                              </Button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -1404,27 +1478,16 @@ export function UsfStudioView({
                     </thead>
                     <tbody>
                       {filteredLabs.length === 0 ? (
-                        <tr data-testid="usf-workspace-empty-row">
-                          <td colSpan={6}>
-                            <div className="usf-actions">
-                              <span className="ovb-text-muted">
-                                Nenhum laboratório encontrado para os filtros aplicados.
-                              </span>
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                data-testid="btn-usf-workspace-empty-clear-filters"
-                                onClick={() => {
-                                  setFamilyFilter('ALL');
-                                  setLabSearch('');
-                                }}
-                              >
-                                Limpar filtros
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
+                        <EmptyTableRow
+                          colSpan={6}
+                          message="Nenhum laboratório corresponde aos filtros ativos."
+                          onClearFilters={() => {
+                            setFamilyFilter('ALL');
+                            setLabSearch('');
+                          }}
+                          rowTestId="usf-labs-empty-state"
+                          clearButtonTestId="btn-usf-labs-empty-clear"
+                        />
                       ) : (
                         filteredLabs.map((lab) => (
                           <tr
@@ -2831,30 +2894,15 @@ export function UsfStudioView({
                         </thead>
                         <tbody>
                           {filteredNegVectors.length === 0 ? (
-                            <tr data-testid="usf-neg-empty-row">
-                              <td colSpan={6}>
-                                <div className="usf-actions">
-                                  <span className="ovb-text-muted">
-                                    Nenhum vetor negativo encontrado para os filtros aplicados.
-                                  </span>
-                                  <Button
-                                    type="button"
-                                    variant="secondary"
-                                    size="sm"
-                                    data-testid="btn-usf-neg-empty-clear-filters"
-                                    onClick={() =>
-                                      setNegFilter({
-                                        category: 'ALL',
-                                        normativeGate: 'ALL',
-                                        search: '',
-                                      })
-                                    }
-                                  >
-                                    Limpar filtros
-                                  </Button>
-                                </div>
-                              </td>
-                            </tr>
+                            <EmptyTableRow
+                              colSpan={6}
+                              message="Nenhum vetor negativo corresponde aos filtros ativos."
+                              onClearFilters={() =>
+                                setNegFilter({ category: 'ALL', normativeGate: 'ALL', search: '' })
+                              }
+                              rowTestId="usf-neg-empty-state"
+                              clearButtonTestId="btn-usf-neg-empty-clear"
+                            />
                           ) : (
                             filteredNegVectors.map((v) => (
                               <tr
@@ -3204,30 +3252,15 @@ export function UsfStudioView({
                     </thead>
                     <tbody>
                       {filteredXcf.length === 0 ? (
-                        <tr data-testid="usf-xcf-empty-row">
-                          <td colSpan={6}>
-                            <div className="usf-actions">
-                              <span className="ovb-text-muted">
-                                Nenhum achado cruzado encontrado para os filtros aplicados.
-                              </span>
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                data-testid="btn-usf-xcf-empty-clear-filters"
-                                onClick={() =>
-                                  setXcfFilter({
-                                    category: 'ALL',
-                                    normativeGate: 'ALL',
-                                    search: '',
-                                  })
-                                }
-                              >
-                                Limpar filtros
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
+                        <EmptyTableRow
+                          colSpan={6}
+                          message="Nenhum achado cruzado corresponde aos filtros ativos."
+                          onClearFilters={() =>
+                            setXcfFilter({ category: 'ALL', normativeGate: 'ALL', search: '' })
+                          }
+                          rowTestId="usf-xcf-empty-state"
+                          clearButtonTestId="btn-usf-xcf-empty-clear"
+                        />
                       ) : (
                         filteredXcf.map((item) => (
                           <tr
@@ -4006,9 +4039,7 @@ export function UsfStudioView({
               value={projExec}
               onChange={(e) => {
                 setProjExec(e.target.value);
-                if (projFormError?.fields.executionId) {
-                  setProjFormError(null);
-                }
+                setProjFormError(null);
               }}
             />
             {projFormError?.fields.executionId && (
@@ -4026,9 +4057,7 @@ export function UsfStudioView({
               value={projSource}
               onChange={(e) => {
                 setProjSource(e.target.value);
-                if (projFormError?.fields.sourceObject) {
-                  setProjFormError(null);
-                }
+                setProjFormError(null);
               }}
             />
             {projFormError?.fields.sourceObject && (
@@ -4046,9 +4075,7 @@ export function UsfStudioView({
               value={projLimits}
               onChange={(e) => {
                 setProjLimits(e.target.value);
-                if (projFormError?.fields.limits) {
-                  setProjFormError(null);
-                }
+                setProjFormError(null);
               }}
             />
             {projFormError?.fields.limits && (
@@ -4066,9 +4093,7 @@ export function UsfStudioView({
               value={projPolicy}
               onChange={(e) => {
                 setProjPolicy(e.target.value);
-                if (projFormError?.fields.policyDecision) {
-                  setProjFormError(null);
-                }
+                setProjFormError(null);
               }}
             />
             {projFormError?.fields.policyDecision && (
@@ -4161,9 +4186,7 @@ export function UsfStudioView({
               value={pubName}
               onChange={(e) => {
                 setPubName(e.target.value);
-                if (pubFormError?.fields.name) {
-                  setPubFormError(null);
-                }
+                setPubFormError(null);
               }}
             />
             {pubFormError?.fields.name && (
@@ -4181,9 +4204,7 @@ export function UsfStudioView({
               value={pubDigest}
               onChange={(e) => {
                 setPubDigest(e.target.value);
-                if (pubFormError?.fields.digest) {
-                  setPubFormError(null);
-                }
+                setPubFormError(null);
               }}
             />
             {pubFormError?.fields.digest && (
@@ -4283,9 +4304,7 @@ export function UsfStudioView({
                 value={reconcileProof}
                 onChange={(e) => {
                   setReconcileProof(e.target.value);
-                  if (reconcileFormError?.fields.proofDigest) {
-                    setReconcileFormError(null);
-                  }
+                  setReconcileFormError(null);
                 }}
               />
               {reconcileFormError?.fields.proofDigest && (
