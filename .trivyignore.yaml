@@ -1,0 +1,8 @@
+# Supressões explícitas e restritas por caminho para fixtures sintéticos de testes unitários de DLP.
+# Não suprime segredos reais em nenhum outro arquivo do repositório.
+secrets:
+  - id: github-pat
+    paths:
+      - safe-core-monorepo/crates/arkhe-agi/src/compliance.rs
+      - safe-core-monorepo/crates/arkhe-agi/src/executor.rs
+    statement: "Fixtures sintéticos de testes unitários de DLP (token GitHub PAT fictício) em safe-core-monorepo/crates/arkhe-agi"
