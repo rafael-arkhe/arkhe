@@ -1,4 +1,4 @@
-export type VerifierMode = 'ovb' | 'gguf' | 'legacy-json' | 'trust-roots';
+export type VerifierMode = 'ovb' | 'gguf' | 'legacy-json' | 'trust-roots' | 'usf-studio';
 
 const DEFAULT_VERIFIER_MODE: VerifierMode = 'ovb';
 const MODE_QUERY_PARAM = 'mode';
@@ -14,7 +14,8 @@ export function parseVerifierMode(search: string): VerifierMode {
     rawMode === 'ovb' ||
     rawMode === 'gguf' ||
     rawMode === 'legacy-json' ||
-    rawMode === 'trust-roots'
+    rawMode === 'trust-roots' ||
+    rawMode === 'usf-studio'
   ) {
     return rawMode;
   }
@@ -27,7 +28,12 @@ export function parseVerifierMode(search: string): VerifierMode {
  */
 export function buildVerifierModeSearch(currentSearch: string, mode: VerifierMode): string {
   const params = new URLSearchParams(currentSearch);
-  if (mode === 'gguf' || mode === 'legacy-json' || mode === 'trust-roots') {
+  if (
+    mode === 'gguf' ||
+    mode === 'legacy-json' ||
+    mode === 'trust-roots' ||
+    mode === 'usf-studio'
+  ) {
     params.set(MODE_QUERY_PARAM, mode);
   } else {
     params.delete(MODE_QUERY_PARAM);
