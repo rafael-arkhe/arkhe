@@ -13,6 +13,7 @@ pub const MAX_POLICY_CONTEXT_BYTES: usize = 65_536;
 
 /// Requisição estruturada de ação submetida para verificação de política.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyRequest {
     /// Ação solicitada (ex.: `"read"`, `"write"`, `"transfer"`).
     pub action: String,
@@ -25,6 +26,7 @@ pub struct PolicyRequest {
 
 /// Contexto confiável fornecido pelo host para avaliação de política.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustedPolicyContext {
     /// Lista de ações permitidas pelo host.
     pub allowed_actions: Vec<String>,

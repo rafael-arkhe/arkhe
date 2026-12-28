@@ -189,6 +189,7 @@ const ARKHE_MMR_AT_1_BAG_DOMAIN: &[u8] = &[0x02];
 /// Checkpoint `arkhe-mmr@1` serializável emitido por `arkhe-wormgraph` para
 /// verificação somente leitura sem alterar formatos em produção.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArkheMmrAt1Checkpoint {
     /// Quantidade de folhas cobertas pelo checkpoint (deve ser maior que zero).
     pub leaf_count: u64,

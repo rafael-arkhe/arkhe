@@ -78,6 +78,7 @@ pub const ATTESTATION_DOMAIN_V2_PQC: &[u8] = b"arkhe-attestation/v2-pqc";
 /// Prova de consistência opcional anexada a uma atestação, ligando uma raiz
 /// anterior ancorada (`previous_tree_size`, `previous_root_hex`) à raiz atual.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttestationConsistencyProof {
     /// Tamanho da árvore no checkpoint anterior.
     pub previous_tree_size: u64,
@@ -131,6 +132,7 @@ pub struct Attestation {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawAttestation {
     #[serde(default)]
     suite: CryptoSuite,
