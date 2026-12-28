@@ -9,9 +9,9 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::InferenceError;
 use crate::{
-    verify_open_weight_bundle_on_load, ChatMessage, ChatRole, FinishReason, InferenceEngine,
-    InferenceRequest, InferenceResponse, InferenceResult, ModelCapabilities, ModelEntry, ModelId,
-    OpenWeightBundleSpec, StreamChunk, TokenUsage,
+    enforce_inference_request_agency, verify_open_weight_bundle_on_load, ChatMessage, ChatRole,
+    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
+    ModelCapabilities, ModelEntry, ModelId, OpenWeightBundleSpec, StreamChunk, TokenUsage,
 };
 use std::path::Path;
 
@@ -183,6 +183,12 @@ impl InferenceEngine for MistralRsEngine {
     }
 
     async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+        enforce_inference_request_agency(
+            self.open_weight_bundle.as_ref(),
+            self.capabilities.tools,
+            !request.tools.is_empty(),
+        )?;
+
         self.ensure_loaded().await?;
 
         let pipeline = self.pipeline.read().await;
@@ -204,7 +210,7 @@ impl InferenceEngine for MistralRsEngine {
         let request_body = mistralrs::Request {
             messages: mistral_messages,
             sampling,
-            tools: if request.tools.is_empty() {
+            tools: if !self.capabilities.tools || request.tools.is_empty() {
                 None
             } else {
                 Some(
@@ -256,7 +262,7 @@ impl InferenceEngine for MistralRsEngine {
                     .map(|u| TokenUsage::new(u.prompt_tokens as u32, u.completion_tokens as u32))
                     .unwrap_or_default();
 
-                let tool_calls = response
+                let tool_calls: Vec<crate::ToolCall> = response
                     .choices
                     .first()
                     .and_then(|c| c.message.tool_calls.as_ref())
@@ -271,6 +277,14 @@ impl InferenceEngine for MistralRsEngine {
                             .collect()
                     })
                     .unwrap_or_default();
+
+                if !tool_calls.is_empty() {
+                    enforce_inference_request_agency(
+                        self.open_weight_bundle.as_ref(),
+                        self.capabilities.tools,
+                        true,
+                    )?;
+                }
 
                 Ok(InferenceResponse {
                     content,
@@ -292,6 +306,12 @@ impl InferenceEngine for MistralRsEngine {
         &self,
         request: InferenceRequest,
     ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+        enforce_inference_request_agency(
+            self.open_weight_bundle.as_ref(),
+            self.capabilities.tools,
+            !request.tools.is_empty(),
+        )?;
+
         self.ensure_loaded().await?;
 
         let pipeline = self.pipeline.read().await;

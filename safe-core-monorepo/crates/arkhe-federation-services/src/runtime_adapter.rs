@@ -188,6 +188,8 @@ mod tests {
                     worker_record: None,
                     review_decision: None,
                     human_review: None,
+                    phi_c: None,
+                    declared_effect: None,
                 },
                 None,
             )

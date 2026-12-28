@@ -27,9 +27,9 @@ pub use engine::InferenceEngine;
 pub use error::InferenceError;
 pub use null::NullEngine;
 pub use registry::{
-    verify_open_weight_bundle_on_load, AgencyThreshold, AllowedInterface,
-    AttestedEvidentiaryAnchoring, BackendType, ModelCapabilities, ModelEntry, ModelId,
-    ModelLicense, ModelRegistry, OpenWeightBundleSpec,
+    enforce_inference_request_agency, verify_open_weight_bundle_on_load, AgencyThreshold,
+    AllowedInterface, AttestedEvidentiaryAnchoring, BackendType, ModelCapabilities, ModelEntry,
+    ModelId, ModelLicense, ModelRegistry, OpenWeightBundleSpec,
 };
 pub use types::{
     escape_untrusted_xml_delimiters, ChatMessage, ChatRole, FinishReason, InferenceRequest,
