@@ -1,10 +1,17 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { build, resolveConfig } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const UI_ROOT = resolve(import.meta.dirname, '..');
 const REPO_ROOT = resolve(UI_ROOT, '..');
 const VITE_APP_CONFIG_PATH = join(UI_ROOT, 'vite.config.app.ts');
+const PACKAGE_JSON_PATH = join(UI_ROOT, 'package.json');
+const VERCEL_CONFIG_PATH = join(UI_ROOT, 'vercel.json');
+const CLOUDFLARE_HEADERS_PATH = join(UI_ROOT, 'public', '_headers');
+const DIST_APP_DIR = join(UI_ROOT, 'dist-app');
+const DIST_APP_HEADERS_PATH = join(DIST_APP_DIR, '_headers');
 const TAURI_CONF_PATH = join(UI_ROOT, 'src-tauri', 'tauri.conf.json');
 const INDEX_HTML_PATH = join(UI_ROOT, 'index.html');
 const DESKTOP_HTML_PATH = join(UI_ROOT, 'desktop.html');
@@ -434,5 +441,313 @@ describe('Política TrustedScriptURL arkhe-verify-worker', () => {
     expect(workerCalls).toHaveLength(1);
     expect(workerCalls[0]?.scriptUrl).toBe(createdScriptUrls[0]);
     expect(workerCalls[0]?.options).toEqual({ type: 'module' });
+  });
+});
+
+interface VercelHeaderEntry {
+  key?: unknown;
+  value?: unknown;
+}
+
+interface VercelHeaderRule {
+  source?: unknown;
+  headers?: unknown;
+}
+
+interface VercelRewriteRule {
+  source?: unknown;
+  destination?: unknown;
+}
+
+interface VercelConfigDocument {
+  buildCommand?: unknown;
+  outputDirectory?: unknown;
+  routes?: unknown;
+  rewrites?: unknown;
+  headers?: unknown;
+}
+
+const REQUIRED_DEPLOY_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ['x-content-type-options', 'nosniff'],
+  ['x-frame-options', 'DENY'],
+  ['referrer-policy', 'strict-origin-when-cross-origin'],
+  ['strict-transport-security', 'max-age=63072000; includeSubDomains; preload'],
+];
+
+const REQUIRED_PERMISSIONS_POLICY_TOKENS: readonly string[] = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+];
+
+function parseCloudflareHeaders(raw: string): Map<string, Map<string, string>> {
+  const sections = new Map<string, Map<string, string>>();
+  let currentRoute: string | null = null;
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    const isIndented = /^[ \t]+/.test(rawLine);
+    if (!isIndented) {
+      currentRoute = trimmed;
+      if (!sections.has(currentRoute)) {
+        sections.set(currentRoute, new Map<string, string>());
+      }
+      continue;
+    }
+
+    if (currentRoute === null) {
+      throw new Error(`Linha de cabeçalho sem rota associada em _headers: ${trimmed}`);
+    }
+
+    const separatorIdx = trimmed.indexOf(':');
+    if (separatorIdx <= 0) {
+      throw new Error(`Cabeçalho malformado em _headers: ${trimmed}`);
+    }
+
+    const key = trimmed.slice(0, separatorIdx).trim().toLowerCase();
+    const value = trimmed.slice(separatorIdx + 1).trim();
+    sections.get(currentRoute)?.set(key, value);
+  }
+
+  return sections;
+}
+
+function assertDeployCspParity(csp: string, strictAppCsp: string, label: string): void {
+  expect(
+    csp,
+    `${label} deve manter paridade estrita com STRICT_APP_CSP de vite.config.app.ts`,
+  ).toBe(strictAppCsp);
+
+  const directives = parseCspDirectives(csp);
+  const scriptSrcTokens = (directives.get('script-src') ?? '').split(/\s+/).filter(Boolean);
+  expect(
+    scriptSrcTokens,
+    `${label} deve permitir 'self' e 'wasm-unsafe-eval' em script-src para o verificador WASM`,
+  ).toEqual(expect.arrayContaining(["'self'", "'wasm-unsafe-eval'"]));
+  expect(directives.get('frame-ancestors'), `${label} deve bloquear frame-ancestors`).toBe(
+    "'none'",
+  );
+
+  for (const [directive, expectedValue] of REQUIRED_CSP_DIRECTIVES) {
+    expect(directives.get(directive), `${label} deve declarar ${directive} ${expectedValue}`).toBe(
+      expectedValue,
+    );
+  }
+
+  assertStrictTrustedTypesPolicy(csp, label);
+}
+
+function assertRequiredDeployHeaders(
+  headers: Map<string, string>,
+  strictAppCsp: string,
+  label: string,
+): void {
+  const csp = headers.get('content-security-policy') ?? '';
+  expect(csp.length, `${label} deve declarar Content-Security-Policy`).toBeGreaterThan(0);
+  assertDeployCspParity(csp, strictAppCsp, label);
+
+  for (const [headerName, expectedValue] of REQUIRED_DEPLOY_SECURITY_HEADERS) {
+    expect(headers.get(headerName), `${label} deve declarar ${headerName}: ${expectedValue}`).toBe(
+      expectedValue,
+    );
+  }
+
+  const permissionsPolicy = headers.get('permissions-policy') ?? '';
+  expect(
+    permissionsPolicy.length,
+    `${label} deve declarar Permissions-Policy restritiva`,
+  ).toBeGreaterThan(0);
+  expect(
+    permissionsPolicy,
+    `${label} não deve liberar permissões com wildcard em Permissions-Policy`,
+  ).not.toContain('*');
+  for (const token of REQUIRED_PERMISSIONS_POLICY_TOKENS) {
+    expect(permissionsPolicy, `${label} deve desabilitar ${token} em Permissions-Policy`).toContain(
+      token,
+    );
+  }
+}
+
+function validateVercelConfigPayload(rawJson: string, strictAppCsp: string): void {
+  const parsed = JSON.parse(rawJson) as VercelConfigDocument;
+  expect(parsed && typeof parsed === 'object' && !Array.isArray(parsed)).toBe(true);
+  expect('routes' in parsed, 'vercel.json não deve usar a propriedade legada routes').toBe(false);
+  expect(
+    parsed.buildCommand,
+    'vercel.json deve configurar buildCommand como npm run build:app',
+  ).toBe('npm run build:app');
+  expect(parsed.outputDirectory, 'vercel.json deve configurar outputDirectory como dist-app').toBe(
+    'dist-app',
+  );
+
+  expect(Array.isArray(parsed.rewrites), 'vercel.json deve declarar rewrites SPA').toBe(true);
+  const rewrites = (parsed.rewrites ?? []) as VercelRewriteRule[];
+  const hasSpaRewrite = rewrites.some(
+    (rule) =>
+      typeof rule.source === 'string' &&
+      rule.source.startsWith('/') &&
+      rule.destination === '/index.html',
+  );
+  expect(hasSpaRewrite, 'vercel.json deve incluir rewrite SPA para /index.html').toBe(true);
+
+  expect(Array.isArray(parsed.headers), 'vercel.json deve declarar cabeçalhos de segurança').toBe(
+    true,
+  );
+  const headerRules = (parsed.headers ?? []) as VercelHeaderRule[];
+  const catchAllRule = headerRules.find((rule) => rule.source === '/(.*)');
+  expect(
+    catchAllRule,
+    'vercel.json deve declarar regra de cabeçalhos de segurança para /(.*)',
+  ).toBeDefined();
+
+  const headerMap = new Map<string, string>();
+  for (const entry of (catchAllRule?.headers ?? []) as VercelHeaderEntry[]) {
+    if (typeof entry.key === 'string' && typeof entry.value === 'string') {
+      headerMap.set(entry.key.toLowerCase(), entry.value);
+    }
+  }
+  assertRequiredDeployHeaders(headerMap, strictAppCsp, 'arkhe-ui/vercel.json');
+}
+
+function validateCloudflareHeadersPayload(
+  rawHeaders: string,
+  strictAppCsp: string,
+  label: string,
+): void {
+  const sections = parseCloudflareHeaders(rawHeaders);
+  const catchAllHeaders = sections.get('/*');
+  expect(catchAllHeaders, `${label} deve declarar seção global /*`).toBeDefined();
+  assertRequiredDeployHeaders(catchAllHeaders ?? new Map<string, string>(), strictAppCsp, label);
+}
+
+describe('Contrato de deploy web dedicado (Vercel e Cloudflare Pages/Workers)', () => {
+  it('valida arkhe-ui/vercel.json com buildCommand, outputDirectory dist-app, rewrites SPA sem routes legado e paridade estrita de CSP/headers', () => {
+    expect(existsSync(VERCEL_CONFIG_PATH), 'arkhe-ui/vercel.json deve existir').toBe(true);
+    const strictAppCsp = extractStrictAppCsp();
+    const rawJson = readFileSync(VERCEL_CONFIG_PATH, 'utf8');
+    validateVercelConfigPayload(rawJson, strictAppCsp);
+  });
+
+  it('valida arkhe-ui/public/_headers com os mesmos headers de segurança e paridade estrita de CSP para Cloudflare Pages/Workers', () => {
+    expect(existsSync(CLOUDFLARE_HEADERS_PATH), 'arkhe-ui/public/_headers deve existir').toBe(true);
+    const strictAppCsp = extractStrictAppCsp();
+    const rawHeaders = readFileSync(CLOUDFLARE_HEADERS_PATH, 'utf8');
+    validateCloudflareHeadersPayload(rawHeaders, strictAppCsp, 'arkhe-ui/public/_headers');
+  });
+
+  it('garante que o build de produção de vite.config.app.ts (npm run build:app) emite _headers em dist-app/_headers com todas as diretivas críticas', async () => {
+    const pkg = JSON.parse(readFileSync(PACKAGE_JSON_PATH, 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.['build:app']).toContain('vite build --config vite.config.app.ts');
+
+    const resolvedConfig = await resolveConfig(
+      { configFile: VITE_APP_CONFIG_PATH, mode: 'production' },
+      'build',
+    );
+    expect(resolvedConfig.build.outDir).toBe('dist-app');
+    expect(resolvedConfig.publicDir).toBe(join(UI_ROOT, 'public'));
+    expect(resolvedConfig.build.copyPublicDir).toBe(true);
+
+    const strictAppCsp = extractStrictAppCsp();
+    const sourceHeaders = readFileSync(CLOUDFLARE_HEADERS_PATH, 'utf8');
+
+    const tempRoot = mkdtempSync(join(tmpdir(), 'arkhe-ui-deploy-headers-'));
+    try {
+      const probeHtmlPath = join(tempRoot, 'index.html');
+      const probeOutDir = join(tempRoot, 'dist-app');
+      writeFileSync(
+        probeHtmlPath,
+        '<!doctype html><html lang="pt-BR"><head><title>Probe</title></head><body></body></html>',
+        'utf8',
+      );
+
+      await build({
+        configFile: false,
+        logLevel: 'silent',
+        root: tempRoot,
+        publicDir: resolvedConfig.publicDir,
+        build: {
+          outDir: probeOutDir,
+          emptyOutDir: true,
+          copyPublicDir: resolvedConfig.build.copyPublicDir,
+          rollupOptions: {
+            input: probeHtmlPath,
+          },
+        },
+      });
+
+      const emittedHeadersPath = join(probeOutDir, '_headers');
+      expect(
+        existsSync(emittedHeadersPath),
+        'Build Vite de vite.config.app.ts deve emitir _headers no diretório de saída dist-app/',
+      ).toBe(true);
+      const emittedHeaders = readFileSync(emittedHeadersPath, 'utf8');
+      expect(emittedHeaders).toBe(sourceHeaders);
+      validateCloudflareHeadersPayload(emittedHeaders, strictAppCsp, 'dist-app/_headers (emitido)');
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+
+    if (existsSync(DIST_APP_DIR)) {
+      expect(
+        existsSync(DIST_APP_HEADERS_PATH),
+        'dist-app/_headers deve existir após npm run build:app',
+      ).toBe(true);
+      const distHeaders = readFileSync(DIST_APP_HEADERS_PATH, 'utf8');
+      expect(distHeaders).toBe(sourceHeaders);
+      validateCloudflareHeadersPayload(distHeaders, strictAppCsp, 'arkhe-ui/dist-app/_headers');
+    }
+  });
+
+  it('falha fechado (fail-closed) se vercel.json reintroduzir routes legado ou enfraquecer diretivas críticas de CSP/headers', () => {
+    const strictAppCsp = extractStrictAppCsp();
+    const validRaw = readFileSync(VERCEL_CONFIG_PATH, 'utf8');
+    const validDoc = JSON.parse(validRaw) as VercelConfigDocument;
+
+    const withLegacyRoutes = JSON.stringify({
+      ...validDoc,
+      routes: [{ src: '/(.*)', dest: '/index.html' }],
+    });
+    expect(() => validateVercelConfigPayload(withLegacyRoutes, strictAppCsp)).toThrow();
+
+    const withoutWasmEval = validRaw.replace(" 'wasm-unsafe-eval'", '');
+    expect(() => validateVercelConfigPayload(withoutWasmEval, strictAppCsp)).toThrow();
+
+    const withoutTrustedTypes = validRaw.replace('; trusted-types arkhe-verify-worker', '');
+    expect(() => validateVercelConfigPayload(withoutTrustedTypes, strictAppCsp)).toThrow();
+
+    const withoutHsts = validRaw.replace(
+      'max-age=63072000; includeSubDomains; preload',
+      'max-age=0',
+    );
+    expect(() => validateVercelConfigPayload(withoutHsts, strictAppCsp)).toThrow();
+  });
+
+  it('falha fechado (fail-closed) se _headers remover ou enfraquecer diretivas críticas de CSP ou cabeçalhos de segurança', () => {
+    const strictAppCsp = extractStrictAppCsp();
+    const validHeaders = readFileSync(CLOUDFLARE_HEADERS_PATH, 'utf8');
+
+    const withoutWorkerSrc = validHeaders.replace("worker-src 'self'; ", '');
+    expect(() =>
+      validateCloudflareHeadersPayload(withoutWorkerSrc, strictAppCsp, 'mutado'),
+    ).toThrow();
+
+    const withoutFrameDeny = validHeaders.replace(
+      'X-Frame-Options: DENY',
+      'X-Frame-Options: SAMEORIGIN',
+    );
+    expect(() =>
+      validateCloudflareHeadersPayload(withoutFrameDeny, strictAppCsp, 'mutado'),
+    ).toThrow();
+
+    const withoutCatchAll = validHeaders.replace('/*', '/assets/*');
+    expect(() =>
+      validateCloudflareHeadersPayload(withoutCatchAll, strictAppCsp, 'mutado'),
+    ).toThrow();
   });
 });
