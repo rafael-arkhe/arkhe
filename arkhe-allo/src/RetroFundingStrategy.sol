@@ -35,10 +35,11 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
     uint256 public constant MAX_POINTS_PER_EVALUATOR = 100;
 
     IAlloPool public immutable pool;
+    uint256 public immutable scoringDeadline;
+    uint256 public immutable minEvaluatorQuorum;
+
     uint256 public fundingPool; // ETH held in the AlloPool, to be split
     uint256 public totalScoreSum;
-    uint256 public scoringDeadline;
-    uint256 public minEvaluatorQuorum;
     uint256 public participatingEvaluatorCount;
     bool public finalized;
     bool public cancelled;
@@ -73,6 +74,8 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
 
     /// @notice Add an evaluator. No cap — the set grows dynamically (bug #8 fix).
     function addEvaluator(address e) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
         require(e != address(0), "evaluator");
         require(!isEvaluator[e], "exists");
         isEvaluator[e] = true;
@@ -82,6 +85,8 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
     }
 
     function registerProject(address p) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(!finalized, "finalized");
+        require(!cancelled, "cancelled");
         require(p != address(0), "project");
         require(!isProject[p], "exists");
         isProject[p] = true;

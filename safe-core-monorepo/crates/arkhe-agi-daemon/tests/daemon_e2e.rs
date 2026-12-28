@@ -535,6 +535,11 @@ async fn spawn_evidence_service_process(
 
         std::fs::write(&w_cert_path, &w_cert).unwrap();
         std::fs::write(&w_key_path, &w_key).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&w_key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         std::fs::write(&w_seed_path, hex::encode(seed)).unwrap();
 
         let w_child = Command::new(&witness_bin)
