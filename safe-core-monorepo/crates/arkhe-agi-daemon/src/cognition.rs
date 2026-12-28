@@ -16,8 +16,8 @@ use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 #[cfg(any(test, feature = "test-utils"))]
 use arkhe_inference::NullEngine;
 use arkhe_inference::{
-    InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
-    StreamChunk, ToolDefinition,
+    InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult,
+    ModelEntry, ModelId, ModelRegistry, StreamChunk, ToolDefinition,
 };
 use arkhe_prompt_detector::{InferenceSemanticClassifier, SemanticInjectionClassifier};
 use arkhe_rsi::{Registry, SledRegistryBackend};
@@ -225,6 +225,107 @@ impl InferenceEngineConfig {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ModelRegistryManifest {
+    Wrapped { models: Vec<ModelEntry> },
+    List(Vec<ModelEntry>),
+}
+
+#[derive(Debug, Deserialize)]
+struct TomlModelRegistryManifest {
+    models: Vec<ModelEntry>,
+}
+
+/// Carrega um [`ModelRegistry`] a partir de um manifesto JSON ou TOML em disco,
+/// validando cada [`ModelEntry`] via [`ModelRegistry::register_validated`] (fail-closed).
+///
+/// Formatos aceitos:
+/// - **JSON**: `{ "models": [ ... ] }` ou array direto `[ ... ]` de [`ModelEntry`].
+/// - **TOML** (extensão `.toml`): tabela contendo `[[models]]`.
+///
+/// Rejeita em modo fail-closed arquivos ausentes, sintaxe inválida, `ModelId`
+/// duplicados e qualquer entrada que viole o contrato OW-G1 em `register_validated()`.
+pub fn load_model_registry_from_manifest(path: &Path) -> Result<ModelRegistry, DaemonError> {
+    if path.as_os_str().is_empty() {
+        return Err(DaemonError::Cognition(
+            "caminho do manifesto do ModelRegistry não pode ser vazio (fail-closed)".to_string(),
+        ));
+    }
+    if !path.is_file() {
+        return Err(DaemonError::Cognition(format!(
+            "manifesto do ModelRegistry não encontrado em disco (fail-closed): '{}'",
+            path.display()
+        )));
+    }
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        DaemonError::Cognition(format!(
+            "falha ao ler manifesto do ModelRegistry '{}' (fail-closed): {e}",
+            path.display()
+        ))
+    })?;
+
+    let is_toml = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("toml"))
+        .unwrap_or(false);
+
+    let entries = if is_toml {
+        let parsed: TomlModelRegistryManifest = toml::from_str(&raw).map_err(|e| {
+            DaemonError::Cognition(format!(
+                "manifesto TOML do ModelRegistry inválido em '{}' (fail-closed): {e}",
+                path.display()
+            ))
+        })?;
+        parsed.models
+    } else {
+        match serde_json::from_str::<ModelRegistryManifest>(&raw) {
+            Ok(ModelRegistryManifest::Wrapped { models })
+            | Ok(ModelRegistryManifest::List(models)) => models,
+            Err(json_err) => {
+                // Fallback para TOML apenas quando a extensão não é explicitamente .json.
+                let is_json = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("json"))
+                    .unwrap_or(false);
+                if is_json {
+                    return Err(DaemonError::Cognition(format!(
+                        "manifesto JSON do ModelRegistry inválido em '{}' (fail-closed): {json_err}",
+                        path.display()
+                    )));
+                }
+                let parsed: TomlModelRegistryManifest = toml::from_str(&raw).map_err(|toml_err| {
+                    DaemonError::Cognition(format!(
+                        "manifesto do ModelRegistry inválido em '{}' (fail-closed): json={json_err}; toml={toml_err}",
+                        path.display()
+                    ))
+                })?;
+                parsed.models
+            }
+        }
+    };
+
+    let mut registry = ModelRegistry::new();
+    for entry in entries {
+        if registry.get(&entry.id).is_some() {
+            return Err(DaemonError::Cognition(format!(
+                "ModelId duplicado '{}' no manifesto do ModelRegistry '{}' (fail-closed)",
+                entry.id,
+                path.display()
+            )));
+        }
+        registry.register_validated(entry).map_err(|e| {
+            DaemonError::Cognition(format!(
+                "entrada rejeitada por ModelRegistry::register_validated em '{}' (fail-closed): {e}",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(registry)
+}
+
 /// Motor de inferência concreto selecionado pela camada cognitiva do daemon.
 ///
 /// Substitui qualquer fallback silencioso para `NullEngine`: em produção,
@@ -256,14 +357,67 @@ impl DaemonInferenceEngine {
     ///
     /// Nunca recorre silenciosamente a `NullEngine`:
     /// - Sem `--features mistralrs-backend`, falha imediatamente com erro explícito.
-    /// - Com `--features mistralrs-backend`, exige `model_path` preenchido e existente em disco.
+    /// - Com `--features mistralrs-backend`, carrega o [`ModelRegistry`] a partir de
+    ///   `config.registry_manifest_path` via [`load_model_registry_from_manifest`]
+    ///   (que valida todas as entradas com [`ModelRegistry::register_validated`]),
+    ///   localiza `config.model_id` em **O(n)** no startup e instancia
+    ///   `MistralRsEngine::from_registry_entry(entry)?`.
     pub fn resolve(config: &InferenceEngineConfig) -> Result<Self, DaemonError> {
         #[cfg(feature = "mistralrs-backend")]
         {
-            let _ = config;
-            Err(DaemonError::Cognition(
-                "resolução via ModelRegistry ainda não implementada neste commit de contrato (fail-closed)".to_string(),
-            ))
+            let Some(manifest_path) = &config.registry_manifest_path else {
+                return Err(DaemonError::Cognition(
+                    "motor de inferência real não configurado (fail-closed): informe --inference-registry-manifest ou ARKHE_INFERENCE_REGISTRY_MANIFEST com um manifesto válido do ModelRegistry".to_string(),
+                ));
+            };
+            let registry = load_model_registry_from_manifest(manifest_path)?;
+            let entry = registry.get(&config.model_id).ok_or_else(|| {
+                DaemonError::Cognition(format!(
+                    "modelo '{}' não encontrado no ModelRegistry '{}' (fail-closed)",
+                    config.model_id,
+                    manifest_path.display()
+                ))
+            })?;
+            let entry_path = entry
+                .path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .ok_or_else(|| {
+                    DaemonError::Cognition(format!(
+                        "modelo '{}' no ModelRegistry não possui path de pesos configurado (fail-closed)",
+                        config.model_id
+                    ))
+                })?;
+            let resolved_weights_path = Path::new(entry_path);
+            if !resolved_weights_path.exists() {
+                return Err(DaemonError::Cognition(format!(
+                    "caminho de pesos do modelo '{}' não encontrado em disco (fail-closed): '{}'",
+                    config.model_id,
+                    resolved_weights_path.display()
+                )));
+            }
+            if let Some(configured_path) = &config.model_path {
+                if !configured_path.as_os_str().is_empty()
+                    && configured_path.as_path() != resolved_weights_path
+                {
+                    return Err(DaemonError::Cognition(format!(
+                        "divergência entre model_path configurado ('{}') e path registrado no ModelRegistry ('{}') para '{}' (fail-closed)",
+                        configured_path.display(),
+                        resolved_weights_path.display(),
+                        config.model_id
+                    )));
+                }
+            }
+            let engine = arkhe_inference::mistralrs_backend::MistralRsEngine::from_registry_entry(
+                entry,
+            )
+            .map_err(|e| {
+                DaemonError::Cognition(format!(
+                    "falha ao instanciar MistralRsEngine via ModelRegistry para '{}' (fail-closed): {e}",
+                    config.model_id
+                ))
+            })?;
+            Ok(Self::MistralRs(engine))
         }
 
         #[cfg(not(feature = "mistralrs-backend"))]

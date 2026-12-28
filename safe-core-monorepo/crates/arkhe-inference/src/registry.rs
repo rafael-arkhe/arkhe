@@ -890,4 +890,55 @@ mod tests {
             Err(InferenceError::IntegrityViolation(_))
         ));
     }
+
+    #[test]
+    fn enforce_inference_request_agency_blocks_tools_in_advisory_modes() {
+        use crate::types::ToolDefinition;
+
+        let advisory_bundle = OpenWeightBundleSpec {
+            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+            integrity_hash: VALID_HASH.into(),
+            allowed_interface: AllowedInterface::AdvisoryOnly,
+        };
+        let readonly_bundle = OpenWeightBundleSpec {
+            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+            integrity_hash: VALID_HASH.into(),
+            allowed_interface: AllowedInterface::ReadOnlyQuery,
+        };
+        let tee_bundle = OpenWeightBundleSpec {
+            provenance: "hf://meta-llama/Llama-3-8B@rev:deadbeef".into(),
+            integrity_hash: VALID_HASH.into(),
+            allowed_interface: AllowedInterface::ExecutableWithTee,
+        };
+
+        let plain_req = InferenceRequest::simple("gerar análise consultiva");
+        enforce_inference_request_agency(&advisory_bundle, &plain_req)
+            .expect("requisição sem tools deve ser aceita em AdvisoryOnly");
+        enforce_inference_request_agency(&readonly_bundle, &plain_req)
+            .expect("requisição sem tools deve ser aceita em ReadOnlyQuery");
+
+        let mut tools_req = InferenceRequest::simple("executar ferramenta");
+        tools_req.tools.push(ToolDefinition {
+            name: "shell_exec".into(),
+            description: "Executa comando".into(),
+            parameters: serde_json::json!({"type": "object"}),
+        });
+
+        assert!(
+            matches!(
+                enforce_inference_request_agency(&advisory_bundle, &tools_req),
+                Err(InferenceError::AdvisoryOnlyViolation(_))
+            ),
+            "OW-G2 deve bloquear request.tools em AdvisoryOnly"
+        );
+        assert!(
+            matches!(
+                enforce_inference_request_agency(&readonly_bundle, &tools_req),
+                Err(InferenceError::AdvisoryOnlyViolation(_))
+            ),
+            "OW-G2 deve bloquear request.tools em ReadOnlyQuery"
+        );
+        enforce_inference_request_agency(&tee_bundle, &tools_req)
+            .expect("ExecutableWithTee deve permitir request.tools");
+    }
 }
