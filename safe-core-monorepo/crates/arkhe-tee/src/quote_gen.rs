@@ -13,6 +13,8 @@
 //! a typed [`TeeError::QuoteGenerationUnsupported`] or
 //! [`TeeError::QuoteGenerationFailed`] error.
 
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -86,15 +88,33 @@ static TSM_ENTRY_COUNTER: AtomicU64 = AtomicU64::new(1);
 /// Lê os bytes brutos do `outblob` TSM respeitando o limite máximo
 /// [`MAX_TDX_QUOTE_BYTES`] e rejeitando respostas vazias (fail-closed).
 pub fn read_tsm_outblob(outblob_path: &Path) -> TeeResult<Vec<u8>> {
-    let quote = std::fs::read(outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
+    let file = File::open(outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
         backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
-        reason: format!("read {}: {e}", outblob_path.display()),
+        reason: format!("open {}: {e}", outblob_path.display()),
     })?;
+
+    let mut quote = Vec::new();
+    file.take((MAX_TDX_QUOTE_BYTES as u64) + 1)
+        .read_to_end(&mut quote)
+        .map_err(|e| TeeError::QuoteGenerationFailed {
+            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+            reason: format!("read {}: {e}", outblob_path.display()),
+        })?;
 
     if quote.is_empty() {
         return Err(TeeError::QuoteGenerationFailed {
             backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
             reason: format!("{} returned empty quote", outblob_path.display()),
+        });
+    }
+
+    if quote.len() > MAX_TDX_QUOTE_BYTES {
+        return Err(TeeError::QuoteGenerationFailed {
+            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+            reason: format!(
+                "{} exceeds maximum allowed quote size of {MAX_TDX_QUOTE_BYTES} bytes",
+                outblob_path.display()
+            ),
         });
     }
 
@@ -274,5 +294,38 @@ mod tests {
     fn backend_names_are_stable() {
         assert_eq!(TdxQuoteBackend::ConfigfsTsm.as_str(), "configfs-tsm");
         assert_eq!(TdxQuoteBackend::TdxGuestDevice.as_str(), "tdx-guest-device");
+    }
+
+    #[test]
+    fn read_tsm_outblob_rejects_oversized_and_accepts_max_bound() {
+        let dir =
+            std::env::temp_dir().join(format!("arkhe-tee-quote-gen-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let exact_path = dir.join("outblob-exact");
+        std::fs::write(&exact_path, vec![0x7au8; MAX_TDX_QUOTE_BYTES]).unwrap();
+        let exact = read_tsm_outblob(&exact_path).expect("quote no limite exato deve ser aceita");
+        assert_eq!(exact.len(), MAX_TDX_QUOTE_BYTES);
+
+        let oversized_path = dir.join("outblob-oversized");
+        std::fs::write(&oversized_path, vec![0x7bu8; MAX_TDX_QUOTE_BYTES + 1]).unwrap();
+        match read_tsm_outblob(&oversized_path) {
+            Err(TeeError::QuoteGenerationFailed { backend, reason }) => {
+                assert_eq!(backend, "configfs-tsm");
+                assert!(reason.contains("exceeds maximum allowed quote size"));
+            }
+            other => panic!(
+                "esperava QuoteGenerationFailed para outblob acima do limite, obtido {other:?}"
+            ),
+        }
+
+        let empty_path = dir.join("outblob-empty");
+        std::fs::write(&empty_path, []).unwrap();
+        assert!(matches!(
+            read_tsm_outblob(&empty_path),
+            Err(TeeError::QuoteGenerationFailed { .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
