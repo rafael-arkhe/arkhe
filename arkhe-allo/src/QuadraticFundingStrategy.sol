@@ -85,20 +85,21 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
     }
 
     /// @notice Helper so off-chain identity oracles and tests build the identical donor digest.
-    function donorDigest(address donor) public view returns (bytes32) {
-        bytes32 h = keccak256(abi.encodePacked(donor, address(this), block.chainid));
+    function donorDigest(address donor, uint256 deadline) public view returns (bytes32) {
+        bytes32 h = keccak256(abi.encodePacked(donor, deadline, address(this), block.chainid));
         return h.toEthSignedMessageHash();
     }
 
     /// @notice Contribute to a recipient; requires an oracle EIP-191 donor attestation;
     ///         ETH forwarded to the pool; per-donor cumulative Σ√c updated.
-    function contribute(address recipient, bytes calldata signature) external payable nonReentrant {
+    function contribute(address recipient, uint256 deadline, bytes calldata signature) external payable nonReentrant {
         require(block.timestamp <= roundEnd, "round ended");
+        require(block.timestamp <= deadline, "expired");
         require(msg.value > 0, "zero");
         require(msg.value >= minContribution, "below min");
         require(data[recipient].registered, "not registered");
 
-        (address signer, ECDSA.RecoverError err,) = donorDigest(msg.sender).tryRecover(signature);
+        (address signer, ECDSA.RecoverError err,) = donorDigest(msg.sender, deadline).tryRecover(signature);
         require(err == ECDSA.RecoverError.NoError && signer == oracle, "bad signature");
 
         RecipientData storage d = data[recipient];

@@ -14,6 +14,7 @@ interface IAlloPool {
 /// @title IRetroFundingStrategy — interface de orçamento fixo por avaliador, prazo e quórum.
 interface IRetroFundingStrategy {
     event RoundCancelled(uint256 fundingPool, uint256 participatingEvaluators);
+    event CancelledFundingReclaimed(address indexed to, uint256 amount);
 
     function MAX_POINTS_PER_EVALUATOR() external view returns (uint256);
     function scoringDeadline() external view returns (uint256);
@@ -22,6 +23,7 @@ interface IRetroFundingStrategy {
     function cancelled() external view returns (bool);
     function evaluatorPointsUsed(address evaluator) external view returns (uint256);
     function cancelRound() external;
+    function reclaimCancelledFunding(address to) external;
 }
 
 /// @title RetroFundingStrategy — retroactive rewards proportional to evaluator scores.
