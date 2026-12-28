@@ -10,6 +10,7 @@ interface Vm {
     function warp(uint256) external;
     function expectRevert() external;
     function expectRevert(bytes calldata) external;
+    function expectEmit(bool, bool, bool, bool) external;
     function expectEmit(bool, bool, bool, bool, address) external;
 }
 
@@ -19,7 +20,9 @@ contract CookieJarTest {
     AlloPool pool;
     CookieJar jar;
     address constant ALICE = address(0xA11CE);
-    address constant BOB = address(0xB0B);
+    address constant BOB = address(0xB0B2);
+    address constant TRUSTED_2 = address(0xB0B);
+    address constant TRUSTED_3 = address(0xCAFE);
 
     event PolicyUpdated(uint256 maxGrant, uint256 cooldown, uint256 windowBudget, uint256 grantExpiry);
 
@@ -27,6 +30,7 @@ contract CookieJarTest {
         vm.warp(1_700_000_000); // realistic epoch so cooldown math isn't near t=0
         pool = new AlloPool(address(this));
         jar = new CookieJar(address(pool), 50 ether, 1 days, 1 days, 60 ether, 3 days);
+        jar.grantRole(jar.TRUSTED_ROLE(), TRUSTED_2);
         pool.setStrategy(address(jar));
         vm.deal(address(this), 1000 ether);
         pool.deposit{value: 100 ether}();
@@ -41,6 +45,11 @@ contract CookieJarTest {
         return jar.claimGrant("work", amount);
     }
 
+    function _endorseAs(address approver, address contributor, uint256 idx) internal {
+        vm.prank(approver);
+        jar.approveAndDistribute(contributor, idx);
+    }
+
     /// THE FIX: a pending (unapproved) grant does NOT lock pool accounting.
     function testPendingGrantDoesNotLockPool() public {
         _claim(ALICE, 40 ether);
@@ -48,11 +57,42 @@ contract CookieJarTest {
         _req(pool.totalAllocated() == 0, "nothing should be allocated yet");
     }
 
-    /// Approval is what allocates + distributes; funds only move then.
+    /// Consumer guardrail test: a single TRUSTED_ROLE cannot drain the pool alone.
+    /// Fails immediately if the 2-of-N multi-sig approval threshold is removed.
+    function testSingleTrustedRoleCannotDrainPoolAlone() public {
+        uint256 idx = _claim(ALICE, 40 ether);
+
+        vm.expectEmit(true, true, true, true);
+        emit ICookieJar.GrantEndorsed(ALICE, idx, address(this), 1);
+        jar.approveAndDistribute(ALICE, idx);
+
+        _req(jar.approvalThreshold() == 2, "default threshold must be 2");
+        _req(jar.grantApprovals(ALICE, idx) == 1, "first endorsement count wrong");
+        _req(jar.hasEndorsed(ALICE, idx, address(this)), "endorsement flag not set");
+        _req(ALICE.balance == 0, "single TRUSTED_ROLE paid contributor alone");
+        _req(pool.availableBalance() == 100 ether, "single TRUSTED_ROLE drained pool alone");
+        _req(pool.totalAllocated() == 0, "single TRUSTED_ROLE allocated pool alone");
+        (, bool approved, bool distributed) = jar.grantView(ALICE, idx);
+        _req(!approved && !distributed, "single endorsement must not approve or distribute");
+
+        // Same TRUSTED_ROLE cannot endorse twice to bypass 2-of-N
+        vm.expectRevert(bytes("already endorsed"));
+        jar.approveAndDistribute(ALICE, idx);
+        _req(ALICE.balance == 0 && pool.availableBalance() == 100 ether, "duplicate endorsement drained pool");
+    }
+
+    /// Approval allocates + distributes only after 2 distinct TRUSTED_ROLE endorsements.
     function testApproveFreesAndPays() public {
         uint256 idx = _claim(ALICE, 40 ether);
         jar.approveAndDistribute(ALICE, idx);
-        _req(ALICE.balance == 40 ether, "contributor not paid on approval");
+        _req(ALICE.balance == 0, "first endorsement should not pay yet");
+
+        vm.expectEmit(true, true, true, true);
+        emit ICookieJar.GrantEndorsed(ALICE, idx, TRUSTED_2, 2);
+        _endorseAs(TRUSTED_2, ALICE, idx);
+
+        _req(jar.grantApprovals(ALICE, idx) == 2, "second endorsement count wrong");
+        _req(ALICE.balance == 40 ether, "contributor not paid on 2nd approval");
         _req(pool.availableBalance() == 60 ether, "available not reduced by paid grant");
         (, bool approved, bool distributed) = jar.grantView(ALICE, idx);
         _req(approved && distributed, "grant flags wrong");
@@ -70,7 +110,59 @@ contract CookieJarTest {
     function testNoDoubleApprove() public {
         uint256 idx = _claim(ALICE, 40 ether);
         jar.approveAndDistribute(ALICE, idx);
+        _endorseAs(TRUSTED_2, ALICE, idx);
+
+        jar.grantRole(jar.TRUSTED_ROLE(), TRUSTED_3);
+        vm.prank(TRUSTED_3);
         vm.expectRevert(bytes("approved"));
+        jar.approveAndDistribute(ALICE, idx);
+    }
+
+    /// Guardrail #1: solicitacao pendente expirada nao pode ser aprovada retroativamente.
+    function testExpiredGrantCannotBeApproved() public {
+        ICookieJar policy = ICookieJar(address(jar));
+        uint256 idx = _claim(ALICE, 40 ether);
+        jar.approveAndDistribute(ALICE, idx);
+        _req(jar.grantApprovals(ALICE, idx) == 1, "first endorsement should succeed before expiry");
+
+        vm.warp(block.timestamp + policy.grantExpiry() + 1);
+        vm.prank(TRUSTED_2);
+        vm.expectRevert(bytes("expired"));
+        jar.approveAndDistribute(ALICE, idx);
+
+        _req(ALICE.balance == 0, "expired grant paid contributor");
+        _req(pool.availableBalance() == 100 ether, "expired grant touched pool");
+        uint256 currentEpoch = block.timestamp / policy.windowDuration();
+        _req(policy.windowSpent(currentEpoch) == 0, "expired grant should not consume window budget");
+    }
+
+    function testApprovalThresholdCannotDropBelowTwo() public {
+        vm.expectRevert(bytes("threshold < 2"));
+        jar.setApprovalThreshold(1);
+
+        jar.grantRole(jar.TRUSTED_ROLE(), TRUSTED_3);
+        jar.setApprovalThreshold(3);
+        _req(jar.approvalThreshold() == 3, "threshold not updated to 3");
+
+        uint256 idx = _claim(ALICE, 20 ether);
+        jar.approveAndDistribute(ALICE, idx);
+        _endorseAs(TRUSTED_2, ALICE, idx);
+        _req(ALICE.balance == 0, "paid before 3rd endorsement");
+
+        _endorseAs(TRUSTED_3, ALICE, idx);
+        _req(ALICE.balance == 20 ether, "not paid on 3rd endorsement");
+    }
+
+    function testSetGrantExpiryEnforcesPositiveAndUpdates() public {
+        vm.expectRevert(bytes("expiry"));
+        jar.setGrantExpiry(0);
+
+        jar.setGrantExpiry(2 days);
+        _req(jar.grantExpiry() == 2 days, "grantExpiry not updated");
+
+        uint256 idx = _claim(ALICE, 10 ether);
+        vm.warp(block.timestamp + 2 days + 1);
+        vm.expectRevert(bytes("expired"));
         jar.approveAndDistribute(ALICE, idx);
     }
 
@@ -99,10 +191,13 @@ contract CookieJarTest {
         uint256 idxB = _claim(BOB, 40 ether);
 
         jar.approveAndDistribute(ALICE, idxA);
+        _endorseAs(TRUSTED_2, ALICE, idxA);
         _req(policy.windowSpent(epoch0) == 40 ether, "windowSpent not updated");
         _req(pool.availableBalance() == 60 ether, "pool balance mismatch after first approval");
 
         // 40 + 40 = 80 > windowBudget (60), embora pool tenha 60 disponiveis
+        jar.approveAndDistribute(BOB, idxB);
+        vm.prank(TRUSTED_2);
         vm.expectRevert(bytes("window budget exceeded"));
         jar.approveAndDistribute(BOB, idxB);
         _req(BOB.balance == 0, "sybil drain should not pay");
@@ -111,24 +206,9 @@ contract CookieJarTest {
         // Na proxima janela (ainda dentro de grantExpiry = 3 days), aprovacao volta a funcionar
         vm.warp(block.timestamp + policy.windowDuration());
         uint256 epoch1 = block.timestamp / policy.windowDuration();
-        jar.approveAndDistribute(BOB, idxB);
+        _endorseAs(TRUSTED_2, BOB, idxB);
         _req(BOB.balance == 40 ether, "second window approval failed");
         _req(policy.windowSpent(epoch1) == 40 ether, "next epoch windowSpent wrong");
-    }
-
-    /// Guardrail #1: solicitacao pendente expirada nao pode ser aprovada retroativamente.
-    function testExpiredGrantCannotBeApproved() public {
-        ICookieJar policy = ICookieJar(address(jar));
-        uint256 idx = _claim(ALICE, 40 ether);
-
-        vm.warp(block.timestamp + policy.grantExpiry() + 1);
-        vm.expectRevert(bytes("expired"));
-        jar.approveAndDistribute(ALICE, idx);
-
-        _req(ALICE.balance == 0, "expired grant should not pay");
-        _req(pool.availableBalance() == 100 ether, "expired grant should not touch pool");
-        uint256 currentEpoch = block.timestamp / policy.windowDuration();
-        _req(policy.windowSpent(currentEpoch) == 0, "expired grant should not consume window budget");
     }
 
     function testConstructorFailClosedValidation() public {
