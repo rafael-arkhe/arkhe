@@ -103,6 +103,52 @@ contract FutarchyGovernorTest {
         _req(address(fut).balance == fut.collateralOf(M), "market collateral drift");
     }
 
+    /// ANTI-CAPTURA DE TESOURARIA: compra mínima válida (`minTradeAmount`) ou abaixo de `x_min` em YES
+    /// não pode capturar o financiamento do AlloPool; o mercado resolve fail-closed para NO e preserva 100% do capital.
+    function testOneWeiBuyCannotCaptureTreasuryFunding() public {
+        address attacker = address(0xBAD1);
+        uint256 minAmt = fut.minTradeAmount();
+        _buy(attacker, true, minAmt);
+
+        vm.warp(block.timestamp + 1 days + fut.RESOLVE_GRACE_PERIOD());
+
+        // Resolução permissionless pelo atacante após janela de graça; política anti-captura força NO.
+        vm.prank(attacker);
+        fut.resolve(M);
+
+        (bool resolved, bool outcomeYes) = fut.outcome(M);
+        _req(resolved && !outcomeYes, "low-volume YES buy must resolve fail-closed to NO");
+
+        // Execução do governador libera a reserva e não envia fundos do AlloPool.
+        vm.prank(attacker);
+        gov.execute(M);
+        _req(BEN.balance == 0, "low-volume attack must not fund beneficiary");
+        _req(pool.availableBalance() == 50 ether, "AlloPool treasury must remain intact");
+
+        // Spammer perde sua aposta (não há resgate para perdedores).
+        vm.prank(attacker);
+        vm.expectRevert(bytes("nothing"));
+        fut.redeem(M);
+
+        // Cenário explícito com limiar de governança 0.55e18 e minVolume = 10 ether:
+        // compra abaixo de x_min (~10.5542 ether para seed = 100 ether) também falha fechado para NO.
+        bytes32 mStrict = keccak256("strict-governance-proposal");
+        address strictBen = address(0xBE2);
+        fut.createMarket{value: 100 ether}(mStrict, 1 days, 10 ether, 0.55e18);
+        gov.propose(mStrict, strictBen, 50 ether);
+
+        vm.deal(attacker, 10.5 ether);
+        vm.prank(attacker);
+        fut.buy{value: 10.5 ether}(mStrict, true, 10.5 ether, 0, block.timestamp + 1 hours);
+
+        vm.warp(block.timestamp + 1 days + fut.RESOLVE_GRACE_PERIOD());
+        vm.prank(attacker);
+        fut.resolve(mStrict);
+        gov.execute(mStrict);
+        _req(strictBen.balance == 0, "below-threshold YES buy must not fund strict proposal");
+        _req(pool.availableBalance() == 50 ether, "AlloPool must stay intact under strict threshold");
+    }
+
     /// PROTEÇÃO CONTRA DUST: compras abaixo de `minTradeAmount` (ex.: 1 wei) revertem
     /// e não conseguem capturar o TWAP para liberar fundos do `FutarchyGovernor`.
     function testDustBuyRevertsBelowMinTradeAmount() public {

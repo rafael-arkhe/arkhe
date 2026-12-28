@@ -247,4 +247,95 @@ contract FutarchyTest {
         fut.redeem(M);
         _req(trader.balance == yShares, "trader payout mismatch after permissionless resolve");
     }
+
+    /// SALVAGUARDAS ANTI-CAPTURA E RED-TEAMING:
+    ///   - Compra mínima válida (`minTradeAmount`) em YES ainda resolve fail-closed para NO (abaixo de `minVolume` e `yesThreshold`).
+    ///   - Wash trading simétrico (YES + NO para atingir minVolume) mantém TWAP < yesThreshold -> NO.
+    ///   - Custo mínimo em ETH para sustentar twapYesPrice >= yesThreshold contra liquidez inicial `seed`:
+    ///       p(x) = (seed + x)^2 / (seed^2 + (seed + x)^2) >= p*
+    ///       => x_min = seed * (sqrt(p* / (1 - p*)) - 1).
+    ///     Para seed = 100 ether e yesThreshold = 0.55e18:
+    ///       x_min = 100 * (sqrt(0.55 / 0.45) - 1) ~= 10.5542 ether.
+    ///     Assim, 10.5 ether (< x_min) resolve NO, enquanto 10.56 ether (>= x_min) mantidos por toda a
+    ///     janela TWAP sustentam twapYesPrice >= 0.55e18 (expondo >= 10.56 ETH a arbitragem em NO).
+    function testLowVolumeAndWashTradingResolveFailClosedNo() public {
+        // 1) Compra mínima válida (`minTradeAmount`) em YES: volume < minVolume e TWAP < yesThreshold -> NO.
+        address spammer = address(0x3001);
+        address lp = address(0x3002);
+        uint256 minAmt = fut.minTradeAmount();
+        _buy(spammer, true, minAmt);
+
+        (uint256 vol1, uint256 minVol1, uint256 thresh1) = fut.marketPolicy(M);
+        _req(vol1 == minAmt, "totalVolume should track minTradeAmount");
+        _req(minVol1 == 10 ether, "default minVolume should be 10% of 100 ETH seed");
+        _req(thresh1 == 0.52e18, "default yesThreshold should be 0.52e18");
+
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(address(0x3003));
+        fut.resolve(M);
+
+        (bool resolved1, bool outcomeYes1) = fut.outcome(M);
+        _req(resolved1 && !outcomeYes1, "low-volume YES buy must resolve fail-closed to NO");
+
+        // Spammer perde a aposta; LP recupera seed + minAmt.
+        vm.prank(spammer);
+        vm.expectRevert(bytes("nothing"));
+        fut.redeem(M);
+        fut.withdrawLpSurplus(M, lp);
+        _req(lp.balance == 100 ether + minAmt, "LP should recover seed plus spammer stake");
+
+        // 2) Wash trading simétrico (6 ETH YES + 6 ETH NO = 12 ETH >= 10 ETH minVolume):
+        //    atinge minVolume, mas TWAP fica abaixo de yesThreshold (0.55e18) -> NO.
+        bytes32 mWash = keccak256("wash-trade");
+        fut.createMarket{value: 100 ether}(mWash, 1 days, 10 ether, 0.55e18);
+        address washer = address(0x3004);
+        vm.deal(washer, 12 ether);
+        vm.prank(washer);
+        fut.buy{value: 6 ether}(mWash, true, 6 ether, 0, block.timestamp + 1 hours);
+        vm.prank(washer);
+        fut.buy{value: 6 ether}(mWash, false, 6 ether, 0, block.timestamp + 1 hours);
+
+        (uint256 volWash,,) = fut.marketPolicy(mWash);
+        _req(volWash == 12 ether, "wash volume should reach minVolume");
+        vm.warp(block.timestamp + 2 days);
+        _req(fut.twapYesPrice(mWash) < 0.55e18, "symmetric wash trade must remain below yesThreshold");
+        fut.resolve(mWash);
+        (bool resolvedWash, bool outcomeWash) = fut.outcome(mWash);
+        _req(resolvedWash && !outcomeWash, "wash trading must resolve fail-closed to NO");
+
+        // 3) Validação empírica do custo mínimo x_min ~= 10.5542 ETH para seed=100 ETH e yesThreshold=0.55e18.
+        bytes32 mBelow = keccak256("below-xmin");
+        fut.createMarket{value: 100 ether}(mBelow, 1 days, 10 ether, 0.55e18);
+        vm.deal(address(0x3005), 10.5 ether);
+        vm.prank(address(0x3005));
+        fut.buy{value: 10.5 ether}(mBelow, true, 10.5 ether, 0, block.timestamp + 1 hours);
+        vm.warp(block.timestamp + 2 days);
+        _req(fut.twapYesPrice(mBelow) < 0.55e18, "10.5 ETH must stay below 0.55e18 TWAP");
+        fut.resolve(mBelow);
+        (, bool outcomeBelow) = fut.outcome(mBelow);
+        _req(!outcomeBelow, "below x_min must resolve NO");
+
+        bytes32 mAbove = keccak256("above-xmin");
+        fut.createMarket{value: 100 ether}(mAbove, 1 days, 10 ether, 0.55e18);
+        vm.deal(address(0x3006), 10.56 ether);
+        vm.prank(address(0x3006));
+        fut.buy{value: 10.56 ether}(mAbove, true, 10.56 ether, 0, block.timestamp + 1 hours);
+        vm.warp(block.timestamp + 2 days);
+        _req(fut.twapYesPrice(mAbove) >= 0.55e18, "10.56 ETH sustained over full window reaches 0.55e18 TWAP");
+        fut.resolve(mAbove);
+        (, bool outcomeAbove) = fut.outcome(mAbove);
+        _req(outcomeAbove, "sustained stake >= x_min must resolve YES");
+    }
+
+    /// Parâmetros inválidos de política (minVolume == 0 ou yesThreshold fora de [0.5e18, 1e18]) revertem.
+    function testCreateMarketPolicyValidationReverts() public {
+        vm.expectRevert(bytes("minVolume"));
+        fut.createMarket{value: 10 ether}(keccak256("bad-vol"), 1 days, 0, 0.55e18);
+
+        vm.expectRevert(bytes("threshold"));
+        fut.createMarket{value: 10 ether}(keccak256("bad-thresh-low"), 1 days, 1 ether, 0.49e18);
+
+        vm.expectRevert(bytes("threshold"));
+        fut.createMarket{value: 10 ether}(keccak256("bad-thresh-high"), 1 days, 1 ether, 1e18 + 1);
+    }
 }
