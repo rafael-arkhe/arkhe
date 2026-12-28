@@ -11,9 +11,9 @@ interface IFutarchyOutcome {
 interface IAlloPool {
     function allocate(address, uint256) external;
     function distribute(address, uint256) external;
+    function availableBalance() external view returns (uint256);
     function reserveBudget(uint256) external;
     function releaseBudget(uint256) external;
-    function availableBalance() external view returns (uint256);
 }
 
 /// @title FutarchyGovernor — turns a market verdict into real funding.

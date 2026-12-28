@@ -236,6 +236,25 @@ contract QuadraticFundingTest {
         _req(qf.contributions(A, donor) == 1 ether, "new oracle sig failed");
     }
 
+    /// Expired donor signatures and tampered deadlines must revert fail-closed.
+    function testExpiredDonorSignatureReverts() public {
+        address donor = address(0x601);
+        uint256 deadline = block.timestamp + 30 minutes;
+        bytes memory sig = _signDonor(ORACLE_PK, donor, deadline);
+        vm.deal(donor, 2 ether);
+
+        // Tampering with deadline breaks the EIP-191 digest binding.
+        vm.prank(donor);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, deadline + 1, sig);
+
+        // Advancing past deadline reverts with "expired".
+        vm.warp(deadline + 1);
+        vm.prank(donor);
+        vm.expectRevert(bytes("expired"));
+        qf.contribute{value: 1 ether}(A, deadline, sig);
+    }
+
     /// Guardrail #1 consumer test: JIT custody blocks AlloPool.sweepAvailable from draining
     /// an active QF round, expired donor attestations revert, and post-finalize fundMatching reverts.
     function testSweepCannotDrainActiveRoundAndPostFinalizeFundReverts() public {
