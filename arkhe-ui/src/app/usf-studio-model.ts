@@ -731,7 +731,7 @@ export function buildUsfStudioSearch(currentSearch: string, viewId: UsfViewId): 
 
 /**
  * Resolve o próximo índice de navegação por teclado no rail `usf-views-nav` em O(1),
- * tratando `ArrowDown`, `ArrowUp`, `Home` e `End` com wrap-around.
+ * tratando `ArrowDown`, `ArrowRight`, `ArrowUp`, `ArrowLeft`, `Home` e `End` com wrap-around.
  * Retorna `null` em modo fail-closed para teclas não suportadas ou limites inválidos.
  */
 export function resolveNextUsfNavIndex(
@@ -743,8 +743,10 @@ export function resolveNextUsfNavIndex(
   if (!Number.isInteger(currentIndex) || currentIndex < 0 || currentIndex >= total) return null;
   switch (key) {
     case 'ArrowDown':
+    case 'ArrowRight':
       return (currentIndex + 1) % total;
     case 'ArrowUp':
+    case 'ArrowLeft':
       return (currentIndex - 1 + total) % total;
     case 'Home':
       return 0;

@@ -138,8 +138,10 @@ import type { VerifierMode } from './verifier-mode';
 export interface UsfStudioViewProps {
   /** Callback opcional para alternar entre o USF P7 Studio e outros modos do verificador/cockpit. */
   onNavigateMode?: (mode: VerifierMode) => void;
-  /** Visão inicial opcional dentre as 9 telas do USF P7 Studio. */
+  /** Visão inicial ou controlada dentre as telas do USF P7 Studio. */
   initialView?: UsfViewId;
+  /** Callback opcional acionado quando a visão ativa do USF P7 Studio muda. */
+  onViewChange?: (view: UsfViewId) => void;
   /** Snapshot/pacote externo opcional para validação fail-closed do exportador RFC 8785 JCS. */
   auditBundleOverride?: unknown;
   /** Snapshot externo opcional de telemetria viva `UsfAcMatrixTelemetryV1` (`AC-01..AC-16` / `LAB-01..LAB-25`). */
@@ -267,6 +269,7 @@ function getViewIcon(id: UsfViewId) {
 export function UsfStudioView({
   onNavigateMode,
   initialView,
+  onViewChange,
   auditBundleOverride,
   acMatrixTelemetryOverride,
   telemetryNowUtcOverride,
@@ -285,13 +288,25 @@ export function UsfStudioView({
     failedMessage: usfCopy.copyFailedFeedback,
   });
 
-  const [activeView, setActiveView] = useState<UsfViewId>(
+  const [uncontrolledView, setUncontrolledView] = useState<UsfViewId>(
     () =>
       initialView ??
       (typeof window !== 'undefined' ? parseUsfViewParam(window.location.search) : null) ??
       'workspace',
   );
-  const navButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const isControlledView = initialView !== undefined && onViewChange !== undefined;
+  const activeView: UsfViewId = isControlledView ? initialView : uncontrolledView;
+  const railButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const updateActiveView = useCallback(
+    (viewId: UsfViewId) => {
+      if (!isControlledView) {
+        setUncontrolledView(viewId);
+      }
+      onViewChange?.(viewId);
+    },
+    [isControlledView, onViewChange],
+  );
   const [modal, setModal] = useState<ActiveModalState>(null);
   const [projFormError, setProjFormError] = useState<{
     summary: string;
@@ -600,25 +615,25 @@ export function UsfStudioView({
     (xcfId: string) => {
       const target = USF_XCF_FINDINGS.find((item) => item.id === xcfId);
       if (!target) return;
-      setActiveView('xcf-review');
+      updateActiveView('xcf-review');
       setXcfFilter({ category: 'ALL', normativeGate: 'ALL', search: '' });
       setSelectedXcf(target);
       announce(`Inspecionando achado cruzado ${target.id}: ${target.title}.`, 'polite');
     },
-    [announce],
+    [announce, updateActiveView],
   );
 
   const handleJumpToNeg = useCallback(
     (negId: string) => {
       const target = negVectors.find((item) => item.id === negId);
       if (!target) return;
-      setActiveView('conformance');
+      updateActiveView('conformance');
       setConfTab('neg');
       setNegFilter({ category: 'ALL', normativeGate: 'ALL', search: '' });
       setSelectedNegId(target.id);
       announce(`Inspecionando vetor negativo ${target.id}: ${target.description}.`, 'polite');
     },
-    [announce, negVectors],
+    [announce, negVectors, updateActiveView],
   );
 
   const handleCopyJsonPayload = useCallback(
@@ -704,8 +719,12 @@ export function UsfStudioView({
 
   const handleSelectView = useCallback(
     (viewId: UsfViewId) => {
-      setActiveView(viewId);
-      if (typeof window !== 'undefined' && isUsfStudioSearch(window.location.search)) {
+      updateActiveView(viewId);
+      if (
+        !isControlledView &&
+        typeof window !== 'undefined' &&
+        isUsfStudioSearch(window.location.search)
+      ) {
         const nextSearch = buildUsfStudioSearch(window.location.search, viewId);
         if (nextSearch !== window.location.search) {
           const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
@@ -717,19 +736,19 @@ export function UsfStudioView({
         announce(`Visão selecionada: ${meta.label}`, 'polite');
       }
     },
-    [announce],
+    [announce, isControlledView, updateActiveView],
   );
 
-  const handleNavKeyDown = useCallback(
+  const handleRailKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
       const nextIndex = resolveNextUsfNavIndex(currentIndex, event.key, USF_VIEWS.length);
       if (nextIndex === null) return;
-      event.preventDefault();
       const nextView = USF_VIEWS[nextIndex];
-      if (nextView) {
-        handleSelectView(nextView.id);
-      }
-      navButtonRefs.current[nextIndex]?.focus();
+      if (!nextView) return;
+
+      event.preventDefault();
+      railButtonRefs.current[nextIndex]?.focus();
+      handleSelectView(nextView.id);
     },
     [handleSelectView],
   );
@@ -1381,14 +1400,14 @@ export function UsfStudioView({
               <button
                 key={view.id}
                 ref={(el) => {
-                  navButtonRefs.current[index] = el;
+                  railButtonRefs.current[index] = el;
                 }}
                 type="button"
                 className={cn('usf-rail__btn', isActive && 'usf-rail__btn--active')}
                 aria-current={isActive ? 'page' : undefined}
                 data-testid={`usf-nav-${view.id}`}
                 onClick={() => handleSelectView(view.id)}
-                onKeyDown={(event) => handleNavKeyDown(event, index)}
+                onKeyDown={(event) => handleRailKeyDown(event, index)}
               >
                 <span className="usf-rail__row">
                   {getViewIcon(view.id)}
