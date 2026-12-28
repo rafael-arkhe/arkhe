@@ -704,3 +704,99 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
+
+test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
+  const {
+    USF_P7_SNAPSHOT,
+    degradeUsfSnapshotToHold,
+    parseUsfUrlFilters,
+    buildUsfUrlSearch,
+  } = await import("../src/data/snapshot.ts");
+
+  // Pure fail-closed degradation contract: VERIFIED -> HOLD without mutating snapshot
+  assert.equal(USF_P7_SNAPSHOT.telemetry.status, "VERIFIED");
+  const degraded = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+  assert.equal(degraded.telemetry.status, "HOLD");
+  assert.equal(
+    USF_P7_SNAPSHOT.telemetry.status,
+    "VERIFIED",
+    "degradeUsfSnapshotToHold must not mutate USF_P7_SNAPSHOT",
+  );
+  assert.equal(degraded.telemetry.jcs_sha256, USF_P7_SNAPSHOT.telemetry.jcs_sha256);
+  assert.equal(degraded.telemetry.ac_gates.length, 16);
+  assert.equal(degraded.telemetry.labs.length, 25);
+
+  // Pure URL filter parsing & serialization contract (?gate= and ?status=)
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-06&status=PASS"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=ac-06&status=pass"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-99&status=BOGUS"), {
+    gate: "ALL",
+    status: "ALL",
+  });
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit", { gate: "AC-06", status: "PASS" }),
+    "?ref=audit&gate=AC-06&status=PASS",
+  );
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit&gate=AC-06&status=PASS", { gate: "ALL", status: "ALL" }),
+    "?ref=audit",
+  );
+  assert.equal(buildUsfUrlSearch("?gate=AC-06", { gate: "ALL", status: "ALL" }), "");
+
+  // Consumer wiring in UsfPanel.tsx: fail-closed HOLD, alert + retry, AbortController, URL sync, digest copy
+  const usfPanelSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    !/catch\s*\{\s*(?:\/\/[^\n]*\n\s*)*\}/.test(usfPanelSource),
+    "UsfPanel.tsx must not contain a silent empty catch {} block",
+  );
+  assert.match(usfPanelSource, /degradeUsfSnapshotToHold/, "UsfPanel.tsx must call degradeUsfSnapshotToHold");
+  assert.match(usfPanelSource, /new AbortController\(/, "UsfPanel.tsx must use AbortController in useEffect");
+  assert.match(usfPanelSource, /signal:\s*controller\.signal/, "UsfPanel.tsx must pass AbortController signal to fetch");
+  assert.match(usfPanelSource, /role="alert"/, "UsfPanel.tsx must render role=\"alert\" banner on fetch failure");
+  assert.match(usfPanelSource, /Tentar novamente/, "UsfPanel.tsx must render 'Tentar novamente' retry button");
+  assert.match(usfPanelSource, /disabled=\{loadingLive\}/, "Retry button must be disabled while loadingLive is true");
+  assert.match(usfPanelSource, /parseUsfUrlFilters/, "UsfPanel.tsx must initialize filters from window.location.search");
+  assert.match(usfPanelSource, /window\.location\.search/, "UsfPanel.tsx must read window.location.search");
+  assert.match(usfPanelSource, /window\.history\.replaceState/, "UsfPanel.tsx must sync filters via window.history.replaceState");
+  assert.match(usfPanelSource, /navigator\.clipboard\.writeText/, "UsfPanel.tsx must copy full digests via navigator.clipboard.writeText");
+  assert.match(usfPanelSource, /jcs_sha256/, "UsfPanel.tsx must support copying jcs_sha256");
+  assert.match(usfPanelSource, /evidence_digest/, "UsfPanel.tsx must support copying evidence_digest");
+  assert.match(usfPanelSource, /probe_digest/, "UsfPanel.tsx must support copying probe_digest");
+});
+
+test("verificationPanelRendersEmptyStateAndStatusCount", () => {
+  const verificationSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    verificationSource,
+    /role="status"/,
+    "VerificationPanel.tsx must announce filtered gate count in a role=\"status\" region",
+  );
+  assert.match(
+    verificationSource,
+    /<tr\s+role="status">/,
+    "VerificationPanel.tsx must render <tr role=\"status\"> when filteredGates.length === 0",
+  );
+  assert.match(
+    verificationSource,
+    /filteredGates\.length\s*===\s*0/,
+    "VerificationPanel.tsx must check filteredGates.length === 0 for empty state",
+  );
+  assert.match(
+    verificationSource,
+    /Limpar filtro/,
+    "VerificationPanel.tsx empty state must include a 'Limpar filtro' button",
+  );
+});
