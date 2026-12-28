@@ -13,7 +13,8 @@
 
 use arkhe_rsi::{InMemoryRegistryBackend, Registry, RegistryBackend, SledRegistryBackend};
 use arkhe_rsi_core::{
-    Artifact, ArtifactKind, CheckpointStatus, Digest, EvaluationResult, IterationRecord,
+    Artifact, ArtifactKind, CanonicalIterationRecordPayload, CheckpointStatus, Digest,
+    EvaluationResult, IterationRecord, RsiError, ValidationReport,
 };
 
 fn assert_clone_and_debug<T: Clone + std::fmt::Debug>() {}
@@ -143,4 +144,77 @@ fn contract_sled() {
     for (actual, exp) in history.iter().zip(expected.iter()) {
         assert_record_matches(actual, exp);
     }
+}
+
+macro_rules! assert_rejects_unknown_json_field {
+    ($ty:ty, $value:expr, $label:expr) => {{
+        let mut json =
+            serde_json::to_value($value).expect("serialização JSON válida deve suceder");
+        // Registros válidos continuam desserializando sem alteração de formato.
+        let _: $ty = serde_json::from_value(json.clone())
+            .unwrap_or_else(|e| panic!("{} válido falhou na desserialização: {e}", $label));
+
+        json.as_object_mut()
+            .expect("struct serializado deve ser um objeto JSON")
+            .insert(
+                "campo_desconhecido_f01".to_string(),
+                serde_json::Value::Bool(true),
+            );
+
+        let res = serde_json::from_value::<$ty>(json);
+        assert!(
+            res.is_err(),
+            "{} deve rejeitar campo JSON desconhecido (#[serde(deny_unknown_fields)])",
+            $label
+        );
+    }};
+}
+
+#[test]
+fn contract_sled_rejects_duplicate_iteration_and_unknown_json_fields() {
+    let dir = tempfile::tempdir().expect("tempdir para SledRegistryBackend");
+    let backend = unwrap_with_debug_error(
+        SledRegistryBackend::open(dir.path()),
+        "abertura do SledRegistryBackend",
+    );
+
+    let rec1 = build_record(1, "fn original() -> u32 { 1 }", 0.90, None);
+    backend
+        .append(&rec1)
+        .expect("primeira gravação da iteração 1 deve suceder");
+
+    // Tentativa de sobrescrita da mesma iteração deve falhar em modo fail-closed.
+    let duplicate = build_record(1, "fn sobrescrito() -> u32 { 999 }", 0.10, None);
+    let err = backend
+        .append(&duplicate)
+        .expect_err("iteração duplicada no SledRegistryBackend deve ser rejeitada");
+    assert!(
+        matches!(err, RsiError::DuplicateIteration(1)),
+        "esperado RsiError::DuplicateIteration(1), obtido {err:?}"
+    );
+
+    // Registro original permanece intacto no disco.
+    let persisted = backend
+        .all()
+        .expect("leitura do backend após rejeição de duplicata");
+    assert_eq!(persisted.len(), 1);
+    assert_record_matches(&persisted[0], &rec1);
+
+    // Semântica JSON fechada F0.1 (#[serde(deny_unknown_fields)]) nos 5 structs de arkhe-rsi-core.
+    let artifact = Artifact::new(ArtifactKind::Code, "fn main() {}");
+    let evaluation = EvaluationResult::new(0.95).with_metric("loss", 0.05);
+    let validation = ValidationReport::new("clippy", "rust");
+    let canonical_payload: CanonicalIterationRecordPayload = rec1
+        .try_canonical_payload()
+        .expect("payload canônico válido deve suceder");
+
+    assert_rejects_unknown_json_field!(Artifact, &artifact, "Artifact");
+    assert_rejects_unknown_json_field!(EvaluationResult, &evaluation, "EvaluationResult");
+    assert_rejects_unknown_json_field!(
+        CanonicalIterationRecordPayload,
+        &canonical_payload,
+        "CanonicalIterationRecordPayload"
+    );
+    assert_rejects_unknown_json_field!(IterationRecord, &rec1, "IterationRecord");
+    assert_rejects_unknown_json_field!(ValidationReport, &validation, "ValidationReport");
 }

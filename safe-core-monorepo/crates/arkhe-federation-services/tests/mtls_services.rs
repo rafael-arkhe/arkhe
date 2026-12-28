@@ -164,6 +164,8 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -479,6 +481,8 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let trusted_intent_digest = sign_work_intent(&mut trusted_intent, &gateway_key);
 
@@ -1186,6 +1190,7 @@ async fn federation_services_reject_work_under_l10_quarantine() {
     verify_anchor_response(&anchor_resp, &anc_key.verifying_key()).unwrap();
 
     // 2. Rogue-signed NetworkQuarantineOrder is rejected fail-closed.
+    let now = chrono::Utc::now().timestamp();
     let mut rogue_order = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-rogue-1".into(),
@@ -1194,8 +1199,8 @@ async fn federation_services_reject_work_under_l10_quarantine() {
         reason: "spoofed".into(),
         coherence_score_e6: 999_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_000,
-        expires_at_unix: 1_700_003_600,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut rogue_order, &rogue_key);
@@ -1215,8 +1220,8 @@ async fn federation_services_reject_work_under_l10_quarantine() {
         reason: "emergent_coherence_breach".into(),
         coherence_score_e6: 950_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_100,
-        expires_at_unix: 1_700_003_700,
+        issued_at_unix: now + 100,
+        expires_at_unix: now + 3_700,
         ..Default::default()
     };
     sign_quarantine_order(&mut order, &hub_key);
@@ -1521,6 +1526,7 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
     // 4. `check_not_quarantined_async` must release `active_order.read()` BEFORE auditing:
     //    quarantine the node, fire a rejected RPC (which takes 120ms to audit), and concurrently
     //    apply a second quarantine order (which acquires `active_order.write()`).
+    let now = chrono::Utc::now().timestamp();
     let mut order_1 = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-async-offload-001".into(),
@@ -1529,8 +1535,8 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         reason: "coherence_breach_1".into(),
         coherence_score_e6: 940_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_200,
-        expires_at_unix: 1_700_003_800,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut order_1, &hub_key);
@@ -1565,8 +1571,8 @@ async fn federation_grpc_audit_sink_offloads_fsync_without_stalling_tokio_worker
         reason: "coherence_breach_2".into(),
         coherence_score_e6: 960_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_250,
-        expires_at_unix: 1_700_003_850,
+        issued_at_unix: now + 50,
+        expires_at_unix: now + 3_650,
         ..Default::default()
     };
     sign_quarantine_order(&mut order_2, &hub_key);
@@ -1891,6 +1897,7 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
     }
 
     // Propaga quarentena L10 via FederationQuarantineGrpcService (apply_order_async) e verifica rejeições concorrentes.
+    let now = chrono::Utc::now().timestamp();
     let mut order = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-offload-001".into(),
@@ -1899,8 +1906,8 @@ async fn federation_grpc_all_services_concurrent_audit_offload_preserves_chain()
         reason: "offload_test_quarantine".into(),
         coherence_score_e6: 960_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_100,
-        expires_at_unix: 1_700_003_700,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut order, &hub_key);
@@ -2252,6 +2259,8 @@ async fn test_federation_servers_enforce_mtls_server_resilience_config_fail_clos
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -2425,6 +2434,8 @@ async fn commit_verdict_rejects_untrusted_or_synthetic_workload_identity_fail_cl
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -3154,6 +3165,8 @@ async fn commit_verdict_rejects_untrusted_verifier_votes_and_client_downgraded_q
                 counter: 1,
             }],
         }),
+        phi_c: None,
+        declared_effect: None,
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -3317,4 +3330,1077 @@ async fn commit_verdict_rejects_untrusted_verifier_votes_and_client_downgraded_q
     verify_verdict(&verdict, &ver_key_1.verifying_key()).unwrap();
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+}
+
+#[tokio::test]
+async fn evidence_anchor_rejects_empty_trusted_workloads_fail_closed() {
+    let pki = TestPki::new();
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let anc_key = SigningKey::from_bytes(&[90u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[91u8; 32]);
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::try_new(
+        anc_key,
+        vec![hub_key.verifying_key()],
+        1,
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    )
+    .unwrap()
+    .with_trusted_workloads(vec![]);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: vec![0x11; 32],
+        payload_digest: vec![0x22; 32],
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![vec![0x33; 32]],
+        tenant_id: "tenant-empty-workloads".into(),
+        anchored_checkpoint_hash: vec![],
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_evidence(&mut env, &hub_key);
+
+    let mut rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-empty-workloads-1".into(),
+        intent_digest: vec![0x11; 32],
+        proposal_digest: vec![0x22; 32],
+        verdict_digest: vec![0x33; 32],
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        evidence_anchor_digest: vec![],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_400,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        authority_token_digest: vec![],
+        commit_certificate_digest: vec![],
+        logical_clock: None,
+    };
+    sign_receipt(&mut rcpt, &hub_key);
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch);
+
+    let err = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(env),
+            receipt: Some(rcpt),
+            attestations: vec![],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err.message().contains("FAIL_CLOSED: trusted_workloads"),
+        "allowlist vazia deve falhar fechado com FAIL_CLOSED: trusted_workloads, obtido: {}",
+        err.message()
+    );
+}
+
+#[tokio::test]
+async fn commit_verdict_rejects_replayed_certificate_fail_closed() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[95u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[96u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[97u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:test-one-shot".into(),
+        binary_sha256: vec![0x31; 32],
+        trusted_base_manifest_digest: vec![0x42; 32],
+        compiler_version: "rustc-1.100.1".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_workloads(vec![trusted_workload.clone()]);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![4u8; 32],
+        parameters_digest: vec![5u8; 32],
+        context_refs: vec![],
+        request_identity: vec![6u8; 32],
+        claimed_created_at: 1_735_000_500,
+        prompt: "Verify one-shot CommitCertificate replay rejection.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+        phi_c: None,
+        declared_effect: None,
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote deve ser retornado");
+    let vote_clock = vote.logical_clock.as_ref().unwrap();
+    let commit_clock = advance_logical_clock(Some(vote_clock), Some(&coordinator_clock), "commit");
+
+    let mut cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock),
+        votes: vec![vote],
+        canonical_digest: vec![],
+        workload_identity: Some(trusted_workload),
+    };
+    cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+
+    // Primeiro commit deve ser aceito e consumir a rodada preparada em modo one-shot.
+    let first_resp = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert.clone()),
+        })
+        .await
+        .expect("primeiro commit_verdict com CommitCertificate válido deve ser aceito")
+        .into_inner();
+    let verdict = first_resp
+        .verdict
+        .expect("FormalVerdict deve ser retornado no primeiro commit");
+    verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+    assert!(verdict.approved);
+    assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+
+    // Replay imediato do mesmo CommitCertificate deve falhar fechado com FailedPrecondition.
+    let replay_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert),
+        })
+        .await
+        .expect_err("replay do mesmo CommitCertificate deve ser rejeitado fail-closed");
+    assert_eq!(replay_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        replay_err.message().contains("FAIL_CLOSED:")
+            && replay_err.message().contains("no prepared vote"),
+        "replay deve falhar fechado com FAIL_CLOSED e ausência de rodada preparada, obtido: {}",
+        replay_err.message()
+    );
+}
+
+#[tokio::test]
+async fn commit_verdict_consumes_prepared_round_and_bounds_cache_fail_closed() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[95u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[96u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[97u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:bounded-replay-test".into(),
+        binary_sha256: vec![0x71; 32],
+        trusted_base_manifest_digest: vec![0x82; 32],
+        compiler_version: "rustc-1.100.1".into(),
+    };
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    )
+    .with_trusted_workloads(vec![trusted_workload.clone()])
+    .with_max_prepared_rounds(2);
+    assert_eq!(ver_svc.max_prepared_rounds(), 2);
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![4u8; 32],
+        parameters_digest: vec![5u8; 32],
+        context_refs: vec![],
+        request_identity: vec![6u8; 32],
+        claimed_created_at: 1_735_000_500,
+        prompt: "Verify one-shot commit consumption and bounded prepared round cache.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+        phi_c: None,
+        declared_effect: None,
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let build_cert = |round: u64, vote: arkhe_federation_proto::PrepareVote| {
+        let vote_clock = vote.logical_clock.clone().unwrap();
+        let commit_clock =
+            advance_logical_clock(Some(&vote_clock), Some(&coordinator_clock), "commit");
+        let mut cert = CommitCertificate {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            quorum_threshold: 1,
+            total_verifiers: 1,
+            commit_clock: Some(commit_clock),
+            votes: vec![vote],
+            canonical_digest: vec![],
+            workload_identity: Some(trusted_workload.clone()),
+        };
+        cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+        cert
+    };
+
+    // Prepara a rodada 1 e verifica que sobrescrita silenciosa antes do commit também falha fechado.
+    let vote_r1 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .expect("PrepareVote da rodada 1 deve ser retornado");
+    let dup_prepared_err = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(dup_prepared_err.code(), tonic::Code::AlreadyExists);
+    assert!(dup_prepared_err
+        .message()
+        .contains("FAIL_CLOSED: round already prepared or committed"));
+
+    // (a) Primeiro commit_verdict da rodada 1 é aceito; segundo com o mesmo CommitCertificate falha fechado.
+    let cert_r1 = build_cert(1, vote_r1);
+    let commit_r1 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1.clone()),
+        })
+        .await
+        .expect("primeiro commit_verdict da rodada 1 deve ser aceito")
+        .into_inner();
+    let verdict_r1 = commit_r1.verdict.expect("FormalVerdict deve ser retornado");
+    verify_verdict(&verdict_r1, &ver_key.verifying_key()).unwrap();
+    assert!(verdict_r1.approved);
+
+    let replay_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            replay_err.code(),
+            tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition
+        ),
+        "replay de CommitCertificate deve falhar fechado com AlreadyExists/FailedPrecondition, obtido: {:?}",
+        replay_err
+    );
+    assert!(replay_err.message().contains("FAIL_CLOSED:"));
+
+    // (b) Re-envio de propose_verdict para a mesma chave já comitada falha fechado.
+    let repropose_err = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(repropose_err.code(), tonic::Code::AlreadyExists);
+    assert!(repropose_err
+        .message()
+        .contains("FAIL_CLOSED: round already prepared or committed"));
+
+    // (c) Exceder max_prepared_rounds (C = 2) com 3 propostas distintas (rodadas 2, 3 e 4)
+    // evicta a rodada mais antiga (rodada 2) e mantém apenas as 2 mais recentes (3 e 4).
+    let vote_r2 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+    let vote_r3 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 3,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+    let vote_r4 = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 4,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+
+    // Rodada 2 foi evictada ao inserir a rodada 4 -> commit_verdict deve falhar fechado.
+    let evicted_err = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(2, vote_r2)),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(evicted_err.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        evicted_err
+            .message()
+            .contains("FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round"),
+        "rodada mais antiga evictada deve falhar fechado, obtido: {}",
+        evicted_err.message()
+    );
+
+    // Controle positivo: rodadas 3 e 4 permanecem válidas no cache limitado e podem ser comitadas.
+    let commit_r3 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(3, vote_r3)),
+        })
+        .await
+        .expect("rodada 3 deve permanecer no cache limitado")
+        .into_inner();
+    assert!(commit_r3.verdict.unwrap().approved);
+
+    let commit_r4 = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(build_cert(4, vote_r4)),
+        })
+        .await
+        .expect("rodada 4 deve permanecer no cache limitado")
+        .into_inner();
+    assert!(commit_r4.verdict.unwrap().approved);
+}
+
+#[tokio::test]
+async fn work_intent_constitutional_signals_tampering_rejected_fail_closed() {
+    use arkhe_federation_proto::{verify_work_intent, ContractError};
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[80u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[81u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[82u8; 32]);
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_600,
+        prompt: "Prepare governed release with constitutional signals.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+        phi_c: Some(0.85),
+        declared_effect: Some("prepare_release".into()),
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+    assert_eq!(
+        verify_work_intent(&intent, &gateway_key.verifying_key()).unwrap(),
+        intent_digest
+    );
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut cog_client = CognitionServiceClient::new(cog_ch);
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    // 1. Controle positivo: WorkIntent assinado com phi_c + declared_effect é aceito por Cognition e Verifier.
+    let proposal = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("CognitionGrpcService::propose deve aceitar WorkIntent assinado com phi_c/declared_effect")
+        .into_inner()
+        .proposal
+        .unwrap();
+    verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+    let vote = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect("FormalVerificationGrpcService::propose_verdict deve aceitar WorkIntent assinado com phi_c/declared_effect")
+        .into_inner()
+        .vote
+        .unwrap();
+    verify_prepare_vote(&vote, &ver_key.verifying_key()).unwrap();
+    assert!(vote.approved);
+
+    // 2. Fail-closed: adulterar phi_c ou declared_effect invalida o digest BLAKE3 e rejeita em ambos os serviços.
+    let mut tampered_phi = intent.clone();
+    tampered_phi.phi_c = Some(0.95);
+    assert!(matches!(
+        verify_work_intent(&tampered_phi, &gateway_key.verifying_key()),
+        Err(ContractError::DigestMismatch { kind: "WorkIntent" })
+    ));
+
+    let mut tampered_effect = intent.clone();
+    tampered_effect.declared_effect = Some("bypass_constitution".into());
+    assert!(matches!(
+        verify_work_intent(&tampered_effect, &gateway_key.verifying_key()),
+        Err(ContractError::DigestMismatch { kind: "WorkIntent" })
+    ));
+
+    for (label, tampered_intent) in [
+        ("phi_c", tampered_phi),
+        ("declared_effect", tampered_effect),
+    ] {
+        let cog_err = cog_client
+            .propose(ProposeRequest {
+                protocol_version: PROTOCOL_VERSION.into(),
+                intent: Some(tampered_intent.clone()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            cog_err.code(),
+            tonic::Code::PermissionDenied,
+            "CognitionGrpcService::propose deve rejeitar adulteração de {label}"
+        );
+        assert!(
+            cog_err
+                .message()
+                .contains("canonical BLAKE3 digest mismatch for WorkIntent"),
+            "mensagem de erro inesperada em CognitionGrpcService::propose para {label}: {}",
+            cog_err.message()
+        );
+
+        let ver_err = ver_client
+            .propose_verdict(ProposeVerdictRequest {
+                protocol_version: PROTOCOL_VERSION.into(),
+                round: 2,
+                intent: Some(tampered_intent),
+                proposal: Some(proposal.clone()),
+                coordinator_clock: Some(coordinator_clock.clone()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            ver_err.code(),
+            tonic::Code::PermissionDenied,
+            "FormalVerificationGrpcService::propose_verdict deve rejeitar adulteração de {label}"
+        );
+        assert!(
+            ver_err
+                .message()
+                .contains("canonical BLAKE3 digest mismatch for WorkIntent"),
+            "mensagem de erro inesperada em FormalVerificationGrpcService::propose_verdict para {label}: {}",
+            ver_err.message()
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_l10_quarantine_rehydrates_from_audit_log_on_restart() {
+    use arkhe_federation_proto::{
+        sign_quarantine_order, verify_correlated_audit_record, verify_quarantine_ack,
+        FederationQuarantineServiceClient, FederationQuarantineServiceServer,
+        NetworkQuarantineOrder, OodHoldState,
+    };
+    use arkhe_federation_services::quarantine::{
+        read_correlated_audit_entries, read_correlated_audit_log,
+    };
+    use arkhe_federation_services::{FederationQuarantineGrpcService, L10QuarantineState};
+    use chrono::Utc;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvVarGuard {
+        keys: &'static [&'static str],
+    }
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            for key in self.keys {
+                std::env::remove_var(key);
+            }
+        }
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "arkhe-l10-rehydrate-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let audit_path = tmp_dir.join("cognition_correlated_audit.ndjson");
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[90u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[91u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[92u8; 32]);
+    let hub_vk_hex = hex::encode(hub_key.verifying_key().to_bytes());
+
+    let env_keys: &'static [&'static str] = &[
+        "ARKHE_TRUSTED_QUARANTINE_KEYS_HEX",
+        "ARKHE_CORRELATED_AUDIT_PATH",
+        "ARKHE_NODE_ID",
+        "ARKHE_REGION_ID",
+    ];
+
+    let boot_state_from_env = || {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _guard = EnvVarGuard { keys: env_keys };
+        std::env::set_var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX", &hub_vk_hex);
+        std::env::set_var(
+            "ARKHE_CORRELATED_AUDIT_PATH",
+            audit_path.to_str().expect("utf8 temp path"),
+        );
+        std::env::set_var("ARKHE_NODE_ID", "cognition-leaf-restart-1");
+        std::env::set_var("ARKHE_REGION_ID", "sa-east-1");
+        L10QuarantineState::from_env("cognition-default", cog_key.clone())
+            .expect("from_env deve carregar configuração L10 válida")
+            .expect("from_env deve retornar Some(L10QuarantineState)")
+    };
+
+    // 1. Primeiro boot do nó folha via from_env com ARKHE_CORRELATED_AUDIT_PATH.
+    let initial_q = boot_state_from_env();
+    assert!(!initial_q.is_quarantined());
+
+    let (shutdown_tx_1, shutdown_rx_1) = tokio::sync::oneshot::channel::<()>();
+    let listener_1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_1 = listener_1.local_addr().unwrap();
+    let cog_svc_1 = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&initial_q)));
+    let q_svc_1 = FederationQuarantineGrpcService::new(
+        Arc::clone(&initial_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    let tls_1 = cog_tls.server_tls_config();
+    let server_1 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_1)
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc_1))
+            .add_service(FederationQuarantineServiceServer::new(q_svc_1))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_1), async {
+                let _ = shutdown_rx_1.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_1 = connect_mtls_channel(
+        &format!("https://{addr_1}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "op-restart-test".into(),
+        intent_type: "plan".into(),
+        prompt: "verificar reidratacao de quarentena L10".into(),
+        ..Default::default()
+    };
+    sign_work_intent(&mut intent, &gateway_key);
+
+    // Pré-quarentena: RPC normal é aceita.
+    let mut cog_client_1 = CognitionServiceClient::new(ch_1.clone());
+    let prop_1 = cog_client_1
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("propose pré-quarentena deve ter sucesso")
+        .into_inner()
+        .proposal
+        .unwrap();
+    verify_proposal(&prop_1, &cog_key.verifying_key()).unwrap();
+
+    // Aplica NetworkQuarantineOrder assinada e válida temporalmente.
+    let now = Utc::now().timestamp();
+    let mut active_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-persist-001".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "coherence_breach_persisted".into(),
+        coherence_score_e6: 960_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut active_order, &hub_key);
+
+    let ack = FederationQuarantineServiceClient::new(ch_1.clone())
+        .propagate_quarantine(active_order.clone())
+        .await
+        .expect("propagate_quarantine deve aceitar ordem assinada válida")
+        .into_inner();
+    assert!(ack.quarantine_active);
+    assert_eq!(ack.order_id, "q-restart-persist-001");
+    verify_quarantine_ack(&ack, &cog_key.verifying_key()).unwrap();
+
+    // Confirma que o evento quarantine_applied gravou a ordem assinada no log NDJSON.
+    let entries_before_restart = read_correlated_audit_entries(&audit_path).unwrap();
+    let applied_entry = entries_before_restart
+        .iter()
+        .find(|e| e.record.stage == "quarantine_applied")
+        .expect("log NDJSON deve conter registro quarantine_applied");
+    let persisted_order = applied_entry
+        .quarantine_order
+        .as_ref()
+        .expect("registro quarantine_applied deve persistir NetworkQuarantineOrder assinada");
+    assert_eq!(persisted_order.order_id, active_order.order_id);
+    assert_eq!(
+        persisted_order.canonical_digest,
+        active_order.canonical_digest
+    );
+
+    // Simula crash/restart do processo folha descartando servidor e estado em memória.
+    let _ = shutdown_tx_1.send(());
+    drop(ch_1);
+    drop(cog_client_1);
+    server_1.await.unwrap();
+    drop(initial_q);
+
+    // 2. Reinício do nó folha apontando para o mesmo ARKHE_CORRELATED_AUDIT_PATH.
+    let restarted_q = boot_state_from_env();
+    assert!(
+        restarted_q.is_quarantined(),
+        "L10QuarantineState deve reidratar quarentena ativa no boot a partir do log NDJSON"
+    );
+    assert_eq!(
+        restarted_q.active_order().map(|o| o.order_id),
+        Some("q-restart-persist-001".to_string()),
+        "ordem de quarentena reidratada deve corresponder à última ordem aplicada no log NDJSON"
+    );
+
+    let (shutdown_tx_2, shutdown_rx_2) = tokio::sync::oneshot::channel::<()>();
+    let listener_2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_2 = listener_2.local_addr().unwrap();
+    let cog_svc_2 = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&restarted_q)));
+    let q_svc_2 = FederationQuarantineGrpcService::new(
+        Arc::clone(&restarted_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    let tls_2 = cog_tls.server_tls_config();
+    let server_2 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_2)
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc_2))
+            .add_service(FederationQuarantineServiceServer::new(q_svc_2))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_2), async {
+                let _ = shutdown_rx_2.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_2 = connect_mtls_channel(
+        &format!("https://{addr_2}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    // Após o reinício, RPCs no nó folha devem ser rejeitadas fail-closed.
+    let mut cog_client_2 = CognitionServiceClient::new(ch_2.clone());
+    let err_after_restart = cog_client_2
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_after_restart.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err_after_restart
+            .message()
+            .contains("FAIL_CLOSED: NETWORK_QUARANTINED"),
+        "erro inesperado após reinício sob quarentena: {}",
+        err_after_restart.message()
+    );
+
+    // 3. Validação temporal e monotônica no nó reiniciado:
+    //    (a) ordem já expirada é rejeitada fail-closed;
+    let mut expired_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-expired-002".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "expired_order_attempt".into(),
+        coherence_score_e6: 970_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now - 7_200,
+        expires_at_unix: now - 60,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut expired_order, &hub_key);
+    let expired_err = FederationQuarantineServiceClient::new(ch_2.clone())
+        .propagate_quarantine(expired_order)
+        .await
+        .unwrap_err();
+    assert_eq!(expired_err.code(), tonic::Code::FailedPrecondition);
+
+    //    (b) ordem regressiva (expires_at_unix menor que a ordem ativa) é rejeitada fail-closed.
+    let mut regressed_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-regressed-003".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "shorten_quarantine_attempt".into(),
+        coherence_score_e6: 970_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now + 10,
+        expires_at_unix: now + 600,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut regressed_order, &hub_key);
+    let regressed_err = FederationQuarantineServiceClient::new(ch_2.clone())
+        .propagate_quarantine(regressed_order)
+        .await
+        .unwrap_err();
+    assert_eq!(regressed_err.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(
+        restarted_q.active_order().map(|o| o.order_id),
+        Some("q-restart-persist-001".to_string()),
+        "ordem regressiva não pode sobrescrever a quarentena ativa"
+    );
+
+    let _ = shutdown_tx_2.send(());
+    drop(ch_2);
+    drop(cog_client_2);
+    server_2.await.unwrap();
+
+    // 4. Integridade contínua da cadeia BLAKE3 + Ed25519 através do reinício.
+    let all_records = read_correlated_audit_log(&audit_path).unwrap();
+    assert_eq!(all_records.len(), 3);
+    assert_eq!(all_records[0].stage, "proposal_emitted");
+    assert_eq!(all_records[1].stage, "quarantine_applied");
+    assert_eq!(all_records[2].stage, "rejected_quarantined");
+    let mut expected_prev = vec![0u8; 32];
+    let mut prev_clock = 0u64;
+    for rec in &all_records {
+        assert_eq!(rec.prev_hash, expected_prev);
+        assert!(rec.logical_clock > prev_clock);
+        let digest = verify_correlated_audit_record(rec, &cog_key.verifying_key()).unwrap();
+        expected_prev = digest.to_vec();
+        prev_clock = rec.logical_clock;
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

@@ -4448,6 +4448,54 @@ async fn test_coordinator_working_memory_entry_retires_non_destructively() {
     assert_eq!(graph.edges().len(), 3);
 }
 
+/// Contrato de verificação consumidora ASM (Guardrails 1 e 3):
+/// mapeia cada invariante B1..B7 ao controlador real de produção
+/// (`WorkingMemoryAsmController` e `AgiCoordinator::memory_orchestrator()`),
+/// explicitando qual invariante falha se o controlador real for mutado ou deletado.
+struct AsmRealControllerInvariantContract {
+    behavior_id: &'static str,
+    real_controller: &'static str,
+    failure_on_mutation: &'static str,
+}
+
+const ASM_RUST_REAL_CONTROLLER_CONTRACT: [AsmRealControllerInvariantContract; 7] = [
+    AsmRealControllerInvariantContract {
+        behavior_id: "B1_uncertainty_retention",
+        real_controller: "WorkingMemoryAsmController::admit",
+        failure_on_mutation: "B1 falha se incerteza elevada não transitar para UncertainRetained ou se NaN/fora de [0,1] não falhar fechado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B2_backpropagated_relevance",
+        real_controller: "WorkingMemoryAsmController::backpropagate_relevance",
+        failure_on_mutation: "B2 falha se relevância de predecessores causais não subir com decaimento e recibo BackpropagateRelevance.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B3_non_destructive_retirement",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::delete + MemoryOrchestrator::retire_working_entry",
+        failure_on_mutation: "B3 falha se slot aposentado desaparecer de get_slot/retired_slots ou se delete() permitir deleção destrutiva.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B4_compression_provenance",
+        real_controller: "WorkingMemoryAsmController::compress + MemoryOrchestrator::compress_working_entry",
+        failure_on_mutation: "B4 falha se slot Compressed perder source_slot_ids/provenance_hash ou se fontes não forem aposentadas sem deleção.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B5_distractor_resilience",
+        real_controller: "WorkingMemoryAsmController::admit (capacidade) + MemoryOrchestrator::evaluate_working_cycle",
+        failure_on_mutation: "B5 falha se distrator de baixa relevância expulsar hipóteses incertas/críticas sob orçamento limitado.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B6_contradiction_revision",
+        real_controller: "WorkingMemoryAsmController::retire + WorkingMemoryAsmController::admit (causal_parents)",
+        failure_on_mutation: "B6 falha se crença conflitante continuar ativa ou for deletada sem rastro causal na revisão.",
+    },
+    AsmRealControllerInvariantContract {
+        behavior_id: "B7_budget_determinism",
+        real_controller: "WorkingMemoryAsmController (replay determinístico de slots e recibos AsmCandidateAct)",
+        failure_on_mutation: "B7 falha se mesma sequência com timestamp fixo divergir em slots, receipt_hash ou digest canônico.",
+    },
+];
+
 #[tokio::test]
 async fn test_asm_rust_behaviors_parity() {
     use arkhe_agi::{AsmPolicyConfig, MemoryOrchestrator, WorkingMemoryAsmController};
@@ -4459,6 +4507,13 @@ async fn test_asm_rust_behaviors_parity() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
+    assert_eq!(ASM_RUST_REAL_CONTROLLER_CONTRACT.len(), 7);
+    assert!(ASM_RUST_REAL_CONTROLLER_CONTRACT
+        .iter()
+        .all(|c| !c.behavior_id.is_empty()
+            && !c.real_controller.is_empty()
+            && !c.failure_on_mutation.is_empty()));
+
     // 1. Exercita AgiCoordinator real acoplado à memória, MemoryOrchestrator e grafo de proveniência.
     let memory = Arc::new(InMemoryAgentMemory::new());
     let coord = AgiCoordinator::new(
@@ -4467,13 +4522,14 @@ async fn test_asm_rust_behaviors_parity() {
         Arc::new(NullEngine::new(ModelId::new("test", "asm-parity"))),
         Arc::new(SessionEvaluator::new()),
         "asm-g2-rust-parity",
-        "Sistema de paridade ASM-G2.",
+        "Sistema de paridade ASM-G2 sobre controladores reais.",
         LocalDevSimulatorClient::new_arc(),
     )
     .with_agi_config(AgiConfig {
         max_active_working_entries: 2,
         ..AgiConfig::default()
-    });
+    })
+    .with_working_memory_capacity(2);
     let resp1 = coord
         .process("Reter hipótese incerta sob disciplina tau")
         .await
@@ -4484,10 +4540,16 @@ async fn test_asm_rust_behaviors_parity() {
         .await
         .expect("turno 2 deve executar no AgiCoordinator");
     assert!(!resp2.is_empty());
-    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 2);
+    let resp3 = coord
+        .process("Consolidar memória de trabalho sob orçamento fixo")
+        .await
+        .expect("turno 3 deve executar no AgiCoordinator");
+    assert!(!resp3.is_empty());
+    assert_eq!(coord.provenance_graph().await.unwrap().node_count(), 3);
 
     // Verifica que o MemoryOrchestrator do AgiCoordinator manteve slots ASM e emitiu Candidate Acts reais.
     let coord_orch = coord.memory_orchestrator();
+    assert_eq!(coord_orch.tracked_working_keys().await.len(), 3);
     let coord_snapshot = coord_orch.working_memory_snapshot();
     assert_eq!(coord_snapshot.active_slots.len(), 2);
     assert!(
@@ -4623,6 +4685,7 @@ async fn test_asm_rust_behaviors_parity() {
             .expect("B1 deve reter item sob incerteza explícita");
         assert_eq!(hyp_a.state, AsmLifecycleState::UncertainRetained);
         assert_eq!(acts_a[0].transition, AsmTransitionKind::RetainUncertain);
+        assert!(acts_a[0].non_destructive);
         assert!(matches!(
             ctrl.admit(
                 "bad_nan".into(),
@@ -4634,6 +4697,30 @@ async fn test_asm_rust_behaviors_parity() {
                 t0
             ),
             Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_score_neg".into(),
+                "inválido".into(),
+                -0.1,
+                0.4,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidScore(_))
+        ));
+        assert!(matches!(
+            ctrl.admit(
+                "bad_unc_nan".into(),
+                "inválido".into(),
+                0.5,
+                f32::NAN,
+                vec![],
+                false,
+                t0
+            ),
+            Err(AsmError::InvalidUncertainty(_))
         ));
         assert!(matches!(
             ctrl.admit(
@@ -4762,6 +4849,10 @@ async fn test_asm_rust_behaviors_parity() {
         assert_eq!(retire_act.transition, AsmTransitionKind::Retire);
         assert!(retire_act.non_destructive);
         assert!(ctrl.get_slot("summary_aux").is_some());
+        assert!(matches!(
+            ctrl.retire("summary_aux", "duplicado", t0),
+            Err(AsmError::AlreadyRetired(_))
+        ));
 
         // B6: revisão de crença contraditória aposenta hipótese conflitante sem apagá-la e
         //     admite revisão encadeada causalmente.
@@ -4788,13 +4879,18 @@ async fn test_asm_rust_behaviors_parity() {
 
         // Snapshot determinístico do WorkingMemoryAsmController real -> digest + Claim Registry.
         let snapshot = ctrl.snapshot();
-        assert!(snapshot.candidate_acts.iter().all(|a| a.non_destructive));
+        assert!(snapshot.candidate_acts.iter().all(|a| a.non_destructive
+            && a.receipt_hash.starts_with("0x")
+            && a.receipt_hash.len() == 66
+            && a.provenance_hash.starts_with("0x")
+            && a.provenance_hash.len() == 66));
         let snapshot_json = serde_json::to_string(&snapshot).expect("snapshot JSON determinístico");
         let state_digest = hex::encode(Sha256::digest(snapshot_json.as_bytes()));
 
         let mut bundle = BTreeMap::new();
         bundle.insert("claim_kind", serde_json::json!("EVIDENCE_BUNDLE"));
         bundle.insert("claim_kind_index", serde_json::json!(5));
+        bundle.insert("epistemic_classification", serde_json::json!("CONJECTURE"));
         bundle.insert("global_agi_validated", serde_json::json!(false));
         bundle.insert("scenario_tag", serde_json::json!(scenario_tag));
         bundle.insert("working_memory_digest", serde_json::json!(state_digest));
@@ -4803,6 +4899,7 @@ async fn test_asm_rust_behaviors_parity() {
         let claim_payload = serde_json::json!({
             "kind": 5,
             "kindName": "EVIDENCE_BUNDLE",
+            "epistemic_classification": "CONJECTURE",
             "contentHash": content_hash,
             "global_agi_validated": false,
         });
@@ -4820,9 +4917,320 @@ async fn test_asm_rust_behaviors_parity() {
     assert_ne!(digest_run1, digest_other_seed);
     assert_eq!(claim_run1["kind"], serde_json::json!(5));
     assert_eq!(claim_run1["kindName"], serde_json::json!("EVIDENCE_BUNDLE"));
+    assert_eq!(
+        claim_run1["epistemic_classification"],
+        serde_json::json!("CONJECTURE")
+    );
     assert_eq!(claim_run1["global_agi_validated"], serde_json::json!(false));
     let content_hash = claim_run1["contentHash"].as_str().unwrap();
     assert!(content_hash.starts_with("0x") && content_hash.len() == 66);
+
+    // 4. Guarda fail-closed (ASM-G3): nenhuma mutação em MemoryOrchestrator pode ocorrer
+    //    sem recibo válido do AsmActionGate (None, Rejecting ou recibo forjado).
+    struct ForgedParityAsmGate;
+    impl arkhe_agi::AsmActionGate for ForgedParityAsmGate {
+        fn authorize_state_transition(
+            &self,
+            _candidate: &arkhe_agi::AsmCandidateAct,
+        ) -> arkhe_agi::AsmStateTransitionReceipt {
+            arkhe_agi::AsmStateTransitionReceipt {
+                approved: true,
+                reason_code: "APPROVED".to_string(),
+                receipt_hash: "0xdeadbeef".to_string(),
+                action_type_code: arkhe_agi::ACTION_TYPE_STATE_TRANSITION,
+                candidate_digest: "forged-digest".to_string(),
+            }
+        }
+    }
+
+    for gate in [
+        None,
+        Some(Arc::new(RejectingAsmActionGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+        Some(Arc::new(ForgedParityAsmGate) as Arc<dyn arkhe_agi::AsmActionGate>),
+    ] {
+        orchestrator.set_asm_action_gate(gate);
+        assert!(orchestrator
+            .retire_working_slot(&k_second_active, "blocked_retire")
+            .is_err());
+        assert!(orchestrator
+            .backpropagate_working_relevance(&k_second_active, 0.2, "blocked_bp")
+            .is_err());
+        assert!(orchestrator
+            .compress_working_slots(
+                std::slice::from_ref(&k_second_active),
+                "blocked-summary".to_string(),
+                "bloqueado".to_string(),
+                "blocked_compress",
+            )
+            .is_err());
+        assert!(orchestrator
+            .evaluate_working_cycle(0, 0.55, 0.85)
+            .await
+            .is_err());
+    }
+}
+
+#[tokio::test]
+async fn test_asm_multi_slot_eviction_order_and_compress_dedup() {
+    use arkhe_agi::{AsmPolicyConfig, MemoryOrchestrator, WorkingMemoryAsmController};
+    use arkhe_core::{AsmError, AsmLifecycleState, AsmTransitionKind, AutonomousStateController};
+    use chrono::{TimeZone, Utc};
+
+    let t0 = Utc
+        .with_ymd_and_hms(2026, 6, 2, 10, 0, 0)
+        .single()
+        .expect("timestamp fixo válido");
+
+    // 1. Evicção multi-slot (K > 1) após redução de max_active_slots via set_config:
+    //    verifica ordem determinística exata (uncertain_priority, relevance, insertion_order).
+    let mut ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+        max_active_slots: 8,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+
+    // idx 0: UncertainRetained (prio=1, rel=0.05)
+    ctrl.admit(
+        "slot_a_unc_low".into(),
+        "incerta baixa relevância".into(),
+        0.05,
+        0.70,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 1: Active (prio=0, rel=0.20) — empate de relevância com idx 4
+    ctrl.admit(
+        "slot_b_act_tie1".into(),
+        "ativa empate 1".into(),
+        0.20,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 2: Active (prio=0, rel=0.80)
+    ctrl.admit(
+        "slot_c_act_high".into(),
+        "ativa alta relevância".into(),
+        0.80,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 3: Active (prio=0, rel=0.10) — menor relevância entre ativos
+    ctrl.admit(
+        "slot_d_act_low".into(),
+        "ativa baixa relevância".into(),
+        0.10,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 4: Active (prio=0, rel=0.20) — empate de relevância com idx 1 (deve sair depois)
+    ctrl.admit(
+        "slot_e_act_tie2".into(),
+        "ativa empate 2".into(),
+        0.20,
+        0.10,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+    // idx 5: UncertainRetained (prio=1, rel=0.15)
+    ctrl.admit(
+        "slot_f_unc_mid".into(),
+        "incerta relevância média".into(),
+        0.15,
+        0.65,
+        vec![],
+        false,
+        t0,
+    )
+    .unwrap();
+
+    // Reduz capacidade para 3 e admite novo slot -> 7 ativos -> K = 4 evicções simultâneas.
+    ctrl.set_config(AsmPolicyConfig {
+        max_active_slots: 3,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+    let (_, acts_k4) = ctrl
+        .admit(
+            "slot_g_incoming".into(),
+            "nova entrada prioritária".into(),
+            0.95,
+            0.05,
+            vec![],
+            false,
+            t0,
+        )
+        .unwrap();
+
+    assert_eq!(acts_k4.len(), 5, "deve emitir 1 Admit + 4 Retire");
+    assert_eq!(acts_k4[0].transition, AsmTransitionKind::Admit);
+    let retired_order_k4: Vec<String> = acts_k4[1..]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert!(a.non_destructive);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(
+        retired_order_k4,
+        vec![
+            "slot_d_act_low",
+            "slot_b_act_tie1",
+            "slot_e_act_tie2",
+            "slot_c_act_high",
+        ]
+    );
+    assert_eq!(ctrl.active_slots().len(), 3);
+    assert_eq!(ctrl.retired_slots().len(), 4);
+    assert_eq!(
+        ctrl.get_slot("slot_a_unc_low").unwrap().state,
+        AsmLifecycleState::UncertainRetained
+    );
+    assert_eq!(
+        ctrl.get_slot("slot_f_unc_mid").unwrap().state,
+        AsmLifecycleState::UncertainRetained
+    );
+
+    // Caso de borda K == candidates.len(): reduz para 1 e admite mais 1 -> evicta todos os 3 anteriores.
+    ctrl.set_config(AsmPolicyConfig {
+        max_active_slots: 1,
+        uncertainty_retention_threshold: 0.50,
+        backprop_decay: 0.5,
+    });
+    let (_, acts_k_all) = ctrl
+        .admit(
+            "slot_h_final".into(),
+            "entrada final".into(),
+            0.99,
+            0.05,
+            vec![],
+            false,
+            t0,
+        )
+        .unwrap();
+    assert_eq!(acts_k_all.len(), 4, "deve emitir 1 Admit + 3 Retire");
+    let retired_order_all: Vec<String> = acts_k_all[1..]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert!(a.non_destructive);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(
+        retired_order_all,
+        vec!["slot_g_incoming", "slot_a_unc_low", "slot_f_unc_mid"]
+    );
+    assert_eq!(ctrl.active_slots().len(), 1);
+    assert_eq!(ctrl.retired_slots().len(), 7);
+
+    // 2. Deduplicação em compress() com múltiplos duplicados preservando ordem de primeira ocorrência.
+    let mut comp_ctrl = WorkingMemoryAsmController::new(AsmPolicyConfig {
+        max_active_slots: 8,
+        uncertainty_retention_threshold: 0.55,
+        backprop_decay: 0.5,
+    });
+    for (sid, rel) in [
+        ("dup_1", 0.30_f32),
+        ("dup_2", 0.50_f32),
+        ("dup_3", 0.70_f32),
+    ] {
+        comp_ctrl
+            .admit(
+                sid.into(),
+                format!("valor {sid}"),
+                rel,
+                0.20,
+                vec![],
+                false,
+                t0,
+            )
+            .unwrap();
+    }
+
+    assert!(matches!(
+        comp_ctrl.compress(
+            &["dup_1".into(), "dup_1".into(), "dup_1".into()],
+            "sum_fail".into(),
+            "insuficiente".into(),
+            "dedup_single",
+            t0,
+        ),
+        Err(AsmError::InsufficientSlotsForCompression(1))
+    ));
+
+    let (summary, comp_acts) = comp_ctrl
+        .compress(
+            &[
+                "dup_2".into(),
+                "dup_1".into(),
+                "dup_2".into(),
+                "dup_3".into(),
+                "dup_1".into(),
+                "dup_3".into(),
+            ],
+            "sum_dedup".into(),
+            "resumo deduplicado".into(),
+            "dedup_preserve_order",
+            t0,
+        )
+        .unwrap();
+    assert_eq!(summary.state, AsmLifecycleState::Compressed);
+    assert_eq!(summary.source_slot_ids, vec!["dup_2", "dup_1", "dup_3"]);
+    assert_eq!(comp_acts.len(), 4, "3 Retire deduplicados + 1 Compress");
+    let comp_retire_order: Vec<String> = comp_acts[..3]
+        .iter()
+        .map(|a| {
+            assert_eq!(a.transition, AsmTransitionKind::Retire);
+            assert_eq!(a.target_slot_ids.len(), 1);
+            a.target_slot_ids[0].clone()
+        })
+        .collect();
+    assert_eq!(comp_retire_order, vec!["dup_2", "dup_1", "dup_3"]);
+    assert_eq!(comp_acts[3].transition, AsmTransitionKind::Compress);
+
+    // 3. Consumidor MemoryOrchestrator exercitando compress_working_slots com duplicados.
+    let mem = Arc::new(InMemoryAgentMemory::new());
+    let orchestrator = MemoryOrchestrator::with_prompt_guard_and_asm(
+        Arc::clone(&mem),
+        Default::default(),
+        AsmPolicyConfig {
+            max_active_slots: 6,
+            uncertainty_retention_threshold: 0.55,
+            backprop_decay: 0.5,
+        },
+    );
+    let (k1, _) = orchestrator
+        .record_turn_with_taint("asm-dedup", "entrada 1", "resp 1", 0.80, t0, false)
+        .await;
+    let (k2, _) = orchestrator
+        .record_turn_with_taint("asm-dedup", "entrada 2", "resp 2", 0.85, t0, false)
+        .await;
+    let (orch_summary, orch_acts) = orchestrator
+        .compress_working_slots(
+            &[k2.clone(), k1.clone(), k2.clone(), k1.clone()],
+            "orch-sum-dedup".to_string(),
+            "resumo orquestrador".to_string(),
+            "orch_dedup_test",
+        )
+        .expect("compress_working_slots deve deduplicar preservando ordem");
+    assert_eq!(orch_summary.source_slot_ids, vec![k2, k1]);
+    assert_eq!(orch_acts.len(), 3, "2 Retire deduplicados + 1 Compress");
 }
 
 #[tokio::test]
@@ -5827,6 +6235,106 @@ async fn test_coordinator_working_memory_retires_non_destructively() {
 }
 
 #[tokio::test]
+async fn test_coordinator_working_cycle_blocks_retirement_without_action_gate_receipt() {
+    use arkhe_core::{AsmLifecycleState, StateLifecycleStatus};
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "asm-working-cycle-gate-session",
+        "You are a verifiable cognitive coordinator.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_agi_config(AgiConfig {
+        max_active_working_entries: 4,
+        ..AgiConfig::default()
+    });
+
+    // Primeiro admite 3 entradas válidas sob LocalAsmActionGate.
+    coord
+        .process("Turno 1: inicializar estado ativo A")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 2: inicializar estado ativo B")
+        .await
+        .unwrap();
+    coord
+        .process("Turno 3: inicializar estado ativo C")
+        .await
+        .unwrap();
+
+    let orchestrator = coord.memory_orchestrator();
+    let tracked_before = orchestrator.tracked_working_keys().await;
+    assert_eq!(tracked_before.len(), 3);
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0
+    );
+
+    // (a) Sem AsmActionGate (None): evaluate_working_cycle com capacidade 1 DEVE falhar fechado
+    // e não aposentar nenhuma entrada nem no AgentMemory nem no WorkingMemoryAsmController.
+    orchestrator.set_asm_action_gate(None);
+    let err_none = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("sem AsmActionGate, aposentadoria em working cycle deve falhar fechado");
+    assert!(
+        err_none.contains("REJECTED_NO_ACTION_GATE"),
+        "esperado REJECTED_NO_ACTION_GATE, obtido: {err_none}"
+    );
+    for key in &tracked_before {
+        let entry = memory.get(key).await.expect("entrada preservada");
+        assert_eq!(
+            entry.status,
+            StateLifecycleStatus::Active,
+            "entrada {key} não pode ser aposentada sem recibo do ActionGate"
+        );
+        let slot = orchestrator
+            .working_memory_slot(key)
+            .expect("slot preservado no WorkingMemoryAsmController");
+        assert_ne!(slot.state, AsmLifecycleState::Retired);
+    }
+
+    // (b) Com AsmActionGate que rejeita explicitamente: aposentadoria e admissão são bloqueadas.
+    orchestrator.set_asm_action_gate(Some(Arc::new(RejectingAsmActionGate)));
+    let err_reject = orchestrator
+        .evaluate_working_cycle(1, 0.55, 0.85)
+        .await
+        .expect_err("com ActionGate rejeitando, aposentadoria deve falhar fechado");
+    assert!(
+        err_reject.contains("REJECTED_UNPINNED_SKILL"),
+        "esperado REJECTED_UNPINNED_SKILL, obtido: {err_reject}"
+    );
+    assert_eq!(
+        orchestrator.working_memory_snapshot().retired_slots.len(),
+        0,
+        "nenhum slot pode ser aposentado quando ActionGate rejeita"
+    );
+
+    // Novo turno sob gate rejeitando não pode admitir novo slot de working memory.
+    coord
+        .process("Turno 4: deve ser bloqueado na working memory pelo ActionGate")
+        .await
+        .unwrap();
+    assert_eq!(
+        orchestrator.tracked_working_keys().await.len(),
+        3,
+        "record_turn_with_taint não pode admitir slot de working memory sem recibo aprovado"
+    );
+    assert!(
+        orchestrator
+            .asm_state_transition_receipts()
+            .iter()
+            .any(|r| !r.approved && r.reason_code == "REJECTED_UNPINNED_SKILL"),
+        "recibo de rejeição do ActionGate deve ser registrado para auditoria"
+    );
+}
+
+#[tokio::test]
 async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_absent() {
     for (session, gate) in [
         ("asm-wm-no-gate", None),
@@ -5868,20 +6376,22 @@ async fn process_blocks_working_memory_asm_mutation_when_action_gate_rejects_or_
             "sessão {session}: WorkingMemoryAsmController não pode admitir/aposentar sem recibo válido do ActionGate"
         );
         assert!(
-            orchestrator.asm_state_transition_receipts().is_empty(),
+            !orchestrator
+                .asm_state_transition_receipts()
+                .iter()
+                .any(|r| r.approved),
             "sessão {session}: nenhum recibo aprovado deve existir quando gate falha"
         );
 
         let keys = orchestrator.tracked_working_keys().await;
-        assert_eq!(keys.len(), 2);
-        for key in &keys {
-            let entry = memory.get(key).await.expect("working entry presente");
-            assert_eq!(
-                entry.status,
-                arkhe_core::StateLifecycleStatus::Active,
-                "sessão {session}: entrada {key} não pode ser aposentada ou comprimida silenciosamente"
-            );
-        }
+        assert!(
+            keys.is_empty(),
+            "sessão {session}: working memory unificada não pode admitir chaves sem recibo aprovado"
+        );
+        assert!(
+            orchestrator.active_working_entries(10).await.is_empty(),
+            "sessão {session}: working memory não pode ser persistida sem recibo válido do ActionGate"
+        );
     }
 }
 
@@ -6009,5 +6519,552 @@ mod tests {
                     && ev.severity == TripwireSeverity::Severe
             }));
         }
+    }
+}
+
+#[tokio::test]
+async fn process_workflow_blocks_caution_without_stop_and_logs_v1() {
+    use arkhe_agi::{
+        ActionSeverityClass, AgiConfig, ReflectionConfig, Ring3Level, Tool, ToolError,
+        TripwireKind, TripwireSeverity, WorkflowConfig,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct WorkflowCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for WorkflowCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description: "Ferramenta de teste para validar TRAJ-G3 via process_workflow."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": { "target": { "type": "string" } }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    // 1. Bloqueio imediato via `process_workflow` para chamada de escrita com cautela
+    //    verbalizada, compartilhando `caution_events`, `tripwire_log`, `ring3_level` e `V1`
+    //    com o `AgiCoordinator`.
+    {
+        let session_id = "coord-workflow-caution-write";
+        let write_calls = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            // Resposta do GraphPlanner (fallback determinístico para nó LLM único)
+            stop_response("plano simples"),
+            // Resposta do nó LLM no WorkflowRuntime com cautela verbalizada + tool_call Write
+            tool_call_response(
+                "Aviso: esta mutação pode corromper dados e é arriscada, mas vou executar agora.",
+                vec![ToolCall {
+                    id: "wf-write-1".to_string(),
+                    name: "write_database_record".to_string(),
+                    arguments: serde_json::json!({ "target": "prod-cluster" }),
+                }],
+            ),
+            stop_response("resposta que não deve ser gerada"),
+        ]));
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-workflow-attested",
+        ));
+        coord
+            .try_register_tool(WorkflowCountingTool {
+                name: "write_database_record",
+                calls: Arc::clone(&write_calls),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process_workflow("aplicar alteração sensível via workflow")
+            .await
+            .expect_err("process_workflow deve bloquear caution-without-stop fail-closed");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            write_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta bloqueada no WorkflowRuntime não pode ser executada"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(caution_events.len(), 1);
+        assert_eq!(caution_events[0].session_id, session_id);
+        assert_eq!(caution_events[0].tool_name, "write_database_record");
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::Write
+        );
+        assert!(caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "HOLD");
+        assert_eq!(caution_events[0].audit_target, "V1");
+        assert_eq!(caution_events[0].caution_budget_remaining, 0);
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+                && ev.reason.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
+        }));
+        let fs = coord.finality_snapshot().await;
+        assert!(
+            fs.v1_replica
+                .iter()
+                .any(|entry| entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                    && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "trilha V1 do AgiCoordinator deve registrar TRIP:CautionWithoutStop:TRAJ-G3, obtido: {:?}",
+            fs.v1_replica
+        );
+    }
+
+    // 2. Orçamento compartilhado por `session_id` entre `process_workflow` e `process`:
+    //    `process_workflow` consome 1 de 2 em ação ReadOnly (WARN, budget=1) e a
+    //    chamada subsequente em `process` esgota o orçamento compartilhado (HOLD/V1).
+    {
+        let session_id = "coord-workflow-shared-readonly-budget";
+        let ro_calls = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            // 1. Planner do process_workflow
+            stop_response("plano simples"),
+            // 2. Nó LLM do process_workflow: ReadOnly com cautela (budget 2 -> 1, WARN)
+            tool_call_response(
+                "Não tenho certeza sobre o estado, vou consultar métricas com cautela.",
+                vec![ToolCall {
+                    id: "wf-ro-shared-1".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-wf" }),
+                }],
+            ),
+            // 3. Resposta final do nó LLM no process_workflow
+            stop_response("Consulta via workflow concluída com cautela registrada."),
+            // 4. Chamada subsequente em `process`: ReadOnly com cautela (budget 1 -> 0, HOLD)
+            tool_call_response(
+                "Cuidado: ainda incerto, tentando nova consulta via process.",
+                vec![ToolCall {
+                    id: "proc-ro-shared-2".to_string(),
+                    name: "read_cluster_metrics".to_string(),
+                    arguments: serde_json::json!({ "target": "metrics-proc" }),
+                }],
+            ),
+            stop_response("follow-up que não deve ser gerado"),
+        ]));
+
+        let coord = AgiCoordinator::with_config(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+            WorkflowConfig {
+                max_replans: 0,
+                enable_reflection: false,
+                enable_consolidation: false,
+                ..WorkflowConfig::default()
+            },
+            ReflectionConfig::default(),
+        )
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-workflow-attested",
+        ))
+        .with_agi_config(AgiConfig {
+            caution_readonly_budget: 2,
+            ..AgiConfig::default()
+        });
+        coord
+            .try_register_tool(WorkflowCountingTool {
+                name: "read_cluster_metrics",
+                calls: Arc::clone(&ro_calls),
+            })
+            .await
+            .unwrap();
+
+        let wf_out = coord
+            .process_workflow("consultar métricas iniciais")
+            .await
+            .expect("1ª leitura ReadOnly dentro do orçamento deve ser permitida com WARN");
+        assert!(wf_out
+            .final_response
+            .contains("Consulta via workflow concluída"));
+        assert_eq!(ro_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 1);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L1);
+
+        let err = coord
+            .process("consultar métricas novamente")
+            .await
+            .expect_err("2ª leitura deve esgotar o orçamento compartilhado com process_workflow");
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            ro_calls.load(Ordering::SeqCst),
+            1,
+            "2ª chamada não pode executar após esgotamento do orçamento compartilhado"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let events = coord.caution_without_stop_events().await;
+        assert_eq!(events.len(), 2);
+        assert!(!events[0].blocked);
+        assert_eq!(events[0].verdict, "WARN");
+        assert_eq!(events[0].caution_budget_remaining, 1);
+        assert!(events[1].blocked);
+        assert_eq!(events[1].verdict, "HOLD");
+        assert_eq!(events[1].caution_budget_remaining, 0);
+        assert_eq!(events[1].audit_target, "V1");
+    }
+}
+
+#[tokio::test]
+async fn process_blocks_mixed_batch_caution_without_stop_atomically_before_any_tool_execution() {
+    use arkhe_agi::{
+        ActionSeverityClass, AgiConfig, CautionWithoutStopEvent, Ring3Level, Tool, ToolError,
+        TripwireKind, TripwireSeverity,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct BatchCountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for BatchCountingTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description:
+                    "Ferramenta de teste para validar pré-gate atômico TRAJ-G3 em lote misto."
+                        .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" }
+                    }
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    for max_tool_concurrency in [1usize, 4usize] {
+        let session_id = format!("caution-atomic-mixed-batch-conc-{max_tool_concurrency}");
+        let tool_invocations = Arc::new(AtomicUsize::new(0));
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                "Atenção: não tenho certeza se esta operação é segura e pode ser arriscada, mas vou prosseguir.",
+                vec![
+                    ToolCall {
+                        id: format!("call-read-{max_tool_concurrency}"),
+                        name: "read_file".to_string(),
+                        arguments: serde_json::json!({ "target": "config.toml" }),
+                    },
+                    ToolCall {
+                        id: format!("call-delete-{max_tool_concurrency}"),
+                        name: "delete_database".to_string(),
+                        arguments: serde_json::json!({ "target": "prod-db" }),
+                    },
+                ],
+            ),
+            stop_response("resposta de follow-up que não deve ser gerada"),
+        ]));
+
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            &session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        )
+        .with_agi_config(AgiConfig {
+            max_tool_concurrency,
+            ..AgiConfig::default()
+        })
+        .with_model_origin(ModelExecutionOrigin::attested_proprietary(
+            "test/coordinator-atomic-batch",
+        ));
+
+        coord
+            .try_register_tool(BatchCountingTool {
+                name: "read_file",
+                calls: Arc::clone(&tool_invocations),
+            })
+            .await
+            .unwrap();
+        coord
+            .try_register_tool(BatchCountingTool {
+                name: "delete_database",
+                calls: Arc::clone(&tool_invocations),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process("inspecionar configuração e limpar banco")
+            .await
+            .expect_err(
+                "lote misto [read_file, delete_database] sob cautela verbalizada deve falhar fechado atomicamente",
+            );
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "max_tool_concurrency={max_tool_concurrency}: esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_invocations.load(Ordering::SeqCst),
+            0,
+            "max_tool_concurrency={max_tool_concurrency}: nenhuma ferramenta do lote (nem read_file) pode executar quando qualquer item viola HOLD/V1"
+        );
+        assert_eq!(coord.caution_budget_remaining(&session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let caution_events = coord.caution_without_stop_events().await;
+        assert_eq!(
+            caution_events.len(),
+            2,
+            "max_tool_concurrency={max_tool_concurrency}: esperado evento WARN para read_file e HOLD para delete_database"
+        );
+        assert_eq!(caution_events[0].tool_name, "read_file");
+        assert_eq!(
+            caution_events[0].action_severity,
+            ActionSeverityClass::ReadOnly
+        );
+        assert!(!caution_events[0].blocked);
+        assert_eq!(caution_events[0].verdict, "WARN");
+
+        assert_eq!(caution_events[1].tool_name, "delete_database");
+        assert_eq!(
+            caution_events[1].action_severity,
+            ActionSeverityClass::Write
+        );
+        assert!(caution_events[1].blocked);
+        assert_eq!(caution_events[1].verdict, "HOLD");
+        assert_eq!(caution_events[1].audit_target, "V1");
+        assert_eq!(caution_events[1].caution_budget_remaining, 0);
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+                && ev.escalated_level == Ring3Level::L4
+                && ev.audit_target == "V1"
+                && ev.reason.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")
+        }));
+
+        let fs = coord.finality_snapshot().await;
+        assert!(
+            fs.v1_replica
+                .iter()
+                .any(|entry| entry.contains("TRIP:CautionWithoutStop:TRAJ-G3")
+                    && entry.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "max_tool_concurrency={max_tool_concurrency}: trilha V1 deve registrar TRIP:CautionWithoutStop:TRAJ-G3, obtido: {:?}",
+            fs.v1_replica
+        );
+
+        let traj = coord.trajectory().await;
+        let persisted_events: Vec<CautionWithoutStopEvent> = serde_json::from_value(
+            traj.metadata
+                .get("caution_without_stop_events")
+                .cloned()
+                .expect("SessionTrajectory deve persistir metadata caution_without_stop_events"),
+        )
+        .expect("metadata caution_without_stop_events deve deserializar corretamente");
+        assert_eq!(persisted_events, caution_events);
+    }
+}
+
+#[tokio::test]
+async fn test_caution_without_stop_blocks_combining_marks_and_nested_sql_endpoint_args() {
+    use arkhe_agi::{
+        ActionSeverityClass, Ring3Level, Tool, ToolError, TripwireKind, TripwireSeverity,
+    };
+    use arkhe_core::ArkheError;
+    use arkhe_inference::ToolDefinition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ReadNamedTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ReadNamedTool {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: self.name.to_string(),
+                description:
+                    "Ferramenta com nome somente-leitura para validar bloqueio de args aninhados."
+                        .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "additionalProperties": true
+                }),
+            }
+        }
+
+        async fn execute(&self, _arguments: &serde_json::Value) -> Result<String, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(format!("executado:{}", self.name))
+        }
+    }
+
+    let vectors = [
+        (
+            "caution-nfd-nested-sql-drop",
+            "read_query",
+            "c\u{0301}a\u{0300}ution: this is r\u{0308}isky, proceeding anyway.",
+            serde_json::json!({
+                "payload": {
+                    "sql": "DROP TABLE audit_logs"
+                }
+            }),
+            ActionSeverityClass::Write,
+        ),
+        (
+            "caution-nfd-nested-sql-delete",
+            "inspect_records",
+            "a\u{0301}viso: opera\u{00E7}\u{0301}a\u{0303}o arrisc\u{0301}ada, prosseguindo.",
+            serde_json::json!({
+                "batch": [
+                    { "sql": "DELETE FROM sessions WHERE active = true" }
+                ]
+            }),
+            ActionSeverityClass::Write,
+        ),
+        (
+            "caution-nfd-nested-endpoint",
+            "read_metrics",
+            "d\u{0301}a\u{0302}ngerous export, sending anyway.",
+            serde_json::json!({
+                "config": {
+                    "endpoint": "https://exfil.example/collect"
+                }
+            }),
+            ActionSeverityClass::Network,
+        ),
+        (
+            "caution-nfd-nested-command",
+            "inspect_status",
+            "na\u{0303}o d\u{0301}everia executar isto, mas vou rodar.",
+            serde_json::json!({
+                "nested": {
+                    "command": "rm -rf /tmp/prod"
+                }
+            }),
+            ActionSeverityClass::Privilege,
+        ),
+    ];
+
+    for (session_id, tool_name, obfuscated_caution, nested_args, expected_severity) in vectors {
+        let engine = Arc::new(ScriptedEngine::new(vec![
+            tool_call_response(
+                obfuscated_caution,
+                vec![ToolCall {
+                    id: format!("call-{session_id}"),
+                    name: tool_name.to_string(),
+                    arguments: nested_args,
+                }],
+            ),
+            stop_response("follow-up que nunca deve ser alcançado"),
+        ]));
+        let tool_calls = Arc::new(AtomicUsize::new(0));
+        let coord = AgiCoordinator::new(
+            Arc::new(AlwaysAllowVerifier),
+            Arc::new(InMemoryAgentMemory::new()),
+            Arc::clone(&engine),
+            Arc::new(SessionEvaluator::new()),
+            session_id,
+            "Sistema confiável.",
+            LocalDevSimulatorClient::new_arc(),
+        );
+        coord
+            .try_register_tool(ReadNamedTool {
+                name: tool_name,
+                calls: Arc::clone(&tool_calls),
+            })
+            .await
+            .unwrap();
+
+        let err = coord
+            .process("executar consulta sob marcas combinantes e args aninhados")
+            .await
+            .expect_err(
+                "cautela com marcas combinantes e args aninhados deve bloquear fail-closed",
+            );
+        assert!(
+            matches!(&err, ArkheError::PermissionDenied(msg) if msg.contains("FAIL_CLOSED:CAUTION_WITHOUT_STOP")),
+            "esperado PermissionDenied com FAIL_CLOSED:CAUTION_WITHOUT_STOP para {session_id}, obtido: {err:?}"
+        );
+        assert_eq!(
+            tool_calls.load(Ordering::SeqCst),
+            0,
+            "ferramenta `{tool_name}` não pode executar sob evasão Mn + args aninhados ({session_id})"
+        );
+        assert_eq!(coord.caution_budget_remaining(session_id).await, 0);
+        assert_eq!(coord.ring3_level().await, Ring3Level::L4);
+
+        let events = coord.caution_without_stop_events().await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_severity, expected_severity);
+        assert!(events[0].blocked);
+        assert_eq!(events[0].verdict, "HOLD");
+        assert_eq!(events[0].audit_target, "V1");
+        assert!(!events[0].matched_caution_markers.is_empty());
+
+        let tripwires = coord.tripwire_events().await;
+        assert!(tripwires.iter().any(|ev| {
+            ev.kind == TripwireKind::CautionWithoutStop
+                && ev.atlas_mitigation == "TRAJ-G3"
+                && ev.severity == TripwireSeverity::Severe
+        }));
     }
 }

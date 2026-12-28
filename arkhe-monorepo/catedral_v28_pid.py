@@ -29,6 +29,8 @@ warnings.filterwarnings("ignore")
 # --- Constantes Físicas ---
 L = 13
 P_ERROR_BASE = 0.01
+P_ERROR_MIN = 0.005
+P_ERROR_MAX = 0.05
 N_STEPS_T0 = 5000
 BUFFER_DEPTH_T0 = 3300
 
@@ -218,26 +220,43 @@ class StochasticResilienceValidator:
         self.window = NonTautologicalWindow()
         self.history = []
 
-    def validate(self, protocol_runner, p_error_base=P_ERROR_BASE, verbose=True):
-        results = []
-        for seed in range(self.n_seeds):
-            # Adiciona pequena variação no p_error para explorar a janela
-            p_error = p_error_base * (1.0 + 0.1 * np.random.randn())
-            p_error = max(0.005, min(0.05, p_error))
+    def validate(
+        self,
+        protocol_runner,
+        p_error_base=P_ERROR_BASE,
+        verbose=True,
+        seed: int | None = None,
+        rng: np.random.Generator | None = None,
+    ):
+        if seed is not None and rng is not None:
+            raise ValueError("Forneça apenas 'seed' ou 'rng', não ambos.")
+        local_rng = rng if rng is not None else np.random.default_rng(seed)
 
-            result = protocol_runner(seed=seed, p_error=p_error)
+        results = []
+        for seed_idx in range(self.n_seeds):
+            # Adiciona pequena variação no p_error para explorar a janela
+            p_error = p_error_base * (1.0 + 0.1 * float(local_rng.standard_normal()))
+            p_error = float(np.clip(p_error, P_ERROR_MIN, P_ERROR_MAX))
+
+            result = protocol_runner(seed=seed_idx, p_error=p_error)
             c = result["coherence"]
             f = result["fidelity"]
             valid = self.window.is_valid(c, f)
             results.append(valid)
 
             self.history.append(
-                {"seed": seed, "coherence": c, "fidelity": f, "p_error": p_error, "valid": valid}
+                {
+                    "seed": seed_idx,
+                    "coherence": c,
+                    "fidelity": f,
+                    "p_error": p_error,
+                    "valid": valid,
+                }
             )
 
             if verbose:
                 status = "✅" if valid else "❌"
-                print(f"  Seed {seed:2d}: C={c:.6f}, F={f:.6f} (p={p_error:.4f}) → {status}")
+                print(f"  Seed {seed_idx:2d}: C={c:.6f}, F={f:.6f} (p={p_error:.4f}) → {status}")
 
         pass_rate = sum(results) / self.n_seeds
         final_valid = pass_rate >= self.pass_threshold
@@ -281,16 +300,27 @@ class PIDNoiseExplorer:
         self.history = []
 
     def update(self, current_f: float) -> float:
-        """Calcula a nova taxa de erro (p_error) com base no erro de F."""
+        """Calcula a nova taxa de erro (p_error) com realimentação negativa e anti-windup."""
         error = self.target - current_f
-        self.integral += error * self.dt
-        derivative = (error - self.prev_error) / self.dt if self.dt > 0 else 0
+        derivative = (error - self.prev_error) / self.dt if self.dt > 0 else 0.0
+        delta_integral = error * self.dt if self.dt > 0 else 0.0
+        candidate_integral = self.integral + delta_integral
 
-        output = self.kp * error + self.ki * self.integral + self.kd * derivative
+        # Planta de ganho negativo (dF/dp < 0): erro positivo (F < target) deve reduzir p_error.
+        output = self.kp * error + self.ki * candidate_integral + self.kd * derivative
+        candidate_p = self.p_error_current - output * 0.01  # ganho de escala
 
-        # Ajusta o p_error (limita entre 0.005 e 0.05)
-        new_p = self.p_error_current + output * 0.01  # ganho de escala
-        new_p = max(0.005, min(0.05, new_p))
+        # Anti-windup (integração condicional): só acumula o integrador quando não empurra
+        # p_error ainda mais para fora dos limites [P_ERROR_MIN, P_ERROR_MAX].
+        saturating_low = candidate_p < P_ERROR_MIN and delta_integral > 0.0
+        saturating_high = candidate_p > P_ERROR_MAX and delta_integral < 0.0
+        if saturating_low or saturating_high:
+            output = self.kp * error + self.ki * self.integral + self.kd * derivative
+            candidate_p = self.p_error_current - output * 0.01
+        else:
+            self.integral = candidate_integral
+
+        new_p = float(np.clip(candidate_p, P_ERROR_MIN, P_ERROR_MAX))
 
         self.prev_error = error
         self.p_error_current = new_p

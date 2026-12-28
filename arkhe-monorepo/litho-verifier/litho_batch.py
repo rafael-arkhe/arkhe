@@ -17,10 +17,20 @@ import json
 import logging
 import sys
 import time
+import urllib.request
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from litho_updater import (
+    ALLOWED_SLACK_WEBHOOK_HOSTS,
+    MAX_SLACK_RESPONSE_BYTES,
+    NoRedirectHandler,
+    OutboundEgressError,
+    read_bounded_response,
+    validate_outbound_https_url,
+)
 
 # Importar do litho_verifier
 from litho_verifier_v310 import run, to_markdown
@@ -218,9 +228,12 @@ def watch_mode(input_dir: Path, output_dir: Path, output_formats: list[str], int
 
 
 def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
-    """Envia notificação para Slack."""
+    """Envia notificação para Slack com validação anti-SSRF e leitura limitada."""
     try:
-        import urllib.request
+        validated_url = validate_outbound_https_url(
+            webhook_url,
+            allowed_hosts=ALLOWED_SLACK_WEBHOOK_HOSTS,
+        )
 
         total_error = sum(1 for r in results if r.status == "error")
         total_warning = sum(1 for r in results if r.status == "warning")
@@ -238,13 +251,17 @@ def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
             ]
         }
         req = urllib.request.Request(
-            webhook_url,
+            validated_url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        urllib.request.urlopen(req, timeout=10)
+        opener = urllib.request.build_opener(NoRedirectHandler())
+        with opener.open(req, timeout=10) as response:
+            read_bounded_response(response, MAX_SLACK_RESPONSE_BYTES)
         logger.info("Notificação Slack enviada.")
+    except OutboundEgressError as e:
+        logger.warning(f"Webhook Slack bloqueado por política anti-SSRF: {e}")
     except Exception as e:
         logger.warning(f"Erro ao notificar Slack: {e}")
 

@@ -9,7 +9,8 @@
       "check_ci_parity": true,
       "hub_paths": [
         ".github/workflows/reusable-guardrail-audit.yml",
-        "tools/scripts/audit_guardrails.py"
+        "tools/scripts/audit_guardrails.py",
+        ".github/PULL_REQUEST_TEMPLATE.md"
       ]
     },
     {

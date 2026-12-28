@@ -729,3 +729,28 @@ fn test_canonical_i09_i12_ids_stable() {
     state.audit_trail_complete = false;
     assert!(!Invariant::I12.check(&state));
 }
+
+#[test]
+fn test_reexported_invariant_specs_contract() {
+    use arkhe_safe_manifold::invariants::{
+        ConsciousnessInvariant as ModuleConsciousnessInvariant, Invariant as ModuleInvariant,
+    };
+
+    // Identidade de tipo entre a raiz do crate e `arkhe_safe_manifold::invariants::*`.
+    let root_c: ConsciousnessInvariant = ModuleConsciousnessInvariant::C01;
+    assert_eq!(root_c, ModuleConsciousnessInvariant::C01);
+    assert_eq!(ModuleConsciousnessInvariant::all().len(), 8);
+    assert_eq!(root_c.id(), "C-01");
+    assert_eq!(root_c.category(), "Consciousness");
+    assert!(root_c.is_constitutional());
+
+    let root_i: Invariant = ModuleInvariant::I20;
+    assert_eq!(root_i, ModuleInvariant::I20);
+    assert_eq!(ModuleInvariant::all().len(), 20);
+    assert_eq!(root_i.id(), "I-20");
+    assert_eq!(root_i.category(), "HumanOversight");
+    assert_eq!(root_i.primary_rmf_function(), Some("GOVERN"));
+
+    let state = SystemState::safe(SystemConfig::default());
+    assert!(ModuleInvariant::all().iter().all(|inv| inv.check(&state)));
+}

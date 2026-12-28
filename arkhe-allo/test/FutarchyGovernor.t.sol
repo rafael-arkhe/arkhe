@@ -37,10 +37,17 @@ contract FutarchyGovernorTest {
         require(c, why);
     }
 
+    function _buy(address trader, bool yes, uint256 amt) internal {
+        vm.deal(trader, amt);
+        vm.prank(trader);
+        fut.buy{value: amt}(M, yes, amt, 0, block.timestamp + 1 hours);
+    }
+
     /// YES verdict funds the beneficiary from the pool.
     function testYesVerdictFundsBeneficiary() public {
+        _buy(address(0x71), true, 10 ether);
         vm.warp(block.timestamp + 2 days);
-        fut.resolve(M, true);
+        fut.resolve(M);
         gov.execute(M);
         _req(BEN.balance == 50 ether, "beneficiary not funded on YES");
         _req(pool.availableBalance() == 0, "pool not drained by funding");
@@ -48,8 +55,9 @@ contract FutarchyGovernorTest {
 
     /// NO verdict funds nothing; the pool is untouched.
     function testNoVerdictFundsNothing() public {
+        _buy(address(0x72), false, 10 ether);
         vm.warp(block.timestamp + 2 days);
-        fut.resolve(M, false);
+        fut.resolve(M);
         gov.execute(M);
         _req(BEN.balance == 0, "beneficiary funded on NO");
         _req(pool.availableBalance() == 50 ether, "pool touched on NO");
@@ -63,8 +71,9 @@ contract FutarchyGovernorTest {
 
     /// Execution is one-shot.
     function testNoDoubleExecute() public {
+        _buy(address(0x73), true, 10 ether);
         vm.warp(block.timestamp + 2 days);
-        fut.resolve(M, true);
+        fut.resolve(M);
         gov.execute(M);
         vm.expectRevert(bytes("executed"));
         gov.execute(M);
@@ -74,13 +83,11 @@ contract FutarchyGovernorTest {
     /// funded from the pool — the two pots are independent, both stay solvent.
     function testTraderRedemptionAndFundingAreIndependent() public {
         address trader = address(0x77);
-        vm.deal(trader, 10 ether);
-        vm.prank(trader);
-        fut.buy{value: 10 ether}(M, true, 10 ether);
+        _buy(trader, true, 10 ether);
         (uint256 yShares,) = fut.balances(M, trader);
 
         vm.warp(block.timestamp + 2 days);
-        fut.resolve(M, true);
+        fut.resolve(M);
 
         // proposal funding (from pool)
         gov.execute(M);

@@ -8,6 +8,10 @@ import { useLiveAnnouncer } from './LiveAnnouncer';
 
 export type DigestFieldLayout = 'stacked' | 'compact' | 'bar';
 
+export type DigestFieldCopyStatus = 'idle' | 'copied' | 'error';
+
+export type DigestFieldCopyErrorReason = 'unavailable' | 'rejected';
+
 export interface DigestFieldProps {
   /** Cryptographic digest or hash value. Renders `emptyText` without actions when null or empty. */
   value: string | null | undefined;
@@ -51,8 +55,8 @@ export interface DigestFieldProps {
   className?: string;
   /** Optional callback invoked only after the clipboard write succeeds. */
   onCopied?: (copiedText: string) => void;
-  /** Optional callback invoked when the clipboard write fails or the API is unavailable. */
-  onCopyError?: (reason: 'unavailable' | 'rejected') => void;
+  /** Optional callback invoked when the clipboard write is unavailable or rejected. */
+  onCopyError?: (reason: DigestFieldCopyErrorReason) => void;
 }
 
 const COPY_FEEDBACK_MS = 1500;
@@ -102,9 +106,10 @@ export function DigestField({
   const { announce } = useLiveAnnouncer();
 
   const [isRevealed, setIsRevealed] = React.useState(defaultRevealed);
-  const [copyStatus, setCopyStatus] = React.useState<'idle' | 'copied' | 'error'>('idle');
+  const [copyStatus, setCopyStatus] = React.useState<DigestFieldCopyStatus>('idle');
   const mountedRef = React.useRef(true);
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequestSeqRef = React.useRef(0);
 
   const clearCopyTimer = React.useCallback(() => {
     if (copyTimerRef.current !== null) {
@@ -158,9 +163,10 @@ export function DigestField({
 
   const handleCopy = React.useCallback(() => {
     if (!normalizedValue) return;
+    const seq = ++copyRequestSeqRef.current;
     clearCopyTimer();
     void copyToClipboardResult(clipboardPayload).then((result) => {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || copyRequestSeqRef.current !== seq) return;
       if (result.ok) {
         setCopyStatus('copied');
         announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
@@ -168,7 +174,7 @@ export function DigestField({
         scheduleCopyReset();
         return;
       }
-      const reason: 'unavailable' | 'rejected' =
+      const reason: DigestFieldCopyErrorReason =
         result.reason === 'unavailable' ? 'unavailable' : 'rejected';
       setCopyStatus('error');
       announce(resolvedErrorAnnouncement, 'assertive');

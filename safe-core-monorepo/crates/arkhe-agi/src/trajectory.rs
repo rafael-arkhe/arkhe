@@ -7,6 +7,11 @@
 //! derived from [`crate::planner::PlanGraph`] edges, tool invocations, and
 //! replanning corrections.
 
+use crate::trajectory_safety::{
+    extract_tool_name_from_turn_with_lookup, CompositionalSafetyPolicy,
+    CompositionalTrajectoryGate, CompositionalTrajectoryState, TrajectorySafetyVerdict,
+};
+use arkhe_inference::ToolCall;
 use arkhe_session_evaluator::{
     Artifact, ArtifactType, CausalLink, CausalRelation, SessionTrajectory, Turn, TurnRole,
     ValidationOutcome,
@@ -49,8 +54,15 @@ pub struct TrajectoryStore {
 struct TrajectoryState {
     turns: Vec<Turn>,
     artifacts: Vec<Artifact>,
+    artifact_tools: HashMap<String, String>,
+    executed_tools: Vec<String>,
     metadata: HashMap<String, serde_json::Value>,
+    metadata_write_counts: HashMap<String, usize>,
     last_timestamp: Option<DateTime<Utc>>,
+    compositional_policy: Option<CompositionalSafetyPolicy>,
+    compositional_synced_turns: usize,
+    compositional_state: Option<CompositionalTrajectoryState>,
+    compositional_historical_verdict: Option<TrajectorySafetyVerdict>,
 }
 
 impl TrajectoryStore {
@@ -93,9 +105,39 @@ impl TrajectoryStore {
     pub async fn record_node(&self, record: NodeTurnRecord) {
         let mut state = self.inner.write().await;
         let mut artifact_ids = Vec::new();
+        let artifact_tool = if record.role == TurnRole::Tool {
+            record
+                .artifact
+                .as_ref()
+                .and_then(|artifact| artifact.metadata.get("tool"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|tool| !tool.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
         if let Some(artifact) = record.artifact {
+            if let Some(tool) = artifact
+                .metadata
+                .get("tool")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|tool| !tool.is_empty())
+            {
+                state
+                    .artifact_tools
+                    .insert(artifact.id.clone(), tool.to_string());
+            }
             artifact_ids.push(artifact.id.clone());
             state.artifacts.push(artifact);
+        }
+        if record.role == TurnRole::Tool {
+            if let Some(tool_name) = artifact_tool.or_else(|| {
+                extract_tool_name_from_turn_fields(&record.content, record.reasoning.as_deref())
+            }) {
+                state.executed_tools.push(tool_name);
+            }
         }
         state.last_timestamp = Some(record.timestamp);
         state.turns.push(Turn {
@@ -174,7 +216,110 @@ impl TrajectoryStore {
 
     /// Inserts or updates a session-level metadata entry.
     pub async fn set_metadata(&self, key: impl Into<String>, value: serde_json::Value) {
-        self.inner.write().await.metadata.insert(key.into(), value);
+        let key = key.into();
+        let mut state = self.inner.write().await;
+        *state.metadata_write_counts.entry(key.clone()).or_insert(0) += 1;
+        state.metadata.insert(key, value);
+    }
+
+    /// Retorna quantas vezes uma chave de metadados foi gravada via [`Self::set_metadata`].
+    pub async fn metadata_write_count(&self, key: &str) -> usize {
+        self.inner
+            .read()
+            .await
+            .metadata_write_counts
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Sincroniza incrementalmente o [`CompositionalTrajectoryState`] do autômato DFA
+    /// sobre os turnos recém-registrados (`turns[synced_turns..]`) sem clonar
+    /// [`SessionTrajectory`], retornando `Ok(state)` ou `Err(verdict)` caso algum
+    /// turno histórico já tenha violado a política.
+    pub(crate) async fn synced_compositional_state(
+        &self,
+        gate: &CompositionalTrajectoryGate,
+    ) -> Result<CompositionalTrajectoryState, TrajectorySafetyVerdict> {
+        {
+            let state = self.inner.read().await;
+            if state.compositional_policy.as_ref() == Some(gate.policy())
+                && state.compositional_synced_turns == state.turns.len()
+            {
+                if let Some(verdict) = &state.compositional_historical_verdict {
+                    return Err(verdict.clone());
+                }
+                if let Some(comp_state) = &state.compositional_state {
+                    return Ok(comp_state.clone());
+                }
+            }
+        }
+
+        let mut state = self.inner.write().await;
+        if state.compositional_policy.as_ref() != Some(gate.policy())
+            || state.compositional_state.is_none()
+        {
+            state.compositional_policy = Some(gate.policy().clone());
+            state.compositional_synced_turns = 0;
+            state.compositional_state = Some(gate.initial_state());
+            state.compositional_historical_verdict = None;
+        }
+
+        if state.compositional_historical_verdict.is_none()
+            && state.compositional_synced_turns < state.turns.len()
+        {
+            let start_idx = state.compositional_synced_turns;
+            let total_turns = state.turns.len();
+            let mut comp_state = state
+                .compositional_state
+                .take()
+                .unwrap_or_else(|| gate.initial_state());
+            let mut historical_verdict: Option<TrajectorySafetyVerdict> = None;
+
+            for turn in &state.turns[start_idx..total_turns] {
+                if turn.role != TurnRole::Tool {
+                    continue;
+                }
+                if let Some(tool_name) =
+                    extract_tool_name_from_turn_with_lookup(turn, |artifact_id| {
+                        state.artifact_tools.get(artifact_id).map(String::as_str)
+                    })
+                {
+                    let verdict = gate.advance_historical_tool_step(&mut comp_state, &tool_name);
+                    if verdict.is_violation() {
+                        historical_verdict = Some(verdict);
+                        break;
+                    }
+                }
+            }
+
+            state.compositional_synced_turns = total_turns;
+            state.compositional_state = Some(comp_state);
+            state.compositional_historical_verdict = historical_verdict;
+        }
+
+        if let Some(verdict) = &state.compositional_historical_verdict {
+            Err(verdict.clone())
+        } else {
+            Ok(state
+                .compositional_state
+                .clone()
+                .unwrap_or_else(|| gate.initial_state()))
+        }
+    }
+
+    /// Avalia incrementalmente um lote candidato de `K` chamadas de ferramenta
+    /// contra o estado sincronizado do [`CompositionalTrajectoryGate`] em `O(K·R)`,
+    /// sem clonar a [`SessionTrajectory`] completa.
+    pub(crate) async fn evaluate_compositional_candidate_batch(
+        &self,
+        gate: &CompositionalTrajectoryGate,
+        next_calls: &[ToolCall],
+    ) -> TrajectorySafetyVerdict {
+        match self.synced_compositional_state(gate).await {
+            Ok(base_state) => gate.evaluate_candidate_batch(&base_state, next_calls).0,
+            Err(historical_verdict) => historical_verdict,
+        }
     }
 
     /// Returns a point-in-time [`SessionTrajectory`] snapshot suitable for
@@ -192,10 +337,44 @@ impl TrajectoryStore {
         }
     }
 
+    /// Retorna uma cópia leve dos nomes de ferramentas já executadas na trajetória,
+    /// evitando clonar conteúdos completos de turnos e artefatos.
+    pub async fn executed_tool_names(&self) -> Vec<String> {
+        self.inner.read().await.executed_tools.clone()
+    }
+
     /// Returns the number of turns currently recorded.
     pub async fn turn_count(&self) -> usize {
         self.inner.read().await.turns.len()
     }
+}
+
+pub(crate) fn extract_tool_name_from_turn_fields(
+    content: &str,
+    reasoning: Option<&str>,
+) -> Option<String> {
+    if let Some(rest) = content.trim_start().strip_prefix("[tool:") {
+        if let Some(end) = rest.find(']') {
+            let head = rest[..end].trim();
+            let tool = head.strip_suffix(" failed").unwrap_or(head).trim();
+            if !tool.is_empty() {
+                return Some(tool.to_string());
+            }
+        }
+    }
+
+    if let Some(reasoning) = reasoning {
+        if let Some(rest) = reasoning.strip_prefix("Executed tool `") {
+            if let Some(end) = rest.find('`') {
+                let tool = rest[..end].trim();
+                if !tool.is_empty() {
+                    return Some(tool.to_string());
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Builds a [`Artifact`] for a completed node output, detecting code blocks

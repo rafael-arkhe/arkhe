@@ -372,6 +372,20 @@ def inspect_repo_pin_consistency(
     return findings
 
 
+def _resolve_local_workflow_path(
+    repo_entry: dict[str, str],
+    workflow_path: str,
+    workspace_root: Path,
+) -> Path:
+    repo_name = repo_entry["repo"].split("/")[-1]
+    local_dir = (
+        Path(repo_entry["local_path"])
+        if "local_path" in repo_entry
+        else (workspace_root / repo_name)
+    )
+    return local_dir / workflow_path
+
+
 def _load_workflow_text(
     repo_entry: dict[str, str],
     workflow_path: str,
@@ -384,14 +398,8 @@ def _load_workflow_text(
     Returns `(content, error_message)`.
     """
     repo_full = repo_entry["repo"]
-    repo_name = repo_full.split("/")[-1]
     branch = repo_entry.get("branch", "main")
-    local_dir = (
-        Path(repo_entry["local_path"])
-        if "local_path" in repo_entry
-        else (workspace_root / repo_name)
-    )
-    local_file = local_dir / workflow_path
+    local_file = _resolve_local_workflow_path(repo_entry, workflow_path, workspace_root)
 
     if source in {"local", "auto"} and local_file.is_file():
         return local_file.read_text(encoding="utf-8"), None
@@ -557,6 +565,119 @@ def inspect_workflow_text(
     return findings
 
 
+def sync_workflow_text(
+    text: str,
+    reusable_workflow: str,
+    target_sha: str,
+    ref_input: str = "hub_ref",
+) -> tuple[str, bool]:
+    """Deterministically rewrite `uses:` and `with.<ref_input>:` pins to `target_sha`.
+
+    Preserves indentation, quoting, inline comments, and line endings. Returns
+    `(updated_text, changed)`. Raises `ValueError` if `target_sha` is not a 40-char hex SHA.
+    """
+    if not SHA40_RE.match(target_sha):
+        raise ValueError(f"Invalid target_sha '{target_sha}': expected 40-char hex SHA.")
+
+    uses_line_re = re.compile(r"^(\s*(?:-\s*)?uses:\s*['\"]?)([^@'\"\s#]+)@([^'\"\s#]+)(.*)$")
+    ref_line_re = (
+        re.compile(
+            rf"^(\s*{re.escape(ref_input)}\s*:\s*)(['\"]?)([^#'\"\n]+?)(['\"]?)(\s*(?:#.*)?)$"
+        )
+        if ref_input
+        else None
+    )
+
+    matched_uses = False
+    changed = False
+    out_lines: list[str] = []
+
+    for line in text.splitlines(keepends=True):
+        if line.endswith("\r\n"):
+            body, eol = line[:-2], "\r\n"
+        elif line.endswith("\n"):
+            body, eol = line[:-1], "\n"
+        else:
+            body, eol = line, ""
+
+        uses_match = uses_line_re.match(body)
+        if uses_match and uses_match.group(2) == reusable_workflow:
+            matched_uses = True
+            prefix, target, current_ref, suffix = uses_match.groups()
+            if current_ref != target_sha:
+                out_lines.append(f"{prefix}{target}@{target_sha}{suffix}{eol}")
+                changed = True
+            else:
+                out_lines.append(line)
+            continue
+
+        if ref_line_re is not None:
+            ref_match = ref_line_re.match(body)
+            if ref_match:
+                prefix, open_q, current_val, close_q, suffix = ref_match.groups()
+                if current_val.strip() != target_sha:
+                    out_lines.append(f"{prefix}{open_q}{target_sha}{close_q}{suffix}{eol}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+                continue
+
+        out_lines.append(line)
+
+    if not matched_uses or not changed:
+        return text, False
+    return "".join(out_lines), True
+
+
+def _select_repositories(
+    manifest_repos: list[dict[str, str]],
+    raw_repos: str | None,
+) -> tuple[list[dict[str, str]], str | None]:
+    """Filter manifest repositories by explicit comma-separated selector (fail-closed)."""
+    if raw_repos is None:
+        return list(manifest_repos), None
+
+    tokens = [item.strip() for item in raw_repos.split(",")]
+    if not tokens or any(not token for token in tokens):
+        return (
+            [],
+            "Invalid --repos value: expected a non-empty comma-separated list of manifest repositories.",
+        )
+
+    by_full = {entry["repo"]: entry for entry in manifest_repos}
+    by_short: dict[str, list[dict[str, str]]] = {}
+    for entry in manifest_repos:
+        short_name = entry["repo"].split("/")[-1]
+        by_short.setdefault(short_name, []).append(entry)
+
+    selected: list[dict[str, str]] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for token in tokens:
+        matched: dict[str, str] | None = None
+        if token in by_full:
+            matched = by_full[token]
+        elif token in by_short and len(by_short[token]) == 1:
+            matched = by_short[token][0]
+
+        if matched is None:
+            unknown.append(token)
+            continue
+        if matched["repo"] not in seen:
+            seen.add(matched["repo"])
+            selected.append(matched)
+
+    if unknown:
+        declared = ", ".join(entry["repo"] for entry in manifest_repos)
+        return (
+            [],
+            f"Unknown repository selector(s) in --repos not declared in manifest: "
+            f"{', '.join(unknown)} (declared: {declared}).",
+        )
+
+    return selected, None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -611,6 +732,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Maximum allowed commits behind hub HEAD (default: manifest value or 0).",
     )
     parser.add_argument(
+        "--repos",
+        default=None,
+        help=(
+            "Optional comma-separated subset of manifest repositories to audit "
+            "(full 'owner/repo' or short 'repo' names). Fails closed on empty or "
+            "unknown repositories."
+        ),
+    )
+    parser.add_argument(
+        "--sync-local",
+        action="store_true",
+        default=False,
+        help=(
+            "Opt-in mode to deterministically update local workflow uses: and "
+            "with.<ref_input>: pins to each workflow's required hub SHA before auditing "
+            "(fails closed with --source github)."
+        ),
+    )
+    parser.add_argument(
         "--report-out",
         default=None,
         help="Optional path to write JSON drift report.",
@@ -620,12 +760,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.sync_local and args.source == "github":
+        print("::error::--sync-local cannot be used with --source github; use --source local.")
+        return 1
+
+    effective_source = "local" if args.sync_local else args.source
     repo_root = Path(args.repo_root).resolve()
     workspace_root = (
         Path(args.workspace_root).resolve() if args.workspace_root else repo_root.parent
     )
     manifest_path = Path(args.manifest).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    selected_repos, selection_err = _select_repositories(
+        manifest.get("repositories", []), args.repos
+    )
+    if selection_err is not None:
+        print(f"::error::{selection_err}")
+        return 1
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
@@ -663,8 +815,9 @@ def main(argv: list[str] | None = None) -> int:
     hub_repo = str(manifest.get("hub_repo", "rafael-arkhe/arkhe")).strip() or "rafael-arkhe/arkhe"
     findings: list[DriftFinding] = []
     checked_repos: list[str] = []
+    synced_files: list[dict[str, str]] = []
 
-    for repo_entry in manifest.get("repositories", []):
+    for repo_entry in selected_repos:
         repo_full = repo_entry["repo"]
         checked_repos.append(repo_full)
         cached_workflows: dict[str, str] = {}
@@ -675,11 +828,52 @@ def main(argv: list[str] | None = None) -> int:
                 if is_legacy_single
                 else spec.workflow_path
             )
+            if args.sync_local:
+                local_file = _resolve_local_workflow_path(repo_entry, wf_path, workspace_root)
+                if local_file.is_file():
+                    current_text = local_file.read_text(encoding="utf-8")
+                    pre_findings = inspect_workflow_text(
+                        repo=repo_full,
+                        workflow_path=wf_path,
+                        text=current_text,
+                        reusable_workflow=spec.reusable_workflow,
+                        hub_sha=hub_sha,
+                        max_lag_commits=max_lag,
+                        hub_repo_root=hub_repo_root,
+                        required_hub_sha=spec_required_sha,
+                        hub_paths=list(spec.hub_paths) if spec_filter_active else None,
+                        ref_input=spec.ref_input,
+                        check_ci_parity=spec.check_ci_parity,
+                    )
+                    needs_pin_sync = any(
+                        f.category in {"hub-sha-drift", "non-sha-pin", "hub-ref-mismatch"}
+                        for f in pre_findings
+                    )
+                    if needs_pin_sync:
+                        updated_text, changed = sync_workflow_text(
+                            text=current_text,
+                            reusable_workflow=spec.reusable_workflow,
+                            target_sha=spec_required_sha,
+                            ref_input=spec.ref_input,
+                        )
+                        if changed:
+                            local_file.write_text(updated_text, encoding="utf-8")
+                            synced_files.append(
+                                {
+                                    "repo": repo_full,
+                                    "file": wf_path,
+                                    "target_sha": spec_required_sha,
+                                }
+                            )
+                            print(
+                                f"sync: updated '{local_file}' ({repo_full}) -> {spec_required_sha}"
+                            )
+
             text, err = _load_workflow_text(
                 repo_entry=repo_entry,
                 workflow_path=wf_path,
                 workspace_root=workspace_root,
-                source=args.source,
+                source=effective_source,
                 token=token,
             )
             if err is not None or text is None:
@@ -712,11 +906,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
 
-        if not (args.source == "github" and repo_fetch_failed):
+        if not (effective_source == "github" and repo_fetch_failed):
             all_workflows, list_err = _load_all_repo_workflows(
                 repo_entry=repo_entry,
                 workspace_root=workspace_root,
-                source=args.source,
+                source=effective_source,
                 token=token,
                 cached_workflows=cached_workflows,
             )
@@ -758,6 +952,7 @@ def main(argv: list[str] | None = None) -> int:
         ],
         "max_lag_commits": max_lag,
         "checked_repositories": checked_repos,
+        "synced_files": synced_files,
         "violation_count": len(findings),
         "findings": [asdict(f) for f in findings],
     }

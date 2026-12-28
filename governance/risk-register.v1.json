@@ -1,0 +1,211 @@
+{
+  "schema_version": "1.0.0",
+  "document_id": "ARKHE-RISK-REGISTER-v1.1",
+  "title": "ARKHE-RISK-REGISTER-v1.1",
+  "subtitle": "Anexo H atualizado — ARKHE OS v1.2 + Camada de Orquestração Externa (ADR-009)",
+  "seal": "ARKHE-RISK-REGISTER-v1.1-2026-08-11",
+  "source_markdown": "ARKHE-RISK-REGISTER-v1.1.md",
+  "calibration_policy": {
+    "probability_min": 0.01,
+    "probability_max": 0.99,
+    "brier_formula": "(probability - outcome)^2",
+    "verbal_probabilities_allowed": false
+  },
+  "risks": [
+    {
+      "id": "R1",
+      "risk": "Sandbox não fica pronto na Semana 18",
+      "probability": 0.65,
+      "confidence_interval": [0.5, 0.8],
+      "impact": "Alto",
+      "mitigation": "Design paralelo na Semana 4; prototipagem precoce",
+      "owner": "Domínio C",
+      "resolution_criteria": "Execução bem-sucedida da suíte de isolamento do sandbox no CI até o fechamento da Semana 18 (outcome=0 se entregue no prazo; outcome=1 caso contrário).",
+      "due_date": "2026-12-15",
+      "outcome": 1,
+      "brier_score": 0.1225
+    },
+    {
+      "id": "R2",
+      "risk": "Verilator gate não é alcançável",
+      "probability": 0.45,
+      "confidence_interval": [0.3, 0.6],
+      "impact": "Alto",
+      "mitigation": "Buffer de 2 semanas (Semanas 15–16); golden model validado previamente",
+      "owner": "Domínio B",
+      "resolution_criteria": "Aprovação do portão de simulação Verilator com paridade contra o golden model até o fim da Semana 16 (outcome=0 se aprovado; outcome=1 se bloqueado).",
+      "due_date": "2026-12-01",
+      "outcome": 1,
+      "brier_score": 0.3025
+    },
+    {
+      "id": "R3",
+      "risk": "PolyglotVerifier não atinge 75/100",
+      "probability": 0.7,
+      "confidence_interval": [0.55, 0.85],
+      "impact": "Médio",
+      "mitigation": "Postergado para pós-Fase 3; não bloqueia integração",
+      "owner": "Domínio C",
+      "resolution_criteria": "Relatório de benchmark do PolyglotVerifier registrar pontuação >= 75/100 na avaliação de fechamento da Fase 3 (outcome=0 se >= 75; outcome=1 se < 75).",
+      "due_date": "2027-01-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R4",
+      "risk": "Qiskit API breaking change",
+      "probability": 0.4,
+      "confidence_interval": [0.25, 0.55],
+      "impact": "Médio",
+      "mitigation": "BOM pinado (qiskit==1.2.0, qiskit-aer==0.14.2)",
+      "owner": "Domínio A",
+      "resolution_criteria": "Quebra de build ou teste no Domínio A causada por mudança incompatível de API do Qiskit antes da data de revisão (outcome=1 se ocorrer quebra; outcome=0 caso contrário).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R5",
+      "risk": "VE2602 timing closure a 100 MHz",
+      "probability": 0.5,
+      "confidence_interval": [0.35, 0.65],
+      "impact": "Alto",
+      "mitigation": "Margem de DSP reservada (100 DSPs); fallback M=24,N=48",
+      "owner": "Domínio B",
+      "resolution_criteria": "Relatório pós-roteamento no VE2602 atingir WNS >= 0 ns em 100 MHz sem exigir fallback (outcome=0 se fechar timing; outcome=1 se falhar).",
+      "due_date": "2027-01-15",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R6",
+      "risk": "Domínio A (Python) quebra workspace Rust",
+      "probability": 0.65,
+      "confidence_interval": [0.5, 0.8],
+      "impact": "Médio",
+      "mitigation": "CI separado (rust-ci + python-ci); justfile unificado",
+      "owner": "DevOps",
+      "resolution_criteria": "Qualquer PR do Domínio A (Python) que quebre compilação ou testes do workspace Rust na branch main até a data-limite (outcome=1 se ocorrer; outcome=0 caso contrário).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R7",
+      "risk": "Readout error do IBEX Q1 > 2.0%",
+      "probability": 0.2,
+      "confidence_interval": [0.1, 0.35],
+      "impact": "Médio",
+      "mitigation": "Usar hipótese conservadora; validar em QPU real na Fase 5",
+      "owner": "Domínio A",
+      "resolution_criteria": "Taxa média de erro de leitura medida em QPU real na Fase 5 exceder estritamente 2.0% no relatório de calibração (outcome=1 se > 2.0%; outcome=0 se <= 2.0%).",
+      "due_date": "2027-03-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R8",
+      "risk": "Detector de torção excede recursos VE2602",
+      "probability": 0.45,
+      "confidence_interval": [0.3, 0.6],
+      "impact": "Alto",
+      "mitigation": "Reserva de 100 DSPs + 2Mb BRAM; migração para VE2802 como plano B",
+      "owner": "Domínio B",
+      "resolution_criteria": "Síntese e place-and-route do detector de torção exceder 100% dos recursos disponíveis de DSP ou BRAM no VE2602 (outcome=1 se exceder; outcome=0 caso contrário).",
+      "due_date": "2027-01-15",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R9",
+      "risk": "Adoção de workflow engine como runtime",
+      "probability": 0.6,
+      "confidence_interval": [0.45, 0.75],
+      "impact": "Alto",
+      "mitigation": "ADR-009 obrigatória; code review rejeita qualquer PR que injete Windmill/Activepieces no runtime dos domínios",
+      "owner": "Arquiteto",
+      "resolution_criteria": "Detecção de dependência ou chamada direta de Windmill/Activepieces no runtime de qualquer domínio mesclada em main (outcome=1 se detectado; outcome=0 caso contrário).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R10",
+      "risk": "Latência p95 < 100ms violada por overhead de fila PostgreSQL",
+      "probability": 0.65,
+      "confidence_interval": [0.5, 0.8],
+      "impact": "Médio",
+      "mitigation": "Medir no Integration Spike (Semana 18); fallback: bypass Windmill para EvidencePacket críticos, usar gRPC direto",
+      "owner": "DevOps",
+      "resolution_criteria": "Benchmark do Integration Spike (Semana 18) registrar latência p95 >= 100 ms no caminho de fila PostgreSQL para EvidencePacket (outcome=1 se >= 100 ms; outcome=0 se < 100 ms).",
+      "due_date": "2027-01-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R11",
+      "risk": "Windmill AGPLv3 + ARKHE MIT/Apache = incompatibilidade de licença em linking",
+      "probability": 0.15,
+      "confidence_interval": [0.05, 0.3],
+      "impact": "Médio",
+      "mitigation": "Windmill executa como processo separado (webhook/gRPC), nunca como crate linkada; ADR-009 documenta boundary; aprovação Legal obrigatória antes de deploy",
+      "owner": "Legal/DevOps",
+      "resolution_criteria": "Parecer de auditoria de licenças/Legal identificar linking incompatível ou bloquear deploy por conflito AGPLv3 antes da produção (outcome=1 se bloqueado; outcome=0 se aprovado).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R12",
+      "risk": "Privilege escalation via docker.sock no worker Windmill",
+      "probability": 0.35,
+      "confidence_interval": [0.2, 0.5],
+      "impact": "Alto",
+      "mitigation": "docker.sock removido do compose v1.1; se Docker-in-Docker for necessário no futuro, usar docker-socket-proxy (Tecnativa) com filtros de API read-only ou rootless Docker",
+      "owner": "DevOps",
+      "resolution_criteria": "Auditoria de segurança dos manifestos Docker/Compose detectar montagem de /var/run/docker.sock ou incidente de escalonamento de privilégio no worker Windmill (outcome=1 se detectado; outcome=0 caso contrário).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    },
+    {
+      "id": "R13",
+      "risk": "Falha de reprodutibilidade por imagem Docker não pinada",
+      "probability": 0.6,
+      "confidence_interval": [0.45, 0.75],
+      "impact": "Médio",
+      "mitigation": "Todas as imagens pinadas por digest SHA256 no docker-compose v1.1; BOM Docker versionado no repo; `cargo audit` análogo aplicado a imagens base via Trivy/Grype",
+      "owner": "DevOps",
+      "resolution_criteria": "Verificação automatizada de BOM/Compose encontrar imagem sem digest SHA256 pinado ou falha de build reproduzível atribuída a tag mutável (outcome=1 se ocorrer; outcome=0 caso contrário).",
+      "due_date": "2026-12-31",
+      "outcome": null,
+      "brier_score": null
+    }
+  ],
+  "revision_notes": [
+    {
+      "id": "R11",
+      "note": "Probabilidade reduzida de \"Média\" para \"Baixa\" (`0.15`) após adoção da cláusula de processo separado no ADR-009 v1.1 e remoção de qualquer possibilidade de linking."
+    },
+    {
+      "id": "R12",
+      "note": "Adicionado. O docker-compose v1.0 montava `/var/run/docker.sock` no worker Windmill, criando vetor de privilege escalation. Removido na v1.1."
+    },
+    {
+      "id": "R13",
+      "note": "Adicionado. O docker-compose v1.0 usava tag `:main` mutável, violando o princípio de Reprodutibilidade do ARKHE v1.2. Corrigido na v1.1 com pinagem por digest SHA256."
+    },
+    {
+      "id": "R1",
+      "note": "Resolvido em auditoria (2026-12-27): `outcome=1` (`brier_score=0.1225`). A suíte de isolamento do sandbox de Domínio C (fuel/epoch) não foi entregue no CI até o prazo de 2026-12-15."
+    },
+    {
+      "id": "R2",
+      "note": "Resolvido em auditoria (2026-12-27): `outcome=1` (`brier_score=0.3025`). Conforme `arkhe-soc-rtl/README.md`, a simulação RTL/Verilator permanece pendente de simulador e sem workflow de CI até o prazo de 2026-12-01."
+    },
+    {
+      "id": "R10",
+      "note": "Reprogramado em auditoria (2026-12-27): prazo atualizado de `2026-12-15` para `2027-01-31` mantendo `outcome=null`. Nenhum benchmark de latência p95 em fila PostgreSQL foi executado no Integration Spike até o prazo original (evitando fabricação de medição); a ADR-009 mantém o `EvidenceBus` fora da fila PostgreSQL."
+    }
+  ]
+}

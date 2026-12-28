@@ -229,29 +229,64 @@ class RecursiveReasoningEngine(nn.Module):
         self.scratchpad_proj = nn.Linear(dim, dim)
         self.act = AdaptiveComputationTime(dim)
 
-    def forward(self, hidden: torch.Tensor) -> dict[str, Any]:
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        halt_threshold: float = 0.95,
+    ) -> dict[str, Any]:
+        """Executa raciocínio recursivo com acumulação ACT vetorizada em tensor."""
         B, S, D = hidden.shape
-        scratchpad = torch.zeros(B, D, device=hidden.device)
-        trace = []
-        total_ponder = 0.0
+        device = hidden.device
+        dtype = hidden.dtype
+        scratchpad = torch.zeros(B, D, device=device, dtype=dtype)
+        halting_prob = torch.zeros(B, 1, device=device, dtype=dtype)
+        remainders = torch.zeros(B, 1, device=device, dtype=dtype)
+        n_updates = torch.zeros(B, 1, device=device, dtype=dtype)
+        acc_hidden = torch.zeros_like(hidden)
+        acc_scratchpad = torch.zeros(B, D, device=device, dtype=dtype)
+        total_ponder = torch.zeros((), device=device, dtype=dtype)
+        halt_probs: list[torch.Tensor] = []
+
         for step in range(self.max_steps):
+            still_running = (halting_prob < halt_threshold).to(dtype)
             h = hidden + self.scratchpad_proj(scratchpad).unsqueeze(1)
             h_norm = self.norm1(h)
             attn_out, _ = self.attention(h_norm, h_norm, h_norm)
             h = h + attn_out
             h = h + self.ffn(self.norm2(h))
-            scratchpad = scratchpad + h.mean(dim=1)
-            halt_prob, ponder_loss = self.act(scratchpad)
-            total_ponder += ponder_loss.mean()
-            trace.append({"step": step, "halt_prob": halt_prob.mean().item()})
-            if halt_prob.mean() > 0.95:
-                break
+            next_scratchpad = scratchpad + h.mean(dim=1)
+
+            halt_prob, ponder_loss = self.act(next_scratchpad)
+            halt_probs.append(halt_prob.mean().detach())
+
+            new_halted = ((halting_prob + halt_prob * still_running) > halt_threshold).to(
+                dtype
+            ) * still_running
+            still_active = still_running * (1.0 - new_halted)
+
+            if step == self.max_steps - 1:
+                step_weight = (1.0 - halting_prob) * still_running
+                remainders = remainders + step_weight
+            else:
+                step_weight = halt_prob * still_active + (1.0 - halting_prob) * new_halted
+                remainders = remainders + (1.0 - halting_prob) * new_halted
+
+            halting_prob = halting_prob + step_weight
+            n_updates = n_updates + still_running
+
+            step_out = h + self.scratchpad_proj(next_scratchpad).unsqueeze(1)
+            acc_hidden = acc_hidden + step_weight.unsqueeze(-1) * step_out
+            acc_scratchpad = acc_scratchpad + step_weight * next_scratchpad
+            scratchpad = scratchpad + still_running * (next_scratchpad - scratchpad)
+            total_ponder = total_ponder + (ponder_loss * still_running).mean()
+
         return {
-            "hidden": h + self.scratchpad_proj(scratchpad).unsqueeze(1),
-            "scratchpad": scratchpad,
-            "total_steps": len(trace),
-            "ponder_loss": total_ponder,
-            "trace": trace,
+            "hidden": acc_hidden,
+            "scratchpad": acc_scratchpad,
+            "total_steps": self.max_steps,
+            "effective_steps": n_updates.mean(),
+            "ponder_loss": total_ponder + (remainders * self.act.ponder_cost).mean(),
+            "trace": torch.stack(halt_probs),
         }
 
 
@@ -274,11 +309,11 @@ class DNAMemoryStore(nn.Module):
         write_weights = F.softmax(self.write_gate(key), dim=-1)
         delta = torch.einsum("bs,bd->sd", write_weights, value)
         with torch.no_grad():
-            self.memory_bank.data += 0.01 * delta
-            self.memory_bank.data = F.normalize(self.memory_bank.data, dim=-1) * math.sqrt(self.dim)
+            self.memory_bank.add_(delta, alpha=0.01)
+            self.memory_bank.copy_(F.normalize(self.memory_bank, dim=-1) * math.sqrt(self.dim))
         return {
             "parity": self.raid_parity(value),
-            "slots_updated": int((write_weights > 0.01).sum().item()),
+            "slots_updated": (write_weights > 0.01).sum(),
         }
 
     def read(self, query: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -304,10 +339,10 @@ class HolographicMemory(nn.Module):
         obj = self.object_beam(data)
         interference = torch.einsum("bd,bd->b", ref, obj).mean()
         with torch.no_grad():
-            self.holographic_grid.data += (
-                0.001 * interference * torch.randn_like(self.holographic_grid)
+            self.holographic_grid.add_(
+                torch.randn_like(self.holographic_grid) * (0.001 * interference)
             )
-            self.holographic_grid.data = torch.clamp(self.holographic_grid.data, -1.0, 1.0)
+            self.holographic_grid.clamp_(-1.0, 1.0)
         return interference
 
     def reconstruct(self, query: torch.Tensor) -> torch.Tensor:
@@ -628,11 +663,11 @@ class PlasticZkAGI_v5(nn.Module):
             h_pooled = x.mean(dim=1)
             retrieved, _ = self.dna_memory.read(h_pooled)
             self.dna_memory.write(h_pooled, h_pooled)
-            memory_output["dna_retrieved"] = float(retrieved.detach().mean())
+            memory_output["dna_retrieved"] = retrieved.detach().mean()
             x = x + 0.01 * retrieved.unsqueeze(1)
             self.holo_memory.record(h_pooled)
             reconstructed = self.holo_memory.reconstruct(h_pooled)
-            memory_output["holo_reconstructed"] = float(reconstructed.detach().mean())
+            memory_output["holo_reconstructed"] = reconstructed.detach().mean()
             x = x + 0.005 * reconstructed.unsqueeze(1)
 
         h_pooled = x.mean(dim=1)
@@ -653,9 +688,10 @@ class PlasticZkAGI_v5(nn.Module):
         if self.config.enable_temporal_coherence:
             temporal_mod = self.temporal_coupling(self.temporal_phase)
             x = x + 0.01 * temporal_mod.unsqueeze(0)
-            self.temporal_phase.data += (
-                0.01 * HAMILTONIAN_COUPLING * h_pooled.mean(dim=0, keepdim=True)
-            )
+            with torch.no_grad():
+                self.temporal_phase.add_(
+                    h_pooled.mean(dim=0, keepdim=True), alpha=0.01 * HAMILTONIAN_COUPLING
+                )
 
         substrate_outputs = self.substrates(h_pooled, x) if return_all else {}
         logits = self.lm_head(x)
@@ -666,11 +702,12 @@ class PlasticZkAGI_v5(nn.Module):
         self.metrics_history.append(
             {
                 "generation": self.generation,
-                "theosis_mean": float(theosis_pred.detach().mean()),
+                "theosis_mean": theosis_pred.detach().mean(),
                 "ethical_status": ethical_status.value,
-                "domain_entropy": float(
-                    (-domain_probs * torch.log(domain_probs + 1e-8)).sum(-1).detach().mean()
-                ),
+                "domain_entropy": (-domain_probs * torch.log(domain_probs + 1e-8))
+                .sum(-1)
+                .detach()
+                .mean(),
             }
         )
 
@@ -682,14 +719,12 @@ class PlasticZkAGI_v5(nn.Module):
             "theosis": theosis_pred,
             "ethical_status": ethical_status.value,
             "generation": self.generation,
-            "plasticity_stats": self._plasticity_stats(),
+            "plasticity_stats": self._plasticity_stats(materialize_host=False),
         }
         if reasoning_output:
             output["reasoning"] = {
                 "steps": reasoning_output["total_steps"],
-                "ponder_loss": float(
-                    torch.as_tensor(reasoning_output.get("ponder_loss", 0)).detach()
-                ),
+                "ponder_loss": reasoning_output["ponder_loss"].detach(),
             }
         if memory_output:
             output["memory"] = memory_output
@@ -702,34 +737,60 @@ class PlasticZkAGI_v5(nn.Module):
             output["substrates"] = substrate_outputs
         return output
 
-    def _apply_plasticity(self, domain_probs: torch.Tensor, theosis_values: torch.Tensor):
-        B = domain_probs.size(0)
-        for b in range(B):
-            probs = domain_probs[b]
-            theta = theosis_values[b].item()
-            top2 = torch.topk(probs, k=2)
-            i, j = top2.indices[0].item(), top2.indices[1].item()
-            if i == j:
-                continue
-            delta = theta - self.plastic_layer.domain_theosis_history[j].item()
-            if abs(delta) > THETA_THRESHOLD:
-                delta_w = ETA_PLASTICITY * delta * 0.08
-                with torch.no_grad():
-                    self.plastic_layer.plastic_weights[i, j] += delta_w
-                    self.plastic_layer.plastic_weights[i, j].clamp_(MIN_WEIGHT, MAX_WEIGHT)
-                    self.plastic_layer.plastic_weights[i, j] *= HOMEOSTASIS_DECAY
-                    self.plastic_layer.plasticity_events += 1
+    def _apply_plasticity(
+        self,
+        domain_probs: torch.Tensor,
+        theosis_values: torch.Tensor,
+    ) -> None:
+        """Atualiza pesos plásticos de forma vetorizada preservando a identidade dos buffers."""
+        probs = domain_probs.detach()
         with torch.no_grad():
-            self.plastic_layer.domain_theosis_history = (
-                0.9 * self.plastic_layer.domain_theosis_history + 0.1 * domain_probs.mean(dim=0)
-            )
+            if probs.size(-1) >= 2:
+                theta = theosis_values.detach().reshape(-1)
+                top2_indices = torch.topk(probs, k=2, dim=-1).indices
+                i_idx = top2_indices[:, 0]
+                j_idx = top2_indices[:, 1]
+                valid = i_idx != j_idx
 
-    def _plasticity_stats(self) -> dict:
-        weights = self.plastic_layer.plastic_weights.detach().cpu()
+                history_j = self.plastic_layer.domain_theosis_history[j_idx]
+                delta = theta - history_j
+                active_mask = valid & (delta.abs() > THETA_THRESHOLD)
+
+                weights = self.plastic_layer.plastic_weights
+                flat_idx = i_idx * self.n_domains + j_idx
+                delta_w = (ETA_PLASTICITY * delta * 0.08) * active_mask.to(weights.dtype)
+
+                delta_mat = torch.zeros_like(weights)
+                delta_mat.view(-1).scatter_add_(0, flat_idx, delta_w)
+
+                event_counts = torch.zeros_like(weights)
+                event_counts.view(-1).scatter_add_(0, flat_idx, active_mask.to(weights.dtype))
+
+                weights.add_(delta_mat)
+                weights.clamp_(MIN_WEIGHT, MAX_WEIGHT)
+                weights.mul_(HOMEOSTASIS_DECAY**event_counts)
+
+                self.plastic_layer.plasticity_events.add_(active_mask.sum(dtype=torch.long))
+
+            updated_history = 0.9 * self.plastic_layer.domain_theosis_history + 0.1 * probs.mean(
+                dim=0
+            )
+            self.plastic_layer.domain_theosis_history.copy_(updated_history)
+
+    def _plasticity_stats(self, materialize_host: bool = False) -> dict[str, Any]:
+        if materialize_host:
+            weights = self.plastic_layer.plastic_weights.detach().cpu()
+            return {
+                "mean_weight": float(weights.mean()),
+                "max_weight": float(weights.max()),
+                "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
+                "n_domains": self.n_domains,
+            }
+        weights = self.plastic_layer.plastic_weights.detach()
         return {
-            "mean_weight": float(weights.mean()),
-            "max_weight": float(weights.max()),
-            "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
+            "mean_weight": weights.mean(),
+            "max_weight": weights.max(),
+            "plasticity_events": self.plastic_layer.plasticity_events.detach(),
             "n_domains": self.n_domains,
         }
 
@@ -741,9 +802,9 @@ class PlasticZkAGI_v5(nn.Module):
             "substrate": "PlasticZkAGI_v5",
             "version": "5.0.0",
             "generation": self.generation,
-            "theosis_trend": [m["theosis_mean"] for m in recent],
+            "theosis_trend": [float(m["theosis_mean"]) for m in recent],
             "ethical_trend": [m["ethical_status"] for m in recent],
-            "domain_entropy_trend": [m["domain_entropy"] for m in recent],
+            "domain_entropy_trend": [float(m["domain_entropy"]) for m in recent],
             "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
             "temporal_phase": float(self.temporal_phase.detach().mean()),
             "seal": self.generate_seal(),

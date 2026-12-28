@@ -176,3 +176,8 @@ repos:
         entry: python3 tools/scripts/check_assurance_case_graph.py
         language: system
         pass_filenames: false
+      - id: check-risk-register-calibration
+        name: Guardrail Python de CI (tools/scripts/check_risk_register_calibration.py)
+        entry: python3 tools/scripts/check_risk_register_calibration.py
+        language: system
+        pass_filenames: false

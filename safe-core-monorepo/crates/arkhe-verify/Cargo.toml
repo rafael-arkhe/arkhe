@@ -27,7 +27,7 @@ arkhe-verify-wasm = { package = "arkhe-safe-verify-wasm", path = "../arkhe-verif
 # O `calibration` transporta o `TypedValue` do core como carga da decisão. É o
 # tipo que o `arkhe-core` define para "valor de domínio tipado"; redefini-lo
 # aqui criaria a chance de as duas definições divergirem.
-arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", features = ["egress"] }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 base64 = "0.22"
@@ -48,6 +48,9 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "r
 # `anyhow` (1.0) confere com o que o resto do repositório já usava.
 clap = { workspace = true }
 anyhow = "1.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # Mesma abordagem de `arkhe-orcid`: o adaptador HTTP é exercitado contra um

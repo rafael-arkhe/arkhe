@@ -12,11 +12,86 @@ use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey, ML_DSA_65_SK
 use ed25519_dalek::SigningKey;
 use zeroize::Zeroizing;
 
+/// Tamanho máximo (em bytes) aceito ao carregar um arquivo de segredo/chave em [`load_secret_bytes_strict`].
+pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
+
+/// Lê até `max_bytes` de `path` via `File::open` + `.take(max_bytes + 1)`,
+/// falhando fechado (`Rejected`) se o arquivo exceder o limite configurado.
+pub fn read_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+    label: &str,
+) -> Result<Vec<u8>, EvidenceClientError> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|e| {
+        EvidenceClientError::Io(format!("falha ao ler {label} '{}': {e}", path.display()))
+    })?;
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).map_err(|e| {
+        EvidenceClientError::Io(format!("falha ao ler {label} '{}': {e}", path.display()))
+    })?;
+    if bytes.len() > max_bytes {
+        return Err(EvidenceClientError::Rejected(format!(
+            "{label} '{}' excede o limite máximo de {max_bytes} bytes",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Lê até `max_bytes` de `path` como UTF-8 via [`read_file_bounded`],
+/// falhando fechado se o arquivo exceder o limite configurado.
+pub fn read_file_to_string_bounded(
+    path: &Path,
+    max_bytes: usize,
+    label: &str,
+) -> Result<String, EvidenceClientError> {
+    let bytes = read_file_bounded(path, max_bytes, label)?;
+    String::from_utf8(bytes).map_err(|e| {
+        EvidenceClientError::Io(format!(
+            "{label} '{}' não contém UTF-8 válido: {e}",
+            path.display()
+        ))
+    })
+}
+
+/// Sincroniza o diretório pai de `path` (`fsync`) após `std::fs::rename` atômico em Unix.
+pub fn sync_parent_dir(path: &Path) -> Result<(), EvidenceClientError> {
+    #[cfg(unix)]
+    {
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let dir = std::fs::File::open(parent).map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao abrir diretório pai '{}' para sincronização: {e}",
+                parent.display()
+            ))
+        })?;
+        dir.sync_all().map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao sincronizar diretório pai '{}': {e}",
+                parent.display()
+            ))
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 /// Lê um arquivo de segredo verificando estritamente permissões `0o600` (ou mais restritas) em Unix.
 ///
 /// Rejeita arquivos inexistentes, não regulares (como diretórios ou FIFOs) ou com
 /// bits de permissão de grupo, outros ou execução habilitados (`mode & 0o177 != 0`).
 pub fn load_secret_bytes_strict(path: &Path) -> Result<Zeroizing<Vec<u8>>, EvidenceClientError> {
+    use std::io::Read;
+
     let meta = std::fs::metadata(path).map_err(|e| {
         EvidenceClientError::Io(format!(
             "falha ao inspecionar arquivo de segredo '{}': {e}",
@@ -44,12 +119,27 @@ pub fn load_secret_bytes_strict(path: &Path) -> Result<Zeroizing<Vec<u8>>, Evide
         }
     }
 
-    let bytes = std::fs::read(path).map_err(|e| {
+    let file = std::fs::File::open(path).map_err(|e| {
         EvidenceClientError::Io(format!(
             "falha ao ler arquivo de segredo '{}': {e}",
             path.display()
         ))
     })?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    let limit = (MAX_SECRET_FILE_BYTES as u64).saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes).map_err(|e| {
+        EvidenceClientError::Io(format!(
+            "falha ao ler arquivo de segredo '{}': {e}",
+            path.display()
+        ))
+    })?;
+
+    if bytes.len() > MAX_SECRET_FILE_BYTES {
+        return Err(EvidenceClientError::Rejected(format!(
+            "arquivo de segredo '{}' excede o limite máximo de {MAX_SECRET_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
 
     if bytes.is_empty() {
         return Err(EvidenceClientError::Rejected(format!(
@@ -58,7 +148,7 @@ pub fn load_secret_bytes_strict(path: &Path) -> Result<Zeroizing<Vec<u8>>, Evide
         )));
     }
 
-    Ok(Zeroizing::new(bytes))
+    Ok(bytes)
 }
 
 /// Carrega um token de autenticação Bearer a partir de arquivo com permissões `0o600`.

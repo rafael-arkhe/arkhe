@@ -29,9 +29,13 @@ impl RegistryBackend for SledRegistryBackend {
     fn append(&self, record: &IterationRecord) -> Result<(), RsiError> {
         let key = record.iteration.to_be_bytes();
         let value = serde_json::to_vec(record).map_err(|e| RsiError::Backend(e.to_string()))?;
-        self.tree
-            .insert(key, value)
+        let cas = self
+            .tree
+            .compare_and_swap(key, None as Option<&[u8]>, Some(value))
             .map_err(|e| RsiError::Backend(e.to_string()))?;
+        if cas.is_err() {
+            return Err(RsiError::DuplicateIteration(record.iteration));
+        }
         self.tree
             .flush()
             .map_err(|e| RsiError::Backend(e.to_string()))?;

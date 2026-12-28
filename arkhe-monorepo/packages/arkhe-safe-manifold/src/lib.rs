@@ -56,6 +56,7 @@ pub mod eu_ai_act;
 pub mod explainability;
 pub mod explore_critical_regions;
 pub mod frontier;
+mod invariant_specs;
 pub mod invariants;
 pub mod iso42001;
 pub mod mssp_bridge;

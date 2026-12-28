@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 import numpy as np
+from scipy.integrate import quad
+from scipy.optimize import minimize_scalar
 from scipy.special import wofz
 from scipy.stats import norm
 
@@ -336,7 +338,7 @@ def make_prior_transform(priors: dict[str, Prior], with_resonance: bool, dip_typ
         if "f_FF" in priors:
             keys.append("f_FF")
     else:
-        keys = []
+        keys = ["f_sigma"] if "f_sigma" in priors else []
 
     def prior_transform(u: np.ndarray) -> np.ndarray:
         return np.array([priors[k].transform(ui) for k, ui in zip(keys, u)])
@@ -431,26 +433,96 @@ def make_loglikelihood(
 # 7. Runner dynesty
 # ---------------------------------------------------------------------------
 
-# Escala de Jeffreys (1961) em log10 (Kass & Raftery 1995)
+# Escala canonica de Jeffreys (1961) em log10(BF)
 JEFFREYS_SCALE = [
-    (1.0, "inconclusivo"),
-    (2.5, "evidencia fraca"),
-    (5.0, "evidencia substancial"),
-    (10.0, "evidencia forte"),
+    (0.5, "inconclusivo"),
+    (1.0, "evidencia substancial"),
+    (1.5, "evidencia forte"),
+    (2.0, "evidencia muito forte"),
     (float("inf"), "evidencia decisiva"),
 ]
 
 
 def interpret_bayes_factor(ln_bf: float) -> tuple[str, float]:
-    """Classifica um ln(Fator de Bayes) na escala log10 de Jeffreys.
+    """Classifica um ln(Fator de Bayes) na escala log10 de Jeffreys (1961).
 
-    Retorna: (rotulo, log10_BF)
+    Preserva o sinal de ``log10_BF`` (positivo favorece a hipotese alternativa;
+    negativo favorece a hipotese nula) e qualifica a direcao quando ``ln_bf < 0``.
+
+    Retorna: (rotulo, signed_log10_BF)
     """
-    log10_bf = abs(ln_bf) / np.log(10)
-    for threshold, label in JEFFREYS_SCALE:
-        if log10_bf < threshold:
-            return label, log10_bf
-    return "evidencia decisiva", log10_bf
+    if np.isnan(ln_bf):
+        raise ValueError("ln_bf nao pode ser NaN")
+
+    signed_log10_bf = float(ln_bf / np.log(10))
+    abs_log10_bf = abs(signed_log10_bf)
+    label = "evidencia decisiva"
+    for threshold, candidate in JEFFREYS_SCALE:
+        if abs_log10_bf < threshold - 1e-12:
+            label = candidate
+            break
+
+    if ln_bf < 0.0 and label != "inconclusivo":
+        label = f"{label} contra"
+    return label, signed_log10_bf
+
+
+def _integrate_evidence_1d(
+    loglike: Callable[[np.ndarray], float],
+    prior_transform: Callable[[np.ndarray], np.ndarray],
+) -> tuple[float, float]:
+    """Integracao numerica deterministica 1D da evidencia sobre u em [0, 1].
+
+    Aplica deslocamento por ``ell_max`` (log-sum-exp continuo) para evitar
+    underflow/overflow em float64 e passa o pico como ponto de subdivisao ao
+    ``scipy.integrate.quad``.
+    """
+    u_grid = np.linspace(1e-6, 1.0 - 1e-6, 513)
+    log_vals = np.array(
+        [float(loglike(prior_transform(np.array([ui])))) for ui in u_grid],
+        dtype=float,
+    )
+    finite_mask = np.isfinite(log_vals)
+    if not np.any(finite_mask):
+        return -np.inf, 0.0
+
+    best_idx = int(np.argmax(np.where(finite_mask, log_vals, -np.inf)))
+    u_peak = float(u_grid[best_idx])
+    ell_max = float(log_vals[best_idx])
+
+    lo = 1e-12 if best_idx == 0 else float(u_grid[best_idx - 1])
+    hi = 1.0 - 1e-12 if best_idx == len(u_grid) - 1 else float(u_grid[best_idx + 1])
+
+    def neg_loglike_u(u: float) -> float:
+        val = float(loglike(prior_transform(np.array([u]))))
+        return -val if np.isfinite(val) else 1e300
+
+    opt = minimize_scalar(neg_loglike_u, bounds=(lo, hi), method="bounded")
+    if opt.success and np.isfinite(opt.fun) and -float(opt.fun) > ell_max:
+        u_peak = float(opt.x)
+        ell_max = -float(opt.fun)
+
+    def integrand(u: float) -> float:
+        val = float(loglike(prior_transform(np.array([u]))))
+        if not np.isfinite(val):
+            return 0.0
+        return float(np.exp(val - ell_max))
+
+    integral, abserr = quad(
+        integrand,
+        0.0,
+        1.0,
+        points=[u_peak],
+        epsabs=1e-12,
+        epsrel=1e-10,
+        limit=200,
+    )
+    if not np.isfinite(integral) or integral <= 0.0:
+        return -np.inf, 0.0
+
+    logz = float(ell_max + np.log(integral))
+    logz_err = float(abserr / integral)
+    return logz, logz_err
 
 
 def run_nested_sampling(
@@ -464,14 +536,23 @@ def run_nested_sampling(
     f_ff_ref=1.0,
     print_progress=False,
 ):
-    """Amostragem aninhada com semente fixa para reproducibilidade."""
-    import dynesty
+    """Amostragem aninhada com semente fixa para reproducibilidade.
 
+    Para ``ndim == 0`` avalia diretamente a log-likelihood; para ``ndim == 1``
+    (ex.: H1 com parametro de nuisance ``f_sigma``) usa integracao numerica
+    deterministica 1D sem exigir ``dynesty``.
+    """
     prior_transform, keys = make_prior_transform(priors, with_resonance, dip_type)
     loglike = make_loglikelihood(data, with_resonance, keys, dip_type, f_ff_ref)
     ndim = len(keys)
     if ndim == 0:
-        return loglike(np.array([])), 0.0, None
+        return float(loglike(np.array([]))), 0.0, None
+    if ndim == 1:
+        logz, logz_err = _integrate_evidence_1d(loglike, prior_transform)
+        return logz, logz_err, None
+
+    import dynesty
+
     rng = np.random.default_rng(seed)
     sampler = dynesty.NestedSampler(
         loglike,

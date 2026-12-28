@@ -4,8 +4,8 @@ use arkhe_federation_proto::{
     ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
     validate_request_peer_identity, verify_correlated_audit_record,
     verify_quarantine_order_any_trusted, AcalEpistemicAttestation, CoherenceReport,
-    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, OodHoldState,
-    QuarantineAck, PROTOCOL_VERSION,
+    CorrelatedAuditRecord, CrossValidationAttestation, FederationQuarantineService,
+    NetworkQuarantineOrder, OodHoldState, QuarantineAck, WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -92,6 +92,211 @@ pub struct PersistedAcalEpistemicAttestation {
     pub attestation_digest_hex: String,
 }
 
+/// Serialização JSON canônica e fechada de [`WorkloadIdentityBinding`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedWorkloadIdentityBinding {
+    /// Identificador lógico do workload atestado.
+    pub workload_id: String,
+    /// Digest SHA-256 do binário codificado em hexadecimal.
+    pub binary_sha256_hex: String,
+    /// Digest do manifesto de base confiável codificado em hexadecimal.
+    pub trusted_base_manifest_digest_hex: String,
+    /// Versão do compilador usada na compilação do workload.
+    pub compiler_version: String,
+}
+
+impl PersistedWorkloadIdentityBinding {
+    #[must_use]
+    fn from_proto(wi: &WorkloadIdentityBinding) -> Self {
+        Self {
+            workload_id: wi.workload_id.clone(),
+            binary_sha256_hex: hex::encode(&wi.binary_sha256),
+            trusted_base_manifest_digest_hex: hex::encode(&wi.trusted_base_manifest_digest),
+            compiler_version: wi.compiler_version.clone(),
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<WorkloadIdentityBinding, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        Ok(WorkloadIdentityBinding {
+            workload_id: self.workload_id.clone(),
+            binary_sha256: decode_hex("binary_sha256_hex", &self.binary_sha256_hex)?,
+            trusted_base_manifest_digest: decode_hex(
+                "trusted_base_manifest_digest_hex",
+                &self.trusted_base_manifest_digest_hex,
+            )?,
+            compiler_version: self.compiler_version.clone(),
+        })
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`CrossValidationAttestation`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedCrossValidationAttestation {
+    /// Versão do protocolo de federação L10.
+    pub protocol_version: String,
+    /// Identificador do hub signatário da atestação.
+    pub hub_id: String,
+    /// Região operacional do hub signatário.
+    pub region_id: String,
+    /// Digest do sujeito atestado codificado em hexadecimal.
+    pub subject_digest_hex: String,
+    /// Indica se a atestação aprovou o sujeito.
+    pub approved: bool,
+    /// Código numérico de veredicto.
+    pub verdict_code: i32,
+    /// Timestamp Unix da emissão da atestação.
+    pub attested_at_unix: i64,
+    /// Digest canônico BLAKE3 da atestação codificado em hexadecimal.
+    pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário codificada em hexadecimal.
+    pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 codificada em hexadecimal.
+    pub signature_hex: String,
+    /// Vínculo opcional de identidade de workload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload_identity: Option<PersistedWorkloadIdentityBinding>,
+}
+
+impl PersistedCrossValidationAttestation {
+    #[must_use]
+    fn from_proto(att: &CrossValidationAttestation) -> Self {
+        Self {
+            protocol_version: att.protocol_version.clone(),
+            hub_id: att.hub_id.clone(),
+            region_id: att.region_id.clone(),
+            subject_digest_hex: hex::encode(&att.subject_digest),
+            approved: att.approved,
+            verdict_code: att.verdict_code,
+            attested_at_unix: att.attested_at_unix,
+            canonical_digest_hex: hex::encode(&att.canonical_digest),
+            signer_public_key_hex: hex::encode(&att.signer_public_key),
+            signature_hex: hex::encode(&att.signature),
+            workload_identity: att
+                .workload_identity
+                .as_ref()
+                .map(PersistedWorkloadIdentityBinding::from_proto),
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<CrossValidationAttestation, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let workload_identity = match self.workload_identity.as_ref() {
+            Some(wi) => Some(wi.to_proto(&format!("{ctx}.workload_identity"))?),
+            None => None,
+        };
+        Ok(CrossValidationAttestation {
+            protocol_version: self.protocol_version.clone(),
+            hub_id: self.hub_id.clone(),
+            region_id: self.region_id.clone(),
+            subject_digest: decode_hex("subject_digest_hex", &self.subject_digest_hex)?,
+            approved: self.approved,
+            verdict_code: self.verdict_code,
+            attested_at_unix: self.attested_at_unix,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            workload_identity,
+        })
+    }
+}
+
+/// Serialização JSON canônica e fechada de [`NetworkQuarantineOrder`] para persistência NDJSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PersistedNetworkQuarantineOrder {
+    /// Versão do protocolo de federação L10.
+    pub protocol_version: String,
+    /// Identificador único da ordem de quarentena.
+    pub order_id: String,
+    /// Identificador do hub emissor da ordem.
+    pub issuer_hub_id: String,
+    /// Região operacional da ordem.
+    pub region_id: String,
+    /// Motivo normativo da quarentena.
+    pub reason: String,
+    /// Pontuação de coerência escalada por 1e6.
+    pub coherence_score_e6: u64,
+    /// Limiar de coerência escalado por 1e6.
+    pub threshold_e6: u64,
+    /// Timestamp Unix de emissão da ordem.
+    pub issued_at_unix: i64,
+    /// Timestamp Unix de expiração da ordem.
+    pub expires_at_unix: i64,
+    /// Atestações de validação cruzada anexadas à ordem.
+    pub attestations: Vec<PersistedCrossValidationAttestation>,
+    /// Digest canônico BLAKE3 da ordem codificado em hexadecimal.
+    pub canonical_digest_hex: String,
+    /// Chave pública Ed25519 do signatário codificada em hexadecimal.
+    pub signer_public_key_hex: String,
+    /// Assinatura Ed25519 codificada em hexadecimal.
+    pub signature_hex: String,
+    /// Estado de contenção OOD associado à ordem.
+    pub ood_hold_state: i32,
+}
+
+impl PersistedNetworkQuarantineOrder {
+    #[must_use]
+    fn from_proto(order: &NetworkQuarantineOrder) -> Self {
+        Self {
+            protocol_version: order.protocol_version.clone(),
+            order_id: order.order_id.clone(),
+            issuer_hub_id: order.issuer_hub_id.clone(),
+            region_id: order.region_id.clone(),
+            reason: order.reason.clone(),
+            coherence_score_e6: order.coherence_score_e6,
+            threshold_e6: order.threshold_e6,
+            issued_at_unix: order.issued_at_unix,
+            expires_at_unix: order.expires_at_unix,
+            attestations: order
+                .attestations
+                .iter()
+                .map(PersistedCrossValidationAttestation::from_proto)
+                .collect(),
+            canonical_digest_hex: hex::encode(&order.canonical_digest),
+            signer_public_key_hex: hex::encode(&order.signer_public_key),
+            signature_hex: hex::encode(&order.signature),
+            ood_hold_state: order.ood_hold_state,
+        }
+    }
+
+    fn to_proto(&self, ctx: &str) -> Result<NetworkQuarantineOrder, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let mut attestations = Vec::with_capacity(self.attestations.len());
+        for (att_idx, att) in self.attestations.iter().enumerate() {
+            let att_ctx = format!("{ctx}.attestations[{att_idx}]");
+            attestations.push(att.to_proto(&att_ctx)?);
+        }
+        Ok(NetworkQuarantineOrder {
+            protocol_version: self.protocol_version.clone(),
+            order_id: self.order_id.clone(),
+            issuer_hub_id: self.issuer_hub_id.clone(),
+            region_id: self.region_id.clone(),
+            reason: self.reason.clone(),
+            coherence_score_e6: self.coherence_score_e6,
+            threshold_e6: self.threshold_e6,
+            issued_at_unix: self.issued_at_unix,
+            expires_at_unix: self.expires_at_unix,
+            attestations,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            ood_hold_state: self.ood_hold_state,
+        })
+    }
+}
+
 /// Serialização JSON canônica e fechada de [`CorrelatedAuditRecord`] para persistência NDJSON append-only.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -127,12 +332,25 @@ pub struct PersistedCorrelatedAuditLine {
     /// Atestação epistêmica ACAL opcional vinculada ao registro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acal_attestation: Option<PersistedAcalEpistemicAttestation>,
+    /// Ordem de quarentena L10 assinada opcional anexada ao evento `quarantine_applied`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantine_order: Option<PersistedNetworkQuarantineOrder>,
 }
 
 impl PersistedCorrelatedAuditLine {
     /// Converte um [`CorrelatedAuditRecord`] para a representação fechada de persistência NDJSON.
     #[must_use]
     pub fn from_proto(record: &CorrelatedAuditRecord) -> Self {
+        Self::from_proto_with_order(record, None)
+    }
+
+    /// Converte um [`CorrelatedAuditRecord`] e uma [`NetworkQuarantineOrder`] opcional para a
+    /// representação fechada de persistência NDJSON.
+    #[must_use]
+    pub fn from_proto_with_order(
+        record: &CorrelatedAuditRecord,
+        quarantine_order: Option<&NetworkQuarantineOrder>,
+    ) -> Self {
         Self {
             protocol_version: record.protocol_version.clone(),
             instance_id: record.instance_id.clone(),
@@ -157,6 +375,7 @@ impl PersistedCorrelatedAuditLine {
                     attestation_digest_hex: hex::encode(&att.attestation_digest),
                 }
             }),
+            quarantine_order: quarantine_order.map(PersistedNetworkQuarantineOrder::from_proto),
         }
     }
 
@@ -201,6 +420,20 @@ impl PersistedCorrelatedAuditLine {
             acal_attestation,
         })
     }
+
+    /// Converte a representação fechada persistida em [`CorrelatedAuditLogEntry`],
+    /// preservando tanto `acal_attestation` quanto `quarantine_order` quando presentes.
+    pub fn to_entry(&self, line_num: usize) -> Result<CorrelatedAuditLogEntry, String> {
+        let record = self.to_proto(line_num)?;
+        let quarantine_order = match self.quarantine_order.as_ref() {
+            Some(order) => Some(order.to_proto(&format!("audit log line {line_num}.quarantine_order"))?),
+            None => None,
+        };
+        Ok(CorrelatedAuditLogEntry {
+            record,
+            quarantine_order,
+        })
+    }
 }
 
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
@@ -226,6 +459,16 @@ impl NdjsonCorrelatedAuditWriter {
         region_id: String,
         signing_key: SigningKey,
     ) -> Result<Self, String> {
+        let (writer, _entries) = Self::open_with_entries(path, hub_id, region_id, signing_key)?;
+        Ok(writer)
+    }
+
+    pub(crate) fn open_with_entries(
+        path: PathBuf,
+        hub_id: String,
+        region_id: String,
+        signing_key: SigningKey,
+    ) -> Result<(Self, Vec<CorrelatedAuditLogEntry>), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|e| {
@@ -236,11 +479,12 @@ impl NdjsonCorrelatedAuditWriter {
                 })?;
             }
         }
-        let existing = read_correlated_audit_log(&path)?;
+        let entries = read_correlated_audit_entries(&path)?;
         let expected_key = signing_key.verifying_key();
         let mut sequence = 0u64;
         let mut prev_hash = [0u8; 32];
-        for (idx, rec) in existing.iter().enumerate() {
+        for (idx, entry) in entries.iter().enumerate() {
+            let rec = &entry.record;
             if rec.instance_id == hub_id {
                 let digest = verify_correlated_audit_record(rec, &expected_key).map_err(|e| {
                     format!(
@@ -281,7 +525,7 @@ impl NdjsonCorrelatedAuditWriter {
                 )
             })?;
 
-        Ok(Self {
+        let writer = Self {
             path,
             file,
             hub_id,
@@ -291,7 +535,8 @@ impl NdjsonCorrelatedAuditWriter {
             prev_hash: prev_hash.to_vec(),
             #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             test_sync_delay: None,
-        })
+        };
+        Ok((writer, entries))
     }
 
     /// Persiste um registro correlacionado assinado com `sync_data` e retorna o registro emitido.
@@ -302,6 +547,27 @@ impl NdjsonCorrelatedAuditWriter {
         trace_id: &str,
         subject_digest: Vec<u8>,
         detail: &str,
+    ) -> Result<CorrelatedAuditRecord, String> {
+        self.append_event_with_order(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
+    }
+
+    /// Persiste um registro correlacionado assinado com `sync_data`, anexando opcionalmente a
+    /// [`NetworkQuarantineOrder`] assinada para permitir reidratação durável via replay NDJSON.
+    pub(crate) fn append_event_with_order(
+        &mut self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<&NetworkQuarantineOrder>,
     ) -> Result<CorrelatedAuditRecord, String> {
         let next_clock = self.sequence.saturating_add(1);
         let payload_digest = blake3::hash(detail.as_bytes()).as_bytes().to_vec();
@@ -330,7 +596,7 @@ impl NdjsonCorrelatedAuditWriter {
         };
         let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
 
-        let line = PersistedCorrelatedAuditLine::from_proto(&record);
+        let line = PersistedCorrelatedAuditLine::from_proto_with_order(&record, quarantine_order);
         let mut serialized = serde_json::to_string(&line)
             .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
         serialized.push('\n');
@@ -364,8 +630,19 @@ impl NdjsonCorrelatedAuditWriter {
     }
 }
 
-/// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
-pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+/// Entrada lida do log NDJSON correlacionado L10, contendo o registro canônico assinado e,
+/// quando presente em eventos `quarantine_applied`, a [`NetworkQuarantineOrder`] assinada.
+#[derive(Debug, Clone)]
+pub struct CorrelatedAuditLogEntry {
+    /// Registro correlacionado assinado e encadeado por BLAKE3.
+    pub record: CorrelatedAuditRecord,
+    /// Ordem de quarentena L10 assinada anexada ao evento `quarantine_applied`, se presente.
+    pub quarantine_order: Option<NetworkQuarantineOrder>,
+}
+
+/// Lê todas as entradas [`CorrelatedAuditLogEntry`] de um arquivo NDJSON compatível com L10,
+/// preservando `acal_attestation` e o payload assinado de [`NetworkQuarantineOrder`] quando presentes.
+pub fn read_correlated_audit_entries(path: &Path) -> Result<Vec<CorrelatedAuditLogEntry>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -375,7 +652,7 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
             path.display()
         )
     })?;
-    let mut records = Vec::new();
+    let mut entries = Vec::new();
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -387,9 +664,17 @@ pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecor
                 idx + 1
             )
         })?;
-        records.push(parsed.to_proto(idx + 1)?);
+        entries.push(parsed.to_entry(idx + 1)?);
     }
-    Ok(records)
+    Ok(entries)
+}
+
+/// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
+pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+    Ok(read_correlated_audit_entries(path)?
+        .into_iter()
+        .map(|entry| entry.record)
+        .collect())
 }
 
 enum AuditWriteReply {
@@ -416,6 +701,7 @@ struct AuditWriteCommand {
     trace_id: String,
     subject_digest: Vec<u8>,
     detail: String,
+    quarantine_order: Option<NetworkQuarantineOrder>,
     reply: AuditWriteReply,
 }
 
@@ -444,12 +730,13 @@ impl AsyncAuditWriterHandle {
                 let mut writer = writer;
                 while let Some(cmd) = receiver.blocking_recv() {
                     let result = writer
-                        .append_event(
+                        .append_event_with_order(
                             &cmd.service_name,
                             &cmd.event_kind,
                             &cmd.trace_id,
                             cmd.subject_digest,
                             &cmd.detail,
+                            cmd.quarantine_order.as_ref(),
                         )
                         .map(|_| ());
                     cmd.reply.send(result);
@@ -485,6 +772,27 @@ impl AsyncAuditWriterHandle {
         subject_digest: Vec<u8>,
         detail: &str,
     ) -> Result<(), Status> {
+        self.emit_with_order_async(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::result_large_err)]
+    async fn emit_with_order_async(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<NetworkQuarantineOrder>,
+    ) -> Result<(), Status> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let cmd = AuditWriteCommand {
             service_name: service_name.to_string(),
@@ -492,6 +800,7 @@ impl AsyncAuditWriterHandle {
             trace_id: trace_id.to_string(),
             subject_digest,
             detail: detail.to_string(),
+            quarantine_order,
             reply: AuditWriteReply::Async(reply_tx),
         };
         self.sender
@@ -513,6 +822,26 @@ impl AsyncAuditWriterHandle {
         subject_digest: Vec<u8>,
         detail: &str,
     ) -> Result<(), Status> {
+        self.emit_with_order_sync(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn emit_with_order_sync(
+        &self,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<NetworkQuarantineOrder>,
+    ) -> Result<(), Status> {
         let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
         let cmd = AuditWriteCommand {
             service_name: service_name.to_string(),
@@ -520,6 +849,7 @@ impl AsyncAuditWriterHandle {
             trace_id: trace_id.to_string(),
             subject_digest,
             detail: detail.to_string(),
+            quarantine_order,
             reply: AuditWriteReply::Sync(reply_tx),
         };
         self.sender
@@ -531,6 +861,102 @@ impl AsyncAuditWriterHandle {
         write_result
             .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))
     }
+}
+
+fn validate_order_temporal_bounds(order: &NetworkQuarantineOrder) -> Result<(), String> {
+    if order.issued_at_unix <= 0 {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_INVALID_TIMESTAMPS: issued_at_unix ({}) must be > 0",
+            order.issued_at_unix
+        ));
+    }
+    if order.expires_at_unix <= order.issued_at_unix {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_INVALID_TIMESTAMPS: expires_at_unix ({}) must be > issued_at_unix ({})",
+            order.expires_at_unix, order.issued_at_unix
+        ));
+    }
+    Ok(())
+}
+
+fn validate_order_temporal_live(order: &NetworkQuarantineOrder, now: i64) -> Result<(), String> {
+    validate_order_temporal_bounds(order)?;
+    if order.expires_at_unix <= now {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_EXPIRED: order_id={} expires_at_unix={} <= now={}",
+            order.order_id, order.expires_at_unix, now
+        ));
+    }
+    Ok(())
+}
+
+fn validate_order_monotonic_transition(
+    current: &NetworkQuarantineOrder,
+    next: &NetworkQuarantineOrder,
+) -> Result<(), String> {
+    if next.issued_at_unix < current.issued_at_unix {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_REGRESSION: order_id={} issued_at_unix ({}) < active issued_at_unix ({})",
+            next.order_id, next.issued_at_unix, current.issued_at_unix
+        ));
+    }
+    if next.expires_at_unix < current.expires_at_unix {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_REGRESSION: order_id={} expires_at_unix ({}) < active expires_at_unix ({})",
+            next.order_id, next.expires_at_unix, current.expires_at_unix
+        ));
+    }
+    if next.issued_at_unix == current.issued_at_unix
+        && next.expires_at_unix == current.expires_at_unix
+        && next.canonical_digest != current.canonical_digest
+    {
+        return Err(format!(
+            "FAIL_CLOSED: QUARANTINE_ORDER_CONFLICT: order_id={} collides with active order_id={} at identical timestamps",
+            next.order_id, current.order_id
+        ));
+    }
+    Ok(())
+}
+
+fn rehydrate_quarantine_order_from_entries(
+    node_id: &str,
+    trusted_quarantine_keys: &[VerifyingKey],
+    entries: &[CorrelatedAuditLogEntry],
+    now: i64,
+) -> Result<Option<NetworkQuarantineOrder>, String> {
+    let mut latest_order: Option<NetworkQuarantineOrder> = None;
+    for entry in entries {
+        if entry.record.instance_id != node_id || entry.record.stage != "quarantine_applied" {
+            continue;
+        }
+        let order = entry.quarantine_order.as_ref().ok_or_else(|| {
+            format!(
+                "FAIL_CLOSED: quarantine_applied audit record (logical_clock={}) missing signed quarantine_order payload",
+                entry.record.logical_clock
+            )
+        })?;
+        let (order_digest, _signer) =
+            verify_quarantine_order_any_trusted(order, trusted_quarantine_keys).map_err(|err| {
+                format!(
+                    "FAIL_CLOSED: invalid quarantine_order in audit log (logical_clock={}): {err}",
+                    entry.record.logical_clock
+                )
+            })?;
+        if order_digest.as_slice() != entry.record.intent_digest.as_slice() {
+            return Err(format!(
+                "FAIL_CLOSED: quarantine_order canonical_digest mismatch against audit intent_digest (logical_clock={})",
+                entry.record.logical_clock
+            ));
+        }
+        validate_order_temporal_bounds(order)?;
+        if let Some(prev) = latest_order.as_ref() {
+            if prev.expires_at_unix > order.issued_at_unix {
+                validate_order_monotonic_transition(prev, order)?;
+            }
+        }
+        latest_order = Some(order.clone());
+    }
+    Ok(latest_order.filter(|order| order.expires_at_unix > now))
 }
 
 /// Estado compartilhado de quarentena L10 e auditoria correlacionada para os serviços gRPC da federação.
@@ -578,19 +1004,27 @@ impl L10QuarantineState {
     }
 
     /// Anexa um escritor durável de auditoria correlacionada (`CorrelatedAuditRecord`) em NDJSON
-    /// usando a configuração de fila finita [`AuditWriterQueueConfig`].
+    /// usando a configuração de fila finita [`AuditWriterQueueConfig`], reidratando no boot o
+    /// estado de quarentena L10 a partir do último registro `quarantine_applied` válido no log.
     pub fn with_audit_path_and_config(
         mut self,
         path: PathBuf,
         config: AuditWriterQueueConfig,
     ) -> Result<Self, String> {
         config.validate()?;
-        let writer = NdjsonCorrelatedAuditWriter::open(
+        let (writer, entries) = NdjsonCorrelatedAuditWriter::open_with_entries(
             path,
             self.node_id.clone(),
             self.region_id.clone(),
             self.signing_key.clone(),
         )?;
+        let rehydrated_order = rehydrate_quarantine_order_from_entries(
+            &self.node_id,
+            &self.trusted_quarantine_keys,
+            &entries,
+            Utc::now().timestamp(),
+        )?;
+        self.active_order = RwLock::new(rehydrated_order);
         self.max_in_flight_audits = config.capacity;
         self.audit_writer = Some(AsyncAuditWriterHandle::spawn(writer, config)?);
         Ok(self)
@@ -682,52 +1116,80 @@ impl L10QuarantineState {
         Ok(Some(Arc::new(state)))
     }
 
-    /// Retorna `true` se uma ordem de quarentena L10 estiver ativa neste serviço.
+    /// Retorna `true` se uma ordem de quarentena L10 vigente estiver ativa neste serviço.
     #[must_use]
     pub fn is_quarantined(&self) -> bool {
+        let now = Utc::now().timestamp();
         self.active_order
             .read()
-            .map(|guard| guard.is_some())
+            .map(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|order| order.expires_at_unix > now)
+            })
             .unwrap_or(true)
     }
 
-    /// Retorna cópia da ordem de quarentena ativa, se houver.
+    /// Retorna cópia da ordem de quarentena vigente, se houver.
     #[must_use]
     pub fn active_order(&self) -> Option<NetworkQuarantineOrder> {
+        let now = Utc::now().timestamp();
         self.active_order
             .read()
             .ok()
-            .and_then(|guard| guard.clone())
+            .and_then(|guard| guard.clone().filter(|order| order.expires_at_unix > now))
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn validate_and_apply_order_in_memory(
+        &self,
+        order: &NetworkQuarantineOrder,
+    ) -> Result<[u8; 32], Status> {
+        ensure_protocol_version(&order.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let (order_digest, _signer) =
+            verify_quarantine_order_any_trusted(order, &self.trusted_quarantine_keys)
+                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        let now = Utc::now().timestamp();
+        validate_order_temporal_live(order, now).map_err(Status::failed_precondition)?;
+
+        {
+            let mut guard = self
+                .active_order
+                .write()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            if let Some(current) = guard.as_ref() {
+                if current.expires_at_unix > now {
+                    validate_order_monotonic_transition(current, order)
+                        .map_err(Status::failed_precondition)?;
+                }
+            }
+            *guard = Some(order.clone());
+        }
+
+        Ok(order_digest)
     }
 
     /// Verifica e aplica uma `NetworkQuarantineOrder` assinada, emitindo `QuarantineAck` assinado
     /// e registrando na trilha correlacionada.
     #[allow(clippy::result_large_err)]
     pub fn apply_order(&self, order: NetworkQuarantineOrder) -> Result<QuarantineAck, Status> {
-        ensure_protocol_version(&order.protocol_version)
-            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
-
-        let (order_digest, _signer) =
-            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
-                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-
+        let order_digest = self.validate_and_apply_order_in_memory(&order)?;
         let order_id = order.order_id.clone();
         let reason = order.reason.clone();
-        {
-            let mut guard = self
-                .active_order
-                .write()
-                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-            *guard = Some(order);
-        }
 
-        self.emit_audit_record(
-            "federation_quarantine",
-            "quarantine_applied",
-            &order_id,
-            order_digest.to_vec(),
-            &reason,
-        )?;
+        if let Some(writer) = &self.audit_writer {
+            writer.emit_with_order_sync(
+                "federation_quarantine",
+                "quarantine_applied",
+                &order_id,
+                order_digest.to_vec(),
+                &reason,
+                Some(order),
+            )?;
+        }
 
         let mut ack = QuarantineAck {
             protocol_version: PROTOCOL_VERSION.to_string(),
@@ -750,21 +1212,25 @@ impl L10QuarantineState {
         &self,
         service_name: &str,
     ) -> Result<Option<(String, Vec<u8>, String)>, Status> {
+        let now = Utc::now().timestamp();
         let guard = self
             .active_order
             .read()
             .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-        Ok(guard.as_ref().map(|order| {
-            let detail = format!(
-                "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={} reason={}",
-                order.order_id, order.reason
-            );
-            (
-                order.order_id.clone(),
-                order.canonical_digest.clone(),
-                detail,
-            )
-        }))
+        Ok(guard
+            .as_ref()
+            .filter(|order| order.expires_at_unix > now)
+            .map(|order| {
+                let detail = format!(
+                    "FAIL_CLOSED: NETWORK_QUARANTINED: service={service_name} order_id={} reason={}",
+                    order.order_id, order.reason
+                );
+                (
+                    order.order_id.clone(),
+                    order.canonical_digest.clone(),
+                    detail,
+                )
+            }))
     }
 
     /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
@@ -808,31 +1274,22 @@ impl L10QuarantineState {
         &self,
         order: NetworkQuarantineOrder,
     ) -> Result<QuarantineAck, Status> {
-        ensure_protocol_version(&order.protocol_version)
-            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
-
-        let (order_digest, _signer) =
-            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
-                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-
+        let order_digest = self.validate_and_apply_order_in_memory(&order)?;
         let order_id = order.order_id.clone();
         let reason = order.reason.clone();
-        {
-            let mut guard = self
-                .active_order
-                .write()
-                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
-            *guard = Some(order);
-        }
 
-        self.emit_audit_record_async(
-            "federation_quarantine",
-            "quarantine_applied",
-            &order_id,
-            order_digest.to_vec(),
-            &reason,
-        )
-        .await?;
+        if let Some(writer) = &self.audit_writer {
+            writer
+                .emit_with_order_async(
+                    "federation_quarantine",
+                    "quarantine_applied",
+                    &order_id,
+                    order_digest.to_vec(),
+                    &reason,
+                    Some(order),
+                )
+                .await?;
+        }
 
         let mut ack = QuarantineAck {
             protocol_version: PROTOCOL_VERSION.to_string(),
@@ -995,6 +1452,7 @@ mod tests {
         );
         assert_eq!(state.max_in_flight_audits(), 2);
 
+        let now = Utc::now().timestamp();
         let mut order = NetworkQuarantineOrder {
             protocol_version: PROTOCOL_VERSION.into(),
             order_id: "q-unit-1".into(),
@@ -1003,8 +1461,8 @@ mod tests {
             reason: "unit_test_quarantine".into(),
             coherence_score_e6: 950_000,
             threshold_e6: 850_000,
-            issued_at_unix: 1_700_000_000,
-            expires_at_unix: 1_700_003_600,
+            issued_at_unix: now,
+            expires_at_unix: now + 3_600,
             ood_hold_state: OodHoldState::Quarantined as i32,
             ..Default::default()
         };
@@ -1047,6 +1505,219 @@ mod tests {
         for rec in &records {
             verify_correlated_audit_record(rec, &node_key.verifying_key()).unwrap();
         }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn apply_order_enforces_temporal_validity_and_monotonicity() {
+        let node_key = SigningKey::from_bytes(&[71u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[72u8; 32]);
+        let state = L10QuarantineState::new(
+            "node-temporal".into(),
+            "us-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap();
+
+        let now = Utc::now().timestamp();
+
+        // 1. Ordem com expires_at_unix <= issued_at_unix é rejeitada fail-closed.
+        let mut inverted = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-inverted".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "inverted_window".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now + 100,
+            expires_at_unix: now + 100,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut inverted, &hub_key);
+        let err = state.apply_order(inverted).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err
+            .message()
+            .contains("QUARANTINE_ORDER_INVALID_TIMESTAMPS"));
+        assert!(!state.is_quarantined());
+
+        // 2. Ordem já expirada é rejeitada fail-closed.
+        let mut expired = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-expired".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "expired".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now - 3_600,
+            expires_at_unix: now - 10,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut expired, &hub_key);
+        let err = state.apply_order(expired).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("QUARANTINE_ORDER_EXPIRED"));
+        assert!(!state.is_quarantined());
+
+        // 3. Ordem válida é aceita.
+        let mut active = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-active-1".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "breach".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now,
+            expires_at_unix: now + 3_600,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut active, &hub_key);
+        state.apply_order(active).unwrap();
+        assert!(state.is_quarantined());
+
+        // 4. Ordem com issued_at_unix regressivo é rejeitada fail-closed.
+        let mut regressed_issued = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-regressed-issued".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "regressed".into(),
+            coherence_score_e6: 960_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now - 5,
+            expires_at_unix: now + 7_200,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut regressed_issued, &hub_key);
+        let err = state.apply_order(regressed_issued).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("QUARANTINE_ORDER_REGRESSION"));
+
+        // 5. Ordem que tenta encurtar expires_at_unix é rejeitada fail-closed.
+        let mut shortened = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-shortened".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "shortened".into(),
+            coherence_score_e6: 960_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now + 10,
+            expires_at_unix: now + 1_800,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        sign_quarantine_order(&mut shortened, &hub_key);
+        let err = state.apply_order(shortened).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("QUARANTINE_ORDER_REGRESSION"));
+        assert_eq!(
+            state.active_order().map(|o| o.order_id),
+            Some("q-active-1".to_string())
+        );
+    }
+
+    #[test]
+    fn boot_rehydration_fails_closed_on_missing_or_tampered_quarantine_payload() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkhe-quarantine-tamper-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let audit_path = tmp_dir.join("audit.ndjson");
+
+        let node_key = SigningKey::from_bytes(&[73u8; 32]);
+        let hub_key = SigningKey::from_bytes(&[74u8; 32]);
+
+        // Grava registro quarantine_applied sem payload quarantine_order (simula adulteração/remoção).
+        let mut writer = NdjsonCorrelatedAuditWriter::open(
+            audit_path.clone(),
+            "node-tamper".into(),
+            "us-east-1".into(),
+            node_key.clone(),
+        )
+        .unwrap();
+        writer
+            .append_event(
+                "federation_quarantine",
+                "quarantine_applied",
+                "q-missing-payload",
+                vec![0xaa; 32],
+                "stripped_payload",
+            )
+            .unwrap();
+        drop(writer);
+
+        let err = L10QuarantineState::new(
+            "node-tamper".into(),
+            "us-east-1".into(),
+            node_key.clone(),
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path(audit_path.clone())
+        .unwrap_err();
+        assert!(
+            err.contains("FAIL_CLOSED:") && err.contains("missing signed quarantine_order payload"),
+            "erro inesperado ao reidratar registro sem payload: {err}"
+        );
+
+        // Grava ordem expirada diretamente no log: boot deve ser aceito sem manter quarentena ativa.
+        let expired_path = tmp_dir.join("expired_audit.ndjson");
+        let now = Utc::now().timestamp();
+        let mut expired_order = NetworkQuarantineOrder {
+            protocol_version: PROTOCOL_VERSION.into(),
+            order_id: "q-boot-expired".into(),
+            issuer_hub_id: "hub-1".into(),
+            region_id: "us-east-1".into(),
+            reason: "old_breach".into(),
+            coherence_score_e6: 950_000,
+            threshold_e6: 850_000,
+            issued_at_unix: now - 7_200,
+            expires_at_unix: now - 60,
+            ood_hold_state: OodHoldState::Quarantined as i32,
+            ..Default::default()
+        };
+        let digest = sign_quarantine_order(&mut expired_order, &hub_key);
+        let mut writer_exp = NdjsonCorrelatedAuditWriter::open(
+            expired_path.clone(),
+            "node-expired".into(),
+            "us-east-1".into(),
+            node_key.clone(),
+        )
+        .unwrap();
+        writer_exp
+            .append_event_with_order(
+                "federation_quarantine",
+                "quarantine_applied",
+                &expired_order.order_id,
+                digest.to_vec(),
+                &expired_order.reason,
+                Some(&expired_order),
+            )
+            .unwrap();
+        drop(writer_exp);
+
+        let rehydrated_expired = L10QuarantineState::new(
+            "node-expired".into(),
+            "us-east-1".into(),
+            node_key,
+            vec![hub_key.verifying_key()],
+        )
+        .unwrap()
+        .with_audit_path(expired_path)
+        .unwrap();
+        assert!(!rehydrated_expired.is_quarantined());
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

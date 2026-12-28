@@ -11,9 +11,13 @@ repository.workspace = true
 default = []
 # Habilita assinatura com CSPRNG do sistema operacional via `arkhe-pqc-core/sign`.
 pqc-sign = ["arkhe-pqc-core/sign"]
+# Habilita resolução DNS e integração `reqwest::dns::Resolve` para egresso HTTP fail-closed.
+egress = ["dep:reqwest", "dep:url", "tokio/net"]
 
 [dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
+reqwest = { version = "0.13.4", default-features = false, optional = true }
+url = { version = "2.5", optional = true }
 serde = { workspace = true }
 serde_jcs = { workspace = true }
 subtle = { workspace = true }

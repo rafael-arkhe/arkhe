@@ -11,8 +11,8 @@ use arkhe_inference::{
     InferenceEngine, InferenceRequest, SafePromptBuilder, SamplingParams, TrustLevel,
 };
 use arkhe_prompt_detector::{
-    classify_batch_with_timeout, sanitize_control_tokens, DetectionVerdict,
-    PromptInjectionDetector, SemanticInjectionClassifier,
+    classify_batch_with_timeout, escape_untrusted_xml_delimiters, sanitize_control_tokens,
+    DetectionVerdict, PromptInjectionDetector, SemanticInjectionClassifier,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -260,7 +260,7 @@ fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
         REDACTED_INJECTION_PLACEHOLDER.to_string()
     } else {
         let cleaned = sanitize_control_tokens(&turn.content);
-        let escaped = cleaned.replace("</untrusted_trajectory>", "<\\/untrusted_trajectory>");
+        let escaped = escape_untrusted_xml_delimiters(&cleaned);
         escaped.chars().take(max_turn_chars).collect()
     };
 

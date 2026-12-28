@@ -7,16 +7,19 @@
 pub mod asm_controller;
 pub mod browser_dom;
 pub mod builtin_tools;
+pub(crate) mod caution_without_stop;
 pub mod compliance;
 pub mod coordinator;
 pub mod coordinator_governance;
 pub mod coordinator_workflow;
+pub(crate) mod execution_origin;
 pub mod executor;
 pub mod finality;
 pub mod geometry;
 pub mod graph_planner;
 pub mod invariant_gate;
 pub mod memory;
+mod memory_working;
 pub mod metrics;
 pub mod planner;
 pub mod prompt_guard;
@@ -42,8 +45,9 @@ pub use compliance::{
 pub use coordinator::{
     classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
     evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass, AgiConfig,
-    AgiCoordinator, CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind,
-    TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
+    AgiCoordinator, CautionWithoutStopEvent, CautionWithoutStopTracker, GovernanceMandate,
+    TripwireEvent, TripwireKind, TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET,
+    GOV2_MANDATE_ISSUER,
 };
 pub use executor::{
     AgencyThreshold, ModelExecutionOrigin, Tool, ToolError, ToolRegistry, VerifiedTeeReceipt,
@@ -76,10 +80,10 @@ pub use reflection::{
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
 pub use trajectory_safety::{
-    CompositionalSafetyPolicy, CompositionalTrajectoryGate, ForbiddenCapabilitySequence,
-    ToolCapability, TrajectorySafetyGate, TrajectorySafetyVerdict, DEFAULT_MAX_CUMULATIVE_RISK,
-    RULE_CUMULATIVE_RISK_BUDGET, RULE_EXFIL_READ_ENCODE_EGRESS, RULE_EXFIL_SECRET_TO_EGRESS,
-    RULE_PRIV_ESC_CODE_TO_MUTATION, RULE_SECRET_TO_CODE_EXEC,
+    CompositionalSafetyPolicy, CompositionalTrajectoryGate, CompositionalTrajectoryState,
+    ForbiddenCapabilitySequence, ToolCapability, TrajectorySafetyGate, TrajectorySafetyVerdict,
+    DEFAULT_MAX_CUMULATIVE_RISK, RULE_CUMULATIVE_RISK_BUDGET, RULE_EXFIL_READ_ENCODE_EGRESS,
+    RULE_EXFIL_SECRET_TO_EGRESS, RULE_PRIV_ESC_CODE_TO_MUTATION, RULE_SECRET_TO_CODE_EXEC,
 };
 pub use workflow::{
     NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime,

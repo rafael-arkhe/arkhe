@@ -13,10 +13,13 @@ Uso:
 """
 
 import argparse
+import ipaddress
 import json
 import logging
 import re
+import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -188,21 +191,185 @@ class SpecExtractor:
         return tolerances.get(param_name, 10)
 
 
-def fetch_url(url: str, timeout: int = 15) -> str | None:
-    """Busca conteúdo HTML de uma URL."""
+# ============================================================
+# CONTRATO DE EGRESS ANTI-SSRF E LIMITES DE LEITURA
+# ============================================================
+
+MAX_HTML_RESPONSE_BYTES: int = 2 * 1024 * 1024
+MAX_RESPONSE_BYTES: int = MAX_HTML_RESPONSE_BYTES
+MAX_SLACK_RESPONSE_BYTES: int = 64 * 1024
+ALLOWED_SLACK_WEBHOOK_HOSTS: frozenset[str] = frozenset({"hooks.slack.com"})
+
+
+class OutboundEgressError(ValueError):
+    """Erro levantado quando uma URL ou resposta externa viola a política anti-SSRF."""
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Handler HTTP que bloqueia qualquer redirecionamento 3xx (fail-closed)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"Redirecionamento HTTP {code} bloqueado por política anti-SSRF",
+            headers,
+            None,
+        )
+
+
+def _validate_global_ip(ip_str: str) -> None:
+    """Valida que o endereço IP resolvido é estritamente global (rejeita privados/IMDS/loopback)."""
+    raw_ip = ip_str.split("%", 1)[0]
     try:
+        ip = ipaddress.ip_address(raw_ip)
+    except ValueError as exc:
+        raise OutboundEgressError(f"Endereço IP inválido resolvido: {ip_str!r}") from exc
+
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+
+    if (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise OutboundEgressError(f"Endereço IP não-global bloqueado por política anti-SSRF: {ip}")
+
+
+def validate_outbound_https_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] | None = None,
+) -> str:
+    """Valida esquema HTTPS, allowlist opcional de host e resolução DNS pré-conexão (somente IPs globais)."""
+    if not isinstance(url, str) or not url:
+        raise OutboundEgressError("URL de saída vazia ou inválida")
+
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise OutboundEgressError("URL contém caracteres de controle ou espaços inválidos")
+
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise OutboundEgressError(
+            f"Esquema '{parsed.scheme or '<vazio>'}' não permitido; apenas 'https://' é aceito"
+        )
+
+    if parsed.username is not None or parsed.password is not None:
+        raise OutboundEgressError("Credenciais embutidas na URL não são permitidas")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise OutboundEgressError("URL sem hostname válido")
+
+    normalized_host = hostname.lower()
+    if allowed_hosts is not None and normalized_host not in allowed_hosts:
+        raise OutboundEgressError(f"Host '{normalized_host}' fora da allowlist permitida")
+
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise OutboundEgressError(f"Porta inválida na URL: {exc}") from exc
+
+    if not (1 <= port <= 65535):
+        raise OutboundEgressError(f"Porta fora da faixa permitida: {port}")
+
+    # Se o host já for um literal IP, valida diretamente sem acionar DNS.
+    try:
+        ipaddress.ip_address(normalized_host)
+    except ValueError:
+        try:
+            addrinfos = socket.getaddrinfo(normalized_host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise OutboundEgressError(
+                f"Falha na resolução DNS pré-conexão para '{normalized_host}': {exc}"
+            ) from exc
+
+        if not addrinfos:
+            raise OutboundEgressError(
+                f"Resolução DNS não retornou endereços para '{normalized_host}'"
+            )
+
+        for _family, _socktype, _proto, _canonname, sockaddr in addrinfos:
+            _validate_global_ip(str(sockaddr[0]))
+    else:
+        _validate_global_ip(normalized_host)
+
+    return url
+
+
+def read_bounded_response(
+    response: Any,
+    max_bytes: int,
+    *,
+    chunk_size: int = 16384,
+) -> bytes:
+    """Lê o corpo da resposta em streaming com limite estrito de memória O(min(N, max_bytes))."""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes deve ser positivo")
+
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        raw_content_length = headers.get("Content-Length")
+        if raw_content_length is not None:
+            try:
+                declared_length = int(raw_content_length)
+            except (TypeError, ValueError):
+                declared_length = -1
+            if declared_length > max_bytes:
+                raise OutboundEgressError(
+                    f"Corpo da resposta excede o limite de {max_bytes} bytes "
+                    f"(Content-Length={declared_length})"
+                )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        remaining = max_bytes - total
+        to_read = min(chunk_size, remaining + 1)
+        chunk = response.read(to_read)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise OutboundEgressError(
+                f"Corpo da resposta excedeu o limite máximo de {max_bytes} bytes"
+            )
+        chunks.append(chunk)
+
+    return b"".join(chunks)
+
+
+def fetch_url(url: str, timeout: int = 15) -> str | None:
+    """Busca conteúdo HTML de uma URL HTTPS pública com proteção anti-SSRF."""
+    try:
+        validated_url = validate_outbound_https_url(url)
         req = urllib.request.Request(
-            url,
+            validated_url,
             headers={
                 "User-Agent": "Mozilla/5.0 (LithoVerifier/3.1.0; Research Bot)",
                 "Accept": "text/html,application/xhtml+xml",
                 "Accept-Language": "en-US,en;q=0.9",
             },
         )
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response.read().decode("utf-8", errors="replace")
+        opener = urllib.request.build_opener(NoRedirectHandler())
+        with opener.open(req, timeout=timeout) as response:
+            body = read_bounded_response(response, MAX_RESPONSE_BYTES)
+            return body.decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         logger.warning(f"HTTP {e.code} em {url}")
+        return None
+    except OutboundEgressError as e:
+        logger.warning(f"URL bloqueada por política anti-SSRF ({url}): {e}")
         return None
     except Exception as e:
         logger.warning(f"Erro ao buscar {url}: {e}")

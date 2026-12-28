@@ -224,6 +224,8 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                     "false",
                     "--validate-agents-jobs",
                     "false",
+                    "--validate-pr-template",
+                    "false",
                     "--validate-ci-parity",
                     "false",
                     "--report-out",
@@ -301,6 +303,8 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                     "false",
                     "--validate-agents-jobs",
                     "false",
+                    "--validate-pr-template",
+                    "false",
                     "--validate-ci-parity",
                     "false",
                     "--validate-lint-coverage",
@@ -327,6 +331,8 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                     "--enforce-sha-pins",
                     "false",
                     "--validate-agents-jobs",
+                    "false",
+                    "--validate-pr-template",
                     "false",
                     "--validate-ci-parity",
                     "false",
@@ -382,6 +388,8 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                     "false",
                     "--validate-agents-jobs",
                     "false",
+                    "--validate-pr-template",
+                    "false",
                     "--validate-toml",
                     "false",
                     "--validate-ci-parity",
@@ -429,6 +437,8 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                     "--enforce-sha-pins",
                     "false",
                     "--validate-agents-jobs",
+                    "false",
+                    "--validate-pr-template",
                     "false",
                     "--validate-toml",
                     "false",
@@ -587,6 +597,8 @@ class TestAuditGuardrailsCiLocalParity(unittest.TestCase):
                     "--enforce-sha-pins",
                     "false",
                     "--validate-agents-jobs",
+                    "false",
+                    "--validate-pr-template",
                     "false",
                     "--validate-toml",
                     "false",
@@ -856,6 +868,41 @@ class TestWorkflowPermissionsGuardPersistCredentials(unittest.TestCase):
                 ),
             )
             self.assertEqual(wpg.main(["--repo-root", str(root)]), 1)
+
+
+class TestAuditGuardrailsPrTemplate(unittest.TestCase):
+    def test_rejects_missing_empty_and_malformed_pr_template_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = audit.validate_pr_template(root)
+            self.assertEqual(len(missing), 1)
+            self.assertEqual(missing[0].category, "pr-template")
+
+            tpl = root / ".github" / "PULL_REQUEST_TEMPLATE.md"
+            _write(tpl, "   \n")
+            empty = audit.validate_pr_template(root)
+            self.assertEqual(len(empty), 1)
+            self.assertIn("vazio", empty[0].message)
+
+            _write(
+                tpl,
+                f"{audit.PR_TEMPLATE_DECISION_BLOCK_END}\n{audit.PR_TEMPLATE_DECISION_BLOCK_START}\n",
+            )
+            reordered = audit.validate_pr_template(root)
+            self.assertEqual(len(reordered), 1)
+            self.assertIn("fora de ordem", reordered[0].message)
+
+            _write(
+                tpl,
+                f"{audit.PR_TEMPLATE_DECISION_BLOCK_START}\n\n{audit.PR_TEMPLATE_DECISION_BLOCK_END}\n",
+            )
+            blank_block = audit.validate_pr_template(root)
+            self.assertEqual(len(blank_block), 1)
+            self.assertIn("vazio", blank_block[0].message)
+
+    def test_real_repo_pr_template_passes_audit(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        self.assertEqual(audit.validate_pr_template(repo_root), [])
 
 
 if __name__ == "__main__":

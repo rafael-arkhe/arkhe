@@ -4,7 +4,7 @@
 **Versão:** v1.0
 **Data:** 2026-08-30
 **Status:** Rascunho para revisão
-**Documentos relacionados:** [PSD](./01-conceituacao/PSD.md), [HDD](./02-design/HDD.md), [BOM](./02-design/BOM.csv)
+**Documentos relacionados:** [PSD](./PSD.md), [HDD](../02-design/HDD.md), [BOM](../02-design/BOM.csv)
 
 ---
 

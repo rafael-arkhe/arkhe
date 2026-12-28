@@ -167,3 +167,58 @@ def test_bridge_unknown_model():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8)
     bridge = ModelBridge100T("unknown-model", dkes)
     assert bridge.config["dim"] == 2048
+
+
+def test_dkes_eval_no_grad_and_autograd_continuity(cuda_sync_guard):
+    """Valida inferência em eval()+no_grad() sem backward interno e continuidade de autograd em N > 64."""
+    torch.manual_seed(42)
+    n_prototypes = 80
+    assert n_prototypes > 64
+
+    model = DKES_NTT(
+        dim=32,
+        num_experts=6,
+        num_prototypes=n_prototypes,
+        ntt_threshold=64,
+        use_ntt=True,
+    )
+    # Rótulos balanceados para garantir solução dual não trivial
+    labels = torch.ones(n_prototypes)
+    labels[n_prototypes // 2 :] = -1.0
+    model.prototype_labels.copy_(labels)
+
+    query = torch.randn(3, 32)
+
+    # 1. Inferência em eval() + torch.no_grad() + guarda de sync CUDA (falha se backward() ou .item()/.numpy() existir)
+    model.eval()
+    with torch.no_grad(), cuda_sync_guard():
+        eval_score, eval_info = model(query)
+    assert eval_score.shape == (3,)
+    assert torch.isfinite(eval_score).all()
+    assert eval_info["beta"].shape == (n_prototypes,)
+
+    # 2. compute_gram_ntt em N = 80 > 64 preserva grad_fn e equivalência com cdist
+    x_gram = torch.randn(n_prototypes, 32, requires_grad=True)
+    gamma_param = torch.nn.Parameter(torch.tensor(0.5))
+    K_ntt = model.compute_gram_ntt(x_gram, gamma_param)
+    assert K_ntt.grad_fn is not None
+    K_ref = torch.exp(-gamma_param * (torch.cdist(x_gram, x_gram, p=2) ** 2))
+    assert torch.allclose(K_ntt, K_ref, atol=1e-5)
+    K_ntt.sum().backward()
+    assert x_gram.grad is not None
+    assert gamma_param.grad is not None
+
+    # 3. Fluxo completo train() + loss.backward() em N = 80 > 64
+    model.train()
+    model.zero_grad()
+    score, _ = model(query)
+    loss = score.sum()
+    loss.backward()
+
+    assert model.domain_projectors[0].weight.grad is not None
+    assert torch.isfinite(model.domain_projectors[0].weight.grad).all()
+    assert model.domain_projectors[0].weight.grad.abs().sum().item() > 0.0
+
+    assert model.kernels[0].gamma.grad is not None
+    assert torch.isfinite(model.kernels[0].gamma.grad).all()
+    assert model.kernels[0].gamma.grad.abs().sum().item() > 0.0

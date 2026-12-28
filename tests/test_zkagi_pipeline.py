@@ -24,7 +24,13 @@ from arkhe_zkagi_distill import (
     ZkDistillationEngine,
     export_gguf_proto,
 )
-from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
+from arkhe_zkagi_model import (
+    ZkAGI,
+    ZkAGIConfig,
+    _tensor_digest_bytes,
+    create_validation_model,
+    create_zkagi,
+)
 from verify_zkagi import TensorCommitmentVerifier, verify_model
 
 
@@ -225,9 +231,7 @@ class TestZkVerification:
         assert observed_kwargs[0].get("weights_only") is True
         assert not marker.exists(), "Untrusted pickle callable must never execute"
 
-    def test_verify_model_blocks_pkl_and_pickle_extensions_fail_closed(
-        self, tmp_path, monkeypatch
-    ):
+    def test_verify_model_blocks_pkl_and_pickle_extensions_fail_closed(self, tmp_path, monkeypatch):
         called = False
 
         def _fail_if_called(*args, **kwargs):
@@ -291,6 +295,53 @@ class TestZkVerification:
         )
         assert results["verified"]
         assert results["passed"] >= 6
+
+    def test_verify_theosis_consistency_batch_gt_1_and_device_dispatch(self, monkeypatch):
+        small_cfg = ZkAGIConfig(
+            dim=64,
+            num_layers=1,
+            num_heads=4,
+            num_kv_heads=2,
+            vocab_size=16,
+            max_seq_len=128,
+        )
+        small_model = create_zkagi(small_cfg)
+        small_model.eval()
+
+        # 1) verify_theosis_consistency com batch_size > 1 não deve falhar em .item()
+        verifier = TensorCommitmentVerifier(small_model)
+        batch_input = torch.randint(0, small_cfg.vocab_size, (4, 16))
+        theosis_res = verifier.verify_theosis_consistency(batch_input)
+        assert isinstance(theosis_res["theosis_active"], float)
+        assert isinstance(theosis_res["theosis_passive"], float)
+        assert isinstance(theosis_res["theosis_active_per_sample"], list)
+        assert isinstance(theosis_res["theosis_passive_per_sample"], list)
+        assert len(theosis_res["theosis_active_per_sample"]) == 4
+        assert len(theosis_res["theosis_passive_per_sample"]) == 4
+        assert theosis_res["theosis_active"] == pytest.approx(
+            sum(theosis_res["theosis_active_per_sample"]) / 4.0
+        )
+        assert theosis_res["logits_shape"] == [4, 16, small_cfg.vocab_size]
+
+        # 2) verify_model deve alinhar device e vocab_size < 100 ao modelo
+        observed_calls: list[tuple[tuple, dict]] = []
+        real_randint = torch.randint
+
+        def _spy_randint(*args, **kwargs):
+            observed_calls.append((args, dict(kwargs)))
+            return real_randint(*args, **kwargs)
+
+        monkeypatch.setattr(verify_zkagi, "create_validation_model", lambda: small_model)
+        monkeypatch.setattr(verify_zkagi.torch, "randint", _spy_randint)
+
+        expected_device = next(small_model.parameters()).device
+        results = verify_model(validation_mode=True, check_theosis=True)
+        assert results["verified"] is True
+        assert len(observed_calls) >= 2
+        for args, kwargs in observed_calls:
+            high = args[1] if len(args) >= 2 else kwargs.get("high")
+            assert high <= small_cfg.vocab_size
+            assert kwargs.get("device") == expected_device
 
 
 # ===========================================================================
@@ -372,6 +423,203 @@ class TestZkMetadata:
         assert any("Pantheon" in f for f in features)
         assert any("PLONK" in f for f in features)
         assert any("Theosis" in f for f in features)
+
+
+def test_zkagi_train_mode_preserves_nonzero_gradients_and_device_safe_hash():
+    """Garante gradientes não nulos em train(), hash seguro por dtype/stride e generate em batch."""
+    config = ZkAGIConfig(
+        dim=64,
+        hidden_dim=128,
+        num_layers=2,
+        num_heads=4,
+        num_kv_heads=2,
+        vocab_size=256,
+        max_seq_len=64,
+        pantheon_dim=12,
+        retrocausal_depth=2,
+        theosis_head=True,
+        dropout=0.0,
+    )
+    model = create_zkagi(config)
+    assert isinstance(model.layers[0].attn_dropout, torch.nn.Dropout)
+
+    model.train()
+    x = torch.randint(0, 256, (2, 8))
+    out = model(x, pantheon_active=True, retrocausal=False)
+    assert isinstance(out["plasma_seed"], int)
+    assert 0 <= out["plasma_seed"] < (2**31 - 1)
+
+    loss = out["logits"].float().pow(2).mean()
+    loss.backward()
+
+    for layer in model.layers:
+        for proj in (
+            layer.attention.q_proj,
+            layer.attention.k_proj,
+            layer.attention.v_proj,
+            layer.attention.o_proj,
+        ):
+            assert proj.weight.grad is not None
+            assert proj.weight.grad.abs().sum().item() > 0.0
+
+    # Digest seguro para bfloat16, não contíguo e com requires_grad=True
+    bf16_non_contig = torch.randn(4, 8, dtype=torch.bfloat16, requires_grad=True).transpose(0, 1)
+    assert not bf16_non_contig.is_contiguous()
+    digest = _tensor_digest_bytes(bf16_non_contig)
+    assert len(digest) == 4 * 8 * 4
+
+    bf16_model = create_zkagi(config).to(dtype=torch.bfloat16)
+    circuit_hash = bf16_model._compute_circuit_hash()
+    assert len(circuit_hash) == 64
+
+    # generate() com batch_size > 1 e theosis abaixo do limiar (sem condição morta self.training)
+    generated = model.generate(
+        x,
+        max_new_tokens=2,
+        temperature=1.0,
+        top_k=10,
+        theosis_threshold=1.1,
+    )
+    assert generated.shape == (2, 10)
+    assert not model.training
+
+
+# ===========================================================================
+# 5. CUDA SYNC GUARDS & RANK 1 REGRESSION TESTS
+# ===========================================================================
+
+
+def test_forward_forbids_implicit_cuda_sync(cuda_sync_guard):
+    """Garante que `ZkAGI.forward()` e `generate()` não executam `.item()`/`.numpy()` síncronos."""
+    model = create_validation_model()
+    x = torch.randint(0, 100, (1, 16))
+
+    # Controle negativo: o guarda deve bloquear chamadas síncronas dentro do escopo.
+    with cuda_sync_guard():
+        with pytest.raises(RuntimeError, match="Sincronização CUDA implícita proibida"):
+            _ = torch.tensor(1.0).item()
+        with pytest.raises(RuntimeError, match="Sincronização CUDA implícita proibida"):
+            _ = torch.tensor([1.0]).numpy()
+
+    model.eval()
+    with cuda_sync_guard(), torch.no_grad():
+        out_eval = model(x, pantheon_active=True, retrocausal=True)
+        generated = model.generate(x[:, :8], max_new_tokens=2, temperature=1.0)
+    assert out_eval["logits"].shape == (1, 16, 32000)
+    assert out_eval["theosis_score"] is not None
+    assert isinstance(out_eval["plasma_seed"], int)
+    assert generated.shape == (1, 10)
+
+    model.train()
+    with cuda_sync_guard():
+        out_train = model(x, pantheon_active=True, retrocausal=False)
+    assert out_train["logits"].shape == (1, 16, 32000)
+
+
+def test_train_mode_does_not_zero_attention_when_dropout_is_zero():
+    """Com dropout=0.0, `train()` não deve zerar a saída da atenção em TransformerBlock."""
+    model = create_validation_model()
+    assert model.config.dropout == 0.0
+    x = torch.randint(0, 100, (1, 12))
+
+    model.eval()
+    with torch.no_grad():
+        logits_eval = model(x, pantheon_active=True, retrocausal=False)["logits"]
+
+    model.train()
+    with torch.no_grad():
+        logits_train = model(x, pantheon_active=True, retrocausal=False)["logits"]
+
+    assert torch.allclose(logits_train, logits_eval, atol=1e-6)
+
+
+def test_circuit_hash_handles_non_contiguous_parameters():
+    """`_compute_circuit_hash()` deve aceitar parâmetros não contíguos sem falhar."""
+    model = create_validation_model()
+    with torch.no_grad():
+        t_param = model.layers[0].attention.q_proj.weight.detach().t()
+        assert not t_param.is_contiguous()
+        model.layers[0].attention.q_proj.weight = torch.nn.Parameter(t_param)
+
+    digest = model._compute_circuit_hash()
+    assert isinstance(digest, str)
+    assert len(digest) == 64
+
+
+def test_cuda_sync_guard_nesting_and_baseline_restore(monkeypatch):
+    """Valida aninhamento `forbid_cuda_sync`/`allow_cuda_sync` e restauração do baseline."""
+    from conftest import _sync_debug_arbiter, allow_cuda_sync, forbid_cuda_sync
+
+    assert not _sync_debug_arbiter._stacks
+    state = {"mode": "warn"}
+    monkeypatch.setattr(torch.cuda, "set_sync_debug_mode", lambda m: state.__setitem__("mode", m))
+    monkeypatch.setattr(torch.cuda, "get_sync_debug_mode", lambda: state["mode"])
+
+    with forbid_cuda_sync():
+        assert state["mode"] == "error"
+        with allow_cuda_sync():
+            assert state["mode"] == "default"
+            assert torch.tensor(3.0).item() == 3.0
+        assert state["mode"] == "error"
+    assert state["mode"] == "warn"
+
+
+def test_distill_device_and_determinism():
+    """Valida determinismo bit a bit do SyntheticDataset, PantheonRegularizer.to(device) e dispositivo de theosis_loss."""
+    from arkhe_zkagi_distill import PantheonRegularizer, ZkDistillationLoss
+
+    # 1. Igualdade bit a bit entre duas instâncias de SyntheticDataset(seed=42)
+    ds_a = SyntheticDataset(vocab_size=256, seq_len=32, num_samples=8, seed=42)
+    ds_b = SyntheticDataset(vocab_size=256, seq_len=32, num_samples=8, seed=42)
+    samples_a = list(ds_a)
+    samples_b = list(ds_b)
+    assert len(samples_a) == len(samples_b) == 8
+    for sample_a, sample_b in zip(samples_a, samples_b, strict=True):
+        assert torch.equal(sample_a["input_ids"], sample_b["input_ids"])
+        assert torch.equal(sample_a["labels"], sample_b["labels"])
+
+    # 2. PantheonRegularizer como nn.Module com buffer movido via .to(device)
+    target_device = torch.device("cuda" if torch.cuda.is_available() else "meta")
+    cfg = ZkAGIConfig(
+        dim=64,
+        hidden_dim=128,
+        num_layers=1,
+        num_heads=4,
+        num_kv_heads=2,
+        vocab_size=128,
+        max_seq_len=32,
+        pantheon_dim=12,
+    )
+    reg_cpu = PantheonRegularizer(cfg)
+    assert isinstance(reg_cpu, torch.nn.Module)
+    assert "pantheon_center" in dict(reg_cpu.named_buffers())
+
+    # Equivalência numérica exata da forma vetorizada (pw @ pw.T) com a soma par-a-par
+    model_cpu = create_zkagi(cfg)
+    pw = model_cpu.pantheon.weight
+    expected_center = (pw - reg_cpu.pantheon_center).pow(2).mean()
+    expected_ortho = sum(
+        (pw[i] * pw[j]).sum().pow(2) for i in range(len(pw)) for j in range(i + 1, len(pw))
+    )
+    expected_reg = reg_cpu.strength * expected_center + reg_cpu.ortho_weight * expected_ortho
+    actual_reg = reg_cpu(model_cpu)
+    assert torch.allclose(actual_reg, expected_reg, atol=1e-6)
+
+    # Movimentação para meta/cuda preserva o dispositivo do buffer e da perda
+    reg_dev = PantheonRegularizer(cfg).to(target_device)
+    assert reg_dev.pantheon_center.device == target_device
+    model_dev = create_zkagi(cfg).to(target_device)
+    reg_dev_loss = reg_dev(model_dev)
+    assert reg_dev_loss.device == target_device
+
+    # 3. theosis_loss preserva o dispositivo de student_logits quando theosis não é fornecido
+    loss_fn = ZkDistillationLoss()
+    student_logits = torch.empty(2, 4, 32, device=target_device)
+    teacher_logits = torch.empty(2, 4, 32, device=target_device)
+    labels = torch.empty(2, 4, dtype=torch.long, device=target_device)
+    losses = loss_fn(student_logits, teacher_logits, labels)
+    assert losses["theosis_loss"].device == student_logits.device
+    assert losses["loss"].device == student_logits.device
 
 
 if __name__ == "__main__":

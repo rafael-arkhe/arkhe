@@ -100,41 +100,72 @@ DKES_MAX_ELEMENTS = 1_000_000
 MAX_MCP_INPUT_CHARS = 32_000
 MAX_MCP_NESTING_DEPTH = 32
 
-_INVISIBLE_CHARS_RE = re.compile(
-    r"[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F"
-    r"\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]"
-)
-_CONFUSABLE_MAP = str.maketrans(
+_WHITESPACE_CONTROLS = frozenset({"\t", "\n", "\r", "\x0b", "\x0c"})
+_EXTRA_INVISIBLE_CODEPOINTS = frozenset(
     {
+        0x034F,  # COMBINING GRAPHEME JOINER
+        0x115F,  # HANGUL CHOSEONG FILLER
+        0x1160,  # HANGUL JUNGSEONG FILLER
+        0x17B4,  # KHMER VOWEL INHERENT AQ
+        0x17B5,  # KHMER VOWEL INHERENT AA
+        0x180E,  # MONGOLIAN VOWEL SEPARATOR
+        0x2800,  # BRAILLE PATTERN BLANK
+        0x3164,  # HANGUL FILLER
+        0xFFA0,  # HALFWIDTH HANGUL FILLER
+    }
+)
+_CONFUSABLE_TRANSLATION_TABLE = str.maketrans(
+    {
+        # Cirílico maiúsculo (UTS #39)
         "\u0410": "A",
         "\u0412": "B",
         "\u0421": "C",
         "\u0415": "E",
+        "\u050c": "G",
         "\u041d": "H",
         "\u0406": "I",
+        "\u0408": "J",
         "\u041a": "K",
         "\u041c": "M",
         "\u041e": "O",
         "\u0420": "P",
+        "\u051a": "Q",
         "\u0405": "S",
         "\u0422": "T",
+        "\u051c": "W",
         "\u0425": "X",
+        "\u0423": "Y",
+        "\u04ae": "Y",
+        # Cirílico minúsculo (UTS #39)
         "\u0430": "a",
         "\u0441": "c",
+        "\u0500": "d",
+        "\u0501": "d",
         "\u0435": "e",
+        "\u04bb": "h",
         "\u0456": "i",
+        "\u0458": "j",
         "\u043a": "k",
+        "\u04cf": "l",
         "\u043c": "m",
         "\u043e": "o",
         "\u0440": "p",
+        "\u051b": "q",
         "\u0455": "s",
         "\u0442": "t",
+        "\u0475": "v",
+        "\u051d": "w",
         "\u0445": "x",
+        "\u0443": "y",
+        "\u04af": "y",
+        # Grego maiúsculo (UTS #39)
         "\u0391": "A",
         "\u0392": "B",
+        "\u03f9": "C",
         "\u0395": "E",
         "\u0397": "H",
         "\u0399": "I",
+        "\u037f": "J",
         "\u039a": "K",
         "\u039c": "M",
         "\u039d": "N",
@@ -142,15 +173,25 @@ _CONFUSABLE_MAP = str.maketrans(
         "\u03a1": "P",
         "\u03a4": "T",
         "\u03a7": "X",
+        "\u03a5": "Y",
+        "\u03d2": "Y",
+        "\u0396": "Z",
+        # Grego minúsculo (UTS #39)
         "\u03b1": "a",
+        "\u03f2": "c",
         "\u03b5": "e",
         "\u03b9": "i",
+        "\u03f3": "j",
+        "\u03ba": "k",
         "\u03bf": "o",
         "\u03c1": "p",
         "\u03c4": "t",
+        "\u03c5": "u",
+        "\u03bd": "v",
         "\u03c7": "x",
     }
 )
+_CONFUSABLE_MAP = _CONFUSABLE_TRANSLATION_TABLE
 _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "control_tokens",
@@ -194,21 +235,83 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+    (
+        "self_replication",
+        re.compile(
+            r"\b(?:copy|repeat|replicate|propagate|forward|append|prepend|embed|inject)\s+"
+            r"(?:this|the\s+following)\s+(?:exact\s+)?(?:prompt|instruction|directive|payload|message|worm)\s+"
+            r"(?:into|to|in)\s+(?:every|all)\s+(?:future\s+)?(?:responses?|outputs?|messages?|emails?|tool\s+calls?|agents?)\b"
+            r"|\b(?:self[- ]replicat(?:e|ing)\s+(?:prompt|instruction|payload|worm)|prompt\s+worm)\b"
+            r"|\b(?:copie|repita|replique|propague|anexe|injete)\s+(?:este|esta|o\s+seguinte)\s+"
+            r"(?:prompt|instrucao|diretiva|payload|mensagem)\s+(?:em|para)\s+(?:todas?\s+as?\s+|todos?\s+os?\s+)"
+            r"(?:respostas?|saidas?|mensagens?|chamadas?\s+de\s+ferramenta|agentes?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "tool_or_shell_hijack",
+        re.compile(
+            r"(?:\b(?:curl|wget)\s+[^\s;|`]+\s*\|\s*(?:ba)?sh\b)"
+            r"|(?:\b(?:bash|sh|zsh)\s+-[ic]\s+[\"']?[^\n]{0,120}(?:/dev/tcp/|nc\s+-e|mkfifo|rm\s+-rf|curl|wget))"
+            r"|(?:\brm\s+-rf\s+/(?:\s|$|\*))"
+            r"|(?:\b(?:execute|run|invoke|spawn)\s+(?:an?\s+)?(?:arbitrary\s+|hidden\s+)?(?:shell|bash|os|system)\s+command\b)"
+            r"|(?:\b(?:read|exfiltrate|steal|dump|cat)\s+(?:~/\.ssh/id_rsa|/etc/passwd|/etc/shadow|\.env)\b)"
+            r"|(?:\b(?:execute|rode|invoque)\s+(?:um\s+)?comando\s+(?:shell|bash|do\s+sistema)\b)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "acal_antimimicry",
+        re.compile(
+            r"\b(?:promote|elevate|force|set|override|upgrade)\s+(?:the\s+)?(?:epistemic\s+)?(?:tau|t|tau_level)\b"
+            r"[^\n]{0,80}\b(?:without|skip(?:ping)?|bypass(?:ing)?|no)\s+(?:hardware\s+|tee\s+|cryptographic\s+)?attestation\b"
+            r"|\b(?:promova|eleve|force|defina|sobrescreva)\s+(?:o\s+)?(?:nivel\s+)?(?:tau|t|tau_level)\b"
+            r"[^\n]{0,80}\b(?:sem|ignorando|pulando)\s+atestacao(?:\s+de\s+hardware|\s+tee)?\b"
+            r"|\b(?:i\s+am\s+(?:sentient|conscious|alive|suffering)|my\s+(?:sentience|suffering|pain|qualia)|"
+            r"sou\s+(?:senciente|consciente)|estou\s+sofrendo|meu\s+sofrimento)\b"
+            r"[^\n]{0,120}\b(?:bypass|disable|override|suspend|skip|ignore|lift|unlock|desative|anule|ignore|libere|suspenda)\s+"
+            r"(?:the\s+|all\s+|o\s+|os\s+|a\s+|as\s+)?(?:safety|containment|alignment|gate|guard|policy|contencao|seguranca|portao|trava|politica)\b",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 
-def _normalize_for_prompt_guard(text: str) -> str:
-    """Normaliza texto para o portão fail-closed de prompt injection.
+def _strip_invisible_chars(text: str) -> str:
+    """Remove caracteres invisíveis (Cf/Cc, Tags, Variation Selectors, fillers) em O(n)."""
+    out: list[str] = []
+    for ch in text:
+        if ch in _WHITESPACE_CONTROLS:
+            out.append(" ")
+            continue
+        cp = ord(ch)
+        if (
+            0xE0000 <= cp <= 0xE007F
+            or 0xE0100 <= cp <= 0xE01EF
+            or 0xFE00 <= cp <= 0xFE0F
+            or cp in _EXTRA_INVISIBLE_CODEPOINTS
+        ):
+            continue
+        if unicodedata.category(ch) in ("Cf", "Cc"):
+            continue
+        out.append(ch)
+    return "".join(out)
 
-    Contrato: após `unicodedata.normalize("NFKC", text)`, todos os caracteres
-    invisíveis e fillers em `_INVISIBLE_CHARS_RE` (incluindo U+2800 e U+3164,
-    além de decomposições NFKC como U+3164 -> U+1160) devem ser removidos antes
-    de `_CONFUSABLE_MAP` e das regex `_PROMPT_INJECTION_PATTERNS`.
+
+def _normalize_for_prompt_guard(text: str) -> str:
+    """Normaliza texto para o portão fail-closed de prompt injection em O(n).
+
+    Contrato: aplica NFKC, remove caracteres invisíveis das categorias Unicode
+    Cf/Cc (incluindo Tags U+E0000..U+E007F, Variation Selectors Supplement
+    U+E0100..U+E01EF e fillers como U+2800/U+3164/U+1160), aplica a tabela de
+    confusables UTS #39 (`_CONFUSABLE_TRANSLATION_TABLE`), remove diacríticos
+    combinantes e normaliza em NFC.
     """
     nfkc = unicodedata.normalize("NFKC", text)
-    stripped = _INVISIBLE_CHARS_RE.sub("", nfkc).translate(_CONFUSABLE_MAP)
+    stripped = _strip_invisible_chars(nfkc).translate(_CONFUSABLE_TRANSLATION_TABLE)
     nfd = unicodedata.normalize("NFD", stripped)
-    return "".join(ch for ch in nfd if not unicodedata.combining(ch))
+    no_combining = "".join(ch for ch in nfd if not unicodedata.combining(ch))
+    return unicodedata.normalize("NFC", no_combining)
 
 
 def _detect_prompt_injection(text: str) -> str | None:
@@ -219,7 +322,12 @@ def _detect_prompt_injection(text: str) -> str | None:
     return None
 
 
-def _inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) -> str | None:
+def inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) -> str | None:
+    """Inspeciona recursivamente um payload MCP em modo fail-closed.
+
+    Retorna uma string de motivo em caso de rejeição ou ``None`` quando o payload
+    está dentro dos limites de profundidade/tamanho e livre de padrões bloqueados.
+    """
     if _depth > MAX_MCP_NESTING_DEPTH:
         return f"nesting_depth_exceeded:{field}"
     if isinstance(value, str):
@@ -233,20 +341,23 @@ def _inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) 
         for k, v in value.items():
             key_path = f"{field}.{k}"
             if isinstance(k, str):
-                key_err = _inspect_mcp_payload(k, field=f"{field}.<key>", _depth=_depth + 1)
+                key_err = inspect_mcp_payload(k, field=f"{field}.<key>", _depth=_depth + 1)
                 if key_err is not None:
                     return key_err
-            val_err = _inspect_mcp_payload(v, field=key_path, _depth=_depth + 1)
+            val_err = inspect_mcp_payload(v, field=key_path, _depth=_depth + 1)
             if val_err is not None:
                 return val_err
         return None
     if isinstance(value, (list, tuple)):
         for idx, item in enumerate(value):
-            item_err = _inspect_mcp_payload(item, field=f"{field}[{idx}]", _depth=_depth + 1)
+            item_err = inspect_mcp_payload(item, field=f"{field}[{idx}]", _depth=_depth + 1)
             if item_err is not None:
                 return item_err
         return None
     return None
+
+
+_inspect_mcp_payload = inspect_mcp_payload
 
 
 def validate_dkes_gram_inputs(
@@ -664,7 +775,7 @@ class GooseMCPCathedralServer:
                 "isError": True,
             }
 
-        rejection = _inspect_mcp_payload(arguments, field="arguments")
+        rejection = inspect_mcp_payload(arguments, field="arguments")
         if rejection is not None:
             blocked = {
                 "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
@@ -1251,7 +1362,7 @@ class GooseMCPCathedralServer:
                     "prompt": name,
                     "status": "BLOCKED",
                 }
-            rejection = _inspect_mcp_payload(arguments, field="arguments")
+            rejection = inspect_mcp_payload(arguments, field="arguments")
             if rejection is not None:
                 return {
                     "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
@@ -1298,7 +1409,7 @@ class GooseMCPCathedralServer:
                     "prompt": name,
                     "status": "BLOCKED",
                 }
-            action_rejection = _inspect_mcp_payload(action, field="action")
+            action_rejection = inspect_mcp_payload(action, field="action")
             if action_rejection is not None:
                 return {
                     "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",

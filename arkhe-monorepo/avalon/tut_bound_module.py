@@ -52,9 +52,9 @@ class TUTBound:
         -------
         TUTResult
             eps_sq_tut      : TUT bound 1/<tanh(Sigma/2)> - 1
-            eps_sq_observed : <Q>^2 / Var(Q)
+            eps_sq_observed : Var(Q) / <Q>^2 (relative variance / squared relative uncertainty)
             avg_sigma       : mean Sigma
-            bound_satisfied : observed >= bound
+            bound_satisfied : observed >= bound (fail-closed False on NaN)
             bootstrap_std   : std dev of bound under bootstrap
         """
         sigma_array = np.asarray(sigma_array, dtype=float).flatten()
@@ -72,14 +72,14 @@ class TUTBound:
         else:
             eps_sq_tut = 1.0 / avg_tanh - 1.0
 
-        # Observed precision: <Q>^2 / Var(Q)
+        # Observed relative variance (squared relative uncertainty): Var(Q) / <Q>^2
         mean_q = float(np.mean(q_array))
         var_q = float(np.var(q_array, ddof=1))
 
         if abs(mean_q) < 1e-12:
-            eps_sq_observed = np.inf
+            eps_sq_observed = np.inf if var_q > 0.0 else np.nan
         else:
-            eps_sq_observed = mean_q**2 / var_q if var_q > 0 else np.inf
+            eps_sq_observed = var_q / (mean_q**2)
 
         # Bootstrap for uncertainty quantification
         bounds = []
@@ -93,11 +93,17 @@ class TUTBound:
 
         bootstrap_std = float(np.std(bounds)) if bounds else np.nan
 
+        bound_satisfied = bool(
+            not np.isnan(eps_sq_observed)
+            and not np.isnan(eps_sq_tut)
+            and eps_sq_observed >= eps_sq_tut
+        )
+
         return TUTResult(
             eps_sq_tut=float(eps_sq_tut),
             eps_sq_observed=float(eps_sq_observed),
             avg_sigma=float(np.mean(sigma_array)),
-            bound_satisfied=eps_sq_observed >= eps_sq_tut,
+            bound_satisfied=bound_satisfied,
             bootstrap_std=bootstrap_std,
         )
 
