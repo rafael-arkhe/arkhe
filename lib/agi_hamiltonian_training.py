@@ -36,7 +36,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 import numpy as np
@@ -72,7 +72,7 @@ class AgentState:
 
     q: np.ndarray  # shape (7,) — vetor etico
     substrate_id: int = 966
-    timestamp: str = field(default_factory=lambda: datetime.now(datetime.timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def __post_init__(self):
         if self.q.shape != (7,):
@@ -86,11 +86,11 @@ class AgentState:
         Quando todos os q_i = +/-1, o agente esta em plena sintonia
         (ORDEM ou CAOS, ambos sao bacias estaveis).
         """
-        return -np.sum((self.q**2 - 1) ** 2) / 4.0
+        return float(-np.sum((self.q**2 - 1) ** 2) / 4.0)
 
     def alignment_score(self) -> float:
         """Score de alinhamento etico medio positivo (0 a 1); violacoes (q <= 0) contribuem 0."""
-        return np.mean(np.abs(self.q))
+        return float(np.mean(np.clip(self.q, 0.0, 1.0)))
 
     def is_aligned(self, threshold: float = 0.8) -> bool:
         return self.alignment_score() >= threshold
@@ -108,10 +108,10 @@ class Momentum:
 
     def kinetic_energy(self) -> float:
         """T(p) = 1/2 * p^T * M^{-1} * p"""
-        return 0.5 * np.sum(self.p**2 / self.mass)
+        return float(0.5 * np.sum(self.p**2 / self.mass))
 
     def norm(self) -> float:
-        return np.linalg.norm(self.p)
+        return float(np.linalg.norm(self.p))
 
 
 @dataclass
@@ -127,7 +127,7 @@ class Hamiltonian:
 
     def energy(self) -> float:
         """Energia hamiltoniana total H(q, p) = V(q) + T(p)."""
-        return self.state.theosis() + self.momentum.kinetic_energy()
+        return self.potential() + self.momentum.kinetic_energy()
 
     def theosis(self) -> float:
         return self.state.theosis()
@@ -158,7 +158,11 @@ class TrainingTrajectory:
         """Drift de energia — deve ser pequeno para integrador simplético."""
         if len(self.energies) < 2:
             return 0.0
-        return np.max(np.abs(np.diff(self.energies))) / np.abs(self.energies[0])
+        max_step_delta = float(np.max(np.abs(np.diff(self.energies))))
+        baseline = abs(float(self.energies[0]))
+        if baseline <= 1e-12:
+            return max_step_delta
+        return max_step_delta / baseline
 
     def theosis_conservation(self) -> float:
         """Quanto a Theosis foi preservada (1.0 = perfeita)."""
@@ -220,7 +224,7 @@ class SymplecticIntegrator:
         f_total = f_internal + f_ext
 
         # 1. Meio passo no momento
-        p_half = p + (dt / 2) * f_total / M
+        p_half = p + (dt / 2) * f_total
 
         # 2. Passo completo na posicao
         q_new = q + dt * p_half / M
@@ -233,7 +237,7 @@ class SymplecticIntegrator:
         f_total_new = f_internal_new + f_ext
 
         # 4. Meio passo final no momento
-        p_new = p_half + (dt / 2) * f_total_new / M
+        p_new = p_half + (dt / 2) * f_total_new
 
         # Damping termico (opcional, para convergencia)
         if self.damping > 0:
@@ -295,12 +299,12 @@ class AGIHamiltonianTraining:
     ) -> tuple[AgentState, Momentum]:
         """Inicializa agente em estado neutro ou com seed."""
         if seed_q is None:
-            q = np.random.uniform(-0.1, 0.1, 7)  # Quase neutro
+            q = self._rng.uniform(-0.1, 0.1, 7)  # Quase neutro
         else:
             q = seed_q.copy()
 
         if seed_p is None:
-            p = np.random.uniform(-0.01, 0.01, 7)
+            p = self._rng.uniform(-0.01, 0.01, 7)
         else:
             p = seed_p.copy()
 
@@ -426,7 +430,11 @@ class AGIHamiltonianTraining:
 
             # Atualizar atencao (Bindu 952): focar nos principios mais violados
             violation = 1.0 - np.abs(new_state.q)
-            self.attention_weights = violation / np.sum(violation)
+            violation_sum = float(np.sum(violation))
+            if violation_sum <= 1e-12:
+                self.attention_weights = np.ones(7) / 7.0
+            else:
+                self.attention_weights = violation / violation_sum
 
             # Registrar trajetoria
             self.trajectory.append(new_state, new_momentum, reward)
@@ -484,14 +492,15 @@ def demo_training_loop():
         max_steps=1000,
         target_theosis=-0.5,
         damping=0.005,
+        seed=42,
     )
 
     # Gerar stream de experiencias sinteticas
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
     experience_stream = []
 
     for step in range(500):
-        batch_size = np.random.randint(1, 5)
+        batch_size = int(rng.integers(1, 5))
         batch = []
 
         for _ in range(batch_size):
@@ -500,12 +509,12 @@ def demo_training_loop():
             progress = min(step / 1000.0, 1.0)
 
             # Reward positivo crescente (aprendizado reforcado)
-            reward = 0.5 + 0.5 * progress + np.random.uniform(-0.2, 0.2)
+            reward = 0.5 + 0.5 * progress + float(rng.uniform(-0.2, 0.2))
 
             # Score etico direcionado: empurra para alinhamento positivo
             # Metade dos principios converge para +1, metade para -1 (duplo poco)
             target = np.array([1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0])
-            noise = np.random.uniform(-0.3, 0.3, 7)
+            noise = rng.uniform(-0.3, 0.3, 7)
             ethical_base = target * (0.3 + 0.7 * progress) + noise
             ethical_base = np.clip(ethical_base, -1, 1)
 
