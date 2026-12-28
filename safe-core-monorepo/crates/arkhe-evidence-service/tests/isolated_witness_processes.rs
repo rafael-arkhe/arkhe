@@ -588,3 +588,103 @@ fn witness_node_binary_rejects_permissive_mtls_key_and_oversized_inputs() {
         "esperada rejeição por limite máximo em PinnedEnclaveTrust, obtido: {stderr}"
     );
 }
+
+#[test]
+fn arkhe_witness_ready_file_uses_atomic_synced_publish() {
+    use std::time::{Duration, Instant};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let bin = env!("CARGO_BIN_EXE_arkhe-witness");
+
+    let key_file = tmp.path().join("witness.ed25519.key");
+    let seed = non_trivial_seed(93);
+    write_file_with_mode(&key_file, &seed, 0o600);
+
+    let token_file = tmp.path().join("witness.token");
+    write_file_with_mode(
+        &token_file,
+        b"arkhe-isolated-witness-bearer-token-93",
+        0o600,
+    );
+
+    let socket_path = tmp.path().join("witness.sock");
+    let state_path = tmp.path().join("witness.state.json");
+    let ready_path = tmp.path().join("witness.ready.json");
+
+    // Pré-cria um diretório colidente em `{ready_path}.tmp` para provar que a publicação
+    // utiliza arquivo temporário único (e falha caso volte ao sufixo fixo `.tmp`).
+    let colliding_fixed_tmp = PathBuf::from(format!("{}.tmp", ready_path.display()));
+    std::fs::create_dir(&colliding_fixed_tmp).expect("criar diretório colidente .tmp");
+
+    let mut child = Command::new(bin)
+        .env_clear()
+        .env("ARKHE_WITNESS_ID", "witness-atomic-ready-test")
+        .env("ARKHE_WITNESS_KEY_FILE", &key_file)
+        .env("ARKHE_WITNESS_AUTH_TOKEN_FILE", &token_file)
+        .env("ARKHE_WITNESS_SOCKET_PATH", &socket_path)
+        .env("ARKHE_WITNESS_STATE_PATH", &state_path)
+        .env("ARKHE_WITNESS_READY_FILE", &ready_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("iniciar binário arkhe-witness");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready_path.exists() {
+        if let Some(status) = child.try_wait().expect("consultar status do processo") {
+            let output = child.wait_with_output().expect("ler saída do processo");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            panic!(
+                "arkhe-witness encerrou prematuramente ({status}) antes de publicar ready_file: {stderr}"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timeout aguardando publicação atômica de {}",
+            ready_path.display()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    let raw_ready = std::fs::read(&ready_path).expect("ler ready_file publicado");
+    let ready_json: serde_json::Value =
+        serde_json::from_slice(&raw_ready).expect("ready_file deve conter JSON válido");
+    assert_eq!(
+        ready_json.get("witness_id").and_then(|v| v.as_str()),
+        Some("witness-atomic-ready-test")
+    );
+    assert_eq!(
+        ready_json.get("socket_path").and_then(|v| v.as_str()),
+        Some(socket_path.to_string_lossy().as_ref())
+    );
+    assert!(
+        ready_json
+            .get("public_key_hex")
+            .and_then(|v| v.as_str())
+            .is_some_and(|hex_pk| hex_pk.len() == 64),
+        "ready_file deve conter public_key_hex Ed25519 válida: {ready_json}"
+    );
+
+    let pid = child.id();
+    let _ = child.kill();
+    let _ = child.wait();
+
+    // Nenhum arquivo temporário específico do PID deve restar após o rename atômico.
+    let pid_tmp = PathBuf::from(format!("{}.tmp.{pid}", ready_path.display()));
+    assert!(
+        !pid_tmp.exists(),
+        "arquivo temporário órfão encontrado após rename atômico: {}",
+        pid_tmp.display()
+    );
+
+    // Guarda de durabilidade: confirma uso explícito de sync_all() e sync_parent_dir em arkhe-witness.rs.
+    let witness_src = include_str!("../src/bin/arkhe-witness.rs");
+    assert!(
+        witness_src.contains("sync_all()"),
+        "arkhe-witness.rs deve chamar sync_all() antes do rename atômico do ready_file"
+    );
+    assert!(
+        witness_src.contains("sync_parent_dir"),
+        "arkhe-witness.rs deve chamar sync_parent_dir após o rename atômico do ready_file"
+    );
+}

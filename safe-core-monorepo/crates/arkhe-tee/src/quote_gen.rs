@@ -94,7 +94,8 @@ pub fn read_tsm_outblob(outblob_path: &Path) -> TeeResult<Vec<u8>> {
     })?;
 
     let mut quote = Vec::new();
-    file.take((MAX_TDX_QUOTE_BYTES as u64) + 1)
+    let limit = (MAX_TDX_QUOTE_BYTES as u64).saturating_add(1);
+    file.take(limit)
         .read_to_end(&mut quote)
         .map_err(|e| TeeError::QuoteGenerationFailed {
             backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
