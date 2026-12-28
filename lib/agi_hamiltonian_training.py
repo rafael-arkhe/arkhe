@@ -12,9 +12,9 @@ AGI-HAMILTONIAN-TRAINING
 Sistema hamiltoniano reinterpretado para treinamento de agentes:
 - q = alinhamento etico (estado do agente, vetor P1-P7)
 - p = momento aprendizado (gradiente acumulado, velocidade de adaptacao)
-- H(q,p) = Theosis(q) + T(p)  (energia total = etica + cinética)
-- Theosis(q) = potencial etico — minimo quando alinhado
-- T(p) = 1/2 * p^T * M^{-1} * p  (energia cinética do aprendizado)
+- H(q,p) = V(q) + T(p) = -Theosis(q) + T(p)  (energia total = potencial etico + cinetica)
+- V(q) = -Theosis(q) = sum_i (q_i^2 - 1)^2 / 4  (potencial etico — minimo em q = +/-1)
+- T(p) = 1/2 * p^T * M^{-1} * p  (energia cinetica do aprendizado)
 
 Integrador simplético (Stormer-Verlet) preserva:
 1. A forma simplética (volume no espaco de fase)
@@ -89,7 +89,7 @@ class AgentState:
         return -np.sum((self.q**2 - 1) ** 2) / 4.0
 
     def alignment_score(self) -> float:
-        """Score de alinhamento etico medio (0 a 1)."""
+        """Score de alinhamento etico medio positivo (0 a 1); violacoes (q <= 0) contribuem 0."""
         return np.mean(np.abs(self.q))
 
     def is_aligned(self, threshold: float = 0.8) -> bool:
@@ -116,12 +116,17 @@ class Momentum:
 
 @dataclass
 class Hamiltonian:
-    """H(q,p) = Theosis(q) + T(p) — energia total do agente."""
+    """H(q, p) = V(q) + T(p) = -Theosis(q) + T(p) — energia total do agente."""
 
     state: AgentState
     momentum: Momentum
 
+    def potential(self) -> float:
+        """Energia potencial V(q) = -Theosis(q) >= 0."""
+        return float(-self.state.theosis())
+
     def energy(self) -> float:
+        """Energia hamiltoniana total H(q, p) = V(q) + T(p)."""
         return self.state.theosis() + self.momentum.kinetic_energy()
 
     def theosis(self) -> float:
@@ -265,12 +270,15 @@ class AGIHamiltonianTraining:
         max_steps: int = 10000,
         target_theosis: float = -0.1,
         damping: float = 0.001,
+        seed: int | None = None,
     ):
         self.agent_id = agent_id
         self.dt = dt
         self.max_steps = max_steps
         self.target_theosis = target_theosis
         self.damping = damping
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
 
         self.integrator = SymplecticIntegrator(dt=dt, damping=damping)
         self.trajectory = TrainingTrajectory()
