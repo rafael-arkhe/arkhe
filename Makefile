@@ -28,7 +28,7 @@ YAML_PYTHON := $(shell if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then echo 
 
 .PHONY: validate compile test package verify install pipeline-local \
 	test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
-	guardrail-scripts-tests \
+	guardrail-scripts-tests validate-usf-p7 \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
 
@@ -63,6 +63,11 @@ preflight:
 
 bootstrap:
 	python3 tools/scripts/dev_bootstrap.py
+
+# Validação fail-closed do contrato e paridade do USF P7 · Unified Studio (?mode=usf-studio).
+validate-usf-p7:
+	$(PYTHON) scripts/verify_spec_lock.py --usf-p7-contract governance/usf-p7-contract.v1.json
+	$(PYTHON) -m pytest tests/test_usf_p7_contract.py -v --tb=short
 
 # Execução local-first do coletor DORA (lê GITHUB_TOKEN com fallback para GH_TOKEN).
 dora-report:
