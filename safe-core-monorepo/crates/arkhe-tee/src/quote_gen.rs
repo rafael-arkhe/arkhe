@@ -13,6 +13,8 @@
 //! a typed [`TeeError::QuoteGenerationUnsupported`] or
 //! [`TeeError::QuoteGenerationFailed`] error.
 
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -86,10 +88,29 @@ static TSM_ENTRY_COUNTER: AtomicU64 = AtomicU64::new(1);
 /// Lê o arquivo `outblob` de um relatório TSM configfs respeitando o teto
 /// [`MAX_TDX_QUOTE_BYTES`].
 pub fn read_tsm_outblob(outblob_path: &Path) -> TeeResult<Vec<u8>> {
-    let quote = std::fs::read(outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
+    let file = File::open(outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
         backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
         reason: format!("read {}: {e}", outblob_path.display()),
     })?;
+
+    let mut quote = Vec::new();
+    let limit = (MAX_TDX_QUOTE_BYTES as u64).saturating_add(1);
+    file.take(limit)
+        .read_to_end(&mut quote)
+        .map_err(|e| TeeError::QuoteGenerationFailed {
+            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+            reason: format!("read {}: {e}", outblob_path.display()),
+        })?;
+
+    if quote.len() > MAX_TDX_QUOTE_BYTES {
+        return Err(TeeError::QuoteGenerationFailed {
+            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+            reason: format!(
+                "{} exceeded MAX_TDX_QUOTE_BYTES ({MAX_TDX_QUOTE_BYTES} bytes)",
+                outblob_path.display()
+            ),
+        });
+    }
 
     if quote.is_empty() {
         return Err(TeeError::QuoteGenerationFailed {
