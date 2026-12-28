@@ -39,6 +39,9 @@ interface IFutarchyStrategy {
 /// Instantaneous YES price = reserveNo / (reserveYes + reserveNo).
 contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
     bytes32 public constant MARKET_MAKER_ROLE = keccak256("MARKET_MAKER_ROLE");
+    uint256 public constant MIN_YES_THRESHOLD = 0.5e18;
+    uint256 public constant DEFAULT_YES_THRESHOLD = 0.52e18;
+    uint256 public constant DEFAULT_MIN_VOLUME_BPS = 1_000; // 10% da liquidez inicial
 
     struct Market {
         uint256 reserveYes; // AMM reserve (also = YES tokens held by the pool)
@@ -52,6 +55,9 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         uint256 totalYesShares;
         uint256 totalNoShares;
         uint256 outstandingWinningShares;
+        uint256 totalVolume;
+        uint256 minVolume;
+        uint256 yesThreshold;
         bool exists;
         bool resolved;
         bool outcomeYes;
@@ -67,11 +73,27 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         _grantRole(MARKET_MAKER_ROLE, msg.sender);
     }
 
-    /// @notice Create a market seeded with real ETH liquidity (keeps it solvent).
+    /// @notice Cria um mercado com liquidez real em ETH usando a política padrão anti-captura.
     function createMarket(bytes32 id, uint256 duration) external payable onlyRole(MARKET_MAKER_ROLE) {
+        uint256 defaultMinVolume = Math.ceilDiv(msg.value * DEFAULT_MIN_VOLUME_BPS, 10_000);
+        _createMarket(id, duration, defaultMinVolume, DEFAULT_YES_THRESHOLD);
+    }
+
+    /// @notice Cria um mercado com liquidez real em ETH e política explícita de volume mínimo e limiar TWAP.
+    function createMarket(bytes32 id, uint256 duration, uint256 minVolume, uint256 yesThreshold)
+        external
+        payable
+        onlyRole(MARKET_MAKER_ROLE)
+    {
+        _createMarket(id, duration, minVolume, yesThreshold);
+    }
+
+    function _createMarket(bytes32 id, uint256 duration, uint256 minVolume, uint256 yesThreshold) internal {
         require(!markets[id].exists, "exists");
         require(msg.value > 0, "need liquidity");
         require(duration > 0, "duration");
+        require(minVolume > 0, "minVolume");
+        require(yesThreshold >= MIN_YES_THRESHOLD && yesThreshold <= 1e18, "threshold");
         Market storage m = markets[id];
         m.exists = true;
         m.reserveYes = msg.value;
@@ -81,6 +103,8 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         m.createdAt = block.timestamp;
         m.resolutionTime = block.timestamp + duration;
         m.lastPriceTimestamp = block.timestamp;
+        m.minVolume = minVolume;
+        m.yesThreshold = yesThreshold;
         marketIds.push(id);
         emit MarketCreated(id, msg.value, m.resolutionTime);
     }
@@ -117,6 +141,7 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         m.reserveYes += ethIn; // mint complete set into the pool
         m.reserveNo += ethIn;
         m.collateral += ethIn;
+        m.totalVolume += ethIn;
 
         uint256 sharesOut;
         if (yes) {
@@ -137,12 +162,13 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         emit Bought(id, msg.sender, yes, ethIn, sharesOut);
     }
 
-    function resolve(bytes32 id) external onlyRole(MARKET_MAKER_ROLE) {
+    /// @notice Resolve o mercado de forma permissionless após `resolutionTime`, em modo fail-closed para `NO`.
+    function resolve(bytes32 id) external {
         Market storage m = markets[id];
         require(m.exists && !m.resolved, "bad state");
         require(block.timestamp >= m.resolutionTime, "too early");
         _updateTwap(m);
-        bool outcomeYes = twapYesPrice(id) > 0.5e18;
+        bool outcomeYes = m.totalVolume >= m.minVolume && twapYesPrice(id) >= m.yesThreshold;
         m.resolved = true;
         m.outcomeYes = outcomeYes;
         m.outstandingWinningShares = outcomeYes ? m.totalYesShares : m.totalNoShares;
@@ -230,6 +256,17 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
 
     function collateralOf(bytes32 id) external view returns (uint256) {
         return markets[id].collateral;
+    }
+
+    /// @notice Política econômica ativa do mercado (volume acumulado, mínimo exigido e limiar TWAP).
+    function marketPolicy(bytes32 id)
+        external
+        view
+        returns (uint256 totalVolume, uint256 minVolume, uint256 yesThreshold)
+    {
+        Market storage m = markets[id];
+        require(m.exists, "no market");
+        return (m.totalVolume, m.minVolume, m.yesThreshold);
     }
 
     /// @notice Resolved state + verdict, for a governor to act on.
