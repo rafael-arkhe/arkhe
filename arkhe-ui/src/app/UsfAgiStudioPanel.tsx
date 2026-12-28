@@ -42,6 +42,7 @@ export interface UsfAgiStudioPanelProps {
   readonly agiSnapshotOverride?: unknown;
   readonly agiNowUtcOverride?: string;
   readonly agiBusyModalOverride?: UsfAgiModalId | null;
+  readonly isOnline?: boolean;
 }
 
 export interface AgiModalProps {
@@ -135,7 +136,9 @@ export function UsfAgiStudioPanel({
   agiSnapshotOverride,
   agiNowUtcOverride,
   agiBusyModalOverride,
+  isOnline = true,
 }: UsfAgiStudioPanelProps) {
+  void isOnline;
   const { announce } = useLiveAnnouncer();
 
   const [searchQuery, setSearchQuery] = useState('');

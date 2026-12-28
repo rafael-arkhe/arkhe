@@ -4023,6 +4023,7 @@ export type UsfConnectivityEvaluatedStatus =
   | 'HOLD'
   | 'EXPIRED'
   | 'INVALID'
+  | 'MISSING'
   | 'UNAVAILABLE';
 
 export type UsfConnectivityTauStatus = UsfConnectivityEvaluatedStatus;
@@ -4038,7 +4039,7 @@ export interface UsfConnectivityTauState {
  * Resolve o estado epistêmico τ de conectividade do USF P7 Studio em O(1) tempo e espaço.
  * Regra estritamente fail-closed:
  * - Se `!isOnline && evaluatedStatus === 'VERIFIED'`, degrada para `{ status: 'HOLD', reasonCode: 'CONEXAO_OFFLINE_DADOS_EM_CACHE' }`.
- * - Preserva `EXPIRED`, `INVALID`, `UNAVAILABLE`, `FAIL_CLOSED_*` e `HOLD` sem nunca promover para `VERIFIED`.
+ * - Preserva `EXPIRED`, `INVALID`, `MISSING`, `UNAVAILABLE`, `FAIL_CLOSED_*` e `HOLD` sem nunca promover para `VERIFIED`.
  */
 export function resolveUsfConnectivityTauState(
   isOnline: boolean,
@@ -4064,6 +4065,7 @@ export function resolveUsfConnectivityTauState(
     case 'HOLD':
     case 'EXPIRED':
     case 'INVALID':
+    case 'MISSING':
     case 'UNAVAILABLE':
     case 'FAIL_CLOSED_MISSING':
     case 'FAIL_CLOSED_EXPIRED':
