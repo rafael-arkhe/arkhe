@@ -2076,6 +2076,253 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 )
                 self.assertEqual(rc_bad, 1, f"--workflow={bad_wf!r} must fail closed")
 
+    def test_min_supported_ptbr_hub_sha_fails_closed_regardless_of_max_lag(self) -> None:
+        old_pre_f01_sha = "8608b97a3af861b3eca06b2a4e2f19549a4379b4"
+        expected_min_ptbr_sha = "b9f17f335f12925a1f396d54a32eeeddec3f2778"
+
+        canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(
+            canonical.get("min_supported_ptbr_hub_sha"),
+            expected_min_ptbr_sha,
+        )
+
+        # Direct audit rejects pre-F0.1 pin 8608b97a when min_supported_ptbr_hub_sha is b9f17f33.
+        direct_findings = drift.audit_ptbr_min_supported_sha(
+            {"rafael-arkhe/arkhe-chain": old_pre_f01_sha},
+            expected_min_ptbr_sha,
+        )
+        self.assertEqual([f.category for f in direct_findings], ["ptbr-below-min-sha"])
+        self.assertIn(old_pre_f01_sha, direct_findings[0].message)
+        self.assertIn(expected_min_ptbr_sha, direct_findings[0].message)
+        self.assertEqual(
+            drift.audit_ptbr_min_supported_sha(
+                {"rafael-arkhe/arkhe-chain": expected_min_ptbr_sha},
+                expected_min_ptbr_sha,
+            ),
+            [],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(hub / ".github" / "workflows" / "reusable-ptbr-guard.yml", "name: ptbr v1\n")
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "ptbr v1")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# v2 F0.1\n")
+            _git(hub, "add", "tools/scripts/ptbr_guard.py")
+            _git(hub, "commit", "-m", "ptbr v2 F0.1")
+            min_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 50,
+                        "min_supported_ptbr_hub_sha": min_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/ptbr-governance.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                                ),
+                                "ref_input": "glossary_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-ptbr-guard.yml",
+                                    "tools/scripts/ptbr_guard.py",
+                                ],
+                            }
+                        ],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            sat_ptbr = ws / "repo-sat" / ".github" / "workflows" / "ptbr-governance.yml"
+            _write(sat_ptbr, _ptbr_workflow_text(older_sha, glossary_ref=older_sha))
+
+            # 1) Read-only audit fails closed with ptbr-below-min-sha even with --max-lag-commits 50.
+            report_out = ws / "report-min-ptbr-sha.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["min_supported_ptbr_hub_sha"], min_sha)
+            self.assertEqual(report["ptbr_pins_by_repo"], {"rafael-arkhe/repo-sat": older_sha})
+            self.assertEqual(
+                [f["category"] for f in report["findings"]],
+                ["ptbr-below-min-sha"],
+            )
+
+            # 2) --sync-local promotes below-min pin even when --max-lag-commits 50.
+            report_sync = ws / "report-sync-ptbr.json"
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/ptbr-governance.yml",
+                    "--report-out",
+                    str(report_sync),
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            sync_data = json.loads(report_sync.read_text(encoding="utf-8"))
+            self.assertEqual(sync_data["violation_count"], 0)
+            self.assertEqual(sync_data["ptbr_pins_by_repo"], {"rafael-arkhe/repo-sat": min_sha})
+            self.assertIn(min_sha, sat_ptbr.read_text(encoding="utf-8"))
+
+            # 3) --sync-local refuses to downgrade ptbr-governance.yml below min_supported_ptbr_hub_sha.
+            report_downgrade = ws / "report-downgrade-ptbr.json"
+            rc_downgrade = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--hub-sha",
+                    older_sha,
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/ptbr-governance.yml",
+                    "--report-out",
+                    str(report_downgrade),
+                ]
+            )
+            self.assertEqual(rc_downgrade, 1)
+            downgrade_data = json.loads(report_downgrade.read_text(encoding="utf-8"))
+            self.assertEqual(downgrade_data["synced_files"], [])
+            self.assertIn(min_sha, sat_ptbr.read_text(encoding="utf-8"))
+            self.assertNotIn(older_sha, sat_ptbr.read_text(encoding="utf-8"))
+
+            # 4) Invalid min_supported_ptbr_hub_sha in manifest fails closed.
+            bad_manifest = hub / "tools" / "scripts" / "bad-ptbr-manifest.json"
+            bad_manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "min_supported_ptbr_hub_sha": "main",
+                        "workflows": [],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc_bad_min = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(bad_manifest),
+                    "--source",
+                    "local",
+                ]
+            )
+            self.assertEqual(rc_bad_min, 1)
+
+            # 5) Real pre-F0.1 pin 8608b97a is rejected against b9f17f33 via CLI even with max_lag=50.
+            no_git_hub = ws / "arkhe-nogit"
+            no_git_hub.mkdir(parents=True, exist_ok=True)
+            real_manifest = no_git_hub / "guardrail-hub-manifest.json"
+            real_manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 50,
+                        "min_supported_ptbr_hub_sha": expected_min_ptbr_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/ptbr-governance.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                                ),
+                                "ref_input": "glossary_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-ptbr-guard.yml",
+                                    "tools/scripts/ptbr_guard.py",
+                                ],
+                            }
+                        ],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            _write(sat_ptbr, _ptbr_workflow_text(old_pre_f01_sha, glossary_ref=old_pre_f01_sha))
+            report_real = ws / "report-real-ptbr-min.json"
+            rc_real = drift.main(
+                [
+                    "--repo-root",
+                    str(no_git_hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(real_manifest),
+                    "--source",
+                    "local",
+                    "--hub-sha",
+                    expected_min_ptbr_sha,
+                    "--max-lag-commits",
+                    "50",
+                    "--report-out",
+                    str(report_real),
+                ]
+            )
+            self.assertEqual(rc_real, 1)
+            real_data = json.loads(report_real.read_text(encoding="utf-8"))
+            self.assertEqual(real_data["min_supported_ptbr_hub_sha"], expected_min_ptbr_sha)
+            self.assertEqual(
+                real_data["ptbr_pins_by_repo"],
+                {"rafael-arkhe/repo-sat": old_pre_f01_sha},
+            )
+            self.assertIn("ptbr-below-min-sha", [f["category"] for f in real_data["findings"]])
+
 
 if __name__ == "__main__":
     unittest.main()
