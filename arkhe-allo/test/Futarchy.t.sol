@@ -86,13 +86,20 @@ contract FutarchyTest {
         _req(address(fut).balance >= 0, "insolvent");
     }
 
-    /// Last-second 1-wei buy cannot meaningfully move the market (the 1:1 exploit).
+    /// Compras dust abaixo de `minTradeAmount` revertem; a menor compra válida move pouco o preço.
     function testDustBuyBarelyMovesPrice() public {
         uint256 p0 = fut.yesPrice(M);
-        _buy(address(0x9), true, 1);
+        vm.deal(address(0x9), 1);
+        vm.prank(address(0x9));
+        vm.expectRevert(bytes("below min trade"));
+        fut.buy{value: 1}(M, true, 1, 0, block.timestamp + 1 hours);
+        _req(fut.yesPrice(M) == p0, "reverted dust buy altered price");
+
+        uint256 minAmt = fut.minTradeAmount();
+        _buy(address(0x9), true, minAmt);
         uint256 p1 = fut.yesPrice(M);
-        // moved by less than 1e-6 of full scale
-        _req(p1 - p0 < 1e12, "dust buy moved price too much");
+        // moved by less than 1e-4 of full scale on a 100 ETH pool
+        _req(p1 - p0 < 1e14, "min trade buy moved price too much");
     }
 
     /// LP SURPLUS: LP recovers seed + AMM surplus after resolution without breaking winner redemptions.
@@ -134,14 +141,15 @@ contract FutarchyTest {
         (uint256 ry0, uint256 rn0) = fut.reserves(M);
         uint256 k0 = ry0 * rn0;
 
-        // 1-wei buy erodes k under floor division, must preserve reserveYes * reserveNo >= k0 under ceilDiv.
-        _buy(address(0x11), true, 1);
+        // Compras ímpares acima de minTradeAmount preservam reserveYes * reserveNo >= k0 sob ceilDiv.
+        uint256 minAmt = fut.minTradeAmount();
+        _buy(address(0x11), true, minAmt + 1);
         (uint256 ry1, uint256 rn1) = fut.reserves(M);
-        _req(ry1 * rn1 >= k0, "k eroded on 1-wei YES buy");
+        _req(ry1 * rn1 >= k0, "k eroded on odd YES buy");
 
-        _buy(address(0x12), false, 3);
+        _buy(address(0x12), false, minAmt + 3);
         (uint256 ry2, uint256 rn2) = fut.reserves(M);
-        _req(ry2 * rn2 >= k0, "k eroded on 3-wei NO buy");
+        _req(ry2 * rn2 >= k0, "k eroded on odd NO buy");
 
         _buy(address(0x13), true, 17 ether + 7);
         (uint256 ry3, uint256 rn3) = fut.reserves(M);
@@ -201,34 +209,47 @@ contract FutarchyTest {
         _req(resolvedNo && !outcomeNo, "TWAP < 0.5 must resolve to NO");
     }
 
-    /// RESOLUÇÃO PERMISSIONLESS: qualquer endereço pode resolver após `resolutionTime`, evitando censura do MM.
-    function testAnyoneCanResolveAfterDeadline() public {
-        address trader = address(0x2001);
-        address outsider = address(0x2002);
+    /// RESOLUÇÃO PERMISSIONLESS APÓS JANELA DE GRAÇA: sem MARKET_MAKER_ROLE reverte antes do fim da janela
+    /// e resolve livremente após `resolutionTime + RESOLVE_GRACE_PERIOD`, desbloqueando o `redeem` dos traders.
+    function testPermissionlessResolveAfterGracePeriod() public {
+        address trader = address(0xB0B);
+        address outsider = address(0xDEAD);
+        uint256 yShares = _buy(trader, true, 10 ether);
 
-        uint256 yShares = _buy(trader, true, 15 ether);
-
-        // Antes do prazo, endereço externo ainda é bloqueado por `too early`.
+        // Antes de resolutionTime: reverte com "too early".
         vm.prank(outsider);
         vm.expectRevert(bytes("too early"));
         fut.resolve(M);
 
-        // Após `resolutionTime`, qualquer endereço sem MARKET_MAKER_ROLE resolve com sucesso.
+        // Em resolutionTime (dentro da janela de graça): endereço sem MARKET_MAKER_ROLE reverte.
         vm.warp(block.timestamp + 1 days);
+        vm.prank(outsider);
+        vm.expectRevert(bytes("grace period"));
+        fut.resolve(M);
+
+        // 1 segundo antes do fim da janela de graça: ainda reverte.
+        uint256 grace = fut.RESOLVE_GRACE_PERIOD();
+        vm.warp(block.timestamp + grace - 1);
+        vm.prank(outsider);
+        vm.expectRevert(bytes("grace period"));
+        fut.resolve(M);
+
+        // Exatamente em resolutionTime + RESOLVE_GRACE_PERIOD: qualquer endereço pode resolver.
+        vm.warp(block.timestamp + 1);
         vm.prank(outsider);
         fut.resolve(M);
 
         (bool resolved, bool outcomeYes) = fut.outcome(M);
-        _req(resolved && outcomeYes, "outsider resolution should settle YES");
+        _req(resolved && outcomeYes, "permissionless resolve must settle YES");
 
-        // Trader consegue resgatar 1:1 sem depender do market maker.
+        // Trader consegue resgatar colateral 1:1 sem depender do MARKET_MAKER_ROLE.
         vm.prank(trader);
         fut.redeem(M);
-        _req(trader.balance == yShares, "winner redemption failed after permissionless resolve");
+        _req(trader.balance == yShares, "trader payout mismatch after permissionless resolve");
     }
 
     /// SALVAGUARDAS ANTI-CAPTURA E RED-TEAMING:
-    ///   - Mercado ilíquido (1 wei em YES) resolve fail-closed para NO e pune o spammer.
+    ///   - Compra mínima válida (`minTradeAmount`) em YES ainda resolve fail-closed para NO (abaixo de `minVolume` e `yesThreshold`).
     ///   - Wash trading simétrico (YES + NO para atingir minVolume) mantém TWAP < yesThreshold -> NO.
     ///   - Custo mínimo em ETH para sustentar twapYesPrice >= yesThreshold contra liquidez inicial `seed`:
     ///       p(x) = (seed + x)^2 / (seed^2 + (seed + x)^2) >= p*
@@ -238,13 +259,14 @@ contract FutarchyTest {
     ///     Assim, 10.5 ether (< x_min) resolve NO, enquanto 10.56 ether (>= x_min) mantidos por toda a
     ///     janela TWAP sustentam twapYesPrice >= 0.55e18 (expondo >= 10.56 ETH a arbitragem em NO).
     function testLowVolumeAndWashTradingResolveFailClosedNo() public {
-        // 1) Compra residual de 1 wei em YES: volume < minVolume e TWAP < yesThreshold -> NO.
+        // 1) Compra mínima válida (`minTradeAmount`) em YES: volume < minVolume e TWAP < yesThreshold -> NO.
         address spammer = address(0x3001);
         address lp = address(0x3002);
-        _buy(spammer, true, 1);
+        uint256 minAmt = fut.minTradeAmount();
+        _buy(spammer, true, minAmt);
 
         (uint256 vol1, uint256 minVol1, uint256 thresh1) = fut.marketPolicy(M);
-        _req(vol1 == 1, "totalVolume should track 1 wei");
+        _req(vol1 == minAmt, "totalVolume should track minTradeAmount");
         _req(minVol1 == 10 ether, "default minVolume should be 10% of 100 ETH seed");
         _req(thresh1 == 0.52e18, "default yesThreshold should be 0.52e18");
 
@@ -253,14 +275,14 @@ contract FutarchyTest {
         fut.resolve(M);
 
         (bool resolved1, bool outcomeYes1) = fut.outcome(M);
-        _req(resolved1 && !outcomeYes1, "1-wei YES buy must resolve fail-closed to NO");
+        _req(resolved1 && !outcomeYes1, "low-volume YES buy must resolve fail-closed to NO");
 
-        // Spammer perde a aposta de 1 wei; LP recupera seed + 1 wei.
+        // Spammer perde a aposta; LP recupera seed + minAmt.
         vm.prank(spammer);
         vm.expectRevert(bytes("nothing"));
         fut.redeem(M);
         fut.withdrawLpSurplus(M, lp);
-        _req(lp.balance == 100 ether + 1, "LP should recover seed plus spammer dust");
+        _req(lp.balance == 100 ether + minAmt, "LP should recover seed plus spammer stake");
 
         // 2) Wash trading simétrico (6 ETH YES + 6 ETH NO = 12 ETH >= 10 ETH minVolume):
         //    atinge minVolume, mas TWAP fica abaixo de yesThreshold (0.55e18) -> NO.

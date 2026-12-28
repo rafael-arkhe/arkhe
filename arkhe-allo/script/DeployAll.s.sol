@@ -67,7 +67,7 @@ contract DeployAll {
 
         // Cookie Jar
         jarPool = new AlloPool(deployer);
-        cookieJar = new CookieJar(address(jarPool), 10 ether, 1 days);
+        cookieJar = new CookieJar(address(jarPool), 10 ether, 1 days, 1 days, 50 ether, 7 days);
         jarPool.setStrategy(address(cookieJar));
 
         // Futarchy market + governor (governor is the pool's strategy)

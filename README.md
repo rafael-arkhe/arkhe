@@ -143,6 +143,12 @@ npm install
 npm run dev:app
 ```
 
+Para abrir diretamente o modo **USF P7 · Unified Studio** (9 visões normativas, 25 laboratórios A–F, hierarquia `/usf/`, artefatos WORM, revisão XCF e protocolo `USF-RPC/1`), acesse `/?mode=usf-studio` na interface web ou selecione a aba **USF P7 Studio** no aplicativo desktop. O modo preserva estritamente os portões normativos *fail-closed* (`Freeze Gate: NOT_AUTHORIZED`, `Sem autoridade de segurança` e mediação de política `USF-FND-003`), com contrato canônico em [`governance/usf-p7-contract.v1.json`](governance/usf-p7-contract.v1.json) validável via:
+
+```bash
+make validate-usf-p7
+```
+
 Mais detalhes sobre Storybook, build desktop Tauri v2 e fallback pré-compilado estão em [`arkhe-ui/README.md`](arkhe-ui/README.md#32-pré-requisito-wasm-arkhe-verify-wasm).
 
 ### Alternativa sem configuração manual (Devcontainer)

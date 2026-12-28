@@ -1834,6 +1834,51 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertIn(expected_err, proc.stderr)
                     mr_path.write_text(original_mr, encoding="utf-8")
 
+    def test_model_registry_solidity_expressivity_bound_parity(self) -> None:
+        """Verifica que `ModelRegistry.sol` exige `ModelExpressivityBound` (arkhe-chain#3219) e falha fail-closed se ausente."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
+            mr_sol_path = chain_dir / "contracts" / "agievm" / "src" / "ModelRegistry.sol"
+            original_mr_sol = (
+                "// SPDX-License-Identifier: Apache-2.0\n"
+                "pragma solidity 0.8.28;\n"
+                "contract ModelRegistry {\n"
+                "    error InvalidArchExpressivityDigest();\n"
+                "    event ModelExpressivityBound(bytes32 indexed modelId, uint8 expressivityClass, bytes32 archExpressivityDigest);\n"
+                "    mapping(bytes32 => bytes32) private _digests;\n"
+                "    function modelArchExpressivityDigest(bytes32 modelId) external view returns (bytes32) {\n"
+                "        return _digests[modelId];\n"
+                "    }\n"
+                "}\n"
+            )
+            mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
+
+            # 1. Contrato canônico com `ModelExpressivityBound` (sem símbolo legado removido) deve passar.
+            ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            # 2. Remover `ModelExpressivityBound` ou qualquer símbolo obrigatório de expressividade deve falhar com rc=1.
+            for required_symbol in (
+                "ModelExpressivityBound",
+                "archExpressivityDigest",
+                "InvalidArchExpressivityDigest",
+                "modelArchExpressivityDigest",
+            ):
+                with self.subTest(removed_solidity_symbol=required_symbol):
+                    mutated = original_mr_sol.replace(required_symbol, "__REMOVED_SYMBOL__")
+                    self.assertNotIn(required_symbol, mutated)
+                    mr_sol_path.write_text(mutated, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(required_symbol, proc.stderr)
+                    mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
+
     def test_manifest_rejects_duplicate_keys_nfc_collision_and_nan_infinity(self) -> None:
         """Fail-closed F0.1: agievm_manifest.json rejeita chaves duplicadas, colisão NFC e NaN/Infinity."""
         with tempfile.TemporaryDirectory() as tmp:

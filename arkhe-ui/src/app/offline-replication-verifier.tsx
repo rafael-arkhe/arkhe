@@ -5,6 +5,7 @@
 import {
   Badge,
   Button,
+  type CanonicalTauLabel,
   createEpistemicTauRecord,
   EpistemicTauBadge,
   type EpistemicTauRecord,
@@ -18,7 +19,7 @@ import type { VerifyApi } from './verify-adapter';
 
 export type OfflineReplicationSignatureStatus = 'valid' | 'invalid' | 'missing';
 
-export type OfflineReplicationTau = 'CONFIRMADO' | 'BLOQUEADO';
+export type OfflineReplicationTau = CanonicalTauLabel;
 
 export type OfflineReplicationComponent = 'signature' | 'model' | 'harness' | 'seeds';
 
@@ -189,21 +190,22 @@ export async function verifyOfflineReplicationBundle(
 ): Promise<OfflineReplicationVerificationResult> {
   if (bundleJson.trim().length === 0) {
     const error = 'Promoção bloqueada (fail-closed): pacote de replicação JSON vazio.';
+    const epistemicState = createEpistemicTauRecord({
+      state: 'INDETERMINATE',
+      justificationPtBr: error,
+      provenance: {
+        source: 'offline-replication',
+        cryptographicallyVerified: false,
+      },
+    });
     return {
       valid: false,
       modelHashMatch: false,
       harnessHashMatch: false,
       seedsHashMatch: false,
       signatureStatus: 'missing',
-      tau: 'BLOQUEADO',
-      epistemicState: createEpistemicTauRecord({
-        state: 'INDETERMINATE',
-        justificationPtBr: error,
-        provenance: {
-          source: 'offline-replication',
-          cryptographicallyVerified: false,
-        },
-      }),
+      tau: epistemicState.canonicalTau,
+      epistemicState,
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
       error,
@@ -215,21 +217,22 @@ export async function verifyOfflineReplicationBundle(
     parsed = JSON.parse(bundleJson);
   } catch {
     const error = 'Promoção bloqueada (fail-closed): JSON do pacote de replicação inválido.';
+    const epistemicState = createEpistemicTauRecord({
+      state: 'NAO_DEMONSTRADO',
+      justificationPtBr: error,
+      provenance: {
+        source: 'offline-replication',
+        cryptographicallyVerified: false,
+      },
+    });
     return {
       valid: false,
       modelHashMatch: false,
       harnessHashMatch: false,
       seedsHashMatch: false,
       signatureStatus: 'missing',
-      tau: 'BLOQUEADO',
-      epistemicState: createEpistemicTauRecord({
-        state: 'NAO_DEMONSTRADO',
-        justificationPtBr: error,
-        provenance: {
-          source: 'offline-replication',
-          cryptographicallyVerified: false,
-        },
-      }),
+      tau: epistemicState.canonicalTau,
+      epistemicState,
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
       error,
@@ -239,21 +242,22 @@ export async function verifyOfflineReplicationBundle(
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     const error =
       'Promoção bloqueada (fail-closed): o pacote de replicação deve ser um objeto JSON.';
+    const epistemicState = createEpistemicTauRecord({
+      state: 'NAO_DEMONSTRADO',
+      justificationPtBr: error,
+      provenance: {
+        source: 'offline-replication',
+        cryptographicallyVerified: false,
+      },
+    });
     return {
       valid: false,
       modelHashMatch: false,
       harnessHashMatch: false,
       seedsHashMatch: false,
       signatureStatus: 'missing',
-      tau: 'BLOQUEADO',
-      epistemicState: createEpistemicTauRecord({
-        state: 'NAO_DEMONSTRADO',
-        justificationPtBr: error,
-        provenance: {
-          source: 'offline-replication',
-          cryptographicallyVerified: false,
-        },
-      }),
+      tau: epistemicState.canonicalTau,
+      epistemicState,
       promotionBlocked: true,
       mismatchedComponents: ['signature', 'model', 'harness', 'seeds'],
       error,
@@ -335,7 +339,7 @@ export async function verifyOfflineReplicationBundle(
     harnessHashMatch,
     seedsHashMatch,
     signatureStatus,
-    tau: valid ? 'CONFIRMADO' : 'BLOQUEADO',
+    tau: epistemicState.canonicalTau,
     epistemicState,
     promotionBlocked: !valid,
     mismatchedComponents,
@@ -447,7 +451,8 @@ export function OfflineReplicationVerifier({
       onAnnounceResult?.(
         nextResult.valid
           ? 'Pacote de replicação CONFIRMADO offline; promoção liberada.'
-          : (nextResult.error ?? 'Pacote de replicação BLOQUEADO offline; promoção bloqueada.'),
+          : (nextResult.error ??
+              'Pacote de replicação não confirmado offline; promoção bloqueada.'),
       );
     } finally {
       if (seq === verificationSeqRef.current) {

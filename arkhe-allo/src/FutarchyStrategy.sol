@@ -24,6 +24,8 @@ interface IFutarchyStrategy {
         view
         returns (uint256 totalVolume, uint256 minVolume, uint256 yesThreshold);
     function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
+    function RESOLVE_GRACE_PERIOD() external view returns (uint256);
+    function minTradeAmount() external view returns (uint256);
 }
 
 /// @title FutarchyStrategy — binary decision market with a constant-product AMM.
@@ -42,6 +44,10 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
     uint256 public constant MIN_YES_THRESHOLD = 0.5e18;
     uint256 public constant DEFAULT_YES_THRESHOLD = 0.52e18;
     uint256 public constant DEFAULT_MIN_VOLUME_BPS = 1_000; // 10% da liquidez inicial
+    /// @notice Janela de graça após `resolutionTime` após a qual qualquer endereço pode resolver o mercado.
+    uint256 public constant override RESOLVE_GRACE_PERIOD = 1 days;
+    /// @notice Valor mínimo de ETH exigido por ordem em `buy()` para bloquear manipulação dust.
+    uint256 public constant override minTradeAmount = 0.01 ether;
 
     struct Market {
         uint256 reserveYes; // AMM reserve (also = YES tokens held by the pool)
@@ -135,6 +141,7 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         require(block.timestamp <= deadline, "expired");
         require(block.timestamp < m.resolutionTime, "closed");
         require(ethIn > 0 && msg.value == ethIn, "bad value");
+        require(ethIn >= minTradeAmount, "below min trade");
 
         _updateTwap(m);
 
@@ -162,11 +169,15 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         emit Bought(id, msg.sender, yes, ethIn, sharesOut);
     }
 
-    /// @notice Resolve o mercado de forma permissionless após `resolutionTime`, em modo fail-closed para `NO`.
+    /// @notice Resolve o mercado via TWAP em modo fail-closed (`minVolume` e `yesThreshold`); restrito a
+    ///         MARKET_MAKER_ROLE na janela de graça e permissionless após `resolutionTime + RESOLVE_GRACE_PERIOD`.
     function resolve(bytes32 id) external {
         Market storage m = markets[id];
         require(m.exists && !m.resolved, "bad state");
         require(block.timestamp >= m.resolutionTime, "too early");
+        if (!hasRole(MARKET_MAKER_ROLE, msg.sender)) {
+            require(block.timestamp >= m.resolutionTime + RESOLVE_GRACE_PERIOD, "grace period");
+        }
         _updateTwap(m);
         bool outcomeYes = m.totalVolume >= m.minVolume && twapYesPrice(id) >= m.yesThreshold;
         m.resolved = true;
