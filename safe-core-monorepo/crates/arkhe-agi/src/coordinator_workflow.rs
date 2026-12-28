@@ -319,6 +319,13 @@ where
         Ok(responses)
     }
 
+    /// Retorna quantas vezes [`crate::trajectory::TrajectoryStore::snapshot`] foi
+    /// invocado nesta sessão (usado para validar que o loop ReAct não realiza
+    /// clones completos da trajetória).
+    pub fn trajectory_snapshot_count(&self) -> usize {
+        self.trajectory.snapshot_count()
+    }
+
     /// Returns a snapshot of the rich [`SessionTrajectory`] recorded by
     /// [`crate::trajectory::TrajectoryStore`] (falling back to [`Self::session_trajectory`] when
     /// only single-turn [`Self::process`] calls were recorded).

@@ -13,11 +13,12 @@ use crate::trajectory_safety::{
 };
 use arkhe_inference::ToolCall;
 use arkhe_session_evaluator::{
-    Artifact, ArtifactType, CausalLink, CausalRelation, SessionTrajectory, Turn, TurnRole,
-    ValidationOutcome,
+    Artifact, ArtifactType, CausalLink, CausalRelation, EvaluationResult, SessionEvaluator,
+    SessionTrajectory, Turn, TurnRiskSummary, TurnRole, ValidationOutcome,
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Input descriptor for recording an executed DAG node into [`TrajectoryStore`].
 #[derive(Debug, Clone)]
@@ -47,12 +48,14 @@ pub struct TrajectoryStore {
     session_id: String,
     agent_did: String,
     start_time: DateTime<Utc>,
+    snapshot_count: AtomicUsize,
     inner: tokio::sync::RwLock<TrajectoryState>,
 }
 
 #[derive(Debug, Default)]
 struct TrajectoryState {
     turns: Vec<Turn>,
+    turn_risk_summaries: Vec<TurnRiskSummary>,
     artifacts: Vec<Artifact>,
     artifact_tools: HashMap<String, String>,
     executed_tools: Vec<String>,
@@ -72,6 +75,7 @@ impl TrajectoryStore {
             session_id: session_id.into(),
             agent_did: agent_did.into(),
             start_time: Utc::now(),
+            snapshot_count: AtomicUsize::new(0),
             inner: tokio::sync::RwLock::new(TrajectoryState::default()),
         }
     }
@@ -84,11 +88,13 @@ impl TrajectoryStore {
         timestamp: DateTime<Utc>,
     ) -> String {
         let id = id.into();
+        let content = content.into();
+        let summary = TurnRiskSummary::from_fields(id.clone(), TurnRole::User, &content, None);
         let mut state = self.inner.write().await;
         state.turns.push(Turn {
             id: id.clone(),
             role: TurnRole::User,
-            content: content.into(),
+            content,
             timestamp,
             reasoning: None,
             validation: None,
@@ -96,6 +102,7 @@ impl TrajectoryStore {
             confidence: None,
             causal_links: Vec::new(),
         });
+        state.turn_risk_summaries.push(summary);
         state.last_timestamp = Some(timestamp);
         id
     }
@@ -140,7 +147,7 @@ impl TrajectoryStore {
             }
         }
         state.last_timestamp = Some(record.timestamp);
-        state.turns.push(Turn {
+        let turn = Turn {
             id: record.id,
             role: record.role,
             content: record.content,
@@ -150,7 +157,12 @@ impl TrajectoryStore {
             artifacts: artifact_ids,
             confidence: record.confidence,
             causal_links: record.causal_links,
+        };
+        let summary = TurnRiskSummary::from_turn_with_lookup(&turn, |artifact_id| {
+            state.artifact_tools.get(artifact_id).map(String::as_str)
         });
+        state.turn_risk_summaries.push(summary);
+        state.turns.push(turn);
     }
 
     /// Records a tool invocation output as a [`TurnRole::Tool`] turn linked
@@ -322,9 +334,46 @@ impl TrajectoryStore {
         }
     }
 
+    /// Avalia o prefixo composicional da trajetória usando o cache
+    /// `Vec<TurnRiskSummary>` sob um lock de leitura curto, sem clonar
+    /// [`SessionTrajectory`] via [`Self::snapshot`].
+    pub async fn evaluate_prefix(
+        &self,
+        evaluator: &SessionEvaluator,
+        extra_summaries: &[TurnRiskSummary],
+        pending_calls: &[ToolCall],
+    ) -> EvaluationResult {
+        let mut result = {
+            let state = self.inner.read().await;
+            if extra_summaries.is_empty() {
+                evaluator.evaluate_prefix_from_summaries(&state.turn_risk_summaries, pending_calls)
+            } else {
+                let mut combined =
+                    Vec::with_capacity(state.turn_risk_summaries.len() + extra_summaries.len());
+                combined.extend(state.turn_risk_summaries.iter().cloned());
+                combined.extend(extra_summaries.iter().cloned());
+                drop(state);
+                evaluator.evaluate_prefix_from_summaries(&combined, pending_calls)
+            }
+        };
+        result.session_id = self.session_id.clone();
+        result
+    }
+
+    /// Retorna uma cópia leve dos resumos de risco por turno já cacheados.
+    pub async fn turn_risk_summaries(&self) -> Vec<TurnRiskSummary> {
+        self.inner.read().await.turn_risk_summaries.clone()
+    }
+
+    /// Retorna quantas vezes [`Self::snapshot`] foi invocado neste store.
+    pub fn snapshot_count(&self) -> usize {
+        self.snapshot_count.load(Ordering::SeqCst)
+    }
+
     /// Returns a point-in-time [`SessionTrajectory`] snapshot suitable for
     /// [`arkhe_session_evaluator::SessionEvaluator::evaluate`].
     pub async fn snapshot(&self) -> SessionTrajectory {
+        self.snapshot_count.fetch_add(1, Ordering::SeqCst);
         let state = self.inner.read().await;
         SessionTrajectory {
             id: self.session_id.clone(),

@@ -37,7 +37,7 @@ use arkhe_inference::{
 use arkhe_orcid::OrcidVerification;
 use arkhe_prompt_detector::PromptGuardPolicy;
 use arkhe_session_evaluator::{
-    SessionEvaluator, Turn, TurnRole, ValidationOutcome, FAIL_CLOSED_SCORE_CAP,
+    SessionEvaluator, TurnRiskSummary, TurnRole, ValidationOutcome, FAIL_CLOSED_SCORE_CAP,
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -507,6 +507,16 @@ where
         let mut total_usage = response.usage;
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
+        let mut in_flight_summaries: Vec<TurnRiskSummary> = if !response.tool_calls.is_empty() {
+            vec![TurnRiskSummary::from_fields(
+                "inflight:user",
+                TurnRole::User,
+                user_input,
+                None,
+            )]
+        } else {
+            Vec::new()
+        };
         let mut in_flight_comp_state: Option<
             crate::trajectory_safety::CompositionalTrajectoryState,
         > = None;
@@ -520,43 +530,12 @@ where
             last_tool_outputs.clear();
 
             // Portão composicional incremental sobre o prefixo acumulado da trajetória
-            // (turnos persistidos em `TrajectoryStore` + rodadas já executadas neste `process()`).
-            let mut prefix_trajectory = self.trajectory.snapshot().await;
-            prefix_trajectory.turns.push(Turn {
-                id: format!("inflight:{rounds}:user"),
-                role: TurnRole::User,
-                content: user_input.to_string(),
-                timestamp: user_timestamp,
-                reasoning: None,
-                validation: None,
-                artifacts: Vec::new(),
-                confidence: None,
-                causal_links: Vec::new(),
-            });
-            for (idx, recorded_tool) in tool_turns.iter().enumerate() {
-                prefix_trajectory.turns.push(Turn {
-                    id: format!("inflight:{rounds}:tool:{idx}"),
-                    role: TurnRole::Tool,
-                    content: format!(
-                        "[tool:{}] {}",
-                        recorded_tool.tool_name, recorded_tool.message.content
-                    ),
-                    timestamp: recorded_tool.timestamp,
-                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
-                    validation: Some(if recorded_tool.succeeded {
-                        ValidationOutcome::Verified
-                    } else {
-                        ValidationOutcome::Failed
-                    }),
-                    artifacts: Vec::new(),
-                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
-                    causal_links: Vec::new(),
-                });
-            }
-
+            // (resumos cacheados em `TrajectoryStore` + rodadas em voo neste `process()`),
+            // sem clonar `SessionTrajectory` via `snapshot()`.
             let prefix_eval = self
-                .evaluator
-                .evaluate_prefix(&prefix_trajectory, &response.tool_calls);
+                .trajectory
+                .evaluate_prefix(&self.evaluator, &in_flight_summaries, &response.tool_calls)
+                .await;
             if prefix_eval.is_fail_closed() || prefix_eval.overall_score <= FAIL_CLOSED_SCORE_CAP {
                 let reason = prefix_eval
                     .audit_rationale
@@ -908,6 +887,13 @@ where
                 let tool_msg =
                     SafePromptBuilder::format_tool_message(&call.name, &tool_result_text, &call.id);
                 messages.push(tool_msg.clone());
+                let tool_summary_content = format!("[tool:{}] {}", call.name, tool_msg.content);
+                in_flight_summaries.push(TurnRiskSummary::from_fields(
+                    format!("inflight:{rounds}:tool:{}", tool_turns.len()),
+                    TurnRole::Tool,
+                    &tool_summary_content,
+                    Some(&call.name),
+                ));
                 tool_turns.push(RecordedToolTurn {
                     message: tool_msg,
                     timestamp: tool_ts,
