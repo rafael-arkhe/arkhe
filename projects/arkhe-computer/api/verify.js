@@ -1,14 +1,25 @@
-import { getQueryParams, prepareResponse, sendError, sendJson } from "../lib/backend.js";
+import { getQueryParams, prepareResponse, readJsonBody, sendError, sendJson } from "../lib/backend.js";
 
 const SOLANA_DEVNET_RPC = "https://api.devnet.solana.com";
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
+const MAX_VERIFY_BYTES = 4096;
 
 export default async function handler(req, res) {
-  const prep = prepareResponse(req, res, { allowedMethods: ["GET"] });
+  const prep = prepareResponse(req, res, { allowedMethods: ["GET", "POST"] });
   if (!prep.ok) return;
 
   const query = getQueryParams(req);
-  const network = String(query.network || "devnet").trim().toLowerCase();
+  let body = {};
+  if (prep.method === "POST") {
+    const parsed = await readJsonBody(req, { maxBytes: MAX_VERIFY_BYTES });
+    if (!parsed.ok) {
+      sendError(res, parsed.status, parsed.code, parsed.message);
+      return;
+    }
+    body = parsed.data;
+  }
+
+  const network = String(body.network ?? query.network ?? "devnet").trim().toLowerCase();
   if (network !== "devnet") {
     sendError(
       res,
@@ -19,7 +30,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  const signature = String(query.signature || query.tx || "").trim();
+  const signature = String(body.signature ?? body.tx ?? query.signature ?? query.tx ?? "").trim();
   if (!signature || !BASE58_SIG_RE.test(signature)) {
     sendError(
       res,
@@ -30,8 +41,10 @@ export default async function handler(req, res) {
     return;
   }
 
+  const skipLiveRaw = body.skipLive ?? query.skipLive ?? "";
   const skipLive =
-    String(query.skipLive || "").toLowerCase() === "true" ||
+    skipLiveRaw === true ||
+    String(skipLiveRaw).toLowerCase() === "true" ||
     process.env.ARKHE_SKIP_LIVE === "1";
 
   if (skipLive) {

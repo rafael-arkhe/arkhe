@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ArkheChainInspectKind } from "../../lib/contracts";
 import {
   ARCHITECTURE_LAYERS,
@@ -18,6 +18,8 @@ const EXPLORABLE_PATHS = [
   "/api/spec",
   "/api/status",
   "/api/chain-inspect",
+  "/api/verify",
+  "/api/rpc",
 ] as const;
 
 export type ExplorablePath = (typeof EXPLORABLE_PATHS)[number];
@@ -40,11 +42,29 @@ const INSPECT_KINDS: ArkheChainInspectKind[] = [
   "lease",
 ];
 
-function buildLocalFallback(
-  path: ExplorablePath,
-  inspectKind: ArkheChainInspectKind,
-  inspectPayloadText: string,
-): unknown {
+const READ_ONLY_RPC_METHODS = [
+  "getHealth",
+  "getVersion",
+  "getSlot",
+  "getBlockHeight",
+  "getEpochInfo",
+  "getLatestBlockhash",
+  "getTransaction",
+  "getSignatureStatuses",
+  "getAccountInfo",
+] as const;
+
+type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];
+
+const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
+
+interface FallbackContext {
+  inspectKind: ArkheChainInspectKind;
+  verifySignature: string;
+  rpcMethod: ReadOnlyRpcMethod;
+}
+
+function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown {
   const checkedAt = new Date().toISOString();
   switch (path) {
     case "/api/overview":
@@ -114,97 +134,316 @@ function buildLocalFallback(
           rattleM1A: CHAIN_SPEC.rattleM1A,
         },
       };
-    case "/api/chain-inspect": {
-      try {
-        const parsed = JSON.parse(inspectPayloadText) as Record<string, unknown>;
-        return {
-          schema: "arkhe.chain-inspect.v2",
-          valid: true,
-          kind: inspectKind,
-          checkedAt,
-          source: "static-preview-fallback",
-          summary: {
-            fieldCount: Object.keys(parsed).length,
-            requiredKeysPresent: Object.keys(parsed).sort(),
-          },
-        };
-      } catch {
-        return {
-          error: {
-            code: "MALFORMED_JSON",
-            message: "JSON malformado no campo de payload.",
-          },
-        };
-      }
-    }
+    case "/api/chain-inspect":
+      return {
+        schema: "arkhe.chain-inspect.v2",
+        valid: false,
+        verified: false,
+        offline: true,
+        status: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
+        kind: ctx.inspectKind,
+        checkedAt,
+        source: "static-preview-fallback",
+      };
+    case "/api/verify":
+      return {
+        schema: "arkhe.verify.v2",
+        network: "devnet",
+        signature: ctx.verifySignature.trim(),
+        verified: false,
+        offline: true,
+        status: "HOLD",
+        mode: "offline_fallback",
+        checkedAt,
+        reason: "OFFLINE_UNVERIFIED",
+        source: "static-preview-fallback",
+      };
+    case "/api/rpc":
+      return {
+        jsonrpc: "2.0",
+        id: 1,
+        verified: false,
+        offline: true,
+        status: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
+        result: {
+          mode: "offline_fallback",
+          network: "devnet",
+          method: ctx.rpcMethod,
+        },
+        checkedAt,
+        source: "static-preview-fallback",
+      };
   }
 }
 
 export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
-  const [selectedPath, setSelectedPath] = useState<ExplorablePath>(
-    initialPath ?? "/api/overview",
-  );
+  const defaultPath: ExplorablePath = initialPath ?? "/api/overview";
+  const [selectedPath, setSelectedPath] = useState<ExplorablePath>(defaultPath);
   const [inspectKind, setInspectKind] = useState<ArkheChainInspectKind>("anchor");
   const [inspectPayload, setInspectPayload] = useState<string>(
     JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
   );
+  const [verifySignature, setVerifySignature] = useState<string>(
+    "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+  );
+  const [rpcMethod, setRpcMethod] = useState<ReadOnlyRpcMethod>("getHealth");
+  const [rpcParams, setRpcParams] = useState<string>("[]");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<RequestFeedback>({
     kind: "ok",
     message: "Selecione um endpoint e clique em Executar.",
   });
   const [responseText, setResponseText] = useState<string>(
-    JSON.stringify(buildLocalFallback(initialPath ?? "/api/overview", "anchor", "{}"), null, 2),
+    JSON.stringify(
+      buildLocalFallback(defaultPath, {
+        inspectKind: "anchor",
+        verifySignature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        rpcMethod: "getHealth",
+      }),
+      null,
+      2,
+    ),
   );
 
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialPath) return;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setLoading(false);
+    setSelectedPath(initialPath);
+    setResponseText(
+      JSON.stringify(
+        buildLocalFallback(initialPath, {
+          inspectKind,
+          verifySignature,
+          rpcMethod,
+        }),
+        null,
+        2,
+      ),
+    );
+    setFeedback({ kind: "ok", message: `Contrato selecionado: ${initialPath}` });
+  }, [initialPath]);
+
   const selectedEndpoint = PUBLIC_ENDPOINTS.find((ep) => ep.path === selectedPath);
+  const currentFallbackCtx: FallbackContext = {
+    inspectKind,
+    verifySignature,
+    rpcMethod,
+  };
 
   async function runRequest() {
+    let fetchInit: RequestInit = { method: "GET" };
+
+    if (selectedPath === "/api/chain-inspect") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(inspectPayload);
+      } catch {
+        setResponseText(
+          JSON.stringify(
+            {
+              error: {
+                code: "MALFORMED_JSON",
+                message: "JSON malformado no campo de payload.",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: JSON malformado no campo de payload.",
+        });
+        return;
+      }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        setResponseText(
+          JSON.stringify(
+            {
+              error: {
+                code: "INVALID_ARTIFACT_PAYLOAD",
+                message: "O payload deve ser um objeto JSON não nulo (ex.: { ... }).",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: o payload deve ser um objeto JSON não nulo.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: inspectKind,
+          payload: parsed,
+        }),
+      };
+    } else if (selectedPath === "/api/verify") {
+      const trimmedSig = verifySignature.trim();
+      if (!trimmedSig || !BASE58_SIG_RE.test(trimmedSig)) {
+        setResponseText(
+          JSON.stringify(
+            {
+              error: {
+                code: "INVALID_SIGNATURE",
+                message: "Informe uma assinatura base58 válida da Solana Devnet (32 a 88 caracteres).",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: assinatura Solana Devnet base58 inválida.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          signature: trimmedSig,
+          network: "devnet",
+        }),
+      };
+    } else if (selectedPath === "/api/rpc") {
+      let parsedParams: unknown;
+      try {
+        parsedParams = JSON.parse(rpcParams);
+      } catch {
+        setResponseText(
+          JSON.stringify(
+            {
+              error: {
+                code: "MALFORMED_JSON",
+                message: "JSON malformado no campo de parâmetros RPC.",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: parâmetros JSON-RPC malformados.",
+        });
+        return;
+      }
+
+      if (!Array.isArray(parsedParams)) {
+        setResponseText(
+          JSON.stringify(
+            {
+              error: {
+                code: "INVALID_RPC_PARAMS",
+                message: "O campo 'params' deve ser um array JSON (ex.: []).",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: 'params' deve ser um array JSON.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: rpcMethod,
+          params: parsedParams,
+          network: "devnet",
+        }),
+      };
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setFeedback({ kind: "ok", message: `Consultando ${selectedPath}...` });
     try {
-      const isPost = selectedPath === "/api/chain-inspect";
-      const fetchInit: RequestInit = isPost
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              kind: inspectKind,
-              payload: JSON.parse(inspectPayload),
-            }),
-          }
-        : { method: "GET" };
-
-      const res = await fetch(selectedPath, fetchInit);
+      const res = await fetch(selectedPath, {
+        ...fetchInit,
+        signal: controller.signal,
+      });
       const contentType = res.headers.get("content-type") || "";
       if (!contentType.includes("application/json")) {
-        const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
+        const fallback = buildLocalFallback(selectedPath, currentFallbackCtx);
         setResponseText(JSON.stringify(fallback, null, 2));
         setFeedback({
           kind: "offline",
           message:
-            "Prévia estática local (sem runtime serverless Vercel): exibindo contrato canônico local.",
+            "Prévia estática local (sem runtime serverless Vercel): exibindo contrato fail-closed local.",
         });
         return;
       }
 
       const data = await res.json();
       setResponseText(JSON.stringify(data, null, 2));
+      if (!res.ok) {
+        setFeedback({
+          kind: "http_error",
+          message: `HTTP ${res.status} — erro retornado por ${selectedPath}.`,
+        });
+        return;
+      }
+
       setFeedback({
         kind: "ok",
         message: `HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`,
       });
-    } catch {
-      const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      const fallback = buildLocalFallback(selectedPath, currentFallbackCtx);
       setResponseText(JSON.stringify(fallback, null, 2));
       setFeedback({
         kind: "offline",
-        message: "Modo offline/fallback: exibindo contrato canônico local.",
+        message: "Modo offline/fallback: verificação indisponível (fail-closed).",
       });
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }
+
+  const isAlert =
+    feedback.kind === "validation_error" || feedback.kind === "http_error";
 
   return (
     <section className="section" aria-labelledby="explorer-heading">
@@ -224,11 +463,12 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 key={epPath}
                 type="button"
                 className="endpoint-btn"
+                disabled={loading}
                 aria-pressed={selectedPath === epPath}
                 onClick={() => {
                   setSelectedPath(epPath);
                   setResponseText(
-                    JSON.stringify(buildLocalFallback(epPath, inspectKind, inspectPayload), null, 2),
+                    JSON.stringify(buildLocalFallback(epPath, currentFallbackCtx), null, 2),
                   );
                   setFeedback({ kind: "ok", message: `Contrato selecionado: ${epPath}` });
                 }}
@@ -270,6 +510,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                   id="inspect-kind-select"
                   className="field-select"
                   value={inspectKind}
+                  disabled={loading}
                   onChange={(e) => setInspectKind(e.target.value as ArkheChainInspectKind)}
                 >
                   {INSPECT_KINDS.map((kind) => (
@@ -286,14 +527,72 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 id="inspect-payload-input"
                 className="field-textarea"
                 value={inspectPayload}
+                disabled={loading}
                 onChange={(e) => setInspectPayload(e.target.value)}
               />
             </div>
           )}
 
-          <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>
-            {feedback.message}
-          </p>
+          {selectedPath === "/api/verify" && (
+            <div>
+              <div className="form-row">
+                <label htmlFor="verify-signature-input">
+                  Assinatura Solana Devnet (<code>signature</code> base58):
+                </label>
+              </div>
+              <input
+                id="verify-signature-input"
+                type="text"
+                className="field-input"
+                style={{ width: "100%" }}
+                value={verifySignature}
+                disabled={loading}
+                placeholder="Ex.: 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+                onChange={(e) => setVerifySignature(e.target.value)}
+              />
+            </div>
+          )}
+
+          {selectedPath === "/api/rpc" && (
+            <div>
+              <div className="form-row">
+                <label htmlFor="rpc-method-select">Método JSON-RPC somente leitura (Devnet):</label>
+                <select
+                  id="rpc-method-select"
+                  className="field-select"
+                  value={rpcMethod}
+                  disabled={loading}
+                  onChange={(e) => setRpcMethod(e.target.value as ReadOnlyRpcMethod)}
+                >
+                  {READ_ONLY_RPC_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {method}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label htmlFor="rpc-params-input" style={{ display: "block", marginBottom: "0.35rem" }}>
+                Parâmetros JSON (<code>params</code>, array máximo 12 KB):
+              </label>
+              <textarea
+                id="rpc-params-input"
+                className="field-textarea"
+                value={rpcParams}
+                disabled={loading}
+                onChange={(e) => setRpcParams(e.target.value)}
+              />
+            </div>
+          )}
+
+          {isAlert ? (
+            <p role="alert" aria-live="assertive" className="explorer-alert">
+              {feedback.message}
+            </p>
+          ) : (
+            <p role="status" aria-live="polite" className="explorer-status">
+              {feedback.message}
+            </p>
+          )}
 
           <pre className="code-panel">
             <code>{responseText}</code>

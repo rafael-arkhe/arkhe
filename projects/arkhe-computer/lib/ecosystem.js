@@ -326,9 +326,10 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
   }),
   Object.freeze({
     path: "/api/verify",
-    method: "GET",
-    description: "Verificação fail-closed de recibos na Solana Devnet.",
+    method: "POST",
+    description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
     queryParams: ["signature", "network=devnet", "skipLive=true"],
+    maxBytes: 4096,
     failClosed: true,
   }),
   Object.freeze({
