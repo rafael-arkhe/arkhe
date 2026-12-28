@@ -2,14 +2,19 @@
 pragma solidity ^0.8.24;
 
 import {AlloPool} from "../src/AlloPool.sol";
-import {DataCoalitionTreasury} from "../src/DataCoalitionTreasury.sol";
-import {IDataCoalitionTreasury} from "../src/IDataCoalitionTreasury.sol";
+import {
+    DataCoalitionTreasury,
+    IDataCoalitionTreasury,
+    PluralDeliberationAttestation
+} from "../src/DataCoalitionTreasury.sol";
 
 interface Vm {
+    function addr(uint256 privateKey) external returns (address);
+    function sign(uint256 privateKey, bytes32 digest) external returns (uint8 v, bytes32 r, bytes32 s);
     function deal(address, uint256) external;
     function prank(address) external;
+    function warp(uint256) external;
     function expectRevert() external;
-    function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
     function expectEmit(bool, bool, bool, bool) external;
 }
@@ -17,183 +22,201 @@ interface Vm {
 contract DataCoalitionTreasuryTest {
     Vm constant vm = Vm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
 
+    uint256 constant ATTESTER_PK = 0xA11CE01;
+    uint256 constant ROGUE_PK = 0xBAD01;
+
+    address attester;
+    address constant LICENSEE = address(0x11CE);
+    address constant TREASURY_RECIPIENT = address(0xC0A1);
+    bytes32 constant POLICY_DIGEST =
+        bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222));
+    bytes32 constant DATASET_ID = keccak256("dataset:clinico-comunitario-v1");
+    bytes32 constant PROPOSAL_ID = keccak256("COALITION-LIC-001");
+    bytes32 constant DISSENT_HASH =
+        bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
+
     AlloPool pool;
     DataCoalitionTreasury treasury;
 
-    address constant ALICE = address(0xA11CE);
-    address constant BOB = address(0xB0B);
-    address constant CAROL = address(0xCA201);
-    address constant LICENSEE = address(0x11CE);
-    address constant ORACLE = address(0x02AC1E);
-    address constant RESERVE = address(0x2E5E27E);
-    address constant OUTSIDER = address(0xBAD);
-
     function setUp() public {
+        vm.warp(1_700_000_100);
+        attester = vm.addr(ATTESTER_PK);
         pool = new AlloPool(address(this));
-        treasury = new DataCoalitionTreasury(address(pool), 5_000, RESERVE);
-        treasury.grantRole(treasury.BRIDGING_ORACLE_ROLE(), ORACLE);
+        treasury = new DataCoalitionTreasury(address(pool), attester, POLICY_DIGEST, 6_000, 2, 5_000);
         pool.setStrategy(address(treasury));
-        vm.deal(LICENSEE, 100 ether);
+        vm.deal(address(this), 200 ether);
+        pool.deposit{value: 100 ether}();
     }
 
-    function _req(bool cond, string memory why) internal pure {
-        require(cond, why);
+    function _req(bool cond, string memory msg_) internal pure {
+        require(cond, msg_);
     }
 
-    function _registerDefaultDataset(uint256 quorum) internal returns (uint256) {
-        address[] memory contributors = new address[](3);
-        contributors[0] = ALICE;
-        contributors[1] = BOB;
-        contributors[2] = CAROL;
-
-        uint256[] memory weights = new uint256[](3);
-        weights[0] = 50;
-        weights[1] = 30;
-        weights[2] = 20;
-
-        return treasury.registerDataset(keccak256("dataset-comunitario-v1"), contributors, weights, quorum);
+    function _validAttestation() internal pure returns (PluralDeliberationAttestation memory) {
+        return PluralDeliberationAttestation({
+            proposalId: PROPOSAL_ID,
+            policyDigest: POLICY_DIGEST,
+            bridgingScoreBps: 7_500,
+            groupCount: 2,
+            minGroupSupportBps: 7_500,
+            participantCount: 8,
+            dissentCount: 2,
+            dissentLogHash: DISSENT_HASH,
+            issuedAt: 1_700_000_000,
+            expiresAt: 1_700_086_400
+        });
     }
 
-    /// Guardrail #1 (P-06):
-    /// Prova que nenhuma licença é emitida sem quórum comunitário e que a distribuição
-    /// de royalties conserva 100% do saldo líquido (`sum(shares) == netRevenue`).
-    function testLicenseRequiresCoalitionQuorumAndConservesTreasurySplit() public {
-        uint256 datasetId = _registerDefaultDataset(2);
-        uint256 licenseId = treasury.proposeLicense(datasetId, LICENSEE, keccak256("licenca-pesquisa-v1"), 1 ether);
+    function _sign(uint256 pk, PluralDeliberationAttestation memory att) internal returns (bytes memory) {
+        bytes32 digest = treasury.signingDigest(att);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
 
-        // Sem aprovação (0/2), licença não é emitida e pagamento de royalties reverte.
-        (,,,,, bool approved0) = treasury.licenseView(licenseId);
-        _req(!approved0, "licenca nao deve nascer aprovada");
+    /// Fluxo E2E feliz: atestado P-04 com bridging inter-grupos e hash explícito de dissenso aprova licença e libera tesouraria.
+    function testBridgedAttestationWithDissentApprovesAndReleasesTreasury() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        bytes memory sig = _sign(ATTESTER_PK, att);
 
-        vm.prank(LICENSEE);
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.LicenseNotApproved.selector, licenseId));
-        treasury.distributeRoyalty{value: 1 ether}(licenseId);
+        _req(treasury.verifyAttestation(att, sig), "valid P-04 attestation must verify");
 
-        // Apenas 1 endosso (1/2 < quórum): ainda não aprova e não permite distribuição.
-        vm.prank(ALICE);
-        treasury.approveLicense(licenseId);
-        (,,, uint256 count1,, bool approved1) = treasury.licenseView(licenseId);
-        _req(count1 == 1 && !approved1, "endosso unitario nao pode atingir quorum de 2");
-
-        // Mesmo membro não pode votar duas vezes para furar o quórum.
-        vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.AlreadyEndorsed.selector, licenseId, ALICE));
-        treasury.approveLicense(licenseId);
-
-        // Não-membro não pode endossar licença.
-        vm.prank(OUTSIDER);
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.NotCoalitionMember.selector, datasetId, OUTSIDER));
-        treasury.approveLicense(licenseId);
-
-        vm.prank(LICENSEE);
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.LicenseNotApproved.selector, licenseId));
-        treasury.distributeRoyalty{value: 1 ether}(licenseId);
-
-        // Segundo membro distinto (BOB) atinge o quórum (2/2) -> licença emitida.
-        vm.prank(BOB);
-        treasury.approveLicense(licenseId);
-        (,,, uint256 count2,, bool approved2) = treasury.licenseView(licenseId);
-        _req(count2 == 2 && approved2, "licenca deve ser aprovada ao atingir quorum");
-
-        // Valor não divisível exato (1 ether + 7 wei) com taxa de 5% para reserva comunitária.
-        treasury.setProtocolFee(500, RESERVE); // 5%
-        uint256 grossRevenue = 1 ether + 7 wei;
-        uint256 expectedFee = (grossRevenue * 500) / 10_000;
-        uint256 expectedNet = grossRevenue - expectedFee;
-
-        uint256 aliceBefore = ALICE.balance;
-        uint256 bobBefore = BOB.balance;
-        uint256 carolBefore = CAROL.balance;
-        uint256 reserveBefore = RESERVE.balance;
-
-        vm.prank(LICENSEE);
-        treasury.distributeRoyalty{value: grossRevenue}(licenseId);
-
-        uint256 aliceShare = ALICE.balance - aliceBefore;
-        uint256 bobShare = BOB.balance - bobBefore;
-        uint256 carolShare = CAROL.balance - carolBefore;
-        uint256 reserveFee = RESERVE.balance - reserveBefore;
-
-        _req(reserveFee == expectedFee, "taxa da reserva comunitaria incorreta");
-        _req(aliceShare + bobShare + carolShare == expectedNet, "conservacao violada: sum(shares) != netRevenue");
-        _req(
-            aliceShare + bobShare + carolShare + reserveFee == grossRevenue,
-            "conservacao global violada: wei retido no pool"
+        vm.expectEmit(true, true, true, true);
+        emit IDataCoalitionTreasury.LicenseApproved(
+            PROPOSAL_ID, DATASET_ID, LICENSEE, POLICY_DIGEST, DISSENT_HASH, 7_500, 2, 2
         );
-        _req(pool.availableBalance() == 0, "nenhum wei deve ficar retido no pool");
-        _req(aliceShare > bobShare && bobShare > carolShare, "proporcionalidade dos pesos violada");
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 25 ether, att, sig);
+
+        _req(TREASURY_RECIPIENT.balance == 25 ether, "treasury recipient not paid");
+        _req(pool.availableBalance() == 75 ether, "pool balance mismatch");
+
+        (
+            bool approved,
+            bool revoked,
+            address licensee,
+            uint256 releasedAmount,
+            bytes32 dissentLogHash,
+            uint16 bridgingScoreBps
+        ) = treasury.licenseStatus(PROPOSAL_ID);
+        _req(approved && !revoked, "license status wrong");
+        _req(licensee == LICENSEE, "licensee mismatch");
+        _req(releasedAmount == 25 ether, "releasedAmount mismatch");
+        _req(dissentLogHash == DISSENT_HASH, "dissentLogHash not persisted");
+        _req(bridgingScoreBps == 7_500, "bridgingScoreBps not persisted");
     }
 
-    /// Revogação de consentimento bloqueia aprovação pendente e novas distribuições (fail-closed).
-    function testConsentRevocationBlocksLicenseApprovalAndRoyaltyDistribution() public {
-        uint256 datasetId = _registerDefaultDataset(2);
-        uint256 pendingLicense = treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-a"), 1 ether);
+    /// Guardrail #1: atestado P-04 polarizado (ausência de bridging entre grupos) DEVE falhar fechado.
+    function testPolarizedAttestationWithoutBridgingReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        att.bridgingScoreBps = 0;
+        att.minGroupSupportBps = 0;
+        bytes memory sig = _sign(ATTESTER_PK, att);
 
-        // Aprova uma primeira licença antes da revogação.
-        vm.prank(ALICE);
-        treasury.approveLicense(pendingLicense);
+        _req(!treasury.verifyAttestation(att, sig), "polarized attestation must fail verifyAttestation");
 
-        // CAROL revoga seu consentimento no dataset.
-        vm.prank(CAROL);
-        treasury.revokeConsent(datasetId);
-        _req(!treasury.isDatasetConsentActive(datasetId), "consentimento deveria estar revogado");
+        vm.expectRevert(bytes("FAIL_CLOSED: polarized deliberation"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 25 ether, att, sig);
 
-        // Endosso subsequente na licença pendente deve reverter.
-        vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.DatasetConsentRevoked.selector, datasetId));
-        treasury.approveLicense(pendingLicense);
-
-        // Nova proposta de licença sobre dataset revogado também reverte.
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.DatasetConsentRevoked.selector, datasetId));
-        treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-b"), 1 ether);
+        _req(TREASURY_RECIPIENT.balance == 0, "polarized vote released treasury");
+        _req(pool.availableBalance() == 100 ether, "polarized vote touched pool");
     }
 
-    /// Aprovação alternativa via bridging P-04 off-chain ancorado exige oráculo autorizado e limiar válido.
-    function testBridgingAnchoredApprovalEnforcesThresholdAndRole() public {
-        uint256 datasetId = _registerDefaultDataset(2);
-        uint256 licenseId = treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-bridging"), 1 ether);
+    /// Guardrail #1: omissão do hash do registro de dissenso (`bytes32(0)`) DEVE falhar fechado.
+    function testMissingDissentLogHashReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        att.dissentLogHash = bytes32(0);
+        bytes memory sig = _sign(ATTESTER_PK, att);
 
-        // Chamador sem BRIDGING_ORACLE_ROLE reverte.
-        vm.prank(OUTSIDER);
-        vm.expectRevert();
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 6_500, 3, 1);
+        _req(!treasury.verifyAttestation(att, sig), "missing dissent hash must fail verifyAttestation");
 
-        // Bridging score abaixo do mínimo (4999 < 5000) ou grupo único (1 < 2) reverte fail-closed.
-        vm.prank(ORACLE);
-        vm.expectRevert(IDataCoalitionTreasury.InvalidBridgingAttestation.selector);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 4_999, 2, 1);
+        vm.expectRevert(bytes("FAIL_CLOSED: missing dissent log hash"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 25 ether, att, sig);
 
-        vm.prank(ORACLE);
-        vm.expectRevert(IDataCoalitionTreasury.InvalidBridgingAttestation.selector);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 8_000, 1, 0);
-
-        // Atestação P-04 válida aprova a licença preservando contagem de grupos dissidentes.
-        vm.prank(ORACLE);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome-valido"), 6_667, 2, 2);
-
-        (,,,,, bool approved) = treasury.licenseView(licenseId);
-        _req(approved, "licenca deveria ser aprovada por bridging ancorado");
-
-        // Distribuição com 3 pesos iguais sobre valor primo (1 ether + 1 wei) conserva 100%.
-        vm.prank(LICENSEE);
-        treasury.distributeRoyalty{value: 1 ether + 1 wei}(licenseId);
-        _req(ALICE.balance + BOB.balance + CAROL.balance == 1 ether + 1 wei, "conservacao falhou apos bridging");
+        _req(TREASURY_RECIPIENT.balance == 0, "missing dissent hash released treasury");
+        _req(pool.availableBalance() == 100 ether, "missing dissent hash touched pool");
     }
 
-    /// Validação fail-closed no registro de datasets (quórum < 2, duplicatas, pesos zero).
-    function testRegisterDatasetFailClosedValidation() public {
-        address[] memory contributors = new address[](2);
-        contributors[0] = ALICE;
-        contributors[1] = BOB;
-        uint256[] memory weights = new uint256[](2);
-        weights[0] = 1;
-        weights[1] = 1;
+    function testSingleGroupEchoChamberReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        att.groupCount = 1;
+        bytes memory sig = _sign(ATTESTER_PK, att);
 
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.InvalidQuorum.selector, 1, 2));
-        treasury.registerDataset(keccak256("ds"), contributors, weights, 1);
+        vm.expectRevert(bytes("FAIL_CLOSED: insufficient opinion groups"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, sig);
+    }
 
-        contributors[1] = ALICE;
-        vm.expectRevert(abi.encodeWithSelector(IDataCoalitionTreasury.DuplicateContributor.selector, ALICE));
-        treasury.registerDataset(keccak256("ds"), contributors, weights, 2);
+    function testGroupSupportBelowFloorReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        att.bridgingScoreBps = 6_200;
+        att.minGroupSupportBps = 4_000; // abaixo do piso de 5_000 bps
+        bytes memory sig = _sign(ATTESTER_PK, att);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: group support below floor"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, sig);
+    }
+
+    function testPolicyDigestMismatchReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        att.policyDigest = keccak256("wrong-policy");
+        bytes memory sig = _sign(ATTESTER_PK, att);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: policy digest mismatch"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, sig);
+    }
+
+    function testInvalidSignatureAndReplayReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        bytes memory rogueSig = _sign(ROGUE_PK, att);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: invalid attester signature"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, rogueSig);
+
+        bytes memory validSig = _sign(ATTESTER_PK, att);
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, validSig);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: proposal already approved"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, validSig);
+    }
+
+    function testExpiredAndFutureAttestationReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation();
+        bytes memory sig = _sign(ATTESTER_PK, att);
+
+        vm.warp(att.expiresAt + 1);
+        vm.expectRevert(bytes("FAIL_CLOSED: attestation expired or future"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, sig);
+
+        vm.warp(att.issuedAt - 1);
+        vm.expectRevert(bytes("FAIL_CLOSED: attestation expired or future"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 10 ether, att, sig);
+    }
+
+    function testAdminThresholdsCannotDropBelowFailClosedFloors() public {
+        vm.expectRevert(bytes("FAIL_CLOSED: invalid bridging threshold"));
+        treasury.setThresholds(4_999, 2, 5_000);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: minGroupCount < 2"));
+        treasury.setThresholds(6_000, 1, 5_000);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: invalid group support floor"));
+        treasury.setThresholds(6_000, 2, 2_999);
+    }
+
+    /// Paridade criptográfica cross-camada: digest canônico idêntico ao vetor de ouro em Rust (`arkhe-reputation` e `arkhe-governance`).
+    function testCanonicalDigestMatchesRustGoldenVector() public view {
+        PluralDeliberationAttestation memory att = PluralDeliberationAttestation({
+            proposalId: bytes32(uint256(0x1111111111111111111111111111111111111111111111111111111111111111)),
+            policyDigest: bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222)),
+            bridgingScoreBps: 7_500,
+            groupCount: 3,
+            minGroupSupportBps: 6_500,
+            participantCount: 12,
+            dissentCount: 2,
+            dissentLogHash: bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333)),
+            issuedAt: 1_700_000_000,
+            expiresAt: 1_700_086_400
+        });
+        bytes32 digest = treasury.attestationDigest(att);
+        bytes32 expected = 0x8369672e7b8955586e6ab8c493f7916220947ad355883c2fb0795a8b8a662eed;
+        _req(digest == expected, "canonical digest mismatch with Rust emitter");
     }
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// @title IDataCoalitionTreasury — Interface canônica de Data Coalitions (Domínio 7 — P-06).
+/// @title IDataCoalitionRoyaltyTreasury — Interface canônica de Data Coalitions (Domínio 7 — P-06).
 /// @notice Define eventos, structs e erros fail-closed para registro de datasets comunitários,
 ///         aprovação de licenças por quórum comunitário ou bridging off-chain ancorado,
 ///         revogação de consentimento e distribuição proporcional com conservação exata
 ///         (`sum(shares) == netRevenue`).
-interface IDataCoalitionTreasury {
+interface IDataCoalitionRoyaltyTreasury {
     // -------------------------------------------------------------------------
     // Erros customizados (fail-closed)
     // -------------------------------------------------------------------------

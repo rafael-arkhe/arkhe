@@ -27,7 +27,7 @@ pub use net::{decode_echo, encode_echo, udp_recv_echo, udp_send_echo, Node, Over
 pub use quantum::{quantize_block, quantum_verify_block, SealedBlock};
 pub use retro::{Dispersion, EchoSignal};
 pub use storage::{PersistentStore, Snapshot, StorageError};
-pub use utxo::{FluxLedger, Utxo, UtxoError};
+pub use utxo::{AmountUnits, FluxLedger, FluxUnits, Utxo, UtxoError};
 
 /// A one-stop entry: spin `n` nodes, exchange their echoes in the overlay, and
 /// report the coherent subset (used by the demo and tests).

@@ -14,10 +14,16 @@ COPY simulators/http_security.py /app/simulators/http_security.py
 COPY verbal_events_processor.py /app/verbal_events_processor.py
 COPY event-processor/app /app/app
 
+RUN groupadd --system --gid 10001 arkhe \
+    && useradd --system --uid 10001 --gid arkhe --create-home --shell /usr/sbin/nologin arkhe \
+    && chown -R arkhe:arkhe /app
+
 ENV PYTHONUNBUFFERED=1 \
     SIMULATION_MODE=true \
     METRICS_PORT=8000
 
 EXPOSE 8000
+
+USER 10001:10001
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -11,7 +11,14 @@ pub enum IdentityError {
     DidResolution(String),
     Flock(String),
     Qdrant(String),
-    InvalidSeed { expected: usize, got: usize },
+    InvalidSeed {
+        expected: usize,
+        got: usize,
+    },
+    Sovereignty {
+        control: &'static str,
+        reason: String,
+    },
 }
 
 impl fmt::Display for IdentityError {
@@ -25,6 +32,9 @@ impl fmt::Display for IdentityError {
             Self::Qdrant(m) => write!(f, "Qdrant error: {m}"),
             Self::InvalidSeed { expected, got } => {
                 write!(f, "invalid seed length: expected {expected}, got {got}")
+            }
+            Self::Sovereignty { control, reason } => {
+                write!(f, "FAIL_CLOSED[{control}]: {reason}")
             }
         }
     }
