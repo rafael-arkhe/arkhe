@@ -6,7 +6,9 @@
 //! (`DeliberationOutcome::dissenting_groups`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::governance::ReputationMatrix;
 
 /// Limiar padrão de *bridging score* mínimo para aprovação transversal.
 pub const DEFAULT_MIN_BRIDGING_SCORE: f64 = 0.5;
@@ -150,4 +152,192 @@ pub trait BridgingEvaluator {
         groups: &[OpinionGroup],
         policy: &BridgingPolicy,
     ) -> Result<DeliberationOutcome, BridgingError>;
+}
+
+fn validate_policy(policy: &BridgingPolicy) -> Result<(), BridgingError> {
+    if !policy.min_bridging_score.is_finite()
+        || policy.min_bridging_score <= 0.0
+        || policy.min_bridging_score > 1.0
+    {
+        return Err(BridgingError::InvalidPolicy(
+            "min_bridging_score deve ser finito e estar em (0.0, 1.0]",
+        ));
+    }
+    if policy.min_distinct_groups < DEFAULT_MIN_DISTINCT_GROUPS {
+        return Err(BridgingError::InvalidPolicy(
+            "min_distinct_groups deve ser >= 2 para deliberação plural",
+        ));
+    }
+    if !policy.min_group_participation.is_finite()
+        || policy.min_group_participation <= 0.0
+        || policy.min_group_participation > 1.0
+    {
+        return Err(BridgingError::InvalidPolicy(
+            "min_group_participation deve ser finito e estar em (0.0, 1.0]",
+        ));
+    }
+    if !policy.dissent_threshold.is_finite() || !(0.0..=1.0).contains(&policy.dissent_threshold) {
+        return Err(BridgingError::InvalidPolicy(
+            "dissent_threshold deve ser finito e estar em [0.0, 1.0]",
+        ));
+    }
+    Ok(())
+}
+
+impl BridgingEvaluator for ReputationMatrix {
+    fn evaluate_bridging(
+        &self,
+        proposal_id: &str,
+        groups: &[OpinionGroup],
+        policy: &BridgingPolicy,
+    ) -> Result<DeliberationOutcome, BridgingError> {
+        validate_policy(policy)?;
+
+        if !self.proposals.iter().any(|p| p.id == proposal_id) {
+            return Err(BridgingError::UnknownProposal(proposal_id.to_string()));
+        }
+        if groups.len() < policy.min_distinct_groups {
+            return Err(BridgingError::InsufficientGroups {
+                required: policy.min_distinct_groups,
+                found: groups.len(),
+            });
+        }
+
+        // Valida partição disjunta de grupos e votantes registrados (fail-closed contra Sybil/sobreposição).
+        let mut seen_groups = BTreeSet::new();
+        let mut voter_group: BTreeMap<&str, &str> = BTreeMap::new();
+        for group in groups {
+            if group.id.trim().is_empty() || !seen_groups.insert(group.id.as_str()) {
+                return Err(BridgingError::DuplicateGroup(group.id.clone()));
+            }
+            if group.member_ids.is_empty() {
+                return Err(BridgingError::EmptyGroup(group.id.clone()));
+            }
+            if !group.weight.is_finite() || group.weight <= 0.0 {
+                return Err(BridgingError::InvalidGroupWeight(group.id.clone()));
+            }
+            for member_id in &group.member_ids {
+                if !self.voters.contains_key(member_id) {
+                    return Err(BridgingError::UnknownVoter(member_id.clone()));
+                }
+                if let Some(prev_group) = voter_group.insert(member_id.as_str(), group.id.as_str())
+                {
+                    return Err(BridgingError::OverlappingVoter {
+                        voter_id: member_id.clone(),
+                        first_group: prev_group.to_string(),
+                        second_group: group.id.clone(),
+                    });
+                }
+            }
+        }
+
+        // Ordena grupos por `id` para garantir determinismo independente da ordem de entrada.
+        let mut ordered_groups: Vec<&OpinionGroup> = groups.iter().collect();
+        ordered_groups.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let proposal_votes = self.votes_cast.get(proposal_id);
+        let proposal_weights = self.vote_weights.get(proposal_id);
+
+        let mut group_supports = BTreeMap::new();
+        let mut dissenting_groups = Vec::new();
+        let mut bridging_score = 1.0_f64;
+        let mut weighted_support_num = 0.0_f64;
+        let mut weighted_support_den = 0.0_f64;
+        let mut all_groups_met_participation = true;
+
+        for group in &ordered_groups {
+            let mut support_weight = 0.0_f64;
+            let mut total_weight = 0.0_f64;
+            let mut voted_count = 0usize;
+            let mut dissenting_voter_ids = Vec::new();
+
+            for member_id in &group.member_ids {
+                if let Some(support) = proposal_votes.and_then(|v| v.get(member_id).copied()) {
+                    voted_count += 1;
+                    let w = proposal_weights
+                        .and_then(|wm| wm.get(member_id).copied())
+                        .unwrap_or_else(|| {
+                            self.voters
+                                .get(member_id)
+                                .map_or(0.0, |r| (r.normalized / 100.0).clamp(0.0, 1.0))
+                        });
+                    if w.is_finite() && w > 0.0 {
+                        total_weight += w;
+                        if support {
+                            support_weight += w;
+                        }
+                    }
+                    if !support {
+                        dissenting_voter_ids.push(member_id.clone());
+                    }
+                }
+            }
+
+            dissenting_voter_ids.sort();
+
+            let participation = voted_count as f64 / group.member_ids.len() as f64;
+            if participation < policy.min_group_participation {
+                all_groups_met_participation = false;
+            }
+
+            let support_ratio = if total_weight > 0.0 && support_weight.is_finite() {
+                (support_weight / total_weight).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            group_supports.insert(group.id.clone(), support_ratio);
+            if support_ratio < bridging_score {
+                bridging_score = support_ratio;
+            }
+            weighted_support_num += group.weight * support_ratio;
+            weighted_support_den += group.weight;
+
+            if !dissenting_voter_ids.is_empty() || support_ratio < policy.dissent_threshold {
+                dissenting_groups.push(DissentRecord {
+                    group_id: group.id.clone(),
+                    support_ratio,
+                    dissent_ratio: (1.0 - support_ratio).clamp(0.0, 1.0),
+                    dissenting_voter_ids,
+                    minority_preserved: true,
+                });
+            }
+        }
+
+        let group_weighted_support = if weighted_support_den > 0.0 {
+            (weighted_support_num / weighted_support_den).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let total_voters = self.voters.len();
+        let mean_phi = if total_voters == 0 || self.voters.values().any(|v| !v.phi_c.is_finite()) {
+            0.0
+        } else {
+            let avg = self.voters.values().map(|v| v.phi_c).sum::<f64>() / total_voters as f64;
+            if avg.is_finite() {
+                avg
+            } else {
+                0.0
+            }
+        };
+        let table_live = mean_phi.is_finite() && mean_phi > 0.577350;
+
+        let approved = table_live
+            && all_groups_met_participation
+            && bridging_score.is_finite()
+            && bridging_score >= policy.min_bridging_score;
+
+        Ok(DeliberationOutcome {
+            proposal_id: proposal_id.to_string(),
+            approved,
+            bridging_score,
+            overall_weighted_support: self.expected_support(proposal_id),
+            group_weighted_support,
+            group_supports,
+            dissenting_groups,
+            active_groups: ordered_groups.len(),
+            table_live,
+        })
+    }
 }
