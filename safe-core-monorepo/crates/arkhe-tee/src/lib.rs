@@ -70,8 +70,9 @@ pub use dcap_qvl::QuoteCollateralV3;
 pub use error::{TeeError, TeeResult};
 #[cfg(feature = "tdx")]
 pub use quote_gen::{
-    detect_quote_backend, generate_tdx_quote, generate_tdx_quote_via_tsm_dir, TdxGetQuoteReq,
-    TdxQuoteBackend, MAX_TDX_QUOTE_BYTES, TDX_GET_QUOTE_IOCTL, TSM_REPORT_CONFIGFS_DIR,
+    detect_quote_backend, generate_tdx_quote, generate_tdx_quote_via_tsm_dir, read_tsm_outblob,
+    TdxGetQuoteReq, TdxQuoteBackend, MAX_TDX_QUOTE_BYTES, TDX_GET_QUOTE_IOCTL,
+    TSM_REPORT_CONFIGFS_DIR,
 };
 #[cfg(feature = "tdx")]
 pub use quote_meta::{parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX};

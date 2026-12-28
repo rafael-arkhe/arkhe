@@ -4903,3 +4903,354 @@ async fn test_l10_quarantine_rehydrates_from_audit_log_on_restart() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[tokio::test]
+async fn commit_verdict_and_propose_verdict_fail_closed_on_poisoned_verifier_locks() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[140u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[141u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[142u8; 32]);
+
+    let trusted_workload = WorkloadIdentityBinding {
+        workload_id: "arkhe-verifier:poison-latch-test".into(),
+        binary_sha256: vec![0x51; 32],
+        trusted_base_manifest_digest: vec![0x52; 32],
+        compiler_version: "rustc-1.100.1".into(),
+    };
+
+    // Inicia servidor de cognição para emitir proposta assinada válida.
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![0x61; 32],
+        parameters_digest: vec![0x62; 32],
+        context_refs: vec![],
+        request_identity: vec![0x63; 32],
+        claimed_created_at: 1_735_001_000,
+        prompt: "Verify fail-closed latch on poisoned verifier mutexes.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
+        phi_c: None,
+        declared_effect: None,
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let proposal = CognitionServiceClient::new(cog_ch)
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .proposal
+        .unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_clock = proposal.logical_clock.as_ref().unwrap();
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+
+    let build_cert = |round: u64, vote: arkhe_federation_proto::PrepareVote| {
+        let vote_clock = vote.logical_clock.clone().unwrap();
+        let commit_clock =
+            advance_logical_clock(Some(&vote_clock), Some(&coordinator_clock), "commit");
+        let mut cert = CommitCertificate {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            quorum_threshold: 1,
+            total_verifiers: 1,
+            commit_clock: Some(commit_clock),
+            votes: vec![vote],
+            canonical_digest: vec![],
+            workload_identity: Some(trusted_workload.clone()),
+        };
+        cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+        cert
+    };
+
+    const EXPECTED_LATCH_MSG: &str = "FAIL_CLOSED: verifier instance latched after lock poison";
+
+    // Cenário 1: `prepared_rounds` envenenado após `propose_verdict` -> `commit_verdict` falha
+    // fechado com `Internal`, aciona o latch e bloqueia todas as RPCs subsequentes em O(1).
+    let ver_listener_1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr_1 = ver_listener_1.local_addr().unwrap();
+    let ver_svc_1 = Arc::new(
+        FormalVerificationGrpcService::new(
+            ver_key.clone(),
+            gateway_key.verifying_key(),
+            cog_key.verifying_key(),
+            vec!["runtime.arkhe.local".into()],
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_trusted_workloads(vec![trusted_workload.clone()]),
+    );
+    let ver_svc_1_server = Arc::clone(&ver_svc_1);
+    let ver_tls_1 = ver_tls.server_tls_config();
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls_1)
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::from_arc(ver_svc_1_server))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener_1))
+            .await
+            .unwrap();
+    });
+
+    let ver_ch_1 = connect_mtls_channel(
+        &format!("https://{ver_addr_1}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client_1 = FormalVerificationServiceClient::new(ver_ch_1);
+
+    let vote_r1 = ver_client_1
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .vote
+        .unwrap();
+    let cert_r1 = build_cert(1, vote_r1);
+    assert!(!ver_svc_1.is_corrupted_latched());
+
+    ver_svc_1.poison_prepared_rounds_for_test();
+
+    let commit_err = ver_client_1
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(commit_err.code(), tonic::Code::Internal);
+    assert!(ver_svc_1.is_corrupted_latched());
+
+    // Todas as RPCs subsequentes devem falhar imediatamente em O(1) com FailedPrecondition.
+    let latched_verify = ver_client_1
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_verify.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_verify.message(), EXPECTED_LATCH_MSG);
+
+    let latched_propose = ver_client_1
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_propose.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_propose.message(), EXPECTED_LATCH_MSG);
+
+    let latched_commit = ver_client_1
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_commit.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_commit.message(), EXPECTED_LATCH_MSG);
+
+    // Cenário 2: `prepared_rounds` envenenado antes de `propose_verdict` -> falha fechado com
+    // `Internal`, aciona o latch e bloqueia RPCs subsequentes.
+    let ver_listener_2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr_2 = ver_listener_2.local_addr().unwrap();
+    let ver_svc_2 = Arc::new(
+        FormalVerificationGrpcService::new(
+            ver_key.clone(),
+            gateway_key.verifying_key(),
+            cog_key.verifying_key(),
+            vec!["runtime.arkhe.local".into()],
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_trusted_workloads(vec![trusted_workload.clone()]),
+    );
+    ver_svc_2.poison_prepared_rounds_for_test();
+    let ver_svc_2_server = Arc::clone(&ver_svc_2);
+    let ver_tls_2 = ver_tls.server_tls_config();
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls_2)
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::from_arc(ver_svc_2_server))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener_2))
+            .await
+            .unwrap();
+    });
+
+    let ver_ch_2 = connect_mtls_channel(
+        &format!("https://{ver_addr_2}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client_2 = FormalVerificationServiceClient::new(ver_ch_2);
+
+    let propose_err = ver_client_2
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(propose_err.code(), tonic::Code::Internal);
+    assert!(ver_svc_2.is_corrupted_latched());
+
+    let latched_verify_2 = ver_client_2
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_verify_2.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_verify_2.message(), EXPECTED_LATCH_MSG);
+
+    // Cenário 3: `local_clock` envenenado -> falha fechado com `Internal`, aciona o latch e
+    // bloqueia `verify_proposal`, `propose_verdict` e `commit_verdict`.
+    let ver_listener_3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr_3 = ver_listener_3.local_addr().unwrap();
+    let ver_svc_3 = Arc::new(
+        FormalVerificationGrpcService::new(
+            ver_key,
+            gateway_key.verifying_key(),
+            cog_key.verifying_key(),
+            vec!["runtime.arkhe.local".into()],
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_trusted_workloads(vec![trusted_workload]),
+    );
+    ver_svc_3.poison_local_clock_for_test();
+    let ver_svc_3_server = Arc::clone(&ver_svc_3);
+    let ver_tls_3 = ver_tls.server_tls_config();
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls_3)
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::from_arc(ver_svc_3_server))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener_3))
+            .await
+            .unwrap();
+    });
+
+    let ver_ch_3 = connect_mtls_channel(
+        &format!("https://{ver_addr_3}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client_3 = FormalVerificationServiceClient::new(ver_ch_3);
+
+    let clock_err = ver_client_3
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(clock_err.code(), tonic::Code::Internal);
+    assert!(ver_svc_3.is_corrupted_latched());
+
+    let latched_verify_3 = ver_client_3
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_verify_3.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_verify_3.message(), EXPECTED_LATCH_MSG);
+
+    let latched_propose_3 = ver_client_3
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_propose_3.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_propose_3.message(), EXPECTED_LATCH_MSG);
+
+    let latched_commit_3 = ver_client_3
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_r1),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(latched_commit_3.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(latched_commit_3.message(), EXPECTED_LATCH_MSG);
+}

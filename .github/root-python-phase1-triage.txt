@@ -13,7 +13,6 @@
 #   - Critério de saída da Fase 1: 0 entradas neste arquivo (prazo alvo: 14 dias
 #     / 2 sprints), removendo o job `legacy-triage` na Fase 2.
 tests/test_agentfield_bridge.py
-tests/test_agi_hamiltonian_training.py
 tests/test_arklib.py
 tests/test_bridge.py
 tests/test_cannabis_triad.py
@@ -22,7 +21,6 @@ tests/test_cross_substrate.py
 tests/test_did_web_security.py
 tests/test_enterprise_mind.py
 tests/test_evolution_engine.py
-tests/test_hamiltonian_cathedral.py
 tests/test_healing_protocol.py
 tests/test_hyper_cognitive_ecosystem.py
 tests/test_immortality_protocol.py
@@ -37,7 +35,6 @@ tests/test_orcid_onchain.py
 tests/test_orkut_2.py
 tests/test_orkut_2_ip_soberana.py
 tests/test_passport_gateway.py
-tests/test_polynomial_arkhe.py
 tests/test_post_cathedral_substrates.py
 tests/test_ptbr_guard.py
 tests/test_self_reflexive_cathedral.py

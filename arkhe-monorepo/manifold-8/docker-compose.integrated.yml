@@ -124,9 +124,9 @@ services:
       kafka:
         condition: service_started
       roquo-sim:
-        condition: service_started
+        condition: service_healthy
       glass5d-sim:
-        condition: service_started
+        condition: service_healthy
     networks:
       - arkhe-network
     scale: 2
@@ -137,7 +137,9 @@ services:
   roquo-sim:
     build:
       context: ./simulators
-      dockerfile: Dockerfile.roquo
+      dockerfile: Dockerfile
+      args:
+        SIMULATOR_SCRIPT: roquo_sim.py
     environment:
       - HOST=0.0.0.0
       - ARKHE_API_KEY=${ARKHE_API_KEY:-}
@@ -152,7 +154,9 @@ services:
   glass5d-sim:
     build:
       context: ./simulators
-      dockerfile: Dockerfile.glass5d
+      dockerfile: Dockerfile
+      args:
+        SIMULATOR_SCRIPT: glass5d_sim.py
     environment:
       - HOST=0.0.0.0
       - ARKHE_API_KEY=${ARKHE_API_KEY:-}
@@ -170,7 +174,9 @@ services:
   sqc-sim:
     build:
       context: ./simulators
-      dockerfile: Dockerfile.sqc
+      dockerfile: Dockerfile
+      args:
+        SIMULATOR_SCRIPT: sqc_sim.py
     environment:
       - HOST=0.0.0.0
       - ORCHESTRATION_ENABLED=true

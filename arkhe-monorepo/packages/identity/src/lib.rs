@@ -14,6 +14,9 @@ pub mod mnemonic;
 #[cfg(feature = "std")]
 pub mod did;
 
+#[cfg(feature = "std")]
+pub mod sovereignty;
+
 #[cfg(feature = "flock")]
 pub mod flock_bridge;
 
@@ -29,6 +32,11 @@ pub use derivation::{derive_master_identity, pqc};
 
 #[cfg(feature = "std")]
 pub use did::{build_did, generate_did_document, resolve_did};
+
+#[cfg(feature = "std")]
+pub use sovereignty::{
+    car_pds_exit, eas_attestation, erc4337_binding, plural_public_binding, SovereigntyVerifier,
+};
 
 #[cfg(feature = "std")]
 pub use types::*;

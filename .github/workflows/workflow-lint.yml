@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/dependabot.yml"
       - ".github/workflow-lint-baseline.json"
       - "tools/scripts/validate_workflows.py"
       - "tools/scripts/check_workflow_hygiene.py"
@@ -13,6 +14,7 @@ on:
       - main
     paths:
       - ".github/workflows/**"
+      - ".github/dependabot.yml"
       - ".github/workflow-lint-baseline.json"
       - "tools/scripts/validate_workflows.py"
       - "tools/scripts/check_workflow_hygiene.py"

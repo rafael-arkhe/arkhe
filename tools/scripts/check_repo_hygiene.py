@@ -11,6 +11,8 @@ Checks all git-tracked files in the repository and fails with exit code 1 if:
 4. Any tracked Python file (``.py``) invokes ``pickle.load``, ``pickle.loads``,
    ``joblib.load``, ``torch.load``, or passes ``allow_pickle=True`` outside the
    explicitly audited ``unsafe-pickle:`` allowlist.
+5. Any tracked ``Dockerfile`` / ``Dockerfile.*`` / ``*.Dockerfile`` omits a non-root ``USER``
+   instruction in its final build stage outside the ``dockerfile-nonroot:`` allowlist.
 
 Uses only the Python 3 standard library (offline, no external dependencies).
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import configparser
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -91,13 +94,14 @@ def list_tracked_files(root: Path) -> list[str]:
 
 def load_allowlist(
     allowlist_path: Path | None,
-) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
-    """Load (zero_byte, forbidden_dir, unsafe_pickle) allowlists from an optional file."""
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
+    """Load (zero_byte, forbidden_dir, unsafe_pickle, dockerfile_nonroot) allowlists."""
     zero_byte: set[str] = set()
     forbidden_dir: set[str] = set()
     unsafe_pickle: set[str] = set()
+    dockerfile_nonroot: set[str] = set()
     if allowlist_path is None or not allowlist_path.is_file():
-        return frozenset(), frozenset(), frozenset()
+        return frozenset(), frozenset(), frozenset(), frozenset()
 
     for raw_line in allowlist_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
@@ -109,10 +113,17 @@ def load_allowlist(
             forbidden_dir.add(line.removeprefix("forbidden-dir:").strip())
         elif line.startswith("unsafe-pickle:"):
             unsafe_pickle.add(line.removeprefix("unsafe-pickle:").strip())
+        elif line.startswith("dockerfile-nonroot:"):
+            dockerfile_nonroot.add(line.removeprefix("dockerfile-nonroot:").strip())
         else:
             zero_byte.add(line)
 
-    return frozenset(zero_byte), frozenset(forbidden_dir), frozenset(unsafe_pickle)
+    return (
+        frozenset(zero_byte),
+        frozenset(forbidden_dir),
+        frozenset(unsafe_pickle),
+        frozenset(dockerfile_nonroot),
+    )
 
 
 def find_zero_byte_files(
@@ -291,6 +302,94 @@ def find_unsafe_pickle_calls(
     return violations
 
 
+def _is_dockerfile_path(rel: str) -> bool:
+    """Return True if ``rel`` refers to a Dockerfile (excluding docs/text extensions)."""
+    name = Path(rel).name
+    if name == "Dockerfile" or name.endswith(".Dockerfile"):
+        return True
+    if not name.startswith("Dockerfile."):
+        return False
+    suffix = Path(name).suffix.lower()
+    return suffix not in {".md", ".txt", ".json", ".yml", ".yaml"}
+
+
+def _join_dockerfile_continuations(content: str) -> list[str]:
+    """Join backslash-continued lines and discard comments/blank lines."""
+    logical_lines: list[str] = []
+    buffer = ""
+    for raw_line in content.splitlines():
+        stripped = raw_line.strip()
+        if not buffer and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.endswith("\\"):
+            buffer += stripped[:-1] + " "
+        else:
+            buffer += stripped
+            logical_lines.append(buffer.strip())
+            buffer = ""
+    if buffer.strip():
+        logical_lines.append(buffer.strip())
+    return logical_lines
+
+
+def _split_dockerfile_stages(content: str) -> list[list[str]]:
+    """Split a Dockerfile into stages delimited by FROM instructions."""
+    stages: list[list[str]] = []
+    for line in _join_dockerfile_continuations(content):
+        if re.match(r"^FROM\s+", line, flags=re.IGNORECASE):
+            stages.append([line])
+        elif stages:
+            stages[-1].append(line)
+    return stages
+
+
+def _final_stage_user(stage_lines: list[str]) -> str | None:
+    """Return the last USER instruction value in a Dockerfile stage."""
+    user_value: str | None = None
+    for line in stage_lines:
+        match = re.match(r"^USER\s+([^\s#]+)", line, flags=re.IGNORECASE)
+        if match:
+            user_value = match.group(1).strip()
+    return user_value
+
+
+def _is_nonroot_user(user_spec: str | None) -> bool:
+    """Return True iff USER is defined and does not target root or UID 0."""
+    if not user_spec:
+        return False
+    primary = user_spec.split(":", 1)[0].strip().lower()
+    return primary not in {"", "root", "0"}
+
+
+def find_unhardened_dockerfiles(
+    root: Path,
+    files: list[str],
+    allowlist: frozenset[str] = frozenset(),
+) -> list[tuple[str, str]]:
+    """Return ``(rel_path, reason)`` violations for tracked Dockerfiles lacking non-root USER."""
+    violations: list[tuple[str, str]] = []
+    for rel in files:
+        if not _is_dockerfile_path(rel) or rel in allowlist:
+            continue
+        full = root / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+        try:
+            content = full.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            violations.append((rel, "unable to read Dockerfile as UTF-8"))
+            continue
+        stages = _split_dockerfile_stages(content)
+        if not stages:
+            violations.append((rel, "missing FROM instruction"))
+            continue
+        user_spec = _final_stage_user(stages[-1])
+        if not _is_nonroot_user(user_spec):
+            found = user_spec if user_spec is not None else "<missing>"
+            violations.append((rel, f"final stage must declare a non-root USER (found: {found})"))
+    return violations
+
+
 def check_repo(
     root: Path,
     allowlist_file: Path | None = None,
@@ -299,21 +398,24 @@ def check_repo(
     list[str],
     list[tuple[str, str]],
     list[tuple[str, int, str]],
+    list[tuple[str, str]],
     int,
     int,
 ]:
     """Run all hygiene checks and return violations plus scan counts."""
     files = list_tracked_files(root)
-    zero_allow, dir_allow, unsafe_pickle_allow = load_allowlist(allowlist_file)
+    zero_allow, dir_allow, unsafe_pickle_allow, dockerfile_allow = load_allowlist(allowlist_file)
     zero_offending, zero_allowlisted = find_zero_byte_files(root, files, zero_allow)
     dir_offending = find_forbidden_dir_files(files, FORBIDDEN_TOP_LEVEL_DIRS, dir_allow)
     invalid_submodules = find_invalid_gitmodules(root)
     unsafe_pickle_calls = find_unsafe_pickle_calls(root, files, unsafe_pickle_allow)
+    unhardened_dockerfiles = find_unhardened_dockerfiles(root, files, dockerfile_allow)
     return (
         zero_offending,
         dir_offending,
         invalid_submodules,
         unsafe_pickle_calls,
+        unhardened_dockerfiles,
         len(files),
         len(zero_allowlisted),
     )
@@ -323,7 +425,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Validate repository hygiene (zero-byte files, forbidden dirs, "
-            ".gitmodules, unsafe pickle/torch deserialization AST guard)."
+            ".gitmodules, unsafe pickle/torch deserialization AST guard, "
+            "non-root Dockerfile hardening)."
         )
     )
     parser.add_argument(
@@ -347,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
         dir_offending,
         invalid_submodules,
         unsafe_pickle_calls,
+        unhardened_dockerfiles,
         total_files,
         total_allowlisted,
     ) = check_repo(root, allowlist_path)
@@ -356,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         and not dir_offending
         and not invalid_submodules
         and not unsafe_pickle_calls
+        and not unhardened_dockerfiles
     ):
         print(
             f"ok: repo hygiene guard passed ({total_files} tracked file(s) scanned; "
@@ -403,6 +508,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {rel}:{lineno}: {rule}")
         if len(unsafe_pickle_calls) > 20:
             print(f"  ... and {len(unsafe_pickle_calls) - 20} more.")
+
+    if unhardened_dockerfiles:
+        print(
+            f"repo hygiene FAILED: found {len(unhardened_dockerfiles)} Dockerfile(s) "
+            "without non-root USER in final stage:"
+        )
+        for rel, reason in unhardened_dockerfiles[:20]:
+            print(f"::error file={rel}::FAIL_CLOSED: {reason}")
+            print(f"  - {rel}: {reason}")
+        if len(unhardened_dockerfiles) > 20:
+            print(f"  ... and {len(unhardened_dockerfiles) - 20} more.")
 
     return 1
 
