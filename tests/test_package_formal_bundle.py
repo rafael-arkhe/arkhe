@@ -123,30 +123,30 @@ class PackageFormalBundleTests(unittest.TestCase):
                 orig_vectors = tf.extractfile("agi_kernel_vectors.json").read().decode("utf-8")
 
             manifest_cases = (
-                ("duplicate_key", '"version": "v2.0.0"'),
-                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2'),
-                ("nan_constant", '"nan_probe": NaN'),
-                ("infinity_constant", '"inf_probe": Infinity'),
-                ("neg_infinity_constant", '"neg_inf_probe": -Infinity'),
+                ("duplicate_key", '"version": "v2.0.0"', "duplicada"),
+                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2', "NFC"),
+                ("nan_constant", '"nan_probe": NaN', "constante JSON"),
+                ("infinity_constant", '"inf_probe": Infinity', "constante JSON"),
+                ("neg_infinity_constant", '"neg_inf_probe": -Infinity', "constante JSON"),
             )
-            for case_name, fragment in manifest_cases:
+            for case_name, fragment, pattern in manifest_cases:
                 with self.subTest(target="manifest.json", case=case_name):
                     mutated_tar = tmp / f"manifest_{case_name}.tar.gz"
                     mutated_manifest = _inject_before_closing_brace(orig_manifest, fragment).encode(
                         "utf-8"
                     )
                     _rewrite_tarball(tarball, mutated_tar, {"manifest.json": mutated_manifest})
-                    with self.assertRaises(StrictJsonError):
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
                         packager.verify_bundle(mutated_tar)
 
             vectors_cases = (
-                ("duplicate_key", '"schema_version": "arkhe-agi-kernel-vectors-v1"'),
-                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2'),
-                ("nan_constant", '"nan_probe": NaN'),
-                ("infinity_constant", '"inf_probe": Infinity'),
-                ("neg_infinity_constant", '"neg_inf_probe": -Infinity'),
+                ("duplicate_key", '"schema_version": "arkhe-agi-kernel-vectors-v1"', "duplicada"),
+                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2', "NFC"),
+                ("nan_constant", '"nan_probe": NaN', "constante JSON"),
+                ("infinity_constant", '"inf_probe": Infinity', "constante JSON"),
+                ("neg_infinity_constant", '"neg_inf_probe": -Infinity', "constante JSON"),
             )
-            for case_name, fragment in vectors_cases:
+            for case_name, fragment, pattern in vectors_cases:
                 with self.subTest(target="agi_kernel_vectors.json", case=case_name):
                     mutated_tar = tmp / f"vectors_{case_name}.tar.gz"
                     mutated_vectors = _inject_before_closing_brace(orig_vectors, fragment).encode(
@@ -168,7 +168,7 @@ class PackageFormalBundleTests(unittest.TestCase):
                             "agi_kernel_vectors.json": mutated_vectors,
                         },
                     )
-                    with self.assertRaises(StrictJsonError):
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
                         packager.verify_bundle(mutated_tar)
 
 

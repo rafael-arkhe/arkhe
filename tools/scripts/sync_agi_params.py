@@ -25,13 +25,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
 
 from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
-
-ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("agi_params.json")
 ABI_MANIFEST_REL = Path("agi_kernel_abi.json")

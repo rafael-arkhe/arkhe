@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, Mutex};
 use zeroize::Zeroizing;
@@ -28,9 +28,16 @@ use crate::witness::RemoteWitness;
 /// Tempo limite padrão de E/S para chamadas RPC à testemunha via socket local.
 pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Tamanho máximo (em bytes) aceito para um frame RPC NDJSON da testemunha via socket local.
+pub const MAX_WITNESS_RPC_LINE_BYTES: usize = 256 * 1024;
+
+/// Tamanho máximo (em bytes) aceito ao carregar o arquivo de estado persistido da testemunha.
+pub const MAX_WITNESS_STATE_BYTES: usize = 64 * 1024;
+
 /// Estado persistido em disco por uma testemunha independente para detecção de
 /// regressão de `tree_size` e equivocação entre reinicializações.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessPersistedState {
     /// Último `tree_size` coassinado com sucesso pela testemunha.
     pub tree_size: u64,
@@ -39,7 +46,7 @@ pub struct WitnessPersistedState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum WitnessRpcRequest {
     Describe {
         auth_token: String,
@@ -52,7 +59,7 @@ enum WitnessRpcRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 enum WitnessRpcResponse {
     Descriptor {
         descriptor: TrustedWitness,
@@ -301,15 +308,32 @@ impl WitnessRuntime {
 pub fn load_witness_state(
     path: &Path,
 ) -> Result<Option<WitnessPersistedState>, EvidenceClientError> {
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(path).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao ler estado persistido da testemunha '{}': {e}",
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(EvidenceClientError::Io(format!(
+                "falha ao abrir estado persistido da testemunha '{}': {e}",
+                path.display()
+            )));
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_WITNESS_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao ler estado persistido da testemunha '{}': {e}",
+                path.display()
+            ))
+        })?;
+    if bytes.len() > MAX_WITNESS_STATE_BYTES {
+        return Err(EvidenceClientError::Serialization(format!(
+            "estado persistido da testemunha '{}' excede o limite máximo de {MAX_WITNESS_STATE_BYTES} bytes",
             path.display()
-        ))
-    })?;
+        )));
+    }
     let state: WitnessPersistedState = serde_json::from_slice(&bytes).map_err(|e| {
         EvidenceClientError::Serialization(format!(
             "estado persistido da testemunha '{}' corrompido: {e}",
@@ -486,11 +510,19 @@ async fn handle_witness_connection(
 
     let (reader_half, mut writer_half) = stream.split();
     let mut reader = BufReader::new(reader_half);
-    let mut line = String::new();
-    match reader.read_line(&mut line).await {
-        Ok(0) | Err(_) => return,
-        Ok(_) => {}
-    }
+    let line = match read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES).await {
+        Ok(Some(line)) => line,
+        Ok(None) => return,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            let resp = WitnessRpcResponse::Error {
+                kind: WitnessErrorKind::Rejected,
+                message: format!("requisição da testemunha rejeitada: {e}"),
+            };
+            let _ = write_witness_response(&mut writer_half, &resp).await;
+            return;
+        }
+        Err(_) => return,
+    };
 
     let resp = match serde_json::from_str::<WitnessRpcRequest>(line.trim()) {
         Ok(req) => runtime.handle_request(req).await,
@@ -501,6 +533,31 @@ async fn handle_witness_connection(
     };
 
     let _ = write_witness_response(&mut writer_half, &resp).await;
+}
+
+async fn read_bounded_line_async<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let mut buf = Vec::new();
+    let n = limited.read_until(b'\n', &mut buf).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("frame RPC da testemunha excede o limite máximo de {max_bytes} bytes"),
+        ));
+    }
+    let line = String::from_utf8(buf).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("frame RPC da testemunha contém UTF-8 inválido: {e}"),
+        )
+    })?;
+    Ok(Some(line))
 }
 
 async fn write_witness_response<W: AsyncWriteExt + Unpin>(
@@ -673,19 +730,27 @@ async fn send_witness_rpc(
         })?;
 
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).await.map_err(|e| {
-            EvidenceClientError::Unavailable(format!(
-                "falha ao ler resposta da testemunha '{}': {e}",
-                socket_path.display()
-            ))
-        })?;
-        if n == 0 {
-            return Err(EvidenceClientError::Unavailable(format!(
-                "testemunha '{}' encerrou conexão sem resposta",
-                socket_path.display()
-            )));
-        }
+        let line = match read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES).await {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "testemunha '{}' encerrou conexão sem resposta",
+                    socket_path.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "resposta da testemunha '{}' rejeitada: {e}",
+                    socket_path.display()
+                )));
+            }
+            Err(e) => {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "falha ao ler resposta da testemunha '{}': {e}",
+                    socket_path.display()
+                )));
+            }
+        };
 
         serde_json::from_str::<WitnessRpcResponse>(line.trim()).map_err(|e| {
             EvidenceClientError::Serialization(format!(
@@ -879,5 +944,164 @@ mod tests {
         assert!(matches!(err, Err(EvidenceClientError::Rejected(_))));
 
         handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn witness_socket_rejects_oversized_frame_and_unknown_fields_fail_closed() {
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w-bounds.sock");
+        let state_path = dir.path().join("w-bounds.state.json");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-bounds".to_string());
+
+        // 1. Campos desconhecidos devem ser rejeitados nos 3 contratos JSON da testemunha.
+        let unknown_state_path = dir.path().join("unknown-field.state.json");
+        let unknown_state_json = format!(
+            "{{\"tree_size\":1,\"mmr_root_hex\":\"{}\",\"unexpected\":true}}",
+            hex::encode([0x11; 32])
+        );
+        std::fs::write(&unknown_state_path, &unknown_state_json).expect("write unknown state");
+        let err_state = load_witness_state(&unknown_state_path)
+            .expect_err("WitnessPersistedState deve rejeitar campo desconhecido");
+        assert!(matches!(err_state, EvidenceClientError::Serialization(_)));
+
+        let unknown_req_json = format!(
+            "{{\"op\":\"describe\",\"auth_token\":\"{}\",\"extra_field\":123}}",
+            *token
+        );
+        assert!(
+            serde_json::from_str::<WitnessRpcRequest>(&unknown_req_json).is_err(),
+            "WitnessRpcRequest deve rejeitar campo desconhecido"
+        );
+
+        let unknown_resp_json =
+            "{\"status\":\"error\",\"kind\":\"rejected\",\"message\":\"x\",\"extra_field\":true}";
+        assert!(
+            serde_json::from_str::<WitnessRpcResponse>(unknown_resp_json).is_err(),
+            "WitnessRpcResponse deve rejeitar campo desconhecido"
+        );
+
+        // 2. Arquivo de estado acima de MAX_WITNESS_STATE_BYTES (JSON válido com padding) deve falhar fechado.
+        let oversized_state_path = dir.path().join("oversized.state.json");
+        let state_prefix = format!(
+            "{{\"tree_size\":1,\"mmr_root_hex\":\"{}\"",
+            hex::encode([0x22; 32])
+        );
+        let pad_len = (MAX_WITNESS_STATE_BYTES + 64).saturating_sub(state_prefix.len() + 1);
+        let oversized_state_json = format!("{state_prefix}{}}}", " ".repeat(pad_len));
+        assert!(oversized_state_json.len() > MAX_WITNESS_STATE_BYTES);
+        std::fs::write(&oversized_state_path, &oversized_state_json).expect("write big state");
+        let err_big_state = load_witness_state(&oversized_state_path).expect_err(
+            "load_witness_state deve rejeitar arquivo acima de MAX_WITNESS_STATE_BYTES",
+        );
+        assert!(matches!(
+            err_big_state,
+            EvidenceClientError::Serialization(_)
+        ));
+
+        // 3. Servidor da testemunha deve rejeitar requisição com campo desconhecido e frame acima do limite.
+        let handle = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-bounds-check".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(11)),
+            auth_token: token.clone(),
+            socket_path: sock_path.clone(),
+            state_path,
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+        })
+        .await
+        .expect("spawn witness");
+
+        // 3a. Requisição com campo desconhecido no socket real -> WitnessRpcResponse::Error(Rejected).
+        {
+            let mut stream = UnixStream::connect(&sock_path).await.expect("connect");
+            let mut payload = unknown_req_json.into_bytes();
+            payload.push(b'\n');
+            stream.write_all(&payload).await.expect("write unknown req");
+            stream.flush().await.expect("flush unknown req");
+
+            let mut reader = BufReader::new(stream);
+            let mut resp_line = String::new();
+            reader.read_line(&mut resp_line).await.expect("read resp");
+            let resp: WitnessRpcResponse =
+                serde_json::from_str(resp_line.trim()).expect("parse resp");
+            assert!(matches!(
+                resp,
+                WitnessRpcResponse::Error {
+                    kind: WitnessErrorKind::Rejected,
+                    ..
+                }
+            ));
+        }
+
+        // 3b. Frame RPC válido com padding acima de MAX_WITNESS_RPC_LINE_BYTES -> rejeitado fail-closed.
+        {
+            let mut stream = UnixStream::connect(&sock_path).await.expect("connect");
+            let req_prefix = format!("{{\"op\":\"describe\",\"auth_token\":\"{}\"", *token);
+            let req_suffix = "}\n";
+            let req_pad = (MAX_WITNESS_RPC_LINE_BYTES + 1)
+                .saturating_sub(req_prefix.len() + req_suffix.len());
+            let oversized_req = format!("{req_prefix}{}{req_suffix}", " ".repeat(req_pad));
+            assert!(oversized_req.len() > MAX_WITNESS_RPC_LINE_BYTES);
+            let _ = stream.write_all(oversized_req.as_bytes()).await;
+            let _ = stream.flush().await;
+
+            let mut reader = BufReader::new(stream);
+            let mut resp_line = String::new();
+            let n = reader.read_line(&mut resp_line).await.unwrap_or(0);
+            if n > 0 {
+                let resp: WitnessRpcResponse =
+                    serde_json::from_str(resp_line.trim()).expect("parse resp");
+                assert!(
+                    matches!(
+                        resp,
+                        WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Rejected,
+                            ..
+                        }
+                    ),
+                    "servidor deve rejeitar frame RPC acima de MAX_WITNESS_RPC_LINE_BYTES, obtido {resp:?}"
+                );
+            }
+        }
+
+        handle.shutdown().await;
+
+        // 4. Cliente RemoteSocketWitness deve rejeitar resposta RPC acima de MAX_WITNESS_RPC_LINE_BYTES.
+        let mock_sock = dir.path().join("w-oversized-resp.sock");
+        let mock_listener = UnixListener::bind(&mock_sock).expect("bind mock witness");
+        let mock_server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = mock_listener.accept().await {
+                let (r, mut w) = stream.split();
+                let mut reader = BufReader::new(r);
+                let mut req_line = String::new();
+                let _ = reader.read_line(&mut req_line).await;
+
+                let resp_prefix = format!(
+                    "{{\"status\":\"descriptor\",\"descriptor\":{{\"witness_id\":\"mock\",\"public_key_hex\":\"{}\"}}",
+                    hex::encode([0x33; 32])
+                );
+                let resp_suffix = "}\n";
+                let resp_pad = (MAX_WITNESS_RPC_LINE_BYTES + 64)
+                    .saturating_sub(resp_prefix.len() + resp_suffix.len());
+                let oversized_resp = format!("{resp_prefix}{}{resp_suffix}", " ".repeat(resp_pad));
+                let _ = w.write_all(oversized_resp.as_bytes()).await;
+                let _ = w.flush().await;
+            }
+        });
+
+        let client_err = RemoteSocketWitness::connect_and_describe(
+            &mock_sock,
+            token,
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(client_err, Err(EvidenceClientError::Rejected(_))),
+            "cliente da testemunha deve rejeitar resposta acima de MAX_WITNESS_RPC_LINE_BYTES"
+        );
+        let _ = mock_server.await;
     }
 }

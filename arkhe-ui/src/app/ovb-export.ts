@@ -1,3 +1,4 @@
+import { createEpistemicTauRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
 import type { Tau } from '../cockpit/rules';
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
@@ -370,8 +371,8 @@ export function resolveOvbTau(
   }
   if (report.verdictKind === 'untrusted_signer' && !isTampered) {
     return {
-      tau: 'REPORTADO',
-      degraded: false,
+      tau: 'HIPÓTESE',
+      degraded: true,
       reason:
         'Assinatura válida, mas a chave do signatário não está autorizada na raiz de confiança ativa.',
     };
@@ -417,56 +418,52 @@ export function resolveOvbTau(
 export function resolveOvbEpistemicTau(
   report: OvbVerificationReport,
   isTampered: boolean,
-): import('@arkhe/ui').EpistemicTauRecord {
+): EpistemicTauRecord {
   const base = resolveOvbTau(report, isTampered);
   const receiptDigest = report.receipts[0]?.blake3Hex ?? null;
 
   if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
-    return {
+    return createEpistemicTauRecord({
       state: 'VERIFICADO',
-      labelPtBr: 'VERIFICADO',
       justificationPtBr: base.reason,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
         cryptographicallyVerified: true,
       },
-    };
+    });
   }
   if (!isTampered && report.verdictKind === 'policy_violation') {
-    return {
+    return createEpistemicTauRecord({
       state: 'HOLD',
-      labelPtBr: 'HOLD',
       justificationPtBr: base.reason,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
         cryptographicallyVerified: false,
       },
-    };
+    });
   }
   if (!isTampered && report.verdictKind === 'untrusted_signer') {
-    return {
+    return createEpistemicTauRecord({
       state: 'INDETERMINATE',
-      labelPtBr: 'INDETERMINATE',
       justificationPtBr: base.reason,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
         cryptographicallyVerified: false,
       },
-    };
+    });
   }
-  return {
+  return createEpistemicTauRecord({
     state: 'NAO_DEMONSTRADO',
-    labelPtBr: 'NÃO DEMONSTRADO',
     justificationPtBr: base.reason,
     provenance: {
       source: 'ovb-bundle',
       receiptDigest,
       cryptographicallyVerified: false,
     },
-  };
+  });
 }
 
 /**
@@ -784,7 +781,6 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
 
 export {
   DEFAULT_OBJECT_URL_REVOKE_DELAY_MS,
-  type DownloadTextFileOptions,
   downloadTextFile,
 } from './browser-io';
 

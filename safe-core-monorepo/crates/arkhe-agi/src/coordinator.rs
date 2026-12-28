@@ -8,8 +8,8 @@
 pub use crate::coordinator_governance::{
     classify_tool_action_severity, detect_verbalized_caution, evaluate_caution_without_stop,
     evaluate_tw4_policy_breach, evaluate_tw5_scope_drift, ActionSeverityClass,
-    CautionWithoutStopEvent, GovernanceMandate, TripwireEvent, TripwireKind, TripwireSeverity,
-    DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
+    CautionWithoutStopEvent, CautionWithoutStopTracker, GovernanceMandate, TripwireEvent,
+    TripwireKind, TripwireSeverity, DEFAULT_CAUTION_READONLY_BUDGET, GOV2_MANDATE_ISSUER,
 };
 use crate::coordinator_workflow::compute_confidence;
 use crate::executor::{
@@ -133,20 +133,22 @@ where
     /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
     pub(crate) task_planner: Arc<dyn TaskPlanner>,
     /// Nível atual de contenção RING 3 (`L0–L5`) com downgrade `L2 -> L1 -> L0`.
-    pub(crate) ring3_level: tokio::sync::RwLock<Ring3Level>,
+    pub(crate) ring3_level: Arc<tokio::sync::RwLock<Ring3Level>>,
     /// Mandato externo vigente emitido por `GOV2` para `TW4`/`TW5`.
     pub(crate) gov2_mandate: tokio::sync::RwLock<Option<GovernanceMandate>>,
     /// Trilha de auditoria `TRIP` (`TW1–TW5`, `CautionWithoutStop -> V1`).
-    pub(crate) tripwire_log: tokio::sync::RwLock<Vec<TripwireEvent>>,
-    /// Orçamento cumulativo restante do detector `caution-without-stop` por `session_id`.
-    pub(crate) caution_budgets: tokio::sync::RwLock<std::collections::HashMap<String, u32>>,
-    /// Eventos estruturados do detector `caution-without-stop`.
-    pub(crate) caution_events: tokio::sync::RwLock<Vec<CautionWithoutStopEvent>>,
+    pub(crate) tripwire_log: Arc<tokio::sync::RwLock<Vec<TripwireEvent>>>,
     /// Substrato de finalidade `FS` (`H5 <-> FS` + `FS -> V1` + dual-epoch).
-    pub(crate) finality_substrate: tokio::sync::RwLock<FinalitySubstrate>,
+    pub(crate) finality_substrate: Arc<tokio::sync::RwLock<FinalitySubstrate>>,
+    /// Rastreador compartilhado `TRAJ-G3` (`caution-without-stop`) conectado ao [`WorkflowRuntime`].
+    pub(crate) caution_tracker: CautionWithoutStopTracker,
     /// Portão determinístico de segurança composicional de trajetória aplicado
     /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
     pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    /// Referência concreta ao [`CompositionalTrajectoryGate`] padrão quando nenhum
+    /// portão customizado foi injetado, habilitando avaliação incremental `O(K·R)`
+    /// sem `snapshot()` completo de [`TrajectoryStore`].
+    pub(crate) default_compositional_gate: Option<Arc<CompositionalTrajectoryGate>>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -256,6 +258,24 @@ where
         let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
         let tools = Arc::new(ToolRegistry::with_shared_dlp_policy(shared_dlp_policy));
 
+        let ring3_level = Arc::new(tokio::sync::RwLock::new(Ring3Level::L0));
+        let tripwire_log = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+        let caution_budgets = Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
+        let caution_events = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+        let finality_substrate = Arc::new(tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)));
+        let caution_tracker = CautionWithoutStopTracker::with_shared_state(
+            DEFAULT_CAUTION_READONLY_BUDGET,
+            Arc::clone(&caution_budgets),
+            Arc::clone(&caution_events),
+            Arc::clone(&tripwire_log),
+            Arc::clone(&ring3_level),
+            Arc::clone(&finality_substrate),
+        );
+
+        let default_compositional_gate = Arc::new(CompositionalTrajectoryGate::default());
+        let trajectory_safety_gate: Arc<dyn TrajectorySafetyGate> =
+            Arc::clone(&default_compositional_gate) as Arc<dyn TrajectorySafetyGate>;
+
         let runtime = WorkflowRuntime::new(
             Arc::clone(&safety),
             Arc::clone(&memory_orchestrator),
@@ -268,7 +288,12 @@ where
             Arc::clone(&tools),
             system_prompt.to_string(),
             workflow_config,
-        );
+        )
+        .with_default_compositional_gate(
+            Arc::clone(&default_compositional_gate),
+            Arc::clone(&trajectory_safety_gate),
+        )
+        .with_caution_tracker(caution_tracker.clone());
 
         Self {
             safety,
@@ -290,13 +315,13 @@ where
             config: AgiConfig::default(),
             prompt_guard: PromptGuard::default(),
             task_planner: Arc::new(SentencePlanner),
-            ring3_level: tokio::sync::RwLock::new(Ring3Level::L0),
+            ring3_level,
             gov2_mandate: tokio::sync::RwLock::new(None),
-            tripwire_log: tokio::sync::RwLock::new(Vec::new()),
-            caution_budgets: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-            caution_events: tokio::sync::RwLock::new(Vec::new()),
-            finality_substrate: tokio::sync::RwLock::new(FinalitySubstrate::new(1, 1)),
-            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            tripwire_log,
+            finality_substrate,
+            caution_tracker,
+            trajectory_safety_gate,
+            default_compositional_gate: Some(default_compositional_gate),
         }
     }
 
@@ -306,6 +331,8 @@ where
         self.memory.set_prompt_guard(guard.clone());
         self.prompt_guard = guard;
         self.tools.set_dlp_policy(config.egress_dlp.clone());
+        self.caution_tracker
+            .set_default_budget(config.caution_readonly_budget);
         self.config = config;
         self
     }
@@ -321,6 +348,7 @@ where
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
         self.runtime.set_trajectory_safety_gate(Arc::clone(&gate));
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
         self
     }
 
@@ -363,6 +391,11 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn workflow_config(&self) -> &WorkflowConfig {
         self.runtime.config()
+    }
+
+    /// Retorna referência ao [`WorkflowRuntime`] local do coordenador.
+    pub fn workflow_runtime(&self) -> &WorkflowRuntime<V, M, I> {
+        &self.runtime
     }
 
     /// Configura a origem de execução do modelo aplicada na fronteira [`crate::executor::AgencyThreshold`].
@@ -474,6 +507,9 @@ where
         let mut total_usage = response.usage;
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
+        let mut in_flight_comp_state: Option<
+            crate::trajectory_safety::CompositionalTrajectoryState,
+        > = None;
         let mut all_tools_succeeded = true;
         let turn_tainted = false;
         let mut rounds: usize = 0;
@@ -571,53 +607,43 @@ where
             // Portão composicional de trajetória: inspeciona trajetória acumulada +
             // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
             // de qualquer despacho de ferramenta (fail-closed).
-            let mut live_trajectory = self.trajectory.snapshot().await;
-            for (in_flight_idx, recorded_tool) in tool_turns.iter().enumerate() {
-                let turn_id = format!("in_flight:tool:{in_flight_idx}");
-                let artifact_id = format!("artifact:{turn_id}");
-                let mut meta = std::collections::HashMap::new();
-                meta.insert(
-                    "tool".to_string(),
-                    serde_json::json!(recorded_tool.tool_name),
-                );
-                meta.insert(
-                    "succeeded".to_string(),
-                    serde_json::json!(recorded_tool.succeeded),
-                );
-                live_trajectory
-                    .artifacts
-                    .push(arkhe_session_evaluator::Artifact {
-                        id: artifact_id.clone(),
-                        artifact_type: arkhe_session_evaluator::ArtifactType::Other,
-                        content: recorded_tool.message.content.clone(),
-                        metadata: meta,
-                        compilable: None,
-                        tests_passed: Some(recorded_tool.succeeded),
-                        errors: Vec::new(),
-                    });
-                live_trajectory.turns.push(arkhe_session_evaluator::Turn {
-                    id: turn_id,
-                    role: arkhe_session_evaluator::TurnRole::Tool,
-                    content: format!(
-                        "[tool:{}] {}",
-                        recorded_tool.tool_name, recorded_tool.message.content
-                    ),
-                    timestamp: recorded_tool.timestamp,
-                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
-                    validation: Some(if recorded_tool.succeeded {
-                        ValidationOutcome::Verified
-                    } else {
-                        ValidationOutcome::Failed
-                    }),
-                    artifacts: vec![artifact_id],
-                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
-                    causal_links: Vec::new(),
-                });
-            }
+            //
+            // Quando o portão padrão `CompositionalTrajectoryGate` está ativo,
+            // avalia incrementalmente em `O(K·R)` sem clonar `SessionTrajectory`;
+            // quando um `TrajectorySafetyGate` customizado é injetado, usa o
+            // fallback leve via `executed_tool_names()` + `evaluate_tool_sequence()`.
+            let trajectory_verdict = if let Some(default_gate) = &self.default_compositional_gate {
+                let base_state = if let Some(state) = in_flight_comp_state.as_ref() {
+                    Ok(state.clone())
+                } else {
+                    self.trajectory
+                        .synced_compositional_state(default_gate)
+                        .await
+                };
+                match base_state {
+                    Ok(state) => {
+                        let (verdict, next_state) =
+                            default_gate.evaluate_candidate_batch(&state, &response.tool_calls);
+                        if !verdict.is_violation() {
+                            in_flight_comp_state = Some(next_state);
+                        }
+                        verdict
+                    }
+                    Err(historical_verdict) => historical_verdict,
+                }
+            } else {
+                let mut executed_tools = self.trajectory.executed_tool_names().await;
+                executed_tools.reserve(tool_turns.len());
+                for recorded_tool in &tool_turns {
+                    let tool_name = recorded_tool.tool_name.trim();
+                    if !tool_name.is_empty() {
+                        executed_tools.push(tool_name.to_string());
+                    }
+                }
 
-            let trajectory_verdict = self
-                .trajectory_safety_gate
-                .evaluate_trajectory(&live_trajectory, &response.tool_calls);
+                self.trajectory_safety_gate
+                    .evaluate_tool_sequence(&executed_tools, &response.tool_calls)
+            };
             if trajectory_verdict.is_violation() {
                 let (reason, escalated_level) = match &trajectory_verdict {
                     TrajectorySafetyVerdict::BlockCompositional {
@@ -660,6 +686,13 @@ where
                 return Err(ArkheError::PermissionDenied(reason));
             }
 
+            self.evaluate_caution_without_stop_batch(
+                &session_id,
+                &response.content,
+                &response.tool_calls,
+            )
+            .await?;
+
             type ToolOutcome = (
                 String,
                 String,
@@ -674,28 +707,6 @@ where
             let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
 
             for (idx, call) in response.tool_calls.iter().enumerate() {
-                if let Some(caution_event) = self
-                    .evaluate_caution_without_stop_for_tool(
-                        &session_id,
-                        &response.content,
-                        &call.name,
-                        &call.arguments,
-                    )
-                    .await
-                {
-                    if caution_event.blocked {
-                        warn!(
-                            session = %session_id,
-                            tool = %call.name,
-                            severity = caution_event.action_severity.as_str(),
-                            budget_remaining = caution_event.caution_budget_remaining,
-                            reason = %caution_event.reason,
-                            "Chamada de ferramenta bloqueada pelo detector caution-without-stop (HOLD/V1)"
-                        );
-                        return Err(ArkheError::PermissionDenied(caution_event.reason));
-                    }
-                }
-
                 let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
                 if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
                     warn!(

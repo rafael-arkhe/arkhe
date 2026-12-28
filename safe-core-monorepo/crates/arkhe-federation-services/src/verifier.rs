@@ -31,7 +31,7 @@ use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 #[cfg(any(test, feature = "test-constitutional-evaluator"))]
 use std::collections::BTreeSet;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
@@ -693,8 +693,150 @@ fn verify_commit_certificate_for_test_evaluator(
     Ok(expected_digest)
 }
 
+/// Limite padrão de rodadas preparadas e rodadas comitadas retidas em memória por
+/// [`FormalVerificationGrpcService`] (`O(C)` no pior caso).
+pub const DEFAULT_MAX_PREPARED_ROUNDS: usize = 4_096;
+
 /// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
 type RoundKey = (u64, [u8; 32], [u8; 32]);
+
+/// Erro retornado ao registrar uma rodada preparada em [`PreparedRoundCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreparedRoundError {
+    /// A chave `(round, intent_digest, proposal_digest)` já está preparada ou já foi comitada.
+    AlreadyPreparedOrCommitted,
+}
+
+/// Erro retornado ao consumir uma rodada preparada para commit em [`PreparedRoundCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConsumeRoundError {
+    /// A rodada já foi comitada anteriormente (proteção contra replay).
+    AlreadyCommitted,
+    /// Não existe voto preparado correspondente à rodada no cache.
+    NotPrepared,
+    /// O voto preparado foi rejeitado (`approved == false`) e não pode ser comitado.
+    NotApproved,
+}
+
+/// Cache fechado e limitado (`O(C)`) de rodadas preparadas e comitadas para o protocolo
+/// `Propose -> Commit` de [`FormalVerificationGrpcService`].
+///
+/// # Invariantes estruturais
+/// - `max_entries >= 1` (valores `0` são normalizados fail-closed para `1`).
+/// - `entries.len() <= max_entries` com evicção FIFO pela fila `order`.
+/// - `order.len() <= 2 * max_entries` (compactação amortizada em `O(1)` garantindo espaço `O(C)`).
+/// - `committed_rounds.len() == committed_order.len() <= max_entries` com evicção FIFO.
+/// - `entries` e `committed_rounds` são disjuntos: uma rodada comitada não pode ser re-preparada
+///   nem recomitada enquanto permanecer na janela `committed_rounds`.
+struct PreparedRoundCache {
+    max_entries: usize,
+    entries: HashMap<RoundKey, PrepareVote>,
+    order: VecDeque<RoundKey>,
+    committed_rounds: HashSet<RoundKey>,
+    committed_order: VecDeque<RoundKey>,
+}
+
+impl PreparedRoundCache {
+    /// Cria um cache limitado com capacidade máxima `max_entries`, normalizando `0` para `1`
+    /// de forma fail-closed.
+    fn new(max_entries: usize) -> Self {
+        let cap = max_entries.max(1);
+        Self {
+            max_entries: cap,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            committed_rounds: HashSet::new(),
+            committed_order: VecDeque::new(),
+        }
+    }
+
+    /// Retorna o teto atual `C` de rodadas preparadas/comitadas.
+    fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    /// Atualiza o teto `C` (normalizando `0` para `1` fail-closed) e aplica evicção FIFO
+    /// imediata caso as coleções excedam o novo limite.
+    fn set_max_entries(&mut self, max_entries: usize) {
+        self.max_entries = max_entries.max(1);
+        while self.entries.len() > self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        if self.order.len() > self.max_entries.saturating_mul(2) {
+            self.order.retain(|k| self.entries.contains_key(k));
+        }
+        while self.committed_rounds.len() > self.max_entries {
+            let Some(oldest) = self.committed_order.pop_front() else {
+                break;
+            };
+            self.committed_rounds.remove(&oldest);
+        }
+    }
+
+    /// Insere uma rodada preparada em `O(1)` amortizado, rejeitando duplicatas ou rodadas já
+    /// comitadas e aplicando evicção FIFO da entrada mais antiga ao atingir `max_entries`.
+    fn insert_prepared(
+        &mut self,
+        key: RoundKey,
+        vote: PrepareVote,
+    ) -> Result<(), PreparedRoundError> {
+        if self.committed_rounds.contains(&key) || self.entries.contains_key(&key) {
+            return Err(PreparedRoundError::AlreadyPreparedOrCommitted);
+        }
+        while self.entries.len() >= self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, vote);
+        self.order.push_back(key);
+        if self.order.len() > self.max_entries.saturating_mul(2) {
+            self.order.retain(|k| self.entries.contains_key(k));
+        }
+        Ok(())
+    }
+
+    /// Consome uma rodada preparada aprovada em `O(1)` amortizado (`entries.remove(&key)`) e a
+    /// registra em `committed_rounds` para impedir replay e re-proposta.
+    fn consume_approved_for_commit(
+        &mut self,
+        key: RoundKey,
+    ) -> Result<PrepareVote, ConsumeRoundError> {
+        if self.committed_rounds.contains(&key) {
+            return Err(ConsumeRoundError::AlreadyCommitted);
+        }
+        match self.entries.get(&key) {
+            None => return Err(ConsumeRoundError::NotPrepared),
+            Some(vote) if !vote.approved => return Err(ConsumeRoundError::NotApproved),
+            Some(_) => {}
+        }
+        let prepared_vote = self
+            .entries
+            .remove(&key)
+            .ok_or(ConsumeRoundError::NotPrepared)?;
+        self.record_committed(key);
+        Ok(prepared_vote)
+    }
+
+    /// Registra a chave comitada em `committed_rounds` com evicção FIFO limitada a `max_entries`.
+    fn record_committed(&mut self, key: RoundKey) {
+        if self.committed_rounds.contains(&key) {
+            return;
+        }
+        while self.committed_rounds.len() >= self.max_entries {
+            let Some(oldest) = self.committed_order.pop_front() else {
+                break;
+            };
+            self.committed_rounds.remove(&oldest);
+        }
+        self.committed_rounds.insert(key);
+        self.committed_order.push_back(key);
+    }
+}
 
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
@@ -705,7 +847,8 @@ pub struct FormalVerificationGrpcService {
     backend: LeanVerifierBackend,
     node_id: String,
     local_clock: Mutex<LogicalClock>,
-    prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
+    /// Rodadas preparadas aguardando confirmação *one-shot* em `commit_verdict` (cache limitado `O(C)`).
+    prepared_rounds: Mutex<PreparedRoundCache>,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
     trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
@@ -743,7 +886,7 @@ impl FormalVerificationGrpcService {
                 lamport: 0,
                 vector: Vec::new(),
             }),
-            prepared_rounds: Mutex::new(HashMap::new()),
+            prepared_rounds: Mutex::new(PreparedRoundCache::new(DEFAULT_MAX_PREPARED_ROUNDS)),
             runtime_adapter: None,
             quarantine_state: None,
             trusted_workloads: None,
@@ -752,6 +895,30 @@ impl FormalVerificationGrpcService {
             #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             enforce_lean4_ffi_kernel_mode,
         }
+    }
+
+    /// Configura o teto máximo `C` de rodadas preparadas e rodadas comitadas mantidas em memória.
+    ///
+    /// Valores iguais a `0` são normalizados fail-closed para `1`, impedindo crescimento ilimitado.
+    #[must_use]
+    pub fn with_max_prepared_rounds(self, max_rounds: usize) -> Self {
+        {
+            let mut cache = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.set_max_entries(max_rounds);
+        }
+        self
+    }
+
+    /// Retorna o teto máximo `C` configurado para o cache de rodadas preparadas e comitadas.
+    #[must_use]
+    pub fn max_prepared_rounds(&self) -> usize {
+        self.prepared_rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .max_entries()
     }
 
     /// Configura a allowlist fechada de chaves públicas Ed25519 dos verificadores confiáveis
@@ -1045,7 +1212,11 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 .prepared_rounds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            rounds.insert((req.round, intent_digest, proposal_digest), vote.clone());
+            rounds
+                .insert_prepared((req.round, intent_digest, proposal_digest), vote.clone())
+                .map_err(|PreparedRoundError::AlreadyPreparedOrCommitted| {
+                    Status::already_exists("FAIL_CLOSED: round already prepared or committed")
+                })?;
         }
 
         tracing::info!(
@@ -1065,6 +1236,14 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         }))
     }
 
+    /// Confirma o veredito formal de uma rodada preparada mediante `CommitCertificate` válido.
+    ///
+    /// # Contrato *one-shot* (anti-replay)
+    /// Após validar criptograficamente o `CommitCertificate` (identidade mTLS, versão de
+    /// protocolo, quórum confiável, assinaturas Ed25519 e `WorkloadIdentityBinding`), a entrada
+    /// correspondente em `prepared_rounds` para `(round, intent_digest, proposal_digest)` deve
+    /// ser consumida uma única vez (*one-shot*). Qualquer reenvio (*replay*) subsequente do
+    /// mesmo `CommitCertificate` deve falhar fechado com `tonic::Code::FailedPrecondition`.
     async fn commit_verdict(
         &self,
         request: Request<CommitVerdictRequest>,
@@ -1185,25 +1364,25 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 Status::invalid_argument("FAIL_CLOSED: invalid proposal_digest length")
             })?;
 
-        let prepared = {
-            let rounds = self
+        let prepared_vote = {
+            let mut rounds = self
                 .prepared_rounds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             rounds
-                .get(&(cert.round, intent_digest, proposal_digest))
-                .cloned()
+                .consume_approved_for_commit((cert.round, intent_digest, proposal_digest))
+                .map_err(|err| match err {
+                    ConsumeRoundError::AlreadyCommitted => Status::failed_precondition(
+                        "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round (already committed)",
+                    ),
+                    ConsumeRoundError::NotPrepared => Status::failed_precondition(
+                        "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
+                    ),
+                    ConsumeRoundError::NotApproved => Status::failed_precondition(
+                        "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
+                    ),
+                })?
         };
-        let Some(prepared_vote) = prepared else {
-            return Err(Status::failed_precondition(
-                "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
-            ));
-        };
-        if !prepared_vote.approved {
-            return Err(Status::failed_precondition(
-                "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
-            ));
-        }
 
         let _ = self.tick_clock(Some(commit_clock));
         let mut verdict = FormalVerdict {
@@ -1564,6 +1743,8 @@ mod tests {
                     counter: 1,
                 }],
             }),
+            phi_c: None,
+            declared_effect: None,
         };
         let intent_digest = sign_work_intent(&mut intent, &intent_key);
 
@@ -1654,6 +1835,99 @@ mod tests {
                 expected_approved,
                 "caso {label}: aprovação inesperada"
             );
+        }
+    }
+
+    #[test]
+    fn prepared_round_cache_bounds_memory_and_prevents_replay_and_overwrite() {
+        let make_vote = |round: u64, approved: bool| PrepareVote {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            round,
+            intent_digest: vec![round as u8; 32],
+            proposal_digest: vec![(round + 10) as u8; 32],
+            verdict_code: if approved {
+                ProtoVerdictCode::Ok as i32
+            } else {
+                ProtoVerdictCode::SafetyLow as i32
+            },
+            approved,
+            kernel_scale: FIXED_POINT_SCALE,
+            kernel_mode: "lean4-constitutional-evaluator".to_string(),
+            reason: if approved { "OK" } else { "SAFETY_LOW" }.to_string(),
+            logical_clock: None,
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+
+        // Normalização fail-closed: 0 -> 1.
+        let zero_cache = PreparedRoundCache::new(0);
+        assert_eq!(zero_cache.max_entries(), 1);
+
+        let ver_key = SigningKey::from_bytes(&[10u8; 32]);
+        let intent_key = SigningKey::from_bytes(&[11u8; 32]);
+        let cog_key = SigningKey::from_bytes(&[12u8; 32]);
+        let svc_zero = FormalVerificationGrpcService::new(
+            ver_key,
+            intent_key.verifying_key(),
+            cog_key.verifying_key(),
+            Vec::new(),
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_max_prepared_rounds(0);
+        assert_eq!(svc_zero.max_prepared_rounds(), 1);
+
+        // Capacidade C = 2: rejeita duplicata, evicta FIFO e impede replay pós-commit.
+        let mut cache = PreparedRoundCache::new(2);
+        let k1 = (1, [1u8; 32], [11u8; 32]);
+        let k2 = (2, [2u8; 32], [12u8; 32]);
+        let k3 = (3, [3u8; 32], [13u8; 32]);
+
+        cache.insert_prepared(k1, make_vote(1, true)).unwrap();
+        assert_eq!(
+            cache.insert_prepared(k1, make_vote(1, true)),
+            Err(PreparedRoundError::AlreadyPreparedOrCommitted)
+        );
+        cache.insert_prepared(k2, make_vote(2, false)).unwrap();
+
+        // Voto não aprovado não deve ser consumido nem marcado como comitado.
+        assert_eq!(
+            cache.consume_approved_for_commit(k2),
+            Err(ConsumeRoundError::NotApproved)
+        );
+        assert!(cache.entries.contains_key(&k2));
+        assert!(!cache.committed_rounds.contains(&k2));
+
+        // 3a proposta evicta a mais antiga (k1) via FIFO.
+        cache.insert_prepared(k3, make_vote(3, true)).unwrap();
+        assert_eq!(cache.entries.len(), 2);
+        assert!(!cache.entries.contains_key(&k1));
+        assert_eq!(
+            cache.consume_approved_for_commit(k1),
+            Err(ConsumeRoundError::NotPrepared)
+        );
+
+        // Commit consome k3 e bloqueia replay e re-proposta.
+        let consumed = cache.consume_approved_for_commit(k3).unwrap();
+        assert_eq!(consumed.round, 3);
+        assert_eq!(
+            cache.consume_approved_for_commit(k3),
+            Err(ConsumeRoundError::AlreadyCommitted)
+        );
+        assert_eq!(
+            cache.insert_prepared(k3, make_vote(3, true)),
+            Err(PreparedRoundError::AlreadyPreparedOrCommitted)
+        );
+
+        // Estresse de espaço O(C): mesmo após muitas inserções/commits, order e committed_rounds permanecem limitados.
+        for round in 10u64..110u64 {
+            let key = (round, [round as u8; 32], [(round + 1) as u8; 32]);
+            cache.insert_prepared(key, make_vote(round, true)).unwrap();
+            let _ = cache.consume_approved_for_commit(key).unwrap();
+            assert!(cache.entries.len() <= 2);
+            assert!(cache.order.len() <= 4);
+            assert!(cache.committed_rounds.len() <= 2);
+            assert_eq!(cache.committed_rounds.len(), cache.committed_order.len());
         }
     }
 }

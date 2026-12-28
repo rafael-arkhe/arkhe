@@ -7,7 +7,7 @@
 //! (cuda-oxide, feature `simt` — fora do escopo) NÃO compilam neste ambiente e
 //! nunca são ativadas em CI.
 
-use crate::governance::{self, LaunchDecision, RejectReason};
+use crate::governance::{self, LaunchDecision, LaunchGeometry3D, RejectReason};
 use crate::tensor::{Shape, TensorId};
 
 /// Classe da implementação de backend.
@@ -33,6 +33,19 @@ pub struct LaunchPlan {
     /// N.º de blocos da grelha (G-07: ≤ 2³¹−1).
     pub grid: u64,
     /// Duração estimada do lance em ms (capas Tile 5 s / SIMT 10 s).
+    pub duration_ms: u64,
+}
+
+/// Plano de lançamento 3D submetido à governança e ao backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchPlan3D {
+    /// Tensor alvo.
+    pub tensor: TensorId,
+    /// Geometria 3D CUDA (bloco, grade e memória compartilhada).
+    pub geometry: LaunchGeometry3D,
+    /// Exigir alinhamento de warp (`threads % 32 == 0`).
+    pub require_warp_aligned: bool,
+    /// Duração estimada do lançamento em ms (capas Tile 5 s / SIMT 10 s).
     pub duration_ms: u64,
 }
 
@@ -80,6 +93,42 @@ pub trait GpuBackend {
             self.track_cap_ms(),
         ) {
             LaunchDecision::Allow => self.execute(plan),
+            LaunchDecision::Reject(r) => Err(BackendError::Governance(r)),
+        }
+    }
+
+    /// Submete um lançamento 3D. A governança valida limites CUDA 3D, memória
+    /// compartilhada e duração antes de executar.
+    ///
+    /// # Errors
+    ///
+    /// * [`BackendError::Governance`] — geometria 3D, memória compartilhada ou
+    ///   duração fora dos limites; nada é executado.
+    /// * [`BackendError::UnknownTensor`] — tensor inexistente.
+    /// * [`BackendError::Runtime`] — falha de execução da track.
+    fn launch_3d(&mut self, plan: LaunchPlan3D) -> Result<LaunchOutcome, BackendError> {
+        match governance::evaluate_3d(
+            plan.geometry,
+            plan.require_warp_aligned,
+            plan.duration_ms,
+            self.track_cap_ms(),
+        ) {
+            LaunchDecision::Allow => {
+                let threads = plan
+                    .geometry
+                    .threads_per_block()
+                    .ok_or(BackendError::Governance(RejectReason::GeometryOutOfBand))?;
+                let grid = plan
+                    .geometry
+                    .total_blocks()
+                    .ok_or(BackendError::Governance(RejectReason::GeometryOutOfBand))?;
+                self.execute(LaunchPlan {
+                    tensor: plan.tensor,
+                    threads_per_block: threads,
+                    grid,
+                    duration_ms: plan.duration_ms,
+                })
+            }
             LaunchDecision::Reject(r) => Err(BackendError::Governance(r)),
         }
     }

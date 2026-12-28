@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
 from polynomial_arkhe import build_canonical_polynomial
-from scipy.integrate import odeint
 from universal_mind_962 import UniversalMindField
 
 
@@ -126,7 +125,11 @@ class HamiltonianCathedral:
         self, q0: float, p0: float, t_span: tuple[float, float], num_points: int = 1000
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
-        Integrate Hamilton's equations from initial state (q0, p0).
+        Integrate Hamilton's equations from initial state (q0, p0) using
+        2nd-order symplectic Velocity Verlet (kick-drift-kick).
+
+        Preserves phase-space volume (Liouville's theorem) and bounds
+        secular energy drift over long integration horizons.
 
         Args:
             q0: Initial position.
@@ -138,11 +141,30 @@ class HamiltonianCathedral:
             (t, q(t), p(t)) arrays.
         """
         t = np.linspace(t_span[0], t_span[1], num_points)
-        state0 = np.array([q0, p0])
+        q_traj = np.empty(num_points, dtype=float)
+        p_traj = np.empty(num_points, dtype=float)
 
-        # Integrate using odeint
-        states = odeint(self.hamiltons_equations, state0, t)
-        q_traj, p_traj = states[:, 0], states[:, 1]
+        if num_points == 0:
+            return t, q_traj, p_traj
+
+        q = float(q0)
+        p = float(p0)
+        q_traj[0] = q
+        p_traj[0] = p
+
+        if num_points > 1:
+            dt = float(t_span[1] - t_span[0]) / (num_points - 1)
+            half_dt = 0.5 * dt
+            inv_mass = 1.0 / self.mass
+            force = -self._dVdq(q)
+
+            for i in range(1, num_points):
+                p_half = p + half_dt * force
+                q = q + dt * p_half * inv_mass
+                force = -self._dVdq(q)
+                p = p_half + half_dt * force
+                q_traj[i] = q
+                p_traj[i] = p
 
         return t, q_traj, p_traj
 
@@ -169,12 +191,13 @@ class HamiltonianCathedral:
         Verify that theosis (energy) is conserved along trajectory.
 
         Returns:
-            Relative energy conservation error.
+            Non-negative relative energy conservation error.
         """
         H_values = [(p**2) / (2 * self.mass) + self.V(q) for q, p in zip(q_traj, p_traj)]
         H_mean = np.mean(H_values)
         H_std = np.std(H_values)
-        return H_std / H_mean if H_mean != 0 else 0.0
+        denom = abs(H_mean)
+        return float(H_std / denom) if denom > 1e-12 else float(H_std)
 
     def substrate_mapping(self, q: float) -> int:
         """

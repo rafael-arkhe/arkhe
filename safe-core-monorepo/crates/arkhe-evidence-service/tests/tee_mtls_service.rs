@@ -988,3 +988,155 @@ async fn grpc_client_reconnects_after_peer_restart_and_max_connection_age() {
 
     handle2.shutdown().await;
 }
+
+#[test]
+fn witness_state_and_rpc_reject_unknown_fields_and_oversized_files() {
+    use arkhe_evidence_service::{
+        load_ed25519_signing_key_from_path, load_secret_bytes_strict, HardwareSealingKeyProvider,
+        LinuxTdxQuoteProvider, SealedKeyBlob, TdxEnclaveSigner, TdxHardwareSealingKeyProvider,
+        WitnessDiskState, WitnessNodeService, WitnessRpcRequest, WitnessRpcResponse,
+        MAX_SEALED_KEY_BLOB_BYTES, MAX_SECRET_FILE_BYTES, MAX_WITNESS_KEY_FILE_BYTES,
+        MAX_WITNESS_STATE_BYTES,
+    };
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    // 1. Contratos F0.1 em arkhe-evidence-service devem rejeitar campos desconhecidos.
+    let state_err = serde_json::from_str::<WitnessDiskState>(
+        r#"{"last_tree_size":1,"last_mmr_root_hex":"aa","unexpected_f01_field":true}"#,
+    )
+    .expect_err("WitnessDiskState deve rejeitar campo desconhecido");
+    assert!(
+        state_err.to_string().contains("unknown field"),
+        "WitnessDiskState: esperado unknown field, obtido: {state_err}"
+    );
+
+    let blob_err = serde_json::from_str::<SealedKeyBlob>(
+        r#"{"version":1,"nonce_hex":"aa","ciphertext_hex":"bb","tag_hex":"cc","unexpected_f01_field":true}"#,
+    )
+    .expect_err("SealedKeyBlob deve rejeitar campo desconhecido");
+    assert!(
+        blob_err.to_string().contains("unknown field"),
+        "SealedKeyBlob: esperado unknown field, obtido: {blob_err}"
+    );
+
+    let req_err =
+        serde_json::from_str::<WitnessRpcRequest>(r#"{"Cosign":{"unexpected_f01_field":true}}"#)
+            .expect_err("WitnessRpcRequest deve rejeitar campo desconhecido");
+    assert!(
+        req_err.to_string().contains("unknown field"),
+        "WitnessRpcRequest: esperado unknown field, obtido: {req_err}"
+    );
+
+    let resp_err = serde_json::from_str::<WitnessRpcResponse>(
+        r#"{"Cosignature":{"witness_id":"w1","public_key_hex":"11","signature_hex":"22","unexpected_f01_field":true}}"#,
+    )
+    .expect_err("WitnessRpcResponse deve rejeitar campo desconhecido");
+    assert!(
+        resp_err.to_string().contains("unknown field"),
+        "WitnessRpcResponse: esperado unknown field, obtido: {resp_err}"
+    );
+
+    // 2. Leituras de arquivos acima dos limites configurados devem falhar fechado (fail-closed)
+    //    mesmo quando o conteúdo preenchido com espaços em branco seria sintaticamente válido.
+    let tmp = TempDir::new().expect("tempdir");
+
+    // 2a. witness_node::load_ed25519_signing_key_from_path (> MAX_WITNESS_KEY_FILE_BYTES)
+    let oversized_key_path = tmp.path().join("witness_oversized.key");
+    let padded_key = format!(
+        "{}{}\n",
+        " ".repeat(MAX_WITNESS_KEY_FILE_BYTES + 64),
+        hex::encode([0x19u8; 32])
+    );
+    std::fs::write(&oversized_key_path, padded_key).expect("write oversized witness key");
+    let key_err = load_ed25519_signing_key_from_path(&oversized_key_path)
+        .expect_err("chave Ed25519 acima de MAX_WITNESS_KEY_FILE_BYTES deve falhar fechado");
+    assert!(
+        matches!(key_err, EvidenceClientError::Rejected(_)),
+        "esperado Rejected para chave testemunha excedente, obtido: {key_err:?}"
+    );
+
+    // 2b. witness_node::WitnessNodeService::open (> MAX_WITNESS_STATE_BYTES)
+    let oversized_state_path = tmp.path().join("witness_oversized.state.json");
+    let valid_state_json = serde_json::to_string(&WitnessDiskState {
+        last_tree_size: 1,
+        last_mmr_root_hex: "aa".repeat(32),
+    })
+    .expect("serialize WitnessDiskState");
+    let padded_state = format!(
+        "{}{}",
+        " ".repeat(MAX_WITNESS_STATE_BYTES + 64),
+        valid_state_json
+    );
+    std::fs::write(&oversized_state_path, padded_state).expect("write oversized witness state");
+
+    let att_root_key = SigningKey::from_bytes(&[0x42u8; 32]);
+    let signer =
+        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, "tdx-mrtd-f01-test", &att_root_key)
+            .expect("enclave signer");
+    let trust = signer.pinned_trust(vec![], 1);
+    let witness_key = SigningKey::from_bytes(&[0x37u8; 32]);
+    let state_open_err = match WitnessNodeService::open(
+        "witness-oversized",
+        witness_key,
+        trust,
+        &oversized_state_path,
+    ) {
+        Ok(_) => panic!("estado persistido acima de MAX_WITNESS_STATE_BYTES deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(state_open_err, EvidenceClientError::Rejected(_)),
+        "esperado Rejected para estado testemunha excedente, obtido: {state_open_err:?}"
+    );
+
+    // 2c. enclave::TdxEnclaveSigner::load_or_generate_sealed (> MAX_SEALED_KEY_BLOB_BYTES)
+    let oversized_blob_path = tmp.path().join("enclave_oversized.sealed.json");
+    let sealing_provider = TdxHardwareSealingKeyProvider::from_raw_key([0x5Au8; 32]);
+    let sealed_blob = SealedKeyBlob::seal(
+        &sealing_provider
+            .derive_sealing_key(b"arkhe-tdx-ml-dsa-65-enclave-key-v1")
+            .expect("derive sealing key"),
+        b"arkhe-tdx-ml-dsa-65-enclave-key-v1",
+        &[0x7Bu8; 32],
+    )
+    .expect("seal blob");
+    let padded_blob = format!(
+        "{}{}",
+        " ".repeat(MAX_SEALED_KEY_BLOB_BYTES + 64),
+        serde_json::to_string(&sealed_blob).expect("serialize SealedKeyBlob")
+    );
+    std::fs::write(&oversized_blob_path, padded_blob).expect("write oversized sealed blob");
+    let blob_open_err = match TdxEnclaveSigner::load_or_generate_sealed(
+        &oversized_blob_path,
+        &LinuxTdxQuoteProvider,
+        &sealing_provider,
+    ) {
+        Ok(_) => panic!("blob selado acima de MAX_SEALED_KEY_BLOB_BYTES deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(blob_open_err, EvidenceClientError::Rejected(_)),
+        "esperado Rejected para blob selado excedente, obtido: {blob_open_err:?}"
+    );
+
+    // 2d. keys::load_secret_bytes_strict (> MAX_SECRET_FILE_BYTES)
+    let oversized_secret_path = tmp.path().join("secret_oversized.bin");
+    std::fs::write(
+        &oversized_secret_path,
+        vec![0xA5u8; MAX_SECRET_FILE_BYTES + 1],
+    )
+    .expect("write oversized secret");
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &oversized_secret_path,
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .expect("chmod oversized secret");
+    let secret_err = load_secret_bytes_strict(&oversized_secret_path)
+        .expect_err("arquivo de segredo acima de MAX_SECRET_FILE_BYTES deve falhar fechado");
+    assert!(
+        matches!(secret_err, EvidenceClientError::Rejected(_)),
+        "esperado Rejected para segredo excedente, obtido: {secret_err:?}"
+    );
+}

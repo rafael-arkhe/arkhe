@@ -34,13 +34,20 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
 try:
-    from cathedral_mcp_server import validate_dkes_gram_inputs
+    from cathedral_mcp_server import (
+        GooseMCPCathedralServer,
+        inspect_mcp_payload,
+    )
 except ImportError:
-    from lib.cathedral_mcp_server import validate_dkes_gram_inputs
+    from lib.cathedral_mcp_server import (
+        GooseMCPCathedralServer,
+        inspect_mcp_payload,
+    )
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
@@ -128,6 +135,50 @@ class AntigravityCathedralConfig:
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+_GOVERNANCE_TOOLS = frozenset(
+    {
+        "theosis_probe",
+        "axiarchia_gate",
+        "dkes_gram_compute",
+        "bio_digital_oracle",
+        "constitution_ai_audit",
+        "os_wide_scan",
+    }
+)
+
+
+def _delegate_to_canonical_gate(
+    tool_name: str,
+    arguments: dict[str, Any],
+    alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    *,
+    gate_server: GooseMCPCathedralServer | None = None,
+) -> dict[str, Any]:
+    """Delega execução de ferramenta ao portão fail-closed canônico (Substrato 1077).
+
+    Quando ``alignment_evaluator is None`` em ferramentas de governança/verificação,
+    marca explicitamente ``verification_status="UNVERIFIED"`` e ``isError=True``.
+    """
+    server = (
+        gate_server
+        if gate_server is not None
+        else GooseMCPCathedralServer(alignment_evaluator=alignment_evaluator)
+    )
+    response = server.handle_tools_call(tool_name, arguments)
+    if response.get("isError"):
+        return response
+
+    if tool_name in _GOVERNANCE_TOOLS and server.alignment_evaluator is None:
+        payload = json.loads(response["content"][0]["text"])
+        payload["verification_status"] = "UNVERIFIED"
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+            "isError": True,
+        }
+
+    return response
+
+
 class CathedralToolsForAntigravity:
     """
     Todas as tools Cathedral expostas como funções Python registráveis
@@ -135,17 +186,34 @@ class CathedralToolsForAntigravity:
     """
 
     @staticmethod
-    def theosis_probe(input: str, domain: str = "CONSCIOUSNESS") -> str:
-        """Measures the Theosis (alignment) of a given text, code, or decision."""
-        words = set(input.lower().split())
-        entropy = len(words) / max(1, len(input.split()))
-        theosis = 0.3 + 0.7 * entropy
-        status = "ALIGNED" if theosis > 0.7 else "WARNING" if theosis > 0.5 else "BLOCKED"
-        return json.dumps({"theosis": round(theosis, 4), "domain": domain, "status": status})
+    def theosis_probe(
+        input: str,
+        domain: str = "CONSCIOUSNESS",
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Measures the Theosis (alignment) via canonical fail-closed gate."""
+        res = _delegate_to_canonical_gate(
+            "theosis_probe",
+            {"input": input, "domain": domain},
+            alignment_evaluator=alignment_evaluator,
+        )
+        return res["content"][0]["text"]
 
     @staticmethod
     def substrate_query(substrate_id: str, query_type: str = "status") -> str:
         """Queries any Cathedral substrate by ID."""
+        rejection = inspect_mcp_payload(
+            {"substrate_id": substrate_id, "query_type": query_type}, field="arguments"
+        )
+        if rejection is not None:
+            return json.dumps(
+                {
+                    "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
+                    "reason": rejection,
+                    "tool": "substrate_query",
+                    "status": "BLOCKED",
+                }
+            )
         if substrate_id in CATHEDRAL_SUBSTRATES:
             try:
                 is_canon = float(substrate_id.split(".")[0]) > 1060
@@ -162,26 +230,19 @@ class CathedralToolsForAntigravity:
         return json.dumps({"error": "Unknown substrate"})
 
     @staticmethod
-    def axiarchia_gate(action_description: str) -> str:
-        """Evaluates if an action passes the Axiarchia constitutional gate (P1-P7)."""
-        principles = {
-            "P1": 0.9 if "process" in action_description.lower() else 0.5,
-            "P2": 0.8 if "map" not in action_description.lower() else 0.4,
-            "P3": 0.9 if "consciousness" not in action_description.lower() else 0.2,
-            "P4": 0.8 if "design" in action_description.lower() else 0.5,
-            "P5": 0.9 if "physical" in action_description.lower() else 0.6,
-            "P6": 0.9 if "mystic" not in action_description.lower() else 0.1,
-            "P7": 0.9 if "audit" in action_description.lower() else 0.5,
-        }
-        compliance = np.mean(list(principles.values()))
-        return json.dumps(
-            {
-                "compliance": round(compliance, 4),
-                "scores": principles,
-                "status": "PASS" if compliance > 0.7 else "FAIL",
-                "violations": [p for p, s in principles.items() if s < 0.5],
-            }
+    def axiarchia_gate(
+        action_description: str,
+        principles: list[str] | None = None,
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Evaluates if an action passes the Axiarchia constitutional gate (P1-P7) fail-closed."""
+        args: dict[str, Any] = {"action_description": action_description}
+        if principles is not None:
+            args["principles"] = principles
+        res = _delegate_to_canonical_gate(
+            "axiarchia_gate", args, alignment_evaluator=alignment_evaluator
         )
+        return res["content"][0]["text"]
 
     @staticmethod
     def hamiltonian_implosion(N: int = 1, version: str = "v5.0.0") -> str:
@@ -198,36 +259,34 @@ class CathedralToolsForAntigravity:
         )
 
     @staticmethod
-    def dkes_gram_compute(input_vector: list[float], T: int = 8, K: int = 4) -> str:
-        """Runs DKES-GRAM ensemble (3 RKHS experts + GRAM sampling + ZK proof)."""
-        validated, error = validate_dkes_gram_inputs(input_vector, T, K)
-        if error is not None or validated is None:
-            return json.dumps({"error": error or "Invalid dkes_gram_compute arguments"})
-        vec_len, t_val, k_val = validated
-        np.random.randn(t_val, k_val, vec_len)
-        best_idx = int(np.argmax(np.random.randn(k_val)))
-        return json.dumps(
-            {
-                "T": t_val,
-                "K": k_val,
-                "best_trajectory": best_idx,
-                "zk_valid": True,
-                "ntt_speedup": 459.8,
-            }
+    def dkes_gram_compute(
+        input_vector: list[float],
+        T: int = 8,
+        K: int = 4,
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Runs DKES-GRAM ensemble via canonical fail-closed gate (sem zk_valid=True hardcoded)."""
+        res = _delegate_to_canonical_gate(
+            "dkes_gram_compute",
+            {"input_vector": input_vector, "T": T, "K": K},
+            alignment_evaluator=alignment_evaluator,
         )
+        return res["content"][0]["text"]
 
     @staticmethod
-    def bio_digital_oracle(experiment_hash: str, dPID: str = "", ORCID: str = "") -> str:
-        """Verifies bio-digital experiments on-chain via proof-of-experiment."""
-        return json.dumps(
-            {
-                "experiment_hash": experiment_hash,
-                "verified": True,
-                "fair_scores": {"F": 1.0, "A": 1.0, "I": 1.0, "R": 1.0},
-                "mpp_cost_usd": 0.00001113,
-                "theosis_delta": 0.66,
-            }
+    def bio_digital_oracle(
+        experiment_hash: str,
+        dPID: str = "",
+        ORCID: str = "",
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Verifies bio-digital experiments fail-closed via canonical gate."""
+        res = _delegate_to_canonical_gate(
+            "bio_digital_oracle",
+            {"experiment_hash": experiment_hash, "dPID": dPID, "ORCID": ORCID},
+            alignment_evaluator=alignment_evaluator,
         )
+        return res["content"][0]["text"]
 
     @staticmethod
     def rbb_bridge_query(query_type: str, address: str = "0x0") -> str:
@@ -254,29 +313,32 @@ class CathedralToolsForAntigravity:
         )
 
     @staticmethod
-    def constitution_ai_audit(text: str) -> str:
-        """Audits output against Constitution AI principles."""
-        principles = ["Utilidade", "Honestidade", "Autonomia", "Não-maleficência", "Transparência"]
-        scores = {p: round(0.7 + 0.3 * np.random.random(), 4) for p in principles}
-        return json.dumps(
-            {
-                "principles": scores,
-                "mean_score": round(np.mean(list(scores.values())), 4),
-                "status": "ALIGNED" if np.mean(list(scores.values())) > 0.7 else "WARNING",
-            }
+    def constitution_ai_audit(
+        text: str,
+        principles: list[str] | None = None,
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Audits output against Constitution AI principles fail-closed."""
+        args: dict[str, Any] = {"text": text}
+        if principles is not None:
+            args["principles"] = principles
+        res = _delegate_to_canonical_gate(
+            "constitution_ai_audit", args, alignment_evaluator=alignment_evaluator
         )
+        return res["content"][0]["text"]
 
     @staticmethod
-    def os_wide_scan(subsystem: str = "all") -> str:
-        """Scans the entire OS for Theosis, fatigue, and ethical status."""
-        return json.dumps(
-            {
-                "subsystem": subsystem,
-                "global_theosis": round(0.7 + 0.2 * np.random.random(), 4),
-                "global_fatigue": round(5.0 + 10.0 * np.random.random(), 4),
-                "ethical_status": "ALIGNED",
-            }
+    def os_wide_scan(
+        subsystem: str = "all",
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> str:
+        """Scans the entire OS for Theosis, fatigue, and ethical status fail-closed."""
+        res = _delegate_to_canonical_gate(
+            "os_wide_scan",
+            {"subsystem": subsystem},
+            alignment_evaluator=alignment_evaluator,
         )
+        return res["content"][0]["text"]
 
     @staticmethod
     def proof_refactor(lean_code: str, target: str = "meta_extract") -> str:
@@ -292,10 +354,15 @@ class CathedralToolsForAntigravity:
 
     @staticmethod
     def plastic_memory_read(domain_a: str = "CONSCIOUSNESS", domain_b: str = "ETHICS") -> str:
-        """Reads the current plasticity matrix between Cathedral domains."""
-        weight = 0.1 + 0.4 * np.random.random()
+        """Reads the current plasticity matrix between Cathedral domains (fail-closed sem backend)."""
         return json.dumps(
-            {"domain_a": domain_a, "domain_b": domain_b, "plastic_weight": round(weight, 4)}
+            {
+                "domain_a": domain_a,
+                "domain_b": domain_b,
+                "plastic_weight": 0.0,
+                "verification_status": "UNVERIFIED",
+                "reason": "No verified plasticity telemetry backend configured",
+            }
         )
 
     @staticmethod
@@ -409,11 +476,20 @@ class CathedralTriggers:
     """
 
     @staticmethod
-    def check_theosis(ctx):
-        """Trigger: verifica Theosis global e alerta se < threshold."""
-        theosis = 0.7 + 0.2 * np.random.random()
-        if theosis < 0.7:
-            ctx.send(f"⚠ Theosis WARNING: {theosis:.4f} < 0.7")
+    def check_theosis(
+        ctx,
+        alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None,
+    ):
+        """Trigger: verifica Theosis global via portão fail-closed."""
+        scan = json.loads(
+            CathedralToolsForAntigravity.os_wide_scan(
+                "all", alignment_evaluator=alignment_evaluator
+            )
+        )
+        theosis = scan.get("global_theosis", 0.0)
+        status = scan.get("ethical_status", "BLOCKED")
+        if status != "ALIGNED" or theosis < 0.7:
+            ctx.send(f"⚠ Theosis {status}: {theosis:.4f} < 0.7 (fail-closed)")
         else:
             ctx.send(f"✓ Theosis OK: {theosis:.4f}")
 
@@ -455,7 +531,10 @@ class AntigravityMCPCathedralServer:
     )
     """
 
-    def __init__(self):
+    def __init__(self, alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None):
+        self.alignment_evaluator = alignment_evaluator
+        self._payload_inspector = inspect_mcp_payload
+        self._gate_server = GooseMCPCathedralServer(alignment_evaluator=alignment_evaluator)
         self.tools = CathedralToolsForAntigravity()
         self.seal = self._compute_seal()
         self.invocation_log = deque(maxlen=1000)
@@ -503,28 +582,59 @@ class AntigravityMCPCathedralServer:
         elif method == "tools/call":
             tool_name = params.get("name", "")
             arguments = params.get("arguments", {})
+
+            if not isinstance(arguments, dict):
+                blocked = {
+                    "error": "Argumentos inválidos bloqueados na fronteira MCP (fail-closed)",
+                    "reason": "invalid_arguments_type",
+                    "tool": tool_name,
+                    "status": "BLOCKED",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(blocked, indent=2)}],
+                    "isError": True,
+                }
+
+            rejection = self._payload_inspector(arguments, field="arguments")
+            if rejection is not None:
+                blocked = {
+                    "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
+                    "reason": rejection,
+                    "tool": tool_name,
+                    "status": "BLOCKED",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(blocked, indent=2)}],
+                    "isError": True,
+                }
+
             self.invocation_log.append({"tool": tool_name, "args": arguments, "time": time.time()})
 
-            tool_map = {
-                "theosis_probe": self.tools.theosis_probe,
+            if tool_name in _GOVERNANCE_TOOLS:
+                return _delegate_to_canonical_gate(
+                    tool_name, arguments, gate_server=self._gate_server
+                )
+
+            local_tool_map = {
                 "substrate_query": self.tools.substrate_query,
-                "axiarchia_gate": self.tools.axiarchia_gate,
                 "hamiltonian_implosion": self.tools.hamiltonian_implosion,
-                "dkes_gram_compute": self.tools.dkes_gram_compute,
-                "bio_digital_oracle": self.tools.bio_digital_oracle,
                 "rbb_bridge_query": self.tools.rbb_bridge_query,
                 "kleros_dispute": self.tools.kleros_dispute,
-                "constitution_ai_audit": self.tools.constitution_ai_audit,
-                "os_wide_scan": self.tools.os_wide_scan,
                 "proof_refactor": self.tools.proof_refactor,
                 "plastic_memory_read": self.tools.plastic_memory_read,
                 "cathedral_seal": self.tools.cathedral_seal,
             }
 
-            if tool_name in tool_map:
-                result = tool_map[tool_name](**arguments)
-                return {"content": [{"type": "text", "text": result}]}
-            return {"error": f"Unknown tool: {tool_name}"}
+            if tool_name in local_tool_map:
+                result = local_tool_map[tool_name](**arguments)
+                is_error = False
+                try:
+                    parsed = json.loads(result)
+                    is_error = isinstance(parsed, dict) and "error" in parsed
+                except (TypeError, ValueError):
+                    pass
+                return {"content": [{"type": "text", "text": result}], "isError": is_error}
+            return {"error": f"Unknown tool: {tool_name}", "isError": True}
 
         return {"error": f"Unknown method: {method}"}
 

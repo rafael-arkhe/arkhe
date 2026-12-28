@@ -45,7 +45,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+from strict_json_f01 import StrictJsonError, dumps_strict_json, parse_strict_json  # noqa: E402
 
 INDUCTIVE_REASON_CODE_RE = re.compile(
     r"^\s*inductive\s+ReasonCode\s+where\b(.*?)(?:^\s*deriving\b|^\s*(?:def|theorem|lemma|structure|inductive|end)\b|\Z)",
@@ -1049,7 +1049,7 @@ def verify_seams_manifest_integrity(
     recorded_seams_sha = seams.get("seams_sha256")
     seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
     computed_seams_sha = hashlib.sha256(
-        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        dumps_strict_json(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()
     if not isinstance(recorded_seams_sha, str) or recorded_seams_sha != computed_seams_sha:
         errors.append(
@@ -2329,6 +2329,112 @@ def check_parity(
                     f"{action_gate_path}: testemunha negativa de anti-vacuidade (`example`) ausente para "
                     f"`.{exec_action_ctor}` -> `.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY` com `chat_calls = 0`"
                 )
+
+        # Verificações de paridade fail-closed para teto de gás (`REJECTED_MAX_GAS_UNSET`)
+        # e falha de execução/OOM de `IChatModel.chat` (`REJECTED_GAS_LIMIT_EXCEEDED` / `!chatOk`)
+        # conforme `ActionGate.sol:L1171-L1194`.
+        gas_outcome_struct = _extract_top_level_block(
+            ag_clean, r"^structure\s+GasExecutionOutcome\b"
+        )
+        if gas_outcome_struct is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `structure GasExecutionOutcome` não encontrada "
+                "(requerida para modelar `maxGasOk`/`maxGas`/`chatOk`/`gasUsed`)"
+            )
+        else:
+            for field in ("maxGasOk", "maxGas", "chatOk", "gasUsed"):
+                if not re.search(rf"\b{field}\b", gas_outcome_struct):
+                    errors.append(
+                        f"{action_gate_path}: campo `{field}` ausente em `structure GasExecutionOutcome`"
+                    )
+
+        gas_receipt_struct = _extract_top_level_block(ag_clean, r"^structure\s+GasGateReceipt\b")
+        if gas_receipt_struct is None:
+            errors.append(
+                f"{action_gate_path}: estrutura `structure GasGateReceipt` não encontrada "
+                "(requerida para registrar `gasRecorded : Nat` no recibo)"
+            )
+        else:
+            if not re.search(r"\bgasRecorded\s*:\s*Nat\b", gas_receipt_struct):
+                errors.append(
+                    f"{action_gate_path}: campo `gasRecorded : Nat` ausente em `structure GasGateReceipt`"
+                )
+
+        exec_gas_block = _extract_top_level_block(
+            ag_clean, r"^def\s+executeActionWithGasOutcome\b"
+        )
+        if exec_gas_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def executeActionWithGasOutcome` não encontrada"
+            )
+        else:
+            for required_token in (
+                ".REJECTED_MAX_GAS_UNSET",
+                ".REJECTED_GAS_LIMIT_EXCEEDED",
+                "gasRecorded",
+                "lastNonce := prevNonce",
+                "lastNonce := req.nonce",
+            ):
+                if required_token not in exec_gas_block:
+                    errors.append(
+                        f"{action_gate_path}: `def executeActionWithGasOutcome` deve referenciar `{required_token}`"
+                    )
+
+        gas_limit_theorems: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "max_gas_unset_blocks_chat_and_restores_nonce",
+                (
+                    "executeActionWithGasOutcome",
+                    ".REJECTED_MAX_GAS_UNSET",
+                    "chat_calls = 0",
+                    "lastNonce = prevNonce",
+                    "gasRecorded = 0",
+                ),
+            ),
+            (
+                "chat_oom_consumes_nonce_and_records_gas",
+                (
+                    "executeActionWithGasOutcome",
+                    ".REJECTED_GAS_LIMIT_EXCEEDED",
+                    "lastNonce = req.nonce",
+                    "gasRecorded = gas.gasUsed",
+                ),
+            ),
+        )
+        for thm_name, required_tokens in gas_limit_theorems:
+            thm_block = _extract_top_level_block(ag_clean, rf"^theorem\s+{thm_name}\b")
+            if thm_block is None:
+                errors.append(f"{action_gate_path}: teorema `{thm_name}` não encontrado")
+            else:
+                for token in required_tokens:
+                    if token not in thm_block:
+                        errors.append(
+                            f"{action_gate_path}: teorema `{thm_name}` deve referenciar `{token}`"
+                        )
+
+        if not any(
+            "executeActionWithGasOutcome" in ex_block
+            and ".REJECTED_MAX_GAS_UNSET" in ex_block
+            and "chat_calls = 0" in ex_block
+            and "gasRecorded = 0" in ex_block
+            for ex_block in example_blocks
+        ):
+            errors.append(
+                f"{action_gate_path}: testemunha negativa de anti-vacuidade (`example`) ausente para "
+                "`.REJECTED_MAX_GAS_UNSET` com `chat_calls = 0` e `gasRecorded = 0`"
+            )
+
+        if not any(
+            "executeActionWithGasOutcome" in ex_block
+            and ".REJECTED_GAS_LIMIT_EXCEEDED" in ex_block
+            and "lastNonce = 5" in ex_block
+            and "gasRecorded =" in ex_block
+            for ex_block in example_blocks
+        ):
+            errors.append(
+                f"{action_gate_path}: testemunha negativa de anti-vacuidade (`example`) ausente para "
+                "`.REJECTED_GAS_LIMIT_EXCEEDED` com nonce consumido e `gasRecorded`"
+            )
 
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():

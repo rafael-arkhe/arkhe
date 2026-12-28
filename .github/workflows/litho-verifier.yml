@@ -160,7 +160,7 @@ jobs:
           pip install -r requirements.txt httpx
 
       - name: Run API auth and regression tests
-        run: pytest -v test_litho_api.py tests/test_litho_api_auth.py
+        run: pytest -v test_litho_api.py tests/test_litho_api_auth.py tests/test_litho_egress_ssrf.py
 
       - name: Start API and verify health endpoints
         timeout-minutes: 2

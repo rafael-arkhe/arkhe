@@ -52,24 +52,40 @@ class CoulombExplosion2D_DPDM:
         self.electron_temp_ev = float(electron_temp_ev)
         self.thermal_energy_j = self.electron_temp_ev * 1.602e-19
 
-        rng = np.random.default_rng(seed)
-        theta = rng.uniform(0, 2 * np.pi, self.n_ions)
-        r = r_max * np.sqrt(rng.uniform(0, 1, self.n_ions))
+        self._rng = np.random.default_rng(seed)
+        theta = self._rng.uniform(0, 2 * np.pi, self.n_ions)
+        r = r_max * np.sqrt(self._rng.uniform(0, 1, self.n_ions))
         self.x = r * np.cos(theta)
         self.y = r * np.sin(theta)
-        self.vx = rng.normal(0, 1e3, self.n_ions)
-        self.vy = rng.normal(0, 1e3, self.n_ions)
+        self.vx = self._rng.normal(0, 1e3, self.n_ions)
+        self.vy = self._rng.normal(0, 1e3, self.n_ions)
 
         # Campos e modos (saturação DPDM).
         self.E_field = np.zeros((self.n_ions, 2))
         self.density_perturb = np.zeros(self.n_ions)
         self.k_modes: list[dict] = []
+        self.max_k_modes = 256
 
         self.fx = np.zeros(self.n_ions)
         self.fy = np.zeros(self.n_ions)
         self.n_steps = 0
         self.r_max = float(r_max)
-        self.omega_p = 1.0  # normalizado
+
+        # Frequência de plasma física em unidades SI: sqrt(n_i q² / (ε₀ m_i)).
+        volume = (4.0 / 3.0) * np.pi * (self.r_max**3)
+        n_density = self.n_ions / volume
+        self.omega_p_si_0 = float(np.sqrt(n_density * (self.charge**2) / (epsilon_0 * self.mass)))
+        self.omega_p = 1.0  # normalizado (compatibilidade de API em get_saturation_metrics)
+        self.omega_p_si = self.omega_p_si_0
+
+    # ------------------------------------------------------------------
+    def _mode_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Extrai vetores (kx, ky, amplitude) dos modos ativos em self.k_modes."""
+        n_modes = len(self.k_modes)
+        kx = np.fromiter((m["kx"] for m in self.k_modes), dtype=float, count=n_modes)
+        ky = np.fromiter((m["ky"] for m in self.k_modes), dtype=float, count=n_modes)
+        amp = np.fromiter((m["amplitude"] for m in self.k_modes), dtype=float, count=n_modes)
+        return kx, ky, amp
 
     # ------------------------------------------------------------------
     def _mode_field(self):
@@ -77,32 +93,49 @@ class CoulombExplosion2D_DPDM:
         if not self.k_modes:
             self.E_field = np.zeros((self.n_ions, 2))
             self.density_perturb = np.zeros(self.n_ions)
+            self.omega_p = 1.0
+            self.omega_p_si = self.omega_p_si_0
             return
 
-        phase = np.zeros(self.n_ions)
-        ex = np.zeros(self.n_ions)
-        ey = np.zeros(self.n_ions)
-        dn = np.zeros(self.n_ions)
-        for m in self.k_modes:
-            arg = m["kx"] * self.x + m["ky"] * self.y
-            amp = m["amplitude"]
-            phase += amp * np.sin(arg)
-            ex -= amp * m["kx"] * np.cos(arg)
-            ey -= amp * m["ky"] * np.cos(arg)
-            dn += amp * np.sin(arg)
+        kx, ky, amp = self._mode_arrays()
+        arg = np.outer(self.x, kx) + np.outer(self.y, ky)
+        cos_arg = np.cos(arg)
+        sin_arg = np.sin(arg)
+
+        ex = -(cos_arg @ (amp * kx))
+        ey = -(cos_arg @ (amp * ky))
+        dn = sin_arg @ amp
+
         self.E_field = np.column_stack([ex, ey])
         self.density_perturb = dn
-        self.omega_p = 1.0 * (1.0 + 0.5 * np.mean(dn))
+        self.omega_p = 1.0 * (1.0 + 0.5 * float(np.mean(dn)))
+        self.omega_p_si = self.omega_p_si_0 * self.omega_p
 
     # ------------------------------------------------------------------
     def compute_ponderomotive_force(self):
-        """Força ponderomotriz F_p = −(q²/(4 m ω²)) ∇|E|²."""
-        Ex = self.E_field[:, 0]
-        Ey = self.E_field[:, 1]
-        E_sq = Ex**2 + Ey**2
-        grad_x = np.gradient(E_sq, self.x)
-        grad_y = np.gradient(E_sq, self.y)
-        factor = self.charge**2 / (4.0 * self.mass * self.omega_p**2)
+        """Força ponderomotriz F_p = −(q²/(4 m ω_p,SI²)) ∇|E(x, y)|² (gradiente 2D analítico)."""
+        if not self.k_modes:
+            zeros = np.zeros(self.n_ions)
+            return zeros, zeros.copy()
+
+        kx, ky, amp = self._mode_arrays()
+        arg = np.outer(self.x, kx) + np.outer(self.y, ky)
+        cos_arg = np.cos(arg)
+        sin_arg = np.sin(arg)
+
+        ex = -(cos_arg @ (amp * kx))
+        ey = -(cos_arg @ (amp * ky))
+
+        dex_dx = sin_arg @ (amp * kx * kx)
+        dex_dy = sin_arg @ (amp * kx * ky)
+        dey_dx = dex_dy
+        dey_dy = sin_arg @ (amp * ky * ky)
+
+        grad_x = 2.0 * (ex * dex_dx + ey * dey_dx)
+        grad_y = 2.0 * (ex * dex_dy + ey * dey_dy)
+
+        omega_p_eff_si = max(abs(self.omega_p_si), 1e-30)
+        factor = self.charge**2 / (4.0 * self.mass * omega_p_eff_si**2)
         return -factor * grad_x, -factor * grad_y
 
     # ------------------------------------------------------------------
@@ -136,23 +169,24 @@ class CoulombExplosion2D_DPDM:
 
         if kinetic_energy > self.thermal_energy_j * 0.5:
             excess_ratio = (kinetic_energy / max(self.thermal_energy_j, 1e-30)) - 0.5
-            n_modes = int(min(10 * excess_ratio, 64))
+            remaining = max(0, self.max_k_modes - len(self.k_modes))
+            n_modes = min(int(min(10 * excess_ratio, 64)), remaining)
 
-            rng = np.random.default_rng(self.n_steps)
-            k0 = 2 * np.pi / self.r_max
-            for _ in range(n_modes):
-                kx = rng.uniform(0.5, 2.0) * k0
-                ky = rng.uniform(0.5, 2.0) * k0
-                amp = rng.uniform(0.01, 0.1) * excess_ratio
-                self.k_modes.append(
-                    {
-                        "kx": kx,
-                        "ky": ky,
-                        "amplitude": amp,
-                        "type": rng.choice(["Langmuir", "Ion_Acoustic"]),
-                    }
-                )
-            self._mode_field()
+            if n_modes > 0:
+                k0 = 2 * np.pi / self.r_max
+                for _ in range(n_modes):
+                    kx = self._rng.uniform(0.5, 2.0) * k0
+                    ky = self._rng.uniform(0.5, 2.0) * k0
+                    amp = self._rng.uniform(0.01, 0.1) * excess_ratio
+                    self.k_modes.append(
+                        {
+                            "kx": kx,
+                            "ky": ky,
+                            "amplitude": amp,
+                            "type": self._rng.choice(["Langmuir", "Ion_Acoustic"]),
+                        }
+                    )
+                self._mode_field()
 
     # ------------------------------------------------------------------
     def step(self, dt: float = 1e-14):
@@ -163,6 +197,8 @@ class CoulombExplosion2D_DPDM:
         self.x += self.vx * dt + 0.5 * fx * dt**2 / self.mass
         self.y += self.vy * dt + 0.5 * fy * dt**2 / self.mass
 
+        if self.k_modes:
+            self._mode_field()
         fx_new, fy_new = self.compute_forces_vectorized()
         self.vx += 0.5 * (fx + fx_new) * dt / self.mass
         self.vy += 0.5 * (fy + fy_new) * dt / self.mass

@@ -77,6 +77,11 @@ class ZkAGIConfig:
 # =============================================================================
 
 
+def _tensor_digest_bytes(tensor: torch.Tensor) -> bytes:
+    """Retorna bytes contíguos em CPU/float32 independentes de dispositivo e dtype."""
+    return tensor.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy().tobytes()
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -185,6 +190,7 @@ class TransformerBlock(nn.Module):
         self.ffn_norm = RMSNorm(config.dim, config.norm_eps)
         self.attention = GroupedQueryAttention(config)
         self.feed_forward = SwiGLUFFN(config)
+        self.attn_dropout = nn.Dropout(config.dropout)
         self.config = config
 
     def forward(
@@ -200,7 +206,7 @@ class TransformerBlock(nn.Module):
         if pantheon_embed is not None and self.layer_id < 3:
             x = x + pantheon_embed.unsqueeze(1) * 0.1
         x = self.attention(x, freqs_cos, freqs_sin, mask)
-        x = self.config.dropout * x if self.training else x
+        x = self.attn_dropout(x)
         x = residual + x
 
         residual = x
@@ -336,10 +342,11 @@ class ZkAGI(nn.Module):
                 nn.init.zeros_(param)
 
     def _compute_circuit_hash(self) -> str:
-        param_bytes = b""
+        hasher = hashlib.sha3_256()
         for name, param in self.named_parameters():
-            param_bytes += name.encode() + param.data.numpy().tobytes()[:128]
-        return hashlib.sha3_256(param_bytes).hexdigest()
+            hasher.update(name.encode())
+            hasher.update(_tensor_digest_bytes(param)[:128])
+        return hasher.hexdigest()
 
     def get_circuit_hash(self) -> str:
         return self._circuit_hash
@@ -378,8 +385,7 @@ class ZkAGI(nn.Module):
 
         logits = h @ self.token_embd.weight.T
 
-        timestep = torch.tensor(time.time(), device=device)
-        plasma_seed = int((timestep * 1000).item()) % (2**31 - 1)
+        plasma_seed = int(time.time() * 1000) % (2**31 - 1)
 
         return {
             "logits": logits,
@@ -407,9 +413,9 @@ class ZkAGI(nn.Module):
                 logits = out["logits"]
 
                 theosis = out.get("theosis_score")
-                if theosis is not None and theosis.item() < theosis_threshold and self.training:
-                    logger.warning(f"theosis={theosis.item():.4f} below threshold, masking")
-                    logits = logits - 100.0
+                if theosis is not None:
+                    below_threshold = (theosis < theosis_threshold).view(-1, 1, 1)
+                    logits = torch.where(below_threshold, logits - 100.0, logits)
 
                 logits = logits[:, -1, :] / temperature
                 if top_k > 0:
@@ -423,7 +429,7 @@ class ZkAGI(nn.Module):
     def get_tensor_commitments(self) -> dict[str, str]:
         commitments = {}
         for name, param in self.named_parameters():
-            data_bytes = param.data.cpu().numpy().tobytes()
+            data_bytes = _tensor_digest_bytes(param)
             commitments[name] = hashlib.sha3_256(data_bytes).hexdigest()
         return commitments
 

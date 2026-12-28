@@ -581,7 +581,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
             seams_codes = manifest_data["seams"]["reason_codes"]
-            self.assertEqual(len(seams_codes), 83)
+            self.assertEqual(len(seams_codes), 85)
             for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 self.assertIn(code, seams_codes)
 
@@ -591,7 +591,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
-            self.assertIn("83/83 códigos Solidity", ok_proc.stdout)
+            self.assertIn("85/85 códigos Solidity", ok_proc.stdout)
 
             # Injetar código Solidity não mapeado deve falhar com exit code 1.
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
@@ -1377,7 +1377,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "03436a0875cbe14078a721dd1623af4bcbfed4eed50fdd61790e6efc3124c4f1"
+        expected_manifest_sha = "2517728d7b8cb8f4b97e1fd7163c6e205c617a04a8bd3d314d40ca89a00c735a"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
@@ -1921,6 +1921,80 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     "theorem state_transition_open_weight_without_attestation_blocks_execution",
                     "theorem state_transition_open_weight_without_attestation_blocks_execution_removed",
                     "state_transition_open_weight_without_attestation_blocks_execution",
+                ),
+            )
+            for label, target, replacement, expected_err in mutations:
+                with self.subTest(mutation=label):
+                    mutated = original_ag.replace(target, replacement, 1)
+                    self.assertNotEqual(mutated, original_ag)
+                    ag_path.write_text(mutated, encoding="utf-8")
+
+                    proc = _run_parity(manifest, seams_dir, root_module)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(expected_err, proc.stderr)
+                    ag_path.write_text(original_ag, encoding="utf-8")
+
+    def test_gas_budget_and_chat_oom_invariants_fail_closed_when_removed(self) -> None:
+        """Falha fechado (rc=1) se executeActionWithGasOutcome, teoremas ou testemunhas de maxGas/OOM forem removidos."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
+            ag_path = seams_dir / "ActionGate.lean"
+            original_ag = ag_path.read_text(encoding="utf-8")
+
+            ok_proc = _run_parity(manifest, seams_dir, root_module)
+            self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
+
+            mutations = (
+                (
+                    "remove_gas_execution_outcome_struct",
+                    "structure GasExecutionOutcome where",
+                    "structure GasExecutionOutcomeRemoved where",
+                    "GasExecutionOutcome",
+                ),
+                (
+                    "remove_gas_recorded_field",
+                    "  gasRecorded : Nat\n",
+                    "",
+                    "gasRecorded",
+                ),
+                (
+                    "remove_execute_action_with_gas_outcome",
+                    "def executeActionWithGasOutcome",
+                    "def executeActionWithGasOutcomeRemoved",
+                    "executeActionWithGasOutcome",
+                ),
+                (
+                    "remove_max_gas_unset_reason_from_exec",
+                    "      reasonCode := .REJECTED_MAX_GAS_UNSET\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_MAX_GAS_UNSET",
+                ),
+                (
+                    "remove_gas_limit_exceeded_reason_from_exec",
+                    "      reasonCode := .REJECTED_GAS_LIMIT_EXCEEDED\n",
+                    "      reasonCode := .APPROVED\n",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
+                ),
+                (
+                    "remove_max_gas_unset_theorem",
+                    "theorem max_gas_unset_blocks_chat_and_restores_nonce",
+                    "theorem max_gas_unset_blocks_chat_and_restores_nonce_removed",
+                    "max_gas_unset_blocks_chat_and_restores_nonce",
+                ),
+                (
+                    "remove_chat_oom_theorem",
+                    "theorem chat_oom_consumes_nonce_and_records_gas",
+                    "theorem chat_oom_consumes_nonce_and_records_gas_removed",
+                    "chat_oom_consumes_nonce_and_records_gas",
+                ),
+                (
+                    "remove_gas_oom_negative_witness",
+                    "    r.approved = false ∧ r.reasonCode = .REJECTED_GAS_LIMIT_EXCEEDED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "    r.approved = true ∧ r.reasonCode = .APPROVED ∧\n"
+                    "    r.chat_calls = 1 ∧ r.lastNonce = 5 ∧ r.gasRecorded = 500000 ∧ r.answer = none := by",
+                    "REJECTED_GAS_LIMIT_EXCEEDED",
                 ),
             )
             for label, target, replacement, expected_err in mutations:

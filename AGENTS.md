@@ -119,7 +119,7 @@ Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) co
 
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
-- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
+- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md`, paridade de `.github/PULL_REQUEST_TEMPLATE.md` com o bloco decisório canônico de reversibilidade e anti-viés e paridade entre CI e guardrails locais).
 - Job `guardrail-hub-drift` em `.github/workflows/guardrail-hub-drift.yml` (executa `tools/scripts/check_guardrail_hub_drift.py` em agendamento diário somente leitura com `GUARDRAIL_HUB_READ_TOKEN` para detectar SHAs desatualizados em relação aos caminhos `hub_paths` ou `validate_ci_parity: false` nos repositórios vinculados listados em `tools/scripts/guardrail-hub-manifest.json`).
 - Job `guardrail-scripts-tests` em `.github/workflows/workspace-hygiene.yml` (executa a suíte unitária completa dos scripts do Guardrail Hub em `tools/scripts/tests/test_*.py`, com paridade local via `make guardrail-scripts-tests` e hook `guardrail-scripts-tests` em `.pre-commit-config.yaml`).
 
@@ -615,5 +615,6 @@ Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter 
 python3 tools/scripts/check_agievm_seams_parity.py
 python3 tools/scripts/check_assurance_case_graph.py
 python3 tools/scripts/check_lean_bridge_verdict_parity.py
+python3 tools/scripts/check_risk_register_calibration.py
 ```
 <!-- END: guardrail-ci-parity -->

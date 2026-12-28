@@ -11,7 +11,7 @@ v2.1 CRITICAL FIXES:
   NOT the noise quadratic variation (which grows as N*t and makes TUT vacuous).
 - INV-DFT-01: Explicit dft_assumption_verified flag.
 - Phase unwrapping: Q uses unwrapped phases to preserve time-antisymmetry.
-- I6 Sanity Test: J=0 equilibrium simulation must yield Sigma ~= 0.
+- I6 Sanity Test: coupled equilibrium (J=1.0, omega=0) must yield <Sigma_m>_eq ~= 0 across T.
 - INV-OPT-02: temperature and horizon are distinct parameters.
 
 STATUS: Ready for execution.
@@ -41,18 +41,19 @@ class HoneycombKuramotoSigma:
     Computes the physical entropy production from the Langevin dynamics.
 
     Hamiltonian:
-        H = -J Sum_<i,j> cos(theta_j - theta_i) + Sum_i omega_i theta_i
+        H = -J Sum_<i,j> cos(theta_j - theta_i) - Sum_i omega_i theta_i
 
     Dynamics (overdamped Langevin):
         dtheta_i = [omega_i + J Sum_j A_ij sin(theta_j - theta_i)] dt + sqrt(2T) dW_i
 
     Entropy production (Seifert, medium entropy):
-        dSigma = (1/T) Sum_i F_i(theta) * dtheta_i
+        dSigma = (1/T) Sum_i F_i(theta) * dtheta_i   (Stratonovich)
+               = (1/T) Sum_i F_i(theta) dtheta_i + (div*F) dt   (Ito)
 
     where F_i(theta) = omega_i + J Sum_j A_ij sin(theta_j - theta_i) is the deterministic drift.
 
-    CRITICAL: For J=0 (equilibrium), F=0, therefore dSigma=0.
-    The old formula noise^2/(2T*dt) would give dSigma = N per step regardless of J.
+    CRITICAL: In coupled thermal equilibrium (omega=0), F = -grad H and <Sigma_m>_eq ~= 0
+    independent of T. The old formula noise^2/(2T*dt) would give dSigma = N per step regardless of J.
     """
 
     def __init__(
@@ -95,8 +96,8 @@ class HoneycombKuramotoSigma:
         """
         Run a single Langevin trajectory and compute Sigma.
 
-        Uses Euler-Maruyama with Ito correction for entropy production:
-            dSigma = (1/T) [Sum_i F_i * dtheta_i - (1/2)(div*F) dt]
+        Uses Euler-Maruyama with Ito-Stratonovich conversion for medium entropy production:
+            dSigma = (1/T) Sum_i F_i * dtheta_i + (div*F) dt
         """
         n_steps = int(t_max / dt)
         theta = theta0.copy()
@@ -124,10 +125,12 @@ class HoneycombKuramotoSigma:
             theta_unwrapped = theta_unwrapped + dtheta
 
             # --- CORRECAO I6: Entropia de meio (Seifert) ---
-            # dSigma = (1/T) [F * dtheta - (1/2)(div*F) dt]   (Ito form)
+            # Stratonovich -> Ito para dtheta_i = F_i dt + sqrt(2T) dW_i:
+            # dSigma = (1/T) (F * dtheta) + (1/(2T)) * (2T) * (div*F) dt
+            #        = (F * dtheta) / T + (div*F) dt
             dot_product = np.sum(F * dtheta)
             div_F = self.divergence_drift(theta)
-            dSigma = (dot_product - 0.5 * div_F * dt) / self.temperature
+            dSigma = dot_product / self.temperature + div_F * dt
             Sigma += dSigma
             # -------------------------------------------------
 
@@ -217,40 +220,57 @@ def compute_tut_for_honeycomb(
 def test_i6_equilibrium_entropy() -> bool:
     """
     INV-SIGMA-01 / I6 Sanity Test:
-    For J=0, omega=0, the system is in equilibrium. The drift F=0, therefore
-    the medium entropy production must be approximately zero.
+    For coupled thermal equilibrium (J=1.0, omega=0.0), detailed balance holds
+    and the stationary mean medium entropy production <Sigma_m>_eq must be
+    approximately zero independent of temperature T.
 
-    The old (buggy) formula would give Sigma ~ N * t / dt (thousands).
+    A wrong Ito-Stratonovich conversion introduces a spurious drift proportional
+    to <div*F> * t_max (hundreds of units for J=1.0) that grows as T decreases.
     """
     G = build_honeycomb(radius=2)
     N = G.number_of_nodes()
-    model = HoneycombKuramotoSigma(
-        graph=G,
-        J=0.0,  # No coupling -> equilibrium
-        temperature=1.0,
-        omega_std=0.0,  # No frequency disorder -> equilibrium
-        seed=42,
-    )
-
-    # Run single trajectory
-    theta0 = np.zeros(N)
-    result = model.run_trajectory(theta0, t_max=10.0, dt=0.05)
+    temperatures = (1.0, 0.5)
+    n_traj = 20
+    burn_in_t = 3.0
+    t_max = 4.0
+    dt = 0.005
+    tolerance = 5.0
 
     print("=" * 60)
-    print("I6 SANITY TEST: Equilibrium Entropy Production")
+    print("I6 SANITY TEST: Coupled Equilibrium Entropy Production")
     print("=" * 60)
     print(f"Nodes (N):        {N}")
-    print(f"Steps:            {int(10.0 / 0.05)}")
-    print("J:                0.0 (equilibrium)")
+    print(f"Steps per traj:   {int(t_max / dt)} (dt={dt})")
+    print("J:                1.0 (coupled equilibrium)")
     print("omega_std:        0.0 (equilibrium)")
-    print(f"Sigma computed:   {result.Sigma:.6f}")
-    print("Expected:         ~ 0 (equilibrium)")
 
-    if abs(result.Sigma) < 1.0:
-        print("I6 TEST PASSED - Equilibrium yields Sigma ~ 0")
+    all_passed = True
+    for temp in temperatures:
+        model = HoneycombKuramotoSigma(
+            graph=G,
+            J=1.0,
+            temperature=temp,
+            omega_std=0.0,
+            seed=42,
+        )
+        sigmas = []
+        for _ in range(n_traj):
+            burn_in = model.run_trajectory(np.zeros(N), t_max=burn_in_t, dt=dt)
+            result = model.run_trajectory(burn_in.theta_final, t_max=t_max, dt=dt)
+            sigmas.append(result.Sigma)
+
+        mean_sigma = float(np.mean(sigmas))
+        print(
+            f"T={temp:<4.1f} -> <Sigma>_eq = {mean_sigma:+.6f} (expected ~ 0, |mean| < {tolerance})"
+        )
+        if abs(mean_sigma) >= tolerance:
+            all_passed = False
+
+    if all_passed:
+        print("I6 TEST PASSED - Coupled equilibrium yields <Sigma>_eq ~ 0 across temperatures")
         return True
     else:
-        print("I6 TEST FAILED - Equilibrium yields large Sigma (bug detected)")
+        print("I6 TEST FAILED - Coupled equilibrium yields large <Sigma>_eq (bug detected)")
         return False
 
 

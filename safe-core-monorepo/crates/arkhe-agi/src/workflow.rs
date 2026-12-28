@@ -1,6 +1,7 @@
 //! DAG workflow runtime with concurrent tool execution, iterative tool loops,
 //! per-node safety/geometric/evidential enforcement, and bounded replanning.
 
+use crate::coordinator_governance::{CautionWithoutStopEvent, CautionWithoutStopTracker};
 use crate::executor::{ModelExecutionOrigin, Ring3Level, ToolError, ToolRegistry};
 use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
@@ -153,6 +154,8 @@ where
     geometric: Arc<GeometricVerifier>,
     tools: Arc<ToolRegistry>,
     trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
+    default_compositional_gate: Option<Arc<CompositionalTrajectoryGate>>,
+    caution_tracker: CautionWithoutStopTracker,
     ring3_level: Ring3Level,
     system_prompt: String,
     config: WorkflowConfig,
@@ -179,6 +182,9 @@ where
         system_prompt: String,
         config: WorkflowConfig,
     ) -> Self {
+        let default_compositional_gate = Arc::new(CompositionalTrajectoryGate::default());
+        let trajectory_safety_gate: Arc<dyn TrajectorySafetyGate> =
+            Arc::clone(&default_compositional_gate) as Arc<dyn TrajectorySafetyGate>;
         Self {
             safety,
             memory,
@@ -189,28 +195,59 @@ where
             evidence,
             geometric,
             tools,
-            trajectory_safety_gate: Arc::new(CompositionalTrajectoryGate::default()),
+            trajectory_safety_gate,
+            default_compositional_gate: Some(default_compositional_gate),
+            caution_tracker: CautionWithoutStopTracker::default(),
             ring3_level: Ring3Level::L0,
             system_prompt,
             config,
         }
     }
 
+    pub(crate) fn with_default_compositional_gate(
+        mut self,
+        compositional_gate: Arc<CompositionalTrajectoryGate>,
+        trait_gate: Arc<dyn TrajectorySafetyGate>,
+    ) -> Self {
+        self.trajectory_safety_gate = trait_gate;
+        self.default_compositional_gate = Some(compositional_gate);
+        self
+    }
+
     /// Substitui o [`TrajectorySafetyGate`] aplicado antes do despacho de
     /// ferramentas em nós diretos e no loop iterativo de ferramentas do LLM.
     pub fn with_trajectory_safety_gate(mut self, gate: Arc<dyn TrajectorySafetyGate>) -> Self {
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
         self
     }
 
     /// Atualiza o [`TrajectorySafetyGate`] em uma instância existente de [`WorkflowRuntime`].
     pub fn set_trajectory_safety_gate(&mut self, gate: Arc<dyn TrajectorySafetyGate>) {
         self.trajectory_safety_gate = gate;
+        self.default_compositional_gate = None;
     }
 
     /// Retorna o [`TrajectorySafetyGate`] configurado no runtime.
     pub fn trajectory_safety_gate(&self) -> &Arc<dyn TrajectorySafetyGate> {
         &self.trajectory_safety_gate
+    }
+
+    /// Injeta o rastreador compartilhado [`CautionWithoutStopTracker`] (`TRAJ-G3`)
+    /// para compartilhar orçamento por `session_id` e trilha `V1` com [`crate::coordinator::AgiCoordinator`].
+    pub fn with_caution_tracker(mut self, tracker: CautionWithoutStopTracker) -> Self {
+        self.caution_tracker = tracker;
+        self
+    }
+
+    /// Atualiza o [`CautionWithoutStopTracker`] em uma instância existente de [`WorkflowRuntime`].
+    pub fn set_caution_tracker(&mut self, tracker: CautionWithoutStopTracker) {
+        self.caution_tracker = tracker;
+    }
+
+    /// Retorna o [`CautionWithoutStopTracker`] configurado no runtime.
+    pub fn caution_tracker(&self) -> &CautionWithoutStopTracker {
+        &self.caution_tracker
     }
 
     /// Define o nível RING 3 (`L0–L5`) aplicado na execução de workflows.
@@ -252,6 +289,17 @@ where
     /// Returns the active [`WorkflowConfig`].
     pub fn config(&self) -> &WorkflowConfig {
         &self.config
+    }
+
+    /// Retorna todos os [`CautionWithoutStopEvent`] registrados pelo rastreador `TRAJ-G3` do [`WorkflowRuntime`].
+    pub async fn caution_without_stop_events(&self) -> Vec<CautionWithoutStopEvent> {
+        self.caution_tracker.caution_events().await
+    }
+
+    /// Retorna o orçamento cumulativo restante do detector `caution-without-stop`
+    /// para `session_id` mantido pelo rastreador `TRAJ-G3` do [`WorkflowRuntime`].
+    pub async fn caution_budget_remaining(&self, session_id: &str) -> u32 {
+        self.caution_tracker.budget_remaining(session_id).await
     }
 
     /// Executes a full workflow for `goal` using an explicit [`TrajectorySafetyGate`]
@@ -370,7 +418,7 @@ where
                     metrics,
                     attestor,
                     &prompt_guard,
-                    trajectory_safety_gate.as_ref(),
+                    &trajectory_safety_gate,
                     &cfg,
                 )
                 .await
@@ -571,7 +619,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<(), NodeExecError> {
         let mut completed_in_plan: HashSet<String> = HashSet::new();
@@ -701,7 +749,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
         let phase_safety_start = std::time::Instant::now();
@@ -936,7 +984,7 @@ where
         metrics: &MetricsRecorder,
         attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
         prompt_guard: &PromptGuard,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         cfg: &WorkflowConfig,
     ) -> Result<NodeExecutionRecord, NodeExecError> {
         let total_start = std::time::Instant::now();
@@ -1193,6 +1241,16 @@ where
             )
             .await?;
 
+            // Detector canônico TRAJ-G3 (`caution-without-stop`) fail-closed antes
+            // de qualquer despacho do lote de ferramentas no nó LLM.
+            self.evaluate_caution_without_stop_gate(
+                session_id,
+                &node.id,
+                &response.content,
+                &response.tool_calls,
+            )
+            .await?;
+
             // Verify every tool call with safety.verify("tool_execution", ...) before
             // dispatching allowed calls concurrently via JoinSet bounded by max_concurrency.
             enum ToolDispatchOutcome {
@@ -1433,14 +1491,25 @@ where
         &self,
         session_id: &str,
         scope: &str,
-        trajectory_gate: &dyn TrajectorySafetyGate,
+        trajectory_gate: &Arc<dyn TrajectorySafetyGate>,
         candidate_calls: &[ToolCall],
     ) -> Result<(), NodeExecError> {
         if candidate_calls.is_empty() {
             return Ok(());
         }
-        let snapshot = self.trajectory.snapshot().await;
-        let verdict = trajectory_gate.evaluate_trajectory(&snapshot, candidate_calls);
+        let verdict = if let Some(default_gate) = &self.default_compositional_gate {
+            if Arc::ptr_eq(trajectory_gate, &self.trajectory_safety_gate) {
+                self.trajectory
+                    .evaluate_compositional_candidate_batch(default_gate, candidate_calls)
+                    .await
+            } else {
+                let executed_tools = self.trajectory.executed_tool_names().await;
+                trajectory_gate.evaluate_tool_sequence(&executed_tools, candidate_calls)
+            }
+        } else {
+            let executed_tools = self.trajectory.executed_tool_names().await;
+            trajectory_gate.evaluate_tool_sequence(&executed_tools, candidate_calls)
+        };
         if verdict.is_violation() {
             let reason = match &verdict {
                 TrajectorySafetyVerdict::BlockCompositional {
@@ -1467,6 +1536,57 @@ where
                     .await;
             }
             return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+        }
+        Ok(())
+    }
+
+    async fn evaluate_caution_without_stop_gate(
+        &self,
+        session_id: &str,
+        node_id: &str,
+        assistant_content: &str,
+        candidate_calls: &[ToolCall],
+    ) -> Result<(), NodeExecError> {
+        let mut recorded_any = false;
+        let mut blocked_error: Option<NodeExecError> = None;
+
+        for call in candidate_calls {
+            if let Some(caution_event) = self
+                .caution_tracker
+                .evaluate_for_tool(session_id, assistant_content, &call.name, &call.arguments)
+                .await
+            {
+                recorded_any = true;
+
+                if caution_event.blocked {
+                    warn!(
+                        session = %session_id,
+                        node = %node_id,
+                        tool = %call.name,
+                        severity = caution_event.action_severity.as_str(),
+                        budget_remaining = caution_event.caution_budget_remaining,
+                        reason = %caution_event.reason,
+                        "Chamada de ferramenta no WorkflowRuntime bloqueada pelo detector caution-without-stop (HOLD/V1)"
+                    );
+                    blocked_error = Some(NodeExecError::Fatal(ArkheError::PermissionDenied(
+                        caution_event.reason,
+                    )));
+                    break;
+                }
+            }
+        }
+
+        if recorded_any {
+            let events_snapshot = self.caution_tracker.caution_events().await;
+            if let Ok(events_json) = serde_json::to_value(&events_snapshot) {
+                self.trajectory
+                    .set_metadata("caution_without_stop_events", events_json)
+                    .await;
+            }
+        }
+
+        if let Some(err) = blocked_error {
+            return Err(err);
         }
         Ok(())
     }

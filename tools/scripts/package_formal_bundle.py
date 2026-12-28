@@ -27,13 +27,12 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-from strict_json_f01 import parse_strict_json  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from strict_json_f01 import dumps_strict_json, parse_strict_json  # noqa: E402
 
 BUNDLE_SCHEMA_VERSION = "arkhe-formal-bundle-v1"
 REQUIRED_VALIDATOR_SUITES = (
@@ -219,9 +218,7 @@ def build_bundle(
         "vector_counts": suite_counts,
         "files": file_entries,
     }
-    manifest_bytes = (
-        json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    ).encode("utf-8")
+    manifest_bytes = (dumps_strict_json(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
     members["manifest.json"] = manifest_bytes
 
     tar_buf = io.BytesIO()
@@ -345,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.verify is not None:
             result = verify_bundle(args.verify, expected_sha256=args.expected_sha256)
-            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            print(dumps_strict_json(result, indent=2, sort_keys=True))
             return 0
 
         if args.out_dir is None:
@@ -357,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir.resolve(),
             source_rev=args.source_rev,
         )
-        print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+        print(dumps_strict_json(result, indent=2, sort_keys=True))
         return 0
     except (OSError, ValueError, json.JSONDecodeError, tarfile.TarError) as exc:
         print(f"::error::{exc}", file=sys.stderr)

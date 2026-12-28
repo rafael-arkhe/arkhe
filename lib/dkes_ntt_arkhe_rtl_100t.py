@@ -90,33 +90,48 @@ class MKELDualSolver(nn.Module):
         self.max_iter = max_iter
         self.lr = lr
 
+    def solve_step(
+        self,
+        beta: torch.Tensor,
+        gram_weighted: torch.Tensor,
+        y: torch.Tensor,
+    ) -> torch.Tensor:
+        """Executa um passo funcional de otimização dual sem `backward()` interno.
+
+        Contrato: recebe `beta` (N,), matriz dual `gram_weighted` (N, N) e rótulos `y` (N,),
+        retornando o próximo `beta` projetado em `[0, C]` com preservação de dispositivo e autograd.
+        """
+        grad_quad = 0.5 * (gram_weighted @ beta + gram_weighted.T @ beta) - 1.0
+        grad_bounds = -1000.0 * (beta < 0).to(beta.dtype) + 1000.0 * (beta > self.C).to(beta.dtype)
+        grad_balance = 100.0 * torch.sign(beta @ y) * y
+        grad = grad_quad + grad_bounds + grad_balance
+
+        beta_next = torch.clamp(beta - self.lr * grad, 0.0, self.C)
+        y_norm_sq = (y @ y).clamp_min(1e-12)
+        residual = beta_next @ y
+        beta_proj = torch.where(
+            residual.abs() > 1e-6,
+            beta_next - (residual / y_norm_sq) * y,
+            beta_next,
+        )
+        return torch.clamp(beta_proj, 0.0, self.C)
+
     def forward(self, K_stack, y, w, eps=1e-4):
         L, N, _ = K_stack.shape
         device = K_stack.device
+        dtype = K_stack.dtype
+        y = y.to(device=device, dtype=dtype)
+        w = w.to(device=device, dtype=dtype)
+
         w2 = w**2
         Q = torch.einsum("l,lnm->nm", w2, K_stack)
-        Y = torch.diag(y).to(device)
-        QY = Q @ Y
-        beta = torch.zeros(N, device=device, requires_grad=True)
+        gram_weighted = (y[:, None] * Q) * y[None, :]
+        beta = K_stack.new_zeros((N,))
         for _ in range(self.max_iter):
-            if beta.grad is not None:
-                beta.grad.zero_()
-            loss = 0.5 * beta @ Y @ QY @ beta - beta.sum()
-            penalty_bounds = torch.relu(-beta).sum() + torch.relu(beta - self.C).sum()
-            penalty_balance = (beta @ y).abs()
-            total_loss = loss + 1000.0 * penalty_bounds + 100.0 * penalty_balance
-            total_loss.backward(retain_graph=True)
-            with torch.no_grad():
-                beta.data = beta.data - self.lr * beta.grad
-                beta.data = torch.clamp(beta.data, 0, self.C)
-                residual = beta.data @ y
-                if residual.abs() > 1e-6:
-                    beta.data = beta.data - (residual / (y @ y)) * y
-            beta = beta.detach().requires_grad_(True)
-        alpha_dict = {}
-        for i in range(L):
-            alpha_i = w[i] * Y @ beta
-            alpha_dict[i] = alpha_i
+            beta = self.solve_step(beta, gram_weighted, y)
+
+        y_beta = y * beta
+        alpha_dict = {i: w[i] * y_beta for i in range(L)}
         return beta, alpha_dict
 
 
@@ -162,50 +177,56 @@ class DKES_NTT(nn.Module):
     def w(self):
         return F.softmax(self.w_raw, dim=0)
 
-    def compute_gram_ntt(self, X, gamma):
+    def compute_gram_ntt(self, X: torch.Tensor, gamma: torch.Tensor | float) -> torch.Tensor:
+        """Calcula a matriz de Gram RBF em PyTorch diferenciável sem conversão para NumPy.
+
+        Contrato: preserva dispositivo, dtype e `grad_fn` para `X` e `gamma` tanto para
+        `N <= ntt_threshold` quanto para `N > ntt_threshold`.
+        """
         N = X.shape[0]
-        device = X.device
         if N <= self.ntt_threshold or not self.use_ntt:
             dist = torch.cdist(X, X, p=2) ** 2
             return torch.exp(-gamma * dist)
-        X_np = X.detach().cpu().numpy()
-        norms = np.sum(X_np**2, axis=1)
-        ips = X_np @ X_np.T
-        dist = norms[:, None] + norms[None, :] - 2 * ips
-        K = np.exp(-gamma * dist)
-        return torch.tensor(K, device=device, dtype=torch.float32)
+        norms = (X * X).sum(dim=1)
+        ips = X @ X.T
+        dist = (norms[:, None] + norms[None, :] - 2.0 * ips).clamp_min(0.0)
+        return torch.exp(-gamma * dist)
 
     def forward(self, query_emb, prototype_override=None, labels_override=None):
         B = query_emb.shape[0]
         device = query_emb.device
         X = prototype_override if prototype_override is not None else self.prototypes
         y = labels_override if labels_override is not None else self.prototype_labels
+        X = X.to(device=device, dtype=query_emb.dtype)
         N = X.shape[0]
-        y = 2.0 * (y > 0).float() - 1.0
+        y = (2.0 * (y > 0).to(dtype=query_emb.dtype) - 1.0).to(device=device)
+
+        X_projs = [self.domain_projectors[i](X) for i in range(self.num_experts)]
         K_list = []
         for i, kernel in enumerate(self.kernels):
-            X_proj = self.domain_projectors[i](X)
+            X_proj = X_projs[i]
             if kernel.kernel_type == "rbf":
-                K = self.compute_gram_ntt(X_proj, kernel.gamma.item())
+                K = self.compute_gram_ntt(X_proj, kernel.gamma)
             else:
                 K = kernel(X_proj, X_proj)
-                K = K + 1e-4 * torch.eye(N, device=device)
+                K = K + 1e-4 * torch.eye(N, device=device, dtype=K.dtype)
             K_list.append(K)
         K_stack = torch.stack(K_list, dim=0)
         w_norm = self.w
         beta, alpha_dict = self.dual_solver(K_stack, y, w_norm)
+
         K_query_list = []
         for i, kernel in enumerate(self.kernels):
-            X_proj = self.domain_projectors[i](X)
+            X_proj = X_projs[i]
             Q_proj = self.domain_projectors[i](query_emb)
             K_q = kernel(Q_proj, X_proj)
             K_query_list.append(K_q)
         K_query = torch.stack(K_query_list, dim=0)
-        f = torch.zeros(B, device=device)
+        f = query_emb.new_zeros((B,))
         for i in range(self.num_experts):
             alpha_i = alpha_dict[i]
             term = K_query[i] @ alpha_i
-            f += w_norm[i] * (w_norm[i] * term + self.biases[i])
+            f = f + w_norm[i] * (w_norm[i] * term + self.biases[i])
         info = {
             "beta": beta,
             "w": w_norm,

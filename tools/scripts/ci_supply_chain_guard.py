@@ -3,7 +3,9 @@
 
 Verifica `.github/workflows/*.{yml,yaml}`, `.github/actions/**/action.{yml,yaml}`,
 manifestos de modelos (`*model-manifest*.json`) e scripts (`tools/`, `scripts/`, `lib/`) contra:
-1. Referências externas `uses:` não fixadas em SHA de commit de 40 caracteres hexadecimais.
+1. Referências externas `uses:` não fixadas em SHA de commit de 40 caracteres hexadecimais
+   e imagens de container (`uses: docker://...`, `jobs.<id>.container(.image)` e
+   `jobs.<id>.services.<svc>.image`) sem digest imutável `@sha256:<64 hex>`.
 2. Chamadores cross-repo de workflows reutilizáveis de hub sem input explícito de ref
    correspondente ao SHA de 40 caracteres em `uses:`.
 3. Workflows `workflow_call` que usam `github.workflow_ref` para checkout de repositório hub.
@@ -29,7 +31,9 @@ from pathlib import Path
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+CONTAINER_DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 
+RULE_UNPINNED_CONTAINER_IMAGE = "unpinned-container-image"
 RULE_AI_UNPINNED_HF_REF = "ai-unpinned-hf-ref"
 RULE_AI_MISSING_DIGEST_PIN = "ai-missing-digest-pin"
 RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
@@ -139,6 +143,8 @@ WORKFLOW_CALL_RE = re.compile(r"^\s*workflow_call\s*:")
 CHECKOUT_REPO_RE = re.compile(r"^\s*repository:\s*\S+")
 WORKFLOW_REF_EXPR_RE = re.compile(r"\b(?:github\.workflow_ref|GITHUB_WORKFLOW_REF)\b")
 YAML_KV_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$")
+YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d*$")
+FLOW_IMAGE_RE = re.compile(r"""(?:^|[{,\s])image\s*:\s*["']?([^"',}\s]+)["']?""")
 HF_REF_URL_RE = re.compile(
     r"""https?://(?:www\.)?huggingface\.co/[^\s"'<>]+?/(?:resolve|raw|blob)/([^/\s"'<>]+)/""",
     re.IGNORECASE,
@@ -1187,6 +1193,42 @@ def _extract_job_with_inputs(lines: list[str], uses_idx: int) -> dict[str, tuple
     return with_inputs
 
 
+def _unquote_yaml_scalar(value: str) -> str:
+    val = value.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1].strip()
+    return val
+
+
+def _is_pinned_container_image(image_ref: str) -> bool:
+    ref = image_ref[len("docker://") :] if image_ref.startswith("docker://") else image_ref
+    match = CONTAINER_DIGEST_RE.search(ref)
+    return match is not None and match.start() > 0
+
+
+def _check_container_image(
+    findings: list[Finding],
+    rel_path: str,
+    lineno: int,
+    image_ref: str,
+    context: str,
+) -> bool:
+    if _is_pinned_container_image(image_ref):
+        return True
+    findings.append(
+        Finding(
+            file=rel_path,
+            line=lineno,
+            rule=RULE_UNPINNED_CONTAINER_IMAGE,
+            message=(
+                f"Imagem de container '{image_ref}' em `{context}` usa referência mutável; "
+                "fixe em um digest imutável `@sha256:<64 hex minúsculos>`."
+            ),
+        )
+    )
+    return False
+
+
 def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Finding]]:
     rel_path = wf_path.relative_to(repo_root).as_posix()
     findings: list[Finding] = []
@@ -1205,15 +1247,48 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
         if line.lstrip() and not line.lstrip().startswith("#")
     )
 
+    block_scalar_indent: int | None = None
+    jobs_indent: int | None = None
+    job_indent: int | None = None
+    job_key_indent: int | None = None
+    section: str | None = None
+    section_indent: int | None = None
+    container_child_indent: int | None = None
+    service_indent: int | None = None
+    service_child_indent: int | None = None
+
     for lineno, raw_line in enumerate(lines, start=1):
         stripped = raw_line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
 
+        indent = len(raw_line) - len(stripped)
+        if block_scalar_indent is not None and indent <= block_scalar_indent:
+            block_scalar_indent = None
+        in_block_scalar = block_scalar_indent is not None
+
+        if not in_block_scalar:
+            if section_indent is not None and indent <= section_indent:
+                section = None
+                section_indent = None
+                container_child_indent = None
+                service_indent = None
+                service_child_indent = None
+            if job_indent is not None and indent <= job_indent:
+                job_key_indent = None
+            if jobs_indent is not None and indent <= jobs_indent:
+                jobs_indent = None
+                job_indent = None
+                job_key_indent = None
+
         uses_match = USES_LINE_RE.match(raw_line)
         if uses_match:
             ref = uses_match.group(1)
-            if not ref.startswith("./") and not ref.startswith("docker://"):
+            if ref.startswith("docker://"):
+                external_uses += 1
+                if _check_container_image(findings, rel_path, lineno, ref, "uses"):
+                    pinned_uses += 1
+            elif not ref.startswith("./"):
                 external_uses += 1
                 if "@" not in ref:
                     findings.append(
@@ -1277,6 +1352,98 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
             continue
 
         code_part = strip_inline_comment(raw_line)
+        if not in_block_scalar:
+            kv_match = YAML_KV_RE.match(code_part)
+            if kv_match:
+                key = kv_match.group(1)
+                val = kv_match.group(2).strip()
+                if YAML_BLOCK_SCALAR_RE.match(val):
+                    block_scalar_indent = indent
+                elif jobs_indent is None:
+                    if indent == 0 and key == "jobs" and not val:
+                        jobs_indent = indent
+                else:
+                    if job_indent is None:
+                        job_indent = indent
+                    if indent == job_indent:
+                        job_key_indent = None
+                    elif section is None:
+                        if job_key_indent is None:
+                            job_key_indent = indent
+                        if indent == job_key_indent:
+                            if key == "container":
+                                if not val:
+                                    section = "container"
+                                    section_indent = indent
+                                    container_child_indent = None
+                                elif val.startswith("{"):
+                                    for flow_match in FLOW_IMAGE_RE.finditer(val):
+                                        _check_container_image(
+                                            findings,
+                                            rel_path,
+                                            lineno,
+                                            _unquote_yaml_scalar(flow_match.group(1)),
+                                            "jobs.<id>.container.image",
+                                        )
+                                else:
+                                    _check_container_image(
+                                        findings,
+                                        rel_path,
+                                        lineno,
+                                        _unquote_yaml_scalar(val),
+                                        "jobs.<id>.container",
+                                    )
+                            elif key == "services":
+                                if not val:
+                                    section = "services"
+                                    section_indent = indent
+                                    service_indent = None
+                                    service_child_indent = None
+                                elif val.startswith("{"):
+                                    for flow_match in FLOW_IMAGE_RE.finditer(val):
+                                        _check_container_image(
+                                            findings,
+                                            rel_path,
+                                            lineno,
+                                            _unquote_yaml_scalar(flow_match.group(1)),
+                                            "jobs.<id>.services.<svc>.image",
+                                        )
+                    elif section == "container":
+                        if container_child_indent is None:
+                            container_child_indent = indent
+                        if indent == container_child_indent and key == "image" and val:
+                            _check_container_image(
+                                findings,
+                                rel_path,
+                                lineno,
+                                _unquote_yaml_scalar(val),
+                                "jobs.<id>.container.image",
+                            )
+                    elif section == "services":
+                        if service_indent is None:
+                            service_indent = indent
+                        if indent == service_indent:
+                            service_child_indent = None
+                            if val.startswith("{"):
+                                for flow_match in FLOW_IMAGE_RE.finditer(val):
+                                    _check_container_image(
+                                        findings,
+                                        rel_path,
+                                        lineno,
+                                        _unquote_yaml_scalar(flow_match.group(1)),
+                                        f"jobs.<id>.services.{key}.image",
+                                    )
+                        else:
+                            if service_child_indent is None:
+                                service_child_indent = indent
+                            if indent == service_child_indent and key == "image" and val:
+                                _check_container_image(
+                                    findings,
+                                    rel_path,
+                                    lineno,
+                                    _unquote_yaml_scalar(val),
+                                    "jobs.<id>.services.<svc>.image",
+                                )
         if is_workflow_call and has_hub_checkout and WORKFLOW_REF_EXPR_RE.search(code_part):
             findings.append(
                 Finding(

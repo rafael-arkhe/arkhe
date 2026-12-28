@@ -535,6 +535,11 @@ async fn spawn_evidence_service_process(
 
         std::fs::write(&w_cert_path, &w_cert).unwrap();
         std::fs::write(&w_key_path, &w_key).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&w_key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         std::fs::write(&w_seed_path, hex::encode(seed)).unwrap();
 
         let w_child = Command::new(&witness_bin)
@@ -2789,4 +2794,43 @@ async fn execution_stage_rejects_missing_pinned_trust_or_unattested_open_weight_
     assert_eq!(backend, "arkhe-agent-vm");
     assert_eq!(outcomes.len(), 1);
     assert_eq!(pinned_runs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn http_chain_adapter_rejects_private_and_metadata_endpoints() {
+    use arkhe_agi_daemon::HttpArkheChainAdapter;
+
+    let forbidden_endpoints = [
+        "https://10.0.0.1/dispatch",
+        "https://172.16.0.1/dispatch",
+        "https://192.168.1.10/dispatch",
+        "https://100.64.0.1/dispatch",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://metadata.google.internal/computeMetadata/v1/",
+        "https://metadata.google.internal./computeMetadata/v1/",
+        "https://metadata.aws.internal/latest/meta-data/",
+        "https://[fd00:ec2::254]/latest/meta-data/",
+        "https://[fc00::1]/dispatch",
+        "https://[fe80::1]/dispatch",
+        "https://[::ffff:169.254.169.254]/latest/meta-data/",
+        "https://[::ffff:10.0.0.1]/dispatch",
+        "https://0.0.0.0/dispatch",
+        "https://[::]/dispatch",
+    ];
+
+    for endpoint in forbidden_endpoints {
+        let err = HttpArkheChainAdapter::new(endpoint)
+            .err()
+            .unwrap_or_else(|| {
+                panic!("HttpArkheChainAdapter deve rejeitar endpoint privado/metadata: {endpoint}")
+            });
+        assert!(
+            matches!(err, DaemonError::InvalidRequest(_)),
+            "esperado DaemonError::InvalidRequest para '{endpoint}', obtido: {err:?}"
+        );
+    }
+
+    // Controle positivo: HTTPS público e loopback explícito permanecem aceitos.
+    assert!(HttpArkheChainAdapter::new("https://chain.example.com/dispatch").is_ok());
+    assert!(HttpArkheChainAdapter::new("http://127.0.0.1:8080/dispatch").is_ok());
 }

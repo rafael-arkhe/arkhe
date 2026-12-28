@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Resultado de uma validação estática (`cargo check`, clippy, eslint, etc.)
 /// — roda antes de gastar tempo com execução em sandbox.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ValidationReport {
     pub passes: bool,
     pub warnings: Vec<String>,

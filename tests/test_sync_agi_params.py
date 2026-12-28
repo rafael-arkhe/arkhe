@@ -18,6 +18,7 @@ SCRIPTS_DIR = ROOT / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import strict_json_f01  # noqa: E402
 import sync_agi_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
 from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
@@ -574,47 +575,76 @@ def test_check_fails_when_exported_validator_has_empty_golden_vectors(
     assert "validate_neural_cert" in capsys.readouterr().err
 
 
-FORMAL_SCRIPTS_FOR_AST_GUARD: tuple[str, ...] = (
-    "tools/scripts/audit_lean_soundness.py",
-    "tools/scripts/check_agievm_seams_parity.py",
-    "tools/scripts/check_assurance_case_graph.py",
-    "tools/scripts/check_lean_bridge_verdict_parity.py",
-    "tools/scripts/check_lean_ci_coverage.py",
-    "tools/scripts/package_formal_bundle.py",
-    "tools/scripts/sync_agi_params.py",
-    "tools/scripts/sync_params.py",
-    "tools/scripts/sync_zeno_params.py",
+FORMAL_SCRIPTS_F01: tuple[str, ...] = (
+    "audit_lean_soundness.py",
+    "check_agievm_seams_parity.py",
+    "check_assurance_case_graph.py",
+    "check_lean_bridge_verdict_parity.py",
+    "check_lean_ci_coverage.py",
+    "package_formal_bundle.py",
+    "sync_agi_params.py",
+    "sync_params.py",
+    "sync_zeno_params.py",
 )
 
 
-def _find_direct_json_load_calls(source: str, filename: str) -> list[str]:
-    """Inspeciona AST Python e sinaliza qualquer chamada direta a `json.load`/`json.loads`."""
-    tree = ast.parse(source, filename=filename)
-    json_module_aliases: set[str] = set()
-    json_load_fn_aliases: set[str] = set()
+def _has_literal_allow_nan_false(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "allow_nan":
+            return isinstance(kw.value, ast.Constant) and kw.value.value is False
+    return False
+
+
+def _find_f01_json_ast_violations(source: str, script_name: str) -> list[str]:
+    """Inspeciona AST Python e sinaliza `json.load`/`loads` diretos e `dump`/`dumps` sem `allow_nan=False`."""
+    tree = ast.parse(source, filename=script_name)
+
+    json_aliases: set[str] = set()
+    direct_load_aliases: set[str] = set()
+    direct_dump_aliases: set[str] = set()
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "json":
-                    json_module_aliases.add(alias.asname or alias.name)
+                    json_aliases.add(alias.asname or alias.name)
         elif isinstance(node, ast.ImportFrom) and node.module == "json":
             for alias in node.names:
+                local_name = alias.asname or alias.name
                 if alias.name in ("load", "loads"):
-                    json_load_fn_aliases.add(alias.asname or alias.name)
+                    direct_load_aliases.add(local_name)
+                elif alias.name in ("dump", "dumps"):
+                    direct_dump_aliases.add(local_name)
 
     violations: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
+        func = node.func
         if (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("load", "loads")
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id in json_module_aliases
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id in json_aliases
         ):
-            violations.append(f"{filename}:{node.lineno}")
-        elif isinstance(node.func, ast.Name) and node.func.id in json_load_fn_aliases:
-            violations.append(f"{filename}:{node.lineno}")
+            if func.attr in ("load", "loads"):
+                violations.append(
+                    f"{script_name}:{node.lineno}: chamada direta proibida "
+                    f"{func.value.id}.{func.attr}()"
+                )
+            elif func.attr in ("dump", "dumps") and not _has_literal_allow_nan_false(node):
+                violations.append(
+                    f"{script_name}:{node.lineno}: {func.value.id}.{func.attr}() "
+                    "sem allow_nan=False literal (use strict_json_f01.dumps_strict_json)"
+                )
+        elif isinstance(func, ast.Name):
+            if func.id in direct_load_aliases:
+                violations.append(
+                    f"{script_name}:{node.lineno}: chamada direta proibida {func.id}()"
+                )
+            elif func.id in direct_dump_aliases and not _has_literal_allow_nan_false(node):
+                violations.append(
+                    f"{script_name}:{node.lineno}: {func.id}() sem allow_nan=False literal"
+                )
     return violations
 
 
@@ -625,13 +655,68 @@ def _inject_before_closing_brace(raw_json: str, fragment: str) -> str:
 
 
 class SyncAgiParamsTests(unittest.TestCase):
-    def test_f01_strict_json_rejects_duplicate_keys_nfc_and_nan(self) -> None:
-        """Rejeita fail-closed chaves duplicadas, colisão NFC e NaN/Infinity (F0.1)."""
-        # Contrato de parse_strict_json com parse_float=Decimal
-        parsed_dec = parse_strict_json('{"safety_floor": 0.8}', parse_float=Decimal)
-        self.assertIsInstance(parsed_dec["safety_floor"], Decimal)
-        self.assertEqual(parsed_dec["safety_floor"], Decimal("0.8"))
+    def test_formal_scripts_ast_forbids_direct_json_load_and_non_strict_dumps(self) -> None:
+        # Anti-vacuidade: o detector deve flagrar chamadas diretas via módulo, alias ou import direto.
+        self.assertTrue(
+            _find_f01_json_ast_violations("import json\nx = json.loads(raw)\n", "<synthetic>")
+        )
+        self.assertTrue(
+            _find_f01_json_ast_violations("import json\nx = json.load(fp)\n", "<synthetic>")
+        )
+        self.assertTrue(
+            _find_f01_json_ast_violations("import json as j\nx = j.loads(raw)\n", "<synthetic>")
+        )
+        self.assertTrue(
+            _find_f01_json_ast_violations(
+                "from json import loads as jl\nx = jl(raw)\n", "<synthetic>"
+            )
+        )
+        self.assertTrue(
+            _find_f01_json_ast_violations("import json\nx = json.dumps(obj)\n", "<synthetic>")
+        )
+        self.assertEqual(
+            _find_f01_json_ast_violations(
+                "from strict_json_f01 import dumps_strict_json, parse_strict_json\n"
+                "x = parse_strict_json(raw)\ny = dumps_strict_json(x)\n",
+                "<synthetic>",
+            ),
+            [],
+        )
 
+        self.assertEqual(len(FORMAL_SCRIPTS_F01), 9)
+        violations: list[str] = []
+        for script_name in FORMAL_SCRIPTS_F01:
+            script_path = SCRIPTS_DIR / script_name
+            self.assertTrue(script_path.is_file(), f"Script formal ausente: {script_path}")
+            violations.extend(
+                _find_f01_json_ast_violations(
+                    script_path.read_text(encoding="utf-8"),
+                    script_name,
+                )
+            )
+
+        self.assertEqual(
+            violations,
+            [],
+            "Scripts formais violam o contrato F0.1 (strict_json_f01):\n" + "\n".join(violations),
+        )
+
+    def test_strict_json_f01_parse_float_and_dumps_reject_nan(self) -> None:
+        parsed = parse_strict_json('{"v": 0.6180339}', parse_float=Decimal)
+        self.assertIsInstance(parsed["v"], Decimal)
+        self.assertEqual(parsed["v"], Decimal("0.6180339"))
+
+        self.assertEqual(
+            strict_json_f01.dumps_strict_json({"b": 1, "a": 2}, sort_keys=True),
+            '{"a": 2, "b": 1}',
+        )
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(StrictJsonError):
+                strict_json_f01.dumps_strict_json({"x": bad_val})
+        with self.assertRaises(StrictJsonError):
+            strict_json_f01.dumps_strict_json({"x": 1}, allow_nan=True)
+
+    def test_sync_agi_and_zeno_reject_duplicate_keys_nfc_and_nan(self) -> None:
         base_agi_params = (ROOT / sync_agi_params.MANIFEST_REL).read_text(encoding="utf-8")
         base_abi = (ROOT / sync_agi_params.ABI_MANIFEST_REL).read_text(encoding="utf-8")
         base_vectors = (ROOT / sync_agi_params.LEAN_VECTORS_REL).read_text(encoding="utf-8")
@@ -639,17 +724,17 @@ class SyncAgiParamsTests(unittest.TestCase):
         valid_abi = sync_agi_params.load_abi_manifest(ROOT / sync_agi_params.ABI_MANIFEST_REL)
 
         f01_cases = (
-            ("duplicate_key", None),
-            ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2'),
-            ("nan_constant", '"f01_probe": NaN'),
-            ("infinity_constant", '"f01_probe": Infinity'),
-            ("neg_infinity_constant", '"f01_probe": -Infinity'),
+            ("duplicate_key", None, "duplicada"),
+            ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2', "NFC"),
+            ("nan_constant", '"f01_probe": NaN', "constante JSON"),
+            ("infinity_constant", '"f01_probe": Infinity', "constante JSON"),
+            ("neg_infinity_constant", '"f01_probe": -Infinity', "constante JSON"),
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
 
-            for case_name, fragment in f01_cases:
+            for case_name, fragment, pattern in f01_cases:
                 with self.subTest(target="sync_agi_params.load_manifest", case=case_name):
                     frag = '"safety_floor": 0.8' if fragment is None else fragment
                     manifest_path = tmp / f"agi_params_{case_name}.json"
@@ -657,7 +742,7 @@ class SyncAgiParamsTests(unittest.TestCase):
                         _inject_before_closing_brace(base_agi_params, frag),
                         encoding="utf-8",
                     )
-                    with self.assertRaises(StrictJsonError):
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
                         sync_agi_params.load_manifest(manifest_path)
 
                 with self.subTest(target="sync_agi_params.load_abi_manifest", case=case_name):
@@ -667,7 +752,7 @@ class SyncAgiParamsTests(unittest.TestCase):
                         _inject_before_closing_brace(base_abi, frag),
                         encoding="utf-8",
                     )
-                    with self.assertRaises(StrictJsonError):
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
                         sync_agi_params.load_abi_manifest(abi_path)
 
                 with self.subTest(
@@ -690,8 +775,7 @@ class SyncAgiParamsTests(unittest.TestCase):
                         errors,
                         f"check_golden_vectors_coverage aceitou payload F0.1 inválido ({case_name})",
                     )
-                    joined = "\n".join(errors)
-                    self.assertRegex(joined, r"(duplicada|NFC|constante JSON)")
+                    self.assertRegex("\n".join(errors), pattern)
 
                 with self.subTest(target="sync_zeno_params.load_manifest", case=case_name):
                     frag = '"target_ratio": 0.618033988749895' if fragment is None else fragment
@@ -700,50 +784,5 @@ class SyncAgiParamsTests(unittest.TestCase):
                         _inject_before_closing_brace(base_zeno, frag),
                         encoding="utf-8",
                     )
-                    with self.assertRaises(StrictJsonError):
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
                         sync_zeno_params.load_manifest(zeno_path)
-
-    def test_formal_scripts_ast_forbids_direct_json_load_calls(self) -> None:
-        """Guarda estrutural (AST): proíbe `json.load`/`json.loads` direto nos 9 scripts formais."""
-        # Anti-vacuidade: o detector deve flagrar chamadas diretas via módulo, alias ou import direto.
-        self.assertEqual(
-            _find_direct_json_load_calls("import json\nx = json.loads(raw)\n", "<synthetic>"),
-            ["<synthetic>:2"],
-        )
-        self.assertEqual(
-            _find_direct_json_load_calls("import json\nx = json.load(fp)\n", "<synthetic>"),
-            ["<synthetic>:2"],
-        )
-        self.assertEqual(
-            _find_direct_json_load_calls("import json as j\nx = j.loads(raw)\n", "<synthetic>"),
-            ["<synthetic>:2"],
-        )
-        self.assertEqual(
-            _find_direct_json_load_calls(
-                "from json import loads as jl\nx = jl(raw)\n", "<synthetic>"
-            ),
-            ["<synthetic>:2"],
-        )
-        self.assertEqual(
-            _find_direct_json_load_calls(
-                "from strict_json_f01 import parse_strict_json\nx = parse_strict_json(raw)\n",
-                "<synthetic>",
-            ),
-            [],
-        )
-
-        self.assertEqual(len(FORMAL_SCRIPTS_FOR_AST_GUARD), 9)
-        violations: list[str] = []
-        for rel_path in FORMAL_SCRIPTS_FOR_AST_GUARD:
-            script_path = ROOT / rel_path
-            self.assertTrue(script_path.is_file(), f"Script formal ausente: {script_path}")
-            violations.extend(
-                _find_direct_json_load_calls(script_path.read_text(encoding="utf-8"), rel_path)
-            )
-
-        self.assertEqual(
-            violations,
-            [],
-            "Chamadas diretas a `json.load`/`json.loads` detectadas nos 9 scripts formais "
-            f"(migre para `parse_strict_json` de `strict_json_f01`): {violations}",
-        )

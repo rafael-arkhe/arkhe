@@ -27,21 +27,23 @@ pub use enclave::SealedEnclaveSigner;
 pub use enclave::{
     EnclaveSigner, HardwareSealingKeyProvider, LinuxTdxQuoteProvider, MonotonicEnclaveClock,
     SealedKeyBlob, TdxEnclaveSigner, TdxHardwareSealingKeyProvider, TdxQuoteProvider,
+    MAX_SEALED_KEY_BLOB_BYTES,
 };
 pub use grpc_server::{SpiffeConnectInfo, SpiffeTlsStream};
 pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
-    load_secret_bytes_strict,
+    load_secret_bytes_strict, read_file_bounded, read_file_to_string_bounded, sync_parent_dir,
+    MAX_SECRET_FILE_BYTES,
 };
 pub use kms::{
     KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
     DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_IDLE_TIMEOUT, DEFAULT_KMS_MAX_CONNECTION_AGE,
-    DEFAULT_KMS_RPC_TIMEOUT,
+    DEFAULT_KMS_RPC_TIMEOUT, MAX_KMS_RESPONSE_LINE_BYTES,
 };
 pub use service::{
     spawn_mtls_service, spawn_mtls_service_with_config, MtlsServerConfig, MtlsServerHandle,
     PersistWorkerConfig, TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE,
-    DEFAULT_PERSIST_QUEUE_CAPACITY,
+    DEFAULT_PERSIST_QUEUE_CAPACITY, MAX_WAL_FILE_BYTES,
 };
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;
@@ -53,9 +55,10 @@ pub use witness::{
 pub use witness_node::{
     load_ed25519_signing_key_from_path, spawn_witness_mtls_server,
     spawn_witness_mtls_server_with_config, WitnessDiskState, WitnessNodeServerHandle,
-    WitnessNodeService,
+    WitnessNodeService, MAX_WITNESS_KEY_FILE_BYTES,
 };
 pub use witness_socket::{
     current_process_uid, load_witness_state, spawn_witness_unix_server, RemoteSocketWitness,
     WitnessPersistedState, WitnessServerConfig, WitnessServerHandle, DEFAULT_WITNESS_IO_TIMEOUT,
+    MAX_WITNESS_RPC_LINE_BYTES, MAX_WITNESS_STATE_BYTES,
 };

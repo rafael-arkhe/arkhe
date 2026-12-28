@@ -35,4 +35,18 @@ pub enum RsiError {
         "o hash do registro não corresponde ao seu conteúdo — declarado {declared:?}, calculado {computed:?}"
     )]
     RecordHashMismatch { declared: Digest, computed: Digest },
+
+    #[error("pontuação não finita ou fora do intervalo canônico em `{field}`")]
+    NonFiniteScore { field: &'static str },
+
+    #[error(
+        "iteração não monotônica: anterior {previous}, atual {current} (esperado > {previous})"
+    )]
+    NonMonotonicIteration { previous: u64, current: u64 },
+
+    #[error("iteração {0} já foi persistida no backend de registro")]
+    DuplicateIteration(u64),
+
+    #[error("limiar inválido em `{field}` (deve ser finito e não negativo)")]
+    InvalidThreshold { field: &'static str },
 }
