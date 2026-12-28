@@ -1,13 +1,26 @@
-import { Button, useLiveAnnouncer } from '@arkhe/ui';
+import {
+  buildUsfStudioUrl,
+  Button,
+  createUsfStudioEpistemicRecord,
+  DigestField,
+  EpistemicTauBadge,
+  registerArkheElements,
+  useLiveAnnouncer,
+  useLocale,
+} from '@arkhe/ui';
 import {
   Activity,
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
   FileCode2,
   GitBranch,
   KeyRound,
   Layers,
+  Link2,
   Network,
   Play,
   ShieldAlert,
@@ -18,14 +31,19 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { cn } from '../lib/cn';
+import { copyToClipboardSafe, downloadTextFile } from './browser-io';
+import { DOCS_URLS } from './docs-links';
 import {
   attemptTemporaryCleanup,
   buildConformanceReport,
+  buildUsfStudioAuditBundle,
   buildXcfExportJson,
   CANONICAL_DELEGATION_GRANT,
   createSimulatedEscapeEntry,
@@ -81,8 +99,17 @@ import {
   type UsfWormRecord,
   type UsfXcfFinding,
   type UsfXcfSeverity,
+  validateUsfRpcEnvelopeContract,
 } from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
+import type { VerifierMode } from './verifier-mode';
+
+export interface UsfStudioViewProps {
+  /** Callback opcional para alternar entre o USF P7 Studio e outros modos do verificador/cockpit. */
+  onNavigateMode?: (mode: VerifierMode) => void;
+  /** Visão inicial opcional dentre as 9 telas do USF P7 Studio. */
+  initialView?: UsfViewId;
+}
 
 interface UsfModalProps {
   open: boolean;
@@ -188,11 +215,17 @@ function getViewIcon(id: UsfViewId) {
   }
 }
 
-export function UsfStudioView() {
+export function UsfStudioView({ onNavigateMode, initialView }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
+  const { catalog } = useLocale();
+  const usfCopy = catalog.app.workflows.usfStudio;
 
-  const [activeView, setActiveView] = useState<UsfViewId>('workspace');
+  const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
   const [modal, setModal] = useState<ActiveModalState>(null);
+
+  useEffect(() => {
+    registerArkheElements();
+  }, []);
 
   // Tela 1: Workspace (25 labs)
   const [familyFilter, setFamilyFilter] = useState<'ALL' | UsfLabFamily>('ALL');
@@ -396,6 +429,76 @@ export function UsfStudioView() {
     () => USF_RPC_ENVELOPE_PRESETS.find((p) => p.id === rpcPresetId) ?? USF_RPC_ENVELOPE_PRESETS[0],
     [rpcPresetId],
   );
+
+  const activeRpcContractCheck = useMemo(
+    () => validateUsfRpcEnvelopeContract(activeRpcPreset.envelope),
+    [activeRpcPreset],
+  );
+
+  const epistemicTauRecord = useMemo(
+    () =>
+      createUsfStudioEpistemicRecord({
+        freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
+        policyAuthorityId: USF_AUTHORITY_BANNER.policyAuthorityId,
+        activeView,
+        quarantinedCount: activeQuarantineCount,
+        reportDigest: conformanceReport.report_digest,
+      }),
+    [activeQuarantineCount, activeView, conformanceReport.report_digest],
+  );
+
+  const auditBundle = useMemo(
+    () =>
+      buildUsfStudioAuditBundle({
+        activeView,
+        profile: reportProfile,
+        fsTests,
+        negVectors,
+        reviewedXcfIds,
+        quarantineActiveCount: activeQuarantineCount,
+      }),
+    [activeQuarantineCount, activeView, fsTests, negVectors, reportProfile, reviewedXcfIds],
+  );
+
+  const handleDownloadAuditBundle = useCallback(() => {
+    downloadTextFile(
+      'usf-p7-audit-bundle.json',
+      JSON.stringify(auditBundle, null, 2),
+      'application/json;charset=utf-8',
+    );
+    announce(usfCopy.exportedAuditFeedback, 'polite');
+  }, [announce, auditBundle, usfCopy.exportedAuditFeedback]);
+
+  const handleCopyJsonPayload = useCallback(
+    async (payload: string) => {
+      const ok = await copyToClipboardSafe(payload);
+      announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
+    },
+    [announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback],
+  );
+
+  const handleCopyStudioLink = useCallback(async () => {
+    const base =
+      typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '/';
+    const url = buildUsfStudioUrl(base, activeView);
+    const ok = await copyToClipboardSafe(url);
+    announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
+  }, [activeView, announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
+
+  const handleDownloadConformanceReport = useCallback(() => {
+    downloadTextFile(
+      'usf-p7-conformance-report.json',
+      JSON.stringify(conformanceReport, null, 2),
+      'application/json;charset=utf-8',
+    );
+    announce(usfCopy.exportedAuditFeedback, 'polite');
+  }, [announce, conformanceReport, usfCopy.exportedAuditFeedback]);
+
+  const handleDownloadXcfExport = useCallback(() => {
+    const content = xcfExportPreview ?? buildXcfExportJson(reviewedXcfIds);
+    downloadTextFile('usf-p7-xcf-review.json', content, 'application/json;charset=utf-8');
+    announce(usfCopy.exportedAuditFeedback, 'polite');
+  }, [announce, reviewedXcfIds, usfCopy.exportedAuditFeedback, xcfExportPreview]);
 
   const appendWormRecord = useCallback((operation: string) => {
     setWormSeq((prev) => {
@@ -661,7 +764,7 @@ export function UsfStudioView() {
       {/* Barra persistente de contexto e separação de autoridade */}
       <section
         className="usf-authority-bar"
-        aria-label="Contexto normativo e separação de autoridade USF P7"
+        aria-label={usfCopy.authorityBarAriaLabel}
         data-testid="usf-authority-bar"
       >
         <div className="usf-authority-bar__meta">
@@ -675,17 +778,74 @@ export function UsfStudioView() {
           <span className="ovb-pill ovb-pill--pending" data-testid="usf-freeze-gate-badge">
             Freeze Gate: {USF_AUTHORITY_BANNER.freezeGateStatus}
           </span>
+          <EpistemicTauBadge
+            record={epistemicTauRecord}
+            compact
+            data-testid="usf-epistemic-tau-badge"
+          />
         </div>
-        <span className="usf-mono-caption">
-          Projeto: proj-alpha-kernel · Spec: USF-P7 Unified Studio v0.2-draft
-        </span>
+        <div className="usf-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="btn-usf-export-audit"
+            onClick={handleDownloadAuditBundle}
+          >
+            <Download size={14} aria-hidden="true" />
+            {usfCopy.exportAuditBundleButton}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="btn-usf-copy-link"
+            onClick={() => {
+              void handleCopyStudioLink();
+            }}
+          >
+            <Link2 size={14} aria-hidden="true" />
+            {usfCopy.copyLinkButton}
+          </Button>
+          {onNavigateMode && (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-usf-goto-ovb"
+                onClick={() => onNavigateMode('ovb')}
+              >
+                {usfCopy.openVerifierShortcut}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-usf-goto-trust-roots"
+                onClick={() => onNavigateMode('trust-roots')}
+              >
+                {usfCopy.openTrustRootsShortcut}
+              </Button>
+            </>
+          )}
+          <a
+            href={DOCS_URLS.usfStudioContract}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="usf-mono-caption"
+            data-testid="usf-contract-docs-link"
+          >
+            <ExternalLink size={12} aria-hidden="true" /> {usfCopy.docsLinkLabel}
+          </a>
+        </div>
       </section>
 
       <div className="usf-shell">
         {/* Rail lateral das 9 visões */}
         <nav
           className="usf-rail"
-          aria-label="Visões do USF P7 Unified Studio"
+          aria-label={usfCopy.viewsNavAriaLabel}
           data-testid="usf-views-nav"
         >
           {USF_VIEWS.map((view) => {
@@ -694,7 +854,7 @@ export function UsfStudioView() {
               <button
                 key={view.id}
                 type="button"
-                className={isActive ? 'usf-rail__btn usf-rail__btn--active' : 'usf-rail__btn'}
+                className={cn('usf-rail__btn', isActive && 'usf-rail__btn--active')}
                 aria-current={isActive ? 'page' : undefined}
                 data-testid={`usf-nav-${view.id}`}
                 onClick={() => handleSelectView(view.id)}
@@ -2414,14 +2574,26 @@ export function UsfStudioView() {
                     <span className="usf-kpi-card__label">
                       Prévia JSON exportada (XCF-001..009)
                     </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setXcfExportPreview(null)}
-                    >
-                      Ocultar JSON
-                    </Button>
+                    <div className="usf-actions">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="btn-usf-xcf-download"
+                        onClick={handleDownloadXcfExport}
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        {usfCopy.downloadXcfButton}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setXcfExportPreview(null)}
+                      >
+                        Ocultar JSON
+                      </Button>
+                    </div>
                   </div>
                   <pre className="usf-pre">{xcfExportPreview}</pre>
                 </div>
@@ -2707,6 +2879,15 @@ export function UsfStudioView() {
                         <span className="usf-kpi-card__label">Payload (máx. 768 KiB)</span>
                         <strong className="usf-mono">{activeRpcPreset.payBytes}</strong>
                       </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'usf-banner',
+                        activeRpcContractCheck.accepted ? 'usf-banner--ok' : 'usf-banner--warn',
+                      )}
+                      data-testid="usf-rpc-contract-status"
+                    >
+                      <span className="usf-mono">{activeRpcContractCheck.message}</span>
                     </div>
                     <pre className="usf-pre">
                       {JSON.stringify(activeRpcPreset.envelope, null, 2)}
@@ -3243,6 +3424,35 @@ export function UsfStudioView() {
               ? 'Perfil C5 exige verifier_principal distinto do executor_principal e declaração de independência (7 dimensões · XCF-006).'
               : 'Regra Seção 4.10: qualquer teste obrigatório NOT_RUN, BLOCKED ou FAIL impede a aprovação do perfil.'}
           </p>
+          <DigestField
+            label="Digest do ConformanceReport"
+            value={conformanceReport.report_digest}
+            valueTestId="usf-cr-report-digest"
+          />
+          <div className="usf-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="btn-usf-cr-download"
+              onClick={handleDownloadConformanceReport}
+            >
+              <Download size={14} aria-hidden="true" />
+              {usfCopy.downloadReportButton}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="btn-usf-cr-copy"
+              onClick={() => {
+                void handleCopyJsonPayload(JSON.stringify(conformanceReport, null, 2));
+              }}
+            >
+              <Copy size={14} aria-hidden="true" />
+              {usfCopy.copyReportButton}
+            </Button>
+          </div>
           <pre className="usf-pre" data-testid="usf-cr-json-preview">
             {JSON.stringify(conformanceReport, null, 2)}
           </pre>

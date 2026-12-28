@@ -15,6 +15,7 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
+import { parseVerifierMode } from './verifier-mode';
 
 export type { OfflineReplicationVerificationResult } from './offline-replication-verifier';
 
@@ -86,7 +87,11 @@ function DesktopAppShell({
   const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
 
-  const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
+  const [activeTab, setActiveTab] = useState<DesktopTab>(() =>
+    typeof window !== 'undefined' && parseVerifierMode(window.location.search) === 'usf-studio'
+      ? 'usf-studio'
+      : 'ovb',
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -309,7 +314,7 @@ function DesktopAppShell({
 
         <TabPanel value="usf-studio" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
-            <UsfStudioView />
+            <UsfStudioView onNavigateMode={setActiveTab} />
           </Suspense>
         </TabPanel>
       </VerifierShell>
