@@ -211,7 +211,7 @@ class HyperdimensionalManifold(nn.Module):
             if d.value in fibers:
                 f = self.fiber_projectors[d.value](fibers[d.value])
             else:
-                f = torch.zeros(base.shape[0], self.fiber_dim, device=base.device)
+                f = torch.zeros(base.shape[0], self.fiber_dim, device=base.device, dtype=base.dtype)
             fiber_list.append(f)
         bundle = torch.cat([base] + fiber_list, dim=-1)
         return self.bundle_connection(bundle)
@@ -267,7 +267,9 @@ class SpikingWormholeEdge(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         syn = syn + self.dt * (-syn / self.tau_syn + x @ self.weight.T + self.bias)
         mem = mem + self.dt * (-mem / self.tau_mem + syn)
-        spike = (mem >= self.threshold).float()
+        hard = (mem >= self.threshold).to(mem.dtype)
+        soft = torch.sigmoid(mem - self.threshold)
+        spike = hard - soft.detach() + soft
         mem = mem * (1 - spike)
         return spike, mem, syn
 
@@ -314,11 +316,20 @@ class NeuromorphicMesh(nn.Module):
         edge = self.nodes[key]
         B = src_emb.shape[0]
         device = src_emb.device
-        if key not in self.mem_states:
-            self.mem_states[key] = torch.zeros(B, self.config.dim, device=device)
-            self.syn_states[key] = torch.zeros(B, self.config.dim, device=device)
-        mem = self.mem_states[key]
-        syn = self.syn_states[key]
+        dtype = src_emb.dtype
+        expected_shape = (B, self.config.dim)
+        mem = self.mem_states.get(key)
+        syn = self.syn_states.get(key)
+        if mem is None or syn is None or mem.shape != expected_shape or syn.shape != expected_shape:
+            mem = torch.zeros(expected_shape, device=device, dtype=dtype)
+            syn = torch.zeros(expected_shape, device=device, dtype=dtype)
+        elif (
+            mem.device != device or mem.dtype != dtype or syn.device != device or syn.dtype != dtype
+        ):
+            mem = mem.to(device=device, dtype=dtype)
+            syn = syn.to(device=device, dtype=dtype)
+        self.mem_states[key] = mem
+        self.syn_states[key] = syn
         x = src_emb + tgt_emb
         spike, mem, syn = edge(x, mem, syn)
         self.mem_states[key] = mem.detach()
@@ -576,9 +587,9 @@ class LiquidAttention(nn.Module):
         q = x.view(B * N, D)
         k = x.view(B * N, D)
         v = x.view(B * N, D)
-        state_q = torch.zeros(B * N, D, device=x.device)
-        state_k = torch.zeros(B * N, D, device=x.device)
-        state_v = torch.zeros(B * N, D, device=x.device)
+        state_q = torch.zeros(B * N, D, device=x.device, dtype=x.dtype)
+        state_k = torch.zeros(B * N, D, device=x.device, dtype=x.dtype)
+        state_v = torch.zeros(B * N, D, device=x.device, dtype=x.dtype)
         q = self.liquid_q(q, state_q).view(B, N, D)
         k = self.liquid_k(k, state_k).view(B, N, D)
         v = self.liquid_v(v, state_v).view(B, N, D)
