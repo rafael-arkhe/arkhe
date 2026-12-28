@@ -1,0 +1,142 @@
+name: Reusable Trivy Security Scan
+
+on:
+  workflow_call:
+    inputs:
+      scan_type:
+        description: "Tipo de varredura Trivy suportado ('fs' ou 'image')"
+        type: string
+        required: false
+        default: "fs"
+      scan_ref:
+        description: "Caminho de sistema de arquivos a varrer quando scan_type == 'fs'"
+        type: string
+        required: false
+        default: "."
+      image_ref:
+        description: "Referência da imagem OCI a varrer quando scan_type == 'image'"
+        type: string
+        required: false
+        default: ""
+      scanners:
+        description: "Lista separada por vírgulas de scanners Trivy (ex.: secret, vuln, misconfig)"
+        type: string
+        required: false
+        default: "secret"
+      severity:
+        description: "Severidades reportadas pelo Trivy (ex.: HIGH,CRITICAL)"
+        type: string
+        required: false
+        default: "HIGH,CRITICAL"
+      exit_code:
+        description: "Código de saída em caso de achados ('1' para fail-closed ou '0')"
+        type: string
+        required: false
+        default: "1"
+      skip_dirs:
+        description: "Diretórios ignorados na varredura de sistema de arquivos (separados por vírgula)"
+        type: string
+        required: false
+        default: "target,node_modules,.venv,venv,vendor,dist,site"
+      format:
+        description: "Formato de saída do Trivy ('table', 'json' ou 'sarif')"
+        type: string
+        required: false
+        default: "table"
+      ignore_unfixed:
+        description: "Ignorar vulnerabilidades sem correção disponível"
+        type: boolean
+        required: false
+        default: true
+  workflow_dispatch:
+
+concurrency:
+  group: reusable-trivy-scan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-scan:
+    name: Trivy Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate caller inputs
+        shell: bash
+        env:
+          SCAN_TYPE: ${{ inputs.scan_type || 'fs' }}
+          SCAN_REF: ${{ inputs.scan_ref || '.' }}
+          IMAGE_REF: ${{ inputs.image_ref || '' }}
+          EXIT_CODE: ${{ inputs.exit_code || '1' }}
+          FORMAT: ${{ inputs.format || 'table' }}
+        run: |
+          set -euo pipefail
+
+          case "$SCAN_TYPE" in
+            fs|image) ;;
+            *)
+              echo "::error::inputs.scan_type inválido: '${SCAN_TYPE}' (esperado: 'fs' ou 'image')."
+              exit 1
+              ;;
+          esac
+
+          if [[ "$SCAN_TYPE" == "image" && -z "$IMAGE_REF" ]]; then
+            echo "::error::inputs.image_ref é obrigatório quando inputs.scan_type == 'image'."
+            exit 1
+          fi
+
+          if [[ "$SCAN_TYPE" == "fs" && ( -z "$SCAN_REF" || "$SCAN_REF" == *".."* ) ]]; then
+            echo "::error::inputs.scan_ref inválido: '${SCAN_REF}'."
+            exit 1
+          fi
+
+          case "$EXIT_CODE" in
+            0|1) ;;
+            *)
+              echo "::error::inputs.exit_code inválido: '${EXIT_CODE}' (esperado: '0' ou '1')."
+              exit 1
+              ;;
+          esac
+
+          case "$FORMAT" in
+            table|json|sarif) ;;
+            *)
+              echo "::error::inputs.format inválido: '${FORMAT}' (esperado: 'table', 'json' ou 'sarif')."
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout target repository
+        if: (inputs.scan_type || 'fs') == 'fs'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Trivy filesystem scan
+        if: (inputs.scan_type || 'fs') == 'fs'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ${{ inputs.scan_ref || '.' }}
+          scanners: ${{ inputs.scanners || 'secret' }}
+          severity: ${{ inputs.severity || 'HIGH,CRITICAL' }}
+          exit-code: ${{ inputs.exit_code || '1' }}
+          skip-dirs: ${{ inputs.skip_dirs || 'target,node_modules,.venv,venv,vendor,dist,site' }}
+          format: ${{ inputs.format || 'table' }}
+          ignore-unfixed: ${{ inputs.ignore_unfixed }}
+
+      - name: Run Trivy image scan
+        if: inputs.scan_type == 'image'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ inputs.image_ref }}
+          scanners: ${{ inputs.scanners || 'vuln,secret' }}
+          severity: ${{ inputs.severity || 'HIGH,CRITICAL' }}
+          exit-code: ${{ inputs.exit_code || '1' }}
+          format: ${{ inputs.format || 'table' }}
+          ignore-unfixed: ${{ inputs.ignore_unfixed }}

@@ -283,6 +283,21 @@ describe('check-css-tokens static validation', () => {
       /<meta\b[^>]*\bname=["']twitter:card["'][^>]*\bcontent=["'][^"']+["'][^>]*>/i,
       'arkhe-ui/index.html deve declarar meta name="twitter:card"',
     );
+    const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/i);
+    assert.ok(titleMatch, 'arkhe-ui/index.html deve declarar <title>');
+    assert.ok(
+      titleMatch[1].trim().length > 0 && titleMatch[1].trim().length < 60,
+      `arkhe-ui/index.html deve manter <title> com < 60 caracteres (atual: ${titleMatch[1].trim().length})`,
+    );
+    const jsonLdMatch = indexHtml.match(
+      /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+    );
+    assert.ok(jsonLdMatch, 'arkhe-ui/index.html deve declarar bloco estático <script type="application/ld+json">');
+    const jsonLd = JSON.parse(jsonLdMatch[1].trim());
+    assert.equal(jsonLd['@context'], 'https://schema.org', 'arkhe-ui/index.html: JSON-LD @context deve ser https://schema.org');
+    assert.equal(jsonLd['@type'], 'WebApplication', 'arkhe-ui/index.html: JSON-LD @type deve ser WebApplication');
+    assert.ok(typeof jsonLd.name === 'string' && jsonLd.name.length > 0, 'arkhe-ui/index.html: JSON-LD deve declarar name');
+    assert.ok(typeof jsonLd.url === 'string' && jsonLd.url.startsWith('https://'), 'arkhe-ui/index.html: JSON-LD deve declarar url');
 
     const workflow = readFileSync(workflowPath, 'utf8');
     const verifyJobMatch = workflow.match(

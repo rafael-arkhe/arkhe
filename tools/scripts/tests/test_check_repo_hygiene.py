@@ -187,32 +187,28 @@ class TestCheckRepoHygiene(unittest.TestCase):
             self.assertEqual(hygiene.find_unsafe_pickle_calls(root, [safe_rel]), [])
             self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
-    def test_dockerfile_without_nonroot_user_fails_closed(self) -> None:
+    def test_dockerfile_nonroot_guard_blocks_root_or_missing_user(self) -> None:
         bad_cases = [
             (
                 "missing_user",
-                "services/api/Dockerfile",
-                'FROM python:3.12-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n',
+                "services/missing_user/Dockerfile",
+                'FROM python:3.11-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n',
             ),
             (
-                "explicit_root",
-                "services/api/Dockerfile.worker",
-                'FROM python:3.12-slim\nUSER root\nCMD ["python", "worker.py"]\n',
+                "root_user",
+                "services/root_user/Dockerfile.worker",
+                'FROM python:3.11-slim\nUSER root\nCMD ["python", "app.py"]\n',
             ),
             (
-                "numeric_root_uid",
-                "services/api/Dockerfile.uid0",
-                'FROM python:3.12-slim\nUSER 0:0\nCMD ["python", "worker.py"]\n',
+                "uid_zero",
+                "services/uid_zero/worker.Dockerfile",
+                'FROM python:3.11-slim\nUSER 0:0\nCMD ["python", "app.py"]\n',
             ),
             (
-                "multistage_final_stage_missing_user",
-                "services/api/Dockerfile.multi",
-                (
-                    "FROM python:3.12-slim AS builder\n"
-                    "USER appuser\n"
-                    "FROM debian:bookworm-slim\n"
-                    'CMD ["/bin/true"]\n'
-                ),
+                "multistage_lost_user",
+                "services/multistage_lost_user/Dockerfile",
+                "FROM python:3.11-slim AS builder\nUSER 10001:10001\n"
+                "FROM python:3.11-slim\nCOPY --from=builder /app /app\n",
             ),
         ]
         for case_name, rel, content in bad_cases:
@@ -224,31 +220,25 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 target.write_text(content, encoding="utf-8")
                 _git_add(root, rel)
 
-                violations = hygiene.find_root_dockerfiles(root, [rel])
-                self.assertEqual(len(violations), 1)
-                self.assertEqual(violations[0][0], rel)
+                violations = hygiene.find_unhardened_dockerfiles(root, [rel])
+                self.assertEqual(len(violations), 1, f"expected violation for {case_name}")
                 self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"dockerfile-nonroot:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
         good_cases = [
             (
-                "named_nonroot_user",
-                "services/api/Dockerfile",
-                (
-                    "FROM python:3.12-slim\n"
-                    "RUN useradd --create-home --uid 10001 appuser\n"
-                    "USER appuser\n"
-                    'CMD ["python", "app.py"]\n'
-                ),
+                "numeric_uid_gid",
+                "services/hardened/Dockerfile",
+                'FROM python:3.11-slim\nWORKDIR /app\nUSER 10001:10001\nCMD ["python", "app.py"]\n',
             ),
             (
-                "numeric_nonroot_multistage",
-                "services/api/Dockerfile.distroless",
-                (
-                    "FROM rust:1.100-slim-bookworm AS builder\n"
-                    "FROM debian:bookworm-slim\n"
-                    "USER 65532:65532\n"
-                    'ENTRYPOINT ["/usr/local/bin/app"]\n'
-                ),
+                "named_nonroot_user",
+                "services/named/app.Dockerfile",
+                'FROM python:3.12-slim\nUSER appuser\nCMD ["python", "app.py"]\n',
             ),
         ]
         for case_name, rel, content in good_cases:
@@ -259,9 +249,52 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
                 _git_add(root, rel)
-
-                self.assertEqual(hygiene.find_root_dockerfiles(root, [rel]), [])
+                self.assertEqual(hygiene.find_unhardened_dockerfiles(root, [rel]), [])
                 self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_manifold8_simulators_consolidated_dockerfile_contract(self) -> None:
+        sim_dir = hygiene.ROOT / "arkhe-monorepo" / "manifold-8" / "simulators"
+        for legacy in ("Dockerfile.glass5d", "Dockerfile.roquo", "Dockerfile.sqc"):
+            self.assertFalse(
+                (sim_dir / legacy).exists(),
+                f"Legacy simulator Dockerfile must be removed after consolidation: {legacy}",
+            )
+
+        consolidated = sim_dir / "Dockerfile"
+        self.assertTrue(consolidated.is_file(), "Consolidated simulators/Dockerfile must exist")
+        df_text = consolidated.read_text(encoding="utf-8")
+        stages = hygiene._split_dockerfile_stages(df_text)
+        self.assertTrue(stages, "simulators/Dockerfile must define a FROM stage")
+        final_stage = stages[-1]
+        self.assertTrue(
+            any(line.upper().startswith("ARG SIMULATOR_SCRIPT") for line in final_stage),
+            "simulators/Dockerfile must parameterize the simulator via ARG SIMULATOR_SCRIPT",
+        )
+        self.assertTrue(
+            hygiene._is_nonroot_user(hygiene._final_stage_user(final_stage)),
+            "simulators/Dockerfile must run as a non-root USER",
+        )
+        self.assertTrue(
+            any(line.upper().startswith("HEALTHCHECK ") for line in final_stage),
+            "simulators/Dockerfile must define a HEALTHCHECK instruction",
+        )
+
+        compose_path = (
+            hygiene.ROOT / "arkhe-monorepo" / "manifold-8" / "docker-compose.integrated.yml"
+        )
+        compose_text = compose_path.read_text(encoding="utf-8")
+        for legacy in ("Dockerfile.glass5d", "Dockerfile.roquo", "Dockerfile.sqc"):
+            self.assertNotIn(
+                legacy,
+                compose_text,
+                f"docker-compose.integrated.yml must not reference removed {legacy}",
+            )
+        for script_name in ("roquo_sim.py", "glass5d_sim.py", "sqc_sim.py"):
+            self.assertIn(
+                f"SIMULATOR_SCRIPT: {script_name}",
+                compose_text,
+                f"docker-compose.integrated.yml must pass SIMULATOR_SCRIPT: {script_name}",
+            )
 
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)

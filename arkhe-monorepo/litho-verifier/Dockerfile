@@ -15,14 +15,15 @@ COPY litho_api.py .
 COPY litho_batch.py .
 COPY litho_updater.py .
 
-# Criar usuário não-root e diretórios graváveis para dados
-RUN useradd --create-home --uid 10001 appuser \
+# Criar diretórios para dados e usuário não-root
+RUN groupadd --system --gid 10001 arkhe \
+    && useradd --system --uid 10001 --gid arkhe --create-home --shell /usr/sbin/nologin arkhe \
     && mkdir -p /data/specs /data/reports \
-    && chown -R appuser:appuser /data /app
-
-USER appuser
+    && chown -R arkhe:arkhe /app /data
 
 EXPOSE 8000
+
+USER 10001:10001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
