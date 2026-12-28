@@ -1269,8 +1269,7 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
     stale_dora_sha = "da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49"
 
     assert canonical_manifest.get("min_supported_dora_hub_sha") == expected_min_sha, (
-        "Manifesto canônico deve declarar min_supported_dora_hub_sha igual a "
-        f"{expected_min_sha!r}."
+        f"Manifesto canônico deve declarar min_supported_dora_hub_sha igual a {expected_min_sha!r}."
     )
 
     dora_specs = [
@@ -1348,7 +1347,9 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
             text=True,
             check=False,
         )
-        report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+        report = (
+            json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+        )
         return proc, report
 
     def _write_all_aligned(ws_dir: Path) -> None:
@@ -1451,4 +1452,3 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
         manifest_path=bad_manifest_path,
     )
     assert proc_bad.returncode != 0
-
