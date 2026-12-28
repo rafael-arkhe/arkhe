@@ -3,16 +3,10 @@
 
 #![deny(unsafe_code)]
 
-pub mod bridging;
 pub mod certifier;
 pub mod governance;
 pub mod reputation;
 
-pub use bridging::{
-    BridgingError, BridgingEvaluator, BridgingPolicy, DeliberationOutcome, DissentRecord,
-    OpinionGroup, DEFAULT_DISSENT_THRESHOLD, DEFAULT_MIN_BRIDGING_SCORE,
-    DEFAULT_MIN_DISTINCT_GROUPS, DEFAULT_MIN_GROUP_PARTICIPATION,
-};
 pub use certifier::{Certificate, Certifier, VerificationStatus, MIN_CERTIFIER_REPUTATION};
 pub use governance::{
     compute_dissent_log_hash, proposal_id_hash, BridgingMetrics, DissentEntry, GovernanceError,
