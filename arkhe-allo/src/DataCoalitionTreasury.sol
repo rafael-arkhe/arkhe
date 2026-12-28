@@ -223,7 +223,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         uint256 releaseAmount,
         bytes32 proposalSalt
     ) public pure override returns (bytes32) {
-        return keccak256(abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt));
+        return keccak256(
+            abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt)
+        );
     }
 
     /// @notice Aprova contrato de licenciamento comunitário e libera tesouraria mediante atestado `P-04` válido.
@@ -232,7 +234,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount,
-        bytes32,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external override nonReentrant {
@@ -241,6 +243,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         require(treasuryRecipient != address(0), "FAIL_CLOSED: zero recipient");
         require(releaseAmount > 0, "FAIL_CLOSED: zero amount");
         require(attestation.proposalId != bytes32(0), "FAIL_CLOSED: zero proposal");
+        bytes32 expectedProposalId =
+            computeProposalId(datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt);
+        require(attestation.proposalId == expectedProposalId, "FAIL_CLOSED: proposal preimage mismatch");
         require(!licenses[attestation.proposalId].approved, "FAIL_CLOSED: proposal already approved");
         require(attestation.policyDigest == activePolicyDigest, "FAIL_CLOSED: policy digest mismatch");
         require(attestation.dissentLogHash != bytes32(0), "FAIL_CLOSED: missing dissent log hash");
