@@ -248,6 +248,22 @@ def _write_synthetic_arkhe_chain(
         "}\n",
         encoding="utf-8",
     )
+    (src_dir / "ModelRegistry.sol").write_text(
+        "contract ModelRegistry {\n"
+        "    error InvalidArchExpressivityDigest();\n"
+        "    event ModelExpressivityBound(bytes32 indexed modelId, uint8 expressivityClass, bytes32 archExpressivityDigest);\n"
+        "    mapping(bytes32 => bytes32) private _modelArchExpressivityDigests;\n"
+        "    function bindModelExpressivity(bytes32 modelId, uint8 expressivityClass, bytes32 archExpressivityDigest) external {\n"
+        "        if (archExpressivityDigest == bytes32(0)) revert InvalidArchExpressivityDigest();\n"
+        "        _modelArchExpressivityDigests[modelId] = archExpressivityDigest;\n"
+        "        emit ModelExpressivityBound(modelId, expressivityClass, archExpressivityDigest);\n"
+        "    }\n"
+        "    function modelArchExpressivityDigest(bytes32 modelId) external view returns (bytes32) {\n"
+        "        return _modelArchExpressivityDigests[modelId];\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
     contract_dir = base_dir / "cognition" / "arkhe-runtime" / "arkhe_runtime"
     contract_dir.mkdir(parents=True, exist_ok=True)
     (contract_dir / "experiment_contract.py").write_text(
@@ -1776,7 +1792,8 @@ class TestAgievmSeamsParity(unittest.TestCase):
     def test_model_registry_expressivity_parity_fails_when_missing(self) -> None:
         """Falha com rc=1 se ExpressivityClass, campos em ModelEntry ou teoremas ARCH-G1/G2 forem removidos ou usarem sorry."""
         with tempfile.TemporaryDirectory() as tmp:
-            manifest, seams_dir, root_module = self._copy_fixture(Path(tmp))
+            tmp_path = Path(tmp)
+            manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             mr_path = seams_dir / "ModelRegistry.lean"
             original_mr = mr_path.read_text(encoding="utf-8")
 
@@ -1833,6 +1850,29 @@ class TestAgievmSeamsParity(unittest.TestCase):
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(expected_err, proc.stderr)
                     mr_path.write_text(original_mr, encoding="utf-8")
+
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            chain_dir = _write_synthetic_arkhe_chain(
+                tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest
+            )
+            synth_ok = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
+            self.assertEqual(synth_ok.returncode, 0, msg=synth_ok.stdout + synth_ok.stderr)
+
+            mr_sol_path = chain_dir / "contracts" / "agievm" / "src" / "ModelRegistry.sol"
+            original_mr_sol = mr_sol_path.read_text(encoding="utf-8")
+            for removed_symbol in ("ModelExpressivityBound", "bindModelExpressivity"):
+                with self.subTest(removed_model_registry_sol_symbol=removed_symbol):
+                    mutated_sol = original_mr_sol.replace(
+                        removed_symbol, "RemovedExpressivitySymbol"
+                    )
+                    self.assertNotEqual(mutated_sol, original_mr_sol)
+                    mr_sol_path.write_text(mutated_sol, encoding="utf-8")
+                    proc_sol = _run_parity(
+                        manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir
+                    )
+                    self.assertEqual(proc_sol.returncode, 1)
+                    self.assertIn(removed_symbol, proc_sol.stderr)
+                    mr_sol_path.write_text(original_mr_sol, encoding="utf-8")
 
     def test_manifest_rejects_duplicate_keys_nfc_collision_and_nan_infinity(self) -> None:
         """Fail-closed F0.1: agievm_manifest.json rejeita chaves duplicadas, colisão NFC e NaN/Infinity."""
