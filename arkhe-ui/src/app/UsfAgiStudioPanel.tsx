@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { copyToClipboardSafe, downloadTextFile } from './browser-io';
+import { downloadTextFile } from './browser-io';
 import {
   buildAgiEvidenceJcsPayload,
   deriveContainmentControlTau,
@@ -27,7 +27,12 @@ import {
   validateAgiDispatchAction,
   validateAgiModelPromotion,
 } from './usf-agi-model';
-import { UsfActionBanner, type UsfActionFeedback, UsfBusyFieldset } from './usf-studio-feedback';
+import {
+  UsfActionBanner,
+  type UsfActionFeedback,
+  UsfBusyFieldset,
+  useClipboardFeedback,
+} from './usf-studio-feedback';
 import { USF_AUTHORITY_BANNER } from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 
@@ -35,6 +40,7 @@ export interface UsfAgiStudioPanelProps {
   readonly activeView: UsfAgiViewId;
   readonly agiSnapshotOverride?: unknown;
   readonly agiNowUtcOverride?: string;
+  readonly agiBusyModalOverride?: UsfAgiModalId | null;
 }
 
 export interface AgiModalProps {
@@ -121,6 +127,7 @@ export function UsfAgiStudioPanel({
   activeView,
   agiSnapshotOverride,
   agiNowUtcOverride,
+  agiBusyModalOverride,
 }: UsfAgiStudioPanelProps) {
   const { announce } = useLiveAnnouncer();
 
@@ -153,7 +160,6 @@ export function UsfAgiStudioPanel({
 
   // Modal 3: agi-evidence-inspector
   const [evidenceTarget, setEvidenceTarget] = useState<UsfAgiEvidenceInspectorTarget | null>(null);
-  const [evidenceCopyFeedback, setEvidenceCopyFeedback] = useState<UsfActionFeedback | null>(null);
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
 
   // Modal 4: agi-model-promotion
@@ -194,6 +200,24 @@ export function UsfAgiStudioPanel({
     () => (evidenceTarget ? buildAgiEvidenceJcsPayload(evidenceTarget) : null),
     [evidenceTarget],
   );
+
+  const evidenceCopyCopiedMessage = evidenceJcs
+    ? `Recibo RFC 8785 JCS copiado (SHA-256 ${evidenceJcs.sha256Hex.slice(0, 12)}…).`
+    : 'Recibo RFC 8785 JCS copiado.';
+
+  const {
+    feedback: evidenceCopyFeedback,
+    copyText: copyEvidenceText,
+    clearFeedback: clearEvidenceCopyFeedback,
+  } = useClipboardFeedback({
+    copiedMessage: evidenceCopyCopiedMessage,
+    failedMessage: 'Falha ao copiar recibo para a área de transferência.',
+  });
+
+  const isDispatchBusy = dispatchBusy || agiBusyModalOverride === 'agi-dispatch-action';
+  const isContainBusy = containBusy || agiBusyModalOverride === 'agi-containment-control';
+  const isEvidenceCopyBusy = evidenceCopyBusy || agiBusyModalOverride === 'agi-evidence-inspector';
+  const isPromoBusy = promoBusy || agiBusyModalOverride === 'agi-model-promotion';
 
   // Coleções filtradas com busca uniforme
   const filteredAsm = useMemo(
@@ -393,40 +417,41 @@ export function UsfAgiStudioPanel({
       announce(jcsExport.reason, 'assertive');
       return;
     }
-    downloadTextFile(jcsExport.filename, jcsExport.canonicalJson, 'application/json;charset=utf-8');
-    const msg = `Snapshot AGI exportado em RFC 8785 JCS (SHA-256 ${jcsExport.sha256Hex.slice(0, 12)}…).`;
-    setExportFeedback({ kind: 'ok', message: msg });
-    announce(msg, 'polite');
+    try {
+      downloadTextFile(
+        jcsExport.filename,
+        jcsExport.canonicalJson,
+        'application/json;charset=utf-8',
+      );
+      const msg = `Snapshot AGI exportado em RFC 8785 JCS (SHA-256 ${jcsExport.sha256Hex.slice(0, 12)}…).`;
+      setExportFeedback({ kind: 'ok', message: msg });
+      announce(msg, 'polite');
+    } catch {
+      const errMsg = 'Falha ao exportar snapshot AGI em RFC 8785 JCS.';
+      setExportFeedback({ kind: 'error', message: errMsg });
+      announce(errMsg, 'assertive');
+    }
   }, [announce, jcsExport]);
 
   const handleOpenEvidenceInspector = useCallback(
     (target: UsfAgiEvidenceInspectorTarget) => {
       setEvidenceTarget(target);
-      setEvidenceCopyFeedback(null);
+      clearEvidenceCopyFeedback();
       setActiveModal('agi-evidence-inspector');
       announce(`Inspecionando evidência ${target.id} (${target.kind}).`, 'polite');
     },
-    [announce],
+    [announce, clearEvidenceCopyFeedback],
   );
 
   const handleCopyEvidenceJcs = useCallback(async () => {
     if (!evidenceJcs) return;
     setEvidenceCopyBusy(true);
     try {
-      const ok = await copyToClipboardSafe(evidenceJcs.canonicalJson);
-      if (ok) {
-        const msg = `Recibo RFC 8785 JCS copiado (SHA-256 ${evidenceJcs.sha256Hex.slice(0, 12)}…).`;
-        setEvidenceCopyFeedback({ kind: 'ok', message: msg });
-        announce(msg, 'polite');
-      } else {
-        const msg = 'Falha ao copiar recibo para a área de transferência.';
-        setEvidenceCopyFeedback({ kind: 'error', message: msg });
-        announce(msg, 'assertive');
-      }
+      await copyEvidenceText(evidenceJcs.canonicalJson);
     } finally {
       setEvidenceCopyBusy(false);
     }
-  }, [announce, evidenceJcs]);
+  }, [copyEvidenceText, evidenceJcs]);
 
   const handleDispatchSubmit = useCallback(
     (event: FormEvent) => {
@@ -1413,11 +1438,13 @@ export function UsfAgiStudioPanel({
         title="Despachar Ação AGI (ActionGate G1–G4 / SafetyPlane)"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-dispatch-action"
-        busy={dispatchBusy}
-        onClose={() => setActiveModal(null)}
+        busy={isDispatchBusy}
+        onClose={() => {
+          if (!isDispatchBusy) setActiveModal(null);
+        }}
       >
-        <form onSubmit={handleDispatchSubmit} className="usf-stack" aria-busy={dispatchBusy}>
-          <UsfBusyFieldset busy={dispatchBusy} testId="fieldset-agi-dispatch-action">
+        <form onSubmit={handleDispatchSubmit} className="usf-stack" aria-busy={isDispatchBusy}>
+          <UsfBusyFieldset busy={isDispatchBusy} testId="fieldset-agi-dispatch-action">
             <p className="ovb-text-muted">
               Toda solicitação passa por validação de escopo, orçamento SafetyPlane, consent_scope
               LGPD e portões G1–G4. A UI possui Sem autoridade de segurança e bloqueia em modo
@@ -1532,10 +1559,10 @@ export function UsfAgiStudioPanel({
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={dispatchBusy}
+                disabled={isDispatchBusy}
                 data-testid="btn-submit-agi-dispatch-action"
               >
-                {dispatchBusy ? 'Validando…' : 'Avaliar e Submeter (Fail-Closed)'}
+                {isDispatchBusy ? 'Validando…' : 'Avaliar e Submeter (Fail-Closed)'}
               </Button>
             </div>
           </UsfBusyFieldset>
@@ -1550,11 +1577,13 @@ export function UsfAgiStudioPanel({
         title="Controle de Contenção Fail-Closed (Kill-Switch / Seam S7)"
         tag={containTarget}
         testId="usf-modal-agi-containment-control"
-        busy={containBusy}
-        onClose={() => setActiveModal(null)}
+        busy={isContainBusy}
+        onClose={() => {
+          if (!isContainBusy) setActiveModal(null);
+        }}
       >
-        <form onSubmit={handleContainmentSubmit} className="usf-stack" aria-busy={containBusy}>
-          <UsfBusyFieldset busy={containBusy} testId="fieldset-agi-containment-control">
+        <form onSubmit={handleContainmentSubmit} className="usf-stack" aria-busy={isContainBusy}>
+          <UsfBusyFieldset busy={isContainBusy} testId="fieldset-agi-containment-control">
             <label className="app-form__field">
               <span className="app-form__label">Mecanismo de contenção</span>
               <select
@@ -1642,10 +1671,10 @@ export function UsfAgiStudioPanel({
                 type="submit"
                 variant="destructive"
                 size="sm"
-                disabled={containBusy}
+                disabled={isContainBusy}
                 data-testid="btn-submit-agi-containment-control"
               >
-                {containBusy ? 'Processando…' : 'Registrar Solicitação de Contenção'}
+                {isContainBusy ? 'Processando…' : 'Registrar Solicitação de Contenção'}
               </Button>
             </div>
           </UsfBusyFieldset>
@@ -1660,8 +1689,10 @@ export function UsfAgiStudioPanel({
         title={`Inspetor de Evidência — ${evidenceTarget?.id ?? ''}`}
         tag={evidenceTarget?.tau}
         testId="usf-modal-agi-evidence-inspector"
-        busy={evidenceCopyBusy}
-        onClose={() => setActiveModal(null)}
+        busy={isEvidenceCopyBusy}
+        onClose={() => {
+          if (!isEvidenceCopyBusy) setActiveModal(null);
+        }}
       >
         {evidenceTarget && evidenceJcs && (
           <div className="usf-stack">
@@ -1688,14 +1719,14 @@ export function UsfAgiStudioPanel({
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={evidenceCopyBusy}
+                disabled={isEvidenceCopyBusy}
                 data-testid="btn-copy-agi-evidence-jcs"
                 onClick={() => {
                   void handleCopyEvidenceJcs();
                 }}
               >
                 <Copy size={14} aria-hidden="true" />
-                {evidenceCopyBusy ? 'Copiando…' : 'Copiar Recibo RFC 8785 JCS'}
+                {isEvidenceCopyBusy ? 'Copiando…' : 'Copiar Recibo RFC 8785 JCS'}
               </Button>
             </div>
 
@@ -1716,11 +1747,13 @@ export function UsfAgiStudioPanel({
         title="ModelRegistry · Propor pin / promote / resolve"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-model-promotion"
-        busy={promoBusy}
-        onClose={() => setActiveModal(null)}
+        busy={isPromoBusy}
+        onClose={() => {
+          if (!isPromoBusy) setActiveModal(null);
+        }}
       >
-        <form onSubmit={handleModelPromotionSubmit} className="usf-stack" aria-busy={promoBusy}>
-          <UsfBusyFieldset busy={promoBusy} testId="fieldset-agi-model-promotion">
+        <form onSubmit={handleModelPromotionSubmit} className="usf-stack" aria-busy={isPromoBusy}>
+          <UsfBusyFieldset busy={isPromoBusy} testId="fieldset-agi-model-promotion">
             <p className="ovb-text-muted">
               Promoções no ModelRegistry exigem benchmark negativo aprovado e liberação normativa em
               USF-FND-003. Enquanto Freeze Gate: NOT_AUTHORIZED, o fluxo bloqueia em modo
@@ -1821,10 +1854,10 @@ export function UsfAgiStudioPanel({
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={promoBusy}
+                disabled={isPromoBusy}
                 data-testid="btn-submit-agi-model-promotion"
               >
-                {promoBusy ? 'Validando…' : 'Validar Proposta (Fail-Closed)'}
+                {isPromoBusy ? 'Validando…' : 'Validar Proposta (Fail-Closed)'}
               </Button>
             </div>
           </UsfBusyFieldset>
