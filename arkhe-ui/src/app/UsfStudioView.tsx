@@ -653,7 +653,7 @@ export function UsfStudioView({
         }, 1800);
         announce(copiedAnnouncement, 'polite');
       } else {
-        announce(failedAnnouncement, 'polite');
+        announce(failedAnnouncement, 'assertive');
       }
     },
     [announce],
