@@ -810,8 +810,9 @@ dependencies = [
 name = "arkhe-field-stability"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
  "chrono",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha3",
@@ -1279,11 +1280,13 @@ name = "arkhe-recurrency-temporal"
 version = "0.1.0"
 dependencies = [
  "arkhe-recurrency",
+ "arkhe-safe-core",
  "async-trait",
  "axum 0.7.9",
  "nalgebra 0.32.6",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "serde",
+ "serde_json",
  "subtle",
  "thiserror 1.0.69",
  "tokio",
@@ -7145,22 +7148,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hyper-tls"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70206fc6890eaca9fde8a0bf71caa2ddfc9fe045ac9e5c70df101a7dbde866e0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper 1.13.1",
- "hyper-util",
- "native-tls",
- "tokio",
- "tokio-native-tls",
- "tower-service",
-]
-
-[[package]]
 name = "hyper-util"
 version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11944,7 +11931,7 @@ dependencies = [
  "http 0.2.12",
  "http-body 0.4.6",
  "hyper 0.14.32",
- "hyper-tls 0.5.0",
+ "hyper-tls",
  "ipnet",
  "js-sys",
  "log",
@@ -11987,13 +11974,11 @@ dependencies = [
  "http-body-util",
  "hyper 1.13.1",
  "hyper-rustls",
- "hyper-tls 0.6.0",
  "hyper-util",
  "js-sys",
  "log",
  "mime",
  "mime_guess",
- "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -12004,7 +11989,6 @@ dependencies = [
  "serde_urlencoded",
  "sync_wrapper 1.0.3",
  "tokio",
- "tokio-native-tls",
  "tokio-rustls 0.26.6",
  "tokio-util",
  "tower 0.5.3",

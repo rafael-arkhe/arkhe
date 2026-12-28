@@ -9,8 +9,10 @@ license = "MIT OR Apache-2.0"
 # Hashing SHA3-256 do ledger de coerência (Fase 4, Opção A) — padrão
 # constitucional Ghost-1 (`manifest.sha3`), já auditado no workspace.
 sha3 = { workspace = true }
-# HTTP (stub MCP) — cliente maduro e ativo.
-reqwest = { version = "0.12", features = ["json"] }
+# Política canônica de egresso HTTP fail-closed (SSRF, DNS rebinding, `.no_proxy()`).
+arkhe-safe-core = { path = "../../../safe-core-monorepo/crates/arkhe-safe-core", features = ["egress"] }
+# HTTP (stub MCP) — cliente maduro e ativo, alinhado ao pin de `arkhe-safe-core`.
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
