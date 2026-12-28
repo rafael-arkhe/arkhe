@@ -14,6 +14,132 @@ export const USF_STUDIO_CONTRACT_VERSION = 'usf-p7-contract/v1' as const;
 export const USF_AUDIT_BUNDLE_SCHEMA = 'USF-P7-AUDIT-BUNDLE-v1' as const;
 export const USF_ORIGINAL_RC4_SOURCE_STATUS = 'NOT_RECOVERED' as const;
 export const USF_JCS_SPEC_ID = 'RFC-8785-JCS' as const;
+
+export const USF_AC_MATRIX_TELEMETRY_SCHEMA = 'usf.telemetry.ac-matrix.v1' as const;
+export const USF_AC_MATRIX_GATE_COUNT = 16 as const;
+export const USF_AC_MATRIX_LAB_COUNT = 25 as const;
+export const USF_TELEMETRY_DEFAULT_MAX_AGE_SECONDS = 900 as const;
+export const USF_TELEMETRY_MAX_AGE_SECONDS_CAP = 86_400 as const;
+export const USF_TELEMETRY_FREEZE_GATE_STATUS = 'Freeze Gate: NOT_AUTHORIZED' as const;
+export const USF_TELEMETRY_AUTHORITY_NOTICE =
+  'Sem autoridade de segurança · Decisões atribuídas a USF-FND-003' as const;
+export const USF_TELEMETRY_POLICY_AUTHORITY_REF = 'USF-FND-003' as const;
+export const USF_TELEMETRY_RC4_SOURCE_STATUS =
+  'ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED' as const;
+
+export const USF_CANONICAL_AC_MATRIX_IDS = Object.freeze([
+  'AC-01',
+  'AC-02',
+  'AC-03',
+  'AC-04',
+  'AC-05',
+  'AC-06',
+  'AC-07',
+  'AC-08',
+  'AC-09',
+  'AC-10',
+  'AC-11',
+  'AC-12',
+  'AC-13',
+  'AC-14',
+  'AC-15',
+  'AC-16',
+] as const);
+
+export interface UsfCanonicalLabSpec {
+  readonly lab_id: string;
+  readonly domain: string;
+}
+
+export const USF_CANONICAL_LAB_CATALOG: readonly UsfCanonicalLabSpec[] = Object.freeze([
+  { lab_id: 'LAB-01', domain: 'Operating System' },
+  { lab_id: 'LAB-02', domain: 'Database' },
+  { lab_id: 'LAB-03', domain: 'Virtual Machine' },
+  { lab_id: 'LAB-04', domain: 'Web Server' },
+  { lab_id: 'LAB-05', domain: 'Game Engine' },
+  { lab_id: 'LAB-06', domain: 'Compiler' },
+  { lab_id: 'LAB-07', domain: 'Programming Language' },
+  { lab_id: 'LAB-08', domain: 'Browser' },
+  { lab_id: 'LAB-09', domain: 'Blockchain' },
+  { lab_id: 'LAB-10', domain: 'Encryption Algorithm' },
+  { lab_id: 'LAB-11', domain: 'CPU Emulator' },
+  { lab_id: 'LAB-12', domain: 'File System' },
+  { lab_id: 'LAB-13', domain: 'Container Runtime' },
+  { lab_id: 'LAB-14', domain: 'Package Manager' },
+  { lab_id: 'LAB-15', domain: 'Shell' },
+  { lab_id: 'LAB-16', domain: 'Window Manager' },
+  { lab_id: 'LAB-17', domain: 'GUI Toolkit' },
+  { lab_id: 'LAB-18', domain: 'Text Editor' },
+  { lab_id: 'LAB-19', domain: 'IDE' },
+  { lab_id: 'LAB-20', domain: 'Version Control System' },
+  { lab_id: 'LAB-21', domain: 'Network Protocol' },
+  { lab_id: 'LAB-22', domain: 'OS Kernel in Assembly' },
+  { lab_id: 'LAB-23', domain: 'Scheduler' },
+  { lab_id: 'LAB-24', domain: 'Memory Allocator' },
+  { lab_id: 'LAB-25', domain: 'Hypervisor' },
+]);
+
+export type UsfTelemetryFreshnessStatus =
+  | 'VERIFIED'
+  | 'FAIL_CLOSED_MISSING'
+  | 'FAIL_CLOSED_EXPIRED'
+  | 'FAIL_CLOSED_INVALID';
+
+export type UsfEvidenceVerdict =
+  | 'PASS'
+  | 'FAIL'
+  | 'INCONCLUSIVE'
+  | 'NOT_RUN'
+  | 'BLOCKED'
+  | 'INVALID';
+
+export type UsfEpistemicClaim = 'DECLARED' | 'IMPLEMENTED' | 'VERIFIED';
+
+export interface UsfNormativeGatesSnapshot {
+  readonly freeze_gate: string;
+  readonly authority_notice: string;
+  readonly policy_authority_ref: string;
+  readonly original_rc4_source_127ed848: string;
+}
+
+export interface UsfAcGateTelemetryEntry {
+  readonly ac_id: string;
+  readonly criterion: string;
+  readonly expected_evidence: string;
+  readonly test_symbol: string;
+  readonly verdict: UsfEvidenceVerdict;
+  readonly evidence_digest: string;
+  readonly summary_pt_br: string;
+}
+
+export interface UsfLabTelemetryEntry {
+  readonly lab_id: string;
+  readonly domain: string;
+  readonly implemented: boolean;
+  readonly epistemic_claim: UsfEpistemicClaim;
+  readonly verdict: UsfEvidenceVerdict;
+  readonly probe_digest: string;
+  readonly summary_pt_br: string;
+}
+
+export interface UsfAcMatrixTelemetryV1 {
+  readonly schema_version: typeof USF_AC_MATRIX_TELEMETRY_SCHEMA;
+  readonly measured_at_utc: string;
+  readonly max_age_seconds: number;
+  readonly status: UsfTelemetryFreshnessStatus;
+  readonly normative_gates: UsfNormativeGatesSnapshot;
+  readonly ac_gates: readonly UsfAcGateTelemetryEntry[];
+  readonly labs: readonly UsfLabTelemetryEntry[];
+  readonly jcs_sha256: string;
+}
+
+export interface UsfTelemetryEvaluation {
+  readonly status: UsfTelemetryFreshnessStatus;
+  readonly evaluatedAtUtc: string;
+  readonly ageSeconds: number | null;
+  readonly reasonPtBr: string;
+  readonly snapshot: UsfAcMatrixTelemetryV1 | null;
+}
 export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
 export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
 export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([
