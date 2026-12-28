@@ -133,6 +133,27 @@ def _ptbr_workflow_text(
     return "\n".join(lines) + "\n"
 
 
+def _workflow_lint_text(
+    uses_sha: str,
+    tools_ref: str | None = None,
+) -> str:
+    lines = [
+        "name: Workflow Lint",
+        "on: [pull_request]",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  workflow-lint:",
+        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml@{uses_sha}",
+        "    with:",
+    ]
+    if tools_ref is not None:
+        lines.append(f"      tools_ref: {tools_ref}")
+    lines.append("      baseline_path: .github/workflow-lint-baseline.json")
+    lines.append("      artifact_name: workflow-lint-report-demo")
+    return "\n".join(lines) + "\n"
+
+
 def _init_hub_repo_with_multi_workflow_paths(hub_dir: Path) -> tuple[str, str, str, str]:
     """Create a git repo with guardrail + ptbr hub-path commits and an unrelated HEAD commit.
 
@@ -2322,6 +2343,276 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 {"rafael-arkhe/repo-sat": old_pre_f01_sha},
             )
             self.assertIn("ptbr-below-min-sha", [f["category"] for f in real_data["findings"]])
+
+    def test_min_supported_workflow_lint_hub_sha_fails_closed_regardless_of_max_lag(self) -> None:
+        old_pre_dependabot_sha = "fa9a4625acbdab4d3a316d9449ae471c0b2885f3"
+        expected_min_workflow_lint_sha = "987e5d87f26a86ded2e1044fed08aacf66b81d25"
+
+        canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(
+            canonical.get("min_supported_workflow_lint_hub_sha"),
+            expected_min_workflow_lint_sha,
+        )
+
+        # Direct audit rejects pin fa9a4625 when min_supported_workflow_lint_hub_sha is 987e5d87.
+        direct_findings = drift.audit_workflow_lint_min_supported_sha(
+            {"rafael-arkhe/arkhe-chain": old_pre_dependabot_sha},
+            expected_min_workflow_lint_sha,
+        )
+        self.assertEqual([f.category for f in direct_findings], ["workflow-lint-below-min-sha"])
+        self.assertIn(old_pre_dependabot_sha, direct_findings[0].message)
+        self.assertIn(expected_min_workflow_lint_sha, direct_findings[0].message)
+        self.assertEqual(
+            drift.audit_workflow_lint_min_supported_sha(
+                {"rafael-arkhe/arkhe-chain": expected_min_workflow_lint_sha},
+                expected_min_workflow_lint_sha,
+            ),
+            [],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-workflow-guard.yml",
+                "name: workflow-guard v1\n",
+            )
+            _write(hub / "tools" / "scripts" / "validate_workflows.py", "# v1\n")
+            _write(hub / "tools" / "scripts" / "check_workflow_hygiene.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "workflow-lint v1")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "tools" / "scripts" / "check_workflow_hygiene.py", "# v2 dependabot\n")
+            _git(hub, "add", "tools/scripts/check_workflow_hygiene.py")
+            _git(hub, "commit", "-m", "workflow-lint v2 dependabot")
+            min_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 50,
+                        "min_supported_workflow_lint_hub_sha": min_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/workflow-lint.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/"
+                                    "reusable-workflow-guard.yml"
+                                ),
+                                "ref_input": "tools_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-workflow-guard.yml",
+                                    "tools/scripts/validate_workflows.py",
+                                    "tools/scripts/check_workflow_hygiene.py",
+                                ],
+                            }
+                        ],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            sat_wf_lint = ws / "repo-sat" / ".github" / "workflows" / "workflow-lint.yml"
+            _write(sat_wf_lint, _workflow_lint_text(older_sha, tools_ref=older_sha))
+
+            # 1) Read-only audit fails closed with workflow-lint-below-min-sha even with
+            #    --max-lag-commits 50.
+            report_out = ws / "report-min-workflow-lint-sha.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["min_supported_workflow_lint_hub_sha"], min_sha)
+            self.assertEqual(
+                report["workflow_lint_pins_by_repo"], {"rafael-arkhe/repo-sat": older_sha}
+            )
+            self.assertEqual(
+                [f["category"] for f in report["findings"]],
+                ["workflow-lint-below-min-sha"],
+            )
+
+            # 2) --sync-local promotes below-min pin even when --max-lag-commits 50.
+            report_sync = ws / "report-sync-workflow-lint.json"
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/workflow-lint.yml",
+                    "--report-out",
+                    str(report_sync),
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            sync_data = json.loads(report_sync.read_text(encoding="utf-8"))
+            self.assertEqual(sync_data["violation_count"], 0)
+            self.assertEqual(
+                sync_data["workflow_lint_pins_by_repo"], {"rafael-arkhe/repo-sat": min_sha}
+            )
+            self.assertIn(min_sha, sat_wf_lint.read_text(encoding="utf-8"))
+
+            # 3) --sync-local refuses to downgrade workflow-lint.yml below
+            #    min_supported_workflow_lint_hub_sha.
+            report_downgrade = ws / "report-downgrade-workflow-lint.json"
+            rc_downgrade = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--hub-sha",
+                    older_sha,
+                    "--sync-local",
+                    "--workflow",
+                    ".github/workflows/workflow-lint.yml",
+                    "--report-out",
+                    str(report_downgrade),
+                ]
+            )
+            self.assertEqual(rc_downgrade, 1)
+            downgrade_data = json.loads(report_downgrade.read_text(encoding="utf-8"))
+            self.assertEqual(downgrade_data["synced_files"], [])
+            self.assertIn(min_sha, sat_wf_lint.read_text(encoding="utf-8"))
+            self.assertNotIn(older_sha, sat_wf_lint.read_text(encoding="utf-8"))
+
+            # 4) Invalid min_supported_workflow_lint_hub_sha in manifest fails closed.
+            bad_manifest = hub / "tools" / "scripts" / "bad-workflow-lint-manifest.json"
+            bad_manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "min_supported_workflow_lint_hub_sha": "main",
+                        "workflows": [],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc_bad_min = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(bad_manifest),
+                    "--source",
+                    "local",
+                ]
+            )
+            self.assertEqual(rc_bad_min, 1)
+
+            # 5) Real pin fa9a4625 is rejected against 987e5d87 via CLI even with max_lag=50.
+            no_git_hub = ws / "arkhe-nogit"
+            no_git_hub.mkdir(parents=True, exist_ok=True)
+            real_manifest = no_git_hub / "guardrail-hub-manifest.json"
+            real_manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 50,
+                        "min_supported_workflow_lint_hub_sha": expected_min_workflow_lint_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/workflow-lint.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/"
+                                    "reusable-workflow-guard.yml"
+                                ),
+                                "ref_input": "tools_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-workflow-guard.yml",
+                                    "tools/scripts/validate_workflows.py",
+                                    "tools/scripts/check_workflow_hygiene.py",
+                                ],
+                            }
+                        ],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            _write(
+                sat_wf_lint,
+                _workflow_lint_text(old_pre_dependabot_sha, tools_ref=old_pre_dependabot_sha),
+            )
+            report_real = ws / "report-real-workflow-lint-min.json"
+            rc_real = drift.main(
+                [
+                    "--repo-root",
+                    str(no_git_hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(real_manifest),
+                    "--source",
+                    "local",
+                    "--hub-sha",
+                    expected_min_workflow_lint_sha,
+                    "--max-lag-commits",
+                    "50",
+                    "--report-out",
+                    str(report_real),
+                ]
+            )
+            self.assertEqual(rc_real, 1)
+            real_data = json.loads(report_real.read_text(encoding="utf-8"))
+            self.assertEqual(
+                real_data["min_supported_workflow_lint_hub_sha"],
+                expected_min_workflow_lint_sha,
+            )
+            self.assertEqual(
+                real_data["workflow_lint_pins_by_repo"],
+                {"rafael-arkhe/repo-sat": old_pre_dependabot_sha},
+            )
+            self.assertIn(
+                "workflow-lint-below-min-sha",
+                [f["category"] for f in real_data["findings"]],
+            )
 
 
 if __name__ == "__main__":

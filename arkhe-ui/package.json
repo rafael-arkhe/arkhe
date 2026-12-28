@@ -89,6 +89,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check:css": "node scripts/check-css-tokens.mjs",
+    "check:seo": "node scripts/check-seo-onpage.mjs",
     "slop:gate": "node scripts/check-css-tokens.mjs --slop-gate",
     "check:bundle-budget": "node scripts/check-bundle-budget.mjs",
     "check:lhci": "lhci autorun --config=./lighthouserc.json",

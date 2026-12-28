@@ -37,6 +37,7 @@ VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "guardrail-hub-manifest.json"
 DORA_WORKFLOW_PATH = ".github/workflows/dora-metrics.yml"
 PTBR_WORKFLOW_PATH = ".github/workflows/ptbr-governance.yml"
+WORKFLOW_LINT_WORKFLOW_PATH = ".github/workflows/workflow-lint.yml"
 DEFAULT_HUB_PATHS: tuple[str, ...] = (
     ".github/workflows/reusable-guardrail-audit.yml",
     "tools/scripts/audit_guardrails.py",
@@ -276,6 +277,30 @@ def audit_ptbr_min_supported_sha(
         field_name="min_supported_ptbr_hub_sha",
         category="ptbr-below-min-sha",
         subject_label="pt-BR guard",
+        workflow_path=workflow_path,
+        hub_repo_root=hub_repo_root,
+        pin_lines=pin_lines,
+    )
+
+
+def audit_workflow_lint_min_supported_sha(
+    workflow_lint_pins_by_repo: dict[str, str],
+    min_supported_sha: str,
+    hub_repo_root: Path | None = None,
+    workflow_path: str = WORKFLOW_LINT_WORKFLOW_PATH,
+    pin_lines: dict[str, int] | None = None,
+) -> list[DriftFinding]:
+    """Audit extracted `repo -> pinned_sha` workflow-lint pins against `min_supported_workflow_lint_hub_sha` in O(R).
+
+    Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
+    descendant in local git history), regardless of `max_lag_commits`.
+    """
+    return _audit_min_supported_sha(
+        workflow_lint_pins_by_repo,
+        min_supported_sha,
+        field_name="min_supported_workflow_lint_hub_sha",
+        category="workflow-lint-below-min-sha",
+        subject_label="workflow-lint guard",
         workflow_path=workflow_path,
         hub_repo_root=hub_repo_root,
         pin_lines=pin_lines,
@@ -998,6 +1023,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
+    raw_min_workflow_lint = manifest.get("min_supported_workflow_lint_hub_sha")
+    min_supported_workflow_lint_sha: str | None = None
+    if raw_min_workflow_lint is not None:
+        min_supported_workflow_lint_sha = str(raw_min_workflow_lint).strip()
+        if not SHA40_RE.match(min_supported_workflow_lint_sha):
+            print(
+                f"::error::Invalid min_supported_workflow_lint_hub_sha "
+                f"'{min_supported_workflow_lint_sha}': expected 40-char hex SHA."
+            )
+            return 1
+
     if args.hub_sha:
         hub_sha = args.hub_sha.strip()
         if not SHA40_RE.match(hub_sha):
@@ -1031,6 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
     dora_pin_lines: dict[str, int] = {}
     ptbr_pins_by_repo: dict[str, str] = {}
     ptbr_pin_lines: dict[str, int] = {}
+    workflow_lint_pins_by_repo: dict[str, str] = {}
+    workflow_lint_pin_lines: dict[str, int] = {}
 
     for repo_entry in selected_repos:
         repo_full = repo_entry["repo"]
@@ -1084,6 +1122,21 @@ def main(argv: list[str] | None = None) -> int:
                                     pin_lines={repo_full: pre_line},
                                 )
                             )
+                    if (
+                        wf_path == WORKFLOW_LINT_WORKFLOW_PATH
+                        and min_supported_workflow_lint_sha is not None
+                    ):
+                        pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
+                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                            pre_findings.extend(
+                                audit_workflow_lint_min_supported_sha(
+                                    {repo_full: pre_sha},
+                                    min_supported_workflow_lint_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                    pin_lines={repo_full: pre_line},
+                                )
+                            )
                     needs_pin_sync = any(
                         f.category
                         in {
@@ -1092,29 +1145,45 @@ def main(argv: list[str] | None = None) -> int:
                             "hub-ref-mismatch",
                             "dora-below-min-sha",
                             "ptbr-below-min-sha",
+                            "workflow-lint-below-min-sha",
                         }
                         for f in pre_findings
                     )
                     target_below_min = (
-                        wf_path == DORA_WORKFLOW_PATH
-                        and min_supported_dora_sha is not None
-                        and bool(
-                            audit_dora_min_supported_sha(
-                                {repo_full: spec_required_sha},
-                                min_supported_dora_sha,
-                                hub_repo_root=hub_repo_root,
-                                workflow_path=wf_path,
+                        (
+                            wf_path == DORA_WORKFLOW_PATH
+                            and min_supported_dora_sha is not None
+                            and bool(
+                                audit_dora_min_supported_sha(
+                                    {repo_full: spec_required_sha},
+                                    min_supported_dora_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                )
                             )
                         )
-                    ) or (
-                        wf_path == PTBR_WORKFLOW_PATH
-                        and min_supported_ptbr_sha is not None
-                        and bool(
-                            audit_ptbr_min_supported_sha(
-                                {repo_full: spec_required_sha},
-                                min_supported_ptbr_sha,
-                                hub_repo_root=hub_repo_root,
-                                workflow_path=wf_path,
+                        or (
+                            wf_path == PTBR_WORKFLOW_PATH
+                            and min_supported_ptbr_sha is not None
+                            and bool(
+                                audit_ptbr_min_supported_sha(
+                                    {repo_full: spec_required_sha},
+                                    min_supported_ptbr_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                )
+                            )
+                        )
+                        or (
+                            wf_path == WORKFLOW_LINT_WORKFLOW_PATH
+                            and min_supported_workflow_lint_sha is not None
+                            and bool(
+                                audit_workflow_lint_min_supported_sha(
+                                    {repo_full: spec_required_sha},
+                                    min_supported_workflow_lint_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                )
                             )
                         )
                     )
@@ -1169,6 +1238,13 @@ def main(argv: list[str] | None = None) -> int:
                 if ptbr_uses_sha is not None and SHA40_RE.match(ptbr_uses_sha):
                     ptbr_pins_by_repo[repo_full] = ptbr_uses_sha
                     ptbr_pin_lines[repo_full] = ptbr_uses_line
+            elif wf_path == WORKFLOW_LINT_WORKFLOW_PATH:
+                wf_lint_uses_sha, wf_lint_uses_line = _extract_uses_sha(
+                    text, spec.reusable_workflow
+                )
+                if wf_lint_uses_sha is not None and SHA40_RE.match(wf_lint_uses_sha):
+                    workflow_lint_pins_by_repo[repo_full] = wf_lint_uses_sha
+                    workflow_lint_pin_lines[repo_full] = wf_lint_uses_line
             findings.extend(
                 inspect_workflow_text(
                     repo=repo_full,
@@ -1239,6 +1315,17 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
+    if min_supported_workflow_lint_sha is not None and workflow_lint_pins_by_repo:
+        findings.extend(
+            audit_workflow_lint_min_supported_sha(
+                workflow_lint_pins_by_repo,
+                min_supported_workflow_lint_sha,
+                hub_repo_root=hub_repo_root,
+                workflow_path=WORKFLOW_LINT_WORKFLOW_PATH,
+                pin_lines=workflow_lint_pin_lines,
+            )
+        )
+
     report = {
         "hub_sha": hub_sha,
         "required_hub_sha": required_hub_sha,
@@ -1246,6 +1333,8 @@ def main(argv: list[str] | None = None) -> int:
         "dora_pins_by_repo": dora_pins_by_repo,
         "min_supported_ptbr_hub_sha": min_supported_ptbr_sha,
         "ptbr_pins_by_repo": ptbr_pins_by_repo,
+        "min_supported_workflow_lint_hub_sha": min_supported_workflow_lint_sha,
+        "workflow_lint_pins_by_repo": workflow_lint_pins_by_repo,
         "hub_paths": combined_hub_paths,
         "workflows": [
             {

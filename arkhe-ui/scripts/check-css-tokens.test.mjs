@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -15,6 +15,7 @@ import {
   findUndefinedTokenUsages,
   validateCssFiles,
 } from './check-css-tokens.mjs';
+import { auditSeoOnPage, checkHtmlApp } from './check-seo-onpage.mjs';
 
 describe('check-css-tokens static validation', () => {
   it('passes on the current arkhe-ui CSS files', () => {
@@ -292,12 +293,29 @@ describe('check-css-tokens static validation', () => {
     const jsonLdMatch = indexHtml.match(
       /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
     );
-    assert.ok(jsonLdMatch, 'arkhe-ui/index.html deve declarar bloco estático <script type="application/ld+json">');
+    assert.ok(
+      jsonLdMatch,
+      'arkhe-ui/index.html deve declarar bloco estático <script type="application/ld+json">',
+    );
     const jsonLd = JSON.parse(jsonLdMatch[1].trim());
-    assert.equal(jsonLd['@context'], 'https://schema.org', 'arkhe-ui/index.html: JSON-LD @context deve ser https://schema.org');
-    assert.equal(jsonLd['@type'], 'WebApplication', 'arkhe-ui/index.html: JSON-LD @type deve ser WebApplication');
-    assert.ok(typeof jsonLd.name === 'string' && jsonLd.name.length > 0, 'arkhe-ui/index.html: JSON-LD deve declarar name');
-    assert.ok(typeof jsonLd.url === 'string' && jsonLd.url.startsWith('https://'), 'arkhe-ui/index.html: JSON-LD deve declarar url');
+    assert.equal(
+      jsonLd['@context'],
+      'https://schema.org',
+      'arkhe-ui/index.html: JSON-LD @context deve ser https://schema.org',
+    );
+    assert.equal(
+      jsonLd['@type'],
+      'WebApplication',
+      'arkhe-ui/index.html: JSON-LD @type deve ser WebApplication',
+    );
+    assert.ok(
+      typeof jsonLd.name === 'string' && jsonLd.name.length > 0,
+      'arkhe-ui/index.html: JSON-LD deve declarar name',
+    );
+    assert.ok(
+      typeof jsonLd.url === 'string' && jsonLd.url.startsWith('https://'),
+      'arkhe-ui/index.html: JSON-LD deve declarar url',
+    );
 
     const workflow = readFileSync(workflowPath, 'utf8');
     const verifyJobMatch = workflow.match(
@@ -310,9 +328,14 @@ describe('check-css-tokens static validation', () => {
       .join('\n');
 
     const bundleBudgetMatch = verifyBody.match(/^[ \t]*npm run check:bundle-budget\b/m);
+    const seoCheckMatch = verifyBody.match(/^[ \t]*npm run check:seo\b/m);
     const playwrightInstallMatch = verifyBody.match(/^[ \t]*run:[ \t]+npx playwright install\b/m);
     const lhciMatch = verifyBody.match(/^[ \t]*run:[ \t]+[^\r\n]*\bnpm run check:lhci\b/m);
 
+    assert.ok(
+      seoCheckMatch,
+      'Job `verify` em .github/workflows/arkhe-ui-ci.yml deve invocar `npm run check:seo`',
+    );
     assert.ok(
       bundleBudgetMatch,
       'Job `verify` em .github/workflows/arkhe-ui-ci.yml deve invocar `npm run check:bundle-budget`',
@@ -468,6 +491,77 @@ describe('check-css-tokens static validation', () => {
         true,
         `Ícone declarado em manifest.webmanifest não encontrado em disco: ${icon.src}`,
       );
+    }
+  });
+
+  it('scripts/check-seo-onpage.mjs aprova arkhe-ui (API e CLI com --json) e falha fechado em violações de SEO e manifesto', () => {
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const result = auditSeoOnPage(uiRoot);
+    assert.equal(result.appsChecked, 1, 'Deve auditar o app web arkhe-ui');
+    assert.deepEqual(
+      result.violations,
+      [],
+      `Violações de SEO on-page detectadas: ${JSON.stringify(result.violations, null, 2)}`,
+    );
+    assert.equal(result.ok, true);
+
+    const scriptPath = path.join(uiRoot, 'scripts', 'check-seo-onpage.mjs');
+    const cli = spawnSync(process.execPath, [scriptPath], {
+      cwd: uiRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(
+      cli.status,
+      0,
+      `scripts/check-seo-onpage.mjs falhou via CLI: ${cli.stderr || cli.stdout}`,
+    );
+    assert.match(cli.stdout, /\[seo-onpage\] PASS arkhe-ui \(html\) — 0 violações/);
+
+    const cliJson = spawnSync(process.execPath, [scriptPath, '--json'], {
+      cwd: uiRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(cliJson.status, 0);
+    const parsedJson = JSON.parse(cliJson.stdout);
+    assert.equal(parsedJson.ok, true);
+    assert.equal(parsedJson.appsChecked, 1);
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'arkhe-ui-seo-neg-'));
+    try {
+      mkdirSync(path.join(tmpDir, 'public'), { recursive: true });
+      writeFileSync(
+        path.join(tmpDir, 'index.html'),
+        `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${'A'.repeat(75)}</title><meta name="description" content="${'D'.repeat(183)}"><link rel="canonical" href="https://arkhe.org/"><meta property="og:title" content="T"><meta property="og:description" content="D"><meta property="og:type" content="website"><meta name="twitter:card" content="summary"></head><body></body></html>`,
+        'utf8',
+      );
+      writeFileSync(
+        path.join(tmpDir, 'public', 'robots.txt'),
+        'User-agent: *\nSitemap: https://arkhe.org/sitemap.xml\n',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(tmpDir, 'public', 'sitemap.xml'),
+        '<urlset><url><loc>https://arkhe.org/</loc></url></urlset>\n',
+        'utf8',
+      );
+
+      const neg = checkHtmlApp({
+        name: 'synthetic-arkhe-ui',
+        indexHtmlPath: path.join(tmpDir, 'index.html'),
+        robotsPath: path.join(tmpDir, 'public', 'robots.txt'),
+        sitemapPath: path.join(tmpDir, 'public', 'sitemap.xml'),
+        manifestPath: path.join(tmpDir, 'public', 'manifest.webmanifest'),
+        rootDir: tmpDir,
+      });
+
+      assert.equal(neg.ok, false);
+      assert.ok(neg.violations.some((v) => v.code === 'SEO_TITLE_TOO_LONG'));
+      assert.ok(neg.violations.some((v) => v.code === 'SEO_DESCRIPTION_LENGTH'));
+      assert.ok(neg.violations.some((v) => v.code === 'SEO_MISSING_JSONLD'));
+      assert.ok(neg.violations.some((v) => v.code === 'SEO_MISSING_MANIFEST_LINK'));
+      assert.ok(neg.violations.some((v) => v.code === 'SEO_MISSING_MANIFEST'));
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
