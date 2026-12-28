@@ -1017,12 +1017,40 @@ impl FormalVerificationGrpcService {
         self.signing_key.verifying_key()
     }
 
+    /// Envenena deliberadamente o mutex `prepared_rounds` para testes de falha fechada.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub fn poison_prepared_rounds_lock_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = self.prepared_rounds.lock();
+            panic!("envenenamento deliberado de prepared_rounds para teste fail-closed");
+        }));
+    }
+
+    /// Envenena deliberadamente o mutex `local_clock` para testes de falha fechada.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub fn poison_local_clock_lock_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = self.local_clock.lock();
+            panic!("envenenamento deliberado de local_clock para teste fail-closed");
+        }));
+    }
+
+    /// Adquire o lock de `prepared_rounds` propagando erro `Status::internal` em caso de envenenamento.
+    fn lock_prepared_rounds(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, PreparedRoundCache>, Status> {
+        Ok(self
+            .prepared_rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
-    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> LogicalClock {
+    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> Result<LogicalClock, Status> {
         let mut guard = self.local_clock.lock().unwrap_or_else(|e| e.into_inner());
         let next = advance_logical_clock(Some(&*guard), incoming, &self.node_id);
         *guard = next.clone();
-        next
+        Ok(next)
     }
 }
 
@@ -1082,7 +1110,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
-        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref());
+        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref())?;
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
@@ -1189,7 +1217,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
-        let vote_clock = self.tick_clock(Some(coord_clock));
+        let vote_clock = self.tick_clock(Some(coord_clock))?;
         let mut vote = PrepareVote {
             protocol_version: PROTOCOL_VERSION.to_string(),
             round: req.round,
@@ -1208,10 +1236,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let vote_digest = sign_prepare_vote(&mut vote, &self.signing_key);
 
         {
-            let mut rounds = self
-                .prepared_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut rounds = self.lock_prepared_rounds()?;
             rounds
                 .insert_prepared((req.round, intent_digest, proposal_digest), vote.clone())
                 .map_err(|PreparedRoundError::AlreadyPreparedOrCommitted| {
@@ -1365,10 +1390,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             })?;
 
         let prepared_vote = {
-            let mut rounds = self
-                .prepared_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut rounds = self.lock_prepared_rounds()?;
             rounds
                 .consume_approved_for_commit((cert.round, intent_digest, proposal_digest))
                 .map_err(|err| match err {
@@ -1384,7 +1406,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
                 })?
         };
 
-        let _ = self.tick_clock(Some(commit_clock));
+        let _ = self.tick_clock(Some(commit_clock))?;
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
