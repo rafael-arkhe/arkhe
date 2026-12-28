@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,7 +23,10 @@ import {
   UNIFIED_MANIFEST_SCHEMA,
   verifyManifestDir,
 } from './package-installers.mjs';
-import { validateUnifiedReleaseManifest } from './release-manifest-contract.mjs';
+import {
+  validateUnifiedManifestContract,
+  validateUnifiedReleaseManifest,
+} from './release-manifest-contract.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -529,6 +540,225 @@ test('test_package_installers_enforces_web_ui_and_linux_deb_appimage_sha256', ()
     assert.match(
       workflowRaw,
       /--require-extensions\s+\.msi,\.exe,\.apk,\.deb,\.appimage,\.tar\.gz/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function createValidReleaseFixture(root) {
+  const srcDir = path.join(root, 'src');
+  const releaseDir = path.join(root, 'release');
+  mkdirSync(srcDir, { recursive: true });
+  writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_x64_pt-BR.msi'), Buffer.from('fake-msi-payload'));
+  writeFileSync(path.join(srcDir, 'app-universal-release.apk'), Buffer.from('fake-apk-payload'));
+  const result = collectAndManifest({
+    inputDirs: [srcDir],
+    outDir: releaseDir,
+    requireTargets: ['msi', 'apk'],
+    requireExtensions: ['.msi', '.apk'],
+  });
+  return { ...result, releaseDir };
+}
+
+test('consumidor fail-closed: rejeita path traversal (../outside.apk) em verifyManifestDir e validateUnifiedManifestContract', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-traversal-'));
+  try {
+    const { manifest, releaseDir, jsonPath, sumsPath } = createValidReleaseFixture(root);
+    const outsidePayload = Buffer.from('outside-apk-payload');
+    const outsidePath = path.join(root, 'outside.apk');
+    writeFileSync(outsidePath, outsidePayload);
+
+    const traversalManifest = {
+      ...manifest,
+      artifacts: manifest.artifacts.map((entry) =>
+        entry.target === 'apk'
+          ? {
+              ...entry,
+              file: '../outside.apk',
+              bytes: outsidePayload.length,
+              sha256: sha256FileHex(outsidePath),
+            }
+          : entry,
+      ),
+    };
+
+    assert.throws(
+      () => validateUnifiedManifestContract(traversalManifest, { requireTargets: ['msi', 'apk'] }),
+      /traversal|inválido|caminho/i,
+      'validateUnifiedManifestContract deve rejeitar ../outside.apk',
+    );
+
+    rmSync(path.join(releaseDir, 'app-universal-release.apk'));
+    writeFileSync(jsonPath, `${JSON.stringify(traversalManifest, null, 2)}\n`, 'utf8');
+    const sumsLines = [
+      ...traversalManifest.artifacts.map((item) => `${item.sha256}  ${item.file}`),
+      `${sha256FileHex(jsonPath)}  SHA256SUMS.json`,
+    ];
+    writeFileSync(sumsPath, `${sumsLines.join('\n')}\n`, 'utf8');
+
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /traversal|inválido|caminho|fora do diretório/i,
+      'verifyManifestDir deve rejeitar path traversal ../outside.apk',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('consumidor fail-closed: rejeita arquivo extra não listado (unlisted_backdoor.exe) no diretório de release', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-extra-'));
+  try {
+    const { releaseDir } = createValidReleaseFixture(root);
+    writeFileSync(path.join(releaseDir, 'unlisted_backdoor.exe'), Buffer.from('malicious-payload'));
+
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /extra|não listado|inesperad/i,
+      'verifyManifestDir deve rejeitar arquivo extra não listado no manifesto',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('consumidor fail-closed: rejeita arquivos sensíveis (credentials.json, key.private.pem), subdiretórios e symlinks no diretório de release', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-secrets-'));
+  try {
+    const { releaseDir } = createValidReleaseFixture(root);
+
+    for (const secretName of ['credentials.json', 'key.private.pem', 'accounts.json', '.env.local']) {
+      const secretPath = path.join(releaseDir, secretName);
+      writeFileSync(secretPath, 'sensitive-data', 'utf8');
+      assert.throws(
+        () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+        /sensível|segredo|não permitido/i,
+        `verifyManifestDir deve rejeitar arquivo sensível ${secretName}`,
+      );
+      rmSync(secretPath);
+    }
+
+    // Subdiretório inesperado
+    const unexpectedDir = path.join(releaseDir, 'nested-dir');
+    mkdirSync(unexpectedDir);
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /subdiretório|não-arquivo|inesperad/i,
+      'verifyManifestDir deve rejeitar subdiretório inesperado',
+    );
+    rmSync(unexpectedDir, { recursive: true, force: true });
+
+    // Symlink no diretório de release
+    const externalFile = path.join(root, 'external-target.txt');
+    writeFileSync(externalFile, 'external', 'utf8');
+    const symlinkPath = path.join(releaseDir, 'link-extra.bin');
+    symlinkSync(externalFile, symlinkPath);
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /symlink/i,
+      'verifyManifestDir deve rejeitar symlinks no diretório de release',
+    );
+    rmSync(symlinkPath);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('consumidor fail-closed: rejeita linha duplicada em SHA256SUMS omitindo um instalador', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-dup-sums-'));
+  try {
+    const { manifest, releaseDir, jsonPath, sumsPath } = createValidReleaseFixture(root);
+    const msiEntry = manifest.artifacts.find((entry) => entry.target === 'msi');
+    assert.ok(msiEntry);
+
+    // Mantém a mesma quantidade total de linhas (3), mas duplica o .msi e omite o .apk
+    const forgedSums = [
+      `${msiEntry.sha256}  ${msiEntry.file}`,
+      `${msiEntry.sha256}  ${msiEntry.file}`,
+      `${sha256FileHex(jsonPath)}  SHA256SUMS.json`,
+    ];
+    writeFileSync(sumsPath, `${forgedSums.join('\n')}\n`, 'utf8');
+
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /duplicad|SHA256SUMS/i,
+      'verifyManifestDir deve rejeitar linha duplicada em SHA256SUMS omitindo um artefato',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('consumidor fail-closed: rejeita omissão de schema ou schemaVersion em validateUnifiedManifestContract', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-schema-'));
+  try {
+    const { manifest } = createValidReleaseFixture(root);
+
+    const withoutSchema = { ...manifest };
+    delete withoutSchema.schema;
+    assert.throws(
+      () => validateUnifiedManifestContract(withoutSchema, { requireTargets: ['msi', 'apk'] }),
+      /Schema de manifesto/i,
+      'validateUnifiedManifestContract deve rejeitar schema ausente (undefined)',
+    );
+
+    const withoutSchemaVersion = { ...manifest };
+    delete withoutSchemaVersion.schemaVersion;
+    assert.throws(
+      () =>
+        validateUnifiedManifestContract(withoutSchemaVersion, { requireTargets: ['msi', 'apk'] }),
+      /schemaVersion/i,
+      'validateUnifiedManifestContract deve rejeitar schemaVersion ausente (undefined)',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('consumidor fail-closed: rejeita chave JSON duplicada em SHA256SUMS.json', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-dup-json-'));
+  try {
+    const { releaseDir, jsonPath, sumsPath } = createValidReleaseFixture(root);
+    const originalJson = readFileSync(jsonPath, 'utf8');
+    const originalSums = readFileSync(sumsPath, 'utf8');
+
+    // Injeta chave "schema" duplicada no objeto raiz de SHA256SUMS.json
+    const dupRootJson = originalJson.replace(
+      `"schema": "${UNIFIED_MANIFEST_SCHEMA}",`,
+      `"schema": "forged-schema/v0",\n  "schema": "${UNIFIED_MANIFEST_SCHEMA}",`,
+    );
+    assert.notEqual(dupRootJson, originalJson);
+    writeFileSync(jsonPath, dupRootJson, 'utf8');
+    const updatedSums = originalSums.replace(
+      /[0-9a-f]{64}  SHA256SUMS\.json/,
+      `${sha256FileHex(jsonPath)}  SHA256SUMS.json`,
+    );
+    writeFileSync(sumsPath, updatedSums, 'utf8');
+
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /chave.*duplicad|duplicad.*chave/i,
+      'verifyManifestDir deve rejeitar chave JSON duplicada no objeto raiz de SHA256SUMS.json',
+    );
+
+    // Injeta chave duplicada com escape Unicode (\u0073ha256) dentro de objeto aninhado em artifacts
+    const dupNestedJson = originalJson.replace(
+      /"sha256": "([0-9a-f]{64})"/,
+      '"\\u0073ha256": "0000000000000000000000000000000000000000000000000000000000000000",\n      "sha256": "$1"',
+    );
+    assert.notEqual(dupNestedJson, originalJson);
+    writeFileSync(jsonPath, dupNestedJson, 'utf8');
+    const updatedNestedSums = originalSums.replace(
+      /[0-9a-f]{64}  SHA256SUMS\.json/,
+      `${sha256FileHex(jsonPath)}  SHA256SUMS.json`,
+    );
+    writeFileSync(sumsPath, updatedNestedSums, 'utf8');
+
+    assert.throws(
+      () => verifyManifestDir(releaseDir, ['.msi', '.apk'], ['msi', 'apk']),
+      /chave.*duplicad|duplicad.*chave/i,
+      'verifyManifestDir deve rejeitar chave JSON duplicada em objeto aninhado de SHA256SUMS.json',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
