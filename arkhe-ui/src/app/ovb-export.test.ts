@@ -31,7 +31,7 @@ import {
   toOvbSarifLog,
   VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
 } from './ovb-export';
-import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
+import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
 const SAMPLE_REPORT: OvbVerificationReport = {
   ok: false,
@@ -176,6 +176,47 @@ describe('ovb-export utilities', () => {
     expect(untrustedState.degraded).toBe(true);
     expect(untrustedState.reason).toContain('raiz de confiança ativa');
     expect(untrustedState.reason.toLowerCase()).not.toContain('trust root');
+  });
+
+  it('resolveOvbTau_and_resolveOvbEpistemicTau_agree_on_untrusted_signer', () => {
+    const allVerdictKinds: readonly OvbVerdictKind[] = [
+      'verified',
+      'untrusted_signer',
+      'policy_violation',
+      'invalid_format',
+      'integrity_violation',
+    ];
+
+    const untrustedReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      ok: false,
+      verdictKind: 'untrusted_signer',
+      error: null,
+    };
+    const untrustedTau = resolveOvbTau(untrustedReport, false);
+    const untrustedEpistemic = resolveOvbEpistemicTau(untrustedReport, false);
+
+    expect(untrustedTau.tau).toBe('HIPÓTESE');
+    expect(untrustedTau.degraded).toBe(true);
+    expect(untrustedEpistemic.state).toBe('INDETERMINATE');
+    expect(untrustedEpistemic.canonicalTau).toBe('HIPÓTESE');
+    expect(untrustedTau.tau).toBe(untrustedEpistemic.canonicalTau);
+    expect(untrustedTau.tau).toBe(untrustedEpistemic.labelPtBr);
+
+    for (const verdictKind of allVerdictKinds) {
+      for (const isTampered of [false, true]) {
+        const report: OvbVerificationReport = {
+          ...SAMPLE_REPORT,
+          ok: verdictKind === 'verified' && !isTampered,
+          verdictKind,
+          error: verdictKind === 'verified' && !isTampered ? null : SAMPLE_REPORT.error,
+        };
+        const tauState = resolveOvbTau(report, isTampered);
+        const epistemicState = resolveOvbEpistemicTau(report, isTampered);
+        expect(tauState.tau).toBe(epistemicState.canonicalTau);
+        expect(tauState.tau).toBe(epistemicState.labelPtBr);
+      }
+    }
   });
 
   it('exports signer_public_key and signer_key_fingerprint in CLI JSON and SARIF metadata', () => {

@@ -57,7 +57,7 @@ contract DeployAll {
 
         // Retro Funding
         retroPool = new AlloPool(deployer);
-        retro = new RetroFundingStrategy(address(retroPool));
+        retro = new RetroFundingStrategy(address(retroPool), 7 days, 1);
         retroPool.setStrategy(address(retro));
 
         // Incentives (oracle-signature gated)

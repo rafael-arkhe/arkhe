@@ -23,6 +23,10 @@ name = "arkhe-witness-node"
 path = "src/bin/arkhe-witness-node.rs"
 
 [[test]]
+name = "isolated_witness_processes"
+path = "tests/isolated_witness_processes.rs"
+
+[[test]]
 name = "kms_mtls_witness_e2e"
 path = "tests/kms_mtls_witness_e2e.rs"
 
