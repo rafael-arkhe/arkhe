@@ -50,6 +50,38 @@ def test_ntt_batch_inner_large():
     assert np.allclose(result, expected, atol=1e-4)
 
 
+def test_ntt_batch_inner_products_matches_matmul_high_dim():
+    """Falha se batch_inner_products usar convolução circular em D > 512."""
+    ntt = NTTEngine(n=256)
+    rng = np.random.default_rng(12345)
+    for dim in (1024, 600):
+        X = rng.standard_normal((4, dim))
+        Y = rng.standard_normal((3, dim))
+        result = ntt.batch_inner_products(X, Y)
+        expected = X @ Y.T
+        assert result.shape == (4, 3)
+        assert np.allclose(result, expected, atol=1e-5)
+
+
+def test_main_calls_cpu_before_numpy(monkeypatch, capsys):
+    """Garante que main() transfere tensores com .cpu() antes de .numpy()."""
+    import dkes_ntt_arkhe_rtl_100t as mod
+
+    cpu_calls = []
+    orig_cpu = torch.Tensor.cpu
+
+    def tracked_cpu(self, *args, **kwargs):
+        cpu_calls.append(tuple(self.shape))
+        return orig_cpu(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "cpu", tracked_cpu)
+    mod.main()
+    captured = capsys.readouterr()
+    assert "Expert weights:" in captured.out
+    assert "Quantized score:" in captured.out
+    assert len(cpu_calls) >= 2
+
+
 # --- KERNEL ---
 def test_kernel_rbf():
     k = RKHSKernel(kernel_type="rbf", gamma=1.0)
@@ -224,17 +256,6 @@ def test_dkes_eval_no_grad_and_autograd_continuity(cuda_sync_guard):
     assert model.kernels[0].gamma.grad is not None
     assert torch.isfinite(model.kernels[0].gamma.grad).all()
     assert model.kernels[0].gamma.grad.abs().sum().item() > 0.0
-
-
-def test_ntt_batch_inner_products_matches_matmul_high_dim():
-    """Compara NTTEngine().batch_inner_products(X, Y) em D = 1024 > 512 com X @ Y.T."""
-    rng = np.random.default_rng(123)
-    X = rng.standard_normal((5, 1024))
-    Y = rng.standard_normal((4, 1024))
-    result = NTTEngine().batch_inner_products(X, Y)
-    expected = X @ Y.T
-    assert result.shape == (5, 4)
-    assert np.allclose(result, expected, atol=1e-5)
 
 
 def test_model_bridge_is_module_batched_no_host_sync(cuda_sync_guard):

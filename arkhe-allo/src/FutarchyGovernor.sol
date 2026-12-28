@@ -12,6 +12,8 @@ interface IAlloPool {
     function allocate(address, uint256) external;
     function distribute(address, uint256) external;
     function availableBalance() external view returns (uint256);
+    function reserveBudget(uint256) external;
+    function releaseBudget(uint256) external;
 }
 
 /// @title FutarchyGovernor — turns a market verdict into real funding.
@@ -50,10 +52,11 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
         require(beneficiary != address(0), "beneficiary");
         require(fundingAmount > 0, "amount");
         proposals[id] = Proposal(beneficiary, fundingAmount, true, false, false);
+        pool.reserveBudget(fundingAmount);
         emit Proposed(id, beneficiary, fundingAmount);
     }
 
-    /// @notice Enact the market's decision. YES → fund the beneficiary; NO → nothing.
+    /// @notice Enact the market's decision. YES → fund the beneficiary; NO → release reservation.
     ///         Callable by anyone once the market is resolved (the verdict is the gate).
     function execute(bytes32 id) external nonReentrant {
         Proposal storage p = proposals[id];
@@ -64,10 +67,11 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
 
         p.executed = true;
         if (outcomeYes) {
-            require(pool.availableBalance() >= p.fundingAmount, "pool underfunded");
             p.funded = true;
             pool.allocate(p.beneficiary, p.fundingAmount);
             pool.distribute(p.beneficiary, p.fundingAmount);
+        } else {
+            pool.releaseBudget(p.fundingAmount);
         }
         emit Executed(id, p.funded, p.funded ? p.fundingAmount : 0);
     }

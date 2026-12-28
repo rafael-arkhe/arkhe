@@ -34,6 +34,32 @@ export type ResolvedSurfaceUrls = Partial<Record<ArkheSurfaceId, string>>;
 
 export const SURFACES: readonly ArkheSurfaceId[] = Object.freeze(['core', 'enterprise', 'govtech']);
 
+export const USF_STUDIO_MODE_PARAM = 'mode=usf-studio';
+
+/**
+ * Constrói a URL canônica do modo **USF P7 · Unified Studio** (`?mode=usf-studio`),
+ * preservando eventuais parâmetros de consulta existentes e aceitando visão opcional.
+ */
+export function buildUsfStudioUrl(baseUrl = '', view?: string): string {
+  const trimmedBase = baseUrl.trim();
+  const [pathPart, queryPart = ''] = trimmedBase.split('?');
+  const params = new URLSearchParams(queryPart);
+  params.set('mode', 'usf-studio');
+  if (view && view.trim() !== '') {
+    params.set('usfView', view.trim());
+  }
+  const serialized = params.toString();
+  return `${pathPart}?${serialized}`;
+}
+
+/**
+ * Verifica se a query string aponta explicitamente para o modo `usf-studio`.
+ */
+export function isUsfStudioSearch(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return params.get('mode') === 'usf-studio';
+}
+
 export const DEFAULT_SURFACE_DESCRIPTIONS: Readonly<SurfaceDescriptions> = Object.freeze({
   core: 'Núcleo de documentos e evidências',
   enterprise: 'Governança e conformidade corporativa',
