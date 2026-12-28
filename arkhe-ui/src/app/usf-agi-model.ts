@@ -10,6 +10,7 @@
  * - `ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED`
  */
 
+import type { CanonicalTauLabel } from '@arkhe/ui';
 import { sha256Hex } from './ovb-export';
 import {
   canonicalizeRfc8785Jcs,
@@ -47,17 +48,39 @@ export function isUsfAgiViewId(viewId: UsfViewId): viewId is UsfAgiViewId {
 export function deriveContainmentControlTau(
   ctl: Pick<UsfAgiContainmentControl, 'state' | 'kill_switch_ready'>,
 ): UsfAgiTauLabel {
-  if (!ctl.kill_switch_ready || ctl.state === 'REVOKED') {
+  if (ctl.kill_switch_ready !== true || ctl.state === 'REVOKED') {
     return 'INVALID';
   }
   if (ctl.state === 'ARMED') {
     return 'VERIFIED';
   }
-  return 'HOLD';
+  if (ctl.state === 'QUARANTINED' || ctl.state === 'FAIL_CLOSED') {
+    return 'HOLD';
+  }
+  return 'INVALID';
 }
 
 export type UsfAgiFreshnessStatus = 'VERIFIED' | 'MISSING' | 'EXPIRED' | 'INVALID';
 export type UsfAgiTauLabel = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'INVALID';
+
+/**
+ * Projeta um rótulo técnico `UsfAgiTauLabel` para a taxonomia canônica `pt-BR`
+ * de `CanonicalTauLabel` (`CONFIRMADO`, `HIPÓTESE`, `NÃO ENCONTRADO`) em modo fail-closed.
+ */
+export function mapUsfAgiTauToCanonical(tau: UsfAgiTauLabel): CanonicalTauLabel {
+  if (tau === 'VERIFIED') return 'CONFIRMADO';
+  if (tau === 'HOLD') return 'HIPÓTESE';
+  return 'NÃO ENCONTRADO';
+}
+
+/**
+ * Alias compatível para derivação fail-closed do rótulo epistêmico `τ` de contenção.
+ */
+export function resolveContainmentControlTau(
+  ctl: Pick<UsfAgiContainmentControl, 'state' | 'kill_switch_ready'>,
+): UsfAgiTauLabel {
+  return deriveContainmentControlTau(ctl);
+}
 export type UsfAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 export type UsfAgiModelOperation = 'pin' | 'promote' | 'resolve';
 export type UsfAgiContainmentTarget =
@@ -416,6 +439,18 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta.';
   }
 
+  for (const cycle of cognition.dream_rsi_cycles) {
+    if (
+      !isPlainRecord(cycle) ||
+      !isNonEmptyString(cycle.cycle_id) ||
+      typeof cycle.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(cycle.tau) ||
+      !isValidSha256Digest(cycle.receipt_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico.';
+    }
+  }
+
   for (const model of cognition.causal_models) {
     if (
       !isPlainRecord(model) ||
@@ -471,6 +506,24 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     !Array.isArray(evaluation.formal_invariants)
   ) {
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de evaluation incompleta.';
+  }
+
+  for (const dim of evaluation.dimensions) {
+    if (
+      !isPlainRecord(dim) ||
+      !isNonEmptyString(dim.code) ||
+      typeof dim.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(dim.tau)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: dimensão de avaliação F1–F6 malformada ou com τ inválido.';
+    }
+  }
+
+  if (
+    typeof evaluation.calibration.tau !== 'string' ||
+    !VALID_TAU_LABELS.has(evaluation.calibration.tau)
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: calibração de avaliação com τ inválido.';
   }
 
   for (const inv of evaluation.formal_invariants) {
@@ -933,6 +986,7 @@ export function buildAgiEvidenceJcsPayload(target: UsfAgiEvidenceInspectorTarget
 } {
   const envelope = {
     authority_banner: USF_AUTHORITY_BANNER,
+    canonical_tau: mapUsfAgiTauToCanonical(target.tau),
     digest: target.digest,
     id: target.id,
     kind: target.kind,

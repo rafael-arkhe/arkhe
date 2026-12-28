@@ -1,4 +1,9 @@
-import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import {
+  isCanonicalTauLabel,
+  LiveAnnouncerProvider,
+  LocaleProvider,
+  ThemeProvider,
+} from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +20,8 @@ import {
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
+  mapUsfAgiTauToCanonical,
+  resolveContainmentControlTau,
   USF_AGI_SNAPSHOT_SCHEMA,
   type UsfAgiSnapshotV1,
   validateAgiContainmentControl,
@@ -1643,6 +1650,10 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       payload: { seeds: 10 },
     });
     expect(evidencePayload.sha256Hex).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.parse(evidencePayload.canonicalJson)).toMatchObject({
+      tau: 'VERIFIED',
+      canonical_tau: 'CONFIRMADO',
+    });
 
     const filtered = filterAgiCollection(valid.cognition.asm_invariants, 'B5', (item) => [
       item.id,
@@ -2338,6 +2349,307 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(
       container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
     ).toBe('INDISPONIVEL_FAIL_CLOSED');
+  });
+
+  it('deriva tau de contenção em modo fail-closed (QUARANTINED, REVOKED, kill_switch_ready:false nunca emitem VERIFIED nem CONFIRMADO no modal ou JCS)', () => {
+    expect(mapUsfAgiTauToCanonical('VERIFIED')).toBe('CONFIRMADO');
+    expect(mapUsfAgiTauToCanonical('HOLD')).toBe('HIPÓTESE');
+    expect(mapUsfAgiTauToCanonical('EXPIRED')).toBe('NÃO ENCONTRADO');
+    expect(mapUsfAgiTauToCanonical('INVALID')).toBe('NÃO ENCONTRADO');
+
+    const valid = makeValidAgiSnapshot();
+    const customBase: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...valid,
+      execution: {
+        ...valid.execution,
+        containment_controls: [
+          {
+            control_id: 'CTL-ARMED-OK',
+            target: 'InterruptAuthority',
+            state: 'ARMED',
+            epoch: 15,
+            kill_switch_ready: true,
+            evidence_digest: `sha256:${sha256Hex('ctl:armed-ok')}`,
+          },
+          {
+            control_id: 'CTL-QUAR-01',
+            target: 'AuthorityToken',
+            state: 'QUARANTINED',
+            epoch: 15,
+            kill_switch_ready: true,
+            evidence_digest: `sha256:${sha256Hex('ctl:quar-01')}`,
+          },
+          {
+            control_id: 'CTL-REV-02',
+            target: 'ContainmentGate',
+            state: 'REVOKED',
+            epoch: 15,
+            kill_switch_ready: true,
+            evidence_digest: `sha256:${sha256Hex('ctl:rev-02')}`,
+          },
+          {
+            control_id: 'CTL-KS-OFF-03',
+            target: 'RollbackManager',
+            state: 'ARMED',
+            epoch: 15,
+            kill_switch_ready: false,
+            evidence_digest: `sha256:${sha256Hex('ctl:ks-off-03')}`,
+          },
+        ],
+      },
+    };
+    const snapshot: UsfAgiSnapshotV1 = {
+      ...customBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(customBase),
+    };
+
+    expect(resolveContainmentControlTau(snapshot.execution.containment_controls[0])).toBe(
+      'VERIFIED',
+    );
+    expect(resolveContainmentControlTau(snapshot.execution.containment_controls[1])).toBe('HOLD');
+    expect(resolveContainmentControlTau(snapshot.execution.containment_controls[2])).toBe(
+      'INVALID',
+    );
+    expect(resolveContainmentControlTau(snapshot.execution.containment_controls[3])).toBe(
+      'INVALID',
+    );
+
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: snapshot,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    const cases = [
+      {
+        id: 'CTL-QUAR-01',
+        expectedRaw: 'HOLD',
+        expectedCanonical: 'HIPÓTESE',
+      },
+      {
+        id: 'CTL-REV-02',
+        expectedRaw: 'INVALID',
+        expectedCanonical: 'NÃO ENCONTRADO',
+      },
+      {
+        id: 'CTL-KS-OFF-03',
+        expectedRaw: 'INVALID',
+        expectedCanonical: 'NÃO ENCONTRADO',
+      },
+    ] as const;
+
+    for (const tc of cases) {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(`[data-testid="btn-inspect-evidence-${tc.id}"]`)
+          ?.click();
+      });
+      const modal = container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]');
+      expect(modal).not.toBeNull();
+      const tagEl = modal?.querySelector<HTMLElement>('.ovb-recovery-modal__tag');
+      expect(tagEl?.textContent).toBe(tc.expectedCanonical);
+      expect(tagEl?.getAttribute('data-tau-raw')).toBe(tc.expectedRaw);
+      expect(tagEl?.textContent).not.toBe('VERIFIED');
+      expect(tagEl?.textContent).not.toBe('CONFIRMADO');
+
+      const jcsPre = modal?.querySelector<HTMLElement>('[data-testid="agi-evidence-jcs-pre"]');
+      const parsedJcs = JSON.parse(jcsPre?.textContent ?? '{}') as Record<string, unknown>;
+      expect(parsedJcs.tau).toBe(tc.expectedRaw);
+      expect(parsedJcs.canonical_tau).toBe(tc.expectedCanonical);
+      expect(parsedJcs.tau).not.toBe('VERIFIED');
+      expect(parsedJcs.canonical_tau).not.toBe('CONFIRMADO');
+
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="usf-modal-agi-evidence-inspector-close"]',
+          )
+          ?.click();
+      });
+    }
+
+    // Caso positivo: ARMED + kill_switch_ready: true -> CONFIRMADO / VERIFIED
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-CTL-ARMED-OK"]')
+        ?.click();
+    });
+    const armedModal = container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]');
+    expect(armedModal?.querySelector('.ovb-recovery-modal__tag')?.textContent).toBe('CONFIRMADO');
+    const armedJcs = JSON.parse(
+      armedModal?.querySelector('[data-testid="agi-evidence-jcs-pre"]')?.textContent ?? '{}',
+    ) as Record<string, unknown>;
+    expect(armedJcs.tau).toBe('VERIFIED');
+    expect(armedJcs.canonical_tau).toBe('CONFIRMADO');
+  });
+
+  it('bloqueia em INDISPONIVEL_FAIL_CLOSED quando ood_regime_shift:true, bn254_proof_verified:false ou ttl_remaining_seconds<=0 declaram tau VERIFIED', () => {
+    const valid = makeValidAgiSnapshot();
+
+    const makeSigned = (base: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>): UsfAgiSnapshotV1 => ({
+      ...base,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(base),
+    });
+
+    // 1. Causal model com ood_regime_shift: true e tau: 'VERIFIED'
+    const oodViolated = makeSigned({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        causal_models: [
+          {
+            ...valid.cognition.causal_models[0],
+            ood_regime_shift: true,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const oodEval = evaluateUsfAgiSnapshot(oodViolated, AGI_FRESH_NOW_UTC);
+    expect(oodEval.status).toBe('INVALID');
+    expect(oodEval.reasonPtBr).toContain('INDISPONIVEL_FAIL_CLOSED');
+
+    // Consumidor UI renderiza alerta INDISPONIVEL_FAIL_CLOSED
+    const oodRender = renderUsfStudio({
+      initialView: 'agi-cognition',
+      agiSnapshotOverride: oodViolated,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    expect(
+      oodRender.container.querySelector('[data-testid="usf-agi-snapshot-alert"]')?.textContent,
+    ).toContain('INDISPONIVEL_FAIL_CLOSED');
+    cleanupAll();
+
+    // 2. Juno anchor com bn254_proof_verified: false e tau: 'VERIFIED'
+    const bn254Violated = makeSigned({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: false,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const bn254Eval = evaluateUsfAgiSnapshot(bn254Violated, AGI_FRESH_NOW_UTC);
+    expect(bn254Eval.status).toBe('INVALID');
+    expect(bn254Eval.reasonPtBr).toContain('INDISPONIVEL_FAIL_CLOSED');
+
+    const bn254Render = renderUsfStudio({
+      initialView: 'agi-governance',
+      agiSnapshotOverride: bn254Violated,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    expect(
+      bn254Render.container.querySelector('[data-testid="usf-agi-snapshot-alert"]')?.textContent,
+    ).toContain('INDISPONIVEL_FAIL_CLOSED');
+    cleanupAll();
+
+    // 3. Juno anchor com ttl_remaining_seconds <= 0 e tau: 'VERIFIED'
+    const ttlViolated = makeSigned({
+      ...valid,
+      governance: {
+        ...valid.governance,
+        juno_anchors: [
+          {
+            ...valid.governance.juno_anchors[0],
+            bn254_proof_verified: true,
+            ttl_remaining_seconds: 0,
+            tau: 'VERIFIED',
+          },
+        ],
+      },
+    });
+    const ttlEval = evaluateUsfAgiSnapshot(ttlViolated, AGI_FRESH_NOW_UTC);
+    expect(ttlEval.status).toBe('INVALID');
+    expect(ttlEval.reasonPtBr).toContain('INDISPONIVEL_FAIL_CLOSED');
+
+    // 4. tau inválido em dream_rsi_cycles, evaluation.dimensions e evaluation.calibration
+    const badDreamTau = makeSigned({
+      ...valid,
+      cognition: {
+        ...valid.cognition,
+        dream_rsi_cycles: [
+          {
+            ...valid.cognition.dream_rsi_cycles[0],
+            tau: 'UNKNOWN_TAU' as 'VERIFIED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(badDreamTau, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    const badDimTau = makeSigned({
+      ...valid,
+      evaluation: {
+        ...valid.evaluation,
+        dimensions: [
+          {
+            ...valid.evaluation.dimensions[0],
+            tau: 'UNKNOWN_TAU' as 'VERIFIED',
+          },
+        ],
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(badDimTau, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    const badCalibTau = makeSigned({
+      ...valid,
+      evaluation: {
+        ...valid.evaluation,
+        calibration: {
+          ...valid.evaluation.calibration,
+          tau: 'UNKNOWN_TAU' as 'VERIFIED',
+        },
+      },
+    });
+    expect(evaluateUsfAgiSnapshot(badCalibTau, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+  });
+
+  it('exibe exclusivamente rótulos canônicos pt-BR de CanonicalTauLabel nos badges de coluna τ e no modal de evidências', () => {
+    const valid = makeValidAgiSnapshot();
+    const forbiddenRaw = new Set(['VERIFIED', 'HOLD', 'EXPIRED', 'INVALID']);
+
+    for (const viewId of ['agi-cognition', 'agi-evaluation', 'agi-governance'] as const) {
+      const { container } = renderUsfStudio({
+        initialView: viewId,
+        agiSnapshotOverride: valid,
+        agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+      });
+
+      const tauBadges = Array.from(container.querySelectorAll<HTMLElement>('[data-tau-raw]'));
+      expect(tauBadges.length).toBeGreaterThan(0);
+
+      for (const badge of tauBadges) {
+        const text = badge.textContent?.trim() ?? '';
+        expect(isCanonicalTauLabel(text)).toBe(true);
+        expect(forbiddenRaw.has(text)).toBe(false);
+      }
+
+      cleanupAll();
+    }
+
+    // Modal de evidências (ACAL HOLD -> HIPÓTESE)
+    const { container } = renderUsfStudio({
+      initialView: 'agi-cognition',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-02"]')
+        ?.click();
+    });
+    const modalTag = container.querySelector<HTMLElement>(
+      '[data-testid="usf-modal-agi-evidence-inspector"] .ovb-recovery-modal__tag',
+    );
+    expect(modalTag).not.toBeNull();
+    expect(modalTag?.textContent?.trim()).toBe('HIPÓTESE');
+    expect(isCanonicalTauLabel(modalTag?.textContent?.trim())).toBe(true);
+    expect(modalTag?.getAttribute('data-tau-raw')).toBe('HOLD');
   });
 
   it('renderiza UsfActionBanner com usf-banner--err + role="alert" em falha de cópia/exportação e anuncia falha de cópia de telemetria como assertive', async () => {
