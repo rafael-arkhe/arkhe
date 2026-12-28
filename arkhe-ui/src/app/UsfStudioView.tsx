@@ -4,6 +4,7 @@ import {
   createUsfStudioEpistemicRecord,
   DigestField,
   EpistemicTauBadge,
+  isUsfStudioSearch,
   registerArkheElements,
   Tab,
   TabList,
@@ -60,6 +61,7 @@ import {
   attemptTemporaryCleanup,
   buildConformanceReport,
   buildUsfStudioAuditBundle,
+  buildUsfStudioSearch,
   buildXcfExportJson,
   CANONICAL_DELEGATION_GRANT,
   createSimulatedEscapeEntry,
@@ -76,7 +78,9 @@ import {
   INITIAL_SYSCALL_TRACE,
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
+  parseUsfViewParam,
   resolveNegativeVectorDetail,
+  resolveNextUsfNavIndex,
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
@@ -98,6 +102,7 @@ import {
   USF_RPC_OPERATIONS,
   USF_TRUST_DOMAINS,
   USF_TRUST_TESTS,
+  USF_VIEW_BY_ID,
   USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
@@ -288,7 +293,12 @@ export function UsfStudioView({
     failedMessage: usfCopy.copyFailedFeedback,
   });
 
-  const [uncontrolledView, setUncontrolledView] = useState<UsfViewId>(initialView ?? 'workspace');
+  const [uncontrolledView, setUncontrolledView] = useState<UsfViewId>(
+    () =>
+      initialView ??
+      (typeof window !== 'undefined' ? parseUsfViewParam(window.location.search) : null) ??
+      'workspace',
+  );
   const isControlledView = initialView !== undefined && onViewChange !== undefined;
   const activeView: UsfViewId = isControlledView ? initialView : uncontrolledView;
   const railButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -713,30 +723,28 @@ export function UsfStudioView({
   const handleSelectView = useCallback(
     (viewId: UsfViewId) => {
       updateActiveView(viewId);
-      const meta = USF_VIEWS.find((v) => v.id === viewId);
+      if (
+        !isControlledView &&
+        typeof window !== 'undefined' &&
+        isUsfStudioSearch(window.location.search)
+      ) {
+        const nextSearch = buildUsfStudioSearch(window.location.search, viewId);
+        if (nextSearch !== window.location.search) {
+          const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      const meta = USF_VIEW_BY_ID.get(viewId);
       if (meta) {
         announce(`Visão selecionada: ${meta.label}`, 'polite');
       }
     },
-    [announce, updateActiveView],
+    [announce, isControlledView, updateActiveView],
   );
 
   const handleRailKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-      const total = USF_VIEWS.length;
-      if (total === 0) return;
-
-      let nextIndex: number | null = null;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % total;
-      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + total) % total;
-      } else if (event.key === 'Home') {
-        nextIndex = 0;
-      } else if (event.key === 'End') {
-        nextIndex = total - 1;
-      }
-
+      const nextIndex = resolveNextUsfNavIndex(currentIndex, event.key, USF_VIEWS.length);
       if (nextIndex === null) return;
       const nextView = USF_VIEWS[nextIndex];
       if (!nextView) return;
