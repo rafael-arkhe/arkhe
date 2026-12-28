@@ -1600,10 +1600,31 @@ async fn real_inference_backend_smoke_test() {
         return;
     };
 
+    let Ok(integrity_hash) = std::env::var("ARKHE_TEST_MODEL_SHA256") else {
+        eprintln!("Skipping real_inference_backend_smoke_test: ARKHE_TEST_MODEL_SHA256 not set");
+        return;
+    };
+
     let model_id = ModelId::new("local", "smoke-test");
-    let engine = Arc::new(arkhe_inference::mistralrs_backend::MistralRsEngine::new(
-        model_id, model_path,
-    ));
+    let entry = arkhe_inference::ModelEntry {
+        id: model_id,
+        backend: arkhe_inference::BackendType::MistralRs,
+        capabilities: arkhe_inference::ModelCapabilities::default(),
+        license: arkhe_inference::ModelLicense {
+            name: "MIT".to_string(),
+            commercial_use: true,
+        },
+        path: Some(model_path),
+        open_weight_bundle: Some(arkhe_inference::OpenWeightBundleSpec {
+            provenance: "local://arkhe-smoke-test@verified".to_string(),
+            integrity_hash,
+            allowed_interface: arkhe_inference::AllowedInterface::AdvisoryOnly,
+        }),
+    };
+    let engine = Arc::new(
+        arkhe_inference::mistralrs_backend::MistralRsEngine::from_registry_entry(&entry)
+            .expect("ModelEntry válido deve construir MistralRsEngine"),
+    );
     engine
         .load()
         .await

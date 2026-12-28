@@ -46,10 +46,10 @@ pub use attestation::{
     PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
-    default_rsi_registry_path, AttestedDryRunVerifier, CognitiveProposal, CognitiveStage,
-    DaemonInferenceEngine, InferenceEngineConfig, MeasuredMetrics, PromptSafetyVerifier,
-    ProposedToolCall, RsiProposalInput, DEFAULT_SAFETY_BATCH_CONCURRENCY,
-    DEFAULT_SAFETY_CACHE_MAX_ENTRIES, DEFAULT_SAFETY_CACHE_TTL,
+    default_rsi_registry_path, load_model_registry_from_manifest, AttestedDryRunVerifier,
+    CognitiveProposal, CognitiveStage, DaemonInferenceEngine, InferenceEngineConfig,
+    MeasuredMetrics, PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
+    DEFAULT_SAFETY_BATCH_CONCURRENCY, DEFAULT_SAFETY_CACHE_MAX_ENTRIES, DEFAULT_SAFETY_CACHE_TTL,
 };
 pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,

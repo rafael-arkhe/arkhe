@@ -9,71 +9,102 @@ use tracing::{debug, error, info, warn};
 
 use crate::error::InferenceError;
 use crate::{
-    enforce_inference_request_agency, verify_open_weight_bundle_on_load, ChatMessage, ChatRole,
-    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
+    enforce_inference_request_agency, verify_open_weight_bundle_on_load, BackendType, ChatMessage,
+    ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
     ModelCapabilities, ModelEntry, ModelId, OpenWeightBundleSpec, StreamChunk, TokenUsage,
 };
 use std::path::Path;
 
 /// Wrapper em torno do motor Mistral.rs.
+///
+/// Armazena obrigatoriamente um [`OpenWeightBundleSpec`] validado para impor
+/// OW-G1 no carregamento (`load`) e OW-G2 em tempo de inferência (`complete`/`stream`).
 pub struct MistralRsEngine {
     model_id: ModelId,
     pipeline: std::sync::Arc<tokio::sync::RwLock<Option<mistralrs::Pipeline>>>,
     model_path: String,
     capabilities: ModelCapabilities,
-    open_weight_bundle: Option<OpenWeightBundleSpec>,
+    open_weight_bundle: OpenWeightBundleSpec,
 }
 
 impl MistralRsEngine {
-    /// Cria um novo engine Mistral.rs sem carregar modelo.
+    /// Construtor restrito exclusivamente a testes unitários internos.
     ///
-    /// Por padrão (fail-closed), exige [`OpenWeightBundleSpec`] vinculado via
-    /// [`MistralRsEngine::with_open_weight_bundle`] ou [`MistralRsEngine::from_registry_entry`]
-    /// antes de [`MistralRsEngine::load`].
-    pub fn new(model_id: ModelId, model_path: String) -> Self {
-        Self {
-            model_id,
-            pipeline: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
-            model_path,
-            capabilities: ModelCapabilities {
-                chat: true,
-                completion: true,
-                tools: false,
-                vision: false,
-                streaming: true,
-                max_context_tokens: 32768,
-            },
-            open_weight_bundle: None,
-        }
-    }
-
-    /// Vincula a especificação canônica [`OpenWeightBundleSpec`] para verificação fail-closed em `load()`.
-    pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
-        if bundle
+    /// Em produção, utilize exclusivamente [`MistralRsEngine::from_registry_entry`].
+    #[cfg(test)]
+    pub(crate) fn new(
+        model_id: ModelId,
+        model_path: String,
+        open_weight_bundle: OpenWeightBundleSpec,
+    ) -> Self {
+        let mut capabilities = ModelCapabilities {
+            chat: true,
+            completion: true,
+            tools: false,
+            vision: false,
+            streaming: true,
+            max_context_tokens: 32768,
+        };
+        if open_weight_bundle
             .allowed_interface
             .agency_threshold()
             .is_advisory_only()
         {
-            self.capabilities.tools = false;
+            capabilities.tools = false;
         }
-        self.open_weight_bundle = Some(bundle);
-        self
+        Self {
+            model_id,
+            pipeline: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+            model_path,
+            capabilities,
+            open_weight_bundle,
+        }
     }
 
-    /// Constrói o engine a partir de uma entrada validada do [`crate::ModelRegistry`].
+    /// Único construtor público de produção: constrói o engine a partir de uma
+    /// entrada validada do [`crate::ModelRegistry`].
     pub fn from_registry_entry(entry: &ModelEntry) -> InferenceResult<Self> {
+        if entry.backend != BackendType::MistralRs {
+            return Err(InferenceError::LoadFailed(format!(
+                "backend incompatível para MistralRsEngine: esperado MistralRs, obtido {:?}",
+                entry.backend
+            )));
+        }
         entry.validate()?;
-        let path = entry.path.clone().ok_or_else(|| {
-            InferenceError::LoadFailed(
-                "ModelEntry sem path configurado para MistralRsEngine".into(),
-            )
-        })?;
-        let bundle = entry.open_weight_bundle.clone().ok_or_else(|| {
+        let path = entry
+            .path
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+            .ok_or_else(|| {
+                InferenceError::LoadFailed(
+                    "ModelEntry sem path configurado para MistralRsEngine".into(),
+                )
+            })?;
+        let open_weight_bundle = entry.open_weight_bundle.clone().ok_or_else(|| {
             InferenceError::IntegrityViolation(
                 "ModelEntry sem OpenWeightBundleSpec para MistralRsEngine".into(),
             )
         })?;
-        Ok(Self::new(entry.id.clone(), path).with_open_weight_bundle(bundle))
+        let mut capabilities = entry.capabilities.clone();
+        if open_weight_bundle
+            .allowed_interface
+            .agency_threshold()
+            .is_advisory_only()
+        {
+            capabilities.tools = false;
+        }
+        Ok(Self {
+            model_id: entry.id.clone(),
+            pipeline: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+            model_path: path,
+            capabilities,
+            open_weight_bundle,
+        })
+    }
+
+    /// Retorna a especificação canônica [`OpenWeightBundleSpec`] vinculada ao engine.
+    pub fn open_weight_bundle(&self) -> &OpenWeightBundleSpec {
+        &self.open_weight_bundle
     }
 
     /// Carrega o modelo (lazy loading) após validar o bundle canônico OW-G1 (fail-closed).
@@ -85,7 +116,7 @@ impl MistralRsEngine {
 
         verify_open_weight_bundle_on_load(
             Path::new(&self.model_path),
-            self.open_weight_bundle.as_ref(),
+            Some(&self.open_weight_bundle),
             self.capabilities.tools,
         )?;
 
@@ -183,8 +214,9 @@ impl InferenceEngine for MistralRsEngine {
     }
 
     async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+        // Guard clause OW-G2 (O(1)): bloqueia request.tools em modo consultivo antes do carregamento.
         enforce_inference_request_agency(
-            self.open_weight_bundle.as_ref(),
+            Some(&self.open_weight_bundle),
             self.capabilities.tools,
             !request.tools.is_empty(),
         )?;
@@ -280,7 +312,7 @@ impl InferenceEngine for MistralRsEngine {
 
                 if !tool_calls.is_empty() {
                     enforce_inference_request_agency(
-                        self.open_weight_bundle.as_ref(),
+                        Some(&self.open_weight_bundle),
                         self.capabilities.tools,
                         true,
                     )?;
@@ -306,8 +338,9 @@ impl InferenceEngine for MistralRsEngine {
         &self,
         request: InferenceRequest,
     ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+        // Guard clause OW-G2 (O(1)): bloqueia request.tools em modo consultivo antes do carregamento.
         enforce_inference_request_agency(
-            self.open_weight_bundle.as_ref(),
+            Some(&self.open_weight_bundle),
             self.capabilities.tools,
             !request.tools.is_empty(),
         )?;

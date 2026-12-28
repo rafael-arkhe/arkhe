@@ -6,12 +6,15 @@
 use std::sync::Arc;
 
 use arkhe_agi_daemon::{
-    AttestationVerifier, CognitiveStage, DaemonError, DaemonInferenceEngine, ExecutionTarget,
-    InferenceEngineConfig,
+    load_model_registry_from_manifest, AttestationVerifier, CognitiveStage, DaemonError,
+    DaemonInferenceEngine, ExecutionTarget, InferenceEngineConfig,
 };
+#[cfg(feature = "mistralrs-backend")]
+use arkhe_inference::ToolDefinition;
 use arkhe_inference::{
-    enforce_inference_request_agency, AllowedInterface, InferenceEngine, InferenceError,
-    InferenceRequest, ModelId, OpenWeightBundleSpec,
+    enforce_inference_request_agency, AllowedInterface, BackendType, InferenceEngine,
+    InferenceError, InferenceRequest, ModelCapabilities, ModelEntry, ModelId, ModelLicense,
+    OpenWeightBundleSpec,
 };
 
 #[test]
@@ -139,6 +142,259 @@ async fn seam_cognitive_stage_explicit_null_test_seam_executes_propose() {
 
     assert_eq!(proposal.session_id, "seam-test-session");
     assert!(!proposal.planned_steps.is_empty());
+}
+
+const SEAM_VALID_SHA256: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+fn build_valid_mistral_entry(
+    model_id: ModelId,
+    weights_path: &str,
+    allowed_interface: AllowedInterface,
+) -> ModelEntry {
+    ModelEntry {
+        id: model_id,
+        backend: BackendType::MistralRs,
+        capabilities: ModelCapabilities {
+            chat: true,
+            completion: true,
+            tools: matches!(allowed_interface, AllowedInterface::ExecutableWithTee),
+            vision: false,
+            streaming: true,
+            max_context_tokens: 8192,
+        },
+        license: ModelLicense {
+            name: "Apache-2.0".to_string(),
+            commercial_use: true,
+        },
+        path: Some(weights_path.to_string()),
+        open_weight_bundle: Some(OpenWeightBundleSpec {
+            provenance: "hf://arkhe/daemon-planner@rev:deadbeef".to_string(),
+            integrity_hash: SEAM_VALID_SHA256.to_string(),
+            allowed_interface,
+        }),
+    }
+}
+
+#[test]
+fn seam_manifest_loader_validates_json_and_toml_via_register_validated() {
+    let dir = tempfile::tempdir().expect("tempdir para manifestos do ModelRegistry");
+    let weights_path = dir.path().join("planner.gguf");
+    std::fs::write(&weights_path, b"arkhe-seam-weights-v1").expect("gravar pesos fictícios");
+    let weights_str = weights_path.to_string_lossy().into_owned();
+    let model_id = ModelId::new("arkhe", "daemon-planner");
+
+    // 1. Manifesto JSON válido (formato objeto { "models": [...] })
+    let valid_entry = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    let json_manifest = dir.path().join("registry.json");
+    let json_payload = serde_json::json!({ "models": [valid_entry] });
+    std::fs::write(
+        &json_manifest,
+        serde_json::to_string_pretty(&json_payload).expect("serializar manifesto JSON"),
+    )
+    .expect("gravar manifesto JSON");
+
+    let registry = load_model_registry_from_manifest(&json_manifest)
+        .expect("manifesto JSON válido deve carregar no ModelRegistry");
+    let loaded = registry
+        .get(&model_id)
+        .expect("modelo registrado deve estar presente no ModelRegistry");
+    assert_eq!(
+        loaded
+            .open_weight_bundle
+            .as_ref()
+            .expect("OpenWeightBundleSpec deve existir")
+            .allowed_interface,
+        AllowedInterface::AdvisoryOnly
+    );
+
+    // 2. Manifesto TOML válido (formato [[models]])
+    let toml_manifest = dir.path().join("registry.toml");
+    let toml_payload = format!(
+        r#"
+[[models]]
+backend = "MistralRs"
+path = "{}"
+
+[models.id]
+family = "arkhe"
+name = "daemon-planner"
+
+[models.capabilities]
+chat = true
+completion = true
+tools = false
+vision = false
+streaming = true
+max_context_tokens = 8192
+
+[models.license]
+name = "Apache-2.0"
+commercial_use = true
+
+[models.open_weight_bundle]
+provenance = "hf://arkhe/daemon-planner@rev:deadbeef"
+integrity_hash = "{}"
+allowed_interface = "AdvisoryOnly"
+"#,
+        weights_str.replace('\\', "\\\\"),
+        SEAM_VALID_SHA256
+    );
+    std::fs::write(&toml_manifest, toml_payload).expect("gravar manifesto TOML");
+
+    let toml_registry = load_model_registry_from_manifest(&toml_manifest)
+        .expect("manifesto TOML válido deve carregar no ModelRegistry");
+    assert!(
+        toml_registry.get(&model_id).is_some(),
+        "modelo registrado via TOML deve estar disponível no ModelRegistry"
+    );
+
+    // 3. Entrada sem OpenWeightBundleSpec deve falhar fechado em register_validated().
+    let mut missing_bundle_entry = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    missing_bundle_entry.open_weight_bundle = None;
+    let invalid_missing_bundle = dir.path().join("missing-bundle.json");
+    std::fs::write(
+        &invalid_missing_bundle,
+        serde_json::to_string(&vec![missing_bundle_entry]).expect("serializar lista"),
+    )
+    .expect("gravar manifesto sem bundle");
+    let err = match load_model_registry_from_manifest(&invalid_missing_bundle) {
+        Ok(_) => panic!("entrada sem OpenWeightBundleSpec deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, DaemonError::Cognition(msg) if msg.contains("fail-closed")));
+
+    // 4. Entrada AdvisoryOnly com capabilities.tools = true deve falhar fechado em register_validated().
+    let mut advisory_tools_entry = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    advisory_tools_entry.capabilities.tools = true;
+    let invalid_advisory_tools = dir.path().join("advisory-tools.json");
+    std::fs::write(
+        &invalid_advisory_tools,
+        serde_json::to_string(&vec![advisory_tools_entry]).expect("serializar lista"),
+    )
+    .expect("gravar manifesto com tools em AdvisoryOnly");
+    let err = match load_model_registry_from_manifest(&invalid_advisory_tools) {
+        Ok(_) => panic!("entrada AdvisoryOnly com tools=true deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, DaemonError::Cognition(msg) if msg.contains("fail-closed")));
+
+    // 5. ModelId duplicado deve falhar fechado (anti-shadowing).
+    let dup_a = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    let dup_b = build_valid_mistral_entry(model_id, &weights_str, AllowedInterface::AdvisoryOnly);
+    let dup_manifest = dir.path().join("duplicate.json");
+    std::fs::write(
+        &dup_manifest,
+        serde_json::to_string(&vec![dup_a, dup_b]).expect("serializar duplicados"),
+    )
+    .expect("gravar manifesto duplicado");
+    let err = match load_model_registry_from_manifest(&dup_manifest) {
+        Ok(_) => panic!("ModelId duplicado no manifesto deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, DaemonError::Cognition(msg) if msg.contains("duplicado")));
+}
+
+#[cfg(feature = "mistralrs-backend")]
+#[tokio::test]
+async fn seam_resolve_mistralrs_from_registry_manifest_and_blocks_tools_in_complete() {
+    let dir = tempfile::tempdir().expect("tempdir para resolução MistralRs");
+    let weights_path = dir.path().join("planner.gguf");
+    std::fs::write(&weights_path, b"arkhe-seam-weights-v1").expect("gravar pesos");
+    let weights_str = weights_path.to_string_lossy().into_owned();
+    let model_id = ModelId::new("arkhe", "daemon-planner");
+
+    let entry = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    let manifest_path = dir.path().join("registry.json");
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string(&serde_json::json!({ "models": [entry] }))
+            .expect("serializar manifesto"),
+    )
+    .expect("gravar manifesto");
+
+    let config = InferenceEngineConfig::with_registry_manifest(model_id.clone(), &manifest_path);
+    let engine = DaemonInferenceEngine::resolve(&config)
+        .expect("resolve() deve instanciar MistralRsEngine a partir de manifesto validado");
+    assert_eq!(engine.backend_kind(), "mistralrs");
+    assert_eq!(engine.model_id(), &model_id);
+
+    // Guard clause OW-G2: complete() e stream() devem rejeitar request.tools em AdvisoryOnly.
+    let mut req_with_tools = InferenceRequest::simple("tentar invocar ferramenta");
+    req_with_tools.tools.push(ToolDefinition {
+        name: "shell_exec".to_string(),
+        description: "Ferramenta proibida em AdvisoryOnly".to_string(),
+        parameters: serde_json::json!({ "type": "object" }),
+    });
+    let complete_err = engine
+        .complete(req_with_tools.clone())
+        .await
+        .expect_err("complete() deve bloquear request.tools em AdvisoryOnly (OW-G2)");
+    assert!(matches!(
+        complete_err,
+        InferenceError::AdvisoryOnlyViolation(_)
+    ));
+
+    let stream_err = engine
+        .stream(req_with_tools)
+        .await
+        .expect_err("stream() deve bloquear request.tools em AdvisoryOnly (OW-G2)");
+    assert!(matches!(
+        stream_err,
+        InferenceError::AdvisoryOnlyViolation(_)
+    ));
+}
+
+#[cfg(feature = "mistralrs-backend")]
+#[test]
+fn seam_resolve_mistralrs_fails_closed_for_missing_model_or_invalid_manifest() {
+    let dir = tempfile::tempdir().expect("tempdir para falha fechada do ModelRegistry");
+    let weights_path = dir.path().join("planner.gguf");
+    std::fs::write(&weights_path, b"arkhe-seam-weights-v1").expect("gravar pesos");
+    let weights_str = weights_path.to_string_lossy().into_owned();
+
+    // Modelo ausente do catálogo registrado.
+    let other_entry = build_valid_mistral_entry(
+        ModelId::new("arkhe", "outro-modelo"),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    let manifest_path = dir.path().join("registry.json");
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string(&serde_json::json!({ "models": [other_entry] }))
+            .expect("serializar manifesto"),
+    )
+    .expect("gravar manifesto");
+
+    let config = InferenceEngineConfig::with_registry_manifest(
+        ModelId::new("arkhe", "modelo-inexistente"),
+        &manifest_path,
+    );
+    let err = match DaemonInferenceEngine::resolve(&config) {
+        Ok(_) => panic!("modelo ausente no ModelRegistry deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, DaemonError::Cognition(msg) if msg.contains("fail-closed")));
 }
 
 #[test]

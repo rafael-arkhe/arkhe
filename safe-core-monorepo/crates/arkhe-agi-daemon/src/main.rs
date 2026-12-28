@@ -135,10 +135,15 @@ struct Cli {
     #[arg(long, env = "ARKHE_RSI_REGISTRY_PATH")]
     rsi_registry_path: Option<PathBuf>,
 
-    /// Caminho obrigatório dos pesos do modelo para o motor de inferência real
+    /// Caminho opcional dos pesos do modelo para o motor de inferência real
     /// (`MistralRsEngine`, compilado com `--features mistralrs-backend`).
     #[arg(long, env = "ARKHE_INFERENCE_MODEL_PATH")]
     inference_model_path: Option<PathBuf>,
+
+    /// Caminho obrigatório do manifesto JSON/TOML do `ModelRegistry` contendo
+    /// `OpenWeightBundleSpec` validado para o motor de inferência real.
+    #[arg(long, env = "ARKHE_INFERENCE_REGISTRY_MANIFEST")]
+    inference_registry_manifest: Option<PathBuf>,
 
     /// Identificador opcional do modelo de inferência no formato `familia/nome`
     /// (padrão: `arkhe/daemon-planner`).
@@ -175,6 +180,7 @@ fn build_inference_engine_config(cli: &Cli) -> Result<InferenceEngineConfig, Str
     Ok(InferenceEngineConfig {
         model_id,
         model_path: cli.inference_model_path.clone(),
+        registry_manifest_path: cli.inference_registry_manifest.clone(),
         open_weight_bundle,
     })
 }
