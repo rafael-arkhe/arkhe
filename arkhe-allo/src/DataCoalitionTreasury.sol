@@ -57,11 +57,20 @@ interface IDataCoalitionTreasury {
     event ThresholdsUpdated(uint16 minBridgingScoreBps, uint16 minGroupCount, uint16 minGroupSupportBps);
     event LicenseRevoked(bytes32 indexed proposalId, address indexed revokedBy, string reason);
 
+    function computeProposalId(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount,
+        bytes32 proposalSalt
+    ) external pure returns (bytes32);
+
     function approveLicenseAndRelease(
         bytes32 datasetId,
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external;
@@ -89,6 +98,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     using MessageHashUtils for bytes32;
 
     bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v1");
+    bytes32 public constant PROPOSAL_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_PROPOSAL:v1");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
     uint16 public constant FLOOR_MIN_GROUP_COUNT = 2;
@@ -205,12 +215,24 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         return err == ECDSA.RecoverError.NoError && recovered == attester;
     }
 
+    /// @notice Deriva deterministicamente o `proposalId` a partir dos parâmetros econômicos e do salt.
+    function computeProposalId(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount,
+        bytes32 proposalSalt
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt));
+    }
+
     /// @notice Aprova contrato de licenciamento comunitário e libera tesouraria mediante atestado `P-04` válido.
     function approveLicenseAndRelease(
         bytes32 datasetId,
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount,
+        bytes32,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external override nonReentrant {
