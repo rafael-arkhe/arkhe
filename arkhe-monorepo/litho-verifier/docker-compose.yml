@@ -1,16 +1,21 @@
-version: "3.9"
-
 services:
   litho-api:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./data/specs:/data/specs:ro
       - ./data/reports:/data/reports
       - ./equipment_db.json:/app/equipment_db.json:ro
     environment:
       - PYTHONUNBUFFERED=1
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=64m,noexec,nosuid,nodev"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -34,6 +39,13 @@ services:
       - ./equipment_db.json:/app/equipment_db.json:ro
     environment:
       - PYTHONUNBUFFERED=1
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=64m,noexec,nosuid,nodev"
     restart: unless-stopped
     depends_on:
       - litho-api
