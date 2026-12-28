@@ -46,7 +46,7 @@ arkhe-allo/
 | FutarchyGovernor | mercado não decidia nada | YES financia beneficiário a partir de um pool *separado*; colateral dos traders intacto | teste de independência de resgate e financiamento |
 | DirectToContractIncentives | drenagem aberta em `claimReward` | assinatura EIP-191 do oráculo + nonce por usuário + teto | reivindicação sem assinatura ou forjada reverte |
 | CookieJar | solicitação não aprovada travava o pool | solicitação apenas registra; pool só é movimentado na aprovação | bolsa pendente mantém `availableBalance` integral |
-| DedicatedDomainAllocation | fundos retidos (nunca encaminhados) | `fundDomain` encaminha ao pool; teto orçamentário por domínio | isolamento orçamentário entre domínios |
+| DedicatedDomainAllocation | fundos retidos (nunca encaminhados) | custódia JIT em `DedicatedDomainAllocation` (`allocateToRecipient` encaminha ao pool sob demanda) e `reclaimDomainBudget` em domínios inativos | isolamento contra `sweepAvailable` do pool e resgate de domínio inativo |
 | RetroFundingStrategy | avaliadores limitados a 3 | conjunto dinâmico e ilimitado de avaliadores | 5 avaliadores pontuam normalmente |
 
 ## Observações / fora de escopo
