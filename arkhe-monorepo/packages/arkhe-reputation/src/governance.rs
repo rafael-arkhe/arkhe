@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use crate::reputation::ReputationScore;
 
 /// Versão canônica do schema de atestado de deliberação plural (`P-04`).
-pub const PLURAL_DELIBERATION_SCHEMA_VERSION: &str = "arkhe.p04.plural_deliberation.v1";
+pub const PLURAL_DELIBERATION_SCHEMA_VERSION: &str = "arkhe.p04.plural_deliberation.v2";
 
 /// Domínio de separação canônico compartilhado entre Rust (`arkhe-reputation`,
 /// `arkhe-governance`) e Solidity (`DataCoalitionTreasury.sol`).
-pub const PLURAL_DELIBERATION_DOMAIN_TAG: &[u8] = b"ARKHE:P04:PLURAL_DELIBERATION:v1";
+pub const PLURAL_DELIBERATION_DOMAIN_TAG: &[u8] = b"ARKHE:P04:PLURAL_DELIBERATION:v2";
 
 /// Prefixo de separação de domínio para o hash canônico do registro de dissenso.
 pub const DISSENT_LOG_DOMAIN_TAG: &[u8] = b"ARKHE:P04:DISSENT_LOG:v1:";
@@ -75,6 +75,7 @@ pub struct PluralDeliberationAttestation {
     pub schema_version: String,
     pub proposal_id: [u8; 32],
     pub policy_digest: [u8; 32],
+    pub execution_digest: [u8; 32],
     pub bridging_score_bps: u16,
     pub group_count: u16,
     pub min_group_support_bps: u16,
@@ -507,12 +508,13 @@ impl ReputationMatrix {
     }
 
     /// Emite o atestado criptográfico canônico `PluralDeliberationAttestation` (`P-04`),
-    /// vinculando `proposal_id`, `policy_digest`, métricas de *bridging* e o hash do
-    /// registro explícito de dissenso.
+    /// vinculando `proposal_id`, `policy_digest`, `execution_digest`, métricas de
+    /// *bridging* e o hash do registro explícito de dissenso.
     pub fn issue_plural_deliberation_attestation(
         &self,
         proposal_id: &str,
         policy_digest: [u8; 32],
+        execution_digest: [u8; 32],
         issued_at: u64,
         ttl_secs: u64,
     ) -> Result<PluralDeliberationAttestation, GovernanceError> {
@@ -551,6 +553,7 @@ impl ReputationMatrix {
             schema_version: PLURAL_DELIBERATION_SCHEMA_VERSION.to_string(),
             proposal_id: proposal_id_hash(proposal_id),
             policy_digest,
+            execution_digest,
             bridging_score_bps: metrics.bridging_score_bps,
             group_count: metrics.group_count,
             min_group_support_bps: metrics.min_group_support_bps,
@@ -599,6 +602,8 @@ pub enum GovernanceError {
     InsufficientQuorum,
     #[error("janela temporal inválida para emissão do atestado P-04")]
     InvalidAttestationWindow,
+    #[error("execution_digest ausente (zero) na emissão do atestado P-04")]
+    ZeroExecutionDigest,
 }
 
 #[cfg(test)]
@@ -941,16 +946,19 @@ mod tests {
         }
 
         let policy_digest = [0x42u8; 32];
+        let execution_digest = [0x55u8; 32];
         let att = m
             .issue_plural_deliberation_attestation(
                 "COALITION-LIC-001",
                 policy_digest,
+                execution_digest,
                 1_700_000_000,
                 86_400,
             )
             .unwrap();
 
         assert_eq!(att.schema_version, PLURAL_DELIBERATION_SCHEMA_VERSION);
+        assert_eq!(att.execution_digest, execution_digest);
         assert_eq!(att.group_count, 2);
         assert_eq!(att.bridging_score_bps, 7_500);
         assert_eq!(att.min_group_support_bps, 7_500);
@@ -1012,6 +1020,7 @@ mod tests {
             .issue_plural_deliberation_attestation(
                 "COALITION-POLARIZED",
                 [0x11u8; 32],
+                [0x44u8; 32],
                 1_700_000_000,
                 3_600,
             )
@@ -1054,6 +1063,7 @@ mod tests {
             .issue_plural_deliberation_attestation(
                 "COALITION-ECHO",
                 [0x22u8; 32],
+                [0x44u8; 32],
                 1_700_000_000,
                 3_600,
             )
@@ -1087,6 +1097,7 @@ mod tests {
             schema_version: PLURAL_DELIBERATION_SCHEMA_VERSION.to_string(),
             proposal_id: [0x11u8; 32],
             policy_digest: [0x22u8; 32],
+            execution_digest: [0x44u8; 32],
             bridging_score_bps: 7_500,
             group_count: 3,
             min_group_support_bps: 6_500,
@@ -1098,6 +1109,13 @@ mod tests {
             attestation_digest: [0u8; 32],
         };
         let digest = att.compute_digest();
+        let mut tampered = att.clone();
+        tampered.execution_digest = [0x99u8; 32];
+        assert_ne!(
+            digest,
+            tampered.compute_digest(),
+            "alterar execution_digest deve alterar o digest canônico"
+        );
         let expected: [u8; 32] = [
             0x83, 0x69, 0x67, 0x2e, 0x7b, 0x89, 0x55, 0x58, 0x6e, 0x6a, 0xb8, 0xc4, 0x93, 0xf7,
             0x91, 0x62, 0x20, 0x94, 0x7a, 0xd3, 0x55, 0x88, 0x3c, 0x2f, 0xb0, 0x79, 0x5a, 0x8b,

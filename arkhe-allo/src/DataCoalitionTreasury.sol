@@ -17,6 +17,7 @@ interface IAlloPool {
 struct PluralDeliberationAttestation {
     bytes32 proposalId;
     bytes32 policyDigest;
+    bytes32 executionDigest;
     uint16 bridgingScoreBps;
     uint16 groupCount;
     uint16 minGroupSupportBps;
@@ -57,6 +58,13 @@ interface IDataCoalitionTreasury {
     event ThresholdsUpdated(uint16 minBridgingScoreBps, uint16 minGroupCount, uint16 minGroupSupportBps);
     event LicenseRevoked(bytes32 indexed proposalId, address indexed revokedBy, string reason);
 
+    function computeExecutionDigest(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) external pure returns (bytes32);
+
     function approveLicenseAndRelease(
         bytes32 datasetId,
         address licensee,
@@ -88,7 +96,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
-    bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v1");
+    bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
     uint16 public constant FLOOR_MIN_GROUP_COUNT = 2;
@@ -147,6 +155,16 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         minGroupCount = _minGroupCount;
         minGroupSupportBps = _minGroupSupportBps;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
+
+    /// @notice Computa o digest canônico dos parâmetros econômicos de execução (`P-06`).
+    function computeExecutionDigest(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(datasetId, licensee, treasuryRecipient, releaseAmount));
     }
 
     /// @notice Computa o digest canônico `keccak256(abi.encode(...))` idêntico a `arkhe-reputation` e `arkhe-governance`.
