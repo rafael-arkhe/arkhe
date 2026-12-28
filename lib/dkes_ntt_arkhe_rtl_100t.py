@@ -294,7 +294,7 @@ class ARKHE_RTL_Wrapper(nn.Module):
 # =============================================================================
 
 
-class ModelBridge100T:
+class ModelBridge100T(nn.Module):
     """Interface with 100T+ models."""
 
     SUPPORTED_MODELS = {
@@ -304,28 +304,28 @@ class ModelBridge100T:
         "llama-4-behemoth": {"params": 2.0e12, "dim": 8192, "layers": 144},
     }
 
-    def __init__(self, model_name, dkes_ntt):
+    def __init__(self, model_name: str, dkes_ntt: DKES_NTT):
+        super().__init__()
         self.model_name = model_name
         self.config = self.SUPPORTED_MODELS.get(model_name, {"dim": 2048, "layers": 48})
         self.dkes = dkes_ntt
         self.adapter = nn.Linear(self.config["dim"], dkes_ntt.dim)
 
-    def forward(self, hidden_states, layer_idx=0):
-        B, S, D = hidden_states.shape
+    def forward(self, hidden_states: torch.Tensor, layer_idx: int = 0) -> dict[str, torch.Tensor]:
+        """Executa o bridge em lote único preservando tensores sem sincronização host/CUDA.
+
+        Contrato: recebe `hidden_states` de shape `(B, S, D)` e retorna um dicionário
+        tensorial com `scores` de shape `(B, S)`, `w` e `diversity`.
+        """
+        B, S, _ = hidden_states.shape
         adapted = self.adapter(hidden_states)
-        ensemble_scores = []
-        for b in range(B):
-            for s in range(S):
-                emb = adapted[b, s]
-                score, info = self.dkes(emb.unsqueeze(0))
-                ensemble_scores.append(
-                    {
-                        "score": score.item(),
-                        "w": info["w"].detach(),
-                        "diversity": info["theosis_diversity"].item(),
-                    }
-                )
-        return ensemble_scores
+        flat_scores, info = self.dkes(adapted.reshape(B * S, -1))
+        scores = flat_scores.reshape(B, S)
+        return {
+            "scores": scores,
+            "w": info["w"],
+            "diversity": info["theosis_diversity"],
+        }
 
 
 def main():
