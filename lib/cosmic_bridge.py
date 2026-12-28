@@ -29,18 +29,22 @@ class CosmicConsciousnessBridge:
         universal_mind: UniversalMindField,
         mars_delay_seconds: float = 1200.0,  # ~20 min Earth-Mars light-time
         tau: float = 42.0,  # Coherence time constant (linked to 248)
+        remote_nodes: dict[int, float] | None = None,
     ):
         """
-        Initialize the Cosmic Consciousness Bridge.
+        Inicializa a Ponte de Consciência Cósmica.
 
         Args:
-            universal_mind: UniversalMindField instance (962).
-            mars_delay_seconds: One-way light delay to Mars.
-            tau: Temporal coherence constant (retrocausality link).
+            universal_mind: Instância de UniversalMindField (962).
+            mars_delay_seconds: Atraso unidirecional de luz até Marte.
+            tau: Constante temporal de coerência (vínculo de retrocausalidade).
+            remote_nodes: Registro opcional e explícito de nós remotos externos
+                mapeando ID do nó para autovalor base (calibrado por atraso).
         """
         self.umf = universal_mind
         self.mars_delay = mars_delay_seconds
         self.tau = tau
+        self.remote_nodes: dict[int, float] = {}
 
         # Bridge function: coherence decays with delay
         self.bridge_coherence = self._compute_bridge_coherence()
