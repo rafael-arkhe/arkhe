@@ -6,9 +6,144 @@
 //! Cadeia Temporal (Loopseal-1).
 
 use serde::{Deserialize, Serialize};
+use sha3::{Digest, Keccak256};
 use std::collections::BTreeMap;
 
 use crate::reputation::ReputationScore;
+
+/// Versão canônica do schema de atestado de deliberação plural (`P-04`).
+pub const PLURAL_DELIBERATION_SCHEMA_VERSION: &str = "arkhe.p04.plural_deliberation.v1";
+
+/// Domínio de separação canônico compartilhado entre Rust (`arkhe-reputation`,
+/// `arkhe-governance`) e Solidity (`DataCoalitionTreasury.sol`).
+pub const PLURAL_DELIBERATION_DOMAIN_TAG: &[u8] = b"ARKHE:P04:PLURAL_DELIBERATION:v1";
+
+/// Prefixo de separação de domínio para o hash canônico do registro de dissenso.
+pub const DISSENT_LOG_DOMAIN_TAG: &[u8] = b"ARKHE:P04:DISSENT_LOG:v1:";
+
+/// Escala em pontos-base inteiros (`10_000 bps = 100,00%`).
+pub const BPS_SCALE: u16 = 10_000;
+
+/// Bridging score mínimo padrão estilo Polis (`60,00%`) para aprovação plural.
+pub const DEFAULT_MIN_BRIDGING_SCORE_BPS: u16 = 6_000;
+
+/// Número mínimo padrão de grupos/clusters de opinião distintos (`>= 2`).
+pub const DEFAULT_MIN_GROUP_COUNT: u16 = 2;
+
+/// Apoio mínimo padrão no grupo mais resistente (`50,00%`) para impedir captura polarizada.
+pub const DEFAULT_MIN_GROUP_SUPPORT_BPS: u16 = 5_000;
+
+/// Registro explícito de dissenso preservado na deliberação plural (`P-04`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DissentEntry {
+    pub voter_id: String,
+    pub group_id: String,
+    pub reason: String,
+}
+
+/// Voto plural com filiação de grupo/cluster e justificativa opcional de dissenso.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluralVote {
+    pub voter: Voter,
+    pub group_id: String,
+    pub dissent_reason: Option<String>,
+}
+
+/// Métricas agregadas de *bridging* estilo Polis entre grupos divergentes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgingMetrics {
+    /// Score de *bridging* entre grupos em pontos-base `[0, 10_000]`.
+    pub bridging_score_bps: u16,
+    /// Quantidade de grupos/clusters distintos participantes.
+    pub group_count: u16,
+    /// Menor apoio ponderado observado entre os grupos participantes em pontos-base `[0, 10_000]`.
+    pub min_group_support_bps: u16,
+    /// Total de participantes com voto registrado.
+    pub participant_count: u32,
+    /// Total de vozes dissidentes explicitamente registradas.
+    pub dissent_count: u32,
+    /// Apoio ponderado por grupo em pontos-base (`group_id -> support_bps`).
+    pub per_group_support_bps: BTreeMap<String, u16>,
+}
+
+/// Atestado criptográfico canônico de deliberação plural (`P-04`).
+///
+/// Seu `attestation_digest` corresponde exatamente a `keccak256(abi.encode(...))`
+/// verificado por `arkhe-governance` e por `DataCoalitionTreasury.sol` (`P-06`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluralDeliberationAttestation {
+    pub schema_version: String,
+    pub proposal_id: [u8; 32],
+    pub policy_digest: [u8; 32],
+    pub bridging_score_bps: u16,
+    pub group_count: u16,
+    pub min_group_support_bps: u16,
+    pub participant_count: u32,
+    pub dissent_count: u32,
+    pub dissent_log_hash: [u8; 32],
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub attestation_digest: [u8; 32],
+}
+
+impl PluralDeliberationAttestation {
+    /// Computa o digest `keccak256(abi.encode(...))` idêntico ao verificador Solidity.
+    pub fn compute_digest(&self) -> [u8; 32] {
+        let domain_hash: [u8; 32] = Keccak256::digest(PLURAL_DELIBERATION_DOMAIN_TAG).into();
+        let mut encoded = Vec::with_capacity(11 * 32);
+        encoded.extend_from_slice(&domain_hash);
+        encoded.extend_from_slice(&self.proposal_id);
+        encoded.extend_from_slice(&self.policy_digest);
+        push_abi_u64(&mut encoded, u64::from(self.bridging_score_bps));
+        push_abi_u64(&mut encoded, u64::from(self.group_count));
+        push_abi_u64(&mut encoded, u64::from(self.min_group_support_bps));
+        push_abi_u64(&mut encoded, u64::from(self.participant_count));
+        push_abi_u64(&mut encoded, u64::from(self.dissent_count));
+        encoded.extend_from_slice(&self.dissent_log_hash);
+        push_abi_u64(&mut encoded, self.issued_at);
+        push_abi_u64(&mut encoded, self.expires_at);
+        Keccak256::digest(&encoded).into()
+    }
+}
+
+/// Deriva o identificador canônico `bytes32` de uma proposta textual via `keccak256`.
+pub fn proposal_id_hash(proposal_id: &str) -> [u8; 32] {
+    Keccak256::digest(proposal_id.as_bytes()).into()
+}
+
+/// Computa o hash determinístico do registro explícito de dissenso (`P-04`).
+///
+/// Mesmo quando não há votos contrários (`dissents.is_empty()`), retorna um
+/// compromisso não-nulo vinculado ao `proposal_id`, jamais `[0u8; 32]`.
+pub fn compute_dissent_log_hash(proposal_id: &str, dissents: &[DissentEntry]) -> [u8; 32] {
+    let mut ordered: Vec<&DissentEntry> = dissents.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.group_id
+            .cmp(&b.group_id)
+            .then_with(|| a.voter_id.cmp(&b.voter_id))
+            .then_with(|| a.reason.cmp(&b.reason))
+    });
+
+    let mut hasher = Keccak256::new();
+    hasher.update(DISSENT_LOG_DOMAIN_TAG);
+    hasher.update((proposal_id.len() as u64).to_be_bytes());
+    hasher.update(proposal_id.as_bytes());
+    hasher.update((ordered.len() as u64).to_be_bytes());
+    for entry in ordered {
+        hasher.update((entry.group_id.len() as u64).to_be_bytes());
+        hasher.update(entry.group_id.as_bytes());
+        hasher.update((entry.voter_id.len() as u64).to_be_bytes());
+        hasher.update(entry.voter_id.as_bytes());
+        hasher.update((entry.reason.len() as u64).to_be_bytes());
+        hasher.update(entry.reason.as_bytes());
+    }
+    hasher.finalize().into()
+}
+
+fn push_abi_u64(buf: &mut Vec<u8>, value: u64) {
+    buf.extend_from_slice(&[0u8; 24]);
+    buf.extend_from_slice(&value.to_be_bytes());
+}
 
 /// Proposta de governança a ser avaliada.
 #[derive(Debug, Clone, Serialize, Deserialize)]
