@@ -96,13 +96,14 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         emit ProjectRegistered(p);
     }
 
-    /// @notice Fund the retro pool; ETH forwarded into the AlloPool.
+    /// @notice Fund the retro pool; ETH forwarded into the AlloPool and reserved until finalize/cancel.
     function fund() external payable onlyRole(DEFAULT_ADMIN_ROLE) {
         require(!finalized, "finalized");
         require(!cancelled, "cancelled");
         require(msg.value > 0, "zero");
         fundingPool += msg.value;
         pool.deposit{value: msg.value}();
+        pool.reserveBudget(msg.value);
     }
 
     function submitScore(address project, uint256 score) external onlyRole(EVALUATOR_ROLE) {
@@ -133,6 +134,7 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
         require(totalScoreSum > 0, "no scores");
         finalized = true;
         uint256 n = projects.length;
+        uint256 sumAllocated;
         for (uint256 i = 0; i < n; i++) {
             address p = projects[i];
             uint256 s = totalScore[p];
@@ -140,20 +142,28 @@ contract RetroFundingStrategy is AccessControl, ReentrancyGuard, IRetroFundingSt
             uint256 amt = (fundingPool * s) / totalScoreSum;
             if (amt > 0) {
                 allocated[p] = amt;
+                sumAllocated += amt;
                 pool.allocate(p, amt);
             }
+        }
+        uint256 remainder = fundingPool - sumAllocated;
+        if (remainder > 0) {
+            pool.releaseBudget(remainder);
         }
         emit Finalized(fundingPool, totalScoreSum);
     }
 
     /// @notice Cancel a round after the scoring deadline when evaluator quorum was not met.
-    ///         Unallocated funds remain sweepable from AlloPool via `sweepAvailable`.
+    ///         Releases reserved funds so they become sweepable from AlloPool via `sweepAvailable`.
     function cancelRound() external onlyRole(DEFAULT_ADMIN_ROLE) {
         require(!finalized, "finalized");
         require(!cancelled, "cancelled");
         require(block.timestamp > scoringDeadline, "scoring active");
         require(participatingEvaluatorCount < minEvaluatorQuorum, "quorum met");
         cancelled = true;
+        if (fundingPool > 0) {
+            pool.releaseBudget(fundingPool);
+        }
         emit RoundCancelled(fundingPool, participatingEvaluatorCount);
     }
 

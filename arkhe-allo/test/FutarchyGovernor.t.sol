@@ -102,4 +102,36 @@ contract FutarchyGovernorTest {
         _req(pool.availableBalance() == 0, "pool funding not settled");
         _req(address(fut).balance == fut.collateralOf(M), "market collateral drift");
     }
+
+    /// Guardrail #1 consumer test: propose() reserves pool budget against sweepAvailable() and
+    /// concurrent over-commitment; execute() on NO releases the reservation back to availableBalance().
+    function testProposeReservesBudgetAndNoOutcomeReleasesIt() public {
+        address treasury = address(0x7EA5);
+        bytes32 m2 = keccak256("concurrent-proposal");
+
+        // Proposal M (50 ETH) reserved the entire 50 ETH pool in setUp().
+        _req(pool.totalReserved() == 50 ether, "proposal budget not reserved");
+        _req(pool.availableBalance() == 0, "reserved budget leaked to available");
+
+        // Admin cannot sweep reserved funds while proposal is pending.
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, 1);
+
+        // Concurrent proposal whose sum exceeds pool balance reverts immediately (fail-closed).
+        vm.expectRevert(bytes("insufficient available"));
+        gov.propose(m2, BEN, 1);
+
+        // Resolve M as NO -> execute() releases the 50 ETH reservation.
+        _buy(address(0x79), false, 10 ether);
+        vm.warp(block.timestamp + 2 days);
+        fut.resolve(M);
+        gov.execute(M);
+
+        _req(pool.totalReserved() == 0, "NO outcome did not release reserve");
+        _req(pool.availableBalance() == 50 ether, "availableBalance not restored on NO");
+
+        // Released capital can now be swept by admin.
+        pool.sweepAvailable(treasury, 50 ether);
+        _req(treasury.balance == 50 ether, "treasury sweep after NO failed");
+    }
 }

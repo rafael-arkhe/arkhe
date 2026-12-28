@@ -2,10 +2,17 @@
 pragma solidity ^0.8.24;
 
 import {AlloPool} from "../src/AlloPool.sol";
+import {QuadraticFundingStrategy} from "../src/QuadraticFundingStrategy.sol";
+import {RetroFundingStrategy} from "../src/RetroFundingStrategy.sol";
+import {FutarchyStrategy} from "../src/FutarchyStrategy.sol";
+import {FutarchyGovernor} from "../src/FutarchyGovernor.sol";
 
 interface Vm {
     function deal(address, uint256) external;
     function prank(address) external;
+    function warp(uint256) external;
+    function addr(uint256) external returns (address);
+    function sign(uint256, bytes32) external returns (uint8, bytes32, bytes32);
     function expectRevert(bytes calldata) external;
     function expectRevert() external;
 }
@@ -176,5 +183,86 @@ contract PoolInvariantTest {
         // Double-claim reverts.
         vm.expectRevert(bytes("nothing to claim"));
         revertingRcpt.claimFrom(pool);
+    }
+
+    /// Invariant: totalReserved returns to 0 after completion or cancellation of every strategy.
+    function testStrategiesReleaseAllReservesOnCompletionOrCancel() public {
+        vm.deal(address(this), 1000 ether);
+
+        // 1. QuadraticFundingStrategy: zero-match completion releases full matchingPool.
+        uint256 oraclePk = 0xA11CE;
+        AlloPool qfPool = new AlloPool(address(this));
+        QuadraticFundingStrategy qf = new QuadraticFundingStrategy(address(qfPool), 1 days, vm.addr(oraclePk));
+        qfPool.setStrategy(address(qf));
+        qf.fundMatching{value: 20 ether}();
+        qf.registerRecipient(RCPT);
+        uint256 deadline = block.timestamp + 1 hours;
+        address donor = address(0xD001);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(oraclePk, qf.donorDigest(donor, deadline));
+        vm.deal(donor, 1 ether);
+        vm.prank(donor);
+        qf.contribute{value: 1 ether}(RCPT, deadline, abi.encodePacked(r, s, v));
+        require(qfPool.totalReserved() == 21 ether, "qf reserve mismatch");
+        vm.warp(block.timestamp + 2 days);
+        qf.calculateMatching();
+        require(qfPool.totalReserved() == 0, "qf totalReserved != 0 after finalize");
+
+        // 2. RetroFundingStrategy: finalize (with remainder) and cancelRound both clear totalReserved.
+        AlloPool retroFinPool = new AlloPool(address(this));
+        RetroFundingStrategy retroFin = new RetroFundingStrategy(address(retroFinPool), 1 days, 1);
+        retroFinPool.setStrategy(address(retroFin));
+        retroFin.fund{value: 10 ether}();
+        retroFin.registerProject(address(0xF1));
+        retroFin.registerProject(address(0xF2));
+        retroFin.registerProject(address(0xF3));
+        retroFin.addEvaluator(address(0xE1));
+        vm.prank(address(0xE1));
+        retroFin.submitScore(address(0xF1), 10);
+        vm.prank(address(0xE1));
+        retroFin.submitScore(address(0xF2), 10);
+        vm.prank(address(0xE1));
+        retroFin.submitScore(address(0xF3), 10);
+        require(retroFinPool.totalReserved() == 10 ether, "retro fin reserve mismatch");
+
+        AlloPool retroCanPool = new AlloPool(address(this));
+        RetroFundingStrategy retroCan = new RetroFundingStrategy(address(retroCanPool), 1 days, 2);
+        retroCanPool.setStrategy(address(retroCan));
+        retroCan.fund{value: 15 ether}();
+        require(retroCanPool.totalReserved() == 15 ether, "retro cancel reserve mismatch");
+
+        vm.warp(retroFin.scoringDeadline() + 1);
+        retroFin.finalize();
+        retroCan.cancelRound();
+        require(retroFinPool.totalReserved() == 0, "retro totalReserved != 0 after finalize");
+        require(retroCanPool.totalReserved() == 0, "retro totalReserved != 0 after cancel");
+
+        // 3. FutarchyGovernor: YES and NO executions both clear totalReserved.
+        FutarchyStrategy fut = new FutarchyStrategy();
+        AlloPool govPool = new AlloPool(address(this));
+        FutarchyGovernor gov = new FutarchyGovernor(address(fut), address(govPool));
+        govPool.setStrategy(address(gov));
+        govPool.deposit{value: 30 ether}();
+
+        bytes32 idYes = keccak256("inv-yes");
+        bytes32 idNo = keccak256("inv-no");
+        fut.createMarket{value: 10 ether}(idYes, 1 days);
+        fut.createMarket{value: 10 ether}(idNo, 1 days);
+        gov.propose(idYes, RCPT, 10 ether);
+        gov.propose(idNo, RCPT, 20 ether);
+        require(govPool.totalReserved() == 30 ether, "gov reserve mismatch");
+
+        address trader = address(0x7001);
+        vm.deal(trader, 4 ether);
+        vm.prank(trader);
+        fut.buy{value: 2 ether}(idYes, true, 2 ether, 0, block.timestamp + 1 hours);
+        vm.prank(trader);
+        fut.buy{value: 2 ether}(idNo, false, 2 ether, 0, block.timestamp + 1 hours);
+
+        vm.warp(block.timestamp + 2 days);
+        fut.resolve(idYes);
+        fut.resolve(idNo);
+        gov.execute(idYes);
+        gov.execute(idNo);
+        require(govPool.totalReserved() == 0, "gov totalReserved != 0 after executions");
     }
 }

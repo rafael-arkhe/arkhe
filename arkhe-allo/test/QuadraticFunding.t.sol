@@ -37,17 +37,18 @@ contract QuadraticFundingTest {
         qf.registerRecipient(B);
     }
 
-    function _signDonor(uint256 pk, address donor) internal returns (bytes memory) {
-        bytes32 digest = qf.donorDigest(donor);
+    function _signDonor(uint256 pk, address donor, uint256 deadline) internal returns (bytes memory) {
+        bytes32 digest = qf.donorDigest(donor, deadline);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
         return abi.encodePacked(r, s, v);
     }
 
     function _contribute(address from, address to, uint256 amt) internal {
-        bytes memory sig = _signDonor(ORACLE_PK, from);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signDonor(ORACLE_PK, from, deadline);
         vm.deal(from, from.balance + amt);
         vm.prank(from);
-        qf.contribute{value: amt}(to, sig);
+        qf.contribute{value: amt}(to, deadline, sig);
     }
 
     function _req(bool cond, string memory why) internal pure {
@@ -114,11 +115,12 @@ contract QuadraticFundingTest {
         _contribute(coDonorB, B, 1 ether);
 
         // Splitter sends 1 ETH to A across 100 calls of 0.01 ETH each.
-        bytes memory splitterSig = _signDonor(ORACLE_PK, splitter);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory splitterSig = _signDonor(ORACLE_PK, splitter, deadline);
         vm.deal(splitter, 1 ether);
         for (uint256 i = 0; i < 100; i++) {
             vm.prank(splitter);
-            qf.contribute{value: 0.01 ether}(A, splitterSig);
+            qf.contribute{value: 0.01 ether}(A, deadline, splitterSig);
         }
 
         // Single donor sends 1 ETH to B in one call.
@@ -150,11 +152,12 @@ contract QuadraticFundingTest {
         _contribute(address(0x104), A, 1 ether);
 
         address attacker = address(0xBAD1);
-        bytes memory attackerSig = _signDonor(ORACLE_PK, attacker);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory attackerSig = _signDonor(ORACLE_PK, attacker, deadline);
         vm.deal(attacker, 4 ether);
         for (uint256 i = 0; i < 100; i++) {
             vm.prank(attacker);
-            qf.contribute{value: 0.04 ether}(B, attackerSig);
+            qf.contribute{value: 0.04 ether}(B, deadline, attackerSig);
         }
 
         vm.warp(block.timestamp + 2 days);
@@ -169,26 +172,27 @@ contract QuadraticFundingTest {
     function testUnverifiedCallerReverts() public {
         address attacker = address(0xBAD);
         address verified = address(0x101);
+        uint256 deadline = block.timestamp + 1 hours;
         vm.deal(attacker, 10 ether);
         uint256 poolBalBefore = address(pool).balance;
 
         // 1. Empty signature reverts.
         vm.prank(attacker);
         vm.expectRevert(bytes("bad signature"));
-        qf.contribute{value: 1 ether}(A, "");
+        qf.contribute{value: 1 ether}(A, deadline, "");
 
         // 2. Self-signed forged signature reverts.
         uint256 attackerPk = 0xB0B;
-        bytes memory forged = _signDonor(attackerPk, attacker);
+        bytes memory forged = _signDonor(attackerPk, attacker, deadline);
         vm.prank(attacker);
         vm.expectRevert(bytes("bad signature"));
-        qf.contribute{value: 1 ether}(A, forged);
+        qf.contribute{value: 1 ether}(A, deadline, forged);
 
         // 3. Valid oracle signature issued for a different donor reverts.
-        bytes memory sigForVerified = _signDonor(ORACLE_PK, verified);
+        bytes memory sigForVerified = _signDonor(ORACLE_PK, verified, deadline);
         vm.prank(attacker);
         vm.expectRevert(bytes("bad signature"));
-        qf.contribute{value: 1 ether}(A, sigForVerified);
+        qf.contribute{value: 1 ether}(A, deadline, sigForVerified);
 
         // State and pool balance remain completely untouched.
         (uint256 totA, uint256 sqrtA,,,) = qf.data(A);
@@ -200,12 +204,13 @@ contract QuadraticFundingTest {
     /// Dust contributions below minContribution revert.
     function testBelowMinContributionReverts() public {
         address donor = address(0x401);
-        bytes memory sig = _signDonor(ORACLE_PK, donor);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signDonor(ORACLE_PK, donor, deadline);
         vm.deal(donor, 1 ether);
 
         vm.prank(donor);
         vm.expectRevert(bytes("below min"));
-        qf.contribute{value: 1}(A, sig);
+        qf.contribute{value: 1}(A, deadline, sig);
     }
 
     /// Admin can rotate the identity oracle; old oracle signatures stop working.
@@ -213,18 +218,94 @@ contract QuadraticFundingTest {
         uint256 newOraclePk = 0xCAFE;
         address newOracle = vm.addr(newOraclePk);
         address donor = address(0x501);
+        uint256 deadline = block.timestamp + 1 hours;
         vm.deal(donor, 2 ether);
 
-        bytes memory oldSig = _signDonor(ORACLE_PK, donor);
+        bytes memory oldSig = _signDonor(ORACLE_PK, donor, deadline);
         qf.setOracle(newOracle);
 
         vm.prank(donor);
         vm.expectRevert(bytes("bad signature"));
-        qf.contribute{value: 1 ether}(A, oldSig);
+        qf.contribute{value: 1 ether}(A, deadline, oldSig);
 
-        bytes memory newSig = _signDonor(newOraclePk, donor);
+        bytes memory newSig = _signDonor(newOraclePk, donor, deadline);
         vm.prank(donor);
-        qf.contribute{value: 1 ether}(A, newSig);
+        qf.contribute{value: 1 ether}(A, deadline, newSig);
         _req(qf.contributions(A, donor) == 1 ether, "new oracle sig failed");
+    }
+
+    /// Expired donor signatures and tampered deadlines must revert fail-closed.
+    function testExpiredDonorSignatureReverts() public {
+        address donor = address(0x601);
+        uint256 deadline = block.timestamp + 30 minutes;
+        bytes memory sig = _signDonor(ORACLE_PK, donor, deadline);
+        vm.deal(donor, 2 ether);
+
+        // Tampering with deadline breaks the EIP-191 digest binding.
+        vm.prank(donor);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, deadline + 1, sig);
+
+        // Advancing past deadline reverts with "expired".
+        vm.warp(deadline + 1);
+        vm.prank(donor);
+        vm.expectRevert(bytes("expired"));
+        qf.contribute{value: 1 ether}(A, deadline, sig);
+    }
+
+    /// Guardrail #1 consumer test: active round matching + contributions are reserved against
+    /// sweepAvailable(), rounding dust is released on finalize, and post-finalize fundMatching reverts.
+    function testSweepCannotDrainActiveRoundAndPostFinalizeFundReverts() public {
+        address treasury = address(0x7EA5);
+
+        // Matching pool (100 ETH) is already reserved after setUp().
+        _req(pool.totalReserved() == 100 ether, "matching pool not reserved");
+        _req(pool.availableBalance() == 0, "matching pool leaked to available");
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, 1);
+
+        // Contributions are also reserved immediately on deposit.
+        // 3 equal-score recipients with 100 ETH matching leave 1 wei rounding remainder.
+        address c = address(0xC0C);
+        qf.registerRecipient(c);
+        _contribute(address(0x701), A, 1 ether);
+        _contribute(address(0x702), A, 1 ether);
+        _contribute(address(0x703), B, 1 ether);
+        _contribute(address(0x704), B, 1 ether);
+        _contribute(address(0x705), c, 1 ether);
+        _contribute(address(0x706), c, 1 ether);
+
+        _req(pool.totalReserved() == 106 ether, "contributions not reserved");
+        _req(pool.availableBalance() == 0, "contributions leaked to available");
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, 1);
+
+        // Finalize allocates contributions + matching and releases rounding dust (1 wei).
+        vm.warp(block.timestamp + 2 days);
+        qf.calculateMatching();
+
+        _req(pool.totalReserved() == 0, "reserve not cleared on finalize");
+        uint256 dust = 100 ether - (qf.matchingOf(A) + qf.matchingOf(B) + qf.matchingOf(c));
+        _req(dust == 1, "expected 1 wei rounding dust");
+        _req(pool.availableBalance() == dust, "rounding dust not released");
+
+        // Admin can sweep only the unallocated dust, not recipient allocations.
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, dust + 1);
+        pool.sweepAvailable(treasury, dust);
+        _req(treasury.balance == dust, "dust sweep failed");
+
+        // Post-finalize fundMatching must revert fail-closed.
+        vm.expectRevert(bytes("finalized"));
+        qf.fundMatching{value: 1 ether}();
+
+        // All recipients still receive their full contributions + matching.
+        qf.distribute(A);
+        qf.distribute(B);
+        qf.distribute(c);
+        _req(A.balance == 2 ether + qf.matchingOf(A), "A payout wrong");
+        _req(B.balance == 2 ether + qf.matchingOf(B), "B payout wrong");
+        _req(c.balance == 2 ether + qf.matchingOf(c), "C payout wrong");
+        _req(address(pool).balance == 0, "pool should be empty after distribution");
     }
 }

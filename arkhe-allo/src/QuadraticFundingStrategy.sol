@@ -20,9 +20,8 @@ interface IAlloPool {
 /// @notice Per-donor cumulative square roots are tracked as contributions arrive, so
 ///         repeat calls from the same donor cannot inflate the QF signal. Donor
 ///         identity is gated by an off-chain oracle EIP-191 attestation bound to
-///         (donor, address(this), chainid). Contributions AND the matching pool are
-///         held in the AlloPool; both are allocated then distributed, so nothing is
-///         stranded.
+///         (donor, deadline, address(this), chainid). Contributions AND the matching pool are
+///         held in the AlloPool and reserved against `sweepAvailable` until finalization.
 contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
@@ -79,11 +78,13 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
         recipients.push(r);
     }
 
-    /// @notice Fund matching; ETH is forwarded into the pool so allocations are backed.
+    /// @notice Fund matching; ETH is forwarded into the pool and reserved so allocations are backed.
     function fundMatching() external payable onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(!isFinalized, "finalized");
         require(msg.value > 0, "zero");
         matchingPool += msg.value;
         pool.deposit{value: msg.value}();
+        pool.reserveBudget(msg.value);
     }
 
     /// @notice Helper so off-chain identity oracles and tests build the identical donor digest.
@@ -96,6 +97,7 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
     ///         ETH forwarded to the pool; per-donor cumulative Σ√c updated.
     function contribute(address recipient, uint256 deadline, bytes calldata signature) external payable nonReentrant {
         require(block.timestamp <= roundEnd, "round ended");
+        require(block.timestamp <= deadline, "expired");
         require(msg.value > 0, "zero");
         require(msg.value >= minContribution, "below min");
         require(data[recipient].registered, "not registered");
@@ -111,6 +113,7 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
         d.sumSqrt = d.sumSqrt - Math.sqrt(prev) + Math.sqrt(next);
 
         pool.deposit{value: msg.value}();
+        pool.reserveBudget(msg.value);
         emit Contributed(recipient, msg.sender, msg.value);
     }
 
@@ -131,17 +134,26 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
             totalRaw += r;
         }
 
+        uint256 totalMatchingAllocated;
         for (uint256 i = 0; i < n; i++) {
             RecipientData storage d = data[recipients[i]];
             if (totalRaw > 0 && raw[i] > 0) {
                 uint256 m = (matchingPool * raw[i]) / totalRaw; // scale to real pool
-                d.matchingAllocated = m;
-                pool.allocate(recipients[i], m);
+                if (m > 0) {
+                    d.matchingAllocated = m;
+                    totalMatchingAllocated += m;
+                    pool.allocate(recipients[i], m);
+                }
                 emit MatchingCalculated(recipients[i], raw[i], m);
             }
             if (d.totalContributions > 0) {
                 pool.allocate(recipients[i], d.totalContributions); // back their own funds
             }
+        }
+
+        uint256 unallocatedMatching = matchingPool - totalMatchingAllocated;
+        if (unallocatedMatching > 0) {
+            pool.releaseBudget(unallocatedMatching);
         }
 
         isFinalized = true;

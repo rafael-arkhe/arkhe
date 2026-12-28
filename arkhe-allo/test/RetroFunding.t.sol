@@ -251,4 +251,57 @@ contract RetroFundingTest {
         retro.submitScore(P1, 0);
         _req(retro.participatingEvaluatorCount() == 0, "zero score must not count");
     }
+
+    /// Guardrail #1 consumer test: active retro round funds are reserved against sweepAvailable(),
+    /// integer-division remainder is released on finalize(), and cancelRound() releases the full reserve.
+    function testSweepCannotDrainActiveRoundAndCancelReleasesReserve() public {
+        address treasury = address(0x7EA5);
+
+        // Active round (100 ETH funded in setUp) cannot be drained via sweepAvailable.
+        _req(pool.totalReserved() == 100 ether, "retro pool not reserved");
+        _req(pool.availableBalance() == 0, "retro pool leaked to available");
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, 1);
+
+        // Finalizing with 3 equal projects splits 100 ETH with 1 wei remainder released to availableBalance().
+        address p3 = address(0xF3);
+        retro.registerProject(p3);
+        retro.addEvaluator(_evaluator(0));
+        vm.prank(_evaluator(0));
+        retro.submitScore(P1, 30);
+        vm.prank(_evaluator(0));
+        retro.submitScore(P2, 30);
+        vm.prank(_evaluator(0));
+        retro.submitScore(p3, 30);
+
+        vm.warp(retro.scoringDeadline() + 1);
+        retro.finalize();
+
+        _req(pool.totalReserved() == 0, "reserve not cleared after finalize");
+        uint256 remainder = 100 ether - (retro.allocated(P1) + retro.allocated(P2) + retro.allocated(p3));
+        _req(remainder == 1, "expected 1 wei remainder");
+        _req(pool.availableBalance() == remainder, "remainder not released");
+        pool.sweepAvailable(treasury, remainder);
+        _req(treasury.balance == remainder, "remainder sweep failed");
+
+        // Under-quorum round stays protected until cancelRound(), which releases full reserve.
+        AlloPool cPool = new AlloPool(address(this));
+        RetroFundingStrategy cRetro = new RetroFundingStrategy(address(cPool), 1 days, 2);
+        cPool.setStrategy(address(cRetro));
+        cRetro.fund{value: 50 ether}();
+
+        _req(cPool.totalReserved() == 50 ether, "cancel round not reserved");
+        vm.expectRevert(bytes("insufficient available"));
+        cPool.sweepAvailable(treasury, 1);
+
+        vm.warp(cRetro.scoringDeadline() + 1);
+        vm.expectRevert(bytes("insufficient available"));
+        cPool.sweepAvailable(treasury, 1);
+
+        cRetro.cancelRound();
+        _req(cPool.totalReserved() == 0, "reserve not released on cancel");
+        _req(cPool.availableBalance() == 50 ether, "available not restored on cancel");
+        cPool.sweepAvailable(treasury, 50 ether);
+        _req(treasury.balance == remainder + 50 ether, "treasury did not recover cancelled funds");
+    }
 }
