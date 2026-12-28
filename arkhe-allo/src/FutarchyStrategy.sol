@@ -18,6 +18,8 @@ interface IFutarchyStrategy {
     function withdrawLpSurplus(bytes32 id, address to) external;
     function twapYesPrice(bytes32 id) external view returns (uint256);
     function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
+    function RESOLVE_GRACE_PERIOD() external view returns (uint256);
+    function minTradeAmount() external view returns (uint256);
 }
 
 /// @title FutarchyStrategy — binary decision market with a constant-product AMM.
