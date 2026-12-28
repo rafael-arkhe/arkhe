@@ -140,6 +140,36 @@ export interface UsfTelemetryEvaluation {
   readonly reasonPtBr: string;
   readonly snapshot: UsfAcMatrixTelemetryV1 | null;
 }
+
+/** Estado visual e semântico da última tentativa de cópia para a área de transferência. */
+export interface ClipboardFeedbackState {
+  readonly kind: 'ok' | 'error';
+  readonly role: 'status' | 'alert';
+  readonly message: string;
+}
+
+/** Mensagens em pt-BR usadas pelo hook `useClipboardFeedback`. */
+export interface UseClipboardFeedbackOptions {
+  readonly copiedMessage: string;
+  readonly failedMessage: string;
+}
+
+/** Retorno do hook `useClipboardFeedback`, acoplando `copyToClipboardSafe` a feedback visual e `LiveAnnouncer`. */
+export interface UseClipboardFeedbackResult {
+  readonly feedback: ClipboardFeedbackState | null;
+  readonly copyText: (text: string) => Promise<boolean>;
+  readonly clearFeedback: () => void;
+}
+
+/** Propriedades da linha padronizada de estado vazio de tabela com ação "Limpar filtros". */
+export interface EmptyTableRowProps {
+  readonly colSpan: number;
+  readonly message: string;
+  readonly onClearFilters: () => void;
+  readonly clearLabel?: string;
+  readonly rowTestId?: string;
+  readonly clearButtonTestId?: string;
+}
 export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
 export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
 export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([

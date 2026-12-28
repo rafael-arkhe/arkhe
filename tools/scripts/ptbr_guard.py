@@ -30,12 +30,16 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from generate_ptbr_glossary_doc import validate_glossary  # noqa: E402
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
 
 DEFAULT_IGNORED_DIRS = {
     ".git",
     ".github",
+    ".mypy_cache",
     ".next",
     ".ptbr-guard-tools",
+    ".pytest_cache",
+    ".ruff_cache",
     ".venv",
     "__pycache__",
     "build",
@@ -455,8 +459,8 @@ def load_guard_config(
     if path is None or not path.exists():
         return None, []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = parse_strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
         return None, [f"Falha ao ler manifesto '{path}': {exc}"]
 
     errors = validate_guard_config(raw, schema)
@@ -662,8 +666,8 @@ def _has_valid_pt_br_sibling(fpath: Path, repo_root: Path) -> bool:
             continue
         if suffix == ".json":
             try:
-                data = json.loads(raw)
-            except json.JSONDecodeError:
+                data = parse_strict_json(raw)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             if isinstance(data, dict) and bool(data):
                 return True
@@ -741,8 +745,8 @@ def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
             if text is None:
                 continue
             try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
+                data = parse_strict_json(text)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             if not isinstance(data, dict):
                 continue
@@ -779,8 +783,8 @@ def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
     if text is None:
         return set()
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
+        data = parse_strict_json(text)
+    except (json.JSONDecodeError, StrictJsonError):
         return set()
     if not isinstance(data, dict):
         return set()
@@ -1045,8 +1049,18 @@ def check_i18n_catalogs(
         if en_raw is None:
             continue
         try:
-            en_data = json.loads(en_raw)
-        except json.JSONDecodeError:
+            en_data = parse_strict_json(en_raw)
+        except (json.JSONDecodeError, StrictJsonError) as exc:
+            en_rel = _rel_posix(en_file, repo_root)
+            findings.append(
+                Finding(
+                    rule="i18n-invalid-json",
+                    file=en_rel,
+                    line=1,
+                    message=f'Catálogo "{en_rel}" contém JSON inválido: {exc}.',
+                    fingerprint=f"i18n-invalid-json:{en_rel}",
+                )
+            )
             continue
         if not isinstance(en_data, dict):
             continue
@@ -1079,14 +1093,14 @@ def check_i18n_catalogs(
         pt_raw = _read_text_safe(pt_file)
         pt_rel = _rel_posix(pt_file, repo_root)
         try:
-            pt_data = json.loads(pt_raw or "{}")
-        except json.JSONDecodeError:
+            pt_data = parse_strict_json(pt_raw or "{}")
+        except (json.JSONDecodeError, StrictJsonError) as exc:
             findings.append(
                 Finding(
                     rule="i18n-invalid-json",
                     file=pt_rel,
                     line=1,
-                    message=f'Catálogo "{pt_rel}" contém JSON inválido.',
+                    message=f'Catálogo "{pt_rel}" contém JSON inválido: {exc}.',
                     fingerprint=f"i18n-invalid-json:{pt_rel}",
                 )
             )
@@ -1215,8 +1229,8 @@ def _load_sealed_manifests(
         entries: list[tuple[int, str, str]] = []
         if manifest_path.suffix.lower() == ".json":
             try:
-                data = json.loads(raw_text)
-            except json.JSONDecodeError as exc:
+                data = parse_strict_json(raw_text)
+            except (json.JSONDecodeError, StrictJsonError) as exc:
                 findings.append(
                     Finding(
                         rule="sealed-manifest",
@@ -1625,8 +1639,8 @@ def check_epistemic_tau_taxonomy_in_text(
 
     if suffix == ".json":
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_strict_json(raw)
+        except (json.JSONDecodeError, StrictJsonError):
             return findings, False
         json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
         found_decl = False
@@ -1855,8 +1869,8 @@ def check_epistemic_clarity(
 
         if suffix == ".json":
             try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError:
+                parsed = parse_strict_json(raw)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             json_entries = (
                 _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
@@ -1970,7 +1984,9 @@ def check_epistemic_clarity(
 def load_baseline(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = parse_strict_json(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Linha de base inválida em {path}: esperado objeto JSON.")
     entries = data.get("entries", [])
     if not isinstance(entries, list):
         raise ValueError(f"Campo 'entries' inválido em {path}.")
@@ -2016,17 +2032,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
-    glossary = json.loads(args.glossary.read_text(encoding="utf-8"))
+    try:
+        glossary = parse_strict_json(args.glossary.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(f"::error file={args.glossary}::Falha ao ler glossário '{args.glossary}': {exc}")
+        return 1
     schema_path = args.schema
     if schema_path is None:
         candidate = args.glossary.parent / "ptbr-glossary.schema.json"
         if candidate.exists():
             schema_path = candidate
-    schema = (
-        json.loads(schema_path.read_text(encoding="utf-8"))
-        if schema_path and schema_path.exists()
-        else None
-    )
+    try:
+        schema = (
+            parse_strict_json(schema_path.read_text(encoding="utf-8"))
+            if schema_path and schema_path.exists()
+            else None
+        )
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(
+            f"::error file={schema_path}::Falha ao ler schema do glossário '{schema_path}': {exc}"
+        )
+        return 1
 
     schema_errors = validate_glossary(glossary, schema)
     if schema_errors:
@@ -2039,11 +2065,18 @@ def main(argv: list[str] | None = None) -> int:
         candidate_cfg_schema = args.glossary.parent / "ptbr-guard-config.schema.json"
         if candidate_cfg_schema.exists():
             config_schema_path = candidate_cfg_schema
-    config_schema = (
-        json.loads(config_schema_path.read_text(encoding="utf-8"))
-        if config_schema_path and config_schema_path.exists()
-        else None
-    )
+    try:
+        config_schema = (
+            parse_strict_json(config_schema_path.read_text(encoding="utf-8"))
+            if config_schema_path and config_schema_path.exists()
+            else None
+        )
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(
+            f"::error file={config_schema_path}::"
+            f"Falha ao ler schema de configuração '{config_schema_path}': {exc}"
+        )
+        return 1
 
     guard_config, config_errors = load_guard_config(args.config, config_schema)
     if config_errors:
@@ -2108,7 +2141,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    baseline_entries = load_baseline(args.baseline)
+    try:
+        baseline_entries = load_baseline(args.baseline)
+    except (OSError, json.JSONDecodeError, StrictJsonError, ValueError) as exc:
+        print(f"::error file={args.baseline}::Falha ao ler linha de base '{args.baseline}': {exc}")
+        return 1
     regressions = [f for f in all_findings if f.fingerprint not in baseline_entries]
     baselined_count = len(all_findings) - len(regressions)
     resolved_entries = sorted(baseline_entries - current_fingerprints)
