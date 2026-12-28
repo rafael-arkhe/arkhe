@@ -421,10 +421,17 @@ describe('DesktopApp offline replication bundle verifier', () => {
     );
 
     const validResultEl = container.querySelector('[data-testid="offline-replication-result"]');
-    expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent).toBe(
-      'CONFIRMADO',
+    const validEpistemicBadge = container.querySelector(
+      '[data-testid="replication-epistemic-tau"]',
     );
+    expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="replication-tau-verdict"]')).toBeNull();
+    expect(validResultEl?.getAttribute('data-tau')).toBe('CONFIRMADO');
+    expect(validEpistemicBadge?.getAttribute('data-tau')).toBe('CONFIRMADO');
+    expect(validEpistemicBadge?.textContent).toContain('CONFIRMADO');
+    expect(
+      container.querySelector('[data-testid="replication-promotion-status"]')?.textContent,
+    ).toBe('Promoção liberada');
     expect(validResultEl?.getAttribute('data-promotion-blocked')).toBe('false');
     expect(validResultEl?.getAttribute('role')).toBe('status');
     expect(validResultEl?.getAttribute('aria-live')).toBe('polite');
@@ -434,7 +441,7 @@ describe('DesktopApp offline replication bundle verifier', () => {
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
 
-    // 2. Divergência no hash do harness -> BLOQUEADO indicando exatamente o harness
+    // 2. Divergência no hash do harness -> NÃO ENCONTRADO + promoção bloqueada indicando exatamente o harness
     const divergentHarnessBundle = JSON.stringify({
       bundleId: 'rep-third-party-002',
       modelHash: MODEL_HASH,
@@ -451,11 +458,22 @@ describe('DesktopApp offline replication bundle verifier', () => {
 
     await waitForCondition(
       () =>
-        container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent ===
-        'BLOQUEADO',
+        container
+          .querySelector('[data-testid="offline-replication-result"]')
+          ?.getAttribute('data-tau') === 'NÃO ENCONTRADO',
     );
 
     const invalidResultEl = container.querySelector('[data-testid="offline-replication-result"]');
+    const invalidEpistemicBadge = container.querySelector(
+      '[data-testid="replication-epistemic-tau"]',
+    );
+    expect(container.querySelector('[data-testid="replication-tau-verdict"]')).toBeNull();
+    expect(invalidResultEl?.getAttribute('data-tau')).toBe('NÃO ENCONTRADO');
+    expect(invalidEpistemicBadge?.getAttribute('data-tau')).toBe('NÃO ENCONTRADO');
+    expect(invalidEpistemicBadge?.textContent).toContain('NÃO ENCONTRADO');
+    expect(
+      container.querySelector('[data-testid="replication-promotion-status"]')?.textContent,
+    ).toBe('Promoção bloqueada');
     expect(invalidResultEl?.getAttribute('data-promotion-blocked')).toBe('true');
     expect(invalidResultEl?.getAttribute('role')).toBeNull();
     expect(invalidResultEl?.getAttribute('aria-live')).toBeNull();
@@ -481,7 +499,7 @@ describe('DesktopApp offline replication bundle verifier', () => {
       container.querySelector('[data-testid="replication-mismatch-summary"]')?.textContent,
     ).toContain('hash do harness');
 
-    // 3. Assinatura ausente -> BLOQUEADO com signatureStatus = missing
+    // 3. Assinatura ausente -> NÃO ENCONTRADO com signatureStatus = missing e promoção bloqueada
     const unsignedBundle = JSON.stringify({
       bundleId: 'rep-third-party-003',
       modelHash: MODEL_HASH,
@@ -498,12 +516,29 @@ describe('DesktopApp offline replication bundle verifier', () => {
           ?.getAttribute('data-status') === 'missing',
     );
 
-    expect(container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent).toBe(
-      'BLOQUEADO',
-    );
+    expect(container.querySelector('[data-testid="replication-tau-verdict"]')).toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="offline-replication-result"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('NÃO ENCONTRADO');
+    expect(
+      container
+        .querySelector('[data-testid="replication-epistemic-tau"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('NÃO ENCONTRADO');
+    expect(
+      container.querySelector('[data-testid="replication-epistemic-tau"]')?.textContent,
+    ).toContain('NÃO ENCONTRADO');
+    expect(
+      container.querySelector('[data-testid="replication-promotion-status"]')?.textContent,
+    ).toBe('Promoção bloqueada');
     expect(
       container.querySelector('[data-testid="replication-mismatch-summary"]')?.textContent,
     ).toContain('assinatura ausente');
+
+    const blockedAxeResults = await axe.run(container);
+    expect(blockedAxeResults.violations).toEqual([]);
 
     // Garantia estritamente offline: nenhuma chamada de rede disparada
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -575,9 +610,11 @@ describe('DesktopApp offline replication bundle verifier', () => {
       click(verifyBtn);
       await waitForCondition(
         () =>
-          container.querySelector('[data-testid="replication-tau-verdict"]')?.textContent ===
-          'CONFIRMADO',
+          container
+            .querySelector('[data-testid="offline-replication-result"]')
+            ?.getAttribute('data-tau') === 'CONFIRMADO',
       );
+      expect(container.querySelector('[data-testid="replication-tau-verdict"]')).toBeNull();
       expect(
         container.querySelector('[data-testid="offline-replication-stale-notice"]'),
       ).toBeNull();
@@ -766,8 +803,75 @@ describe('DesktopApp offline replication bundle verifier', () => {
     expect(result.modelHashMatch).toBe(true);
     expect(result.harnessHashMatch).toBe(true);
     expect(result.seedsHashMatch).toBe(true);
-    expect(result.tau).toBe('BLOQUEADO');
+    expect(result.tau).toBe('NÃO ENCONTRADO');
+    expect(result.tau).toBe(result.epistemicState.canonicalTau);
     expect(result.promotionBlocked).toBe(true);
     expect(result.mismatchedComponents).toEqual(['signature']);
+
+    const expectedHashes = {
+      modelHash: MODEL_HASH,
+      harnessHash: HARNESS_HASH,
+      seedsHash: SEEDS_HASH,
+    };
+    const signedBundleJson = JSON.stringify({
+      modelHash: MODEL_HASH,
+      harnessHash: HARNESS_HASH,
+      seedsHash: SEEDS_HASH,
+      attestation: { signature_hex: 'cd'.repeat(64) },
+    });
+
+    const validResult = await verifyOfflineReplicationBundle(
+      signedBundleJson,
+      expectedHashes,
+      '{}',
+      api,
+    );
+    expect(validResult.tau).toBe('CONFIRMADO');
+    expect(validResult.tau).toBe(validResult.epistemicState.canonicalTau);
+    expect(validResult.promotionBlocked).toBe(false);
+
+    const emptyResult = await verifyOfflineReplicationBundle('', expectedHashes, '{}', api);
+    expect(emptyResult.tau).toBe('HIPÓTESE');
+    expect(emptyResult.tau).toBe(emptyResult.epistemicState.canonicalTau);
+    expect(emptyResult.promotionBlocked).toBe(true);
+
+    const noWasmResult = await verifyOfflineReplicationBundle(
+      signedBundleJson,
+      expectedHashes,
+      '{}',
+      null,
+    );
+    expect(noWasmResult.tau).toBe('HIPÓTESE');
+    expect(noWasmResult.tau).toBe(noWasmResult.epistemicState.canonicalTau);
+    expect(noWasmResult.promotionBlocked).toBe(true);
+
+    const unsignedResult = await verifyOfflineReplicationBundle(
+      JSON.stringify({
+        modelHash: MODEL_HASH,
+        harnessHash: HARNESS_HASH,
+        seedsHash: SEEDS_HASH,
+      }),
+      expectedHashes,
+      '{}',
+      api,
+    );
+    expect(unsignedResult.tau).toBe('NÃO ENCONTRADO');
+    expect(unsignedResult.tau).toBe(unsignedResult.epistemicState.canonicalTau);
+    expect(unsignedResult.promotionBlocked).toBe(true);
+
+    const divergentHashResult = await verifyOfflineReplicationBundle(
+      JSON.stringify({
+        modelHash: MODEL_HASH,
+        harnessHash: DIVERGENT_HARNESS_HASH,
+        seedsHash: SEEDS_HASH,
+        attestation: { signature_hex: 'cd'.repeat(64) },
+      }),
+      expectedHashes,
+      '{}',
+      api,
+    );
+    expect(divergentHashResult.tau).toBe('NÃO ENCONTRADO');
+    expect(divergentHashResult.tau).toBe(divergentHashResult.epistemicState.canonicalTau);
+    expect(divergentHashResult.promotionBlocked).toBe(true);
   });
 });
