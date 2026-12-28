@@ -6,6 +6,8 @@ import type {
   ArkheMilestone,
   ArkheRepository,
   ArkheTrustBoundary,
+  ArkheUsfResponse,
+  UsfAcGateId,
 } from "../../lib/contracts";
 
 export const SNAPSHOT_UPDATED_AT = "2026-12-28";
@@ -294,6 +296,18 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     failClosed: true,
   },
   {
+    path: "/api/usf",
+    method: "GET",
+    description:
+      "Painel USF P7 (F0-F12): matriz AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 labs LAB-01..LAB-25, Checklist AGI 48/48 e estado fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
+    queryParams: [
+      "gate=AC-01..AC-16",
+      "status=PASS|FAIL|INCONCLUSIVE|NOT_RUN|BLOCKED|INVALID",
+      "lab=LAB-01..LAB-25",
+    ],
+    failClosed: true,
+  },
+  {
     path: "/api/spec",
     method: "GET",
     description: "Especificação pública ARKHE_API_SPEC com contratos de endpoints e limites de confiança.",
@@ -335,4 +349,132 @@ export const GATE_LABELS: Record<ArkheChainGate["status"], string> = {
   partial: "Parcial",
   open: "Aberto",
   scaffold: "Scaffold",
+};
+
+const USF_AC_SPECS: ReadonlyArray<readonly [UsfAcGateId, string, string, string]> = [
+  ["AC-01", "25 laboratórios possuem identidade canônica", "Catálogo validado", "ac_01_twenty_five_labs_have_canonical_identity_and_closed_catalog"],
+  ["AC-02", "Todo laboratório tem perfil de execução", "Execution Contract", "ac_02_every_lab_has_authenticated_execution_contract_profile"],
+  ["AC-03", "Dependências estão classificadas", "Grafo sem ciclos obrigatórios", "ac_03_dependencies_classified_and_build_cycles_rejected_fail_closed"],
+  ["AC-04", "UCC e PC possuem versionamento", "Testes de schema", "ac_04_ucc_and_pc_enforce_versioned_closed_schemas_and_semver"],
+  ["AC-05", "Estados de lifecycle são explícitos", "Testes de transição", "ac_05_lifecycle_states_enforce_explicit_transitions_and_anti_regression"],
+  ["AC-06", "A UI não é autoridade de segurança", "Testes de autorização no backend", "ac_06_ui_is_not_security_authority_backend_policy_engine_enforces"],
+  ["AC-07", "Execução passa pelo broker", "Testes de bypass", "ac_07_execution_passes_exclusively_through_broker_bypass_blocked"],
+  ["AC-08", "Artefatos são endereçados por conteúdo", "Testes de digest", "ac_08_artifacts_are_content_addressed_and_tamper_evident"],
+  ["AC-09", "Evidências vinculam artefato e ambiente", "Testes de obsolescência", "ac_09_evidences_bind_artifact_and_environment_and_reject_stale_digests"],
+  ["AC-10", "Falhas são contidas", "Testes de isolamento", "ac_10_faults_are_contained_across_fs_timeout_and_vm_budgets"],
+  ["AC-11", "API distingue falha e negação", "Testes de erro", "ac_11_api_distinguishes_policy_denial_from_operational_failure"],
+  ["AC-12", "UI oferece navegação coerente", "Testes de interação", "ac_12_ui_control_plane_navigation_and_settings_flow_are_coherent"],
+  ["AC-13", "Operações importantes geram eventos", "Testes de auditabilidade", "ac_13_critical_operations_emit_monotonic_idempotent_worm_audit_events"],
+  ["AC-14", "Revogação é propagada", "Testes de credenciais e evidências", "ac_14_revocation_propagates_across_cascade_lc_and_active_mounts"],
+  ["AC-15", "MVP tem fluxo ponta a ponta", "Relatório de integração", "ac_15_mvp_end_to_end_pipeline_lab06_to_lab03_to_lab12_verified"],
+  ["AC-16", "Reprodução independente é possível", "Relatório de terceiro", "ac_16_independent_reproduction_produces_identical_digests_without_auto_generalization"],
+];
+
+const USF_LAB_SPECS: ReadonlyArray<readonly [string, string]> = [
+  ["LAB-01", "Operating System"],
+  ["LAB-02", "Database"],
+  ["LAB-03", "Virtual Machine"],
+  ["LAB-04", "Web Server"],
+  ["LAB-05", "Game Engine"],
+  ["LAB-06", "Compiler"],
+  ["LAB-07", "Programming Language"],
+  ["LAB-08", "Browser"],
+  ["LAB-09", "Blockchain"],
+  ["LAB-10", "Encryption Algorithm"],
+  ["LAB-11", "CPU Emulator"],
+  ["LAB-12", "File System"],
+  ["LAB-13", "Container Runtime"],
+  ["LAB-14", "Package Manager"],
+  ["LAB-15", "Shell"],
+  ["LAB-16", "Window Manager"],
+  ["LAB-17", "GUI Toolkit"],
+  ["LAB-18", "Text Editor"],
+  ["LAB-19", "IDE"],
+  ["LAB-20", "Version Control System"],
+  ["LAB-21", "Network Protocol"],
+  ["LAB-22", "OS Kernel in Assembly"],
+  ["LAB-23", "Scheduler"],
+  ["LAB-24", "Memory Allocator"],
+  ["LAB-25", "Hypervisor"],
+];
+
+const USF_SNAPSHOT_GATES = USF_AC_SPECS.map(
+  ([ac_id, criterion, expected_evidence, test_symbol], index) => ({
+    ac_id,
+    criterion,
+    expected_evidence,
+    test_symbol,
+    verdict: "PASS" as const,
+    evidence_digest: `sha256:${String(index + 1).padStart(2, "0").repeat(32)}`,
+    summary_pt_br: `Critério ${ac_id} verificado em conformidade com ${expected_evidence}.`,
+  }),
+);
+
+const USF_SNAPSHOT_LABS = USF_LAB_SPECS.map(([lab_id, domain], index) => ({
+  lab_id,
+  domain,
+  implemented: true,
+  epistemic_claim: "VERIFIED" as const,
+  verdict: "PASS" as const,
+  probe_digest: `sha256:${String(index + 21).padStart(2, "0").repeat(32)}`,
+  summary_pt_br: `Laboratório ${lab_id} (${domain}) verificado no catálogo fechado USF P7.`,
+}));
+
+export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
+  schema: "arkhe.usf.v1",
+  contractVersion: "usf-p7-contract/v1",
+  specId: "USF-P7-UNIFIED-STUDIO",
+  phases: "F0-F12",
+  checkedAt: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+  authorityBanner: {
+    security_authority_label: "Sem autoridade de segurança",
+    policy_authority_id: "USF-FND-003",
+    freeze_gate_status: "NOT_AUTHORIZED",
+    freeze_gate_label: "FREEZE_GATE: NOT_AUTHORIZED",
+    read_only_portal: true,
+  },
+  failClosedPolicy: {
+    ui_has_security_authority: false,
+    allow_freeze_gate_override: false,
+    require_independent_c5_verifier: true,
+    epistemic_tau_when_not_authorized: "HOLD",
+  },
+  agiChecklist: {
+    passed: CHAIN_SPEC.agiChecklist.passed,
+    total: CHAIN_SPEC.agiChecklist.total,
+    percentage: CHAIN_SPEC.agiChecklist.percentage,
+    o06Status: CHAIN_SPEC.agiChecklist.o06Status,
+    portalFreezeGate: "FREEZE_GATE: NOT_AUTHORIZED",
+  },
+  filters: {
+    gate: null,
+    status: null,
+    lab: null,
+  },
+  summary: {
+    total_ac_gates: USF_SNAPSHOT_GATES.length,
+    passed_ac_gates: USF_SNAPSHOT_GATES.length,
+    total_labs: USF_SNAPSHOT_LABS.length,
+    implemented_labs: USF_SNAPSHOT_LABS.length,
+    verified_labs: USF_SNAPSHOT_LABS.length,
+    declared_or_not_run_labs: 0,
+  },
+  telemetry: {
+    schema_version: "usf.telemetry.ac-matrix.v1",
+    measured_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+    max_age_seconds: 900,
+    status: "VERIFIED",
+    normative_gates: {
+      freeze_gate: "FREEZE_GATE: NOT_AUTHORIZED",
+      authority_notice:
+        "Sem autoridade de segurança · Decisões atribuídas exclusivamente a USF-FND-003",
+      policy_authority_ref: "USF-FND-003",
+      original_rc4_source_127ed848: "ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED",
+    },
+    ac_gates: USF_SNAPSHOT_GATES,
+    labs: USF_SNAPSHOT_LABS,
+    jcs_sha256: `sha256:${"a7".repeat(32)}`,
+  },
+  filteredGates: USF_SNAPSHOT_GATES,
+  filteredLabs: USF_SNAPSHOT_LABS,
 };

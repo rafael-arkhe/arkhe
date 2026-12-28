@@ -122,12 +122,146 @@ export interface ArkheOverviewResponse {
     rattleM1A: ArkheChainSpec["rattleM1A"];
     gateSummary: ArkheGateSummary;
   };
+  usfP7?: {
+    contractVersion: "usf-p7-contract/v1";
+    specId: "USF-P7-UNIFIED-STUDIO";
+    phases: "F0-F12";
+    acGatesTotal: number;
+    acGatesPassed: number;
+    labsVerified: number;
+    labsTotal: number;
+    freezeGate: "FREEZE_GATE: NOT_AUTHORIZED";
+    securityAuthorityLabel: "Sem autoridade de segurança";
+    policyAuthorityId: "USF-FND-003";
+  };
   architecture: {
     layers: ArkheArchitectureLayer[];
     repositories: ArkheRepository[];
     recentMilestones: ArkheMilestone[];
   };
   endpoints: ArkheEndpointSpec[];
+}
+
+export type UsfAcGateId =
+  | "AC-01"
+  | "AC-02"
+  | "AC-03"
+  | "AC-04"
+  | "AC-05"
+  | "AC-06"
+  | "AC-07"
+  | "AC-08"
+  | "AC-09"
+  | "AC-10"
+  | "AC-11"
+  | "AC-12"
+  | "AC-13"
+  | "AC-14"
+  | "AC-15"
+  | "AC-16";
+
+export type UsfTelemetryFreshnessStatus =
+  | "VERIFIED"
+  | "FAIL_CLOSED_MISSING"
+  | "FAIL_CLOSED_EXPIRED"
+  | "FAIL_CLOSED_INVALID";
+
+export type UsfEvidenceVerdict =
+  | "PASS"
+  | "FAIL"
+  | "INCONCLUSIVE"
+  | "NOT_RUN"
+  | "BLOCKED"
+  | "INVALID";
+
+export type UsfEpistemicClaim = "DECLARED" | "IMPLEMENTED" | "VERIFIED";
+
+export interface UsfNormativeGatesSnapshot {
+  freeze_gate: "FREEZE_GATE: NOT_AUTHORIZED";
+  authority_notice: string;
+  policy_authority_ref: "USF-FND-003";
+  original_rc4_source_127ed848: "ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED";
+}
+
+export interface UsfAuthorityBanner {
+  security_authority_label: "Sem autoridade de segurança";
+  policy_authority_id: "USF-FND-003";
+  freeze_gate_status: "NOT_AUTHORIZED";
+  freeze_gate_label: "FREEZE_GATE: NOT_AUTHORIZED";
+  read_only_portal: true;
+}
+
+export interface UsfFailClosedPolicy {
+  ui_has_security_authority: false;
+  allow_freeze_gate_override: false;
+  require_independent_c5_verifier: true;
+  epistemic_tau_when_not_authorized: "HOLD";
+}
+
+export interface UsfAcGateTelemetryEntry {
+  ac_id: UsfAcGateId;
+  criterion: string;
+  expected_evidence: string;
+  test_symbol: string;
+  verdict: UsfEvidenceVerdict;
+  evidence_digest: string;
+  summary_pt_br: string;
+}
+
+export interface UsfLabTelemetryEntry {
+  lab_id: string;
+  domain: string;
+  implemented: boolean;
+  epistemic_claim: UsfEpistemicClaim;
+  verdict: UsfEvidenceVerdict;
+  probe_digest: string;
+  summary_pt_br: string;
+}
+
+export interface UsfAcMatrixTelemetryV1 {
+  schema_version: "usf.telemetry.ac-matrix.v1";
+  measured_at_utc: string;
+  max_age_seconds: number;
+  status: UsfTelemetryFreshnessStatus;
+  normative_gates: UsfNormativeGatesSnapshot;
+  ac_gates: UsfAcGateTelemetryEntry[];
+  labs: UsfLabTelemetryEntry[];
+  jcs_sha256: string;
+}
+
+export interface UsfAcMatrixSummary {
+  total_ac_gates: number;
+  passed_ac_gates: number;
+  total_labs: number;
+  implemented_labs: number;
+  verified_labs: number;
+  declared_or_not_run_labs: number;
+}
+
+export interface ArkheUsfResponse {
+  schema: "arkhe.usf.v1";
+  contractVersion: "usf-p7-contract/v1";
+  specId: "USF-P7-UNIFIED-STUDIO";
+  phases: "F0-F12";
+  checkedAt: string;
+  authorityBanner: UsfAuthorityBanner;
+  failClosedPolicy: UsfFailClosedPolicy;
+  agiChecklist: {
+    passed: number;
+    total: number;
+    percentage: string;
+    o06Status: "VERIFIED";
+    portalFreezeGate: "FREEZE_GATE: NOT_AUTHORIZED";
+  };
+  filters: {
+    gate: UsfAcGateId | null;
+    status: UsfEvidenceVerdict | null;
+    lab: string | null;
+  };
+  summary: UsfAcMatrixSummary;
+  telemetry: UsfAcMatrixTelemetryV1;
+  filteredGates: UsfAcGateTelemetryEntry[];
+  filteredLabs: UsfLabTelemetryEntry[];
 }
 
 export interface ArkheArchitectureResponse {
