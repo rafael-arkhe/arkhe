@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
 from polynomial_arkhe import build_canonical_polynomial
+from symplectic_verlet import stormer_verlet_step
 from universal_mind_962 import UniversalMindField
 
 
@@ -154,15 +155,8 @@ class HamiltonianCathedral:
 
         if num_points > 1:
             dt = float(t_span[1] - t_span[0]) / (num_points - 1)
-            half_dt = 0.5 * dt
-            inv_mass = 1.0 / self.mass
-            force = -self._dVdq(q)
-
             for i in range(1, num_points):
-                p_half = p + half_dt * force
-                q = q + dt * p_half * inv_mass
-                force = -self._dVdq(q)
-                p = p_half + half_dt * force
+                q, p = stormer_verlet_step(q, p, self._dVdq, dt, self.mass)
                 q_traj[i] = q
                 p_traj[i] = p
 

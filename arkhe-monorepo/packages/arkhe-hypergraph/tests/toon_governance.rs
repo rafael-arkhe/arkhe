@@ -13,10 +13,12 @@ use arkhe_hypergraph::bridge::BridgeError;
 use arkhe_hypergraph::bridge::{ForgeAction, ToonBridge, ToonRecord};
 use arkhe_hypergraph::HyperedgeState;
 use arkhe_pqc::sign::QuantumSigner;
-use arkhe_reputation::governance::{Proposal, ReputationMatrix, Voter};
+use arkhe_reputation::certifier::{Certifier, VerificationStatus};
+use arkhe_reputation::governance::{GovernanceError, Proposal, ReputationMatrix, Voter};
 use arkhe_reputation::reputation::{evaluate_node_reputation, ReputationScore};
 use arkhe_topology::phi::PhiCoherence;
 use arkhe_topology::skyrmion::SkyrmionField;
+use std::collections::BTreeSet;
 
 /// Constrói um skyrmion Néel radial validado (Q = 1) — módulo #8.
 fn validated_skyrmion(n: usize) -> SkyrmionField {
@@ -159,4 +161,138 @@ fn degraded_relay_blocks_table() {
     let g = matrix.governance_matrix();
     assert!(!g.table_live);
     assert_eq!(g.passed, 0);
+}
+
+#[test]
+fn fail_closed_governance_reputation_and_certifier_guardrails() {
+    // (a) 1 voto YES (rep=90, conf=0.1) vs 15 votos NO (rep=100, conf=1.0) deve ser rejeitado.
+    let mut matrix = ReputationMatrix::new();
+    matrix.add_voter(ReputationScore::evaluate("yes-1", 0.9, 0.9, 0.9, 1.0, 0.0));
+    for i in 0..15 {
+        matrix.add_voter(ReputationScore::evaluate(
+            &format!("no-{i}"),
+            1.0,
+            1.0,
+            0.95,
+            2.0,
+            0.0,
+        ));
+    }
+    matrix.add_proposal(Proposal {
+        id: "P-MINORITY".into(),
+        description: "tentativa de captura por minoria".into(),
+        expected_gain: 0.9,
+    });
+    matrix
+        .vote(
+            "P-MINORITY",
+            Voter {
+                id: "yes-1".into(),
+                reputation: 90.0,
+                support: true,
+                confidence: 0.1,
+            },
+        )
+        .unwrap();
+    for i in 0..15 {
+        matrix
+            .vote(
+                "P-MINORITY",
+                Voter {
+                    id: format!("no-{i}"),
+                    reputation: 100.0,
+                    support: false,
+                    confidence: 1.0,
+                },
+            )
+            .unwrap();
+    }
+    assert!(matrix.expected_support("P-MINORITY") < 0.5);
+    assert_eq!(matrix.governance_matrix().passed, 0);
+
+    // (b) Votante não registrado e voto duplicado retornam erro.
+    assert_eq!(
+        matrix.vote(
+            "P-MINORITY",
+            Voter {
+                id: "ghost-voter".into(),
+                reputation: 100.0,
+                support: true,
+                confidence: 1.0,
+            },
+        ),
+        Err(GovernanceError::UnknownVoter("ghost-voter".into()))
+    );
+    assert_eq!(
+        matrix.vote(
+            "P-MINORITY",
+            Voter {
+                id: "yes-1".into(),
+                reputation: 90.0,
+                support: true,
+                confidence: 0.1,
+            },
+        ),
+        Err(GovernanceError::DuplicateVote {
+            proposal_id: "P-MINORITY".into(),
+            voter_id: "yes-1".into(),
+        })
+    );
+
+    // (c) Quórum insuficiente rejeitado mesmo com 100% de apoio entre os votantes que participaram.
+    let mut quorum_matrix = ReputationMatrix::new();
+    for i in 0..4 {
+        quorum_matrix.add_voter(ReputationScore::evaluate(
+            &format!("op-{i}"),
+            0.95,
+            0.95,
+            0.9,
+            2.0,
+            0.0,
+        ));
+    }
+    quorum_matrix.add_proposal(Proposal {
+        id: "P-QUORUM".into(),
+        description: "voto solitário sem quórum".into(),
+        expected_gain: 0.8,
+    });
+    quorum_matrix
+        .vote(
+            "P-QUORUM",
+            Voter {
+                id: "op-0".into(),
+                reputation: 95.0,
+                support: true,
+                confidence: 1.0,
+            },
+        )
+        .unwrap();
+    assert_eq!(quorum_matrix.governance_matrix().passed, 0);
+
+    // (d) NaN e age_days = -1000.0 falham fechado.
+    let nan_rep = ReputationScore::evaluate("bad-nan", f64::NAN, 0.9, 0.9, 1.0, 1.0);
+    assert_eq!(nan_rep.score, 0.0);
+    assert_eq!(nan_rep.normalized, 0.0);
+    assert!(!nan_rep.is_trusted());
+
+    let neg_age = ReputationScore::evaluate("bad-age", 0.99, 0.99, 0.99, 2.0, -1000.0);
+    assert_eq!(neg_age.score, 0.0);
+    assert_eq!(neg_age.normalized, 0.0);
+    assert!(!neg_age.is_trusted());
+
+    // (e) Overflow de TTL (u64::MAX + 10) e signer_reputation = 10.0 rejeitados.
+    let invs: BTreeSet<String> = ["Ghost-1", "Loopseal-2"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let overflow_cert = Certifier::issue("hash-1".into(), 95.0, invs.clone(), u64::MAX, 10);
+    assert_eq!(
+        Certifier.verify(&overflow_cert, 1_700_000_000_100),
+        VerificationStatus::Expired
+    );
+    let low_rep_cert = Certifier::issue("hash-2".into(), 10.0, invs, 1_700_000_000_000, 86_400_000);
+    assert_eq!(
+        Certifier.verify(&low_rep_cert, 1_700_000_000_100),
+        VerificationStatus::InsufficientReputation
+    );
 }

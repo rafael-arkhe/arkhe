@@ -8,11 +8,12 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use arkhe_evidence_service::{
     current_process_uid, load_auth_token_file, load_ed25519_signing_key_file,
-    spawn_witness_unix_server, WitnessServerConfig,
+    spawn_witness_unix_server, sync_parent_dir, WitnessServerConfig,
 };
 use serde::Serialize;
 
@@ -94,9 +95,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             socket_path: handle.socket_path.display().to_string(),
         };
         let payload = serde_json::to_vec_pretty(&meta)?;
-        let tmp_path = format!("{ready_path}.tmp");
-        std::fs::write(&tmp_path, payload)?;
-        std::fs::rename(&tmp_path, &ready_path)?;
+        let tmp_path = format!("{ready_path}.tmp.{}", std::process::id());
+        let mut tmp_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        if let Err(e) = tmp_file
+            .write_all(&payload)
+            .and_then(|()| tmp_file.sync_all())
+        {
+            drop(tmp_file);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        drop(tmp_file);
+        if let Err(e) = std::fs::rename(&tmp_path, &ready_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        sync_parent_dir(Path::new(&ready_path))?;
     }
 
     eprintln!(

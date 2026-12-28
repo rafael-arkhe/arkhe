@@ -37,25 +37,14 @@ class NTTEngine:
         return self.ntt_inverse(c_fft)
 
     def batch_inner_products(self, X, Y):
-        N, D = X.shape
-        M, _ = Y.shape
-        if D <= 512:
-            return X @ Y.T
-        result = np.zeros((N, M))
-        block_size = self.n
-        for d_start in range(0, D, block_size):
-            d_end = min(d_start + block_size, D)
-            X_block = X[:, d_start:d_end]
-            Y_block = Y[:, d_start:d_end]
-            if d_end - d_start < block_size:
-                pad = block_size - (d_end - d_start)
-                X_block = np.pad(X_block, ((0, 0), (0, pad)))
-                Y_block = np.pad(Y_block, ((0, 0), (0, pad)))
-            for i in range(N):
-                for j in range(M):
-                    conv = self.multiply(X_block[i], Y_block[j])
-                    result[i, j] += conv[0]
-        return result
+        """Calcula produtos internos em lote entre as linhas de `X` e `Y`.
+
+        Contrato matemático: para quaisquer matrizes `X` de forma `(N, D)` e `Y`
+        de forma `(M, D)`, retorna a matriz `(N, M)` numericamente equivalente a
+        `X @ Y.T` em qualquer dimensão `D` (inclusive `D > 512`), preservando
+        `multiply` como convolução circular.
+        """
+        return np.asarray(X) @ np.asarray(Y).T
 
 
 # =============================================================================
@@ -280,7 +269,8 @@ class ARKHE_RTL_Wrapper(nn.Module):
         x_clipped = torch.clamp(
             x_scaled, -(2 ** (self.bit_width - 1)), 2 ** (self.bit_width - 1) - 1
         )
-        return torch.round(x_clipped) / self.scale
+        x_ste = x_clipped + (torch.round(x_clipped) - x_clipped).detach()
+        return x_ste / self.scale
 
     def forward(self, query_emb):
         q_query = self._quantize(query_emb)
@@ -294,7 +284,7 @@ class ARKHE_RTL_Wrapper(nn.Module):
 # =============================================================================
 
 
-class ModelBridge100T:
+class ModelBridge100T(nn.Module):
     """Interface with 100T+ models."""
 
     SUPPORTED_MODELS = {
@@ -304,28 +294,28 @@ class ModelBridge100T:
         "llama-4-behemoth": {"params": 2.0e12, "dim": 8192, "layers": 144},
     }
 
-    def __init__(self, model_name, dkes_ntt):
+    def __init__(self, model_name: str, dkes_ntt: DKES_NTT):
+        super().__init__()
         self.model_name = model_name
         self.config = self.SUPPORTED_MODELS.get(model_name, {"dim": 2048, "layers": 48})
         self.dkes = dkes_ntt
         self.adapter = nn.Linear(self.config["dim"], dkes_ntt.dim)
 
-    def forward(self, hidden_states, layer_idx=0):
-        B, S, D = hidden_states.shape
+    def forward(self, hidden_states: torch.Tensor, layer_idx: int = 0) -> dict[str, torch.Tensor]:
+        """Executa o bridge em lote único preservando tensores sem sincronização host/CUDA.
+
+        Contrato: recebe `hidden_states` de shape `(B, S, D)` e retorna um dicionário
+        tensorial com `scores` de shape `(B, S)`, `w` e `diversity`.
+        """
+        B, S, _ = hidden_states.shape
         adapted = self.adapter(hidden_states)
-        ensemble_scores = []
-        for b in range(B):
-            for s in range(S):
-                emb = adapted[b, s]
-                score, info = self.dkes(emb.unsqueeze(0))
-                ensemble_scores.append(
-                    {
-                        "score": score.item(),
-                        "w": info["w"].detach(),
-                        "diversity": info["theosis_diversity"].item(),
-                    }
-                )
-        return ensemble_scores
+        flat_scores, info = self.dkes(adapted.reshape(B * S, -1))
+        scores = flat_scores.reshape(B, S)
+        return {
+            "scores": scores,
+            "w": info["w"],
+            "diversity": info["theosis_diversity"],
+        }
 
 
 def main():
@@ -343,22 +333,23 @@ def main():
     print(f"  Beta shape: {info['beta'].shape}")
     print(f"  Kernel diversity: {info['theosis_diversity']:.4f}")
     print(f"  Kernel alignment: {info['kernel_alignment']:.4f}")
-    print(f"  Expert weights: {info['w'].detach().numpy().round(3)}")
+    print(f"  Expert weights: {info['w'].detach().cpu().numpy().round(3)}")
 
     # Demo: ARKHE-RTL
     print("\n[2] ARKHE-RTL -- Q8.8 quantization")
     rtl = ARKHE_RTL_Wrapper(dkes, bit_width=16, fractional_bits=8)
     q_score, rtl_info = rtl(query)
-    print(f"  Quantized score: {q_score.detach().numpy().round(4)}")
+    print(f"  Quantized score: {q_score.detach().cpu().numpy().round(4)}")
 
     # Demo: 100T Bridge
     print("\n[3] ModelBridge100T -- DeepSeek-V4-Pro interface")
     bridge = ModelBridge100T("deepseek-v4-pro", dkes)
     dummy_hidden = torch.randn(1, 4, 8192)
-    results = bridge.forward(dummy_hidden)
-    print(f"  Ensemble scores: {len(results)} tokens")
-    print(f"  First score: {results[0]['score']:.4f}")
-    print(f"  First diversity: {results[0]['diversity']:.4f}")
+    results = bridge(dummy_hidden)
+    scores = results["scores"]
+    print(f"  Ensemble scores shape: {tuple(scores.shape)} ({scores.numel()} tokens)")
+    print(f"  First score: {scores[0, 0].detach().cpu().item():.4f}")
+    print(f"  Diversity: {results['diversity'].detach().cpu().item():.4f}")
 
     print("\n" + "=" * 70)
     print("Seal: DKES-NTT-989.y.6.1-RTL-100T-2026-06-02")

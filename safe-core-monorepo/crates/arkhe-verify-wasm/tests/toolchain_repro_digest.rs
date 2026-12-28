@@ -249,3 +249,63 @@ fn wasm_verifier_validates_lean_toolchain_digest() {
         "[]"
     ));
 }
+
+#[test]
+fn wasm_verifier_rejects_unknown_fields_in_formal_toolchain_and_receipt() {
+    let expected = FormalToolchainManifest::from_artifacts(REAL_LEAN_TOOLCHAIN, REAL_LAKE_MANIFEST)
+        .expect("manifesto formal derivado dos artefatos reais");
+    let message = b"arkhe-formal-proof-receipt/v1:INV-ARKHE-01";
+    let (valid_receipt, _trust_root, trust_root_json) =
+        build_signed_receipt(2026, message, expected.clone());
+
+    let expected_json = serde_json::to_string(&expected).expect("serializa manifesto");
+    let receipt_json = serde_json::to_string(&valid_receipt).expect("serializa recibo");
+
+    // 1. Campo desconhecido em `FormalToolchainManifest`.
+    let mut manifest_val = serde_json::to_value(&expected).expect("manifesto como Value");
+    manifest_val["unexpected_field"] = serde_json::json!(true);
+    let manifest_with_extra = manifest_val.to_string();
+    assert!(serde_json::from_str::<FormalToolchainManifest>(&manifest_with_extra).is_err());
+
+    // 2. Campo desconhecido no nível raiz de `FormalToolchainReceipt`.
+    let mut receipt_val = serde_json::to_value(&valid_receipt).expect("recibo como Value");
+    receipt_val["unexpected_field"] = serde_json::json!(true);
+    let receipt_with_extra = receipt_val.to_string();
+    assert!(serde_json::from_str::<FormalToolchainReceipt>(&receipt_with_extra).is_err());
+
+    // 3. Campo desconhecido no `formal_toolchain` aninhado dentro de `FormalToolchainReceipt`.
+    let mut nested_val = serde_json::to_value(&valid_receipt).expect("recibo como Value");
+    nested_val["formal_toolchain"]["unexpected_field"] = serde_json::json!(true);
+    let nested_with_extra = nested_val.to_string();
+    assert!(serde_json::from_str::<FormalToolchainReceipt>(&nested_with_extra).is_err());
+
+    #[cfg(feature = "extended-wasm-api")]
+    {
+        assert_eq!(formal_toolchain_canonical_digest(&manifest_with_extra), "");
+        assert!(!verify_formal_toolchain_manifest(
+            &manifest_with_extra,
+            &expected_json
+        ));
+        assert!(!verify_formal_toolchain_manifest(
+            &expected_json,
+            &manifest_with_extra
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &receipt_json,
+            &manifest_with_extra,
+            &trust_root_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &receipt_with_extra,
+            &expected_json,
+            &trust_root_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
+            &nested_with_extra,
+            &expected_json,
+            &trust_root_json
+        ));
+    }
+    #[cfg(not(feature = "extended-wasm-api"))]
+    let _ = (&expected_json, &receipt_json, &trust_root_json);
+}

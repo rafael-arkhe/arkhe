@@ -584,14 +584,17 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
- "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -736,7 +739,7 @@ dependencies = [
 name = "arkhe-evidence-verify"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "arkhe-tee",
  "blake3",
@@ -807,8 +810,9 @@ dependencies = [
 name = "arkhe-field-stability"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
  "chrono",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha3",
@@ -984,7 +988,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=230d672c33345c74e6629334532247ffc350f3b6#230d672c33345c74e6629334532247ffc350f3b6"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 
 [[package]]
 name = "arkhe-lean-bridge"
@@ -1058,16 +1062,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "arkhe-mmr"
-version = "0.3.0"
-source = "git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc#19278761d4f84f319fc48601d936894675e31edc"
-dependencies = [
- "blake3",
- "hex",
- "serde",
 ]
 
 [[package]]
@@ -1286,11 +1280,13 @@ name = "arkhe-recurrency-temporal"
 version = "0.1.0"
 dependencies = [
  "arkhe-recurrency",
+ "arkhe-safe-core",
  "async-trait",
  "axum 0.7.9",
  "nalgebra 0.32.6",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "serde",
+ "serde_json",
  "subtle",
  "thiserror 1.0.69",
  "tokio",
@@ -1352,7 +1348,7 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
  "arkhe-core",
  "arkhe-telemetry",
@@ -1442,7 +1438,7 @@ name = "arkhe-safe-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "arkhe-verify-primitives",
  "base64 0.22.1",
@@ -1581,7 +1577,7 @@ dependencies = [
 [[package]]
 name = "arkhe-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1701,7 +1697,7 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.2.0"
 dependencies = [
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek",
@@ -7152,22 +7148,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hyper-tls"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70206fc6890eaca9fde8a0bf71caa2ddfc9fe045ac9e5c70df101a7dbde866e0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper 1.13.1",
- "hyper-util",
- "native-tls",
- "tokio",
- "tokio-native-tls",
- "tower-service",
-]
-
-[[package]]
 name = "hyper-util"
 version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11951,7 +11931,7 @@ dependencies = [
  "http 0.2.12",
  "http-body 0.4.6",
  "hyper 0.14.32",
- "hyper-tls 0.5.0",
+ "hyper-tls",
  "ipnet",
  "js-sys",
  "log",
@@ -11994,13 +11974,11 @@ dependencies = [
  "http-body-util",
  "hyper 1.13.1",
  "hyper-rustls",
- "hyper-tls 0.6.0",
  "hyper-util",
  "js-sys",
  "log",
  "mime",
  "mime_guess",
- "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -12011,7 +11989,6 @@ dependencies = [
  "serde_urlencoded",
  "sync_wrapper 1.0.3",
  "tokio",
- "tokio-native-tls",
  "tokio-rustls 0.26.6",
  "tokio-util",
  "tower 0.5.3",

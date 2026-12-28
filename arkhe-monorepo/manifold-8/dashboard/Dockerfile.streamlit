@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
@@ -7,7 +7,13 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY dashboard /app
 
+RUN groupadd --system --gid 10001 arkhe \
+    && useradd --system --uid 10001 --gid arkhe --create-home --shell /usr/sbin/nologin arkhe \
+    && chown -R arkhe:arkhe /app
+
 EXPOSE 8501
+
+USER 10001:10001
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8501') or exit(1)"

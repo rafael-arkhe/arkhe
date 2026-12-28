@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 use std::collections::BTreeSet;
 
+/// Reputação mínima exigida do emissor de um certificado (alinhada a `ReputationScore::is_trusted()`).
+pub const MIN_CERTIFIER_REPUTATION: f64 = 70.0;
+
 /// Status de verificação de um certificado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerificationStatus {
     Verified,
     Tampered,
     Expired,
+    InsufficientReputation,
 }
 
 /// Certificado de um TOON.
@@ -67,12 +71,22 @@ impl Certifier {
         cert
     }
 
-    /// Verifica integridade, reputação emitente e validade temporal.
+    /// Verifica integridade, reputação emitente e validade temporal (fail-closed).
     pub fn verify(&self, cert: &Certificate, now_ms: u64) -> VerificationStatus {
+        if !cert.signer_reputation.is_finite() {
+            return VerificationStatus::Tampered;
+        }
         if cert.seal != Self::compute_seal(cert) {
             return VerificationStatus::Tampered;
         }
-        if now_ms > cert.issued_at_ms + cert.ttl_ms {
+        if cert.signer_reputation < MIN_CERTIFIER_REPUTATION {
+            return VerificationStatus::InsufficientReputation;
+        }
+        let expires_at = cert.issued_at_ms.saturating_add(cert.ttl_ms);
+        if cert.issued_at_ms.checked_add(cert.ttl_ms).is_none()
+            || now_ms < cert.issued_at_ms
+            || now_ms > expires_at
+        {
             return VerificationStatus::Expired;
         }
         VerificationStatus::Verified
@@ -149,5 +163,36 @@ mod tests {
         let a = Certifier::issue("k".into(), 50.0, invs(), 123, 456);
         let b = Certifier::issue("k".into(), 50.0, invs(), 123, 456);
         assert_eq!(a.seal, b.seal);
+    }
+
+    #[test]
+    fn ttl_overflow_is_rejected_without_panic() {
+        let c = Certifier::issue("abc123".into(), 95.0, invs(), u64::MAX, 10);
+        assert_eq!(
+            Certifier.verify(&c, 1_700_000_000_100),
+            VerificationStatus::Expired
+        );
+        assert_eq!(Certifier.verify(&c, u64::MAX), VerificationStatus::Expired);
+    }
+
+    #[test]
+    fn insufficient_and_non_finite_signer_reputation_rejected() {
+        let low = Certifier::issue("abc123".into(), 10.0, invs(), 1_700_000_000_000, 86_400_000);
+        assert_eq!(
+            Certifier.verify(&low, 1_700_000_000_100),
+            VerificationStatus::InsufficientReputation
+        );
+
+        let nan_rep = Certifier::issue(
+            "abc123".into(),
+            f64::NAN,
+            invs(),
+            1_700_000_000_000,
+            86_400_000,
+        );
+        assert_eq!(
+            Certifier.verify(&nan_rep, 1_700_000_000_100),
+            VerificationStatus::Tampered
+        );
     }
 }

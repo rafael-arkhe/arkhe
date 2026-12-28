@@ -10,6 +10,7 @@ sys.path.insert(0, "substrates/962-universal-mind")
 sys.path.insert(0, "substrates/965-hamiltonian-cathedral")
 import hamiltonian_cathedral
 import numpy as np
+import symplectic_verlet
 from hamiltonian_cathedral import HamiltonianCathedral
 from noetic_resonance import NoeticResonanceField
 from polynomial_arkhe import build_canonical_polynomial
@@ -72,9 +73,20 @@ def test_cathedral_breath(hc):
 
 
 def test_theosis_conservation(hc):
+    assert (
+        getattr(hamiltonian_cathedral, "stormer_verlet_step", None)
+        is symplectic_verlet.stormer_verlet_step
+    )
+
     t, q, p = hc.integrate(1.0, 0.5, (0, 20), 1000)
     err = hc.theosis_conservation(q, p)
     assert 0.0 <= err < 1e-3
+
+    # Conservação com massa arbitrária M != 1.0 usando o mesmo passo canônico
+    hc_heavy = HamiltonianCathedral(hc.umf, potential_type="double_well", mass=2.5)
+    _, q_h, p_h = hc_heavy.integrate(1.0, 0.5, (0, 20), 1000)
+    err_h = hc_heavy.theosis_conservation(q_h, p_h)
+    assert 0.0 <= err_h < 1e-3
 
     decay = np.linspace(1.0, 0.0, len(q))
     dissipative_err = hc.theosis_conservation(q * decay, p * decay)

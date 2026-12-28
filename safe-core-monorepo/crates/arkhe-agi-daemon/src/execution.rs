@@ -10,7 +10,7 @@ use std::time::Duration;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{ModelExecutionOrigin, Tool, ToolRegistry, VerifiedTeeReceipt};
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder_with_timeout, is_loopback_host, validate_egress_host_with_loopback,
 };
 use arkhe_core::SafetyVerdict;
 use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, TeePlatform, VerifiedReceipt};
@@ -215,13 +215,8 @@ impl HttpArkheChainAdapter {
         let raw_endpoint = endpoint.into();
         let (validated_url, allow_loopback) = validate_chain_endpoint(&raw_endpoint)?;
 
-        let client = reqwest::Client::builder()
+        let client = hardened_http_client_builder_with_timeout(timeout, allow_loopback)
             .connect_timeout(timeout.min(DEFAULT_CHAIN_CONNECT_TIMEOUT))
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-                allow_loopback,
-            )))
             .build()
             .map_err(|e| {
                 DaemonError::Execution(format!(
@@ -1244,5 +1239,121 @@ mod tests {
         assert_eq!(outcome.output, valid_body);
         assert_eq!(outcome.tool_name, "echo");
         let _ = h5.await;
+    }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"status":"proxied"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let adapter = HttpArkheChainAdapter::try_new(
+            "http://127.0.0.1:1/dispatch",
+            Duration::from_secs(2),
+            1024,
+        )
+        .expect("endpoint loopback válido");
+        let err = adapter
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect_err(
+                "HttpArkheChainAdapter deve ignorar HTTP_PROXY e falhar em conexão recusada",
+            );
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            matches!(err, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution, obtido: {err:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "HttpArkheChainAdapter não deve contatar o HTTP_PROXY de ambiente"
+        );
     }
 }

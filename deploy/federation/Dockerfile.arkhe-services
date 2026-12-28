@@ -1,23 +1,34 @@
-FROM rust:1.86-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /src/safe-core-monorepo
-COPY safe-core-monorepo/ .
+WORKDIR /src/arkhe
+COPY . .
 
-RUN cargo build --release -p arkhe-federation-services --features local-dev-simulator \
-    --bin arkhe-cognition-server \
-    --bin arkhe-lean-verifier-server \
-    --bin arkhe-evidence-anchor-server
+ARG ARKHE_CARGO_FEATURES=""
+
+RUN set -eu; \
+    if [ -n "${ARKHE_CARGO_FEATURES}" ]; then \
+        cargo build --release --locked -p arkhe-federation-services \
+            --features "${ARKHE_CARGO_FEATURES}" \
+            --bin arkhe-cognition-server \
+            --bin arkhe-lean-verifier-server \
+            --bin arkhe-evidence-anchor-server; \
+    else \
+        cargo build --release --locked -p arkhe-federation-services \
+            --bin arkhe-cognition-server \
+            --bin arkhe-lean-verifier-server \
+            --bin arkhe-evidence-anchor-server; \
+    fi
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /src/safe-core-monorepo/target/release/arkhe-cognition-server /usr/local/bin/
-COPY --from=builder /src/safe-core-monorepo/target/release/arkhe-lean-verifier-server /usr/local/bin/
-COPY --from=builder /src/safe-core-monorepo/target/release/arkhe-evidence-anchor-server /usr/local/bin/
+COPY --from=builder /src/arkhe/target/release/arkhe-cognition-server /usr/local/bin/
+COPY --from=builder /src/arkhe/target/release/arkhe-lean-verifier-server /usr/local/bin/
+COPY --from=builder /src/arkhe/target/release/arkhe-evidence-anchor-server /usr/local/bin/
 
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/arkhe-cognition-server"]

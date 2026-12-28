@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
+import re
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = ROOT / "tools" / "scripts"
@@ -18,6 +22,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import generate_ptbr_glossary_doc as gen  # noqa: E402
 import ptbr_guard  # noqa: E402
+from strict_json_f01 import StrictJsonError  # noqa: E402
 
 GLOSSARY_PATH = ROOT / "governance" / "ptbr-glossary.v1.json"
 SCHEMA_PATH = ROOT / "governance" / "ptbr-glossary.schema.json"
@@ -1729,6 +1734,658 @@ class TestPtBrGuard(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc_disabled, 0, msg=out_disabled)
+
+    def test_default_ignored_dirs_skips_local_tool_caches_like_pytest_cache(self) -> None:
+        english_cache_readme = (
+            "# pytest cache directory #\n\n"
+            "This directory contains data from the pytest cache plugin, "
+            "which provides the --lf and --ff options for running tests "
+            "and caching build and workflow results across runs.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cache_dir_name in (
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+                ".tox",
+                ".lake",
+            ):
+                cache_dir = repo / cache_dir_name
+                cache_dir.mkdir(parents=True)
+                (cache_dir / "README.md").write_text(english_cache_readme, encoding="utf-8")
+
+            report_path = repo / "report.json"
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+            self.assertNotIn(".pytest_cache/README.md", out_ok)
+            self.assertNotIn("[docs-language]", out_ok)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            docs_findings = [
+                reg for reg in report["regressions"] if reg.get("rule") == "docs-language"
+            ]
+            self.assertEqual(docs_findings, [])
+            self.assertEqual(report["metrics"]["docs"]["totalDocs"], 0)
+
+            # Anti-vacuidade: o mesmo documento em inglês fora de diretórios ignorados deve falhar
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+            (docs_dir / "en_leak.md").write_text(english_cache_readme, encoding="utf-8")
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_fail, 1, msg=out_fail)
+            self.assertIn("::error file=docs/en_leak.md,line=1::[docs-language]", out_fail)
+
+    def test_load_guard_config_and_cli_reject_strict_json_f01_violations(self) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+        malicious_payloads = (
+            (
+                "duplicate_key",
+                '{"schemaVersion": "1.0.0", "docsLanguageIgnoreGlobs": [], '
+                '"docsLanguageIgnoreGlobs": ["docs/**"]}\n',
+                "duplicada",
+            ),
+            (
+                "nfc_collision",
+                '{"schemaVersion": "1.0.0", "caf\\u00e9": [], "cafe\\u0301": []}\n',
+                "NFC",
+            ),
+            (
+                "nan_constant",
+                '{"schemaVersion": "1.0.0", "includeTestsInLexicon": NaN}\n',
+                "constante JSON",
+            ),
+            (
+                "infinity_constant",
+                '{"schemaVersion": "1.0.0", "includeTestsInLexicon": Infinity}\n',
+                "constante JSON",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+
+            for case_name, raw_json, expected_token in malicious_payloads:
+                with self.subTest(case=case_name):
+                    cfg_path.write_text(raw_json, encoding="utf-8")
+                    cfg, errors = ptbr_guard.load_guard_config(cfg_path, config_schema)
+                    self.assertIsNone(cfg)
+                    self.assertTrue(
+                        any(expected_token in err for err in errors),
+                        msg=f"Esperado '{expected_token}' em {errors}",
+                    )
+                    rc, out = self._run_guard(
+                        [
+                            "--repo-root",
+                            str(repo),
+                            "--glossary",
+                            str(GLOSSARY_PATH),
+                            "--config",
+                            str(cfg_path),
+                        ]
+                    )
+                    self.assertEqual(rc, 1, msg=out)
+                    self.assertIn("::error file=", out)
+                    self.assertIn(expected_token, out)
+
+    def test_baseline_and_glossary_reject_strict_json_f01_violations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            baseline = repo / ".github" / "ptbr-baseline.json"
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text(
+                '{"schemaVersion": "1.0.0", "glossaryVersion": "1.0.0", '
+                '"entries": [], "entries": ["html-lang:fake.html"]}\n',
+                encoding="utf-8",
+            )
+            rc_base, out_base = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc_base, 1, msg=out_base)
+            self.assertIn("::error file=", out_base)
+            self.assertIn("duplicada", out_base)
+
+            bad_glossary = repo / "bad-glossary.json"
+            bad_glossary.write_text(
+                '{"schemaVersion": "1.0.0", "version": "1.0.0", "locale": "pt-BR", "probe": NaN}\n',
+                encoding="utf-8",
+            )
+            rc_glos, out_glos = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(bad_glossary),
+                ]
+            )
+            self.assertEqual(rc_glos, 1, msg=out_glos)
+            self.assertIn("::error file=", out_glos)
+            self.assertIn("constante JSON", out_glos)
+
+    def test_strict_json_f01_rejects_duplicate_keys_in_config_baseline_and_i18n(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            # 1. load_guard_config: duplicate key and NFC collision must fail closed
+            cfg_dup = repo / "ptbr-guard-dup.json"
+            cfg_dup.write_text(
+                '{"schemaVersion": "1.0.0", "schemaVersion": "1.0.0"}\n',
+                encoding="utf-8",
+            )
+            cfg_obj, cfg_errors = ptbr_guard.load_guard_config(cfg_dup)
+            self.assertIsNone(cfg_obj)
+            self.assertTrue(
+                any("duplicada" in err for err in cfg_errors),
+                msg=f"Esperado erro de chave duplicada em load_guard_config: {cfg_errors}",
+            )
+
+            cfg_nfc = repo / "ptbr-guard-nfc.json"
+            cfg_nfc.write_text(
+                '{"schemaVersion": "1.0.0", "caf\\u00e9": 1, "cafe\\u0301": 2}\n',
+                encoding="utf-8",
+            )
+            cfg_nfc_obj, cfg_nfc_errors = ptbr_guard.load_guard_config(cfg_nfc)
+            self.assertIsNone(cfg_nfc_obj)
+            self.assertTrue(
+                any("NFC" in err for err in cfg_nfc_errors),
+                msg=f"Esperado erro de colisão NFC em load_guard_config: {cfg_nfc_errors}",
+            )
+
+            # 2. load_baseline: duplicate key and NFC collision must raise StrictJsonError
+            base_dup = repo / "baseline-dup.json"
+            base_dup.write_text(
+                '{"schemaVersion": "1.0.0", "entries": [], "entries": ["a"]}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(StrictJsonError):
+                ptbr_guard.load_baseline(base_dup)
+
+            base_nfc = repo / "baseline-nfc.json"
+            base_nfc.write_text(
+                '{"schemaVersion": "1.0.0", "entries": [], "caf\\u00e9": 1, "cafe\\u0301": 2}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(StrictJsonError):
+                ptbr_guard.load_baseline(base_nfc)
+
+            # 3. check_i18n_catalogs: duplicate key and NFC collision must emit error findings
+            dup_locales = repo / "pkg_dup" / "locales"
+            dup_locales.mkdir(parents=True)
+            en_dup = dup_locales / "en.json"
+            pt_dup = dup_locales / "pt-br.json"
+            en_dup.write_text('{"hello": "Hello"}\n', encoding="utf-8")
+            pt_dup.write_text('{"hello": "Olá", "hello": "Oi"}\n', encoding="utf-8")
+
+            nfc_locales = repo / "pkg_nfc" / "locales"
+            nfc_locales.mkdir(parents=True)
+            en_nfc = nfc_locales / "en.json"
+            pt_nfc = nfc_locales / "pt-br.json"
+            en_nfc.write_text('{"hello": "Hello"}\n', encoding="utf-8")
+            pt_nfc.write_text(
+                '{"hello": "Olá", "caf\\u00e9": "a", "cafe\\u0301": "b"}\n',
+                encoding="utf-8",
+            )
+
+            en_bad_locales = repo / "pkg_en_dup" / "locales"
+            en_bad_locales.mkdir(parents=True)
+            en_bad = en_bad_locales / "en.json"
+            pt_ok = en_bad_locales / "pt-br.json"
+            en_bad.write_text('{"hello": "Hello", "hello": "Hi"}\n', encoding="utf-8")
+            pt_ok.write_text('{"hello": "Olá"}\n', encoding="utf-8")
+
+            findings, _ = ptbr_guard.check_i18n_catalogs(
+                [en_dup, pt_dup, en_nfc, pt_nfc, en_bad, pt_ok],
+                repo,
+            )
+            invalid_files = {f.file for f in findings if f.rule == "i18n-invalid-json"}
+            self.assertIn("pkg_dup/locales/pt-br.json", invalid_files)
+            self.assertIn("pkg_nfc/locales/pt-br.json", invalid_files)
+            self.assertIn("pkg_en_dup/locales/en.json", invalid_files)
+
+    def test_ptbr_guard_ast_enforces_strict_json_f01_without_direct_json_loads_or_dumps(
+        self,
+    ) -> None:
+        source = (SCRIPTS_DIR / "ptbr_guard.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="tools/scripts/ptbr_guard.py")
+        violations: list[str] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "json"
+                and func.attr in {"load", "loads", "dump", "dumps"}
+            ):
+                violations.append(f"ptbr_guard.py:{node.lineno}: json.{func.attr}()")
+        self.assertEqual(
+            violations,
+            [],
+            msg="ptbr_guard.py deve usar strict_json_f01 em vez de json.load(s)/dump(s):\n"
+            + "\n".join(violations),
+        )
+
+    def test_verbal_periphrases_exact_equivalence_across_all_39_prefixes_and_rejections(
+        self,
+    ) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        periphrases = ("a aguardar", "a auditar", "a carregar", "a consultar")
+        self.assertEqual(len(ptbr_guard.PT_BR_VERBAL_LOCUTION_PREFIXES), 39)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+
+            # 1. Todos os 39 prefixos em todas as 4 perífrases (incluindo variações de caixa,
+            # pontuação imediatamente antes do prefixo e quebra de linha) devem ser aceitos.
+            accepted_lines = ["# Locuções Verbais pt-BR Legítimas\n"]
+            for idx, prefix in enumerate(ptbr_guard.PT_BR_VERBAL_LOCUTION_PREFIXES):
+                for term in periphrases:
+                    styled_prefix = prefix.upper() if idx % 3 == 0 else prefix.capitalize()
+                    styled_term = term.upper() if idx % 5 == 0 else term
+                    accepted_lines.append(f"- O serviço {styled_prefix} {styled_term} o estado.")
+                    accepted_lines.append(f"- ({prefix}\n{term}) em quebra de linha.")
+            accepted_doc = docs_dir / "locucoes_validas.md"
+            accepted_doc.write_text("\n".join(accepted_lines) + "\n", encoding="utf-8")
+
+            findings_ok, _ = ptbr_guard.check_pt_pt_lexicon([accepted_doc], repo, glossary)
+            self.assertEqual(findings_ok, [])
+
+            # 2. Sem prefixo válido (início de linha, estar/estava/fica/anda, palavra composta
+            # terminando em prefixo "ultrapassa", dois espaços "passa  a auditar", ou segunda
+            # ocorrência inválida após ocorrência válida na mesma linha) devem ser rejeitados.
+            rejected_cases = [
+                ("inicio_aguardar.md", "A aguardar resposta do servidor.\n", "a aguardar", 1),
+                ("esta_auditar.md", "O painel está a auditar os registros.\n", "a auditar", 1),
+                ("estava_carregar.md", "O módulo estava a carregar o índice.\n", "a carregar", 1),
+                ("anda_consultar.md", "O cliente anda a consultar a API.\n", "a consultar", 1),
+                ("fica_aguardar.md", "O cliente fica a aguardar confirmação.\n", "a aguardar", 1),
+                (
+                    "ultrapassa_auditar.md",
+                    "O limite ultrapassa a auditar registros fora do escopo.\n",
+                    "a auditar",
+                    1,
+                ),
+                (
+                    "dois_espacos.md",
+                    "O validador passa  a auditar com espaço duplicado.\n",
+                    "a auditar",
+                    1,
+                ),
+                (
+                    "valida_depois_invalida.md",
+                    "Linha 1 limpa.\n"
+                    "O serviço passa a carregar corretamente, mas o painel está a carregar.\n",
+                    "a carregar",
+                    2,
+                ),
+            ]
+            for filename, content, expected_term, expected_line in rejected_cases:
+                with self.subTest(case=filename):
+                    fpath = docs_dir / filename
+                    fpath.write_text(content, encoding="utf-8")
+                    findings, _ = ptbr_guard.check_pt_pt_lexicon([fpath], repo, glossary)
+                    pt_terms = [f for f in findings if f.rule == "pt-pt-term"]
+                    self.assertEqual(len(pt_terms), 1, msg=f"Esperado 1 finding em {filename}")
+                    self.assertEqual(pt_terms[0].line, expected_line)
+                    self.assertEqual(
+                        pt_terms[0].fingerprint,
+                        f"pt-pt-term:docs/{filename}:{expected_term}",
+                    )
+
+            # 3. Equivalência exata de mascaramento (masked_equal=True) preservando caixa original.
+            sample_text = (
+                "Verifique SHA-256, wasm, Arkhe Protocol Engine e Fail-Closed no ficheiro.\n"
+                "Mantém sha-256x intacto e mascara MMR e zero-copy.\n"
+            )
+            preserved = glossary["preservedTechnicalTerms"]
+            ordered = sorted(preserved, key=len, reverse=True)
+            ref_pattern = re.compile(
+                "|".join(rf"(?<!\w){re.escape(term)}(?!\w)" for term in ordered),
+                re.IGNORECASE,
+            )
+            expected_masked = ref_pattern.sub(" ", sample_text)
+            actual_masked = ptbr_guard._mask_preserved_terms(sample_text, preserved)
+            self.assertEqual(actual_masked, expected_masked)
+
+    def test_mask_preserved_terms_does_not_recompile_regex_per_file(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        preserved = glossary["preservedTechnicalTerms"]
+        sample_docs = [
+            f"Documento {i} usando SHA-256, WASM, MMR e Arkhe Protocol Engine." for i in range(12)
+        ]
+
+        # Aquecimento inicial do cache (se houver) + contagem de re.compile nas chamadas seguintes.
+        _ = ptbr_guard._mask_preserved_terms(sample_docs[0], preserved)
+        with mock.patch.object(ptbr_guard.re, "compile", wraps=re.compile) as compile_spy:
+            for doc in sample_docs[1:]:
+                masked = ptbr_guard._mask_preserved_terms(doc, preserved)
+                self.assertNotIn("SHA-256", masked)
+                self.assertNotIn("WASM", masked)
+            self.assertEqual(
+                compile_spy.call_count,
+                0,
+                msg=(
+                    "_mask_preserved_terms não deve recompilar regex por arquivo; "
+                    f"re.compile foi chamado {compile_spy.call_count} vez(es)."
+                ),
+            )
+
+    def test_lexicon_scan_500kb_synthetic_document_within_time_budget(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        paragraph = (
+            "O motor de verificação determinística Arkhe Protocol Engine valida provas "
+            "SHA-256, Ed25519 e MMR em módulos WASM com garantia Fail-Closed. "
+            "O serviço passa a auditar partições, começa a carregar snapshots, "
+            "continua a aguardar confirmações e volta a consultar o índice canônico.\n"
+        )
+        repetitions = (500 * 1024) // len(paragraph.encode("utf-8")) + 1
+        synthetic_body = (
+            "# Relatório Sintético de Desempenho\n\n"
+            + (paragraph * repetitions)
+            + "\nTermo inválido ao final: ficheiro.\n"
+        )
+        self.assertGreaterEqual(len(synthetic_body.encode("utf-8")), 500 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+            doc_path = docs_dir / "synthetic_500kb.md"
+            doc_path.write_text(synthetic_body, encoding="utf-8")
+
+            # Aquecimento único para não medir inicialização fria de cache no orçamento por documento.
+            ptbr_guard.check_pt_pt_lexicon([doc_path], repo, glossary)
+
+            start = time.perf_counter()
+            findings, metrics = ptbr_guard.check_pt_pt_lexicon([doc_path], repo, glossary)
+            elapsed = time.perf_counter() - start
+
+            self.assertEqual(metrics["scannedFiles"], 1)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(
+                findings[0].fingerprint,
+                "pt-pt-term:docs/synthetic_500kb.md:ficheiro",
+            )
+            self.assertLess(
+                elapsed,
+                0.5,
+                msg=(f"Varredura léxica de ~500 KB levou {elapsed:.3f}s; orçamento máximo é 0.5s."),
+            )
+
+    def test_verbal_periphrasis_equivalence_with_locution_prefixes(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        periphrases = [
+            term
+            for term in glossary["forbiddenPtPtTerms"]
+            if ptbr_guard.PT_PT_VERBAL_PERIPHRASIS_TERM_RE.match(term)
+        ]
+        self.assertGreaterEqual(len(periphrases), 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs = repo / "docs"
+            docs.mkdir(parents=True)
+
+            # 1. Todas as locuções pt-BR legítimas (todos os prefixos + maiúsculas + pontuação + quebra de linha)
+            legit_lines = [
+                f"O serviço {prefix} {term} os dados."
+                for idx, prefix in enumerate(ptbr_guard.PT_BR_VERBAL_LOCUTION_PREFIXES)
+                for term in (periphrases[idx % len(periphrases)],)
+            ]
+            legit_lines.extend(
+                [
+                    "PASSA a carregar o índice canônico.",
+                    "(Começou a auditar) sem erros.",
+                    "O fluxo continua\na consultar o registro.",
+                ]
+            )
+            legit_doc = docs / "locucoes_legitimas.md"
+            legit_doc.write_text(
+                "# Locuções Legítimas\n\n" + "\n".join(legit_lines) + "\n", encoding="utf-8"
+            )
+
+            legit_findings, _ = ptbr_guard.check_pt_pt_lexicon([legit_doc], repo, glossary)
+            self.assertEqual(
+                legit_findings, [], msg=f"Falso positivo em locução pt-BR: {legit_findings}"
+            )
+
+            # 2. Perífrases pt-PT genuínas e fronteiras negativas devem continuar sendo detectadas
+            cases = [
+                ("inicio.md", "a carregar o sistema.\n", "a carregar", 1),
+                ("genuina.md", "O painel está a aguardar resposta.\n", "a aguardar", 1),
+                ("prefixo_parcial.md", "O serviço repassa a auditar o lote.\n", "a auditar", 1),
+                ("underscore.md", "O fluxo _passa a consultar o cache.\n", "a consultar", 1),
+                ("espaco_duplo.md", "O fluxo passa  a carregar o cache.\n", "a carregar", 1),
+                (
+                    "misto_legitimo_e_proibido.md",
+                    "O motor passa a carregar o índice.\nDepois está a carregar o arquivo.\n",
+                    "a carregar",
+                    2,
+                ),
+            ]
+            for filename, content, expected_term, expected_line in cases:
+                with self.subTest(case=filename):
+                    fpath = docs / filename
+                    fpath.write_text(content, encoding="utf-8")
+                    findings, _ = ptbr_guard.check_pt_pt_lexicon([fpath], repo, glossary)
+                    term_findings = [f for f in findings if f.rule == "pt-pt-term"]
+                    self.assertEqual(
+                        len(term_findings), 1, msg=f"Findings inesperados: {term_findings}"
+                    )
+                    self.assertEqual(term_findings[0].line, expected_line)
+                    self.assertEqual(
+                        term_findings[0].fingerprint,
+                        f"pt-pt-term:docs/{filename}:{expected_term.casefold()}",
+                    )
+
+    def test_500kb_document_completes_within_time_budget(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        paragraph = (
+            "Este documento técnico em português do Brasil descreve a verificação determinística "
+            "do sistema, incluindo prova SHA-256, MMR, WASM e execução de governança. "
+            "O serviço passa a consultar o índice e continua a auditar eventos sem falhas.\n"
+        )
+        repeat_count = (500 * 1024) // len(paragraph.encode("utf-8")) + 1
+        body = "# Documento de Desempenho\n\n" + (paragraph * repeat_count)
+        self.assertGreaterEqual(len(body.encode("utf-8")), 500 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs = repo / "docs"
+            docs.mkdir(parents=True)
+            large_doc = docs / "relatorio_desempenho.md"
+            large_doc.write_text(body, encoding="utf-8")
+
+            t0 = time.perf_counter()
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            elapsed = time.perf_counter() - t0
+            self.assertEqual(rc, 0, msg=out)
+            self.assertLess(
+                elapsed,
+                0.5,
+                msg=f"ptbr_guard excedeu o orçamento de 0,5s para documento de 500 KB: {elapsed:.4f}s",
+            )
+
+            # Anti-vacuidade: termo pt-PT no final do documento de 500 KB ainda deve ser detectado
+            large_doc.write_text(body + "\nCarregue o ficheiro final.\n", encoding="utf-8")
+            t1 = time.perf_counter()
+            findings, _ = ptbr_guard.check_pt_pt_lexicon([large_doc], repo, glossary)
+            lex_elapsed = time.perf_counter() - t1
+            self.assertLess(
+                lex_elapsed,
+                0.5,
+                msg=f"check_pt_pt_lexicon excedeu 0,5s em 500 KB: {lex_elapsed:.4f}s",
+            )
+            self.assertTrue(
+                any(
+                    f.fingerprint == "pt-pt-term:docs/relatorio_desempenho.md:ficheiro"
+                    for f in findings
+                ),
+                msg=f"Esperado finding para 'ficheiro' ao final do documento: {findings}",
+            )
+
+    def test_single_pass_file_read_rel_posix_and_no_redundant_regex_compile(self) -> None:
+        ptbr_text = (
+            "# Relatório de Avaliação OOD\n\n"
+            "Este relatório em português do Brasil documenta a verificação determinística "
+            "de provas SHA-256, MMR e WASM para todos os arquivos do projeto. "
+            "O serviço passa a consultar os registros com rótulo τ: DERIVADO.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs = repo / "docs" / "reports"
+            docs.mkdir(parents=True)
+            # Múltiplos relatórios OOD auditados simultaneamente por lexicon, docs_language e epistemic_clarity
+            report_files: list[Path] = []
+            for idx in range(6):
+                p = docs / f"ood_report_{idx}.md"
+                p.write_text(ptbr_text, encoding="utf-8")
+                report_files.append(p)
+
+            i18n_dir = repo / "i18n" / "catalogs"
+            i18n_dir.mkdir(parents=True)
+            pt_catalog = i18n_dir / "pt-BR.json"
+            pt_catalog.write_text(
+                json.dumps({"status": "Operação verificada (τ: CONFIRMADO)"}, ensure_ascii=False)
+                + "\n",
+                encoding="utf-8",
+            )
+            html_file = repo / "index.html"
+            html_file.write_text(
+                '<!doctype html>\n<html lang="pt-BR"><body><p>Painel em português do Brasil.</p></body></html>\n',
+                encoding="utf-8",
+            )
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "docsLanguageIgnoreGlobs": ["docs/en/**"],
+                        "lexiconIgnoreGlobs": ["legacy/ignored/**"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            orig_read = ptbr_guard._read_text_safe
+            orig_rel = ptbr_guard._rel_posix
+
+            read_counts: dict[Path, int] = {}
+            rel_counts: dict[Path, int] = {}
+
+            def counting_read(path: Path) -> str | None:
+                resolved = path.resolve()
+                read_counts[resolved] = read_counts.get(resolved, 0) + 1
+                return orig_read(path)
+
+            def counting_rel(path: Path, repo_root: Path) -> str:
+                resolved = path.resolve()
+                rel_counts[resolved] = rel_counts.get(resolved, 0) + 1
+                return orig_rel(path, repo_root)
+
+            class _CountingRe:
+                def __init__(self) -> None:
+                    self.compile_calls = 0
+
+                def compile(self, *args: object, **kwargs: object) -> re.Pattern[str]:
+                    self.compile_calls += 1
+                    return re.compile(*args, **kwargs)
+
+                def __getattr__(self, name: str) -> object:
+                    return getattr(re, name)
+
+            counting_re_first = _CountingRe()
+            with (
+                mock.patch.object(ptbr_guard, "_read_text_safe", side_effect=counting_read),
+                mock.patch.object(ptbr_guard, "_rel_posix", side_effect=counting_rel),
+                mock.patch.object(ptbr_guard, "re", counting_re_first),
+            ):
+                rc, out = self._run_guard(
+                    [
+                        "--repo-root",
+                        str(repo),
+                        "--glossary",
+                        str(GLOSSARY_PATH),
+                        "--config",
+                        str(cfg_path),
+                    ]
+                )
+
+            self.assertEqual(rc, 0, msg=out)
+            # Cada arquivo inspecionado por múltiplos verificadores deve ser lido no máximo 1 vez
+            for target in [*report_files, pt_catalog, html_file]:
+                resolved = target.resolve()
+                self.assertEqual(
+                    read_counts.get(resolved, 0),
+                    1,
+                    msg=f"Arquivo lido {read_counts.get(resolved, 0)}x em vez de 1x: {target.name}",
+                )
+                self.assertEqual(
+                    rel_counts.get(resolved, 0),
+                    1,
+                    msg=f"_rel_posix chamado {rel_counts.get(resolved, 0)}x em vez de 1x: {target.name}",
+                )
+
+            # Segunda execução com o mesmo glossário/config não deve recompilar regexes cacheadas em ptbr_guard
+            counting_re_second = _CountingRe()
+            with mock.patch.object(ptbr_guard, "re", counting_re_second):
+                rc2, out2 = self._run_guard(
+                    [
+                        "--repo-root",
+                        str(repo),
+                        "--glossary",
+                        str(GLOSSARY_PATH),
+                        "--config",
+                        str(cfg_path),
+                    ]
+                )
+            self.assertEqual(rc2, 0, msg=out2)
+            self.assertEqual(
+                counting_re_second.compile_calls,
+                0,
+                msg=(
+                    "Esperado 0 recompilações de regex em ptbr_guard na segunda execução, "
+                    f"obtido {counting_re_second.compile_calls}"
+                ),
+            )
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ import re
 import sys
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -30,12 +31,22 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from generate_ptbr_glossary_doc import validate_glossary  # noqa: E402
+from strict_json_f01 import (  # noqa: E402
+    StrictJsonError,
+    dumps_strict_json,
+    parse_strict_json,
+)
 
 DEFAULT_IGNORED_DIRS = {
     ".git",
     ".github",
+    ".lake",
+    ".mypy_cache",
     ".next",
     ".ptbr-guard-tools",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
     ".venv",
     "__pycache__",
     "build",
@@ -122,6 +133,11 @@ PT_BR_VERBAL_LOCUTION_PREFIXES: tuple[str, ...] = (
     "tenderão",
     "tender",
 )
+PT_BR_VERBAL_LOCUTION_PREFIXES_CF: frozenset[str] = frozenset(
+    prefix.casefold() for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES
+)
+_MAX_LOCUTION_PREFIX_LEN = max(len(prefix) for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES_CF)
+_TRAILING_WORD_RE = re.compile(r"\w+$")
 MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
 LOCALE_FORMAT_EXTENSIONS = {".ts", ".tsx", ".js", ".mjs", ".html"}
 LOCALE_FORMAT_TEST_DIRS = {"tests", "__tests__", "test", "e2e"}
@@ -291,6 +307,7 @@ def _is_overly_broad_glob(pattern: str) -> bool:
     return False
 
 
+@lru_cache(maxsize=256)
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     cleaned = _normalize_rel_pattern(pattern)
     i = 0
@@ -455,8 +472,8 @@ def load_guard_config(
     if path is None or not path.exists():
         return None, []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = parse_strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
         return None, [f"Falha ao ler manifesto '{path}': {exc}"]
 
     errors = validate_guard_config(raw, schema)
@@ -502,11 +519,23 @@ def _preserve_newlines(match: re.Match[str]) -> str:
 
 
 def _rel_posix(path: Path, repo_root: Path) -> str:
+    p_str = str(path)
+    r_str = str(repo_root)
+    r_len = len(r_str)
+    if p_str.startswith(r_str) and len(p_str) > r_len and p_str[r_len] == os.sep:
+        rel = p_str[r_len + 1 :]
+        return rel if os.sep == "/" else rel.replace(os.sep, "/")
     return path.relative_to(repo_root).as_posix()
 
 
-def _is_ignored(path: Path, repo_root: Path, extra_excludes: list[str]) -> bool:
-    rel = _rel_posix(path, repo_root)
+def _is_ignored(
+    path: Path,
+    repo_root: Path,
+    extra_excludes: list[str],
+    rel: str | None = None,
+) -> bool:
+    if rel is None:
+        rel = _rel_posix(path, repo_root)
     parts = rel.split("/")
     if any(part in DEFAULT_IGNORED_DIRS for part in parts[:-1]):
         return True
@@ -519,7 +548,11 @@ def _is_ignored(path: Path, repo_root: Path, extra_excludes: list[str]) -> bool:
     return False
 
 
-def _walk_files(repo_root: Path, extra_excludes: list[str]) -> list[Path]:
+def _walk_files(
+    repo_root: Path,
+    extra_excludes: list[str],
+    rel_cache: dict[Path, str] | None = None,
+) -> list[Path]:
     result: list[Path] = []
     for root, dirs, files in os.walk(repo_root):
         root_path = Path(root)
@@ -531,7 +564,10 @@ def _walk_files(repo_root: Path, extra_excludes: list[str]) -> list[Path]:
         )
         for fname in sorted(files):
             fpath = root_path / fname
-            if not _is_ignored(fpath, repo_root, extra_excludes):
+            rel = _rel_posix(fpath, repo_root)
+            if not _is_ignored(fpath, repo_root, extra_excludes, rel=rel):
+                if rel_cache is not None:
+                    rel_cache[fpath] = rel
                 result.append(fpath)
     return result
 
@@ -543,15 +579,127 @@ def _read_text_safe(path: Path) -> str | None:
         return None
 
 
-def _mask_preserved_terms(text: str, preserved_terms: list[str]) -> str:
+class _ScanCache:
+    """Cache por execução de caminhos POSIX normalizados, leituras de texto e manifestos selados."""
+
+    def __init__(
+        self,
+        repo_root: Path,
+        rel_paths: dict[Path, str] | None = None,
+    ) -> None:
+        self.repo_root = repo_root
+        self._rel_paths: dict[Path, str] = dict(rel_paths) if rel_paths else {}
+        self._texts: dict[Path, str | None] = {}
+        self._stripped_md: dict[Path, str] = {}
+        self._masked_md: dict[tuple[Path, tuple[str, ...]], str] = {}
+        self._auto_sealed: _LazySealedFiles | None = None
+        self._sealed_manifests: dict[
+            tuple[str, ...], tuple[dict[str, tuple[str, str]], list[Finding]]
+        ] = {}
+
+    def rel_posix(self, path: Path) -> str:
+        rel = self._rel_paths.get(path)
+        if rel is None:
+            rel = _rel_posix(path, self.repo_root)
+            self._rel_paths[path] = rel
+        return rel
+
+    def read_text(self, path: Path) -> str | None:
+        if path not in self._texts:
+            self._texts[path] = _read_text_safe(path)
+        return self._texts[path]
+
+    def stripped_markdown(self, path: Path, raw: str) -> str:
+        cached = self._stripped_md.get(path)
+        if cached is None:
+            cached = _strip_markdown_preserving_lines(raw)
+            self._stripped_md[path] = cached
+        return cached
+
+    def masked_markdown(
+        self,
+        path: Path,
+        raw: str,
+        preserved_terms: tuple[str, ...],
+        compiled_pattern: re.Pattern[str] | None = None,
+    ) -> str:
+        key = (path, preserved_terms)
+        cached = self._masked_md.get(key)
+        if cached is None:
+            cleaned = self.stripped_markdown(path, raw)
+            cached = _mask_preserved_terms(
+                cleaned, preserved_terms, compiled_pattern=compiled_pattern
+            )
+            self._masked_md[key] = cached
+        return cached
+
+    def auto_sealed_files(self, files: list[Path]) -> _LazySealedFiles:
+        if self._auto_sealed is None:
+            self._auto_sealed = _discover_sealed_files(files, self.repo_root, scan_cache=self)
+        return self._auto_sealed
+
+    def sealed_manifests(
+        self,
+        manifest_paths: tuple[str, ...],
+    ) -> tuple[dict[str, tuple[str, str]], list[Finding]]:
+        cached = self._sealed_manifests.get(manifest_paths)
+        if cached is None:
+            cached = _load_sealed_manifests(self.repo_root, manifest_paths, scan_cache=self)
+            self._sealed_manifests[manifest_paths] = cached
+        return cached[0], list(cached[1])
+
+
+@lru_cache(maxsize=64)
+def _compile_preserved_terms_regex(
+    preserved_terms: tuple[str, ...],
+) -> re.Pattern[str] | None:
     if not preserved_terms:
-        return text
+        return None
     ordered = sorted(preserved_terms, key=len, reverse=True)
-    pattern = re.compile(
-        "|".join(rf"(?<!\w){re.escape(term)}(?!\w)" for term in ordered),
-        re.IGNORECASE,
+    alternation = "|".join(re.escape(term.casefold()) for term in ordered)
+    return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)")
+
+
+@lru_cache(maxsize=64)
+def _compile_preserved_terms_regex_icase(
+    preserved_terms: tuple[str, ...],
+) -> re.Pattern[str] | None:
+    if not preserved_terms:
+        return None
+    ordered = sorted(preserved_terms, key=len, reverse=True)
+    alternation = "|".join(re.escape(term) for term in ordered)
+    return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", re.IGNORECASE)
+
+
+def _mask_preserved_terms(
+    text: str,
+    preserved_terms: list[str] | tuple[str, ...],
+    compiled_pattern: re.Pattern[str] | None = None,
+) -> str:
+    if not preserved_terms and compiled_pattern is None:
+        return text
+    terms_key = preserved_terms if isinstance(preserved_terms, tuple) else tuple(preserved_terms)
+    text_cf = text.casefold()
+    if len(text_cf) != len(text):
+        icase_pattern = _compile_preserved_terms_regex_icase(terms_key)
+        return text if icase_pattern is None else icase_pattern.sub(" ", text)
+    pattern = (
+        compiled_pattern
+        if compiled_pattern is not None
+        else _compile_preserved_terms_regex(terms_key)
     )
-    return pattern.sub(" ", text)
+    if pattern is None:
+        return text
+    parts: list[str] = []
+    last_end = 0
+    for match in pattern.finditer(text_cf):
+        parts.append(text[last_end : match.start()])
+        parts.append(" ")
+        last_end = match.end()
+    if not parts:
+        return text
+    parts.append(text[last_end:])
+    return "".join(parts)
 
 
 def _is_template_fragment(rel: str) -> bool:
@@ -562,16 +710,18 @@ def check_html_lang(
     files: list[Path],
     repo_root: Path,
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
+    cache = scan_cache or _ScanCache(repo_root)
     html_files = [f for f in files if f.suffix.lower() == ".html"]
     findings: list[Finding] = []
     compliant = 0
 
     for fpath in html_files:
-        text = _read_text_safe(fpath)
+        text = cache.read_text(fpath)
         if text is None:
             continue
-        rel = _rel_posix(fpath, repo_root)
+        rel = cache.rel_posix(fpath)
         if config is not None and _matches_any_glob(rel, config.html_lang_ignore_globs):
             compliant += 1
             continue
@@ -662,8 +812,8 @@ def _has_valid_pt_br_sibling(fpath: Path, repo_root: Path) -> bool:
             continue
         if suffix == ".json":
             try:
-                data = json.loads(raw)
-            except json.JSONDecodeError:
+                data = parse_strict_json(raw)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             if isinstance(data, dict) and bool(data):
                 return True
@@ -713,16 +863,65 @@ def _file_matches_sha256(path: Path, expected_digest: str) -> bool:
     return actual == expected_digest.lower()
 
 
-def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
-    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256."""
-    sealed: set[str] = set()
-    resolved_root = repo_root.resolve()
+class _LazySealedFiles:
+    """Verifica SHA-256 de entradas em MANIFEST.sha256/T0.json sob demanda no primeiro lookup."""
+
+    def __init__(
+        self,
+        candidates: dict[str, list[tuple[str, str]]],
+        root_prefix: str,
+    ) -> None:
+        self._candidates = candidates
+        self._root_prefix = root_prefix
+        self._verified: dict[str, bool] = {}
+
+    def __contains__(self, rel: object) -> bool:
+        if not isinstance(rel, str):
+            return False
+        cached = self._verified.get(rel)
+        if cached is not None:
+            return cached
+        entries = self._candidates.get(rel)
+        if not entries:
+            return False
+        for raw_target, digest in entries:
+            target_str = os.path.realpath(raw_target)
+            if not target_str.startswith(self._root_prefix) or not os.path.isfile(target_str):
+                continue
+            if _file_matches_sha256(Path(target_str), digest):
+                self._verified[rel] = True
+                return True
+        self._verified[rel] = False
+        return False
+
+
+def _discover_sealed_files(
+    files: list[Path],
+    repo_root: Path,
+    scan_cache: _ScanCache | None = None,
+) -> _LazySealedFiles:
+    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256 sob demanda."""
+    candidates: dict[str, list[tuple[str, str]]] = {}
+    resolved_root_str = os.path.realpath(repo_root)
+    root_prefix = resolved_root_str + os.sep
+    root_prefix_len = len(root_prefix)
+    read_text = scan_cache.read_text if scan_cache is not None else _read_text_safe
+
+    def _register_candidate(parent_str: str, rel_entry: str, digest: str) -> None:
+        joined = os.path.normpath(os.path.join(parent_str, rel_entry))
+        if not joined.startswith(root_prefix):
+            return
+        rel_posix = joined[root_prefix_len:]
+        if os.sep != "/":
+            rel_posix = rel_posix.replace(os.sep, "/")
+        candidates.setdefault(rel_posix, []).append((joined, digest))
 
     for fpath in files:
         if fpath.name == "MANIFEST.sha256":
-            text = _read_text_safe(fpath)
+            text = read_text(fpath)
             if text is None:
                 continue
+            parent_str = str(fpath.parent)
             for raw_line in text.splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#"):
@@ -731,24 +930,21 @@ def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
                 if not match:
                     continue
                 digest, rel_entry = match.group(1), match.group(2).strip()
-                target = (fpath.parent / rel_entry).resolve()
-                if not target.is_file() or not target.is_relative_to(resolved_root):
-                    continue
-                if _file_matches_sha256(target, digest):
-                    sealed.add(target.relative_to(resolved_root).as_posix())
+                _register_candidate(parent_str, rel_entry, digest)
         elif fpath.name == "T0.json":
-            text = _read_text_safe(fpath)
+            text = read_text(fpath)
             if text is None:
                 continue
             try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
+                data = parse_strict_json(text)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             if not isinstance(data, dict):
                 continue
             artifacts = data.get("artifacts")
             if not isinstance(artifacts, list):
                 continue
+            parent_str = str(fpath.parent)
             for artifact in artifacts:
                 if not isinstance(artifact, dict):
                     continue
@@ -761,13 +957,9 @@ def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
                     or not SHA256_HEX_RE.match(digest.strip())
                 ):
                     continue
-                target = (fpath.parent / rel_entry.strip()).resolve()
-                if not target.is_file() or not target.is_relative_to(resolved_root):
-                    continue
-                if _file_matches_sha256(target, digest.strip()):
-                    sealed.add(target.relative_to(resolved_root).as_posix())
+                _register_candidate(parent_str, rel_entry.strip(), digest.strip())
 
-    return sealed
+    return _LazySealedFiles(candidates, root_prefix)
 
 
 def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
@@ -779,8 +971,8 @@ def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
     if text is None:
         return set()
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
+        data = parse_strict_json(text)
+    except (json.JSONDecodeError, StrictJsonError):
         return set()
     if not isinstance(data, dict):
         return set()
@@ -814,6 +1006,17 @@ def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
     return mirrors
 
 
+def _is_preceded_by_pt_br_locution_prefix(text_cf: str, start: int) -> bool:
+    """Verifica em O(1) se o termo em `start` é precedido por `<prefixo_pt_br><espaço>`."""
+    if start < 2 or not text_cf[start - 1].isspace():
+        return False
+    end = start - 1
+    window_start = max(0, end - (_MAX_LOCUTION_PREFIX_LEN + 1))
+    match = _TRAILING_WORD_RE.search(text_cf, window_start, end)
+    return match is not None and match.group(0) in PT_BR_VERBAL_LOCUTION_PREFIXES_CF
+
+
+@lru_cache(maxsize=256)
 def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
     """Compila regex para termo pt-PT com lookbehind negativo para locuções pt-BR legítimas."""
     escaped = re.escape(term)
@@ -825,14 +1028,27 @@ def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE)
 
 
+@lru_cache(maxsize=64)
+def _compile_pt_pt_lexicon_regex(terms_cf: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Compila regex única sem re.IGNORECASE para varredura em passe único sobre texto casefold."""
+    if not terms_cf:
+        return None
+    ordered = sorted(terms_cf, key=len, reverse=True)
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(term) for term in ordered) + r")(?!\w)")
+
+
 def check_pt_pt_lexicon(
     files: list[Path],
     repo_root: Path,
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
+    cache = scan_cache or _ScanCache(repo_root)
     forbidden: dict[str, str] = glossary.get("forbiddenPtPtTerms") or {}
     preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+    preserved_tuple = tuple(preserved)
+    preserved_pattern = _compile_preserved_terms_regex(preserved_tuple)
     glossary_files = (
         HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
         if config is not None
@@ -844,25 +1060,33 @@ def check_pt_pt_lexicon(
     lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
     include_tests = config.include_tests_in_lexicon if config is not None else False
     parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
-    auto_sealed_files = _discover_sealed_files(files, repo_root)
+    auto_sealed_files = cache.auto_sealed_files(files)
     sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
-    sealed_hashes, manifest_findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
+    sealed_hashes, manifest_findings = cache.sealed_manifests(sealed_manifest_paths)
 
-    compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
+    ordered_terms: list[tuple[str, str, str, bool]] = [
         (
+            term.casefold(),
             term,
             replacement,
-            compile_pt_pt_term_regex(term),
+            PT_PT_VERBAL_PERIPHRASIS_TERM_RE.match(term) is not None,
         )
         for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
     ]
+    terms_by_casefold: dict[str, tuple[str, str, bool]] = {
+        term_key: (term, replacement, is_periphrasis)
+        for term_key, term, replacement, is_periphrasis in ordered_terms
+    }
+    combined_lexicon_re = _compile_pt_pt_lexicon_regex(
+        tuple(term_key for term_key, _, _, _ in ordered_terms)
+    )
 
     findings: list[Finding] = list(manifest_findings)
     scanned = 0
     files_with_violations: set[str] = set()
 
     for fpath in files:
-        rel = _rel_posix(fpath, repo_root)
+        rel = cache.rel_posix(fpath)
         if rel in glossary_files:
             continue
         if _matches_any_glob(rel, lexicon_ignore_globs):
@@ -926,37 +1150,92 @@ def check_pt_pt_lexicon(
         if rel in auto_sealed_files:
             continue
 
-        raw = _read_text_safe(fpath)
+        raw = cache.read_text(fpath)
         if raw is None:
             continue
 
         scanned += 1
+        if combined_lexicon_re is None:
+            continue
+
         if in_html:
-            sanitized = _strip_html_preserving_lines(raw)
+            sanitized = _mask_preserved_terms(
+                _strip_html_preserving_lines(raw),
+                preserved_tuple,
+                compiled_pattern=preserved_pattern,
+            )
         elif in_docs:
-            sanitized = _strip_markdown_preserving_lines(raw)
+            sanitized = cache.masked_markdown(
+                fpath,
+                raw,
+                preserved_tuple,
+                compiled_pattern=preserved_pattern,
+            )
         else:
-            sanitized = URL_RE.sub(" ", raw)
+            sanitized = _mask_preserved_terms(
+                URL_RE.sub(" ", raw),
+                preserved_tuple,
+                compiled_pattern=preserved_pattern,
+            )
 
-        sanitized = _mask_preserved_terms(sanitized, preserved)
+        sanitized_cf = sanitized.casefold()
+        if len(sanitized_cf) == len(sanitized):
+            first_hits: dict[str, tuple[int, int]] = {}
+            total_terms = len(terms_by_casefold)
+            for match in combined_lexicon_re.finditer(sanitized_cf):
+                term_key = match.group(0)
+                if term_key in first_hits:
+                    continue
+                entry = terms_by_casefold.get(term_key)
+                if entry is None:
+                    continue
+                _, _, is_periphrasis = entry
+                if is_periphrasis and _is_preceded_by_pt_br_locution_prefix(
+                    sanitized_cf, match.start()
+                ):
+                    continue
+                first_hits[term_key] = (match.start(), match.end())
+                if len(first_hits) == total_terms:
+                    break
 
-        for term, replacement, regex in compiled_terms:
-            match = regex.search(sanitized)
-            if match:
-                line_no = sanitized[: match.start()].count("\n") + 1
+            if first_hits:
                 files_with_violations.add(rel)
-                findings.append(
-                    Finding(
-                        rule="pt-pt-term",
-                        file=rel,
-                        line=line_no,
-                        message=(
-                            f'Termo pt-PT proibido "{match.group(0)}" encontrado; '
-                            f'substitua por "{replacement}".'
-                        ),
-                        fingerprint=f"pt-pt-term:{rel}:{term.casefold()}",
+                for term_key, _, replacement, _ in ordered_terms:
+                    span = first_hits.get(term_key)
+                    if span is None:
+                        continue
+                    start_idx, end_idx = span
+                    line_no = sanitized[:start_idx].count("\n") + 1
+                    findings.append(
+                        Finding(
+                            rule="pt-pt-term",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Termo pt-PT proibido "{sanitized[start_idx:end_idx]}" '
+                                f'encontrado; substitua por "{replacement}".'
+                            ),
+                            fingerprint=f"pt-pt-term:{rel}:{term_key}",
+                        )
                     )
-                )
+        else:
+            for term_key, term, replacement, _ in ordered_terms:
+                match = compile_pt_pt_term_regex(term).search(sanitized)
+                if match:
+                    line_no = sanitized[: match.start()].count("\n") + 1
+                    files_with_violations.add(rel)
+                    findings.append(
+                        Finding(
+                            rule="pt-pt-term",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Termo pt-PT proibido "{match.group(0)}" encontrado; '
+                                f'substitua por "{replacement}".'
+                            ),
+                            fingerprint=f"pt-pt-term:{rel}:{term_key}",
+                        )
+                    )
 
     metrics = {
         "scannedFiles": scanned,
@@ -994,7 +1273,9 @@ def check_i18n_catalogs(
     files: list[Path],
     repo_root: Path,
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
+    cache = scan_cache or _ScanCache(repo_root)
     findings: list[Finding] = []
     non_ptbr_locale_files = 0
     dirs_by_path: dict[Path, list[Path]] = {}
@@ -1006,7 +1287,7 @@ def check_i18n_catalogs(
     parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
 
     for fpath in files:
-        rel = _rel_posix(fpath, repo_root)
+        rel = cache.rel_posix(fpath)
         if not _is_i18n_file(rel) or _is_test_file(fpath.name):
             continue
         if rel in glossary_files:
@@ -1041,12 +1322,22 @@ def check_i18n_catalogs(
         if en_file is None:
             continue
 
-        en_raw = _read_text_safe(en_file)
+        en_raw = cache.read_text(en_file)
         if en_raw is None:
             continue
+        en_rel = cache.rel_posix(en_file)
         try:
-            en_data = json.loads(en_raw)
-        except json.JSONDecodeError:
+            en_data = parse_strict_json(en_raw)
+        except (json.JSONDecodeError, StrictJsonError) as exc:
+            findings.append(
+                Finding(
+                    rule="i18n-invalid-json",
+                    file=en_rel,
+                    line=1,
+                    message=f'Catálogo "{en_rel}" contém JSON inválido: {exc}.',
+                    fingerprint=f"i18n-invalid-json:{en_rel}",
+                )
+            )
             continue
         if not isinstance(en_data, dict):
             continue
@@ -1057,11 +1348,10 @@ def check_i18n_catalogs(
 
         catalog_groups += 1
         total_source_keys += len(en_keys)
-        en_rel = _rel_posix(en_file, repo_root)
 
         pt_file = next((by_lower[n] for n in PT_BR_CATALOG_NAMES if n in by_lower), None)
         if pt_file is None:
-            dir_rel = _rel_posix(dir_path, repo_root)
+            dir_rel = cache.rel_posix(dir_path)
             findings.append(
                 Finding(
                     rule="i18n-missing-catalog",
@@ -1076,17 +1366,17 @@ def check_i18n_catalogs(
             )
             continue
 
-        pt_raw = _read_text_safe(pt_file)
-        pt_rel = _rel_posix(pt_file, repo_root)
+        pt_raw = cache.read_text(pt_file)
+        pt_rel = cache.rel_posix(pt_file)
         try:
-            pt_data = json.loads(pt_raw or "{}")
-        except json.JSONDecodeError:
+            pt_data = parse_strict_json(pt_raw or "{}")
+        except (json.JSONDecodeError, StrictJsonError) as exc:
             findings.append(
                 Finding(
                     rule="i18n-invalid-json",
                     file=pt_rel,
                     line=1,
-                    message=f'Catálogo "{pt_rel}" contém JSON inválido.',
+                    message=f'Catálogo "{pt_rel}" contém JSON inválido: {exc}.',
                     fingerprint=f"i18n-invalid-json:{pt_rel}",
                 )
             )
@@ -1129,7 +1419,7 @@ def _is_english_segment(words: list[str], min_words: int, min_en_hits: int) -> b
         return False
     pt_hits = sum(1 for w in words if w in PT_STOPWORDS)
     en_hits = sum(1 for w in words if w in EN_STOPWORDS)
-    diacritic_words = sum(1 for w in words if PT_DIACRITIC_RE.search(w))
+    diacritic_words = sum(1 for w in words if not w.isascii() and PT_DIACRITIC_RE.search(w))
 
     pt_score = pt_hits + (diacritic_words * 0.75)
     en_score = float(en_hits)
@@ -1137,10 +1427,20 @@ def _is_english_segment(words: list[str], min_words: int, min_en_hits: int) -> b
     return en_score >= min_en_hits and en_score > pt_score * 1.35 and en_density >= 0.06
 
 
-def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
-    cleaned = _strip_markdown_preserving_lines(text)
-    cleaned = _mask_preserved_terms(cleaned, preserved_terms)
-    words = [w.lower() for w in WORD_RE.findall(cleaned)]
+def _is_portuguese_doc(
+    text: str,
+    preserved_terms: list[str] | tuple[str, ...],
+    *,
+    pre_cleaned: str | None = None,
+    compiled_pattern: re.Pattern[str] | None = None,
+) -> bool:
+    if pre_cleaned is not None:
+        cleaned = pre_cleaned
+    else:
+        cleaned = _strip_markdown_preserving_lines(text)
+        cleaned = _mask_preserved_terms(cleaned, preserved_terms, compiled_pattern=compiled_pattern)
+    cleaned_lower = cleaned.lower()
+    words = WORD_RE.findall(cleaned_lower)
     if len(words) < 20:
         return True
 
@@ -1153,13 +1453,15 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
     if en_hits >= 25 and en_hits > pt_hits and en_density >= 0.045:
         return False
 
-    sections = MD_HEADING_SPLIT_RE.split(cleaned)
+    sections = MD_HEADING_SPLIT_RE.split(cleaned_lower)
+    if len(sections) < 3:
+        return True
     evaluated_sections = 0
     english_sections = 0
     evaluated_words = 0
     english_section_words = 0
     for section in sections:
-        sec_words = [w.lower() for w in WORD_RE.findall(section)]
+        sec_words = WORD_RE.findall(section)
         if len(sec_words) < 20:
             continue
         evaluated_sections += 1
@@ -1179,11 +1481,13 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
 def _load_sealed_manifests(
     repo_root: Path,
     manifest_paths: tuple[str, ...],
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[dict[str, tuple[str, str]], list[Finding]]:
     """Carrega manifestos SHA-256 (MANIFEST.sha256 e T0.json) e mapeia caminhos selados."""
     sealed_hashes: dict[str, tuple[str, str]] = {}
     findings: list[Finding] = []
     repo_root_resolved = repo_root.resolve()
+    read_text = scan_cache.read_text if scan_cache is not None else _read_text_safe
 
     for manifest_rel in manifest_paths:
         manifest_path = (repo_root_resolved / manifest_rel).resolve()
@@ -1199,7 +1503,7 @@ def _load_sealed_manifests(
             )
             continue
 
-        raw_text = _read_text_safe(manifest_path)
+        raw_text = read_text(manifest_path)
         if raw_text is None:
             findings.append(
                 Finding(
@@ -1215,8 +1519,8 @@ def _load_sealed_manifests(
         entries: list[tuple[int, str, str]] = []
         if manifest_path.suffix.lower() == ".json":
             try:
-                data = json.loads(raw_text)
-            except json.JSONDecodeError as exc:
+                data = parse_strict_json(raw_text)
+            except (json.JSONDecodeError, StrictJsonError) as exc:
                 findings.append(
                     Finding(
                         rule="sealed-manifest",
@@ -1328,41 +1632,53 @@ def check_docs_language(
     repo_root: Path,
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
+    cache = scan_cache or _ScanCache(repo_root)
     preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+    preserved_tuple = tuple(preserved)
+    preserved_pattern = _compile_preserved_terms_regex(preserved_tuple)
     glossary_files = (
         HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
         if config is not None
         else GLOSSARY_SELF_FILES
     )
     docs_ignore_globs = config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
-    auto_sealed_files = _discover_sealed_files(files, repo_root)
+    auto_sealed_files = cache.auto_sealed_files(files)
     i18n_mirror_files = _discover_i18n_mirrors(repo_root)
     governed_doc_globs = config.governed_doc_globs if config is not None else ()
     sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
-    sealed_hashes, findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
+    sealed_hashes, findings = cache.sealed_manifests(sealed_manifest_paths)
 
-    doc_files = [
-        f
-        for f in files
-        if f.suffix.lower() == ".md"
-        and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
-        and _rel_posix(f, repo_root) not in glossary_files
-        and _rel_posix(f, repo_root) not in i18n_mirror_files
-        and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
-        and _is_governed_doc(_rel_posix(f, repo_root), f.name, governed_doc_globs)
-    ]
+    doc_files: list[tuple[Path, str]] = []
+    for fpath in files:
+        if fpath.suffix.lower() != ".md" or fpath.name in DEFAULT_EXCLUDED_DOC_NAMES:
+            continue
+        rel = cache.rel_posix(fpath)
+        if (
+            rel in glossary_files
+            or rel in i18n_mirror_files
+            or _matches_any_glob(rel, docs_ignore_globs)
+            or not _is_governed_doc(rel, fpath.name, governed_doc_globs)
+        ):
+            continue
+        doc_files.append((fpath, rel))
 
     pt_docs = 0
     sealed_docs = 0
     evaluated_docs = 0
 
-    for fpath in doc_files:
-        text = _read_text_safe(fpath)
+    for fpath, rel in doc_files:
+        text = cache.read_text(fpath)
         if text is None:
             continue
-        rel = _rel_posix(fpath, repo_root)
-        if _is_portuguese_doc(text, preserved):
+        cleaned = cache.masked_markdown(
+            fpath,
+            text,
+            preserved_tuple,
+            compiled_pattern=preserved_pattern,
+        )
+        if _is_portuguese_doc(text, preserved_tuple, pre_cleaned=cleaned):
             evaluated_docs += 1
             pt_docs += 1
             continue
@@ -1428,6 +1744,7 @@ def check_locale_format(
     files: list[Path],
     repo_root: Path,
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     """Audita chamadas toLocale*String() sem locale explícito ou com 'en-US' fixo.
 
@@ -1440,6 +1757,7 @@ def check_locale_format(
         onde <reason> é "en-US" ou "missing-locale"
     """
     _ = config
+    cache = scan_cache or _ScanCache(repo_root)
     findings: list[Finding] = []
     scanned = 0
     files_with_violations: set[str] = set()
@@ -1449,13 +1767,13 @@ def check_locale_format(
             continue
         if fpath.name.lower().endswith(MINIFIED_JS_SUFFIXES):
             continue
-        rel = _rel_posix(fpath, repo_root)
+        rel = cache.rel_posix(fpath)
         if any(part in DEFAULT_IGNORED_DIRS for part in rel.split("/")[:-1]):
             continue
         if _is_locale_format_test_path(rel, fpath.name):
             continue
 
-        raw = _read_text_safe(fpath)
+        raw = cache.read_text(fpath)
         if raw is None:
             continue
 
@@ -1561,10 +1879,32 @@ def _strip_js_comments_preserving_lines(text: str) -> str:
     return cleaned
 
 
+@lru_cache(maxsize=256)
 def _compile_epistemic_term_regex(term: str) -> re.Pattern[str]:
     prefix = r"(?<!\w)" if term and term[0].isalnum() else ""
     suffix = r"(?!\w)" if term and term[-1].isalnum() else ""
     return re.compile(f"{prefix}{re.escape(term)}{suffix}", re.IGNORECASE)
+
+
+@lru_cache(maxsize=64)
+def _compile_epistemic_terms_regex(terms: tuple[str, ...]) -> re.Pattern[str] | None:
+    if not terms:
+        return None
+    ordered = sorted(terms, key=len, reverse=True)
+    with_prefix: list[str] = []
+    without_prefix: list[str] = []
+    for term in ordered:
+        escaped = re.escape(term)
+        suffix = r"(?!\w)" if term and term[-1].isalnum() else ""
+        if term and term[0].isalnum():
+            with_prefix.append(f"{escaped}{suffix}")
+        else:
+            without_prefix.append(f"{escaped}{suffix}")
+    branches: list[str] = []
+    if with_prefix:
+        branches.append(r"(?<!\w)(?:" + "|".join(with_prefix) + r")")
+    branches.extend(without_prefix)
+    return re.compile("|".join(branches), re.IGNORECASE)
 
 
 def _is_epistemic_tau_source_target(fpath: Path, rel: str) -> bool:
@@ -1625,8 +1965,8 @@ def check_epistemic_tau_taxonomy_in_text(
 
     if suffix == ".json":
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_strict_json(raw)
+        except (json.JSONDecodeError, StrictJsonError):
             return findings, False
         json_entries = _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
         found_decl = False
@@ -1774,8 +2114,10 @@ def check_epistemic_clarity(
     repo_root: Path,
     glossary: dict[str, Any],
     config: GuardConfig | None = None,
+    scan_cache: _ScanCache | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     """Bloqueia linguagem antropomórfica enganosa e rótulos τ fora de canonicalTauLabels."""
+    cache = scan_cache or _ScanCache(repo_root)
     epistemic_cfg = glossary.get("epistemicClarity") or {}
     forbidden_terms: list[str] = list(epistemic_cfg.get("forbiddenAnthropomorphicUiTerms") or [])
     canonical_tau_labels: list[str] = [
@@ -1793,10 +2135,14 @@ def check_epistemic_clarity(
     lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
     parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
 
+    sorted_forbidden_terms = sorted(forbidden_terms, key=str.casefold)
     compiled_terms: list[tuple[str, re.Pattern[str]]] = [
-        (term, _compile_epistemic_term_regex(term))
-        for term in sorted(forbidden_terms, key=str.casefold)
+        (term, _compile_epistemic_term_regex(term)) for term in sorted_forbidden_terms
     ]
+    combined_epistemic_re = _compile_epistemic_terms_regex(tuple(sorted_forbidden_terms))
+    epistemic_terms_by_casefold: dict[str, str] = {
+        term.casefold(): term for term in sorted_forbidden_terms
+    }
 
     findings: list[Finding] = []
     scanned = 0
@@ -1812,7 +2158,7 @@ def check_epistemic_clarity(
         }
 
     for fpath in files:
-        rel = _rel_posix(fpath, repo_root)
+        rel = cache.rel_posix(fpath)
         if rel in glossary_files:
             continue
         if _matches_any_glob(rel, lexicon_ignore_globs):
@@ -1828,7 +2174,7 @@ def check_epistemic_clarity(
         if not is_clarity_target and not is_tau_source_target:
             continue
 
-        raw = _read_text_safe(fpath)
+        raw = cache.read_text(fpath)
         if raw is None:
             continue
 
@@ -1855,8 +2201,8 @@ def check_epistemic_clarity(
 
         if suffix == ".json":
             try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError:
+                parsed = parse_strict_json(raw)
+            except (json.JSONDecodeError, StrictJsonError):
                 continue
             json_entries = (
                 _iter_json_string_entries(parsed) if isinstance(parsed, (dict, list)) else []
@@ -1907,29 +2253,42 @@ def check_epistemic_clarity(
         if suffix in {".html", ".htm"}:
             sanitized = _strip_html_preserving_lines(raw)
         elif suffix == ".md":
-            sanitized = _strip_markdown_preserving_lines(raw)
+            sanitized = cache.stripped_markdown(fpath, raw)
         elif suffix == ".txt":
             sanitized = URL_RE.sub(" ", raw)
         else:
             sanitized = _strip_js_comments_preserving_lines(raw)
-        for term, regex in compiled_terms:
-            match = regex.search(sanitized)
-            if match:
-                line_no = sanitized[: match.start()].count("\n") + 1
+        if combined_epistemic_re is not None:
+            first_epistemic_match: dict[str, re.Match[str]] = {}
+            total_epistemic = len(epistemic_terms_by_casefold)
+            for match in combined_epistemic_re.finditer(sanitized):
+                term_key = match.group(0).casefold()
+                if term_key in first_epistemic_match or term_key not in epistemic_terms_by_casefold:
+                    continue
+                first_epistemic_match[term_key] = match
+                if len(first_epistemic_match) == total_epistemic:
+                    break
+            if first_epistemic_match:
                 files_with_violations.add(rel)
-                findings.append(
-                    Finding(
-                        rule="epistemic-clarity",
-                        file=rel,
-                        line=line_no,
-                        message=(
-                            f'Termo antropomórfico enganoso proibido "{match.group(0)}" '
-                            "(regra ACAL epistemicClarity); "
-                            "use terminologia operacional/funcional com rótulo τ explícito."
-                        ),
-                        fingerprint=f"epistemic-clarity:{rel}:{term.casefold()}",
+                for term in sorted_forbidden_terms:
+                    term_key = term.casefold()
+                    match = first_epistemic_match.get(term_key)
+                    if match is None:
+                        continue
+                    line_no = sanitized[: match.start()].count("\n") + 1
+                    findings.append(
+                        Finding(
+                            rule="epistemic-clarity",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Termo antropomórfico enganoso proibido "{match.group(0)}" '
+                                "(regra ACAL epistemicClarity); "
+                                "use terminologia operacional/funcional com rótulo τ explícito."
+                            ),
+                            fingerprint=f"epistemic-clarity:{rel}:{term_key}",
+                        )
                     )
-                )
 
         if canonical_tau_set:
             seen_non_canonical: set[tuple[str, int]] = set()
@@ -1970,7 +2329,9 @@ def check_epistemic_clarity(
 def load_baseline(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = parse_strict_json(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Linha de base inválida em {path}: esperado objeto JSON.")
     entries = data.get("entries", [])
     if not isinstance(entries, list):
         raise ValueError(f"Campo 'entries' inválido em {path}.")
@@ -1984,7 +2345,9 @@ def write_baseline(path: Path, fingerprints: set[str], glossary_version: str) ->
         "entries": sorted(fingerprints),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        dumps_strict_json(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def _parse_bool(value: str) -> bool:
@@ -2016,17 +2379,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
-    glossary = json.loads(args.glossary.read_text(encoding="utf-8"))
+    try:
+        glossary = parse_strict_json(args.glossary.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(f"::error file={args.glossary}::Falha ao ler glossário '{args.glossary}': {exc}")
+        return 1
     schema_path = args.schema
     if schema_path is None:
         candidate = args.glossary.parent / "ptbr-glossary.schema.json"
         if candidate.exists():
             schema_path = candidate
-    schema = (
-        json.loads(schema_path.read_text(encoding="utf-8"))
-        if schema_path and schema_path.exists()
-        else None
-    )
+    try:
+        schema = (
+            parse_strict_json(schema_path.read_text(encoding="utf-8"))
+            if schema_path and schema_path.exists()
+            else None
+        )
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(
+            f"::error file={schema_path}::Falha ao ler schema do glossário '{schema_path}': {exc}"
+        )
+        return 1
 
     schema_errors = validate_glossary(glossary, schema)
     if schema_errors:
@@ -2039,11 +2412,18 @@ def main(argv: list[str] | None = None) -> int:
         candidate_cfg_schema = args.glossary.parent / "ptbr-guard-config.schema.json"
         if candidate_cfg_schema.exists():
             config_schema_path = candidate_cfg_schema
-    config_schema = (
-        json.loads(config_schema_path.read_text(encoding="utf-8"))
-        if config_schema_path and config_schema_path.exists()
-        else None
-    )
+    try:
+        config_schema = (
+            parse_strict_json(config_schema_path.read_text(encoding="utf-8"))
+            if config_schema_path and config_schema_path.exists()
+            else None
+        )
+    except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
+        print(
+            f"::error file={config_schema_path}::"
+            f"Falha ao ler schema de configuração '{config_schema_path}': {exc}"
+        )
+        return 1
 
     guard_config, config_errors = load_guard_config(args.config, config_schema)
     if config_errors:
@@ -2052,38 +2432,48 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     extra_excludes = [p.strip() for p in args.exclude_paths.split(",") if p.strip()]
-    files = _walk_files(repo_root, extra_excludes)
+    rel_cache: dict[Path, str] = {}
+    files = _walk_files(repo_root, extra_excludes, rel_cache=rel_cache)
+    scan_cache = _ScanCache(repo_root, rel_paths=rel_cache)
 
     all_findings: list[Finding] = []
     metrics: dict[str, Any] = {}
 
     if args.check_html_lang:
-        f_html, m_html = check_html_lang(files, repo_root, guard_config)
+        f_html, m_html = check_html_lang(files, repo_root, guard_config, scan_cache=scan_cache)
         all_findings.extend(f_html)
         metrics["html"] = m_html
 
     if args.check_pt_pt_lexicon:
-        f_lex, m_lex = check_pt_pt_lexicon(files, repo_root, glossary, guard_config)
+        f_lex, m_lex = check_pt_pt_lexicon(
+            files, repo_root, glossary, guard_config, scan_cache=scan_cache
+        )
         all_findings.extend(f_lex)
         metrics["lexicon"] = m_lex
 
     if args.check_i18n_catalogs:
-        f_i18n, m_i18n = check_i18n_catalogs(files, repo_root, guard_config)
+        f_i18n, m_i18n = check_i18n_catalogs(files, repo_root, guard_config, scan_cache=scan_cache)
         all_findings.extend(f_i18n)
         metrics["i18n"] = m_i18n
 
     if args.check_docs_language:
-        f_docs, m_docs = check_docs_language(files, repo_root, glossary, guard_config)
+        f_docs, m_docs = check_docs_language(
+            files, repo_root, glossary, guard_config, scan_cache=scan_cache
+        )
         all_findings.extend(f_docs)
         metrics["docs"] = m_docs
 
     if args.check_locale_format:
-        f_locale, m_locale = check_locale_format(files, repo_root, guard_config)
+        f_locale, m_locale = check_locale_format(
+            files, repo_root, guard_config, scan_cache=scan_cache
+        )
         all_findings.extend(f_locale)
         metrics["localeFormat"] = m_locale
 
     if args.check_epistemic_clarity:
-        f_epistemic, m_epistemic = check_epistemic_clarity(files, repo_root, glossary, guard_config)
+        f_epistemic, m_epistemic = check_epistemic_clarity(
+            files, repo_root, glossary, guard_config, scan_cache=scan_cache
+        )
         all_findings.extend(f_epistemic)
         metrics["epistemicClarity"] = m_epistemic
 
@@ -2108,7 +2498,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    baseline_entries = load_baseline(args.baseline)
+    try:
+        baseline_entries = load_baseline(args.baseline)
+    except (OSError, json.JSONDecodeError, StrictJsonError, ValueError) as exc:
+        print(f"::error file={args.baseline}::Falha ao ler linha de base '{args.baseline}': {exc}")
+        return 1
     regressions = [f for f in all_findings if f.fingerprint not in baseline_entries]
     baselined_count = len(all_findings) - len(regressions)
     resolved_entries = sorted(baseline_entries - current_fingerprints)
@@ -2145,7 +2539,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.report_out is not None:
         args.report_out.parent.mkdir(parents=True, exist_ok=True)
         args.report_out.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            dumps_strict_json(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
 
     print(

@@ -35,6 +35,8 @@ HUB_REF_RE = re.compile(r"^\s*hub_ref\s*:\s*([^#\n]+)")
 VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
 
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "guardrail-hub-manifest.json"
+DORA_WORKFLOW_PATH = ".github/workflows/dora-metrics.yml"
+PTBR_WORKFLOW_PATH = ".github/workflows/ptbr-governance.yml"
 DEFAULT_HUB_PATHS: tuple[str, ...] = (
     ".github/workflows/reusable-guardrail-audit.yml",
     "tools/scripts/audit_guardrails.py",
@@ -162,6 +164,122 @@ def _resolve_required_hub_sha(
     if SHA40_RE.match(sha):
         return sha, True
     return hub_sha, False
+
+
+def _extract_uses_sha(text: str, reusable_workflow: str) -> tuple[str | None, int]:
+    """Extract `(uses_ref, line_no)` for `reusable_workflow` from a workflow YAML string."""
+    for idx, line in enumerate(text.splitlines(), start=1):
+        uses_match = USES_RE.match(line)
+        if uses_match and uses_match.group(1) == reusable_workflow:
+            return _strip_scalar(uses_match.group(2)), idx
+    return None, 1
+
+
+def _is_git_ancestor(repo_root: Path, ancestor_sha: str, descendant_sha: str) -> bool:
+    """Return True when `ancestor_sha` is an ancestor of `descendant_sha` in `repo_root`."""
+    if ancestor_sha == descendant_sha:
+        return True
+    proc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor_sha, descendant_sha],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def _audit_min_supported_sha(
+    pins_by_repo: dict[str, str],
+    min_supported_sha: str,
+    *,
+    field_name: str,
+    category: str,
+    subject_label: str,
+    workflow_path: str,
+    hub_repo_root: Path | None = None,
+    pin_lines: dict[str, int] | None = None,
+) -> list[DriftFinding]:
+    """Audit extracted `repo -> pinned_sha` pins against a minimum supported hub SHA in O(R).
+
+    Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
+    descendant in local git history), regardless of `max_lag_commits`.
+    """
+    if not SHA40_RE.match(min_supported_sha):
+        raise ValueError(f"Invalid {field_name} '{min_supported_sha}': expected 40-char hex SHA.")
+
+    findings: list[DriftFinding] = []
+    for repo, pinned_sha in sorted(pins_by_repo.items()):
+        if not SHA40_RE.match(pinned_sha):
+            continue
+        if pinned_sha == min_supported_sha:
+            continue
+        if hub_repo_root is not None and _is_git_ancestor(
+            hub_repo_root, min_supported_sha, pinned_sha
+        ):
+            continue
+        line_no = (pin_lines or {}).get(repo, 1)
+        findings.append(
+            DriftFinding(
+                repo=repo,
+                category=category,
+                file=workflow_path,
+                line=line_no,
+                message=(
+                    f"Repository '{repo}' pins {subject_label} to '{pinned_sha}', "
+                    f"which is below {field_name} '{min_supported_sha}'."
+                ),
+            )
+        )
+    return findings
+
+
+def audit_dora_min_supported_sha(
+    dora_pins_by_repo: dict[str, str],
+    min_supported_sha: str,
+    hub_repo_root: Path | None = None,
+    workflow_path: str = DORA_WORKFLOW_PATH,
+    pin_lines: dict[str, int] | None = None,
+) -> list[DriftFinding]:
+    """Audit extracted `repo -> pinned_sha` DORA pins against `min_supported_dora_hub_sha` in O(R).
+
+    Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
+    descendant in local git history), regardless of `max_lag_commits`.
+    """
+    return _audit_min_supported_sha(
+        dora_pins_by_repo,
+        min_supported_sha,
+        field_name="min_supported_dora_hub_sha",
+        category="dora-below-min-sha",
+        subject_label="DORA collector",
+        workflow_path=workflow_path,
+        hub_repo_root=hub_repo_root,
+        pin_lines=pin_lines,
+    )
+
+
+def audit_ptbr_min_supported_sha(
+    ptbr_pins_by_repo: dict[str, str],
+    min_supported_sha: str,
+    hub_repo_root: Path | None = None,
+    workflow_path: str = PTBR_WORKFLOW_PATH,
+    pin_lines: dict[str, int] | None = None,
+) -> list[DriftFinding]:
+    """Audit extracted `repo -> pinned_sha` pt-BR pins against `min_supported_ptbr_hub_sha` in O(R).
+
+    Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
+    descendant in local git history), regardless of `max_lag_commits`.
+    """
+    return _audit_min_supported_sha(
+        ptbr_pins_by_repo,
+        min_supported_sha,
+        field_name="min_supported_ptbr_hub_sha",
+        category="ptbr-below-min-sha",
+        subject_label="pt-BR guard",
+        workflow_path=workflow_path,
+        hub_repo_root=hub_repo_root,
+        pin_lines=pin_lines,
+    )
 
 
 def _commit_lag(
@@ -678,6 +796,63 @@ def _select_repositories(
     return selected, None
 
 
+def _select_workflows(
+    workflow_specs: list[WorkflowSpec],
+    raw_workflows: list[str] | None,
+) -> tuple[list[WorkflowSpec], str | None]:
+    """Filter manifest workflow specs by explicit path or basename selector (fail-closed)."""
+    if raw_workflows is None:
+        return list(workflow_specs), None
+
+    tokens: list[str] = []
+    for raw_item in raw_workflows:
+        parts = [item.strip() for item in raw_item.split(",")]
+        if not parts or any(not part for part in parts):
+            return (
+                [],
+                "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+            )
+        tokens.extend(parts)
+
+    if not tokens:
+        return (
+            [],
+            "Invalid --workflow value: expected non-empty workflow path(s) declared in manifest.",
+        )
+
+    by_path = {spec.workflow_path: spec for spec in workflow_specs}
+    by_name: dict[str, list[WorkflowSpec]] = {}
+    for spec in workflow_specs:
+        by_name.setdefault(Path(spec.workflow_path).name, []).append(spec)
+
+    selected: list[WorkflowSpec] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for token in tokens:
+        matched: WorkflowSpec | None = None
+        if token in by_path:
+            matched = by_path[token]
+        elif token in by_name and len(by_name[token]) == 1:
+            matched = by_name[token][0]
+
+        if matched is None:
+            unknown.append(token)
+            continue
+        if matched.workflow_path not in seen:
+            seen.add(matched.workflow_path)
+            selected.append(matched)
+
+    if unknown:
+        declared = ", ".join(spec.workflow_path for spec in workflow_specs)
+        return (
+            [],
+            f"Unknown workflow selector(s) in --workflow not declared in manifest: "
+            f"{', '.join(unknown)} (declared: {declared}).",
+        )
+
+    return selected, None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -741,6 +916,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--workflow",
+        action="append",
+        default=None,
+        help=(
+            "Optional workflow path(s) declared in manifest to filter audit and "
+            "--sync-local (repeatable or comma-separated, e.g. "
+            "'.github/workflows/dora-metrics.yml'). Fails closed on empty or unknown workflows."
+        ),
+    )
+    parser.add_argument(
         "--sync-local",
         action="store_true",
         default=False,
@@ -781,11 +966,37 @@ def main(argv: list[str] | None = None) -> int:
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
+    workflow_specs, workflow_err = _select_workflows(workflow_specs, args.workflow)
+    if workflow_err is not None:
+        print(f"::error::{workflow_err}")
+        return 1
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
         else int(manifest.get("max_lag_commits", 0))
     )
+
+    raw_min_dora = manifest.get("min_supported_dora_hub_sha")
+    min_supported_dora_sha: str | None = None
+    if raw_min_dora is not None:
+        min_supported_dora_sha = str(raw_min_dora).strip()
+        if not SHA40_RE.match(min_supported_dora_sha):
+            print(
+                f"::error::Invalid min_supported_dora_hub_sha '{min_supported_dora_sha}': "
+                "expected 40-char hex SHA."
+            )
+            return 1
+
+    raw_min_ptbr = manifest.get("min_supported_ptbr_hub_sha")
+    min_supported_ptbr_sha: str | None = None
+    if raw_min_ptbr is not None:
+        min_supported_ptbr_sha = str(raw_min_ptbr).strip()
+        if not SHA40_RE.match(min_supported_ptbr_sha):
+            print(
+                f"::error::Invalid min_supported_ptbr_hub_sha '{min_supported_ptbr_sha}': "
+                "expected 40-char hex SHA."
+            )
+            return 1
 
     if args.hub_sha:
         hub_sha = args.hub_sha.strip()
@@ -816,6 +1027,10 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[DriftFinding] = []
     checked_repos: list[str] = []
     synced_files: list[dict[str, str]] = []
+    dora_pins_by_repo: dict[str, str] = {}
+    dora_pin_lines: dict[str, int] = {}
+    ptbr_pins_by_repo: dict[str, str] = {}
+    ptbr_pin_lines: dict[str, int] = {}
 
     for repo_entry in selected_repos:
         repo_full = repo_entry["repo"]
@@ -845,11 +1060,65 @@ def main(argv: list[str] | None = None) -> int:
                         ref_input=spec.ref_input,
                         check_ci_parity=spec.check_ci_parity,
                     )
+                    if wf_path == DORA_WORKFLOW_PATH and min_supported_dora_sha is not None:
+                        pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
+                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                            pre_findings.extend(
+                                audit_dora_min_supported_sha(
+                                    {repo_full: pre_sha},
+                                    min_supported_dora_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                    pin_lines={repo_full: pre_line},
+                                )
+                            )
+                    if wf_path == PTBR_WORKFLOW_PATH and min_supported_ptbr_sha is not None:
+                        pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
+                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                            pre_findings.extend(
+                                audit_ptbr_min_supported_sha(
+                                    {repo_full: pre_sha},
+                                    min_supported_ptbr_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                    pin_lines={repo_full: pre_line},
+                                )
+                            )
                     needs_pin_sync = any(
-                        f.category in {"hub-sha-drift", "non-sha-pin", "hub-ref-mismatch"}
+                        f.category
+                        in {
+                            "hub-sha-drift",
+                            "non-sha-pin",
+                            "hub-ref-mismatch",
+                            "dora-below-min-sha",
+                            "ptbr-below-min-sha",
+                        }
                         for f in pre_findings
                     )
-                    if needs_pin_sync:
+                    target_below_min = (
+                        wf_path == DORA_WORKFLOW_PATH
+                        and min_supported_dora_sha is not None
+                        and bool(
+                            audit_dora_min_supported_sha(
+                                {repo_full: spec_required_sha},
+                                min_supported_dora_sha,
+                                hub_repo_root=hub_repo_root,
+                                workflow_path=wf_path,
+                            )
+                        )
+                    ) or (
+                        wf_path == PTBR_WORKFLOW_PATH
+                        and min_supported_ptbr_sha is not None
+                        and bool(
+                            audit_ptbr_min_supported_sha(
+                                {repo_full: spec_required_sha},
+                                min_supported_ptbr_sha,
+                                hub_repo_root=hub_repo_root,
+                                workflow_path=wf_path,
+                            )
+                        )
+                    )
+                    if needs_pin_sync and not target_below_min:
                         updated_text, changed = sync_workflow_text(
                             text=current_text,
                             reusable_workflow=spec.reusable_workflow,
@@ -890,6 +1159,16 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             cached_workflows[wf_path] = text
+            if wf_path == DORA_WORKFLOW_PATH:
+                dora_uses_sha, dora_uses_line = _extract_uses_sha(text, spec.reusable_workflow)
+                if dora_uses_sha is not None and SHA40_RE.match(dora_uses_sha):
+                    dora_pins_by_repo[repo_full] = dora_uses_sha
+                    dora_pin_lines[repo_full] = dora_uses_line
+            elif wf_path == PTBR_WORKFLOW_PATH:
+                ptbr_uses_sha, ptbr_uses_line = _extract_uses_sha(text, spec.reusable_workflow)
+                if ptbr_uses_sha is not None and SHA40_RE.match(ptbr_uses_sha):
+                    ptbr_pins_by_repo[repo_full] = ptbr_uses_sha
+                    ptbr_pin_lines[repo_full] = ptbr_uses_line
             findings.extend(
                 inspect_workflow_text(
                     repo=repo_full,
@@ -907,13 +1186,16 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if not (effective_source == "github" and repo_fetch_failed):
-            all_workflows, list_err = _load_all_repo_workflows(
-                repo_entry=repo_entry,
-                workspace_root=workspace_root,
-                source=effective_source,
-                token=token,
-                cached_workflows=cached_workflows,
-            )
+            if args.workflow is not None:
+                all_workflows, list_err = dict(cached_workflows), None
+            else:
+                all_workflows, list_err = _load_all_repo_workflows(
+                    repo_entry=repo_entry,
+                    workspace_root=workspace_root,
+                    source=effective_source,
+                    token=token,
+                    cached_workflows=cached_workflows,
+                )
             if list_err is not None:
                 findings.append(
                     DriftFinding(
@@ -935,9 +1217,35 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
 
+    if min_supported_dora_sha is not None and dora_pins_by_repo:
+        findings.extend(
+            audit_dora_min_supported_sha(
+                dora_pins_by_repo,
+                min_supported_dora_sha,
+                hub_repo_root=hub_repo_root,
+                workflow_path=DORA_WORKFLOW_PATH,
+                pin_lines=dora_pin_lines,
+            )
+        )
+
+    if min_supported_ptbr_sha is not None and ptbr_pins_by_repo:
+        findings.extend(
+            audit_ptbr_min_supported_sha(
+                ptbr_pins_by_repo,
+                min_supported_ptbr_sha,
+                hub_repo_root=hub_repo_root,
+                workflow_path=PTBR_WORKFLOW_PATH,
+                pin_lines=ptbr_pin_lines,
+            )
+        )
+
     report = {
         "hub_sha": hub_sha,
         "required_hub_sha": required_hub_sha,
+        "min_supported_dora_hub_sha": min_supported_dora_sha,
+        "dora_pins_by_repo": dora_pins_by_repo,
+        "min_supported_ptbr_hub_sha": min_supported_ptbr_sha,
+        "ptbr_pins_by_repo": ptbr_pins_by_repo,
         "hub_paths": combined_hub_paths,
         "workflows": [
             {

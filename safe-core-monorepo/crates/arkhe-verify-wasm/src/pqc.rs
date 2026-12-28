@@ -125,6 +125,7 @@ impl FormalToolchainError {
 /// exposto e validado em modo fail-closed pelo verificador `arkhe-verify-wasm` para
 /// replicação independente por terceiros.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FormalToolchainManifest {
     /// Identificador da versão Lean declarada em `lean-toolchain` (ex.: `"leanprover/lean4:v4.32.0"`).
     pub lean_toolchain: String,
@@ -275,6 +276,7 @@ impl FormalToolchainManifest {
 /// Recibo verificável de assinatura ML-DSA-65 (FIPS 204) vinculado em modo fail-closed
 /// ao manifesto determinístico da toolchain formal ([`FormalToolchainManifest`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FormalToolchainReceipt {
     /// Mensagem (ou digest de prova/artefato) coberta pela assinatura, em hex.
     pub message_hex: String,
