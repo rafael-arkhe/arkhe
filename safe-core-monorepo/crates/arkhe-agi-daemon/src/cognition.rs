@@ -16,8 +16,8 @@ use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 #[cfg(any(test, feature = "test-utils"))]
 use arkhe_inference::NullEngine;
 use arkhe_inference::{
-    InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
-    StreamChunk, ToolDefinition,
+    AllowedInterface, InferenceEngine, InferenceError, InferenceRequest, InferenceResponse,
+    InferenceResult, ModelId, OpenWeightBundleSpec, StreamChunk, ToolDefinition,
 };
 use arkhe_prompt_detector::{InferenceSemanticClassifier, SemanticInjectionClassifier};
 use arkhe_rsi::{Registry, SledRegistryBackend};
@@ -138,12 +138,53 @@ pub struct InferenceEngineConfig {
     pub model_id: ModelId,
     /// Caminho para o arquivo ou diretório de pesos do modelo em disco.
     pub model_path: Option<PathBuf>,
+    /// Especificação canônica OW-G1 de proveniência, integridade SHA-256 e interface permitida.
+    pub open_weight_bundle: Option<OpenWeightBundleSpec>,
 }
 
 impl InferenceEngineConfig {
     /// Retorna o [`ModelId`] padrão do planejador cognitivo do daemon.
     pub fn default_model_id() -> ModelId {
         ModelId::new("arkhe", "daemon-planner")
+    }
+
+    /// Converte uma string de interface permitida em [`AllowedInterface`], rejeitando valores desconhecidos.
+    pub fn parse_allowed_interface(raw: &str) -> Result<AllowedInterface, DaemonError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "advisory_only" | "advisoryonly" => Ok(AllowedInterface::AdvisoryOnly),
+            "read_only_query" | "readonlyquery" => Ok(AllowedInterface::ReadOnlyQuery),
+            "executable_with_tee" | "executablewithtee" => Ok(AllowedInterface::ExecutableWithTee),
+            other => Err(DaemonError::Cognition(format!(
+                "ARKHE_INFERENCE_ALLOWED_INTERFACE inválido '{other}' (fail-closed): informe 'advisory_only', 'read_only_query' ou 'executable_with_tee'"
+            ))),
+        }
+    }
+
+    /// Constrói `Option<OpenWeightBundleSpec>` a partir dos campos de proveniência, SHA-256 e
+    /// interface permitida (padrão [`AllowedInterface::AdvisoryOnly`]).
+    pub fn build_open_weight_bundle(
+        provenance: Option<&str>,
+        sha256: Option<&str>,
+        allowed_interface: Option<&str>,
+    ) -> Result<Option<OpenWeightBundleSpec>, DaemonError> {
+        let provenance = provenance.map(str::trim).filter(|s| !s.is_empty());
+        let sha256 = sha256.map(str::trim).filter(|s| !s.is_empty());
+        let allowed_raw = allowed_interface.map(str::trim).filter(|s| !s.is_empty());
+
+        if provenance.is_none() && sha256.is_none() && allowed_raw.is_none() {
+            return Ok(None);
+        }
+
+        let allowed_interface = match allowed_raw {
+            Some(raw) => Self::parse_allowed_interface(raw)?,
+            None => AllowedInterface::AdvisoryOnly,
+        };
+
+        Ok(Some(OpenWeightBundleSpec {
+            provenance: provenance.unwrap_or_default().to_string(),
+            integrity_hash: sha256.unwrap_or_default().to_string(),
+            allowed_interface,
+        }))
     }
 
     /// Converte uma string `familia/nome` (ou `nome`) em [`ModelId`],
@@ -170,7 +211,9 @@ impl InferenceEngineConfig {
     }
 
     /// Constrói a configuração a partir das variáveis de ambiente
-    /// `ARKHE_INFERENCE_MODEL_PATH` e `ARKHE_INFERENCE_MODEL_ID`.
+    /// `ARKHE_INFERENCE_MODEL_PATH`, `ARKHE_INFERENCE_MODEL_ID`,
+    /// `ARKHE_INFERENCE_BUNDLE_PROVENANCE`, `ARKHE_INFERENCE_BUNDLE_SHA256`
+    /// e `ARKHE_INFERENCE_ALLOWED_INTERFACE` (padrão `AdvisoryOnly`).
     pub fn from_env() -> Result<Self, DaemonError> {
         let model_id = match std::env::var("ARKHE_INFERENCE_MODEL_ID") {
             Ok(raw) if !raw.trim().is_empty() => Self::parse_model_id(&raw)?,
@@ -179,9 +222,18 @@ impl InferenceEngineConfig {
         let model_path = std::env::var_os("ARKHE_INFERENCE_MODEL_PATH")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
+        let provenance = std::env::var("ARKHE_INFERENCE_BUNDLE_PROVENANCE").ok();
+        let sha256 = std::env::var("ARKHE_INFERENCE_BUNDLE_SHA256").ok();
+        let allowed_interface = std::env::var("ARKHE_INFERENCE_ALLOWED_INTERFACE").ok();
+        let open_weight_bundle = Self::build_open_weight_bundle(
+            provenance.as_deref(),
+            sha256.as_deref(),
+            allowed_interface.as_deref(),
+        )?;
         Ok(Self {
             model_id,
             model_path,
+            open_weight_bundle,
         })
     }
 
@@ -190,6 +242,7 @@ impl InferenceEngineConfig {
         Self {
             model_id: Self::default_model_id(),
             model_path: None,
+            open_weight_bundle: None,
         }
     }
 
@@ -198,7 +251,14 @@ impl InferenceEngineConfig {
         Self {
             model_id,
             model_path: Some(model_path.into()),
+            open_weight_bundle: None,
         }
+    }
+
+    /// Vincula a especificação canônica [`OpenWeightBundleSpec`] à configuração de inferência.
+    pub fn with_open_weight_bundle(mut self, bundle: OpenWeightBundleSpec) -> Self {
+        self.open_weight_bundle = Some(bundle);
+        self
     }
 }
 

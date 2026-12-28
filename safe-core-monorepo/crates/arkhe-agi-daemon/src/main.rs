@@ -156,6 +156,7 @@ fn build_inference_engine_config(cli: &Cli) -> Result<InferenceEngineConfig, Str
     Ok(InferenceEngineConfig {
         model_id,
         model_path: cli.inference_model_path.clone(),
+        open_weight_bundle: None,
     })
 }
 
