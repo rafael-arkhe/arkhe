@@ -140,6 +140,29 @@ pub fn compute_dissent_log_hash(proposal_id: &str, dissents: &[DissentEntry]) ->
     hasher.finalize().into()
 }
 
+/// Calcula o *bridging score* estilo Polis em `[0.0, 1.0]` a partir dos apoios
+/// ponderados por grupo usando média geométrica (`(∏ support_g)^(1/k)`).
+///
+/// Retorna `0.0` (fail-closed) se houver menos de `DEFAULT_MIN_GROUP_COUNT` grupos,
+/// qualquer razão não-finita ou qualquer grupo com apoio `<= 0.0`.
+pub(crate) fn geometric_bridging_score(ratios: &[f64]) -> f64 {
+    if ratios.len() < usize::from(DEFAULT_MIN_GROUP_COUNT)
+        || ratios.iter().any(|&r| !r.is_finite() || r <= 0.0)
+    {
+        return 0.0;
+    }
+    let prod = ratios
+        .iter()
+        .copied()
+        .map(|r| r.clamp(0.0, 1.0))
+        .product::<f64>();
+    if !prod.is_finite() || prod <= 0.0 {
+        0.0
+    } else {
+        prod.powf(1.0 / ratios.len() as f64).clamp(0.0, 1.0)
+    }
+}
+
 fn push_abi_u64(buf: &mut Vec<u8>, value: u64) {
     buf.extend_from_slice(&[0u8; 24]);
     buf.extend_from_slice(&value.to_be_bytes());
@@ -319,6 +342,16 @@ impl ReputationMatrix {
         }
     }
 
+    /// Indica se a mesa atende ao critério constitucional de `φ_C` médio `> 0.577350`.
+    pub(crate) fn is_table_live(&self) -> bool {
+        let total_voters = self.voters.len();
+        if total_voters == 0 || self.voters.values().any(|v| !v.phi_c.is_finite()) {
+            return false;
+        }
+        let avg = self.voters.values().map(|v| v.phi_c).sum::<f64>() / total_voters as f64;
+        avg.is_finite() && avg > 0.577350
+    }
+
     /// Governança aprovada ↔ esperança ≥ 0.5, φ_C médio da mesa > 0.577350 e quórum mínimo atingido.
     pub fn governance_matrix(&self) -> GovernanceMatrix {
         let props = &self.proposals;
@@ -482,15 +515,8 @@ impl ReputationMatrix {
         }
 
         let group_count = u16::try_from(ratios.len()).unwrap_or(u16::MAX);
-        let bridging_score_bps = if ratios.len() < usize::from(DEFAULT_MIN_GROUP_COUNT)
-            || ratios.iter().any(|&r| r <= 0.0)
-        {
-            0
-        } else {
-            let prod = ratios.iter().copied().product::<f64>();
-            let geom = prod.powf(1.0 / ratios.len() as f64).clamp(0.0, 1.0);
-            ((geom * f64::from(BPS_SCALE)).round() as u16).min(BPS_SCALE)
-        };
+        let geom = geometric_bridging_score(&ratios);
+        let bridging_score_bps = ((geom * f64::from(BPS_SCALE)).round() as u16).min(BPS_SCALE);
 
         let participant_count = u32::try_from(votes.len()).unwrap_or(u32::MAX);
         let dissent_count =

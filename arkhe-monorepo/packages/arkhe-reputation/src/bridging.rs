@@ -1,14 +1,14 @@
 //! Deliberação plural por *bridging* (Domínio 7 — P-04).
 //!
 //! Define a interface canônica de partição em grupos/clusters de opinião,
-//! cálculo determinístico de *bridging score* (`min_g support_g(statement)`
-//! ponderado entre grupos distintos) e preservação explícita de dissenso
+//! cálculo determinístico de *bridging score* (média geométrica `(∏ support_g)^(1/k)`
+//! delegada ao critério canônico em `governance.rs`) e preservação explícita de dissenso
 //! (`DeliberationOutcome::dissenting_groups`).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::governance::ReputationMatrix;
+use crate::governance::{geometric_bridging_score, ReputationMatrix};
 
 /// Limiar padrão de *bridging score* mínimo para aprovação transversal.
 pub const DEFAULT_MIN_BRIDGING_SCORE: f64 = 0.5;
@@ -56,7 +56,7 @@ impl OpinionGroup {
 /// Política fail-closed para aprovação por *bridging* transversal entre grupos.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BridgingPolicy {
-    /// Pontuação mínima de *bridging* (`min_g support_g`) em `(0.0, 1.0]`.
+    /// Pontuação mínima de *bridging* (`(∏ support_g)^(1/k)`) em `(0.0, 1.0]`.
     pub min_bridging_score: f64,
     /// Quantidade mínima de grupos distintos exigidos (`>= 2`).
     pub min_distinct_groups: usize,
@@ -101,7 +101,7 @@ pub struct DeliberationOutcome {
     pub proposal_id: String,
     /// Indica se a proposta passou pelo critério de *bridging* fail-closed.
     pub approved: bool,
-    /// Pontuação de *bridging* (`min_g support_g(statement)`) em `[0.0, 1.0]`.
+    /// Pontuação de *bridging* (média geométrica `(∏ support_g)^(1/k)` alinhada a `governance.rs`) em `[0.0, 1.0]`.
     pub bridging_score: f64,
     /// Apoio majoritário global ponderado por reputação × confiança em `[0.0, 1.0]`.
     pub overall_weighted_support: f64,
@@ -239,8 +239,8 @@ impl BridgingEvaluator for ReputationMatrix {
         let proposal_weights = self.vote_weights.get(proposal_id);
 
         let mut group_supports = BTreeMap::new();
+        let mut group_ratios = Vec::with_capacity(ordered_groups.len());
         let mut dissenting_groups = Vec::new();
-        let mut bridging_score = 1.0_f64;
         let mut weighted_support_num = 0.0_f64;
         let mut weighted_support_den = 0.0_f64;
         let mut all_groups_met_participation = true;
@@ -287,9 +287,7 @@ impl BridgingEvaluator for ReputationMatrix {
             };
 
             group_supports.insert(group.id.clone(), support_ratio);
-            if support_ratio < bridging_score {
-                bridging_score = support_ratio;
-            }
+            group_ratios.push(support_ratio);
             weighted_support_num += group.weight * support_ratio;
             weighted_support_den += group.weight;
 
@@ -304,24 +302,15 @@ impl BridgingEvaluator for ReputationMatrix {
             }
         }
 
+        let bridging_score = geometric_bridging_score(&group_ratios);
+
         let group_weighted_support = if weighted_support_den > 0.0 {
             (weighted_support_num / weighted_support_den).clamp(0.0, 1.0)
         } else {
             0.0
         };
 
-        let total_voters = self.voters.len();
-        let mean_phi = if total_voters == 0 || self.voters.values().any(|v| !v.phi_c.is_finite()) {
-            0.0
-        } else {
-            let avg = self.voters.values().map(|v| v.phi_c).sum::<f64>() / total_voters as f64;
-            if avg.is_finite() {
-                avg
-            } else {
-                0.0
-            }
-        };
-        let table_live = mean_phi.is_finite() && mean_phi > 0.577350;
+        let table_live = self.is_table_live();
 
         let approved = table_live
             && all_groups_met_participation

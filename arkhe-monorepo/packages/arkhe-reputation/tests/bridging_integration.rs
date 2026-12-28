@@ -137,18 +137,33 @@ fn polarizing_majority_fails_bridging_while_cross_group_statement_passes_and_pre
     assert!(polar_outcome.dissenting_groups[0].minority_preserved);
 
     // P-TRANSVERSAL tem apoio >= 0.5 em ambos os grupos (5/7 ≈ 0.714 e 2/3 ≈ 0.667) -> PASSA.
+    // Critério alinhado com `governance.rs`: média geométrica sqrt((5/7) * (2/3)) ≈ 0.69006556.
     let cross_outcome = matrix
         .evaluate_bridging("P-TRANSVERSAL", &groups, &policy)
         .unwrap();
+    let expected_geom = ((5.0_f64 / 7.0) * (2.0_f64 / 3.0)).sqrt();
     assert!(cross_outcome.table_live);
     assert!(
         cross_outcome.approved,
         "proposta com apoio transversal entre grupos distintos deve passar"
     );
     assert!(
-        (cross_outcome.bridging_score - (2.0 / 3.0)).abs() < 1e-9,
-        "bridging_score esperado 2/3, obtido {}",
+        (cross_outcome.bridging_score - expected_geom).abs() < 1e-9,
+        "bridging_score geométrico esperado {expected_geom}, obtido {}",
         cross_outcome.bridging_score
+    );
+
+    // Paridade direta com `ReputationMatrix::compute_bridging_metrics` (`governance.rs`).
+    for group in &groups {
+        for member in &group.member_ids {
+            matrix.assign_voter_group(member, &group.id).unwrap();
+        }
+    }
+    let gov_metrics = matrix.compute_bridging_metrics("P-TRANSVERSAL").unwrap();
+    let expected_bps = (cross_outcome.bridging_score * 10_000.0).round() as u16;
+    assert_eq!(
+        gov_metrics.bridging_score_bps, expected_bps,
+        "bridging.rs e governance.rs devem produzir o mesmo bridging_score_bps"
     );
     // Consenso NÃO apaga dissenso: ambos os grupos com votantes contrários permanecem registrados.
     assert_eq!(

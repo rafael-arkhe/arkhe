@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IPluralDeliberationVerifier, PluralDeliberationAttestation} from "./DataCoalitionTreasury.sol";
 import {IDataCoalitionRoyaltyTreasury} from "./IDataCoalitionRoyaltyTreasury.sol";
 
 interface ICoalitionAlloPool {
@@ -30,6 +31,7 @@ contract DataCoalitionRoyaltyTreasury is AccessControl, ReentrancyGuard, IDataCo
     uint256 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
 
     ICoalitionAlloPool public immutable pool;
+    IPluralDeliberationVerifier public immutable verifier;
     uint256 public immutable minBridgingScoreBps;
     uint256 public protocolFeeBps;
     address public communityReserve;
@@ -45,13 +47,15 @@ contract DataCoalitionRoyaltyTreasury is AccessControl, ReentrancyGuard, IDataCo
     mapping(uint256 => LicenseProposal) public licenses;
     mapping(uint256 => mapping(address => bool)) public hasEndorsedLicense;
     mapping(uint256 => BridgingAttestation) public bridgingAttestations;
+    mapping(bytes32 => bool) public usedAttestations;
 
-    constructor(address _pool, uint256 _minBridgingScoreBps, address _communityReserve) {
-        if (_pool == address(0)) revert ZeroAddress();
+    constructor(address _pool, address _verifier, uint256 _minBridgingScoreBps, address _communityReserve) {
+        if (_pool == address(0) || _verifier == address(0)) revert ZeroAddress();
         if (_minBridgingScoreBps == 0 || _minBridgingScoreBps > BPS_DENOMINATOR) {
             revert InvalidBridgingAttestation();
         }
         pool = ICoalitionAlloPool(_pool);
+        verifier = IPluralDeliberationVerifier(_verifier);
         minBridgingScoreBps = _minBridgingScoreBps;
         communityReserve = _communityReserve;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -171,13 +175,11 @@ contract DataCoalitionRoyaltyTreasury is AccessControl, ReentrancyGuard, IDataCo
         }
     }
 
-    /// @notice Aprova licença mediante atestação ancorada de *bridging* P-04 off-chain.
+    /// @notice Aprova licença mediante atestado criptográfico P-04 verificado via `IPluralDeliberationVerifier`.
     function anchorBridgingApproval(
         uint256 licenseId,
-        bytes32 attestationHash,
-        uint256 bridgingScoreBps,
-        uint256 distinctGroups,
-        uint256 dissentingGroups
+        PluralDeliberationAttestation calldata attestation,
+        bytes calldata signature
     ) external override onlyRole(BRIDGING_ORACLE_ROLE) {
         LicenseProposal storage license = licenses[licenseId];
         if (!license.exists) revert LicenseNotFound(licenseId);
@@ -185,24 +187,40 @@ contract DataCoalitionRoyaltyTreasury is AccessControl, ReentrancyGuard, IDataCo
 
         Dataset storage d = datasets[license.datasetId];
         if (d.revokedConsentCount > 0) revert DatasetConsentRevoked(license.datasetId);
+
+        if (!verifier.verifyAttestation(attestation, signature)) {
+            revert InvalidBridgingAttestation();
+        }
         if (
-            attestationHash == bytes32(0) || distinctGroups < MIN_BRIDGING_GROUPS
-                || bridgingScoreBps < minBridgingScoreBps || bridgingScoreBps > BPS_DENOMINATOR
-                || dissentingGroups > distinctGroups
+            attestation.dissentLogHash == bytes32(0) || attestation.groupCount < MIN_BRIDGING_GROUPS
+                || attestation.bridgingScoreBps < minBridgingScoreBps || attestation.bridgingScoreBps > BPS_DENOMINATOR
         ) {
             revert InvalidBridgingAttestation();
         }
 
+        bytes32 digest = verifier.attestationDigest(attestation);
+        if (digest == bytes32(0)) revert InvalidBridgingAttestation();
+        if (usedAttestations[digest]) revert AttestationAlreadyUsed(digest);
+
+        usedAttestations[digest] = true;
         bridgingAttestations[licenseId] = BridgingAttestation({
-            attestationHash: attestationHash,
-            bridgingScoreBps: bridgingScoreBps,
-            distinctGroups: distinctGroups,
-            dissentingGroups: dissentingGroups,
+            attestationHash: digest,
+            dissentLogHash: attestation.dissentLogHash,
+            bridgingScoreBps: attestation.bridgingScoreBps,
+            distinctGroups: attestation.groupCount,
+            dissentCount: attestation.dissentCount,
             anchored: true
         });
         license.approved = true;
 
-        emit LicenseBridgingAnchored(licenseId, attestationHash, bridgingScoreBps, distinctGroups, dissentingGroups);
+        emit LicenseBridgingAnchored(
+            licenseId,
+            digest,
+            attestation.dissentLogHash,
+            attestation.bridgingScoreBps,
+            attestation.groupCount,
+            attestation.dissentCount
+        );
         emit LicenseApproved(licenseId, license.datasetId, license.licensee);
     }
 
