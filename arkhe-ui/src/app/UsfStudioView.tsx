@@ -71,6 +71,7 @@ import {
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
   resolveNegativeVectorDetail,
+  resolveUsfConnectivityTauState,
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
@@ -280,6 +281,9 @@ export function UsfStudioView({
   });
 
   const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
   const [modal, setModal] = useState<ActiveModalState>(null);
   const [projFormError, setProjFormError] = useState<{
     summary: string;
@@ -297,6 +301,28 @@ export function UsfStudioView({
   useEffect(() => {
     registerArkheElements();
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      announce('Conexão restaurada no USF P7 Studio.', 'polite');
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      announce(
+        'Conexão offline detectada. Telemetria degradada para HOLD (CONEXAO_OFFLINE_DADOS_EM_CACHE).',
+        'polite',
+      );
+    };
+    setIsOnline(window.navigator.onLine);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [announce]);
 
   // Tela 1: Workspace (25 labs)
   const [familyFilter, setFamilyFilter] = useState<'ALL' | UsfLabFamily>('ALL');
@@ -540,6 +566,11 @@ export function UsfStudioView({
   const acMatrixEvaluation = useMemo(
     () => evaluateUsfAcMatrixTelemetry(acMatrixTelemetryOverride, telemetryNowUtcOverride),
     [acMatrixTelemetryOverride, telemetryNowUtcOverride],
+  );
+
+  const connectivityTauState = useMemo(
+    () => resolveUsfConnectivityTauState(isOnline, acMatrixEvaluation.status),
+    [isOnline, acMatrixEvaluation.status],
   );
 
   const acTelemetrySummary = useMemo(() => {
@@ -1119,6 +1150,28 @@ export function UsfStudioView({
         </div>
       )}
 
+      {!connectivityTauState.isOnline && (
+        <div
+          className="usf-banner usf-banner--warn"
+          role="status"
+          aria-live="polite"
+          data-testid="usf-connectivity-status-banner"
+        >
+          <div>
+            <strong>
+              {connectivityTauState.degradedToHold
+                ? `HOLD (${connectivityTauState.reasonCode})`
+                : `Modo offline (${connectivityTauState.status})`}
+            </strong>
+            <p>
+              {connectivityTauState.degradedToHold
+                ? 'Conexão offline detectada: telemetria degradada em modo fail-closed de VERIFIED para HOLD enquanto os dados permanecerem em cache.'
+                : 'Conexão offline detectada: estado não verificado preservado em modo fail-closed sem promoção para VERIFIED.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Telemetria viva AC-01..AC-16 e 25/25 labs (estritamente fail-closed) */}
       <section
         className="usf-panel"
@@ -1137,9 +1190,21 @@ export function UsfStudioView({
           </div>
           <div className="usf-actions">
             {acTelemetrySummary ? (
-              <span className="usf-badge usf-badge--ok" data-testid="usf-ac-telemetry-status-badge">
-                VERIFICADO
-              </span>
+              connectivityTauState.degradedToHold ? (
+                <span
+                  className="usf-badge usf-badge--warn"
+                  data-testid="usf-ac-telemetry-status-badge"
+                >
+                  HOLD ({connectivityTauState.reasonCode})
+                </span>
+              ) : (
+                <span
+                  className="usf-badge usf-badge--ok"
+                  data-testid="usf-ac-telemetry-status-badge"
+                >
+                  VERIFICADO
+                </span>
+              )
             ) : (
               <span
                 className="usf-badge usf-badge--err"

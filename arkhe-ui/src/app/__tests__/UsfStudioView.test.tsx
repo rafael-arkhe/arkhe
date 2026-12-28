@@ -2030,7 +2030,7 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     const addSpy = vi.spyOn(window, 'addEventListener');
     const removeSpy = vi.spyOn(window, 'removeEventListener');
 
-    const { container, unmount } = renderUsfStudio({
+    const { container } = renderUsfStudio({
       initialView: 'workspace',
       acMatrixTelemetryOverride: validTelemetry,
       telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
@@ -2073,7 +2073,7 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     // Cleanup dos listeners online/offline ao desmontar
     expect(addSpy).toHaveBeenCalledWith('online', expect.any(Function));
     expect(addSpy).toHaveBeenCalledWith('offline', expect.any(Function));
-    unmount();
+    cleanupAll();
     expect(removeSpy).toHaveBeenCalledWith('online', expect.any(Function));
     expect(removeSpy).toHaveBeenCalledWith('offline', expect.any(Function));
   });
@@ -2098,7 +2098,9 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
     ).toBe('INDISPONIVEL_FAIL_CLOSED');
     expect(
-      container.querySelector('[data-testid="usf-connectivity-status-banner"]')?.getAttribute('role'),
+      container
+        .querySelector('[data-testid="usf-connectivity-status-banner"]')
+        ?.getAttribute('role'),
     ).toBe('status');
 
     onLineSpy.mockReturnValue(true);
