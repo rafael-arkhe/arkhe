@@ -41,7 +41,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=64m
+      - /tmp:noexec,nosuid,nodev,size=64m
     depends_on:
       roquo-sim:
         condition: service_healthy
@@ -73,7 +73,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=64m
+      - /tmp:noexec,nosuid,nodev,size=64m
     networks:
       - arkhe-network
 
@@ -99,7 +99,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=64m
+      - /tmp:noexec,nosuid,nodev,size=64m
     networks:
       - arkhe-network
 
@@ -121,7 +121,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=64m
+      - /tmp:noexec,nosuid,nodev,size=64m
     networks:
       - arkhe-network
 
@@ -145,8 +145,8 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=128m
-      - /home/arkhe/.streamlit:noexec,nosuid,size=32m
+      - /tmp:noexec,nosuid,nodev,size=128m
+      - /home/arkhe/.streamlit:noexec,nosuid,nodev,size=32m
     depends_on:
       event-processor:
         condition: service_healthy

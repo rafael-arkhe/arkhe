@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use crate::reputation::ReputationScore;
 
 /// Versão canônica do schema de atestado de deliberação plural (`P-04`).
-pub const PLURAL_DELIBERATION_SCHEMA_VERSION: &str = "arkhe.p04.plural_deliberation.v1";
+pub const PLURAL_DELIBERATION_SCHEMA_VERSION: &str = "arkhe.p04.plural_deliberation.v2";
 
 /// Domínio de separação canônico compartilhado entre Rust (`arkhe-reputation`,
 /// `arkhe-governance`) e Solidity (`DataCoalitionTreasury.sol`).
-pub const PLURAL_DELIBERATION_DOMAIN_TAG: &[u8] = b"ARKHE:P04:PLURAL_DELIBERATION:v1";
+pub const PLURAL_DELIBERATION_DOMAIN_TAG: &[u8] = b"ARKHE:P04:PLURAL_DELIBERATION:v2";
 
 /// Prefixo de separação de domínio para o hash canônico do registro de dissenso.
 pub const DISSENT_LOG_DOMAIN_TAG: &[u8] = b"ARKHE:P04:DISSENT_LOG:v1:";
@@ -75,6 +75,7 @@ pub struct PluralDeliberationAttestation {
     pub schema_version: String,
     pub proposal_id: [u8; 32],
     pub policy_digest: [u8; 32],
+    pub execution_digest: [u8; 32],
     pub bridging_score_bps: u16,
     pub group_count: u16,
     pub min_group_support_bps: u16,
@@ -90,10 +91,11 @@ impl PluralDeliberationAttestation {
     /// Computa o digest `keccak256(abi.encode(...))` idêntico ao verificador Solidity.
     pub fn compute_digest(&self) -> [u8; 32] {
         let domain_hash: [u8; 32] = Keccak256::digest(PLURAL_DELIBERATION_DOMAIN_TAG).into();
-        let mut encoded = Vec::with_capacity(11 * 32);
+        let mut encoded = Vec::with_capacity(12 * 32);
         encoded.extend_from_slice(&domain_hash);
         encoded.extend_from_slice(&self.proposal_id);
         encoded.extend_from_slice(&self.policy_digest);
+        encoded.extend_from_slice(&self.execution_digest);
         push_abi_u64(&mut encoded, u64::from(self.bridging_score_bps));
         push_abi_u64(&mut encoded, u64::from(self.group_count));
         push_abi_u64(&mut encoded, u64::from(self.min_group_support_bps));
@@ -138,6 +140,29 @@ pub fn compute_dissent_log_hash(proposal_id: &str, dissents: &[DissentEntry]) ->
         hasher.update(entry.reason.as_bytes());
     }
     hasher.finalize().into()
+}
+
+/// Calcula o *bridging score* estilo Polis em `[0.0, 1.0]` a partir dos apoios
+/// ponderados por grupo usando média geométrica (`(∏ support_g)^(1/k)`).
+///
+/// Retorna `0.0` (fail-closed) se houver menos de `DEFAULT_MIN_GROUP_COUNT` grupos,
+/// qualquer razão não-finita ou qualquer grupo com apoio `<= 0.0`.
+pub(crate) fn geometric_bridging_score(ratios: &[f64]) -> f64 {
+    if ratios.len() < usize::from(DEFAULT_MIN_GROUP_COUNT)
+        || ratios.iter().any(|&r| !r.is_finite() || r <= 0.0)
+    {
+        return 0.0;
+    }
+    let prod = ratios
+        .iter()
+        .copied()
+        .map(|r| r.clamp(0.0, 1.0))
+        .product::<f64>();
+    if !prod.is_finite() || prod <= 0.0 {
+        0.0
+    } else {
+        prod.powf(1.0 / ratios.len() as f64).clamp(0.0, 1.0)
+    }
 }
 
 fn push_abi_u64(buf: &mut Vec<u8>, value: u64) {
@@ -482,15 +507,8 @@ impl ReputationMatrix {
         }
 
         let group_count = u16::try_from(ratios.len()).unwrap_or(u16::MAX);
-        let bridging_score_bps = if ratios.len() < usize::from(DEFAULT_MIN_GROUP_COUNT)
-            || ratios.iter().any(|&r| r <= 0.0)
-        {
-            0
-        } else {
-            let prod = ratios.iter().copied().product::<f64>();
-            let geom = prod.powf(1.0 / ratios.len() as f64).clamp(0.0, 1.0);
-            ((geom * f64::from(BPS_SCALE)).round() as u16).min(BPS_SCALE)
-        };
+        let geom = geometric_bridging_score(&ratios);
+        let bridging_score_bps = ((geom * f64::from(BPS_SCALE)).round() as u16).min(BPS_SCALE);
 
         let participant_count = u32::try_from(votes.len()).unwrap_or(u32::MAX);
         let dissent_count =
@@ -507,17 +525,21 @@ impl ReputationMatrix {
     }
 
     /// Emite o atestado criptográfico canônico `PluralDeliberationAttestation` (`P-04`),
-    /// vinculando `proposal_id`, `policy_digest`, métricas de *bridging* e o hash do
-    /// registro explícito de dissenso.
+    /// vinculando `proposal_id`, `policy_digest`, `execution_digest`, métricas de
+    /// *bridging* e o hash do registro explícito de dissenso.
     pub fn issue_plural_deliberation_attestation(
         &self,
         proposal_id: &str,
         policy_digest: [u8; 32],
+        execution_digest: [u8; 32],
         issued_at: u64,
         ttl_secs: u64,
     ) -> Result<PluralDeliberationAttestation, GovernanceError> {
         if !self.proposals.iter().any(|p| p.id == proposal_id) {
             return Err(GovernanceError::UnknownProposal(proposal_id.to_string()));
+        }
+        if execution_digest == [0u8; 32] {
+            return Err(GovernanceError::ZeroExecutionDigest);
         }
         let expires_at = issued_at
             .checked_add(ttl_secs)
@@ -551,6 +573,7 @@ impl ReputationMatrix {
             schema_version: PLURAL_DELIBERATION_SCHEMA_VERSION.to_string(),
             proposal_id: proposal_id_hash(proposal_id),
             policy_digest,
+            execution_digest,
             bridging_score_bps: metrics.bridging_score_bps,
             group_count: metrics.group_count,
             min_group_support_bps: metrics.min_group_support_bps,
@@ -599,6 +622,8 @@ pub enum GovernanceError {
     InsufficientQuorum,
     #[error("janela temporal inválida para emissão do atestado P-04")]
     InvalidAttestationWindow,
+    #[error("execution_digest ausente (zero) na emissão do atestado P-04")]
+    ZeroExecutionDigest,
 }
 
 #[cfg(test)]
@@ -941,16 +966,19 @@ mod tests {
         }
 
         let policy_digest = [0x42u8; 32];
+        let execution_digest = [0x55u8; 32];
         let att = m
             .issue_plural_deliberation_attestation(
                 "COALITION-LIC-001",
                 policy_digest,
+                execution_digest,
                 1_700_000_000,
                 86_400,
             )
             .unwrap();
 
         assert_eq!(att.schema_version, PLURAL_DELIBERATION_SCHEMA_VERSION);
+        assert_eq!(att.execution_digest, execution_digest);
         assert_eq!(att.group_count, 2);
         assert_eq!(att.bridging_score_bps, 7_500);
         assert_eq!(att.min_group_support_bps, 7_500);
@@ -960,6 +988,16 @@ mod tests {
         assert_eq!(att.attestation_digest, att.compute_digest());
         assert!(att.bridging_score_bps >= DEFAULT_MIN_BRIDGING_SCORE_BPS);
         assert!(att.min_group_support_bps >= DEFAULT_MIN_GROUP_SUPPORT_BPS);
+        assert_eq!(
+            m.issue_plural_deliberation_attestation(
+                "COALITION-LIC-001",
+                policy_digest,
+                [0u8; 32],
+                1_700_000_000,
+                86_400,
+            ),
+            Err(GovernanceError::ZeroExecutionDigest)
+        );
     }
 
     #[test]
@@ -1012,6 +1050,7 @@ mod tests {
             .issue_plural_deliberation_attestation(
                 "COALITION-POLARIZED",
                 [0x11u8; 32],
+                [0x44u8; 32],
                 1_700_000_000,
                 3_600,
             )
@@ -1054,6 +1093,7 @@ mod tests {
             .issue_plural_deliberation_attestation(
                 "COALITION-ECHO",
                 [0x22u8; 32],
+                [0x44u8; 32],
                 1_700_000_000,
                 3_600,
             )
@@ -1087,6 +1127,7 @@ mod tests {
             schema_version: PLURAL_DELIBERATION_SCHEMA_VERSION.to_string(),
             proposal_id: [0x11u8; 32],
             policy_digest: [0x22u8; 32],
+            execution_digest: [0x44u8; 32],
             bridging_score_bps: 7_500,
             group_count: 3,
             min_group_support_bps: 6_500,
@@ -1098,10 +1139,17 @@ mod tests {
             attestation_digest: [0u8; 32],
         };
         let digest = att.compute_digest();
+        let mut tampered = att.clone();
+        tampered.execution_digest = [0x99u8; 32];
+        assert_ne!(
+            digest,
+            tampered.compute_digest(),
+            "alterar execution_digest deve alterar o digest canônico"
+        );
         let expected: [u8; 32] = [
-            0x83, 0x69, 0x67, 0x2e, 0x7b, 0x89, 0x55, 0x58, 0x6e, 0x6a, 0xb8, 0xc4, 0x93, 0xf7,
-            0x91, 0x62, 0x20, 0x94, 0x7a, 0xd3, 0x55, 0x88, 0x3c, 0x2f, 0xb0, 0x79, 0x5a, 0x8b,
-            0x8a, 0x66, 0x2e, 0xed,
+            0x09, 0x29, 0xa2, 0xda, 0x8e, 0x95, 0x27, 0x18, 0x4d, 0x6b, 0xda, 0xb3, 0x1e, 0x46,
+            0x34, 0x60, 0x09, 0xf0, 0xc9, 0x72, 0x0e, 0xf7, 0xf2, 0xf4, 0xbc, 0xcf, 0xe7, 0xf1,
+            0x7c, 0x83, 0xe9, 0x09,
         ];
         assert_eq!(digest, expected);
     }
@@ -1219,6 +1267,7 @@ mod tests {
             low_phi.issue_plural_deliberation_attestation(
                 "P-LOW-PHI",
                 [0x55u8; 32],
+                [0x66u8; 32],
                 1_700_000_000,
                 3_600
             ),

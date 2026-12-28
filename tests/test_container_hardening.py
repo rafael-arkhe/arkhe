@@ -1,11 +1,12 @@
-"""Testes de contrato fail-closed de hardening Prod-Hardened para Docker Compose.
+"""Testes de contrato fail-closed de hardening Prod-Hardened para Docker Compose e Dockerfiles.
 
-Verifica todos os manifestos `*compose*.y*ml` do repositório quanto a:
+Verifica todos os manifestos `*compose*.y*ml` e `Dockerfile*` do repositório quanto a:
 1. Pinagem de imagens (sem `:latest`, sem tag ausente ou flutuante).
 2. Ausência de segredos literais hardcoded em variáveis `environment`.
-3. Publicação de portas restrita à interface de loopback (`127.0.0.1:`).
+3. Publicação de portas restrita à interface de loopback (`127.0.0.1:` / `[::1]:`).
 4. Controles de contenção obrigatórios (`read_only: true`, `cap_drop: [ALL]`,
-   `security_opt: [no-new-privileges:true]`, sem `privileged: true`).
+   `security_opt: [no-new-privileges:true]`, `tmpfs` limitado em `/tmp` com
+   `noexec,nosuid,nodev,size=...`, sem `privileged: true`).
 5. Poda de serviços obsoletos sem consumidor em `manifold-8/docker-compose.integrated.yml`.
 """
 
@@ -17,6 +18,20 @@ import re
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        ".lake",
+        ".venv",
+        "venv",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        "__pycache__",
+    }
+)
 
 EXPECTED_COMPOSE_FILES = (
     REPO_ROOT / "arkhe-monorepo" / "manifold-8" / "docker-compose.integrated.yml",
@@ -59,6 +74,9 @@ FLOATING_TAGS = frozenset({"latest", "alpine", "slim", "stable", "edge", "main",
 LOOPBACK_SHORT_PORT_RE = re.compile(
     r"^(?:127\.0\.0\.1|\[::1\]):\d+(?:-\d+)?:\d+(?:-\d+)?(?:/(?:tcp|udp))?$"
 )
+
+_FROM_RE = re.compile(r"^\s*FROM\s+(.+?)\s*$", re.IGNORECASE)
+_SIZE_OPT_RE = re.compile(r"^size=\d+[kmgKMG]?$")
 
 
 def _strip_yaml_comment(line: str) -> str:
@@ -248,14 +266,72 @@ def discover_compose_files(repo_root: pathlib.Path = REPO_ROOT) -> list[pathlib.
     found: list[pathlib.Path] = []
     for path in sorted(repo_root.rglob("*compose*.y*ml")):
         rel_parts = path.relative_to(repo_root).parts
-        if any(
-            part in {".git", "node_modules", "target", ".venv", "venv", "dist", "build"}
-            for part in rel_parts
-        ):
+        if any(part in IGNORED_DIRS for part in rel_parts):
             continue
         if path.is_file():
             found.append(path)
     return found
+
+
+def discover_dockerfiles(repo_root: pathlib.Path = REPO_ROOT) -> list[pathlib.Path]:
+    """Descobre todos os arquivos `Dockerfile*` no repositório."""
+    found: list[pathlib.Path] = []
+    for path in sorted(repo_root.rglob("Dockerfile*")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
+            continue
+        if path.is_file():
+            found.append(path)
+    return found
+
+
+def _uses_latest_tag(image_ref: str) -> bool:
+    """Retorna True se a referência de imagem usa `:latest`."""
+    ref = image_ref.strip().strip("'\"")
+    without_digest = ref.split("@", 1)[0]
+    last_segment = without_digest.rsplit("/", 1)[-1]
+    if ":" not in last_segment:
+        return False
+    tag = last_segment.rsplit(":", 1)[1].lower()
+    return tag == "latest"
+
+
+def _has_bounded_tmpfs(tmpfs_cfg: Any) -> bool:
+    """Verifica presença de `tmpfs` limitado em `/tmp` com `size=`, `noexec`, `nosuid`, `nodev`."""
+    if tmpfs_cfg is None:
+        return False
+    entries = [tmpfs_cfg] if isinstance(tmpfs_cfg, str) else list(tmpfs_cfg)
+    for raw in entries:
+        text = str(raw).strip()
+        if not text.startswith("/tmp:"):
+            continue
+        opts = [opt.strip() for opt in text.split(":", 1)[1].split(",") if opt.strip()]
+        has_size = any(_SIZE_OPT_RE.match(opt) for opt in opts)
+        required_flags = {"noexec", "nosuid", "nodev"}
+        if has_size and required_flags.issubset(set(opts)):
+            return True
+    return False
+
+
+def validate_dockerfile_no_latest(path: pathlib.Path) -> list[str]:
+    """Audita instruções `FROM` de um Dockerfile contra `:latest`."""
+    violations: list[str] = []
+    for lineno, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        match = _FROM_RE.match(raw_line)
+        if not match:
+            continue
+        tokens = match.group(1).split()
+        image_token: str | None = None
+        for tok in tokens:
+            if tok.startswith("--"):
+                continue
+            image_token = tok
+            break
+        if image_token and _uses_latest_tag(image_token):
+            violations.append(
+                f"FAIL_CLOSED [{path}:{lineno}]: instrução FROM usa tag mutável ':latest' ({image_token})"
+            )
+    return violations
 
 
 def audit_compose_document(doc: dict[str, Any], source_label: str) -> list[str]:
@@ -366,6 +442,12 @@ def audit_compose_document(doc: dict[str, Any], source_label: str) -> list[str]:
                 f"FAIL_CLOSED [{source_label}:{svc_name}]: 'security_opt: [no-new-privileges:true]' obrigatório"
             )
 
+        if not _has_bounded_tmpfs(raw_svc.get("tmpfs")):
+            violations.append(
+                f"FAIL_CLOSED [{source_label}:{svc_name}]: 'tmpfs' limitado em '/tmp' com "
+                "'noexec,nosuid,nodev,size=...' obrigatório"
+            )
+
     return violations
 
 
@@ -374,6 +456,19 @@ def test_expected_compose_manifests_are_discovered() -> None:
     discovered = set(discover_compose_files())
     for expected in EXPECTED_COMPOSE_FILES:
         assert expected in discovered, f"Manifesto Compose esperado ausente: {expected}"
+
+    dockerfiles = discover_dockerfiles()
+    assert dockerfiles, "Nenhum Dockerfile encontrado no repositório"
+
+
+def test_all_dockerfiles_forbid_latest_tag() -> None:
+    """Garante que nenhum Dockerfile do repositório usa tag mutável `:latest`."""
+    violations: list[str] = []
+    for dockerfile in discover_dockerfiles():
+        violations.extend(validate_dockerfile_no_latest(dockerfile))
+    assert violations == [], "Violações em Dockerfiles:\n" + "\n".join(
+        f"  - {item}" for item in violations
+    )
 
 
 def test_all_repository_compose_manifests_pass_prod_hardened_contract() -> None:
@@ -411,8 +506,16 @@ def test_manifold8_compose_prunes_consumerless_obsolete_services() -> None:
     )
 
 
-def test_negative_guards_reject_latest_secrets_public_binds_and_missing_hardening() -> None:
+def test_negative_guards_reject_latest_secrets_public_binds_and_missing_hardening(
+    tmp_path: pathlib.Path,
+) -> None:
     """Testes negativos sintéticos: cada controle deve falhar fechado diante de violações."""
+    bad_dockerfile = tmp_path / "Dockerfile.bad"
+    bad_dockerfile.write_text("FROM python:latest AS builder\n", encoding="utf-8")
+    df_violations = validate_dockerfile_no_latest(bad_dockerfile)
+    assert len(df_violations) == 1
+    assert ":latest" in df_violations[0]
+
     bad_compose = """
 services:
   legacy-app:
@@ -422,6 +525,8 @@ services:
       API_TOKEN: ${API_TOKEN:-hardcoded_fallback}
     ports:
       - "9000:9000"
+    tmpfs:
+      - /tmp
 """
     doc = load_compose_document(bad_compose)
     violations = audit_compose_document(doc, "synthetic/bad-compose.yml")
@@ -434,6 +539,7 @@ services:
     assert "'read_only: true' obrigatório" in joined
     assert "'cap_drop: [ALL]' obrigatório" in joined
     assert "'security_opt: [no-new-privileges:true]' obrigatório" in joined
+    assert "'tmpfs' limitado em '/tmp'" in joined
 
 
 def test_positive_control_hardened_service_with_pinned_digest_passes() -> None:
@@ -453,7 +559,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:noexec,nosuid,size=64m
+      - /tmp:noexec,nosuid,nodev,size=64m
 """
     doc = load_compose_document(good_compose)
     assert audit_compose_document(doc, "synthetic/good-compose.yml") == []
