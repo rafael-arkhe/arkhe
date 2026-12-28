@@ -291,8 +291,10 @@ struct WebhookClientKey {
     connect_timeout: Duration,
 }
 
+type WebhookClientCacheEntries = HashMap<WebhookClientKey, (Instant, reqwest::Client)>;
+
 struct WebhookClientCache {
-    entries: Mutex<HashMap<WebhookClientKey, (Instant, reqwest::Client)>>,
+    entries: Mutex<WebhookClientCacheEntries>,
     max_entries: usize,
     ttl: Duration,
 }
@@ -377,35 +379,57 @@ impl WebhookClientCache {
 
     fn lock_entries(
         &self,
-    ) -> Result<
-        std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>>,
-        RecurrencyError,
-    > {
+    ) -> Result<std::sync::MutexGuard<'_, WebhookClientCacheEntries>, RecurrencyError> {
         match self.entries.lock() {
             Ok(guard) => Ok(guard),
-            Err(poisoned) => {
-                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
-                Ok(poisoned.into_inner())
+            Err(_) => {
+                tracing::error!("iguard webhook client cache mutex poisoned; failing closed");
+                Err(RecurrencyError::Transport(
+                    "FAIL_CLOSED: iguard webhook client cache mutex poisoned".into(),
+                ))
             }
         }
     }
 }
 
-#[allow(dead_code)]
 async fn read_bounded_webhook_body(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     max_bytes: usize,
 ) -> Result<Vec<u8>, RecurrencyError> {
-    let _ = max_bytes;
-    response
-        .bytes()
+    if let Some(len) = response.content_length() {
+        if len > max_bytes as u64 {
+            return Err(RecurrencyError::Transport(format!(
+                "FAIL_CLOSED: webhook response body exceeds limit of {max_bytes} bytes (content-length: {len})"
+            )));
+        }
+    }
+
+    let initial_cap = response
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map(|len| len.min(max_bytes))
+        .unwrap_or(0);
+    let mut body = Vec::with_capacity(initial_cap);
+
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|e| RecurrencyError::Transport(e.to_string()))
+        .map_err(|e| RecurrencyError::Transport(e.to_string()))?
+    {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(RecurrencyError::Transport(format!(
+                "FAIL_CLOSED: webhook response body exceeds limit of {max_bytes} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok(body)
 }
 
 fn build_webhook_client(key: &WebhookClientKey) -> Result<reqwest::Client, RecurrencyError> {
     reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(key.connect_timeout)
         .dns_resolver(Arc::new(SsrfSafeDnsResolver::new(key.policy)))
@@ -657,9 +681,8 @@ impl MissionSafetyKernel {
             )));
         }
 
-        response
-            .json::<IguardResponse>()
-            .await
+        let body = read_bounded_webhook_body(response, MAX_WEBHOOK_RESPONSE_BYTES).await?;
+        serde_json::from_slice::<IguardResponse>(&body)
             .map_err(|e| RecurrencyError::Transport(e.to_string()))
     }
 }

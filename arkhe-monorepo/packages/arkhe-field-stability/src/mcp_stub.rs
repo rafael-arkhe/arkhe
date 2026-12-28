@@ -75,10 +75,11 @@ pub struct McpClient {
 
 impl McpClient {
     /// Valida `base_url` e constrói um cliente MCP endurecido com
-    /// `connect_timeout(5s)`, `timeout(15s)` e `reqwest::redirect::Policy::none()`.
+    /// `no_proxy()`, `connect_timeout(5s)`, `timeout(15s)` e `reqwest::redirect::Policy::none()`.
     pub fn try_new(base_url: &str) -> Result<Self> {
         let normalized_base = validate_base_url(base_url)?;
         let client = Client::builder()
+            .no_proxy()
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
