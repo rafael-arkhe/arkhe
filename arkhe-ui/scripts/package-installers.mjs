@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -41,11 +42,13 @@ import {
   INTERFACE_FAMILIES,
   normalizeExtension,
   normalizeRequiredTargets,
+  parseStrictJsonObject,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
   TARGET_SPECS,
   UNIFIED_MANIFEST_SCHEMA,
+  validateSafeArtifactFileName,
   validateUnifiedManifestContract,
   validateUnifiedReleaseManifest,
   WEB_UI_ARCHIVE_PREFIX,
@@ -57,6 +60,7 @@ export {
   getArtifactExtension,
   getNormalizedExtension,
   INTERFACE_FAMILIES,
+  parseStrictJsonObject,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
@@ -383,23 +387,45 @@ export function collectAndManifest({
   return { manifest, jsonPath, sumsPath };
 }
 
+const SENSITIVE_RELEASE_FILENAMES = new Set([
+  'credentials.json',
+  'accounts.json',
+  'intra.sqlite',
+  '.env.local',
+]);
+
+function isSensitiveReleaseFile(fileName) {
+  const lower = fileName.toLowerCase();
+  return SENSITIVE_RELEASE_FILENAMES.has(lower) || lower.endsWith('.private.pem');
+}
+
 export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTargets = {}) {
   const options = Array.isArray(optionsOrTargets)
     ? { requireTargets: optionsOrTargets }
     : (optionsOrTargets ?? {});
   const { requireTargets = [], requireFamilies = [], requireSmokeTests = false } = options;
 
-  const jsonPath = path.join(targetDir, 'SHA256SUMS.json');
-  const sumsPath = path.join(targetDir, 'SHA256SUMS');
+  const resolvedTargetDir = path.resolve(targetDir);
+  const jsonPath = path.join(resolvedTargetDir, 'SHA256SUMS.json');
+  const sumsPath = path.join(resolvedTargetDir, 'SHA256SUMS');
 
   if (!existsSync(jsonPath)) {
     throw new Error(`Manifesto ausente: ${jsonPath}`);
   }
+  const jsonStat = lstatSync(jsonPath);
+  if (jsonStat.isSymbolicLink() || !jsonStat.isFile()) {
+    throw new Error('Symlink ou entrada não-arquivo não permitida em SHA256SUMS.json.');
+  }
+
   if (!existsSync(sumsPath)) {
     throw new Error(`Arquivo de checksums ausente: ${sumsPath}`);
   }
+  const sumsStat = lstatSync(sumsPath);
+  if (sumsStat.isSymbolicLink() || !sumsStat.isFile()) {
+    throw new Error('Symlink ou entrada não-arquivo não permitida em SHA256SUMS.');
+  }
 
-  const manifest = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  const manifest = parseStrictJsonObject(readFileSync(jsonPath, 'utf8'), 'SHA256SUMS.json');
   validateUnifiedManifestContract(manifest, {
     requireExtensions,
     requireFamilies,
@@ -410,17 +436,31 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
   const expectedByFile = new Map();
 
   for (const entry of manifest.artifacts) {
-    const filePath = path.join(targetDir, entry.file);
-    if (!existsSync(filePath)) {
+    validateSafeArtifactFileName(entry.file);
+    const resolvedFilePath = path.resolve(resolvedTargetDir, entry.file);
+    const relPath = path.relative(resolvedTargetDir, resolvedFilePath);
+    if (relPath === '' || relPath.startsWith('..') || path.isAbsolute(relPath)) {
+      throw new Error(
+        `Caminho de artefato fora do diretório de destino (path traversal): ${entry.file}`,
+      );
+    }
+    if (!existsSync(resolvedFilePath)) {
       throw new Error(`Artefato listado não encontrado: ${entry.file}`);
     }
-    const actualBytes = statSync(filePath).size;
+    const entryStat = lstatSync(resolvedFilePath);
+    if (entryStat.isSymbolicLink()) {
+      throw new Error(`Symlink não permitido no diretório de release: ${entry.file}`);
+    }
+    if (!entryStat.isFile()) {
+      throw new Error(`Entrada de artefato não é arquivo regular: ${entry.file}`);
+    }
+    const actualBytes = entryStat.size;
     if (actualBytes !== entry.bytes) {
       throw new Error(
         `Tamanho divergente para ${entry.file}: esperado ${entry.bytes}, obtido ${actualBytes}`,
       );
     }
-    const actualSha = sha256FileHex(filePath);
+    const actualSha = sha256FileHex(resolvedFilePath);
     if (actualSha !== entry.sha256) {
       throw new Error(
         `SHA-256 divergente para ${entry.file}: esperado ${entry.sha256}, obtido ${actualSha}`,
@@ -429,6 +469,28 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
     expectedByFile.set(entry.file, entry.sha256);
   }
   expectedByFile.set('SHA256SUMS.json', sha256FileHex(jsonPath));
+
+  const dirEntries = readdirSync(resolvedTargetDir, { withFileTypes: true });
+  for (const dirent of dirEntries) {
+    const fullPath = path.join(resolvedTargetDir, dirent.name);
+    const entryStat = lstatSync(fullPath);
+    if (entryStat.isSymbolicLink()) {
+      throw new Error(`Symlink não permitido no diretório de release: ${dirent.name}`);
+    }
+    if (!entryStat.isFile()) {
+      throw new Error(
+        `Subdiretório ou entrada não-arquivo inesperada no diretório de release: ${dirent.name}`,
+      );
+    }
+    if (isSensitiveReleaseFile(dirent.name)) {
+      throw new Error(`Arquivo sensível não permitido no diretório de release: ${dirent.name}`);
+    }
+    if (dirent.name !== 'SHA256SUMS' && !expectedByFile.has(dirent.name)) {
+      throw new Error(
+        `Arquivo extra não listado no manifesto detectado no diretório de release: ${dirent.name}`,
+      );
+    }
+  }
 
   const sumsLines = readFileSync(sumsPath, 'utf8')
     .split(/\r?\n/)
@@ -441,15 +503,26 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
     );
   }
 
+  const seenSumsFiles = new Set();
   for (const line of sumsLines) {
     const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
     if (!match) {
       throw new Error(`Linha inválida em SHA256SUMS: ${line}`);
     }
     const [, sha, fileName] = match;
+    if (seenSumsFiles.has(fileName)) {
+      throw new Error(`Entrada duplicada em SHA256SUMS para ${fileName}.`);
+    }
+    seenSumsFiles.add(fileName);
     if (expectedByFile.get(fileName) !== sha) {
       throw new Error(`Divergência em SHA256SUMS para ${fileName}.`);
     }
+  }
+
+  if (seenSumsFiles.size !== expectedByFile.size) {
+    throw new Error(
+      `SHA256SUMS não cobre exatamente o conjunto de arquivos esperados (${seenSumsFiles.size}/${expectedByFile.size}).`,
+    );
   }
 
   return manifest;

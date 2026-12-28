@@ -19,6 +19,233 @@ export const WEB_UI_BUNDLE_RE = /^arkhe-web-ui-[A-Za-z0-9._+-]+\.(tar\.gz|zip)$/
 
 export const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
 
+function skipJsonWhitespace(text, index) {
+  let i = index;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function scanJsonStringEnd(text, start, label) {
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return i + 1;
+    }
+    if (text.charCodeAt(i) < 0x20) {
+      throw new Error(`${label}: caractere de controle não escapado em string JSON.`);
+    }
+    i += 1;
+  }
+  throw new Error(`${label}: string JSON não terminada.`);
+}
+
+function scanJsonPrimitiveEnd(text, start, label) {
+  if (text.startsWith('true', start)) {
+    return start + 4;
+  }
+  if (text.startsWith('false', start)) {
+    return start + 5;
+  }
+  if (text.startsWith('null', start)) {
+    return start + 4;
+  }
+  const ch = text[start];
+  if (ch === '-' || (ch >= '0' && ch <= '9')) {
+    let i = start + 1;
+    while (i < text.length) {
+      const c = text[i];
+      if ((c >= '0' && c <= '9') || c === '.' || c === 'e' || c === 'E' || c === '+' || c === '-') {
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+  throw new Error(`${label}: token JSON inesperado na posição ${start}.`);
+}
+
+/**
+ * Scanner JSON estrito de passagem única O(N) em tempo e O(D) em espaço auxiliar
+ * (profundidade de aninhamento) que rejeita chaves duplicadas em qualquer nível
+ * de objeto antes de delegar o parsing final a `JSON.parse`.
+ */
+export function parseStrictJsonObject(rawText, label = 'JSON') {
+  if (typeof rawText !== 'string') {
+    throw new Error(`${label}: conteúdo textual JSON esperado.`);
+  }
+
+  const stack = [];
+  let expectRoot = true;
+  let done = false;
+  let i = skipJsonWhitespace(rawText, 0);
+
+  while (i < rawText.length) {
+    if (done) {
+      throw new Error(`${label}: conteúdo excedente após objeto JSON.`);
+    }
+
+    if (expectRoot) {
+      if (rawText[i] !== '{') {
+        throw new Error(`${label}: objeto JSON esperado.`);
+      }
+      stack.push({ type: 'object', state: 'keyOrEnd', keys: new Set() });
+      expectRoot = false;
+      i = skipJsonWhitespace(rawText, i + 1);
+      continue;
+    }
+
+    const top = stack[stack.length - 1];
+
+    if (top.type === 'object') {
+      if (top.state === 'keyOrEnd' || top.state === 'key') {
+        if (top.state === 'keyOrEnd' && rawText[i] === '}') {
+          stack.pop();
+          i = skipJsonWhitespace(rawText, i + 1);
+          if (stack.length === 0) {
+            done = true;
+          } else {
+            stack[stack.length - 1].state = 'commaOrEnd';
+          }
+          continue;
+        }
+        if (rawText[i] !== '"') {
+          throw new Error(`${label}: chave de objeto JSON esperada na posição ${i}.`);
+        }
+        const end = scanJsonStringEnd(rawText, i, label);
+        const key = JSON.parse(rawText.slice(i, end));
+        if (top.keys.has(key)) {
+          throw new Error(`${label}: chave JSON duplicada detectada: "${key}".`);
+        }
+        top.keys.add(key);
+        top.state = 'colon';
+        i = skipJsonWhitespace(rawText, end);
+        continue;
+      }
+
+      if (top.state === 'colon') {
+        if (rawText[i] !== ':') {
+          throw new Error(`${label}: esperado ":" após chave JSON na posição ${i}.`);
+        }
+        top.state = 'value';
+        i = skipJsonWhitespace(rawText, i + 1);
+        continue;
+      }
+
+      if (top.state === 'commaOrEnd') {
+        if (rawText[i] === ',') {
+          top.state = 'key';
+          i = skipJsonWhitespace(rawText, i + 1);
+          continue;
+        }
+        if (rawText[i] === '}') {
+          stack.pop();
+          i = skipJsonWhitespace(rawText, i + 1);
+          if (stack.length === 0) {
+            done = true;
+          } else {
+            stack[stack.length - 1].state = 'commaOrEnd';
+          }
+          continue;
+        }
+        throw new Error(`${label}: esperado "," ou "}" na posição ${i}.`);
+      }
+    }
+
+    if (top.type === 'array') {
+      if (top.state === 'valueOrEnd' && rawText[i] === ']') {
+        stack.pop();
+        i = skipJsonWhitespace(rawText, i + 1);
+        if (stack.length === 0) {
+          done = true;
+        } else {
+          stack[stack.length - 1].state = 'commaOrEnd';
+        }
+        continue;
+      }
+
+      if (top.state === 'commaOrEnd') {
+        if (rawText[i] === ',') {
+          top.state = 'value';
+          i = skipJsonWhitespace(rawText, i + 1);
+          continue;
+        }
+        if (rawText[i] === ']') {
+          stack.pop();
+          i = skipJsonWhitespace(rawText, i + 1);
+          if (stack.length === 0) {
+            done = true;
+          } else {
+            stack[stack.length - 1].state = 'commaOrEnd';
+          }
+          continue;
+        }
+        throw new Error(`${label}: esperado "," ou "]" na posição ${i}.`);
+      }
+    }
+
+    const ch = rawText[i];
+    if (ch === '{') {
+      stack.push({ type: 'object', state: 'keyOrEnd', keys: new Set() });
+      i = skipJsonWhitespace(rawText, i + 1);
+    } else if (ch === '[') {
+      stack.push({ type: 'array', state: 'valueOrEnd' });
+      i = skipJsonWhitespace(rawText, i + 1);
+    } else if (ch === '"') {
+      const end = scanJsonStringEnd(rawText, i, label);
+      top.state = 'commaOrEnd';
+      i = skipJsonWhitespace(rawText, end);
+    } else {
+      const end = scanJsonPrimitiveEnd(rawText, i, label);
+      top.state = 'commaOrEnd';
+      i = skipJsonWhitespace(rawText, end);
+    }
+  }
+
+  if (!done || stack.length !== 0) {
+    throw new Error(`${label}: JSON truncado ou malformado.`);
+  }
+
+  const parsed = JSON.parse(rawText);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label}: objeto JSON esperado.`);
+  }
+  return parsed;
+}
+
+/**
+ * Valida em O(1) que o nome de arquivo de um artefato é um nome simples seguro,
+ * sem separadores de diretório, `..` ou path traversal.
+ */
+export function validateSafeArtifactFileName(fileName) {
+  if (typeof fileName !== 'string' || fileName.trim().length === 0) {
+    throw new Error('Entrada de artefato sem nome de arquivo válido.');
+  }
+  if (
+    fileName !== fileName.trim() ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    fileName.includes('..') ||
+    fileName.includes('\0') ||
+    fileName === '.' ||
+    path.basename(fileName) !== fileName
+  ) {
+    throw new Error(`Caminho de artefato inválido ou path traversal detectado: ${fileName}`);
+  }
+}
+
 export const INTERFACE_FAMILIES = Object.freeze([
   'web-ui',
   'desktop-mobile',
@@ -189,20 +416,17 @@ export function validateUnifiedManifestContract(
     requireSmokeTests = false,
   } = {},
 ) {
-  if (!manifest || typeof manifest !== 'object') {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     throw new Error('Manifesto de release inválido: objeto JSON esperado.');
   }
-  if (manifest.schema !== undefined && manifest.schema !== UNIFIED_MANIFEST_SCHEMA) {
+  if (manifest.schema !== UNIFIED_MANIFEST_SCHEMA) {
     throw new Error(
-      `Schema de manifesto inválido: esperado ${UNIFIED_MANIFEST_SCHEMA}, obtido ${String(manifest.schema)}`,
+      `Schema de manifesto ausente ou inválido: esperado ${UNIFIED_MANIFEST_SCHEMA}, obtido ${String(manifest.schema)}`,
     );
   }
-  if (
-    manifest.schemaVersion !== undefined &&
-    manifest.schemaVersion !== RELEASE_MANIFEST_SCHEMA_VERSION
-  ) {
+  if (manifest.schemaVersion !== RELEASE_MANIFEST_SCHEMA_VERSION) {
     throw new Error(
-      `schemaVersion inválido no manifesto: esperado ${RELEASE_MANIFEST_SCHEMA_VERSION}, obtido ${manifest.schemaVersion}`,
+      `schemaVersion ausente ou inválido no manifesto: esperado ${RELEASE_MANIFEST_SCHEMA_VERSION}, obtido ${String(manifest.schemaVersion)}`,
     );
   }
   if (typeof manifest.productName !== 'string' || manifest.productName.trim() === '') {
@@ -224,9 +448,10 @@ export function validateUnifiedManifestContract(
   const presentTargets = new Set();
 
   for (const entry of manifest.artifacts) {
-    if (!entry || typeof entry.file !== 'string' || entry.file.trim().length === 0) {
+    if (!entry || typeof entry !== 'object') {
       throw new Error('Entrada de artefato sem nome de arquivo válido.');
     }
+    validateSafeArtifactFileName(entry.file);
     if (seenFiles.has(entry.file)) {
       throw new Error(`Artefato duplicado no manifesto: ${entry.file}`);
     }
