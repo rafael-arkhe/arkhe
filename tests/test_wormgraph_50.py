@@ -20,6 +20,7 @@ from wormgraph_50 import (
     LiquidStateTensor,
     ManifoldState,
     MetaCompiler,
+    NeuromorphicMesh,
     OmniscientSolverV5,
     ParallelismStrategy,
     QuantumSurfaceCode,
@@ -345,3 +346,76 @@ def test_wormgraph_no_host_sync_in_forward_and_valid_buffers(monkeypatch, state)
         collect_host_metrics=True,
     )
     assert all(isinstance(v, np.ndarray) for v in out_host.embeddings.values())
+
+
+# --- GUARDRAIL #1: SHAPE / DEVICE / DTYPE EM WORMGRAPH 5.0 ---
+def test_neuromorphic_mesh_handles_variable_batch_and_dtype():
+    cfg = WormGraphConfig(
+        dim=32,
+        num_heads=4,
+        neuromorphic_dt=1e-3,
+        neuromorphic_threshold=0.0,
+    )
+    mesh = NeuromorphicMesh(cfg)
+    key = f"{Domain.CONSCIOUSNESS.value}_{Domain.ETHICS.value}"
+
+    # 1. Lote inicial (B=2) seguido de lote variável (B=4) em float32
+    src_b2 = torch.randn(2, cfg.dim, dtype=torch.float32)
+    tgt_b2 = torch.randn(2, cfg.dim, dtype=torch.float32)
+    spike_b2 = mesh(src_b2, tgt_b2, Domain.CONSCIOUSNESS, Domain.ETHICS)
+    assert spike_b2.shape == (2, cfg.dim)
+    assert spike_b2.dtype == torch.float32
+
+    src_b4 = torch.randn(4, cfg.dim, dtype=torch.float32)
+    tgt_b4 = torch.randn(4, cfg.dim, dtype=torch.float32)
+    spike_b4 = mesh(src_b4, tgt_b4, Domain.CONSCIOUSNESS, Domain.ETHICS)
+    assert spike_b4.shape == (4, cfg.dim)
+    assert spike_b4.dtype == torch.float32
+    assert mesh.mem_states[key].shape == (4, cfg.dim)
+    assert mesh.syn_states[key].shape == (4, cfg.dim)
+
+    # 2. Mudança de dtype (bfloat16) preserva dtype em spike, mem_states e syn_states
+    mesh = mesh.to(dtype=torch.bfloat16)
+    src_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    tgt_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    spike_bf16 = mesh(src_bf16, tgt_bf16, Domain.CONSCIOUSNESS, Domain.ETHICS)
+    assert spike_bf16.shape == (4, cfg.dim)
+    assert spike_bf16.dtype == torch.bfloat16
+    assert mesh.mem_states[key].dtype == torch.bfloat16
+    assert mesh.syn_states[key].dtype == torch.bfloat16
+
+    # 3. SpikingWormholeEdge preserva mem.dtype sem alterar dinâmica de autograd
+    edge = SpikingWormholeEdge(cfg.dim, dt=1e-3, threshold=0.0).to(dtype=torch.bfloat16)
+    x = torch.randn(2, cfg.dim, dtype=torch.bfloat16, requires_grad=True)
+    mem = torch.zeros(2, cfg.dim, dtype=torch.bfloat16)
+    syn = torch.zeros(2, cfg.dim, dtype=torch.bfloat16)
+    spike_edge, mem_out, syn_out = edge(x, mem, syn)
+    assert spike_edge.dtype == torch.bfloat16
+    assert mem_out.dtype == torch.bfloat16
+    assert syn_out.dtype == torch.bfloat16
+    assert spike_edge.requires_grad is False
+
+    # 4. Mudança de device realoca estados armazenados para o dispositivo da entrada
+    mesh.mem_states[key] = torch.empty(4, cfg.dim, device="meta", dtype=torch.bfloat16)
+    spike_cpu = mesh(src_bf16, tgt_bf16, Domain.CONSCIOUSNESS, Domain.ETHICS)
+    assert spike_cpu.device == torch.device("cpu")
+    assert spike_cpu.dtype == torch.bfloat16
+    assert mesh.mem_states[key].device == torch.device("cpu")
+    assert mesh.syn_states[key].device == torch.device("cpu")
+
+
+def test_liquid_attention_and_manifold_preserve_mixed_precision_dtype():
+    dim = 32
+    hm = HyperdimensionalManifold(dim, dim, len(Domain)).to(dtype=torch.bfloat16)
+    base = torch.randn(2, dim, dtype=torch.bfloat16)
+    # Dicionário parcial força alocação de zeros para os domínios ausentes
+    fibers = {Domain.CONSCIOUSNESS.value: torch.randn(2, dim, dtype=torch.bfloat16)}
+    out_hm = hm(base, fibers)
+    assert out_hm.shape == (2, dim + len(Domain) * dim)
+    assert out_hm.dtype == torch.bfloat16
+
+    la = LiquidAttention(dim, 4, time_constant=0.5).to(dtype=torch.bfloat16)
+    x = torch.randn(2, 8, dim, dtype=torch.bfloat16)
+    out_la = la(x, t=0.5)
+    assert out_la.shape == (2, 8, dim)
+    assert out_la.dtype == torch.bfloat16
