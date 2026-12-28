@@ -330,4 +330,144 @@ describe('check-css-tokens static validation', () => {
       'Passo `npm run check:lhci` em .github/workflows/arkhe-ui-ci.yml deve rodar após `npm run check:bundle-budget` e instalação do Playwright',
     );
   });
+
+  it('valida gate determinístico de SEO e Web App Manifest PWA em index.html e public/manifest.webmanifest', () => {
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const publicDir = path.join(uiRoot, 'public');
+    const indexPath = path.join(uiRoot, 'index.html');
+    const manifestPath = path.join(publicDir, 'manifest.webmanifest');
+
+    assert.equal(existsSync(indexPath), true, 'arkhe-ui/index.html ausente');
+    const indexHtml = readFileSync(indexPath, 'utf8');
+
+    const extractMetaContent = (attrName, attrValue) => {
+      const escapedValue = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const attrRe = new RegExp(`\\b${attrName}=["']${escapedValue}["']`, 'i');
+      for (const match of indexHtml.matchAll(/<meta\b[^>]*>/gi)) {
+        const tag = match[0];
+        if (!attrRe.test(tag)) continue;
+        const contentMatch = tag.match(/\bcontent=["']([^"']*)["']/i);
+        return contentMatch ? contentMatch[1].trim() : null;
+      }
+      return null;
+    };
+
+    const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/i);
+    assert.ok(titleMatch, 'arkhe-ui/index.html deve declarar <title>');
+    const titleText = titleMatch[1].trim();
+    assert.ok(
+      titleText.length > 0 && titleText.length <= 60,
+      `arkhe-ui/index.html: <title> deve ter entre 1 e 60 caracteres (atual: ${titleText.length})`,
+    );
+
+    for (const [label, attrName, attrValue] of [
+      ['meta[name="description"]', 'name', 'description'],
+      ['meta[property="og:description"]', 'property', 'og:description'],
+      ['meta[name="twitter:description"]', 'name', 'twitter:description'],
+    ]) {
+      const content = extractMetaContent(attrName, attrValue);
+      assert.ok(content !== null, `arkhe-ui/index.html deve declarar ${label}`);
+      assert.ok(
+        content.length >= 30 && content.length <= 160,
+        `arkhe-ui/index.html: ${label} deve ter entre 30 e 160 caracteres (atual: ${content.length})`,
+      );
+    }
+
+    assert.match(
+      indexHtml,
+      /<link\b[^>]*\brel=["']canonical["'][^>]*\bhref=["']https?:\/\/[^"']+["'][^>]*>/i,
+      'arkhe-ui/index.html deve declarar <link rel="canonical">',
+    );
+    const ogTitle = extractMetaContent('property', 'og:title');
+    assert.ok(ogTitle && ogTitle.length > 0, 'arkhe-ui/index.html deve declarar og:title');
+    const twitterCard = extractMetaContent('name', 'twitter:card');
+    assert.ok(
+      twitterCard && twitterCard.length > 0,
+      'arkhe-ui/index.html deve declarar twitter:card',
+    );
+
+    const jsonLdMatch = indexHtml.match(
+      /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+    );
+    assert.ok(
+      jsonLdMatch,
+      'arkhe-ui/index.html deve declarar <script type="application/ld+json"> válido',
+    );
+    let jsonLd;
+    assert.doesNotThrow(() => {
+      jsonLd = JSON.parse(jsonLdMatch[1].trim());
+    }, 'arkhe-ui/index.html: <script type="application/ld+json"> deve conter JSON válido');
+    assert.equal(jsonLd['@context'], 'https://schema.org');
+    assert.ok(typeof jsonLd['@type'] === 'string' && jsonLd['@type'].length > 0);
+    assert.ok(typeof jsonLd.description === 'string', 'JSON-LD deve declarar description');
+    assert.ok(
+      jsonLd.description.trim().length >= 30 && jsonLd.description.trim().length <= 160,
+      `arkhe-ui/index.html: JSON-LD description deve ter entre 30 e 160 caracteres (atual: ${jsonLd.description.trim().length})`,
+    );
+
+    const hasManifestLink = [...indexHtml.matchAll(/<link\b[^>]*>/gi)].some(
+      ([tag]) =>
+        /\brel=["']manifest["']/i.test(tag) && /\bhref=["']\/manifest\.webmanifest["']/i.test(tag),
+    );
+    assert.equal(
+      hasManifestLink,
+      true,
+      'arkhe-ui/index.html deve declarar <link rel="manifest" href="/manifest.webmanifest">',
+    );
+
+    assert.equal(existsSync(manifestPath), true, 'arkhe-ui/public/manifest.webmanifest ausente');
+    let manifest;
+    assert.doesNotThrow(() => {
+      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    }, 'arkhe-ui/public/manifest.webmanifest deve conter JSON válido');
+
+    assert.ok(
+      typeof manifest.name === 'string' && manifest.name.trim().length > 0,
+      'manifest.webmanifest deve declarar name',
+    );
+    assert.ok(
+      typeof manifest.short_name === 'string' && manifest.short_name.trim().length > 0,
+      'manifest.webmanifest deve declarar short_name',
+    );
+    assert.equal(manifest.start_url, '/', 'manifest.webmanifest deve declarar start_url: "/"');
+    assert.equal(
+      manifest.display,
+      'standalone',
+      'manifest.webmanifest deve declarar display: "standalone"',
+    );
+    assert.equal(manifest.lang, 'pt-BR', 'manifest.webmanifest deve declarar lang: "pt-BR"');
+    assert.match(
+      String(manifest.theme_color ?? ''),
+      /^#[0-9a-f]{3,8}$/i,
+      'manifest.webmanifest deve declarar theme_color hexadecimal válido',
+    );
+    assert.match(
+      String(manifest.background_color ?? ''),
+      /^#[0-9a-f]{3,8}$/i,
+      'manifest.webmanifest deve declarar background_color hexadecimal válido',
+    );
+
+    assert.ok(
+      Array.isArray(manifest.icons) && manifest.icons.length > 0,
+      'manifest.webmanifest deve declarar ao menos um ícone em icons[]',
+    );
+    for (const icon of manifest.icons) {
+      assert.ok(
+        icon && typeof icon.src === 'string' && icon.src.trim().length > 0,
+        'Cada entrada em manifest.webmanifest icons[] deve declarar src',
+      );
+      const normalizedSrc = icon.src.replace(/^\/+/, '');
+      const resolvedIconPath = path.resolve(publicDir, normalizedSrc);
+      const rel = path.relative(publicDir, resolvedIconPath);
+      assert.ok(
+        !rel.startsWith('..') && !path.isAbsolute(rel),
+        `Ícone ${icon.src} deve permanecer dentro de arkhe-ui/public/`,
+      );
+      assert.equal(
+        existsSync(resolvedIconPath),
+        true,
+        `Ícone declarado em manifest.webmanifest não encontrado em disco: ${icon.src}`,
+      );
+    }
+  });
 });
