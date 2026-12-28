@@ -467,7 +467,7 @@ jobs:
         (root / ".github" / "workflows" / "ci.yml").write_text(
             "name: CI\non: [push]\n", encoding="utf-8"
         )
-        (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+        (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
         (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
         (root / "web").mkdir(parents=True, exist_ok=True)
         (root / "web" / "package.json").write_text('{"name": "web"}\n', encoding="utf-8")
