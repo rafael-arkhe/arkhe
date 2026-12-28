@@ -75,8 +75,6 @@ import {
   downloadGgufJson,
   downloadGgufSarif,
   type GgufInferenceOutcome,
-  type GgufRuleChangeMetadata,
-  type GgufRuntimeErrorMetadata,
   type InferenceOutcomeKind,
   resolveGgufTau,
 } from './gguf-export';
@@ -111,12 +109,7 @@ const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
-export type {
-  GgufInferenceOutcome,
-  GgufRuleChangeMetadata,
-  GgufRuntimeErrorMetadata,
-  InferenceOutcomeKind,
-};
+export type { GgufInferenceOutcome, InferenceOutcomeKind };
 
 export interface GgufSessionModel {
   id: string;
