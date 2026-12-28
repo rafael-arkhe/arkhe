@@ -13,6 +13,7 @@ pub const MAX_POLICY_CONTEXT_BYTES: usize = 65_536;
 
 /// Requisição estruturada de ação submetida para verificação de política.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyRequest {
     /// Ação solicitada (ex.: `"read"`, `"write"`, `"transfer"`).
     pub action: String,
@@ -25,6 +26,7 @@ pub struct PolicyRequest {
 
 /// Contexto confiável fornecido pelo host para avaliação de política.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustedPolicyContext {
     /// Lista de ações permitidas pelo host.
     pub allowed_actions: Vec<String>,
@@ -95,5 +97,29 @@ mod tests {
         assert_eq!(evaluate_policy_bytes(req.as_bytes(), killed.as_bytes()), 0);
 
         assert_eq!(evaluate_policy_bytes(b"not-json", ctx.as_bytes()), -1);
+    }
+
+    #[test]
+    fn policy_rejects_unknown_fields_fail_closed() {
+        let valid_req = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500}"#;
+        let valid_ctx = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false}"#;
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), valid_ctx.as_bytes()),
+            1
+        );
+
+        let req_with_extra = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500,"unexpected_field":true}"#;
+        assert!(serde_json::from_str::<PolicyRequest>(req_with_extra).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(req_with_extra.as_bytes(), valid_ctx.as_bytes()),
+            -1
+        );
+
+        let ctx_with_extra = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false,"unexpected_field":true}"#;
+        assert!(serde_json::from_str::<TrustedPolicyContext>(ctx_with_extra).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), ctx_with_extra.as_bytes()),
+            -1
+        );
     }
 }

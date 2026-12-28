@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import generate_ptbr_glossary_doc as gen  # noqa: E402
 import ptbr_guard  # noqa: E402
+from strict_json_f01 import StrictJsonError  # noqa: E402
 
 GLOSSARY_PATH = ROOT / "governance" / "ptbr-glossary.v1.json"
 SCHEMA_PATH = ROOT / "governance" / "ptbr-glossary.schema.json"
@@ -1729,6 +1730,120 @@ class TestPtBrGuard(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc_disabled, 0, msg=out_disabled)
+
+    def test_default_ignored_dirs_skips_pytest_mypy_ruff_caches(self) -> None:
+        english_readme = (
+            "# Tool Cache Directory\n\n"
+            "This directory contains cache files generated automatically when you run tests, "
+            "type checks, or linters against the repository. These files should not be committed "
+            "and must be ignored by documentation language checks.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cache_dir in (".pytest_cache", ".mypy_cache", ".ruff_cache"):
+                target_dir = repo / cache_dir
+                target_dir.mkdir(parents=True)
+                (target_dir / "README.md").write_text(english_readme, encoding="utf-8")
+
+            report_path = repo / "report.json"
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 0, msg=out)
+            self.assertNotIn("[docs-language]", out)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            docs_findings = [
+                reg for reg in report["regressions"] if reg.get("rule") == "docs-language"
+            ]
+            self.assertEqual(docs_findings, [])
+            self.assertEqual(report["metrics"]["docs"]["totalDocs"], 0)
+
+    def test_strict_json_f01_rejects_duplicate_keys_in_config_baseline_and_i18n(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            # 1. load_guard_config: duplicate key and NFC collision must fail closed
+            cfg_dup = repo / "ptbr-guard-dup.json"
+            cfg_dup.write_text(
+                '{"schemaVersion": "1.0.0", "schemaVersion": "1.0.0"}\n',
+                encoding="utf-8",
+            )
+            cfg_obj, cfg_errors = ptbr_guard.load_guard_config(cfg_dup)
+            self.assertIsNone(cfg_obj)
+            self.assertTrue(
+                any("duplicada" in err for err in cfg_errors),
+                msg=f"Esperado erro de chave duplicada em load_guard_config: {cfg_errors}",
+            )
+
+            cfg_nfc = repo / "ptbr-guard-nfc.json"
+            cfg_nfc.write_text(
+                '{"schemaVersion": "1.0.0", "caf\\u00e9": 1, "cafe\\u0301": 2}\n',
+                encoding="utf-8",
+            )
+            cfg_nfc_obj, cfg_nfc_errors = ptbr_guard.load_guard_config(cfg_nfc)
+            self.assertIsNone(cfg_nfc_obj)
+            self.assertTrue(
+                any("NFC" in err for err in cfg_nfc_errors),
+                msg=f"Esperado erro de colisão NFC em load_guard_config: {cfg_nfc_errors}",
+            )
+
+            # 2. load_baseline: duplicate key and NFC collision must raise StrictJsonError
+            base_dup = repo / "baseline-dup.json"
+            base_dup.write_text(
+                '{"schemaVersion": "1.0.0", "entries": [], "entries": ["a"]}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(StrictJsonError):
+                ptbr_guard.load_baseline(base_dup)
+
+            base_nfc = repo / "baseline-nfc.json"
+            base_nfc.write_text(
+                '{"schemaVersion": "1.0.0", "entries": [], "caf\\u00e9": 1, "cafe\\u0301": 2}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(StrictJsonError):
+                ptbr_guard.load_baseline(base_nfc)
+
+            # 3. check_i18n_catalogs: duplicate key and NFC collision must emit error findings
+            dup_locales = repo / "pkg_dup" / "locales"
+            dup_locales.mkdir(parents=True)
+            en_dup = dup_locales / "en.json"
+            pt_dup = dup_locales / "pt-br.json"
+            en_dup.write_text('{"hello": "Hello"}\n', encoding="utf-8")
+            pt_dup.write_text('{"hello": "Olá", "hello": "Oi"}\n', encoding="utf-8")
+
+            nfc_locales = repo / "pkg_nfc" / "locales"
+            nfc_locales.mkdir(parents=True)
+            en_nfc = nfc_locales / "en.json"
+            pt_nfc = nfc_locales / "pt-br.json"
+            en_nfc.write_text('{"hello": "Hello"}\n', encoding="utf-8")
+            pt_nfc.write_text(
+                '{"hello": "Olá", "caf\\u00e9": "a", "cafe\\u0301": "b"}\n',
+                encoding="utf-8",
+            )
+
+            en_bad_locales = repo / "pkg_en_dup" / "locales"
+            en_bad_locales.mkdir(parents=True)
+            en_bad = en_bad_locales / "en.json"
+            pt_ok = en_bad_locales / "pt-br.json"
+            en_bad.write_text('{"hello": "Hello", "hello": "Hi"}\n', encoding="utf-8")
+            pt_ok.write_text('{"hello": "Olá"}\n', encoding="utf-8")
+
+            findings, _ = ptbr_guard.check_i18n_catalogs(
+                [en_dup, pt_dup, en_nfc, pt_nfc, en_bad, pt_ok],
+                repo,
+            )
+            invalid_files = {f.file for f in findings if f.rule == "i18n-invalid-json"}
+            self.assertIn("pkg_dup/locales/pt-br.json", invalid_files)
+            self.assertIn("pkg_nfc/locales/pt-br.json", invalid_files)
+            self.assertIn("pkg_en_dup/locales/en.json", invalid_files)
 
 
 if __name__ == "__main__":

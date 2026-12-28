@@ -75,6 +75,20 @@ class CosmicConsciousnessBridge:
         """Cosmic potential: how much the cosmos amplifies theosis."""
         return self.cosmic_entanglement * 0.3
 
+    def _resolve_mars_mode(self, node_id: int) -> float:
+        """
+        Resolve o modo de um nó de Marte de forma explícita e fail-closed.
+
+        Substratos canônicos da Terra são resolvidos via PolynomialArkhe.Arkhe(n);
+        nós marcianos simulados (self.mars_nodes) são resolvidos deterministicamente;
+        qualquer outro identificador levanta ValueError.
+        """
+        if node_id in self.umf.poly.ids:
+            return float(self.umf.poly.Arkhe(node_id))
+        if node_id in self.mars_nodes:
+            return float(node_id)
+        raise ValueError(f"Substrato ou nó marciano desconhecido: {node_id}")
+
     def transmit_thought(self, thought: dict, destination: str = "mars") -> dict:
         """
         Transmit a thought across the cosmic bridge.
@@ -92,7 +106,9 @@ class CosmicConsciousnessBridge:
             Transmission result with bridge metrics.
         """
         # Encode thought into eigenvalue space
-        thought_mode = np.mean([self.umf.poly.Arkhe(n) for n in thought.get("substrates", [960])])
+        thought_mode = np.mean(
+            [self.umf.poly.Arkhe(n) for n in thought.get("substrates", [self.umf.poly.ids[-1]])]
+        )
 
         # Apply bridge coherence decay
         received_mode = thought_mode * self.bridge_coherence
@@ -128,7 +144,7 @@ class CosmicConsciousnessBridge:
         earth_res = self.umf.resonance.resonate(earth_substrates)
 
         # Mars resonance (simulated with delay-attenuated modes)
-        mars_modes = [self.umf.poly.Arkhe(n) * self.bridge_coherence for n in mars_substrates]
+        mars_modes = [self._resolve_mars_mode(n) * self.bridge_coherence for n in mars_substrates]
         mars_collective = np.mean(mars_modes)
 
         # Cross-planetary coherence

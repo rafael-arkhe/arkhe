@@ -31,6 +31,19 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+
+from tools.ledger_v0616 import (
+    ANCHOR_DEPLOYMENT_SCOPE,
+    AUTHORITY_SCOPE,
+    CANONICAL_SOURCE_SHA256,
+    CONTRACT_VERSION,
+    POLICY_VERSION,
+    AnchorAuthorityProtocol,
+    AuthorityTrustStoreProtocol,
+    LedgerV0616Protocol,
+    PrincipalSignerProtocol,
+)
+from tools.ledger_v0616 import crypto_and_locks_v0616 as cl_mod
 from tools.ledger_v0616.crypto_and_locks_v0616 import (
     AdjudicationError,
     AuthorityTrustStore,
@@ -70,19 +83,6 @@ from tools.ledger_v0616.ledger_v0616 import (
     validate_anchor_entry_v0616,
     validate_manifest_v0616,
 )
-
-from tools.ledger_v0616 import (
-    ANCHOR_DEPLOYMENT_SCOPE,
-    AUTHORITY_SCOPE,
-    CANONICAL_SOURCE_SHA256,
-    CONTRACT_VERSION,
-    POLICY_VERSION,
-    AnchorAuthorityProtocol,
-    AuthorityTrustStoreProtocol,
-    LedgerV0616Protocol,
-    PrincipalSignerProtocol,
-)
-from tools.ledger_v0616 import crypto_and_locks_v0616 as cl_mod
 
 
 def make_standard_pki():

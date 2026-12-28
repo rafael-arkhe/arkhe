@@ -330,6 +330,7 @@ impl TrustRoot {
 /// e não entradas da lista — caso contrário a mesma testemunha repetida
 /// duas vezes satisfaria sozinha um quórum de 2.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessJson {
     /// Chave pública Ed25519 do witness, em hex.
     pub public_key_hex: String,
