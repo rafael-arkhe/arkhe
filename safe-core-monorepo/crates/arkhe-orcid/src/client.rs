@@ -3,11 +3,10 @@
 use crate::error::OrcidError;
 use crate::id::OrcidId;
 use arkhe_core::egress::{
-    is_loopback_host, validate_egress_host_with_loopback, SafeEgressResolver,
+    hardened_http_client_builder_with_timeout, is_loopback_host, validate_egress_host_with_loopback,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// The ORCID public API version this client targets.
@@ -233,17 +232,13 @@ impl Default for OrcidClient {
     }
 }
 
-/// Builds the hardened `reqwest::Client`: redirects disabled, fail-closed
-/// [`SafeEgressResolver`] attached, and explicit connect/request timeouts
+/// Builds the hardened `reqwest::Client` via
+/// [`hardened_http_client_builder_with_timeout`]: `.no_proxy()`, redirects disabled,
+/// fail-closed `SafeEgressResolver` attached, and explicit connect/request timeouts
 /// (no fallback to `Client::new()`).
 fn build_hardened_http_client(allow_loopback: bool) -> Result<reqwest::Client, OrcidError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
-            allow_loopback,
-        )))
+    hardened_http_client_builder_with_timeout(ORCID_REQUEST_TIMEOUT, allow_loopback)
         .connect_timeout(ORCID_CONNECT_TIMEOUT)
-        .timeout(ORCID_REQUEST_TIMEOUT)
         .build()
         .map_err(|err| {
             OrcidError::Transport(format!("failed to build hardened ORCID HTTP client: {err}"))
@@ -519,5 +514,113 @@ mod tests {
                 "OrcidClient::with_base_url must fail closed on private/metadata host: {forbidden}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn orcid_client_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"name":{"given-names":{"value":"Proxy"}}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
+        let client = OrcidClient::with_base_url("http://127.0.0.1:1/");
+        let res = client.verify(&id).await;
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            matches!(res, Err(OrcidError::Transport(_))),
+            "OrcidClient must ignore HTTP_PROXY and fail with transport error, got: {res:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "OrcidClient must not route requests through environment HTTP_PROXY"
+        );
     }
 }
