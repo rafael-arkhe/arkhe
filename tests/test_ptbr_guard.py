@@ -1991,6 +1991,155 @@ class TestPtBrGuard(unittest.TestCase):
             + "\n".join(violations),
         )
 
+    def test_verbal_periphrases_exact_equivalence_across_all_39_prefixes_and_rejections(
+        self,
+    ) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        periphrases = ("a aguardar", "a auditar", "a carregar", "a consultar")
+        self.assertEqual(len(ptbr_guard.PT_BR_VERBAL_LOCUTION_PREFIXES), 39)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+
+            # 1. Todos os 39 prefixos em todas as 4 perífrases (incluindo variações de caixa,
+            # pontuação imediatamente antes do prefixo e quebra de linha) devem ser aceitos.
+            accepted_lines = ["# Locuções Verbais pt-BR Legítimas\n"]
+            for idx, prefix in enumerate(ptbr_guard.PT_BR_VERBAL_LOCUTION_PREFIXES):
+                for term in periphrases:
+                    styled_prefix = prefix.upper() if idx % 3 == 0 else prefix.capitalize()
+                    styled_term = term.upper() if idx % 5 == 0 else term
+                    accepted_lines.append(f"- O serviço {styled_prefix} {styled_term} o estado.")
+                    accepted_lines.append(f"- ({prefix}\n{term}) em quebra de linha.")
+            accepted_doc = docs_dir / "locucoes_validas.md"
+            accepted_doc.write_text("\n".join(accepted_lines) + "\n", encoding="utf-8")
+
+            findings_ok, _ = ptbr_guard.check_pt_pt_lexicon([accepted_doc], repo, glossary)
+            self.assertEqual(findings_ok, [])
+
+            # 2. Sem prefixo válido (início de linha, estar/estava/fica/anda, palavra composta
+            # terminando em prefixo "ultrapassa", dois espaços "passa  a auditar", ou segunda
+            # ocorrência inválida após ocorrência válida na mesma linha) devem ser rejeitados.
+            rejected_cases = [
+                ("inicio_aguardar.md", "A aguardar resposta do servidor.\n", "a aguardar", 1),
+                ("esta_auditar.md", "O painel está a auditar os registros.\n", "a auditar", 1),
+                ("estava_carregar.md", "O módulo estava a carregar o índice.\n", "a carregar", 1),
+                ("anda_consultar.md", "O cliente anda a consultar a API.\n", "a consultar", 1),
+                ("fica_aguardar.md", "O cliente fica a aguardar confirmação.\n", "a aguardar", 1),
+                (
+                    "ultrapassa_auditar.md",
+                    "O limite ultrapassa a auditar registros fora do escopo.\n",
+                    "a auditar",
+                    1,
+                ),
+                (
+                    "dois_espacos.md",
+                    "O validador passa  a auditar com espaço duplicado.\n",
+                    "a auditar",
+                    1,
+                ),
+                (
+                    "valida_depois_invalida.md",
+                    "Linha 1 limpa.\n"
+                    "O serviço passa a carregar corretamente, mas o painel está a carregar.\n",
+                    "a carregar",
+                    2,
+                ),
+            ]
+            for filename, content, expected_term, expected_line in rejected_cases:
+                with self.subTest(case=filename):
+                    fpath = docs_dir / filename
+                    fpath.write_text(content, encoding="utf-8")
+                    findings, _ = ptbr_guard.check_pt_pt_lexicon([fpath], repo, glossary)
+                    pt_terms = [f for f in findings if f.rule == "pt-pt-term"]
+                    self.assertEqual(len(pt_terms), 1, msg=f"Esperado 1 finding em {filename}")
+                    self.assertEqual(pt_terms[0].line, expected_line)
+                    self.assertEqual(
+                        pt_terms[0].fingerprint,
+                        f"pt-pt-term:docs/{filename}:{expected_term}",
+                    )
+
+            # 3. Equivalência exata de mascaramento (masked_equal=True) preservando caixa original.
+            sample_text = (
+                "Verifique SHA-256, wasm, Arkhe Protocol Engine e Fail-Closed no ficheiro.\n"
+                "Mantém sha-256x intacto e mascara MMR e zero-copy.\n"
+            )
+            preserved = glossary["preservedTechnicalTerms"]
+            ordered = sorted(preserved, key=len, reverse=True)
+            ref_pattern = re.compile(
+                "|".join(rf"(?<!\w){re.escape(term)}(?!\w)" for term in ordered),
+                re.IGNORECASE,
+            )
+            expected_masked = ref_pattern.sub(" ", sample_text)
+            actual_masked = ptbr_guard._mask_preserved_terms(sample_text, preserved)
+            self.assertEqual(actual_masked, expected_masked)
+
+    def test_mask_preserved_terms_does_not_recompile_regex_per_file(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        preserved = glossary["preservedTechnicalTerms"]
+        sample_docs = [
+            f"Documento {i} usando SHA-256, WASM, MMR e Arkhe Protocol Engine." for i in range(12)
+        ]
+
+        # Aquecimento inicial do cache (se houver) + contagem de re.compile nas chamadas seguintes.
+        _ = ptbr_guard._mask_preserved_terms(sample_docs[0], preserved)
+        with mock.patch.object(ptbr_guard.re, "compile", wraps=re.compile) as compile_spy:
+            for doc in sample_docs[1:]:
+                masked = ptbr_guard._mask_preserved_terms(doc, preserved)
+                self.assertNotIn("SHA-256", masked)
+                self.assertNotIn("WASM", masked)
+            self.assertEqual(
+                compile_spy.call_count,
+                0,
+                msg=(
+                    "_mask_preserved_terms não deve recompilar regex por arquivo; "
+                    f"re.compile foi chamado {compile_spy.call_count} vez(es)."
+                ),
+            )
+
+    def test_lexicon_scan_500kb_synthetic_document_within_time_budget(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        paragraph = (
+            "O motor de verificação determinística Arkhe Protocol Engine valida provas "
+            "SHA-256, Ed25519 e MMR em módulos WASM com garantia Fail-Closed. "
+            "O serviço passa a auditar partições, começa a carregar snapshots, "
+            "continua a aguardar confirmações e volta a consultar o índice canônico.\n"
+        )
+        repetitions = (500 * 1024) // len(paragraph.encode("utf-8")) + 1
+        synthetic_body = (
+            "# Relatório Sintético de Desempenho\n\n"
+            + (paragraph * repetitions)
+            + "\nTermo inválido ao final: ficheiro.\n"
+        )
+        self.assertGreaterEqual(len(synthetic_body.encode("utf-8")), 500 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs_dir = repo / "docs"
+            docs_dir.mkdir(parents=True)
+            doc_path = docs_dir / "synthetic_500kb.md"
+            doc_path.write_text(synthetic_body, encoding="utf-8")
+
+            # Aquecimento único para não medir inicialização fria de cache no orçamento por documento.
+            ptbr_guard.check_pt_pt_lexicon([doc_path], repo, glossary)
+
+            start = time.perf_counter()
+            findings, metrics = ptbr_guard.check_pt_pt_lexicon([doc_path], repo, glossary)
+            elapsed = time.perf_counter() - start
+
+            self.assertEqual(metrics["scannedFiles"], 1)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(
+                findings[0].fingerprint,
+                "pt-pt-term:docs/synthetic_500kb.md:ficheiro",
+            )
+            self.assertLess(
+                elapsed,
+                0.5,
+                msg=(f"Varredura léxica de ~500 KB levou {elapsed:.3f}s; orçamento máximo é 0.5s."),
+            )
+
     def test_verbal_periphrasis_equivalence_with_locution_prefixes(self) -> None:
         glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
         periphrases = [

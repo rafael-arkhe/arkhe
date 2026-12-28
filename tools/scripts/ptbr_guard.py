@@ -133,10 +133,11 @@ PT_BR_VERBAL_LOCUTION_PREFIXES: tuple[str, ...] = (
     "tenderão",
     "tender",
 )
-PT_BR_VERBAL_LOCUTION_PREFIXES_SET: frozenset[str] = frozenset(
+PT_BR_VERBAL_LOCUTION_PREFIXES_CF: frozenset[str] = frozenset(
     prefix.casefold() for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES
 )
-_MAX_VERBAL_LOCUTION_PREFIX_LEN: int = max(len(p) for p in PT_BR_VERBAL_LOCUTION_PREFIXES_SET)
+_MAX_LOCUTION_PREFIX_LEN = max(len(prefix) for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES_CF)
+_TRAILING_WORD_RE = re.compile(r"\w+$")
 MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
 LOCALE_FORMAT_EXTENSIONS = {".ts", ".tsx", ".js", ".mjs", ".html"}
 LOCALE_FORMAT_TEST_DIRS = {"tests", "__tests__", "test", "e2e"}
@@ -518,6 +519,12 @@ def _preserve_newlines(match: re.Match[str]) -> str:
 
 
 def _rel_posix(path: Path, repo_root: Path) -> str:
+    p_str = str(path)
+    r_str = str(repo_root)
+    r_len = len(r_str)
+    if p_str.startswith(r_str) and len(p_str) > r_len and p_str[r_len] == os.sep:
+        rel = p_str[r_len + 1 :]
+        return rel if os.sep == "/" else rel.replace(os.sep, "/")
     return path.relative_to(repo_root).as_posix()
 
 
@@ -585,7 +592,7 @@ class _ScanCache:
         self._texts: dict[Path, str | None] = {}
         self._stripped_md: dict[Path, str] = {}
         self._masked_md: dict[tuple[Path, tuple[str, ...]], str] = {}
-        self._auto_sealed: set[str] | None = None
+        self._auto_sealed: _LazySealedFiles | None = None
         self._sealed_manifests: dict[
             tuple[str, ...], tuple[dict[str, tuple[str, str]], list[Finding]]
         ] = {}
@@ -626,7 +633,7 @@ class _ScanCache:
             self._masked_md[key] = cached
         return cached
 
-    def auto_sealed_files(self, files: list[Path]) -> set[str]:
+    def auto_sealed_files(self, files: list[Path]) -> _LazySealedFiles:
         if self._auto_sealed is None:
             self._auto_sealed = _discover_sealed_files(files, self.repo_root, scan_cache=self)
         return self._auto_sealed
@@ -649,10 +656,19 @@ def _compile_preserved_terms_regex(
     if not preserved_terms:
         return None
     ordered = sorted(preserved_terms, key=len, reverse=True)
-    return re.compile(
-        r"(?<!\w)(?:" + "|".join(re.escape(term) for term in ordered) + r")(?!\w)",
-        re.IGNORECASE,
-    )
+    alternation = "|".join(re.escape(term.casefold()) for term in ordered)
+    return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)")
+
+
+@lru_cache(maxsize=64)
+def _compile_preserved_terms_regex_icase(
+    preserved_terms: tuple[str, ...],
+) -> re.Pattern[str] | None:
+    if not preserved_terms:
+        return None
+    ordered = sorted(preserved_terms, key=len, reverse=True)
+    alternation = "|".join(re.escape(term) for term in ordered)
+    return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", re.IGNORECASE)
 
 
 def _mask_preserved_terms(
@@ -660,13 +676,30 @@ def _mask_preserved_terms(
     preserved_terms: list[str] | tuple[str, ...],
     compiled_pattern: re.Pattern[str] | None = None,
 ) -> str:
-    if compiled_pattern is None:
-        if not preserved_terms:
-            return text
-        compiled_pattern = _compile_preserved_terms_regex(tuple(preserved_terms))
-    if compiled_pattern is None:
+    if not preserved_terms and compiled_pattern is None:
         return text
-    return compiled_pattern.sub(" ", text)
+    terms_key = preserved_terms if isinstance(preserved_terms, tuple) else tuple(preserved_terms)
+    text_cf = text.casefold()
+    if len(text_cf) != len(text):
+        icase_pattern = _compile_preserved_terms_regex_icase(terms_key)
+        return text if icase_pattern is None else icase_pattern.sub(" ", text)
+    pattern = (
+        compiled_pattern
+        if compiled_pattern is not None
+        else _compile_preserved_terms_regex(terms_key)
+    )
+    if pattern is None:
+        return text
+    parts: list[str] = []
+    last_end = 0
+    for match in pattern.finditer(text_cf):
+        parts.append(text[last_end : match.start()])
+        parts.append(" ")
+        last_end = match.end()
+    if not parts:
+        return text
+    parts.append(text[last_end:])
+    return "".join(parts)
 
 
 def _is_template_fragment(rel: str) -> bool:
@@ -830,21 +863,65 @@ def _file_matches_sha256(path: Path, expected_digest: str) -> bool:
     return actual == expected_digest.lower()
 
 
+class _LazySealedFiles:
+    """Verifica SHA-256 de entradas em MANIFEST.sha256/T0.json sob demanda no primeiro lookup."""
+
+    def __init__(
+        self,
+        candidates: dict[str, list[tuple[str, str]]],
+        root_prefix: str,
+    ) -> None:
+        self._candidates = candidates
+        self._root_prefix = root_prefix
+        self._verified: dict[str, bool] = {}
+
+    def __contains__(self, rel: object) -> bool:
+        if not isinstance(rel, str):
+            return False
+        cached = self._verified.get(rel)
+        if cached is not None:
+            return cached
+        entries = self._candidates.get(rel)
+        if not entries:
+            return False
+        for raw_target, digest in entries:
+            target_str = os.path.realpath(raw_target)
+            if not target_str.startswith(self._root_prefix) or not os.path.isfile(target_str):
+                continue
+            if _file_matches_sha256(Path(target_str), digest):
+                self._verified[rel] = True
+                return True
+        self._verified[rel] = False
+        return False
+
+
 def _discover_sealed_files(
     files: list[Path],
     repo_root: Path,
     scan_cache: _ScanCache | None = None,
-) -> set[str]:
-    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256."""
-    sealed: set[str] = set()
-    resolved_root = repo_root.resolve()
+) -> _LazySealedFiles:
+    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256 sob demanda."""
+    candidates: dict[str, list[tuple[str, str]]] = {}
+    resolved_root_str = os.path.realpath(repo_root)
+    root_prefix = resolved_root_str + os.sep
+    root_prefix_len = len(root_prefix)
     read_text = scan_cache.read_text if scan_cache is not None else _read_text_safe
+
+    def _register_candidate(parent_str: str, rel_entry: str, digest: str) -> None:
+        joined = os.path.normpath(os.path.join(parent_str, rel_entry))
+        if not joined.startswith(root_prefix):
+            return
+        rel_posix = joined[root_prefix_len:]
+        if os.sep != "/":
+            rel_posix = rel_posix.replace(os.sep, "/")
+        candidates.setdefault(rel_posix, []).append((joined, digest))
 
     for fpath in files:
         if fpath.name == "MANIFEST.sha256":
             text = read_text(fpath)
             if text is None:
                 continue
+            parent_str = str(fpath.parent)
             for raw_line in text.splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#"):
@@ -853,11 +930,7 @@ def _discover_sealed_files(
                 if not match:
                     continue
                 digest, rel_entry = match.group(1), match.group(2).strip()
-                target = (fpath.parent / rel_entry).resolve()
-                if not target.is_file() or not target.is_relative_to(resolved_root):
-                    continue
-                if _file_matches_sha256(target, digest):
-                    sealed.add(target.relative_to(resolved_root).as_posix())
+                _register_candidate(parent_str, rel_entry, digest)
         elif fpath.name == "T0.json":
             text = read_text(fpath)
             if text is None:
@@ -871,6 +944,7 @@ def _discover_sealed_files(
             artifacts = data.get("artifacts")
             if not isinstance(artifacts, list):
                 continue
+            parent_str = str(fpath.parent)
             for artifact in artifacts:
                 if not isinstance(artifact, dict):
                     continue
@@ -883,13 +957,9 @@ def _discover_sealed_files(
                     or not SHA256_HEX_RE.match(digest.strip())
                 ):
                     continue
-                target = (fpath.parent / rel_entry.strip()).resolve()
-                if not target.is_file() or not target.is_relative_to(resolved_root):
-                    continue
-                if _file_matches_sha256(target, digest.strip()):
-                    sealed.add(target.relative_to(resolved_root).as_posix())
+                _register_candidate(parent_str, rel_entry.strip(), digest.strip())
 
-    return sealed
+    return _LazySealedFiles(candidates, root_prefix)
 
 
 def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
@@ -936,6 +1006,16 @@ def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
     return mirrors
 
 
+def _is_preceded_by_pt_br_locution_prefix(text_cf: str, start: int) -> bool:
+    """Verifica em O(1) se o termo em `start` é precedido por `<prefixo_pt_br><espaço>`."""
+    if start < 2 or not text_cf[start - 1].isspace():
+        return False
+    end = start - 1
+    window_start = max(0, end - (_MAX_LOCUTION_PREFIX_LEN + 1))
+    match = _TRAILING_WORD_RE.search(text_cf, window_start, end)
+    return match is not None and match.group(0) in PT_BR_VERBAL_LOCUTION_PREFIXES_CF
+
+
 @lru_cache(maxsize=256)
 def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
     """Compila regex para termo pt-PT com lookbehind negativo para locuções pt-BR legítimas."""
@@ -948,30 +1028,13 @@ def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE)
 
 
-def _has_pt_br_verbal_locution_prefix(text: str, match_start: int) -> bool:
-    """Verifica em O(1) se o termo em `match_start` é precedido por `<prefixo_pt_br><espaço>`."""
-    if match_start < 2 or not text[match_start - 1].isspace():
-        return False
-    end = match_start - 1
-    min_start = max(0, end - _MAX_VERBAL_LOCUTION_PREFIX_LEN - 1)
-    start = end
-    while start > min_start and (text[start - 1].isalnum() or text[start - 1] == "_"):
-        start -= 1
-    if start == end or (end - start) > _MAX_VERBAL_LOCUTION_PREFIX_LEN:
-        return False
-    return text[start:end].casefold() in PT_BR_VERBAL_LOCUTION_PREFIXES_SET
-
-
 @lru_cache(maxsize=64)
-def _compile_pt_pt_lexicon_regex(terms: tuple[str, ...]) -> re.Pattern[str] | None:
-    """Compila regex única para varredura em passe único de todos os termos pt-PT proibidos."""
-    if not terms:
+def _compile_pt_pt_lexicon_regex(terms_cf: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Compila regex única sem re.IGNORECASE para varredura em passe único sobre texto casefold."""
+    if not terms_cf:
         return None
-    ordered = sorted(terms, key=len, reverse=True)
-    return re.compile(
-        r"(?<!\w)(?:" + "|".join(re.escape(term) for term in ordered) + r")(?!\w)",
-        re.IGNORECASE,
-    )
+    ordered = sorted(terms_cf, key=len, reverse=True)
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(term) for term in ordered) + r")(?!\w)")
 
 
 def check_pt_pt_lexicon(
@@ -1014,7 +1077,9 @@ def check_pt_pt_lexicon(
         term_key: (term, replacement, is_periphrasis)
         for term_key, term, replacement, is_periphrasis in ordered_terms
     }
-    combined_lexicon_re = _compile_pt_pt_lexicon_regex(tuple(forbidden.keys()))
+    combined_lexicon_re = _compile_pt_pt_lexicon_regex(
+        tuple(term_key for term_key, _, _, _ in ordered_terms)
+    )
 
     findings: list[Finding] = list(manifest_findings)
     scanned = 0
@@ -1113,41 +1178,64 @@ def check_pt_pt_lexicon(
                 compiled_pattern=preserved_pattern,
             )
 
-        first_match_by_term: dict[str, re.Match[str]] = {}
-        total_terms = len(terms_by_casefold)
-        for match in combined_lexicon_re.finditer(sanitized):
-            term_key = match.group(0).casefold()
-            if term_key in first_match_by_term:
-                continue
-            entry = terms_by_casefold.get(term_key)
-            if entry is None:
-                continue
-            _, _, is_periphrasis = entry
-            if is_periphrasis and _has_pt_br_verbal_locution_prefix(sanitized, match.start()):
-                continue
-            first_match_by_term[term_key] = match
-            if len(first_match_by_term) == total_terms:
-                break
-
-        if first_match_by_term:
-            files_with_violations.add(rel)
-            for term_key, _, replacement, _ in ordered_terms:
-                match = first_match_by_term.get(term_key)
-                if match is None:
+        sanitized_cf = sanitized.casefold()
+        if len(sanitized_cf) == len(sanitized):
+            first_hits: dict[str, tuple[int, int]] = {}
+            total_terms = len(terms_by_casefold)
+            for match in combined_lexicon_re.finditer(sanitized_cf):
+                term_key = match.group(0)
+                if term_key in first_hits:
                     continue
-                line_no = sanitized[: match.start()].count("\n") + 1
-                findings.append(
-                    Finding(
-                        rule="pt-pt-term",
-                        file=rel,
-                        line=line_no,
-                        message=(
-                            f'Termo pt-PT proibido "{match.group(0)}" encontrado; '
-                            f'substitua por "{replacement}".'
-                        ),
-                        fingerprint=f"pt-pt-term:{rel}:{term_key}",
+                entry = terms_by_casefold.get(term_key)
+                if entry is None:
+                    continue
+                _, _, is_periphrasis = entry
+                if is_periphrasis and _is_preceded_by_pt_br_locution_prefix(
+                    sanitized_cf, match.start()
+                ):
+                    continue
+                first_hits[term_key] = (match.start(), match.end())
+                if len(first_hits) == total_terms:
+                    break
+
+            if first_hits:
+                files_with_violations.add(rel)
+                for term_key, _, replacement, _ in ordered_terms:
+                    span = first_hits.get(term_key)
+                    if span is None:
+                        continue
+                    start_idx, end_idx = span
+                    line_no = sanitized[:start_idx].count("\n") + 1
+                    findings.append(
+                        Finding(
+                            rule="pt-pt-term",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Termo pt-PT proibido "{sanitized[start_idx:end_idx]}" '
+                                f'encontrado; substitua por "{replacement}".'
+                            ),
+                            fingerprint=f"pt-pt-term:{rel}:{term_key}",
+                        )
                     )
-                )
+        else:
+            for term_key, term, replacement, _ in ordered_terms:
+                match = compile_pt_pt_term_regex(term).search(sanitized)
+                if match:
+                    line_no = sanitized[: match.start()].count("\n") + 1
+                    files_with_violations.add(rel)
+                    findings.append(
+                        Finding(
+                            rule="pt-pt-term",
+                            file=rel,
+                            line=line_no,
+                            message=(
+                                f'Termo pt-PT proibido "{match.group(0)}" encontrado; '
+                                f'substitua por "{replacement}".'
+                            ),
+                            fingerprint=f"pt-pt-term:{rel}:{term_key}",
+                        )
+                    )
 
     metrics = {
         "scannedFiles": scanned,
@@ -1351,7 +1439,8 @@ def _is_portuguese_doc(
     else:
         cleaned = _strip_markdown_preserving_lines(text)
         cleaned = _mask_preserved_terms(cleaned, preserved_terms, compiled_pattern=compiled_pattern)
-    words = [w.lower() for w in WORD_RE.findall(cleaned)]
+    cleaned_lower = cleaned.lower()
+    words = WORD_RE.findall(cleaned_lower)
     if len(words) < 20:
         return True
 
@@ -1364,7 +1453,7 @@ def _is_portuguese_doc(
     if en_hits >= 25 and en_hits > pt_hits and en_density >= 0.045:
         return False
 
-    sections = MD_HEADING_SPLIT_RE.split(cleaned)
+    sections = MD_HEADING_SPLIT_RE.split(cleaned_lower)
     if len(sections) < 3:
         return True
     evaluated_sections = 0
@@ -1372,7 +1461,7 @@ def _is_portuguese_doc(
     evaluated_words = 0
     english_section_words = 0
     for section in sections:
-        sec_words = [w.lower() for w in WORD_RE.findall(section)]
+        sec_words = WORD_RE.findall(section)
         if len(sec_words) < 20:
             continue
         evaluated_sections += 1
