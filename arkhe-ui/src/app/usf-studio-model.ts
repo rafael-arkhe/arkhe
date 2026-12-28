@@ -11,6 +11,8 @@ import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cock
 
 export const USF_STUDIO_CONTRACT_VERSION = 'usf-p7-contract/v1' as const;
 export const USF_AUDIT_BUNDLE_SCHEMA = 'USF-P7-AUDIT-BUNDLE-v1' as const;
+export const USF_ORIGINAL_RC4_SOURCE_STATUS = 'NOT_RECOVERED' as const;
+export const USF_JCS_SPEC_ID = 'RFC-8785-JCS' as const;
 export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
 export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
 export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([
@@ -321,13 +323,120 @@ export interface UsfStudioAuthorityBanner {
   readonly securityAuthorityLabel: 'Sem autoridade de segurança';
   readonly policyAuthorityId: 'USF-FND-003';
   readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
 }
 
 export const USF_AUTHORITY_BANNER: UsfStudioAuthorityBanner = Object.freeze({
   securityAuthorityLabel: 'Sem autoridade de segurança',
   policyAuthorityId: 'USF-FND-003',
   freezeGateStatus: 'NOT_AUTHORIZED',
+  originalRc4SourceStatus: USF_ORIGINAL_RC4_SOURCE_STATUS,
 });
+
+export type UsfNormativeGateId =
+  | 'FREEZE_GATE'
+  | 'USF_FND_003'
+  | 'NO_SECURITY_AUTHORITY'
+  | 'RC4_CANON_NOT_RECOVERED';
+
+export type UsfFilterCategory = UsfNegBucket | UsfXcfSeverity;
+
+export interface UsfNormativeGateMeta {
+  readonly id: UsfNormativeGateId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly invariantText: string;
+}
+
+export const USF_NORMATIVE_GATES: readonly UsfNormativeGateMeta[] = Object.freeze([
+  {
+    id: 'FREEZE_GATE',
+    label: 'Freeze Gate: NOT_AUTHORIZED',
+    shortLabel: 'Freeze Gate',
+    invariantText: 'Freeze Gate: NOT_AUTHORIZED',
+  },
+  {
+    id: 'USF_FND_003',
+    label: 'Autoridade de política: USF-FND-003',
+    shortLabel: 'USF-FND-003',
+    invariantText: 'USF-FND-003',
+  },
+  {
+    id: 'NO_SECURITY_AUTHORITY',
+    label: 'Sem autoridade de segurança',
+    shortLabel: 'Sem autoridade',
+    invariantText: 'Sem autoridade de segurança',
+  },
+  {
+    id: 'RC4_CANON_NOT_RECOVERED',
+    label: 'ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED',
+    shortLabel: 'RC4 NOT_RECOVERED',
+    invariantText: 'ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED',
+  },
+]);
+
+export interface UsfFilterCriteria<TCategory extends string = UsfFilterCategory> {
+  readonly category: 'ALL' | TCategory;
+  readonly normativeGate: 'ALL' | UsfNormativeGateId;
+  readonly search: string;
+}
+
+export interface UsfNegativeVectorDetail extends UsfNegativeVector {
+  readonly normativeGates: readonly UsfNormativeGateId[];
+  readonly policyAuthorityId: 'USF-FND-003';
+  readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly freezeGateImpact: 'BLOCKS_FREEZE' | 'CONFORMANCE_GATE';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
+  readonly relatedXcfIds: readonly string[];
+  readonly canonicalSpecRef: string;
+  readonly remediationGuidance: string;
+}
+
+export interface UsfXcfFindingDetail extends UsfXcfFinding {
+  readonly normativeGates: readonly UsfNormativeGateId[];
+  readonly policyAuthorityId: 'USF-FND-003';
+  readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly freezeGateImpact: 'BLOCKS_FREEZE' | 'REQUIRED_BEFORE_RELEASE';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
+  readonly relatedNegIds: readonly string[];
+  readonly reviewed: boolean;
+}
+
+export type UsfInspectionDetail =
+  | { readonly kind: 'NEG'; readonly detail: UsfNegativeVectorDetail }
+  | { readonly kind: 'XCF'; readonly detail: UsfXcfFindingDetail };
+
+export interface UsfJcsExportValidationIssue {
+  readonly code: string;
+  readonly field: string;
+  readonly message: string;
+}
+
+export interface UsfJcsExportSuccess {
+  readonly ok: true;
+  readonly blocked: false;
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly canonicalJson: string;
+  readonly sha256Hex: string;
+  readonly byteLength: number;
+  readonly filename: string;
+}
+
+export interface UsfJcsExportBlocked {
+  readonly ok: false;
+  readonly blocked: true;
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly reason: string;
+  readonly issues: readonly UsfJcsExportValidationIssue[];
+}
+
+export type UsfJcsExportResult = UsfJcsExportSuccess | UsfJcsExportBlocked;
+
+export interface UsfJcsExporter {
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly validateContract: (bundle: unknown) => readonly UsfJcsExportValidationIssue[];
+  readonly exportCanonicalJson: (bundle: unknown, filename?: string) => UsfJcsExportResult;
+}
 
 export interface UsfViewMeta {
   readonly id: UsfViewId;
@@ -2471,6 +2580,7 @@ export interface UsfStudioAuditBundle {
     readonly security_authority_label: 'Sem autoridade de segurança';
     readonly policy_authority_id: 'USF-FND-003';
     readonly freeze_gate_status: 'NOT_AUTHORIZED';
+    readonly original_rc4_source_127ed848: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
   };
   readonly active_view: UsfViewId;
   readonly epistemic_tau: EpistemicTauRecord;
@@ -2572,6 +2682,7 @@ export function buildUsfStudioAuditBundle(params: {
       security_authority_label: USF_AUTHORITY_BANNER.securityAuthorityLabel,
       policy_authority_id: USF_AUTHORITY_BANNER.policyAuthorityId,
       freeze_gate_status: USF_AUTHORITY_BANNER.freezeGateStatus,
+      original_rc4_source_127ed848: USF_AUTHORITY_BANNER.originalRc4SourceStatus,
     },
     active_view: params.activeView,
     epistemic_tau: epistemicTau,
