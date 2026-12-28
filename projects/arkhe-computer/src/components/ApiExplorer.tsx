@@ -7,12 +7,14 @@ import {
   PUBLIC_ENDPOINTS,
   RECENT_MILESTONES,
   TRUST_BOUNDARIES,
+  USF_P7_SNAPSHOT,
 } from "../data/snapshot";
 
 const EXPLORABLE_PATHS = [
   "/api/overview",
   "/api/architecture",
   "/api/chain",
+  "/api/usf",
   "/api/spec",
   "/api/status",
   "/api/chain-inspect",
@@ -73,6 +75,12 @@ function buildLocalFallback(
         spec: CHAIN_SPEC,
         gateFilter: null,
         filteredGates: CHAIN_SPEC.gates,
+      };
+    case "/api/usf":
+      return {
+        ...USF_P7_SNAPSHOT,
+        checkedAt,
+        source: "static-preview-fallback",
       };
     case "/api/spec":
       return {

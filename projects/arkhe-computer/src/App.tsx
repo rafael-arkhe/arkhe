@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiExplorer } from "./components/ApiExplorer";
 import { EcosystemPanel } from "./components/EcosystemPanel";
+import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
 import {
   ARCHITECTURE_LAYERS,
@@ -16,6 +17,7 @@ const NAV_ITEMS = [
   { path: "/platform", label: "Plataforma" },
   { path: "/system", label: "Sistema" },
   { path: "/chain", label: "Chain" },
+  { path: "/usf", label: "USF P7" },
   { path: "/verify", label: "Verificar" },
   { path: "/developers", label: "Desenvolvedores" },
   { path: "/docs", label: "Documentação" },
@@ -148,6 +150,18 @@ export function App() {
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
             <VerificationPanel />
+          </>
+        );
+
+      case "/usf":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · usf p7 (fases f0–f12)",
+              "Universal Systems Foundry — Painel Verificável USF P7",
+              "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25, Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED) e fronteira fail-closed somente leitura.",
+            )}
+            <UsfPanel />
           </>
         );
 
@@ -284,7 +298,7 @@ export function App() {
           </span>
           <span>
             <a href="/api/spec">/api/spec</a> · <a href="/api/overview">/api/overview</a> ·{" "}
-            <a href="/api/status">/api/status</a>
+            <a href="/api/usf">/api/usf</a> · <a href="/api/status">/api/status</a>
           </span>
         </div>
       </footer>

@@ -532,4 +532,38 @@
   tr:last-child td {
     border-bottom: none;
   }
+
+  .usf-authority-banner {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-md);
+    background-color: var(--status-warn-bg);
+    border: 2px solid var(--status-warn-border);
+    margin-block-end: 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .usf-authority-banner h2 {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--status-warn-text);
+  }
+
+  .usf-authority-banner p {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 0.94rem;
+  }
+
+  .usf-authority-meta {
+    color: var(--text-secondary);
+  }
+
+  .usf-filter-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-block-end: 1rem;
+  }
 }
