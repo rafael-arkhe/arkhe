@@ -95,6 +95,22 @@ pub struct ExternalChainDispatch {
     pub evidence_record_hash_hex: String,
     /// Carimbo monotônico emitido pelo enclave TEE.
     pub evidence_timestamp: u64,
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo (OW-G1/OW-G3).
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"external-arkhe-chain"`).
+    pub allowed_interface: String,
+    /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
+    pub open_weight_bundle_hash: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
+    /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
+    pub tee_quote_digest: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
+    /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
+    pub microkernel_policy_verdict: String,
 }
 
 /// Adaptador de saída para encaminhamento de execuções governadas externas a `arkhe-chain`.
@@ -373,6 +389,26 @@ fn build_verified_execution_origin(
         &attested.model_id,
         verified_tee,
     ))
+}
+
+/// Exige origem de execução atestada por TEE de hardware ([`VerifiedTeeReceipt`])
+/// para encaminhamento governado externo (`ExecutionTarget::ExternalArkheChain`).
+///
+/// Delega a [`build_verified_execution_origin`] e rejeita fail-closed qualquer origem
+/// sem [`VerifiedTeeReceipt`] (incluindo [`TeePlatform::Simulated`]), eliminando a
+/// divergência estrutural entre `LocalAavm` e `ExternalArkheChain`.
+fn require_attested_external_origin(
+    attested: &CanonicalIntentEvidence,
+    receipt: &VerifiedReceipt,
+) -> Result<ModelExecutionOrigin, DaemonError> {
+    let origin = build_verified_execution_origin(attested, receipt)?;
+    if origin.tee_receipt().is_none() {
+        return Err(DaemonError::Execution(format!(
+            "FAIL_CLOSED: encaminhamento ExternalArkheChain rejeitado sem recibo TEE verificado (plataforma {:?})",
+            receipt.checkpoint.attestation.platform
+        )));
+    }
+    Ok(origin)
 }
 
 /// Estágio de execução da Camada 5: executa ferramentas exclusivamente em `arkhe-agent-vm`
