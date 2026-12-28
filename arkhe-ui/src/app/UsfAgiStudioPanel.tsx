@@ -1,4 +1,4 @@
-import { Button, useLiveAnnouncer } from '@arkhe/ui';
+import { Button, DigestField, useLiveAnnouncer } from '@arkhe/ui';
 import { Copy, Download, Eye, Lock, Search, ShieldAlert, Sparkles, X } from 'lucide-react';
 import {
   type FormEvent,
@@ -27,6 +27,7 @@ import {
   validateAgiDispatchAction,
   validateAgiModelPromotion,
 } from './usf-agi-model';
+import { UsfActionBanner, type UsfActionFeedback, UsfBusyFieldset } from './usf-studio-feedback';
 import { USF_AUTHORITY_BANNER } from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 
@@ -36,25 +37,40 @@ export interface UsfAgiStudioPanelProps {
   readonly agiNowUtcOverride?: string;
 }
 
-interface AgiModalProps {
+export interface AgiModalProps {
   readonly open: boolean;
   readonly title: string;
   readonly tag?: string;
   readonly testId: string;
+  readonly busy?: boolean;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }
 
-function AgiModal({ open, title, tag, testId, onClose, children }: AgiModalProps) {
+export function AgiModal({
+  open,
+  title,
+  tag,
+  testId,
+  busy = false,
+  onClose,
+  children,
+}: AgiModalProps) {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const titleId = useId();
+
+  const handleClose = useCallback(() => {
+    if (!busy) {
+      onClose();
+    }
+  }, [busy, onClose]);
 
   useModalFocusTrap({
     open,
     containerRef: modalRef,
     initialFocusRef: closeBtnRef,
-    onClose,
+    onClose: handleClose,
   });
 
   if (!open) return null;
@@ -82,8 +98,9 @@ function AgiModal({ open, title, tag, testId, onClose, children }: AgiModalProps
             type="button"
             className="ovb-recovery-modal__close"
             aria-label="Fechar"
+            disabled={busy}
             data-testid={`${testId}-close`}
-            onClick={onClose}
+            onClick={handleClose}
           >
             <X size={18} strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -109,7 +126,7 @@ export function UsfAgiStudioPanel({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModal, setActiveModal] = useState<UsfAgiModalId | null>(null);
-  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<UsfActionFeedback | null>(null);
 
   // Modal 1: agi-dispatch-action
   const [dispatchScope, setDispatchScope] = useState('');
@@ -136,7 +153,7 @@ export function UsfAgiStudioPanel({
 
   // Modal 3: agi-evidence-inspector
   const [evidenceTarget, setEvidenceTarget] = useState<UsfAgiEvidenceInspectorTarget | null>(null);
-  const [evidenceCopyFeedback, setEvidenceCopyFeedback] = useState<string | null>(null);
+  const [evidenceCopyFeedback, setEvidenceCopyFeedback] = useState<UsfActionFeedback | null>(null);
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
 
   // Modal 4: agi-model-promotion
@@ -372,13 +389,13 @@ export function UsfAgiStudioPanel({
 
   const handleExportAgiJcs = useCallback(() => {
     if (!jcsExport.ok) {
-      setExportFeedback(jcsExport.reason);
+      setExportFeedback({ kind: 'error', message: jcsExport.reason });
       announce(jcsExport.reason, 'assertive');
       return;
     }
     downloadTextFile(jcsExport.filename, jcsExport.canonicalJson, 'application/json;charset=utf-8');
     const msg = `Snapshot AGI exportado em RFC 8785 JCS (SHA-256 ${jcsExport.sha256Hex.slice(0, 12)}…).`;
-    setExportFeedback(msg);
+    setExportFeedback({ kind: 'ok', message: msg });
     announce(msg, 'polite');
   }, [announce, jcsExport]);
 
@@ -397,11 +414,15 @@ export function UsfAgiStudioPanel({
     setEvidenceCopyBusy(true);
     try {
       const ok = await copyToClipboardSafe(evidenceJcs.canonicalJson);
-      const msg = ok
-        ? `Recibo RFC 8785 JCS copiado (SHA-256 ${evidenceJcs.sha256Hex.slice(0, 12)}…).`
-        : 'Falha ao copiar recibo para a área de transferência.';
-      setEvidenceCopyFeedback(msg);
-      announce(msg, 'polite');
+      if (ok) {
+        const msg = `Recibo RFC 8785 JCS copiado (SHA-256 ${evidenceJcs.sha256Hex.slice(0, 12)}…).`;
+        setEvidenceCopyFeedback({ kind: 'ok', message: msg });
+        announce(msg, 'polite');
+      } else {
+        const msg = 'Falha ao copiar recibo para a área de transferência.';
+        setEvidenceCopyFeedback({ kind: 'error', message: msg });
+        announce(msg, 'assertive');
+      }
     } finally {
       setEvidenceCopyBusy(false);
     }
@@ -551,15 +572,7 @@ export function UsfAgiStudioPanel({
           </div>
         </div>
 
-        {exportFeedback && (
-          <div
-            className="usf-banner usf-banner--ok"
-            aria-live="polite"
-            data-testid="usf-agi-export-feedback"
-          >
-            {exportFeedback}
-          </div>
-        )}
+        <UsfActionBanner feedback={exportFeedback} testId="usf-agi-export-feedback" />
 
         {!snapshot ? (
           <div
@@ -661,7 +674,16 @@ export function UsfAgiStudioPanel({
                             {item.status}
                           </span>
                         </td>
-                        <td className="usf-mono">{item.evidence_digest.slice(0, 20)}…</td>
+                        <td>
+                          <DigestField
+                            value={item.evidence_digest}
+                            label={`Digest de evidência ${item.id}`}
+                            layout="compact"
+                            valueTestId={`usf-agi-asm-digest-${item.id}`}
+                            revealButtonTestId={`btn-reveal-agi-asm-digest-${item.id}`}
+                            copyButtonTestId={`btn-copy-agi-asm-digest-${item.id}`}
+                          />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1391,126 +1413,132 @@ export function UsfAgiStudioPanel({
         title="Despachar Ação AGI (ActionGate G1–G4 / SafetyPlane)"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-dispatch-action"
+        busy={dispatchBusy}
         onClose={() => setActiveModal(null)}
       >
         <form onSubmit={handleDispatchSubmit} className="usf-stack" aria-busy={dispatchBusy}>
-          <p className="ovb-text-muted">
-            Toda solicitação passa por validação de escopo, orçamento SafetyPlane, consent_scope
-            LGPD e portões G1–G4. A UI possui Sem autoridade de segurança e bloqueia em modo
-            fail-closed quando Freeze Gate: NOT_AUTHORIZED.
-          </p>
+          <UsfBusyFieldset busy={dispatchBusy} testId="fieldset-agi-dispatch-action">
+            <p className="ovb-text-muted">
+              Toda solicitação passa por validação de escopo, orçamento SafetyPlane, consent_scope
+              LGPD e portões G1–G4. A UI possui Sem autoridade de segurança e bloqueia em modo
+              fail-closed quando Freeze Gate: NOT_AUTHORIZED.
+            </p>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Escopo da ação operacional</span>
-            <input
-              type="text"
-              className="usf-input"
-              value={dispatchScope}
-              aria-invalid={dispatchResult?.fieldErrors.actionScope ? 'true' : undefined}
-              aria-describedby={
-                dispatchResult?.fieldErrors.actionScope ? dispatchScopeErrId : undefined
-              }
-              data-testid="input-agi-dispatch-scope"
-              onChange={(e) => setDispatchScope(e.target.value)}
-            />
-            {dispatchResult?.fieldErrors.actionScope && (
-              <span id={dispatchScopeErrId} className="usf-mono-caption" role="alert">
-                {dispatchResult.fieldErrors.actionScope}
+            <label className="app-form__field">
+              <span className="app-form__label">Escopo da ação operacional</span>
+              <input
+                type="text"
+                className="usf-input"
+                value={dispatchScope}
+                aria-invalid={dispatchResult?.fieldErrors.actionScope ? 'true' : undefined}
+                aria-describedby={
+                  dispatchResult?.fieldErrors.actionScope ? dispatchScopeErrId : undefined
+                }
+                data-testid="input-agi-dispatch-scope"
+                onChange={(e) => setDispatchScope(e.target.value)}
+              />
+              {dispatchResult?.fieldErrors.actionScope && (
+                <span id={dispatchScopeErrId} className="usf-mono-caption" role="alert">
+                  {dispatchResult.fieldErrors.actionScope}
+                </span>
+              )}
+            </label>
+
+            <label className="app-form__field">
+              <span className="app-form__label">Orçamento SafetyPlane (centavos inteiros)</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                className="usf-input"
+                value={dispatchBudget}
+                aria-invalid={dispatchResult?.fieldErrors.budgetCentsRaw ? 'true' : undefined}
+                aria-describedby={
+                  dispatchResult?.fieldErrors.budgetCentsRaw ? dispatchBudgetErrId : undefined
+                }
+                data-testid="input-agi-dispatch-budget"
+                onChange={(e) => setDispatchBudget(e.target.value)}
+              />
+              {dispatchResult?.fieldErrors.budgetCentsRaw && (
+                <span id={dispatchBudgetErrId} className="usf-mono-caption" role="alert">
+                  {dispatchResult.fieldErrors.budgetCentsRaw}
+                </span>
+              )}
+            </label>
+
+            <label className="app-form__field">
+              <span className="app-form__label">Escopo de consentimento LGPD (consent_scope)</span>
+              <input
+                type="text"
+                className="usf-input"
+                value={dispatchConsent}
+                aria-invalid={dispatchResult?.fieldErrors.consentScope ? 'true' : undefined}
+                aria-describedby={
+                  dispatchResult?.fieldErrors.consentScope ? dispatchConsentErrId : undefined
+                }
+                data-testid="input-agi-dispatch-consent"
+                onChange={(e) => setDispatchConsent(e.target.value)}
+              />
+              {dispatchResult?.fieldErrors.consentScope && (
+                <span id={dispatchConsentErrId} className="usf-mono-caption" role="alert">
+                  {dispatchResult.fieldErrors.consentScope}
+                </span>
+              )}
+            </label>
+
+            <label className="usf-actions">
+              <input
+                type="checkbox"
+                checked={dispatchGatesConfirmed}
+                aria-invalid={dispatchResult?.fieldErrors.gatesConfirmed ? 'true' : undefined}
+                aria-describedby={
+                  dispatchResult?.fieldErrors.gatesConfirmed ? dispatchGatesErrId : undefined
+                }
+                data-testid="input-agi-dispatch-gates"
+                onChange={(e) => setDispatchGatesConfirmed(e.target.checked)}
+              />
+              <span>
+                Confirmo pré-condições G1–G4 e fallback obrigatório REJECTED_INDETERMINATE.
+              </span>
+            </label>
+            {dispatchResult?.fieldErrors.gatesConfirmed && (
+              <span id={dispatchGatesErrId} className="usf-mono-caption" role="alert">
+                {dispatchResult.fieldErrors.gatesConfirmed}
               </span>
             )}
-          </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Orçamento SafetyPlane (centavos inteiros)</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              className="usf-input"
-              value={dispatchBudget}
-              aria-invalid={dispatchResult?.fieldErrors.budgetCentsRaw ? 'true' : undefined}
-              aria-describedby={
-                dispatchResult?.fieldErrors.budgetCentsRaw ? dispatchBudgetErrId : undefined
+            <UsfActionBanner
+              feedback={
+                dispatchResult
+                  ? {
+                      kind: dispatchResult.ok ? 'ok' : 'error',
+                      message: dispatchResult.summary,
+                    }
+                  : null
               }
-              data-testid="input-agi-dispatch-budget"
-              onChange={(e) => setDispatchBudget(e.target.value)}
+              testId="agi-dispatch-form-status"
             />
-            {dispatchResult?.fieldErrors.budgetCentsRaw && (
-              <span id={dispatchBudgetErrId} className="usf-mono-caption" role="alert">
-                {dispatchResult.fieldErrors.budgetCentsRaw}
-              </span>
-            )}
-          </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Escopo de consentimento LGPD (consent_scope)</span>
-            <input
-              type="text"
-              className="usf-input"
-              value={dispatchConsent}
-              aria-invalid={dispatchResult?.fieldErrors.consentScope ? 'true' : undefined}
-              aria-describedby={
-                dispatchResult?.fieldErrors.consentScope ? dispatchConsentErrId : undefined
-              }
-              data-testid="input-agi-dispatch-consent"
-              onChange={(e) => setDispatchConsent(e.target.value)}
-            />
-            {dispatchResult?.fieldErrors.consentScope && (
-              <span id={dispatchConsentErrId} className="usf-mono-caption" role="alert">
-                {dispatchResult.fieldErrors.consentScope}
-              </span>
-            )}
-          </label>
-
-          <label className="usf-actions">
-            <input
-              type="checkbox"
-              checked={dispatchGatesConfirmed}
-              aria-invalid={dispatchResult?.fieldErrors.gatesConfirmed ? 'true' : undefined}
-              aria-describedby={
-                dispatchResult?.fieldErrors.gatesConfirmed ? dispatchGatesErrId : undefined
-              }
-              data-testid="input-agi-dispatch-gates"
-              onChange={(e) => setDispatchGatesConfirmed(e.target.checked)}
-            />
-            <span>Confirmo pré-condições G1–G4 e fallback obrigatório REJECTED_INDETERMINATE.</span>
-          </label>
-          {dispatchResult?.fieldErrors.gatesConfirmed && (
-            <span id={dispatchGatesErrId} className="usf-mono-caption" role="alert">
-              {dispatchResult.fieldErrors.gatesConfirmed}
-            </span>
-          )}
-
-          {dispatchResult && (
-            <div
-              className={
-                dispatchResult.ok ? 'usf-banner usf-banner--ok' : 'usf-banner usf-banner--err'
-              }
-              role={dispatchResult.ok ? 'status' : 'alert'}
-              data-testid="agi-dispatch-form-status"
-            >
-              {dispatchResult.summary}
+            <div className="usf-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-cancel-agi-dispatch-action"
+                onClick={() => setActiveModal(null)}
+              >
+                Fechar
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={dispatchBusy}
+                data-testid="btn-submit-agi-dispatch-action"
+              >
+                {dispatchBusy ? 'Validando…' : 'Avaliar e Submeter (Fail-Closed)'}
+              </Button>
             </div>
-          )}
-
-          <div className="usf-actions">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setActiveModal(null)}
-            >
-              Fechar
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={dispatchBusy}
-              data-testid="btn-submit-agi-dispatch-action"
-            >
-              {dispatchBusy ? 'Validando…' : 'Avaliar e Submeter (Fail-Closed)'}
-            </Button>
-          </div>
+          </UsfBusyFieldset>
         </form>
       </AgiModal>
 
@@ -1522,97 +1550,105 @@ export function UsfAgiStudioPanel({
         title="Controle de Contenção Fail-Closed (Kill-Switch / Seam S7)"
         tag={containTarget}
         testId="usf-modal-agi-containment-control"
+        busy={containBusy}
         onClose={() => setActiveModal(null)}
       >
         <form onSubmit={handleContainmentSubmit} className="usf-stack" aria-busy={containBusy}>
-          <label className="app-form__field">
-            <span className="app-form__label">Mecanismo de contenção</span>
-            <select
-              className="usf-input"
-              value={containTarget}
-              data-testid="select-agi-containment-target"
-              onChange={(e) => setContainTarget(e.target.value as UsfAgiContainmentTarget)}
-            >
-              <option value="InterruptAuthority">InterruptAuthority (interrupção imediata)</option>
-              <option value="ContainmentGate">ContainmentGate (quarentena de execução)</option>
-              <option value="AuthorityToken">AuthorityToken (revogação Seam S7)</option>
-              <option value="RollbackManager">RollbackManager (reversão verificável)</option>
-            </select>
-          </label>
+          <UsfBusyFieldset busy={containBusy} testId="fieldset-agi-containment-control">
+            <label className="app-form__field">
+              <span className="app-form__label">Mecanismo de contenção</span>
+              <select
+                className="usf-input"
+                value={containTarget}
+                data-testid="select-agi-containment-target"
+                onChange={(e) => setContainTarget(e.target.value as UsfAgiContainmentTarget)}
+              >
+                <option value="InterruptAuthority">
+                  InterruptAuthority (interrupção imediata)
+                </option>
+                <option value="ContainmentGate">ContainmentGate (quarentena de execução)</option>
+                <option value="AuthorityToken">AuthorityToken (revogação Seam S7)</option>
+                <option value="RollbackManager">RollbackManager (reversão verificável)</option>
+              </select>
+            </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">
-              Motivo operacional obrigatório (mínimo 12 caracteres)
-            </span>
-            <textarea
-              className="usf-input"
-              rows={3}
-              value={containReason}
-              aria-invalid={containResult?.fieldErrors.reason ? 'true' : undefined}
-              aria-describedby={containResult?.fieldErrors.reason ? containReasonErrId : undefined}
-              data-testid="input-agi-containment-reason"
-              onChange={(e) => setContainReason(e.target.value)}
-            />
-            {containResult?.fieldErrors.reason && (
-              <span id={containReasonErrId} className="usf-mono-caption" role="alert">
-                {containResult.fieldErrors.reason}
+            <label className="app-form__field">
+              <span className="app-form__label">
+                Motivo operacional obrigatório (mínimo 12 caracteres)
               </span>
-            )}
-          </label>
+              <textarea
+                className="usf-input"
+                rows={3}
+                value={containReason}
+                aria-invalid={containResult?.fieldErrors.reason ? 'true' : undefined}
+                aria-describedby={
+                  containResult?.fieldErrors.reason ? containReasonErrId : undefined
+                }
+                data-testid="input-agi-containment-reason"
+                onChange={(e) => setContainReason(e.target.value)}
+              />
+              {containResult?.fieldErrors.reason && (
+                <span id={containReasonErrId} className="usf-mono-caption" role="alert">
+                  {containResult.fieldErrors.reason}
+                </span>
+              )}
+            </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">
-              Confirmação explícita (digite: CONFIRMAR {containTarget})
-            </span>
-            <input
-              type="text"
-              className="usf-input"
-              value={containConfirm}
-              aria-invalid={containResult?.fieldErrors.confirmationPhrase ? 'true' : undefined}
-              aria-describedby={
-                containResult?.fieldErrors.confirmationPhrase ? containConfirmErrId : undefined
-              }
-              data-testid="input-agi-containment-confirm"
-              onChange={(e) => setContainConfirm(e.target.value)}
-            />
-            {containResult?.fieldErrors.confirmationPhrase && (
-              <span id={containConfirmErrId} className="usf-mono-caption" role="alert">
-                {containResult.fieldErrors.confirmationPhrase}
+            <label className="app-form__field">
+              <span className="app-form__label">
+                Confirmação explícita (digite: CONFIRMAR {containTarget})
               </span>
-            )}
-          </label>
+              <input
+                type="text"
+                className="usf-input"
+                value={containConfirm}
+                aria-invalid={containResult?.fieldErrors.confirmationPhrase ? 'true' : undefined}
+                aria-describedby={
+                  containResult?.fieldErrors.confirmationPhrase ? containConfirmErrId : undefined
+                }
+                data-testid="input-agi-containment-confirm"
+                onChange={(e) => setContainConfirm(e.target.value)}
+              />
+              {containResult?.fieldErrors.confirmationPhrase && (
+                <span id={containConfirmErrId} className="usf-mono-caption" role="alert">
+                  {containResult.fieldErrors.confirmationPhrase}
+                </span>
+              )}
+            </label>
 
-          {containResult && (
-            <div
-              className={
-                containResult.ok ? 'usf-banner usf-banner--ok' : 'usf-banner usf-banner--err'
+            <UsfActionBanner
+              feedback={
+                containResult
+                  ? {
+                      kind: containResult.ok ? 'ok' : 'error',
+                      message: containResult.summary,
+                    }
+                  : null
               }
-              role={containResult.ok ? 'status' : 'alert'}
-              data-testid="agi-containment-form-status"
-            >
-              {containResult.summary}
+              testId="agi-containment-form-status"
+            />
+
+            <div className="usf-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-cancel-agi-containment-control"
+                onClick={() => setActiveModal(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                size="sm"
+                disabled={containBusy}
+                data-testid="btn-submit-agi-containment-control"
+              >
+                {containBusy ? 'Processando…' : 'Registrar Solicitação de Contenção'}
+              </Button>
             </div>
-          )}
-
-          <div className="usf-actions">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setActiveModal(null)}
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              variant="destructive"
-              size="sm"
-              disabled={containBusy}
-              data-testid="btn-submit-agi-containment-control"
-            >
-              {containBusy ? 'Processando…' : 'Registrar Solicitação de Contenção'}
-            </Button>
-          </div>
+          </UsfBusyFieldset>
         </form>
       </AgiModal>
 
@@ -1624,6 +1660,7 @@ export function UsfAgiStudioPanel({
         title={`Inspetor de Evidência — ${evidenceTarget?.id ?? ''}`}
         tag={evidenceTarget?.tau}
         testId="usf-modal-agi-evidence-inspector"
+        busy={evidenceCopyBusy}
         onClose={() => setActiveModal(null)}
       >
         {evidenceTarget && evidenceJcs && (
@@ -1662,15 +1699,7 @@ export function UsfAgiStudioPanel({
               </Button>
             </div>
 
-            {evidenceCopyFeedback && (
-              <div
-                className="usf-banner usf-banner--ok"
-                aria-live="polite"
-                data-testid="agi-evidence-copy-feedback"
-              >
-                {evidenceCopyFeedback}
-              </div>
-            )}
+            <UsfActionBanner feedback={evidenceCopyFeedback} testId="agi-evidence-copy-feedback" />
 
             <pre className="usf-pre" data-testid="agi-evidence-jcs-pre">
               {evidenceJcs.canonicalJson}
@@ -1687,111 +1716,118 @@ export function UsfAgiStudioPanel({
         title="ModelRegistry · Propor pin / promote / resolve"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-model-promotion"
+        busy={promoBusy}
         onClose={() => setActiveModal(null)}
       >
         <form onSubmit={handleModelPromotionSubmit} className="usf-stack" aria-busy={promoBusy}>
-          <p className="ovb-text-muted">
-            Promoções no ModelRegistry exigem benchmark negativo aprovado e liberação normativa em
-            USF-FND-003. Enquanto Freeze Gate: NOT_AUTHORIZED, o fluxo bloqueia em modo fail-closed.
-          </p>
+          <UsfBusyFieldset busy={promoBusy} testId="fieldset-agi-model-promotion">
+            <p className="ovb-text-muted">
+              Promoções no ModelRegistry exigem benchmark negativo aprovado e liberação normativa em
+              USF-FND-003. Enquanto Freeze Gate: NOT_AUTHORIZED, o fluxo bloqueia em modo
+              fail-closed.
+            </p>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Operação no ModelRegistry</span>
-            <select
-              className="usf-input"
-              value={promoOp}
-              data-testid="select-agi-model-operation"
-              onChange={(e) => setPromoOp(e.target.value as UsfAgiModelOperation)}
-            >
-              <option value="pin">pin (fixar digest canônico)</option>
-              <option value="promote">promote (promover candidato)</option>
-              <option value="resolve">resolve (resolver versão ativa)</option>
-            </select>
-          </label>
+            <label className="app-form__field">
+              <span className="app-form__label">Operação no ModelRegistry</span>
+              <select
+                className="usf-input"
+                value={promoOp}
+                data-testid="select-agi-model-operation"
+                onChange={(e) => setPromoOp(e.target.value as UsfAgiModelOperation)}
+              >
+                <option value="pin">pin (fixar digest canônico)</option>
+                <option value="promote">promote (promover candidato)</option>
+                <option value="resolve">resolve (resolver versão ativa)</option>
+              </select>
+            </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Identificador do modelo</span>
-            <input
-              type="text"
-              className="usf-input"
-              value={promoModelId}
-              aria-invalid={promoResult?.fieldErrors.modelId ? 'true' : undefined}
-              aria-describedby={promoResult?.fieldErrors.modelId ? promoModelErrId : undefined}
-              data-testid="input-agi-model-id"
-              onChange={(e) => setPromoModelId(e.target.value)}
-            />
-            {promoResult?.fieldErrors.modelId && (
-              <span id={promoModelErrId} className="usf-mono-caption" role="alert">
-                {promoResult.fieldErrors.modelId}
+            <label className="app-form__field">
+              <span className="app-form__label">Identificador do modelo</span>
+              <input
+                type="text"
+                className="usf-input"
+                value={promoModelId}
+                aria-invalid={promoResult?.fieldErrors.modelId ? 'true' : undefined}
+                aria-describedby={promoResult?.fieldErrors.modelId ? promoModelErrId : undefined}
+                data-testid="input-agi-model-id"
+                onChange={(e) => setPromoModelId(e.target.value)}
+              />
+              {promoResult?.fieldErrors.modelId && (
+                <span id={promoModelErrId} className="usf-mono-caption" role="alert">
+                  {promoResult.fieldErrors.modelId}
+                </span>
+              )}
+            </label>
+
+            <label className="app-form__field">
+              <span className="app-form__label">Classe de expressividade</span>
+              <select
+                className="usf-input"
+                value={promoExpressivity}
+                data-testid="select-agi-model-expressivity"
+                onChange={(e) => setPromoExpressivity(e.target.value as UsfAgiExpressivityClass)}
+              >
+                <option value="TC0">TC0</option>
+                <option value="NC1">NC1</option>
+                <option value="Hybrid">Hybrid</option>
+              </select>
+            </label>
+
+            <label className="app-form__field">
+              <span className="app-form__label">
+                Justificativa normativa e referência de benchmark negativo
               </span>
-            )}
-          </label>
+              <textarea
+                className="usf-input"
+                rows={3}
+                value={promoJustification}
+                aria-invalid={promoResult?.fieldErrors.justification ? 'true' : undefined}
+                aria-describedby={
+                  promoResult?.fieldErrors.justification ? promoJustErrId : undefined
+                }
+                data-testid="input-agi-model-justification"
+                onChange={(e) => setPromoJustification(e.target.value)}
+              />
+              {promoResult?.fieldErrors.justification && (
+                <span id={promoJustErrId} className="usf-mono-caption" role="alert">
+                  {promoResult.fieldErrors.justification}
+                </span>
+              )}
+            </label>
 
-          <label className="app-form__field">
-            <span className="app-form__label">Classe de expressividade</span>
-            <select
-              className="usf-input"
-              value={promoExpressivity}
-              data-testid="select-agi-model-expressivity"
-              onChange={(e) => setPromoExpressivity(e.target.value as UsfAgiExpressivityClass)}
-            >
-              <option value="TC0">TC0</option>
-              <option value="NC1">NC1</option>
-              <option value="Hybrid">Hybrid</option>
-            </select>
-          </label>
-
-          <label className="app-form__field">
-            <span className="app-form__label">
-              Justificativa normativa e referência de benchmark negativo
-            </span>
-            <textarea
-              className="usf-input"
-              rows={3}
-              value={promoJustification}
-              aria-invalid={promoResult?.fieldErrors.justification ? 'true' : undefined}
-              aria-describedby={promoResult?.fieldErrors.justification ? promoJustErrId : undefined}
-              data-testid="input-agi-model-justification"
-              onChange={(e) => setPromoJustification(e.target.value)}
-            />
-            {promoResult?.fieldErrors.justification && (
-              <span id={promoJustErrId} className="usf-mono-caption" role="alert">
-                {promoResult.fieldErrors.justification}
-              </span>
-            )}
-          </label>
-
-          {promoResult && (
-            <div
-              className={
-                promoResult.ok ? 'usf-banner usf-banner--ok' : 'usf-banner usf-banner--err'
+            <UsfActionBanner
+              feedback={
+                promoResult
+                  ? {
+                      kind: promoResult.ok ? 'ok' : 'error',
+                      message: promoResult.summary,
+                    }
+                  : null
               }
-              role={promoResult.ok ? 'status' : 'alert'}
-              data-testid="agi-model-promotion-status"
-            >
-              {promoResult.summary}
-            </div>
-          )}
+              testId="agi-model-promotion-status"
+            />
 
-          <div className="usf-actions">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setActiveModal(null)}
-            >
-              Fechar
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={promoBusy}
-              data-testid="btn-submit-agi-model-promotion"
-            >
-              {promoBusy ? 'Validando…' : 'Validar Proposta (Fail-Closed)'}
-            </Button>
-          </div>
+            <div className="usf-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-cancel-agi-model-promotion"
+                onClick={() => setActiveModal(null)}
+              >
+                Fechar
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={promoBusy}
+                data-testid="btn-submit-agi-model-promotion"
+              >
+                {promoBusy ? 'Validando…' : 'Validar Proposta (Fail-Closed)'}
+              </Button>
+            </div>
+          </UsfBusyFieldset>
         </form>
       </AgiModal>
     </div>
