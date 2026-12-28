@@ -46,6 +46,8 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
     event Executed(bytes32 indexed id, bool funded, uint256 amount);
 
     constructor(address _market, address _pool) {
+        require(_market != address(0), "zero market");
+        require(_pool != address(0), "zero pool");
         market = IFutarchyOutcome(_market);
         pool = IAlloPool(_pool);
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -55,6 +57,9 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
         require(!proposals[id].exists, "exists");
         require(beneficiary != address(0), "beneficiary");
         require(fundingAmount > 0, "amount");
+        market.marketPolicy(id);
+        (bool resolved,) = market.outcome(id);
+        require(!resolved, "market resolved");
         proposals[id] = Proposal(beneficiary, fundingAmount, true, false, false);
         pool.reserveBudget(fundingAmount);
         emit Proposed(id, beneficiary, fundingAmount);

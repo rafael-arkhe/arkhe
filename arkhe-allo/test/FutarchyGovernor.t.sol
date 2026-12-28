@@ -191,6 +191,7 @@ contract FutarchyGovernorTest {
         pool.sweepAvailable(treasury, 1 ether);
 
         // A concurrent proposal cannot over-commit the pool beyond availableBalance.
+        fut.createMarket{value: 100 ether}(m2, 1 days);
         vm.expectRevert(bytes("insufficient available"));
         gov.propose(m2, BEN, 1 ether);
 
@@ -206,5 +207,46 @@ contract FutarchyGovernorTest {
         // Released funds can now be swept or committed to a new proposal.
         pool.sweepAvailable(treasury, 50 ether);
         _req(treasury.balance == 50 ether, "released budget not sweepable");
+    }
+
+    /// Construtor deve rejeitar endereços zero para mercado e pool em modo fail-closed.
+    function testConstructorRevertsOnZeroAddress() public {
+        vm.expectRevert(bytes("zero market"));
+        new FutarchyGovernor(address(0), address(pool));
+
+        vm.expectRevert(bytes("zero pool"));
+        new FutarchyGovernor(address(fut), address(0));
+    }
+
+    /// Propor contra um mercado inexistente deve reverter antes de reservar orçamento no AlloPool.
+    function testProposeRevertsOnNonExistentMarket() public {
+        bytes32 missingMarket = keccak256("missing-market");
+        pool.deposit{value: 10 ether}();
+        uint256 reservedBefore = pool.totalReserved();
+        uint256 availableBefore = pool.availableBalance();
+
+        vm.expectRevert(bytes("no market"));
+        gov.propose(missingMarket, BEN, 10 ether);
+
+        _req(pool.totalReserved() == reservedBefore, "reserved budget changed on missing market");
+        _req(pool.availableBalance() == availableBefore, "available balance changed on missing market");
+    }
+
+    /// Propor contra um mercado já resolvido deve reverter antes de reservar orçamento no AlloPool.
+    function testProposeRevertsOnAlreadyResolvedMarket() public {
+        bytes32 resolvedMarket = keccak256("already-resolved-market");
+        pool.deposit{value: 10 ether}();
+        fut.createMarket{value: 100 ether}(resolvedMarket, 1 days);
+        vm.warp(block.timestamp + 2 days);
+        fut.resolve(resolvedMarket);
+
+        uint256 reservedBefore = pool.totalReserved();
+        uint256 availableBefore = pool.availableBalance();
+
+        vm.expectRevert(bytes("market resolved"));
+        gov.propose(resolvedMarket, BEN, 10 ether);
+
+        _req(pool.totalReserved() == reservedBefore, "reserved budget changed on resolved market");
+        _req(pool.availableBalance() == availableBefore, "available balance changed on resolved market");
     }
 }
