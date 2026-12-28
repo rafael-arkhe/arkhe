@@ -189,20 +189,32 @@ class TestCheckRepoHygiene(unittest.TestCase):
 
     def test_dockerfile_nonroot_guard_blocks_root_or_missing_user(self) -> None:
         bad_cases = [
-            ("missing_user", 'FROM python:3.11-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n'),
-            ("root_user", 'FROM python:3.11-slim\nUSER root\nCMD ["python", "app.py"]\n'),
-            ("uid_zero", 'FROM python:3.11-slim\nUSER 0:0\nCMD ["python", "app.py"]\n'),
+            (
+                "missing_user",
+                "services/missing_user/Dockerfile",
+                'FROM python:3.11-slim\nWORKDIR /app\nCMD ["python", "app.py"]\n',
+            ),
+            (
+                "root_user",
+                "services/root_user/Dockerfile.worker",
+                'FROM python:3.11-slim\nUSER root\nCMD ["python", "app.py"]\n',
+            ),
+            (
+                "uid_zero",
+                "services/uid_zero/worker.Dockerfile",
+                'FROM python:3.11-slim\nUSER 0:0\nCMD ["python", "app.py"]\n',
+            ),
             (
                 "multistage_lost_user",
+                "services/multistage_lost_user/Dockerfile",
                 "FROM python:3.11-slim AS builder\nUSER 10001:10001\n"
                 "FROM python:3.11-slim\nCOPY --from=builder /app /app\n",
             ),
         ]
-        for case_name, content in bad_cases:
+        for case_name, rel, content in bad_cases:
             with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 _init_git_repo(root)
-                rel = f"services/{case_name}/Dockerfile"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
@@ -217,19 +229,28 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 allowlist.write_text(f"dockerfile-nonroot:{rel}\n", encoding="utf-8")
                 self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _init_git_repo(root)
-            rel = "services/hardened/Dockerfile"
-            target = root / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(
+        good_cases = [
+            (
+                "numeric_uid_gid",
+                "services/hardened/Dockerfile",
                 'FROM python:3.11-slim\nWORKDIR /app\nUSER 10001:10001\nCMD ["python", "app.py"]\n',
-                encoding="utf-8",
-            )
-            _git_add(root, rel)
-            self.assertEqual(hygiene.find_unhardened_dockerfiles(root, [rel]), [])
-            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+            ),
+            (
+                "named_nonroot_user",
+                "services/named/app.Dockerfile",
+                'FROM python:3.12-slim\nUSER appuser\nCMD ["python", "app.py"]\n',
+            ),
+        ]
+        for case_name, rel, content in good_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+                self.assertEqual(hygiene.find_unhardened_dockerfiles(root, [rel]), [])
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
     def test_manifold8_simulators_consolidated_dockerfile_contract(self) -> None:
         sim_dir = hygiene.ROOT / "arkhe-monorepo" / "manifold-8" / "simulators"

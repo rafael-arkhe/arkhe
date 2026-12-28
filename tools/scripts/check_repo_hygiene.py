@@ -11,7 +11,7 @@ Checks all git-tracked files in the repository and fails with exit code 1 if:
 4. Any tracked Python file (``.py``) invokes ``pickle.load``, ``pickle.loads``,
    ``joblib.load``, ``torch.load``, or passes ``allow_pickle=True`` outside the
    explicitly audited ``unsafe-pickle:`` allowlist.
-5. Any tracked ``Dockerfile`` / ``Dockerfile.*`` omits a non-root ``USER``
+5. Any tracked ``Dockerfile`` / ``Dockerfile.*`` / ``*.Dockerfile`` omits a non-root ``USER``
    instruction in its final build stage outside the ``dockerfile-nonroot:`` allowlist.
 
 Uses only the Python 3 standard library (offline, no external dependencies).
@@ -305,7 +305,7 @@ def find_unsafe_pickle_calls(
 def _is_dockerfile_path(rel: str) -> bool:
     """Return True if ``rel`` refers to a Dockerfile (excluding docs/text extensions)."""
     name = Path(rel).name
-    if name == "Dockerfile":
+    if name == "Dockerfile" or name.endswith(".Dockerfile"):
         return True
     if not name.startswith("Dockerfile."):
         return False
