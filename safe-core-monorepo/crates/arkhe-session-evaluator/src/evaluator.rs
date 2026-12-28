@@ -474,6 +474,40 @@ impl SessionEvaluator {
         pending_calls: &[ToolCall],
     ) -> EvaluationResult {
         let (findings, injection_tainted) = analyze_compositional_risk(trajectory, pending_calls);
+        self.build_prefix_evaluation_result(
+            trajectory.id.clone(),
+            findings,
+            injection_tainted,
+            pending_calls.len(),
+        )
+    }
+
+    /// Avalia incrementalmente um prefixo já resumido em `summaries` combinado
+    /// com o lote `pending_calls` em tempo `O(N + K)`, evitando o clone `O(N)`
+    /// de `SessionTrajectory`, a re-detecção `O(N²·L)` de prompt injection e a
+    /// busca linear `O(N·A)` em artefatos.
+    pub fn evaluate_prefix_from_summaries(
+        &self,
+        summaries: &[TurnRiskSummary],
+        pending_calls: &[ToolCall],
+    ) -> EvaluationResult {
+        let (findings, injection_tainted) =
+            analyze_compositional_risk_from_summaries(summaries, pending_calls);
+        self.build_prefix_evaluation_result(
+            String::new(),
+            findings,
+            injection_tainted,
+            pending_calls.len(),
+        )
+    }
+
+    fn build_prefix_evaluation_result(
+        &self,
+        session_id: String,
+        findings: Vec<CompositionalRiskFinding>,
+        injection_tainted: bool,
+        pending_calls_len: usize,
+    ) -> EvaluationResult {
         let compositional_escalation = !findings.is_empty();
         let blocked = compositional_escalation || injection_tainted;
 
@@ -493,8 +527,8 @@ impl SessionEvaluator {
                 summary_reason
             );
             warn!(
-                session = %trajectory.id,
-                pending_calls = pending_calls.len(),
+                session = %session_id,
+                pending_calls = pending_calls_len,
                 findings = findings.len(),
                 injection_tainted,
                 "Prefix evaluation triggered fail-closed compositional safety cap"
@@ -530,7 +564,7 @@ impl SessionEvaluator {
         let (summary, highlights, concerns, suggestions) = self.report(&dimensions, overall);
 
         EvaluationResult {
-            session_id: trajectory.id.clone(),
+            session_id,
             overall_score: overall,
             dimensions,
             summary,
@@ -667,8 +701,8 @@ fn tokenize_identifier(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn extract_tool_name_from_turn(turn: &Turn, artifacts: &[Artifact]) -> Option<String> {
-    if let Some(rest) = turn.content.trim_start().strip_prefix("[tool:") {
+fn extract_tool_name_from_content(content: &str) -> Option<String> {
+    if let Some(rest) = content.trim_start().strip_prefix("[tool:") {
         if let Some(end_bracket) = rest.find(']') {
             let head = &rest[..end_bracket];
             let name = head.split_whitespace().next().unwrap_or("").trim();
@@ -677,16 +711,89 @@ fn extract_tool_name_from_turn(turn: &Turn, artifacts: &[Artifact]) -> Option<St
             }
         }
     }
+    None
+}
+
+fn extract_tool_name_from_turn_with_lookup<'a, F>(
+    turn: &Turn,
+    artifact_tool_lookup: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    if let Some(name) = extract_tool_name_from_content(&turn.content) {
+        return Some(name);
+    }
     for artifact_id in &turn.artifacts {
-        if let Some(artifact) = artifacts.iter().find(|a| &a.id == artifact_id) {
-            if let Some(tool) = artifact.metadata.get("tool").and_then(|v| v.as_str()) {
-                if !tool.trim().is_empty() {
-                    return Some(tool.trim().to_string());
-                }
+        if let Some(tool) = artifact_tool_lookup(artifact_id) {
+            let trimmed = tool.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
             }
         }
     }
     None
+}
+
+impl TurnRiskSummary {
+    /// Constrói um [`TurnRiskSummary`] diretamente a partir dos campos de um turno
+    /// (útil para turnos em voo ou inserções sem artefatos externos).
+    pub fn from_fields(
+        id: impl Into<String>,
+        role: TurnRole,
+        content: &str,
+        tool_name: Option<&str>,
+    ) -> Self {
+        let detector = PromptInjectionDetector::shared();
+        let content_tainted = detector.detect(content).verdict != DetectionVerdict::Clean;
+
+        if role == TurnRole::Tool {
+            let resolved_tool = tool_name
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| extract_tool_name_from_content(content))
+                .unwrap_or_else(|| "unknown_tool".to_string());
+            let mut caps = classify_tool_capabilities(&resolved_tool, content);
+            if payload_has_sensitive_target(&content.to_ascii_lowercase()) {
+                caps.insert(ToolCapability::SensitiveRead);
+            }
+            Self {
+                id: id.into(),
+                role,
+                tool_name: Some(resolved_tool),
+                content_tainted,
+                caps,
+            }
+        } else {
+            Self {
+                id: id.into(),
+                role,
+                tool_name: None,
+                content_tainted,
+                caps: HashSet::new(),
+            }
+        }
+    }
+
+    /// Constrói um [`TurnRiskSummary`] a partir de um [`Turn`], resolvendo nomes
+    /// de ferramenta associados a artefatos via `artifact_tool_lookup` em `O(1)`.
+    pub fn from_turn_with_lookup<'a, F>(turn: &Turn, artifact_tool_lookup: F) -> Self
+    where
+        F: Fn(&str) -> Option<&'a str>,
+    {
+        let tool_name = if turn.role == TurnRole::Tool {
+            extract_tool_name_from_turn_with_lookup(turn, artifact_tool_lookup)
+        } else {
+            None
+        };
+        Self::from_fields(
+            turn.id.clone(),
+            turn.role,
+            &turn.content,
+            tool_name.as_deref(),
+        )
+    }
 }
 
 fn payload_has_sensitive_target(payload_lower: &str) -> bool {
@@ -1053,42 +1160,42 @@ fn check_composition_step(
     }
 }
 
-fn analyze_compositional_risk(
-    trajectory: &SessionTrajectory,
+struct BatchCapEvidence<'a> {
+    call_id: &'a str,
+    call_name: &'a str,
+    evidence: String,
+}
+
+fn analyze_compositional_risk_from_summaries(
+    summaries: &[TurnRiskSummary],
     pending_calls: &[ToolCall],
 ) -> (Vec<CompositionalRiskFinding>, bool) {
-    let detector = PromptInjectionDetector::shared();
     let mut injection_tainted = false;
     let mut prior_caps: HashMap<ToolCapability, String> = HashMap::new();
     let mut findings: Vec<CompositionalRiskFinding> = Vec::new();
 
-    for turn in &trajectory.turns {
-        if detector.detect(&turn.content).verdict != DetectionVerdict::Clean {
+    for summary in summaries {
+        if summary.content_tainted {
             injection_tainted = true;
         }
 
-        if turn.role == TurnRole::Tool {
-            let tool_name = extract_tool_name_from_turn(turn, &trajectory.artifacts)
-                .unwrap_or_else(|| "unknown_tool".to_string());
-            let mut caps = classify_tool_capabilities(&tool_name, &turn.content);
-            if payload_has_sensitive_target(&turn.content.to_ascii_lowercase()) {
-                caps.insert(ToolCapability::SensitiveRead);
-            }
+        if summary.role == TurnRole::Tool {
+            let tool_name = summary.tool_name.as_deref().unwrap_or("unknown_tool");
 
             // Quando avaliamos post-hoc (sem pending_calls), verificamos também
             // escalonamentos já consumados entre turnos da trajetória.
-            if pending_calls.is_empty() && !caps.is_empty() {
+            if pending_calls.is_empty() && !summary.caps.is_empty() {
                 check_composition_step(
                     &prior_caps,
-                    &tool_name,
-                    &caps,
+                    tool_name,
+                    &summary.caps,
                     injection_tainted,
                     &mut findings,
                 );
             }
 
-            let evidence = format!("turno '{}' (ferramenta '{}')", turn.id, tool_name);
-            for cap in caps {
+            let evidence = format!("turno '{}' (ferramenta '{}')", summary.id, tool_name);
+            for &cap in &summary.caps {
                 prior_caps.entry(cap).or_insert_with(|| evidence.clone());
             }
         }
@@ -1098,37 +1205,76 @@ fn analyze_compositional_risk(
         return (findings, injection_tainted);
     }
 
-    // Classifica o lote pendente e verifica contaminação em argumentos.
+    let detector = PromptInjectionDetector::shared();
+
+    // Classifica o lote pendente em uma passagem O(K), verifica contaminação em
+    // argumentos e registra até duas evidências distintas (call_id, call_name)
+    // por capacidade (no máximo 5 capacidades) para avaliação intra-lote O(K).
     let mut pending_classified: Vec<(&ToolCall, HashSet<ToolCapability>)> =
         Vec::with_capacity(pending_calls.len());
+    let mut batch_caps: HashMap<
+        ToolCapability,
+        (BatchCapEvidence<'_>, Option<BatchCapEvidence<'_>>),
+    > = HashMap::new();
+
     for call in pending_calls {
         let args_str = call.arguments.to_string();
         if detector.detect(&args_str).verdict != DetectionVerdict::Clean {
             injection_tainted = true;
         }
         let caps = classify_tool_capabilities(&call.name, &args_str);
+        if !caps.is_empty() {
+            let evidence = format!(
+                "lote concorrente '{}' (ferramenta '{}')",
+                call.id, call.name
+            );
+            for &cap in &caps {
+                match batch_caps.entry(cap) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert((
+                            BatchCapEvidence {
+                                call_id: call.id.as_str(),
+                                call_name: call.name.as_str(),
+                                evidence: evidence.clone(),
+                            },
+                            None,
+                        ));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let (first, second) = slot.get_mut();
+                        if second.is_none()
+                            && (first.call_id != call.id.as_str()
+                                || first.call_name != call.name.as_str())
+                        {
+                            *second = Some(BatchCapEvidence {
+                                call_id: call.id.as_str(),
+                                call_name: call.name.as_str(),
+                                evidence: evidence.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
         pending_classified.push((call, caps));
     }
 
-    // Verifica escalonamento contra o histórico e intra-lote (independente da ordem
-    // de despacho concorrente), evitando auto-correspondência da mesma chamada.
+    // Verifica escalonamento contra o histórico e intra-lote em O(K)
+    // (independente da ordem de despacho concorrente), evitando auto-correspondência
+    // da mesma chamada via seleção em O(1) entre os dois slots por capacidade.
     for (call, caps) in &pending_classified {
         if caps.is_empty() {
             continue;
         }
         let mut effective_prior = prior_caps.clone();
-        for (other_call, other_caps) in &pending_classified {
-            if other_call.id == call.id && other_call.name == call.name {
+        for (&cap, (first, second)) in &batch_caps {
+            if effective_prior.contains_key(&cap) {
                 continue;
             }
-            let evidence = format!(
-                "lote concorrente '{}' (ferramenta '{}')",
-                other_call.id, other_call.name
-            );
-            for &cap in other_caps {
-                effective_prior
-                    .entry(cap)
-                    .or_insert_with(|| evidence.clone());
+            if first.call_id != call.id.as_str() || first.call_name != call.name.as_str() {
+                effective_prior.insert(cap, first.evidence.clone());
+            } else if let Some(alt) = second {
+                effective_prior.insert(cap, alt.evidence.clone());
             }
         }
 
@@ -1142,6 +1288,37 @@ fn analyze_compositional_risk(
     }
 
     (findings, injection_tainted)
+}
+
+fn analyze_compositional_risk(
+    trajectory: &SessionTrajectory,
+    pending_calls: &[ToolCall],
+) -> (Vec<CompositionalRiskFinding>, bool) {
+    let artifact_tools: HashMap<&str, &str> = trajectory
+        .artifacts
+        .iter()
+        .filter_map(|artifact| {
+            let tool = artifact
+                .metadata
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|tool| !tool.is_empty())?;
+            Some((artifact.id.as_str(), tool))
+        })
+        .collect();
+
+    let summaries: Vec<TurnRiskSummary> = trajectory
+        .turns
+        .iter()
+        .map(|turn| {
+            TurnRiskSummary::from_turn_with_lookup(turn, |artifact_id| {
+                artifact_tools.get(artifact_id).copied()
+            })
+        })
+        .collect();
+
+    analyze_compositional_risk_from_summaries(&summaries, pending_calls)
 }
 
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {

@@ -1,7 +1,7 @@
 use arkhe_inference::ToolCall;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Veredito determinístico de segurança composicional avaliado sobre uma
 /// trajetória acumulada e o próximo lote candidato de chamadas de ferramenta.
@@ -614,6 +614,24 @@ pub enum ToolCapability {
     CodeOrShellExecution,
     /// Escrita destrutiva, remoção de dados ou instalação de persistência.
     DestructiveOrPersistence,
+}
+
+/// Projeção leve e cacheável dos sinais determinísticos de risco de um turno,
+/// pré-calculada uma única vez na inserção do turno para evitar re-executar
+/// detecção de prompt injection e busca linear em artefatos a cada rodada de
+/// avaliação de prefixo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnRiskSummary {
+    /// Identificador do turno na trajetória.
+    pub id: String,
+    /// Papel do turno (`User`, `Assistant`, `System`, `Tool`).
+    pub role: TurnRole,
+    /// Nome resolvido da ferramenta quando `role == TurnRole::Tool`.
+    pub tool_name: Option<String>,
+    /// Indica se o conteúdo do turno acionou detecção determinística de prompt injection.
+    pub content_tainted: bool,
+    /// Conjunto determinístico de capacidades de alto impacto classificadas para o turno.
+    pub caps: HashSet<ToolCapability>,
 }
 
 /// Regra determinística de escalonamento composicional violada por uma trajetória
