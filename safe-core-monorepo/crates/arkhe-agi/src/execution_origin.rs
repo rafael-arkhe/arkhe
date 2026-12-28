@@ -178,4 +178,9 @@ impl ModelExecutionOrigin {
     pub fn tee_receipt(&self) -> Option<&VerifiedTeeReceipt> {
         self.tee_receipt.as_ref()
     }
+
+    /// Indica se a origem possui recibo TEE selado e criptograficamente verificado.
+    pub const fn has_verified_tee(&self) -> bool {
+        self.tee_receipt.is_some()
+    }
 }

@@ -58,8 +58,9 @@ pub use containment::{
 pub use error::DaemonError;
 pub use execution::{
     ArkheChainAdapter, ExecutionStage, ExecutionTarget, ExternalChainDispatch,
-    HttpArkheChainAdapter, ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
-    DEFAULT_CHAIN_DISPATCH_TIMEOUT, DEFAULT_MAX_CHAIN_RESPONSE_BYTES,
+    HttpArkheChainAdapter, OpenWeightAnchoringMetadata, ToolExecutionOutcome,
+    UnconfiguredArkheChainAdapter, DEFAULT_CHAIN_DISPATCH_TIMEOUT,
+    DEFAULT_MAX_CHAIN_RESPONSE_BYTES,
 };
 pub use formal::{
     ExtendedAlignmentMetrics, ExtendedFormalEvidence, FormalGate, FormalTransitionValidator,

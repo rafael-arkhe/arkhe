@@ -64,6 +64,44 @@ pub struct ToolExecutionOutcome {
     pub executor_id: String,
 }
 
+/// Metadados de ancoragem open-weight e política zero-trust (OW-G1/OW-G3)
+/// verificados na Camada 5 e propagados no encaminhamento externo para `arkhe-chain`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenWeightAnchoringMetadata {
+    /// Identificador canônico do modelo open-weight vinculado ao plano cognitivo.
+    pub model_id: String,
+    /// Hash BLAKE3 hexadecimal (64 dígitos) de integridade do bundle/pesos open-weight.
+    pub integrity_hash: String,
+    /// Interface autorizada pela política zero-trust (`"local-aavm"` ou `"external-arkhe-chain"`).
+    pub allowed_interface: String,
+    /// Digest BLAKE3 canônico do bundle open-weight (`model_id` + `integrity_hash` + `allowed_interface`).
+    pub open_weight_bundle_hash: String,
+    /// Medição do enclave TEE (`MRTD`/`PCR0`) vinculada à política `PinnedEnclaveTrust`.
+    pub tee_measurement_hex: String,
+    /// Digest BLAKE3 hexadecimal da quote/atestação TEE vinculada ao recibo.
+    pub tee_quote_digest: String,
+    /// Política zero-trust ativa exigida para liberação na Camada 5.
+    pub zero_trust_policy: String,
+    /// Veredito da política zero-trust do microkernel (deve ser `"ALLOW"`).
+    pub microkernel_policy_verdict: String,
+}
+
+impl OpenWeightAnchoringMetadata {
+    /// Extrai os 8 campos OW-G1/OW-G3 de [`CanonicalIntentEvidence`] já verificada na Camada 5.
+    pub fn from_evidence(attested: &CanonicalIntentEvidence) -> Self {
+        Self {
+            model_id: attested.model_id.clone(),
+            integrity_hash: attested.integrity_hash.clone(),
+            allowed_interface: attested.allowed_interface.clone(),
+            open_weight_bundle_hash: attested.open_weight_bundle_hash.clone(),
+            tee_measurement_hex: attested.tee_measurement_hex.clone(),
+            tee_quote_digest: attested.tee_quote_digest.clone(),
+            zero_trust_policy: attested.zero_trust_policy.clone(),
+            microkernel_policy_verdict: attested.microkernel_policy_verdict.clone(),
+        }
+    }
+}
+
 /// Requisição de encaminhamento governado externo para `arkhe-chain`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalChainDispatch {
@@ -95,6 +133,8 @@ pub struct ExternalChainDispatch {
     pub evidence_record_hash_hex: String,
     /// Carimbo monotônico emitido pelo enclave TEE.
     pub evidence_timestamp: u64,
+    /// Metadados de ancoragem open-weight e política zero-trust (OW-G1/OW-G3).
+    pub anchoring: OpenWeightAnchoringMetadata,
 }
 
 /// Adaptador de saída para encaminhamento de execuções governadas externas a `arkhe-chain`.
@@ -460,7 +500,7 @@ impl ExecutionStage {
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
         receipt: &VerifiedReceipt,
-    ) -> Result<CanonicalIntentEvidence, DaemonError> {
+    ) -> Result<(CanonicalIntentEvidence, ModelExecutionOrigin), DaemonError> {
         let actual_digest = compute_canonical_payload_digest(intent, approved_tools);
         if actual_digest != attestation.payload_digest {
             return Err(DaemonError::Execution(
@@ -634,7 +674,8 @@ impl ExecutionStage {
                 )));
             }
         }
-        Ok(attested)
+        let execution_origin = build_verified_execution_origin(&attested, receipt)?;
+        Ok((attested, execution_origin))
     }
 
     /// Executa ferramentas aprovadas exclusivamente após [`VerifiedReceipt`]
@@ -677,7 +718,7 @@ impl ExecutionStage {
         attestation: &VerifiedAttestation,
         receipt: &VerifiedReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
-        let attested = self.verify_attested_payload(
+        let (attested, _execution_origin) = self.verify_attested_payload(
             intent_id,
             session_id,
             subject,
@@ -836,6 +877,7 @@ impl ExecutionStage {
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,
+                        anchoring: OpenWeightAnchoringMetadata::from_evidence(&attested),
                     };
                     let outcome = self
                         .chain_adapter
@@ -946,6 +988,18 @@ mod tests {
             evidence_record_index: 1,
             evidence_record_hash_hex: "dd".repeat(32),
             evidence_timestamp: 1_700_000_001,
+            anchoring: OpenWeightAnchoringMetadata {
+                model_id: "bitllm-open-weight-v1".to_string(),
+                integrity_hash: "11".repeat(32),
+                allowed_interface: ExecutionTarget::ExternalArkheChain
+                    .canonical_interface()
+                    .to_string(),
+                open_weight_bundle_hash: "22".repeat(32),
+                tee_measurement_hex: "hsm-kms-test-meas-01".to_string(),
+                tee_quote_digest: "33".repeat(32),
+                zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+                microkernel_policy_verdict: "ALLOW".to_string(),
+            },
         }
     }
 
