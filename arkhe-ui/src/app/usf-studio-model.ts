@@ -701,6 +701,60 @@ export const USF_VIEWS: readonly UsfViewMeta[] = [
   },
 ];
 
+/** Índice O(1) de metadados das visões do USF P7 Studio (carga O(k) a partir de `USF_VIEWS`). */
+export const USF_VIEW_BY_ID: ReadonlyMap<UsfViewId, UsfViewMeta> = new Map(
+  USF_VIEWS.map((view) => [view.id, view] as const),
+);
+
+/**
+ * Extrai e valida o parâmetro `?usfView=` em modo fail-closed contra `USF_VIEW_BY_ID`.
+ * Retorna `null` quando ausente, vazio ou desconhecido.
+ */
+export function parseUsfViewParam(search: string): UsfViewId | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get('usfView')?.trim();
+  if (!raw) return null;
+  const match = USF_VIEW_BY_ID.get(raw as UsfViewId);
+  return match ? match.id : null;
+}
+
+/**
+ * Constrói a query string sincronizada do USF P7 Studio preservando `mode=usf-studio`
+ * e todos os demais parâmetros já presentes em `currentSearch`.
+ */
+export function buildUsfStudioSearch(currentSearch: string, viewId: UsfViewId): string {
+  const params = new URLSearchParams(currentSearch);
+  params.set('mode', 'usf-studio');
+  params.set('usfView', viewId);
+  return `?${params.toString()}`;
+}
+
+/**
+ * Resolve o próximo índice de navegação por teclado no rail `usf-views-nav` em O(1),
+ * tratando `ArrowDown`, `ArrowUp`, `Home` e `End` com wrap-around.
+ * Retorna `null` em modo fail-closed para teclas não suportadas ou limites inválidos.
+ */
+export function resolveNextUsfNavIndex(
+  currentIndex: number,
+  key: string,
+  total: number,
+): number | null {
+  if (!Number.isInteger(total) || total <= 0) return null;
+  if (!Number.isInteger(currentIndex) || currentIndex < 0 || currentIndex >= total) return null;
+  switch (key) {
+    case 'ArrowDown':
+      return (currentIndex + 1) % total;
+    case 'ArrowUp':
+      return (currentIndex - 1 + total) % total;
+    case 'Home':
+      return 0;
+    case 'End':
+      return total - 1;
+    default:
+      return null;
+  }
+}
+
 export const USF_LAB_FAMILIES: readonly { readonly code: UsfLabFamily; readonly title: string }[] =
   [
     { code: 'A', title: 'Família A · Core Substrate' },

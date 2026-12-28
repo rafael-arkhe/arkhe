@@ -21,6 +21,7 @@ import {
 } from '../usf-agi-model';
 import {
   buildUsfStudioAuditBundle,
+  buildUsfStudioSearch,
   canonicalizeRfc8785Jcs,
   computeUsfAcMatrixTelemetryJcsSha256,
   evaluateUsfAcMatrixTelemetry,
@@ -29,7 +30,9 @@ import {
   filterXcfFindings,
   INITIAL_CONFORMANCE_TESTS,
   INITIAL_NEGATIVE_VECTORS,
+  parseUsfViewParam,
   resolveNegativeVectorDetail,
+  resolveNextUsfNavIndex,
   resolveXcfFindingDetail,
   USF_AC_MATRIX_TELEMETRY_SCHEMA,
   USF_AUTHORITY_BANNER,
@@ -40,6 +43,8 @@ import {
   USF_TELEMETRY_FREEZE_GATE_STATUS,
   USF_TELEMETRY_POLICY_AUTHORITY_REF,
   USF_TELEMETRY_RC4_SOURCE_STATUS,
+  USF_VIEW_BY_ID,
+  USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfAcGateTelemetryEntry,
   type UsfAcMatrixTelemetryV1,
@@ -1982,4 +1987,172 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       cleanupAll();
     }
   }, 20_000);
+});
+
+describe('UsfStudioView — contrato ?usfView=, lookup O(1) e navegação por teclado no rail usf-views-nav', () => {
+  afterEach(() => {
+    cleanupAll();
+    window.history.replaceState(null, '', '/');
+    vi.restoreAllMocks();
+  });
+
+  it('expõe USF_VIEW_BY_ID em O(1), parseUsfViewParam fail-closed, buildUsfStudioSearch e resolveNextUsfNavIndex', () => {
+    expect(USF_VIEW_BY_ID.size).toBe(USF_VIEWS.length);
+    for (const view of USF_VIEWS) {
+      expect(USF_VIEW_BY_ID.get(view.id)).toBe(view);
+    }
+
+    expect(parseUsfViewParam('?mode=usf-studio&usfView=ipc-rpc')).toBe('ipc-rpc');
+    expect(parseUsfViewParam('?usfView=%20agi-governance%20')).toBe('agi-governance');
+    expect(parseUsfViewParam('?mode=usf-studio')).toBeNull();
+    expect(parseUsfViewParam('?mode=usf-studio&usfView=')).toBeNull();
+    expect(parseUsfViewParam('?mode=usf-studio&usfView=desconhecida')).toBeNull();
+    expect(parseUsfViewParam('?mode=usf-studio&usfView=__proto__')).toBeNull();
+    expect(parseUsfViewParam('')).toBeNull();
+
+    expect(buildUsfStudioSearch('', 'conformance')).toBe('?mode=usf-studio&usfView=conformance');
+    expect(
+      buildUsfStudioSearch('?foo=1&mode=usf-studio&usfView=workspace&bar=2', 'xcf-review'),
+    ).toBe('?foo=1&mode=usf-studio&usfView=xcf-review&bar=2');
+
+    expect(resolveNextUsfNavIndex(0, 'ArrowDown', 13)).toBe(1);
+    expect(resolveNextUsfNavIndex(12, 'ArrowDown', 13)).toBe(0);
+    expect(resolveNextUsfNavIndex(0, 'ArrowUp', 13)).toBe(12);
+    expect(resolveNextUsfNavIndex(5, 'ArrowUp', 13)).toBe(4);
+    expect(resolveNextUsfNavIndex(7, 'Home', 13)).toBe(0);
+    expect(resolveNextUsfNavIndex(2, 'End', 13)).toBe(12);
+    expect(resolveNextUsfNavIndex(0, 'Enter', 13)).toBeNull();
+    expect(resolveNextUsfNavIndex(0, 'ArrowDown', 0)).toBeNull();
+    expect(resolveNextUsfNavIndex(-1, 'ArrowDown', 13)).toBeNull();
+    expect(resolveNextUsfNavIndex(13, 'ArrowDown', 13)).toBeNull();
+  });
+
+  it('hidrata a visão inicial a partir de window.location.search (?usfView=) com fallback fail-closed e precedência de initialView', () => {
+    window.history.replaceState(null, '', '/?mode=usf-studio&usfView=ipc-rpc');
+    const hydrated = renderUsfStudio();
+    expect(
+      hydrated.container
+        .querySelector('[data-testid="usf-nav-ipc-rpc"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+    cleanupAll();
+
+    // Valor inválido faz fallback fail-closed para workspace
+    window.history.replaceState(null, '', '/?mode=usf-studio&usfView=visao-invalida');
+    const fallback = renderUsfStudio();
+    expect(
+      fallback.container
+        .querySelector('[data-testid="usf-nav-workspace"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+    cleanupAll();
+
+    // Prop explícita initialView tem precedência sobre window.location.search
+    window.history.replaceState(null, '', '/?mode=usf-studio&usfView=ipc-rpc');
+    const explicit = renderUsfStudio({ initialView: 'conformance' });
+    expect(
+      explicit.container
+        .querySelector('[data-testid="usf-nav-conformance"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+  });
+
+  it('sincroniza ?usfView= via history.replaceState ao clicar quando mode=usf-studio está na URL e não muta fora desse modo', () => {
+    window.history.replaceState(null, '', '/?foo=1&mode=usf-studio#topo');
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    const { container } = renderUsfStudio();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-xcf-review"]')?.click();
+    });
+
+    expect(window.location.search).toBe('?foo=1&mode=usf-studio&usfView=xcf-review');
+    expect(window.location.hash).toBe('#topo');
+    expect(replaceSpy).toHaveBeenCalledWith(
+      null,
+      '',
+      '/?foo=1&mode=usf-studio&usfView=xcf-review#topo',
+    );
+    cleanupAll();
+
+    // Fora de mode=usf-studio, clicar no rail não deve alterar a URL
+    replaceSpy.mockClear();
+    window.history.replaceState(null, '', '/?foo=1');
+    replaceSpy.mockClear();
+    const standalone = renderUsfStudio();
+    act(() => {
+      standalone.container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-nav-conformance"]')
+        ?.click();
+    });
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?foo=1');
+  });
+
+  it('navega pelo rail usf-views-nav com ArrowDown, ArrowUp, Home e End com wrap-around e gestão de foco', () => {
+    window.history.replaceState(null, '', '/?mode=usf-studio');
+    const { container } = renderUsfStudio();
+
+    const firstBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-workspace"]',
+    );
+    const secondBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usf-nav-dependency-graph"]',
+    );
+    const lastView = USF_VIEWS[USF_VIEWS.length - 1];
+    const lastBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="usf-nav-${lastView.id}"]`,
+    );
+    expect(firstBtn).not.toBeNull();
+    expect(secondBtn).not.toBeNull();
+    expect(lastBtn).not.toBeNull();
+
+    // ArrowDown no 1º botão -> 2º botão (foco + ativo + URL)
+    act(() => {
+      firstBtn?.focus();
+      firstBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(secondBtn);
+    expect(secondBtn?.getAttribute('aria-current')).toBe('page');
+    expect(window.location.search).toBe('?mode=usf-studio&usfView=dependency-graph');
+
+    // Home -> volta ao 1º botão
+    act(() => {
+      secondBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(firstBtn);
+    expect(firstBtn?.getAttribute('aria-current')).toBe('page');
+
+    // ArrowUp no 1º botão -> wrap-around para o último botão
+    act(() => {
+      firstBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+    expect(window.location.search).toBe(`?mode=usf-studio&usfView=${lastView.id}`);
+
+    // ArrowDown no último botão -> wrap-around para o 1º botão
+    act(() => {
+      lastBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(firstBtn);
+    expect(firstBtn?.getAttribute('aria-current')).toBe('page');
+
+    // End -> salta para o último botão
+    act(() => {
+      firstBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(lastBtn);
+    expect(lastBtn?.getAttribute('aria-current')).toBe('page');
+  });
 });
