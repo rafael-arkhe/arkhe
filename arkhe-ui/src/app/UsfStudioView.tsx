@@ -48,6 +48,7 @@ import {
   CANONICAL_DELEGATION_GRANT,
   createSimulatedEscapeEntry,
   detectDependencyCycles,
+  evaluateUsfAcMatrixTelemetry,
   exportUsfBundleRfc8785Jcs,
   filterNegativeVectors,
   filterXcfFindings,
@@ -119,6 +120,10 @@ export interface UsfStudioViewProps {
   initialView?: UsfViewId;
   /** Snapshot/pacote externo opcional para validação fail-closed do exportador RFC 8785 JCS. */
   auditBundleOverride?: unknown;
+  /** Snapshot externo opcional de telemetria viva `UsfAcMatrixTelemetryV1` (`AC-01..AC-16` / `LAB-01..LAB-25`). */
+  acMatrixTelemetryOverride?: unknown;
+  /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL da telemetria viva. */
+  telemetryNowUtcOverride?: string;
 }
 
 interface UsfModalProps {
@@ -229,6 +234,8 @@ export function UsfStudioView({
   onNavigateMode,
   initialView,
   auditBundleOverride,
+  acMatrixTelemetryOverride,
+  telemetryNowUtcOverride,
 }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
@@ -479,6 +486,29 @@ export function UsfStudioView({
     () => exportUsfBundleRfc8785Jcs(effectiveAuditBundle),
     [effectiveAuditBundle],
   );
+
+  const acMatrixEvaluation = useMemo(
+    () => evaluateUsfAcMatrixTelemetry(acMatrixTelemetryOverride, telemetryNowUtcOverride),
+    [acMatrixTelemetryOverride, telemetryNowUtcOverride],
+  );
+
+  const acTelemetrySummary = useMemo(() => {
+    const snap = acMatrixEvaluation.snapshot;
+    if (acMatrixEvaluation.status !== 'VERIFIED' || !snap) {
+      return null;
+    }
+    const passedAcCount = snap.ac_gates.filter((gate) => gate.verdict === 'PASS').length;
+    const implementedLabCount = snap.labs.filter((lab) => lab.implemented).length;
+    const declaredLabCount = snap.labs.length - implementedLabCount;
+    return {
+      snapshot: snap,
+      passedAcCount,
+      totalAcCount: snap.ac_gates.length,
+      implementedLabCount,
+      declaredLabCount,
+      totalLabCount: snap.labs.length,
+    };
+  }, [acMatrixEvaluation]);
 
   const handleDownloadAuditBundle = useCallback(() => {
     if (!jcsExportState.ok) {
@@ -940,6 +970,170 @@ export function UsfStudioView({
         </div>
       )}
 
+      {/* Telemetria viva AC-01..AC-16 e 25/25 labs (estritamente fail-closed) */}
+      <section
+        className="usf-panel"
+        aria-label="Telemetria viva da matriz AC-01..AC-16 e 25 laboratórios"
+        data-testid="usf-ac-matrix-telemetry-panel"
+      >
+        <div className="usf-panel__header">
+          <div>
+            <h2 className="ovb-card__title">
+              Telemetria Viva · Matriz Executável AC-01..AC-16 (25/25 Labs)
+            </h2>
+            <p className="ovb-text-muted">
+              Contrato fechado <span className="usf-mono">usf.telemetry.ac-matrix.v1</span> ·
+              Verificação RFC 8785 JCS + TTL em modo estritamente fail-closed.
+            </p>
+          </div>
+          <div className="usf-actions">
+            {acTelemetrySummary ? (
+              <span className="usf-badge usf-badge--ok" data-testid="usf-ac-telemetry-status-badge">
+                VERIFICADO
+              </span>
+            ) : (
+              <span
+                className="usf-badge usf-badge--err"
+                data-testid="usf-ac-telemetry-status-badge"
+              >
+                INDISPONIVEL_FAIL_CLOSED
+              </span>
+            )}
+          </div>
+        </div>
+
+        {acTelemetrySummary ? (
+          <div className="usf-stack" data-testid="usf-ac-telemetry-verified">
+            <div className="usf-kpi-grid">
+              <div className="usf-kpi-card">
+                <span className="usf-kpi-card__label">Matriz AC-01..AC-16</span>
+                <strong className="usf-kpi-card__value" data-testid="usf-ac-telemetry-ac-count">
+                  {acTelemetrySummary.passedAcCount}/{acTelemetrySummary.totalAcCount} AC PASS
+                </strong>
+              </div>
+              <div className="usf-kpi-card">
+                <span className="usf-kpi-card__label">Laboratórios (25/25)</span>
+                <strong className="usf-kpi-card__value" data-testid="usf-ac-telemetry-lab-count">
+                  {acTelemetrySummary.implementedLabCount}/{acTelemetrySummary.totalLabCount}{' '}
+                  implementados · {acTelemetrySummary.declaredLabCount} declarados (NOT_RUN)
+                </strong>
+              </div>
+              <div className="usf-kpi-card">
+                <span className="usf-kpi-card__label">Frescor da Medição</span>
+                <strong className="usf-kpi-card__value" data-testid="usf-ac-telemetry-age">
+                  {acMatrixEvaluation.ageSeconds ?? 0}s /{' '}
+                  {acTelemetrySummary.snapshot.max_age_seconds}s
+                </strong>
+              </div>
+              <div className="usf-kpi-card">
+                <span className="usf-kpi-card__label">Digest JCS (RFC 8785)</span>
+                <strong
+                  className="usf-kpi-card__value usf-mono"
+                  data-testid="usf-ac-telemetry-digest"
+                >
+                  {acTelemetrySummary.snapshot.jcs_sha256}
+                </strong>
+              </div>
+            </div>
+
+            <details className="usf-inspector" data-testid="usf-ac-telemetry-details">
+              <summary className="usf-inspector__title">
+                Inspecionar critérios AC-01..AC-16 ({acTelemetrySummary.totalAcCount}) e
+                laboratórios LAB-01..LAB-25 ({acTelemetrySummary.totalLabCount})
+              </summary>
+              <div className="usf-stack">
+                <div className="usf-table-wrap">
+                  <table className="usf-table" data-testid="usf-ac-telemetry-gates-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Critério</th>
+                        <th scope="col">Descrição</th>
+                        <th scope="col">Veredito</th>
+                        <th scope="col">Digest de Evidência</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {acTelemetrySummary.snapshot.ac_gates.map((gate) => (
+                        <tr key={gate.ac_id}>
+                          <td className="usf-mono">{gate.ac_id}</td>
+                          <td>{gate.criterion}</td>
+                          <td>
+                            <span
+                              className={
+                                gate.verdict === 'PASS'
+                                  ? 'usf-badge usf-badge--ok'
+                                  : 'usf-badge usf-badge--err'
+                              }
+                            >
+                              {gate.verdict}
+                            </span>
+                          </td>
+                          <td className="usf-mono">{gate.evidence_digest.slice(0, 23)}…</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="usf-table-wrap">
+                  <table className="usf-table" data-testid="usf-ac-telemetry-labs-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Lab</th>
+                        <th scope="col">Domínio</th>
+                        <th scope="col">Estado Epistêmico</th>
+                        <th scope="col">Veredito</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {acTelemetrySummary.snapshot.labs.map((lab) => (
+                        <tr key={lab.lab_id} data-testid={`usf-telemetry-lab-${lab.lab_id}`}>
+                          <td className="usf-mono">{lab.lab_id}</td>
+                          <td>{lab.domain}</td>
+                          <td>
+                            <span
+                              className={
+                                lab.implemented && lab.epistemic_claim === 'VERIFIED'
+                                  ? 'usf-badge usf-badge--ok'
+                                  : 'usf-badge usf-badge--warn'
+                              }
+                            >
+                              {lab.epistemic_claim}
+                            </span>
+                          </td>
+                          <td>
+                            <span
+                              className={
+                                lab.implemented && lab.verdict === 'PASS'
+                                  ? 'usf-badge usf-badge--ok'
+                                  : 'usf-badge'
+                              }
+                            >
+                              {lab.verdict}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          </div>
+        ) : (
+          <div
+            className="usf-banner usf-banner--err"
+            role="alert"
+            data-testid="usf-ac-telemetry-alert"
+          >
+            <div>
+              <strong>INDISPONIVEL_FAIL_CLOSED ({acMatrixEvaluation.status})</strong>
+              <p>{acMatrixEvaluation.reasonPtBr}</p>
+            </div>
+          </div>
+        )}
+      </section>
+
       <div className="usf-shell">
         {/* Rail lateral das 9 visões */}
         <nav
@@ -1025,8 +1219,12 @@ export function UsfStudioView({
                   <strong className="usf-kpi-card__value">USF-SYS-002</strong>
                 </div>
                 <div className="usf-kpi-card">
-                  <span className="usf-kpi-card__label">Modo de Falha</span>
-                  <strong className="usf-kpi-card__value">FAIL-CLOSED</strong>
+                  <span className="usf-kpi-card__label">Matriz AC-01..AC-16</span>
+                  <strong className="usf-kpi-card__value" data-testid="usf-workspace-ac-kpi">
+                    {acTelemetrySummary
+                      ? `${acTelemetrySummary.passedAcCount}/${acTelemetrySummary.totalAcCount} AC PASS`
+                      : 'INDISPONIVEL_FAIL_CLOSED'}
+                  </strong>
                 </div>
               </div>
 
@@ -2228,8 +2426,10 @@ export function UsfStudioView({
                 </div>
                 <div className="usf-kpi-card">
                   <span className="usf-kpi-card__label">Veredicto Global</span>
-                  <strong className="usf-kpi-card__value">
-                    {fsPassCount === fsTests.length ? 'PASS (Simulado)' : 'NOT_RUN'}
+                  <strong className="usf-kpi-card__value" data-testid="usf-kpi-global-verdict">
+                    {acTelemetrySummary
+                      ? `${acTelemetrySummary.passedAcCount}/${acTelemetrySummary.totalAcCount} AC PASS (Telemetria Viva)`
+                      : 'INDISPONIVEL_FAIL_CLOSED'}
                   </strong>
                 </div>
                 <div className="usf-kpi-card">
