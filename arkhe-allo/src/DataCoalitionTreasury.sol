@@ -33,6 +33,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     using MessageHashUtils for bytes32;
 
     bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
+    bytes32 public constant PROPOSAL_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_PROPOSAL:v1");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
@@ -175,6 +176,19 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         return err == ECDSA.RecoverError.NoError && recovered == attester;
     }
 
+    /// @notice Deriva deterministicamente o `proposalId` a partir dos parâmetros econômicos e do salt.
+    function computeProposalId(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount,
+        bytes32 proposalSalt
+    ) public pure override returns (bytes32) {
+        return keccak256(
+            abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt)
+        );
+    }
+
     /// @notice Registra um dataset comunitário com partilha proporcional para distribuição de royalties.
     function registerDataset(
         bytes32 datasetId,
@@ -271,6 +285,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external override nonReentrant {
@@ -282,6 +297,10 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
             require(datasets[datasetId].revokedConsentCount == 0, "FAIL_CLOSED: dataset consent revoked");
         }
         require(releaseAmount <= pool.availableBalance(), "FAIL_CLOSED: pool underfunded");
+
+        bytes32 expectedProposalId =
+            computeProposalId(datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt);
+        require(attestation.proposalId == expectedProposalId, "FAIL_CLOSED: proposal preimage mismatch");
 
         bytes32 digest = _verifyAndConsumeAttestation(
             attestation, signature, computeExecutionDigest(datasetId, licensee, treasuryRecipient, releaseAmount)

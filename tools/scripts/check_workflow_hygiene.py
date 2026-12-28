@@ -60,7 +60,16 @@ HERMETIC_ISOLATION_RE = re.compile(
 )
 PATH_FILTERED_EVENTS = frozenset({"push", "pull_request", "pull_request_target"})
 DEPENDABOT_EXCLUDED_DIR_PARTS = frozenset(
-    {".git", "target", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".workflow-guard-tools"}
+    {
+        ".git",
+        "target",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".tox",
+        ".workflow-guard-tools",
+    }
 )
 DEPENDABOT_EXCLUDED_PREFIXES: tuple[tuple[str, ...], ...] = (("docs", "evidence"),)
 DEPENDABOT_ECOSYSTEM_ORDER = ("github-actions", "cargo", "pip", "npm", "docker", "gomod")
@@ -593,7 +602,11 @@ def audit_workflows_dir(workflows_dir: Path) -> tuple[int, list[Finding]]:
 
 
 def _is_dockerfile_name(filename: str) -> bool:
-    return filename == "Dockerfile" or filename.startswith("Dockerfile.") or filename.endswith(".Dockerfile")
+    return (
+        filename == "Dockerfile"
+        or filename.startswith("Dockerfile.")
+        or filename.endswith(".Dockerfile")
+    )
 
 
 def _is_pip_manifest_name(filename: str) -> bool:
@@ -608,7 +621,11 @@ def detect_repo_ecosystems(repo_root: Path) -> set[str]:
     workflows_dir = repo_root / ".github" / "workflows"
     if workflows_dir.is_dir():
         for wf in workflows_dir.iterdir():
-            if wf.is_file() and wf.suffix in {".yml", ".yaml"} and wf.read_text(encoding="utf-8").strip():
+            if (
+                wf.is_file()
+                and wf.suffix in {".yml", ".yaml"}
+                and wf.read_text(encoding="utf-8").strip()
+            ):
                 ecosystems.add("github-actions")
                 break
 
@@ -620,7 +637,8 @@ def detect_repo_ecosystems(repo_root: Path) -> set[str]:
             for d in dirnames
             if d not in DEPENDABOT_EXCLUDED_DIR_PARTS
             and not any(
-                (rel_parts + (d,))[: len(prefix)] == prefix for prefix in DEPENDABOT_EXCLUDED_PREFIXES
+                (rel_parts + (d,))[: len(prefix)] == prefix
+                for prefix in DEPENDABOT_EXCLUDED_PREFIXES
             )
         ]
         if any(rel_parts[: len(prefix)] == prefix for prefix in DEPENDABOT_EXCLUDED_PREFIXES):
@@ -822,9 +840,7 @@ def _parse_dependabot_updates(text: str) -> tuple[int | None, list[dict[str, obj
     return version, updates
 
 
-def audit_dependabot_config(
-    repo_root: Path, dependabot_path: Path | None = None
-) -> list[Finding]:
+def audit_dependabot_config(repo_root: Path, dependabot_path: Path | None = None) -> list[Finding]:
     """Audita .github/dependabot.yml em modo fail-closed contra ecossistemas do repositorio."""
     cfg_path = dependabot_path or (repo_root / ".github" / "dependabot.yml")
     detected = detect_repo_ecosystems(repo_root)
@@ -913,7 +929,7 @@ def audit_dependabot_config(
                         path=cfg_path,
                         rule="dependabot-schedule-not-weekly",
                         message=(
-                            f"entrada `{eco}` deve declarar `schedule.interval: \"weekly\"` "
+                            f'entrada `{eco}` deve declarar `schedule.interval: "weekly"` '
                             f"(encontrado: {interval!r})."
                         ),
                     )

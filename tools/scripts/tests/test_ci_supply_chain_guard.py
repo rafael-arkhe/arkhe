@@ -772,9 +772,7 @@ TestCiSupplyChainGuard.test_container_image_digest_pinning_fail_closed = lambda 
 
 def test_reusable_trivy_scan_workflow_and_sha40_pinning() -> None:
     """Teste consumidor fail-closed: exige reusable-trivy-scan.yml com trivy-action pinado em SHA-40 e bloqueia chamadores sem SHA-40."""
-    expected_trivy_uses = (
-        "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
-    )
+    expected_trivy_uses = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
     pinned_hub_sha = "0473c2658a5c101b179b1953e9e64d0494598b8c"
 
     # 1. Contrato real no hub rafael-arkhe/arkhe (falha se o workflow for deletado ou mutável)

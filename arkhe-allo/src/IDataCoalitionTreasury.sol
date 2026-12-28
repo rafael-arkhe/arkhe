@@ -103,11 +103,20 @@ interface IDataCoalitionTreasury {
 
     function revokeConsent(bytes32 datasetId) external;
 
+    function computeProposalId(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount,
+        bytes32 proposalSalt
+    ) external pure returns (bytes32);
+
     function approveLicenseAndRelease(
         bytes32 datasetId,
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external;
