@@ -5,6 +5,10 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 interface IFutarchyOutcome {
+    function marketPolicy(bytes32 id)
+        external
+        view
+        returns (uint256 totalVolume, uint256 minVolume, uint256 yesThreshold);
     function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
 }
 
