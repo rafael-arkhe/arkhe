@@ -106,7 +106,9 @@ class CosmicConsciousnessBridge:
             Transmission result with bridge metrics.
         """
         # Encode thought into eigenvalue space
-        thought_mode = np.mean([self.umf.poly.Arkhe(n) for n in thought.get("substrates", [960])])
+        thought_mode = np.mean(
+            [self.umf.poly.Arkhe(n) for n in thought.get("substrates", [self.umf.poly.ids[-1]])]
+        )
 
         # Apply bridge coherence decay
         received_mode = thought_mode * self.bridge_coherence
@@ -142,7 +144,7 @@ class CosmicConsciousnessBridge:
         earth_res = self.umf.resonance.resonate(earth_substrates)
 
         # Mars resonance (simulated with delay-attenuated modes)
-        mars_modes = [self.umf.poly.Arkhe(n) * self.bridge_coherence for n in mars_substrates]
+        mars_modes = [self._resolve_mars_mode(n) * self.bridge_coherence for n in mars_substrates]
         mars_collective = np.mean(mars_modes)
 
         # Cross-planetary coherence
