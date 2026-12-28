@@ -72,6 +72,28 @@ DEFAULT_MAX_RESPONSE_BYTES: int = MAX_CLUSTER_RESPONSE_BYTES
 _READ_CHUNK_BYTES: int = 8192
 _MAX_ERROR_SNIPPET_BYTES: int = 4096
 
+__all__ = [
+    "ArkheJAXClusterBridge",
+    "ClusterClient",
+    "ClusterConfig",
+    "ClusterConfigError",
+    "ClusterError",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_MAX_RESPONSE_BYTES",
+    "DEFAULT_MODEL",
+    "DEFAULT_PRICE_USDC",
+    "MAX_CLUSTER_RESPONSE_BYTES",
+    "PROVIDERS",
+    "_StdlibHttpResponse",
+    "_StdlibHttpSession",
+    "_assert_safe_ip",
+    "_is_loopback_ip",
+    "_iter_ip_candidates",
+    "_network_exceptions",
+    "json_lib_dumps",
+    "validate_cluster_base_url",
+]
+
 _ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 _BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
     {
