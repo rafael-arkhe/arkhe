@@ -1137,4 +1137,148 @@ mod tests {
         ];
         assert_eq!(digest, expected);
     }
+
+    #[test]
+    fn asymmetric_cross_group_support_uses_geometric_mean_and_explicit_floor() {
+        let mut m = ReputationMatrix::new();
+        for i in 0..7 {
+            m.add_voter(ReputationScore::evaluate(
+                &format!("ga-{i}"),
+                0.9,
+                0.9,
+                0.9,
+                1.0,
+                0.0,
+            ));
+        }
+        for i in 0..3 {
+            m.add_voter(ReputationScore::evaluate(
+                &format!("gb-{i}"),
+                0.9,
+                0.9,
+                0.9,
+                1.0,
+                0.0,
+            ));
+        }
+        m.add_proposal(Proposal {
+            id: "P-ASYM".into(),
+            description: "Apoio transversal assimétrico entre grupos".into(),
+            expected_gain: 0.85,
+        });
+
+        // Grupo A: 5/7 SIM (~7143 bps), 2 dissidentes.
+        for i in 0..7 {
+            m.vote_plural(
+                "P-ASYM",
+                PluralVote {
+                    voter: Voter {
+                        id: format!("ga-{i}"),
+                        reputation: 90.0,
+                        support: i < 5,
+                        confidence: 1.0,
+                    },
+                    group_id: "cluster-a".into(),
+                    dissent_reason: if i >= 5 {
+                        Some("ressalva do grupo A".into())
+                    } else {
+                        None
+                    },
+                },
+            )
+            .unwrap();
+        }
+        // Grupo B: 2/3 SIM (~6667 bps), 1 dissidente.
+        for i in 0..3 {
+            m.vote_plural(
+                "P-ASYM",
+                PluralVote {
+                    voter: Voter {
+                        id: format!("gb-{i}"),
+                        reputation: 90.0,
+                        support: i < 2,
+                        confidence: 1.0,
+                    },
+                    group_id: "cluster-b".into(),
+                    dissent_reason: if i >= 2 {
+                        Some("ressalva do grupo B".into())
+                    } else {
+                        None
+                    },
+                },
+            )
+            .unwrap();
+        }
+
+        let metrics = m.compute_bridging_metrics("P-ASYM").unwrap();
+        assert_eq!(metrics.group_count, 2);
+        assert_eq!(metrics.min_group_support_bps, 6_667);
+        // Média geométrica de (5/7) e (2/3) = sqrt(10/21) ≈ 0.69006556 -> 6901 bps.
+        assert_eq!(metrics.bridging_score_bps, 6_901);
+        assert_eq!(metrics.dissent_count, 3);
+        assert_eq!(metrics.per_group_support_bps.get("cluster-a"), Some(&7_143));
+        assert_eq!(metrics.per_group_support_bps.get("cluster-b"), Some(&6_667));
+    }
+
+    #[test]
+    fn low_phi_table_and_missing_group_assignment_fail_closed() {
+        let mut low_phi = ReputationMatrix::new();
+        low_phi.add_voter(ReputationScore::evaluate("v1", 0.1, 0.1, 0.1, 0.0, 0.0));
+        low_phi.add_voter(ReputationScore::evaluate("v2", 0.1, 0.1, 0.1, 0.0, 0.0));
+        low_phi.add_proposal(Proposal {
+            id: "P-LOW-PHI".into(),
+            description: "Mesa com coerência constitucional insuficiente".into(),
+            expected_gain: 0.9,
+        });
+        for (id, grp) in [("v1", "g1"), ("v2", "g2")] {
+            low_phi
+                .vote_plural(
+                    "P-LOW-PHI",
+                    PluralVote {
+                        voter: Voter {
+                            id: id.into(),
+                            reputation: 50.0,
+                            support: true,
+                            confidence: 1.0,
+                        },
+                        group_id: grp.into(),
+                        dissent_reason: None,
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            low_phi.issue_plural_deliberation_attestation(
+                "P-LOW-PHI",
+                [0x55u8; 32],
+                [0x66u8; 32],
+                1_700_000_000,
+                3_600
+            ),
+            Err(GovernanceError::TableNotLive)
+        );
+
+        let mut unassigned = ReputationMatrix::new();
+        unassigned.add_voter(ReputationScore::evaluate("v1", 0.9, 0.9, 0.9, 1.0, 0.0));
+        unassigned.add_proposal(Proposal {
+            id: "P-UNASSIGNED".into(),
+            description: "Votante sem grupo atribuído".into(),
+            expected_gain: 0.5,
+        });
+        unassigned
+            .vote(
+                "P-UNASSIGNED",
+                Voter {
+                    id: "v1".into(),
+                    reputation: 90.0,
+                    support: true,
+                    confidence: 1.0,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            unassigned.compute_bridging_metrics("P-UNASSIGNED"),
+            Err(GovernanceError::MissingGroupAssignment("v1".into()))
+        );
+    }
 }
