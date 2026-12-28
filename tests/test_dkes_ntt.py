@@ -191,8 +191,10 @@ def test_bridge_forward():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8, use_ntt=False)
     bridge = ModelBridge100T("deepseek-v4-pro", dkes)
     hidden = torch.randn(1, 2, 8192)
-    results = bridge.forward(hidden)
-    assert len(results) == 2
+    results = bridge(hidden)
+    assert results["scores"].shape == (1, 2)
+    assert results["w"].shape == (4,)
+    assert isinstance(results["diversity"], torch.Tensor)
 
 
 def test_bridge_unknown_model():
@@ -254,3 +256,70 @@ def test_dkes_eval_no_grad_and_autograd_continuity(cuda_sync_guard):
     assert model.kernels[0].gamma.grad is not None
     assert torch.isfinite(model.kernels[0].gamma.grad).all()
     assert model.kernels[0].gamma.grad.abs().sum().item() > 0.0
+
+
+def test_model_bridge_is_module_batched_no_host_sync(cuda_sync_guard):
+    """Valida ModelBridge100T como nn.Module, chamada única em lote de dkes e ausência de .item()."""
+    torch.manual_seed(7)
+    dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=16, use_ntt=False)
+    bridge = ModelBridge100T("unknown-model", dkes)
+
+    assert isinstance(bridge, torch.nn.Module)
+    submodules = dict(bridge.named_modules())
+    assert "adapter" in submodules
+    assert "dkes" in submodules
+
+    # Verifica que .to(...) propaga para adapter e dkes
+    bridge.to(dtype=torch.float64)
+    assert bridge.adapter.weight.dtype == torch.float64
+    assert bridge.dkes.w_raw.dtype == torch.float64
+    bridge.to(dtype=torch.float32)
+
+    dkes_calls = []
+
+    def _record_call(_module, inputs, _output):
+        dkes_calls.append(tuple(inputs[0].shape))
+
+    handle = bridge.dkes.register_forward_hook(_record_call)
+    try:
+        B, S = 2, 4
+        hidden = torch.randn(B, S, bridge.config["dim"])
+        bridge.eval()
+        with torch.no_grad(), cuda_sync_guard():
+            results = bridge(hidden)
+    finally:
+        handle.remove()
+
+    assert len(dkes_calls) == 1, f"esperada 1 chamada em lote a dkes, obtidas {len(dkes_calls)}"
+    assert dkes_calls[0] == (B * S, DIM)
+    assert isinstance(results["scores"], torch.Tensor)
+    assert results["scores"].shape == (B, S)
+    assert torch.isfinite(results["scores"]).all()
+    assert isinstance(results["w"], torch.Tensor)
+    assert results["w"].shape == (4,)
+    assert isinstance(results["diversity"], torch.Tensor)
+
+
+def test_rtl_quantize_ste_gradient_nonzero():
+    """Valida que o Straight-Through Estimator preserva gradientes não-nulos em _quantize e forward."""
+    torch.manual_seed(11)
+    dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=16, use_ntt=False)
+    rtl = ARKHE_RTL_Wrapper(dkes, bit_width=16, fractional_bits=8)
+
+    x = torch.linspace(-1.0, 1.0, 16, requires_grad=True)
+    q = rtl._quantize(x)
+    expected_q = torch.round(x.detach() * rtl.scale) / rtl.scale
+    assert torch.allclose(q.detach(), expected_q)
+
+    q.sum().backward()
+    assert x.grad is not None
+    assert torch.isfinite(x.grad).all()
+    assert x.grad.abs().sum().item() > 0.0
+    assert torch.allclose(x.grad, torch.ones_like(x))
+
+    query = torch.randn(3, DIM, requires_grad=True)
+    q_score, _ = rtl(query)
+    q_score.sum().backward()
+    assert query.grad is not None
+    assert torch.isfinite(query.grad).all()
+    assert query.grad.abs().sum().item() > 0.0
