@@ -184,12 +184,12 @@ pub struct ReputationMatrix {
     /// Votos registrados por proposta: `proposal_id -> (voter_id -> support)`.
     #[serde(default)]
     pub votes_cast: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Peso ponderado individual registrado por voto: `proposal_id -> (voter_id -> rep_norm × conf)`.
+    #[serde(default)]
+    pub vote_weights: BTreeMap<String, BTreeMap<String, f64>>,
     /// Peso reputacional total ponderado por confiança por proposta: `∑(rep_norm × conf)`.
     #[serde(default)]
     pub total_weighted_weight: BTreeMap<String, f64>,
-    /// Peso individual registrado por voto: `proposal_id -> (voter_id -> weight)`.
-    #[serde(default)]
-    pub vote_weights: BTreeMap<String, BTreeMap<String, f64>>,
     /// Filiação de grupo/cluster de opinião por votante: `voter_id -> group_id`.
     #[serde(default)]
     pub voter_groups: BTreeMap<String, String>,
@@ -215,8 +215,8 @@ impl ReputationMatrix {
             support_scores: BTreeMap::new(),
             total_confidence: BTreeMap::new(),
             votes_cast: BTreeMap::new(),
-            total_weighted_weight: BTreeMap::new(),
             vote_weights: BTreeMap::new(),
+            total_weighted_weight: BTreeMap::new(),
             voter_groups: BTreeMap::new(),
             dissent_records: BTreeMap::new(),
             min_quorum_ratio: DEFAULT_MIN_QUORUM_RATIO,
