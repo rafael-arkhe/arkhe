@@ -134,7 +134,7 @@ tauri-plugin-process = "2"
 # mesmo ciclo do `htree` 0.2.51 que publica os releases, e um pin exacto
 # impediria um patch que corrija o resolvedor. O `Cargo.lock` desta app (que é
 # próprio — ver o comentário do `[workspace]`) é que congela o que é compilado.
-tauri-plugin-hashtree-updater = "0.2.52"
+tauri-plugin-hashtree-updater = "0.3.16"
 
 [dev-dependencies]
 # `tauri` com a feature `test` — é ela que abre `tauri::test` (`src/test/mod.rs`,
@@ -162,7 +162,7 @@ tauri-plugin-hashtree-updater = "0.2.52"
 tauri = { version = "2.11.5", features = ["test"] }
 # Para construir atestações assinadas de ponta a ponta nos testes de despacho IPC
 # (`tests/ipc.rs`), com os mesmos pins de `safe-core-monorepo/crates/arkhe-verify`.
-base64 = "0.22"
+base64 = "0.23"
 ct-merkle = "0.3.0"
 ed25519-dalek = "2.2"
 sha2 = "0.11"

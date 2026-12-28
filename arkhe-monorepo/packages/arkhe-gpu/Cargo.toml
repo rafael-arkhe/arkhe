@@ -20,7 +20,7 @@ simt = []
 [dependencies]
 # Única dependência externa declarada (opcional, feature `tile`): a track real
 # da pilha GPU da NVIDIA. Não compila neste ambiente — documentada, nunca ativada.
-cutile = { version = "0.2", optional = true }
+cutile = { version = "0.5", optional = true }
 
 [dev-dependencies]
 # Ponte FFI ao kernel Lean — usada APENAS pelo teste de integração (paridade

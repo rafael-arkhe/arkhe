@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 # Identidade Ed25519 — versao ja resolvida no Cargo.lock do workspace (via libp2p).
 ed25519-dalek = { version = "2.2.0", features = ["rand_core"] }
 # Fingerprint (AID-001) e hash do evento (AID-003) — SHA-256, mesma normativa do VAIP.
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 # did:key (adocao W3C) — base58btc multibase (precedido por 'z').
 bs58 = "0.5.1"
 # Hex da representacao do fingerprint (documentacao legivel) e assinaturas pre-2.0.

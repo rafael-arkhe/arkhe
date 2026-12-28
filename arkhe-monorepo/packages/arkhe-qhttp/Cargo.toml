@@ -13,7 +13,7 @@ arkhe-ecdsa-mitm = { path = "../arkhe-ecdsa-mitm" }
 arkhe-field = { path = "../arkhe-field" }
 arkhe-gap = { path = "../arkhe-gap" }
 arkhe-tzinor = { path = "../arkhe-tzinor" }
-k256 = { version = "0.13", features = ["ecdsa", "std"] }
+k256 = { version = "0.14", features = ["ecdsa", "std"] }
 rand = "0.8"
 
 [lints]

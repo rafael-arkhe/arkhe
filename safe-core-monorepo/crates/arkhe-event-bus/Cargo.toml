@@ -13,7 +13,7 @@ arkhe-safe-core = { path = "../arkhe-safe-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync"] }
-thiserror = "1"
+thiserror = "2"
 # Observed, not assumed: with blake3's default features its build script compiles
 # C/assembly for the SIMD paths through the `cc` crate — a fresh `target/` grew
 # `blake3_avx2_x86-64_windows_msvc.o`, `blake3_sse2_sse41_avx2_assembly.lib` and

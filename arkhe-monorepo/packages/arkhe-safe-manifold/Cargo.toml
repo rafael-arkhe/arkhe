@@ -29,7 +29,7 @@ explainability = []
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 scryer-prolog = "0.10.0"
 arkhe-firmware-consciousness = { path = "../arkhe-firmware-consciousness", version = "0.1.0" }
 

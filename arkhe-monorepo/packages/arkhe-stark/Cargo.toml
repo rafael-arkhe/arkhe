@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Backend SHA-256 dos STARKs (Merkle/FRI; resistencia PQ condicional).
-sha2 = "0.10"
+sha2 = "0.11"
 # SHAKE256 (FIPS 202) para a variante de 256 bits pos-quanticos.
 sha3 = "0.10"
 

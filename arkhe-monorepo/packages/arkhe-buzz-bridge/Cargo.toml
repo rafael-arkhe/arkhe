@@ -10,7 +10,7 @@ nostr-sdk = { version = "0.45", default-features = false, features = ["ring", "r
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
 rand = "0.8"
 sha3 = "0.10"
@@ -19,8 +19,8 @@ hex = "0.4"
 [dev-dependencies]
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-sha2 = "0.10"
-base64 = "0.22"
+sha2 = "0.11"
+base64 = "0.23"
 
 [lints]
 workspace = true
